@@ -169,6 +169,7 @@
     hideMatureOverlay:true,
     revealNsfwPostMedia:false,
     chatSearch:true,
+    fasterChatSync:false,
     // Phone navigation bar per page group: Reddit's own ('default'), hidden while scrolling down ('scroll'), or 'hidden'.
     navHome:'scroll',
     navFeeds:'default',
@@ -219,6 +220,7 @@
       hideMatureOverlay:raw?.hideMatureOverlay!==false,
       revealNsfwPostMedia:raw?.revealNsfwPostMedia===true,
       chatSearch:raw?.chatSearch!==false,
+      fasterChatSync:raw?.fasterChatSync===true,
       ...navSettings(raw),
       ...videoSettings(raw)
     };

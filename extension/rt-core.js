@@ -15,7 +15,7 @@
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
     'historyLimit',
     'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',
-    'hideMatureOverlay', 'revealNsfwPostMedia', 'chatSearch',
+    'hideMatureOverlay', 'revealNsfwPostMedia', 'chatSearch', 'fasterChatSync',
     'navHome', 'navFeeds', 'navCommunity', 'navPost', 'navProfile', 'navSearch',
     'videoStart', 'embedStart', 'gifStart', 'mediaClickAction', 'clickAudio', 'embedBlockLinks',
     'singleVideo', 'volumeMemory', 'videoScrollAway', 'videoOpenPost', 'cardClickAudio',

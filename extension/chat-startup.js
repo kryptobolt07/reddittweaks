@@ -95,13 +95,20 @@
     // The floating shell is in every page even with chat closed; only an open chat app has a list to catch. Opening
     // chat announces itself (rcs-chat-present), so a closed shell is neither watched nor polled (measured 2026-11-19).
     if(!roots.some(root=>root.querySelector?.('rs-app, rs-rooms-nav, [data-testid="chat-room-list"]')))return;
-    for(const root of roots)if(!watched.has(root)){
-      const observer=new MutationObserver(wake);observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','style']});watched.set(root,observer);
+    const watchedRoots=A.structuralChatRoots?A.structuralChatRoots(roots):roots;
+    for(const root of watchedRoots)if(!watched.has(root)){
+      const observer=new MutationObserver(wake);observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});watched.set(root,observer);
     }
     if(roots.length && Date.now()<hydrationUntil)discoveryTimer=setTimeout(discover,100);
   }
   function wake(){if(used || queued)return;hydrationUntil=Date.now()+4500;queued=true;queueMicrotask(discover);}
-  let onSettingsMessage=null,settingsRequest=null,settingsResponse=null;
+  let onSettingsMessage=null,settingsRequest=null,settingsResponse=null,fasterChatSync=false;
+  const publishSyncSetting=value=>{
+    fasterChatSync=value===true;
+    document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings',{detail:fasterChatSync}));
+  };
+  const onSyncReady=()=>document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings',{detail:fasterChatSync}));
+  document.addEventListener('rcs-chat-sync-ready',onSyncReady);
   function getSettings(){
     if(settingsResponse)return Promise.resolve(settingsResponse);
     if(!settingsRequest && globalThis.chrome?.runtime?.sendMessage){
@@ -112,6 +119,7 @@
   function finishSettings(){
     if(onSettingsMessage)try{chrome.runtime.onMessage?.removeListener(onSettingsMessage);}catch{}
     onSettingsMessage=null;
+    document.removeEventListener('rcs-chat-sync-ready',onSyncReady);
   }
   const documentObserver=new MutationObserver(records=>{
     if(records.some(record=>!globalThis.RTPostMenuDOM?.isMenuMutation(record) && [...record.addedNodes].some(candidate)))wake();
@@ -124,11 +132,15 @@
     onSettingsMessage=(message,sender)=>{
       if(sender?.id!==chrome.runtime.id || message?.scope!=='rt-posts' || message.action!=='settings-changed' || !message.settings)return;
       settingsResponse={ok:true,settings:message.settings};
+      publishSyncSetting(message.settings.fasterChatSync);
       if(message.settings.chatSearch===false)stop();
     };
     try{chrome.runtime.onMessage?.addListener(onSettingsMessage);}catch{}
     getSettings().then(response=>{
-      if(response?.ok && response.settings?.chatSearch===false)stop();
+      if(response?.ok){
+        publishSyncSetting(response.settings?.fasterChatSync);
+        if(response.settings?.chatSearch===false)stop();
+      }
     },()=>{});
     window.addEventListener('pagehide',event=>{if(!event.persisted)finishSettings();},{once:true});
   }

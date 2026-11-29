@@ -560,6 +560,11 @@
           <div class="setting-copy"><label for="chat-search">Enable local chat search &amp; indexing</label><p id="chat-search-desc">Index loaded chat messages on this device. Turning off pauses capture without deleting saved history.</p></div>
           <input class="switch" type="checkbox" id="chat-search" data-setting="chatSearch" aria-describedby="chat-search-desc">
         </div>
+        <div class="setting-row" data-keywords="chat sync poll updates realtime faster background tab">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M11.3 1.8 4.4 11h4.8l-.8 7.2 7.2-9.4h-4.9l.6-7Z"/></svg></span>
+          <div class="setting-copy"><label for="faster-chat-sync">Faster chat updates</label><p id="faster-chat-sync-desc">Keep Reddit’s chat connection warm across brief tab switches (60 s) and recover stalled polls in 10 s instead of 30 s. Uses Reddit’s own sync loop.</p></div>
+          <input class="switch" type="checkbox" id="faster-chat-sync" data-setting="fasterChatSync" aria-describedby="faster-chat-sync-desc">
+        </div>
         <div class="chat-intro-row">
           <p class="chat-intro">Search loaded messages across all chats. <span id="chat-paused-pill" class="badge badge-muted" hidden>Paused</span></p>
           <div class="cache-about" id="cache-about">

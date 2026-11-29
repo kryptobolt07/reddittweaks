@@ -501,15 +501,18 @@
       }
       const width=this.container.getBoundingClientRect().width;this.layoutWidth=width;if(this.hiddenHeader)this.syncHeaderSearch();
       if(this.kind==='messages' && width>0 && width<=440)compact=true;
-      this.host.toggleAttribute('data-rcs-compact',compact);
-      this.triggerHost?.toggleAttribute('data-rcs-compact',compact);this.headerActions?.sync();
+      if(this.host.hasAttribute('data-rcs-compact')!==compact)this.host.toggleAttribute('data-rcs-compact',compact);
+      if(this.triggerHost && this.triggerHost.hasAttribute('data-rcs-compact')!==compact)this.triggerHost.toggleAttribute('data-rcs-compact',compact);
+      this.headerActions?.sync(width);
       if(this.kind==='messages'){const appearance=[...controls.values(),...[...retainedLists.values()].map(value=>value.control)].find(control=>control.host?.getAttribute('data-rcs-ui')==='list' && control.nativeAppearance)?.nativeAppearance;if(appearance && appearance!==this.nativeAppearance){for(const key of Object.keys(this.nativeAppearance || {}))if(!(key in appearance))this.host.style.removeProperty(key);for(const [key,value]of Object.entries(appearance))this.host.style.setProperty(key,value);this.nativeAppearance=appearance;}}
     }
     sync() {
       this.updateLayout();
       // Hydration can finish after document_idle; align the search bar once the
       // real header and virtual scroller arrive instead of leaving it above Chats.
-      this.syncHeaderSearch();const point=A.mountPoint(this.container,this.kind==='messages' ? A.selectors.header : 'rs-room-list-header');if(this.hiddenHeader){point.before=this.hiddenHeader.header;point.ready=true;}this.host.hidden=point.ready===false || Boolean(this.trigger && this.bar.hidden);
+      this.syncHeaderSearch();const point=A.mountPoint(this.container,this.kind==='messages' ? A.selectors.header : 'rs-room-list-header');if(this.hiddenHeader){point.before=this.hiddenHeader.header;point.ready=true;}
+      const nextHidden=point.ready===false || Boolean(this.trigger && this.bar.hidden);
+      if(this.host.hidden!==nextHidden)this.host.hidden=nextHidden;
       if(point.before!==this.host && (this.host.parentNode!==point.parent || this.host.nextSibling!==point.before)) point.parent.insertBefore(this.host,point.before);
       A.syncSearchLayer?.(this.container,this.host,this.kind==='messages'?A.selectors.header:'rs-room-list-header, rs-rooms-nav-filter');
       if (this.kind === 'list') {
@@ -919,12 +922,14 @@
       idle=true;probeAt=Date.now()+probeDelay;probeDelay=Math.min(probeDelay*2,maxProbeDelay);return;
     }
     idle=false;probeDelay=1800;
-    const liveRoots = new Set(roots);
+    const observedRoots = A.structuralChatRoots ? A.structuralChatRoots(roots) : roots;
+    const liveRoots = new Set(observedRoots);
     for (const [root, observer] of observed) if (!liveRoots.has(root)) { observer.disconnect(); root.removeEventListener('scroll',nativeScroll,true); observed.delete(root); }
-    for (const root of roots) if (!observed.has(root)) {
+    for (const root of observedRoots) if (!observed.has(root)) {
       const observer = new MutationObserver(mutationsChanged);
       root.addEventListener('scroll',nativeScroll,{capture:true,passive:true});
-      observer.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['room','room-id','channel-id','data-room-id','data-id','data-rcs-event-id','data-rcs-sender','data-rcs-author-self','hidden','selected','style','class']}); observed.set(root,observer);
+      // Omit style/class/characterData so virtual-scroll transforms and typing don't wake refresh() on every frame.
+      observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['room','room-id','channel-id','data-room-id','data-id','data-rcs-event-id','data-rcs-sender','data-rcs-author-self','hidden','selected','aria-selected','aria-current']}); observed.set(root,observer);
     }
     const find = selector => [...new Set(roots.flatMap(root => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)]))];
     const lists = find(A.selectors.list).filter(A.visible);
@@ -993,9 +998,16 @@
     refresh();
   }
   // Shadow roots attached after an element is inserted don't emit DOM mutations.
-  // A modest discovery heartbeat covers delayed Lit hydration without patching Reddit.
-  // The heartbeat's refresh returns immediately while the probe back-off applies, so it is a bare timer wake on pages without chat.
-  const heartbeat = setInterval(()=>{if(!chatEnabled)return;if(scrollActive())schedule();else refresh();},1800);
+  // A modest discovery heartbeat covers delayed Lit hydration; once chat is mounted and healthy it skips redundant work.
+  let steadyTicks=0;
+  const heartbeat = setInterval(()=>{
+    if(!chatEnabled || document.hidden)return;
+    if(controls.size && [...controls.values()].every(c=>c.container.isConnected && c.host.isConnected)){
+      if(++steadyTicks<10)return;
+      steadyTicks=0;
+    }else steadyTicks=0;
+    if(scrollActive())schedule();else refresh();
+  },1800);
   const observer = new MutationObserver(records => {
     if (chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) mutationsChanged(records);
   });
@@ -1003,22 +1015,33 @@
   document.addEventListener('visibilitychange',schedule);
   // Reddit's page world announces chat components as they connect.
   for(const name of ['rcs-chat-present','rcs-chat-starting'])document.addEventListener(name,()=>{if(!chatEnabled)return;wakeProbe();schedule();});
-  let onChatSettings=null;
+  let onChatSettings=null,fasterChatSync=false;
+  const publishChatSync=value=>{
+    fasterChatSync=value===true;
+    document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings',{detail:fasterChatSync}));
+  };
+  const onChatSyncReady=()=>document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings',{detail:fasterChatSync}));
+  document.addEventListener('rcs-chat-sync-ready',onChatSyncReady);
   if(globalThis.chrome?.runtime?.id && chrome.runtime.sendMessage){
     onChatSettings=(message,sender)=>{
       if(sender?.id===chrome.runtime.id && message?.scope==='rt-posts' && message.action==='settings-changed'){
         setChatEnabled(message.settings?.chatSearch!==false);
+        publishChatSync(message.settings?.fasterChatSync);
       }
     };
     try{chrome.runtime.onMessage?.addListener(onChatSettings);}catch{}
     (globalThis.RCSChatStartup?.getSettings?.() || Promise.resolve().then(()=>chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}))).then(response=>{
-      if(!stopped && response?.ok)setChatEnabled(response.settings?.chatSearch!==false);
+      if(!stopped && response?.ok){
+        setChatEnabled(response.settings?.chatSearch!==false);
+        publishChatSync(response.settings?.fasterChatSync);
+      }
     },()=>{}).finally(()=>globalThis.RCSChatStartup?.finishSettings?.());
   }
   globalThis.RCSContent=Object.freeze({setEnabled:setChatEnabled,isEnabled:()=>chatEnabled});
   window.addEventListener('pagehide',event => {
     if (event.persisted) return;
     stopped = true; clearInterval(heartbeat);observer.disconnect();
+    document.removeEventListener('rcs-chat-sync-ready',onChatSyncReady);
     if(onChatSettings)try{chrome.runtime?.onMessage?.removeListener(onChatSettings);}catch{}
     teardownChatUI();
     index.clear();
