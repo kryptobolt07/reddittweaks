@@ -11,7 +11,6 @@
         "https://*.reddit.com/*"
       ],
       "all_frames": true,
-      "match_about_blank": true,
       "run_at": "document_start",
       "world": "MAIN",
       "js": [
@@ -27,7 +26,6 @@
         "https://*.reddit.com/*"
       ],
       "all_frames": true,
-      "match_about_blank": true,
       "run_at": "document_start",
       "js": [
         "adapter.js",
@@ -46,7 +44,6 @@
         "https://*.reddit.com/*"
       ],
       "all_frames": true,
-      "match_about_blank": true,
       "run_at": "document_idle",
       "js": [
         "room-header-actions.js",

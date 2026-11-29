@@ -12,15 +12,42 @@
     introduction: 'rs-room-info',
     scroller: 'rs-virtual-scroll-dynamic, rs-virtual-scroll, [data-testid="message-scroller"]'
   };
+  // Traverse element children directly instead of querySelectorAll('*') to avoid allocating
+  // Blink NodeLists on every shadow root during chat scans.
   function roots(root) {
-    const output = root.shadowRoot ? [root,root.shadowRoot] : [root];
+    if (!root) return [];
+    const output = [];
+    const seen = new Set();
+    const push = part => { if (part && !seen.has(part)) { seen.add(part); output.push(part); } };
+    push(root);
+    if (root.shadowRoot) push(root.shadowRoot);
     for (let i = 0; i < output.length; i++) {
-      for (const element of output[i].querySelectorAll('*')) {
-        if (element.hasAttribute('data-rcs-ui')) continue;
-        if (element.shadowRoot) output.push(element.shadowRoot);
+      const stack = [output[i].firstElementChild];
+      while (stack.length) {
+        const element = stack.pop();
+        if (!element) continue;
+        if (element.nextElementSibling) stack.push(element.nextElementSibling);
+        if (element.hasAttribute?.('data-rcs-ui')) continue;
+        if (element.shadowRoot) push(element.shadowRoot);
+        if (element.firstElementChild) stack.push(element.firstElementChild);
       }
     }
     return output;
+  }
+  const structuralTags = new Set([
+    'rs-app', 'rs-rooms-nav', 'rs-room-list', 'rs-room-list-panel',
+    'rs-room', 'rs-timeline', 'rs-virtual-scroll', 'rs-virtual-scroll-dynamic',
+    'rs-room-list-header', 'rs-rooms-nav-filter'
+  ]);
+  // Exclude leaf widget shadow roots (timeline events, icons, poppers, badges) from broad observers.
+  function structuralChatRoots(list = chatRoots()) {
+    return list.filter(root => {
+      const host = root?.host || root;
+      const tag = host?.localName || '';
+      if (!tag || structuralTags.has(tag)) return true;
+      if (host.matches?.('[data-testid="chat-room-list"], [data-testid="chat-room"], reddit-chat-host')) return true;
+      return !tag.startsWith('rs-') && !tag.startsWith('faceplate-') && !tag.startsWith('rpl-') && !tag.startsWith('shreddit-');
+    });
   }
   const shellCandidates = 'shreddit-app > div, body > div, reddit-chat-host > div';
   // A node that may be (part of) chat: a chat element, or a shadow-root div where the floating shell lives.
@@ -45,7 +72,30 @@
     return [...new Set(scopes.flatMap(roots))];
   }
   function queryAll(selector, root = document) { return roots(root).flatMap(part => [...part.querySelectorAll(selector)]); }
-  const query = (selector, root) => queryAll(selector, root)[0] ?? null;
+  // Short-circuit on the first match with querySelector (0 NodeList allocations, lazy shadow traversal).
+  function query(selector, root = document) {
+    if (!root) return null;
+    const queue = [];
+    const seen = new Set();
+    const push = part => { if (part && !seen.has(part)) { seen.add(part); queue.push(part); } };
+    push(root);
+    if (root.shadowRoot) push(root.shadowRoot);
+    for (let i = 0; i < queue.length; i++) {
+      const part = queue[i];
+      const hit = part.querySelector(selector);
+      if (hit) return hit;
+      const stack = [part.firstElementChild];
+      while (stack.length) {
+        const element = stack.pop();
+        if (!element) continue;
+        if (element.nextElementSibling) stack.push(element.nextElementSibling);
+        if (element.hasAttribute?.('data-rcs-ui')) continue;
+        if (element.shadowRoot) push(element.shadowRoot);
+        if (element.firstElementChild) stack.push(element.firstElementChild);
+      }
+    }
+    return null;
+  }
   function text(element) {
     if (!element) return '';
     if (element.nodeType === 3) return element.textContent;
@@ -61,10 +111,11 @@
     }).join(' ').replace(/\s+/g, ' ').trim();
   }
   function visible(element) {
-    if (!element.isConnected) return false;
+    if (!element?.isConnected) return false;
     for (let current = element; current; current = current.parentElement || current.getRootNode().host) {
+      if (current.hidden || current.style?.display === 'none' || current.style?.visibility === 'hidden') return false;
       const style = getComputedStyle(current);
-      if (current.hidden || style.display === 'none' || style.visibility === 'hidden') return false;
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
     }
     return true;
   }
@@ -287,5 +338,5 @@
     messageHighlight=new Highlight(...ranges);CSS.highlights.set('rcs-message-match',messageHighlight);const current=messageHighlight;
     highlightTimer=setTimeout(()=>{if(CSS.highlights.get('rcs-message-match')===current)CSS.highlights.delete('rcs-message-match');},2400);
   }
-  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, scrollContainer});
+  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, structuralChatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, scrollContainer});
 })();

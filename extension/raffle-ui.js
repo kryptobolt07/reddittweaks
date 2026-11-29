@@ -117,7 +117,7 @@
       };
       document.addEventListener('pointerdown',this.onPress,true);document.addEventListener('keydown',this.onPress,true);
       // Fetch the Reddit Raffler status as ⋯ is hovered or focused, so the menu usually opens with it already known.
-      this.onNear=event=>{if(!this.enabled)return;const menu=event.composedPath?.().find(node=>node?.tagName==='SHREDDIT-POST-OVERFLOW-MENU');if(menu)this.menuStatus(menu);};
+      this.onNear=event=>{if(!this.enabled)return;const target=event.target;let menu=target?.tagName==='SHREDDIT-POST-OVERFLOW-MENU'?target:target?.closest?.('shreddit-post-overflow-menu');if(!menu && target?.shadowRoot)menu=event.composedPath?.().find(node=>node?.tagName==='SHREDDIT-POST-OVERFLOW-MENU');if(menu)this.menuStatus(menu);};
       document.addEventListener('pointerover',this.onNear,true);document.addEventListener('focusin',this.onNear,true);
       this.ready=this.loadSettings();
     }

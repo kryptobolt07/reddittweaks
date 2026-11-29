@@ -160,8 +160,9 @@
   const cardSelector='[data-testid="user-hover-card"]';
   function linkSuspendedCards(doc,records){
     const cards=new Set();
-    if(Array.isArray(records)){for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches(cardSelector))cards.add(node);for(const card of node.querySelectorAll?.(cardSelector) || [])cards.add(card);}}
+    if(Array.isArray(records)){for(const record of records){if(!record.addedNodes.length)continue;for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches(cardSelector))cards.add(node);else if(node.firstElementChild)for(const card of node.querySelectorAll(cardSelector))cards.add(card);}}}
     else for(const card of doc.querySelectorAll(cardSelector))cards.add(card);
+    if(!cards.size)return;
     for(const card of cards){
       if(card.dataset.rtProfileLinked || !(card.querySelector('img[src*="suspended-snoo"]') || /\bAccount suspended\b/i.test(card.textContent)))continue;
       const label=card.querySelector('span.font-bold.text-18'),handle=card.querySelector('span.truncate[dir]')?.textContent.trim().replace(/^u\//i,'');

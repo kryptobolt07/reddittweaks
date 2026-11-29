@@ -48,7 +48,8 @@
     const frame=A.query('.container,a',scope) || scope,anchor=preview || A.query(A.selectors.name,scope) || frame;
     if(getComputedStyle(frame).position==='static')setAttribute(scope,frame,'style',(frame.getAttribute('style') || '')+';position:relative;',person.id);
     const box=anchor.getBoundingClientRect(),outer=frame.getBoundingClientRect();
-    badge.style.cssText+='position:absolute;inset-inline-end:12px;margin:0;top:'+Math.max(0,Math.round(box.top-outer.top+(box.height-iconSize)/2))+'px;';
+    badge.style.position='absolute';badge.style.insetInlineEnd='12px';badge.style.margin='0';
+    badge.style.top=Math.max(0,Math.round(box.top-outer.top+(box.height-iconSize)/2))+'px';
     // Keep the preview's text clear of the icon without changing its box.
     if(preview && !patchedPadding(scope,preview))setAttribute(scope,preview,'style',(preview.getAttribute('style') || '')+';padding-inline-end:'+(iconSize+16)+'px;box-sizing:border-box;',person.id);
     if(badge.parentNode!==frame)frame.append(badge);

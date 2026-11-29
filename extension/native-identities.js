@@ -4,13 +4,14 @@
   const hookTargets=new WeakMap(),hookRefs=new Set();
   const hookRegistry=new FinalizationRegistry(ref=>hookRefs.delete(ref));
   let contextProvider=null,identityClient=null,identityAccount='',pending=false;
-  let eventBinder=null;const boundEventHosts=new WeakSet();
+  let eventBinder=null;const boundEventHosts=new WeakSet(),announcedApps=new WeakSet();
   const placeholder=value=>typeof value==='string' && ['[deleted]','Someone'].includes(value.trim());
   // "…" only covers a short recovery window; after that Reddit's own label shows.
   const pendingMs=6000;let pendingSince=0,pendingTimer=null;
   const waiting=()=>pending && Date.now()-pendingSince<pendingMs;
   function refreshHosts() {
-    for(const host of contextProvider?.()?.all('*') || [])if(host.isConnected && host.tagName.startsWith('RS-'))host.requestUpdate?.();
+    const ctx=contextProvider?.();
+    for(const host of ctx?.rsHosts || ctx?.all('*') || [])if(host.isConnected && host.tagName.startsWith('RS-'))host.requestUpdate?.();
   }
   function setPending(value){
     const next=Boolean(value);if(next && !pending)pendingSince=Date.now();pending=next;clearTimeout(pendingTimer);
@@ -52,7 +53,8 @@
         host.updated=function(...args){const result=updated.apply(this,args);try{binder(this);}catch{}return result;};boundEventHosts.add(host);
       }
     }
-    if(host.tagName==='RS-APP')document.dispatchEvent(new CustomEvent('rcs-chat-starting'));
+    // Announce each rs-app instance once; re-emitting on every update() loops content.js refresh().
+    if(host.tagName==='RS-APP' && !announcedApps.has(host)){announcedApps.add(host);document.dispatchEvent(new CustomEvent('rcs-chat-starting'));}
     let installed=false;
     for(const users of [host.users,host.usersController]) {
       installed=hook(users,'getDisplayName',function(original,args){
@@ -105,7 +107,8 @@
       try{if(name.startsWith('rs-'))prepare(constructor);}catch{ /* Let Reddit register future incompatible components normally. */ }
       return define.call(this,name,constructor,...args);
     };
-    for(const host of getContext().all('*').filter(e=>e.tagName.startsWith('RS-')))bindHost(host);
+    const initial=getContext();
+    for(const host of initial.rsHosts || initial.all('*').filter(e=>e.tagName.startsWith('RS-')))bindHost(host);
   }
   function clear() {
     owner='';people.clear();rooms.clear();signature='';setPending(false);identityClient=null;identityAccount='';stateNames.clear();seenPlaceholder.clear();
@@ -147,7 +150,7 @@
     people=new Map((Array.isArray(request.people)?request.people:[]).filter(p=>valid(p?.id) && /^[A-Za-z0-9_-]{3,20}$/.test(p.name || '')).map(p=>{const avatar=safeAvatar(p.avatar),previous=people.get(p.id);return [p.id,previous?.name===p.name && previous.avatar===avatar?previous:{name:p.name,avatar,avatarView:{src:avatar,isSnoovatar:false}}];}));
     rooms=new Map((Array.isArray(request.rooms)?request.rooms:[]).filter(r=>typeof r?.id==='string' && r.id.length<=1000 && people.has(r.person)).map(r=>[r.id,people.get(r.person)]));
     const next=JSON.stringify([[...people],[...rooms]]),changed=pending!==Boolean(request.restoring) || signature!==next;signature=next;setPending(request.restoring);
-    const hosts=ctx.all('*').filter(e=>e.tagName.startsWith('RS-'));
+    const hosts=ctx.rsHosts || ctx.all('*').filter(e=>e.tagName.startsWith('RS-'));
     for(const host of hosts) {
       const installed=bindHost(host);
       if(changed || installed)host.requestUpdate?.();

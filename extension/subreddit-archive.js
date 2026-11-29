@@ -161,7 +161,18 @@
       this.onKey=event=>{if(event.key==='Escape' && this.openMenuEl){const button=this.openMenuEl.parentElement.querySelector('button');this.closeMenus();button?.focus({preventScroll:true});}};
       document.addEventListener('click',this.onDocClick,true);document.addEventListener('keydown',this.onKey,true);
       if(observe){
-        this.observer=new MutationObserver(records=>this.scan(records));this.observer.observe(document.documentElement,{childList:true,subtree:true});
+        this.pendingRecords=[];this.scanQueued=false;
+        this.observer=new MutationObserver(records=>{
+          if(this.dead || this.enabled===null)return;
+          if(!this.enabled && !this.mounted && !this.search && !this.avatarWatching.size)return;
+          let hasElement=false;
+          for(const record of records){if(record.addedNodes.length || record.removedNodes.length){for(const node of record.addedNodes)if(node.nodeType===1){hasElement=true;break;}if(!hasElement)for(const node of record.removedNodes)if(node.nodeType===1){hasElement=true;break;}}if(hasElement)break;}
+          if(!hasElement)return;
+          if(this.pendingRecords.length<200)this.pendingRecords.push(...records);else this.pendingRecords=null;
+          if(this.scanQueued)return;
+          this.scanQueued=true;
+          queueMicrotask(()=>{this.scanQueued=false;const batch=this.pendingRecords;this.pendingRecords=[];if(!this.dead)this.scan(batch || undefined);});
+        });this.observer.observe(document.documentElement,{childList:true,subtree:true});
         window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);
         this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1'])this.loadSettings();};
         this.onSettingsMessage=message=>{if(message?.scope==='rt-posts' && message.action==='settings-changed')this.loadSettings();};

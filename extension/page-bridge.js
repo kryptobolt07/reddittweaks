@@ -50,10 +50,27 @@
   const histories=new RCSHistoryStore(20,room=>document.dispatchEvent(new CustomEvent('rcs-history-changed',{detail:JSON.stringify({owner:room.owner,roomId:room.roomId,evicted:true})})));
   const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
   function problem(message) {const error=new Error(message);error.rcsMessage=message;return error;}
-  function descendants(scope) {
-    const roots = scope.shadowRoot ? [scope,scope.shadowRoot] : [scope];
-    for (let i=0;i<roots.length;i++) for (const element of roots[i].querySelectorAll('*')) {
-      if (element.shadowRoot && !element.hasAttribute('data-rcs-ui')) roots.push(element.shadowRoot);
+  const userHostTags = new Set(['rs-rooms-nav-room','rs-room','rs-room-info','rs-timeline-event','rs-room-settings']);
+  // Walk element children directly instead of querySelectorAll('*') to avoid Oilpan NodeList churn.
+  function descendants(scope, rsHosts = null, seenRoots = null, seenHosts = null) {
+    if (!scope) return [];
+    const roots = [], rootSet = seenRoots || new Set(), hostSet = seenHosts || (rsHosts ? new Set() : null);
+    const pushRoot = part => { if (part && !rootSet.has(part)) { rootSet.add(part); roots.push(part); } };
+    const noteHost = el => { if (rsHosts && el.localName?.startsWith('rs-') && !hostSet.has(el)) { hostSet.add(el); rsHosts.push(el); } };
+    noteHost(scope);
+    pushRoot(scope);
+    if (scope.shadowRoot) pushRoot(scope.shadowRoot);
+    for (let i = 0; i < roots.length; i++) {
+      const stack = [roots[i].firstElementChild];
+      while (stack.length) {
+        const element = stack.pop();
+        if (!element) continue;
+        if (element.nextElementSibling) stack.push(element.nextElementSibling);
+        if (element.hasAttribute?.('data-rcs-ui')) continue;
+        noteHost(element);
+        if (element.shadowRoot) pushRoot(element.shadowRoot);
+        if (element.firstElementChild) stack.push(element.firstElementChild);
+      }
     }
     return roots;
   }
@@ -61,20 +78,22 @@
     const direct = document.querySelector('rs-app');
     const isShell=element=>element.shadowRoot?.querySelector('#resizable, button[aria-label="Maximize chat view"]');
     const shells = [...document.querySelectorAll('shreddit-app > div, body > div, reddit-chat-host > div')].filter(isShell);
-    const roots = [...new Set([...(direct ? descendants(direct) : []),...shells.flatMap(descendants)])];
+    const rootSet = new Set(), hostSet = new Set(), roots = [], rsHosts = [];
+    for (const scope of [...(direct ? [direct] : []), ...shells]) roots.push(...descendants(scope, rsHosts, rootSet, hostSet));
     const all = selector => [...new Set(roots.flatMap(root => [...root.querySelectorAll(selector)]))];
-    const find = selector => all(selector)[0];
-    let matrix = find('rs-matrix-client');
+    const find = selector => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return undefined; };
+    let matrix = rsHosts.find(host => host.localName === 'rs-matrix-client') || find('rs-matrix-client');
     if(!matrix){
       // Older layouts can mount the floating shell below an extra wrapper.
-      for(const shell of document.querySelectorAll('div'))if(!shells.includes(shell) && isShell(shell))roots.push(...descendants(shell));
-      matrix=find('rs-matrix-client');
+      for(const shell of document.querySelectorAll('div'))if(!shells.includes(shell) && isShell(shell))roots.push(...descendants(shell, rsHosts, rootSet, hostSet));
+      matrix = rsHosts.find(host => host.localName === 'rs-matrix-client') || find('rs-matrix-client');
     }
-    const userHosts = all('rs-rooms-nav-room,rs-room,rs-room-info,rs-timeline-event,rs-room-settings');
+    const userHosts = rsHosts.filter(host => userHostTags.has(host.localName));
     const users = userHosts.flatMap(host=>[host.users,host.usersController,host.roomController?.users])
       .find(controller=>typeof controller?.getRedditUserById==='function');
     for(const host of userHosts)if(host.localName==='rs-timeline-event')try{stampNativeEvent(host,matrix?.client || liveClient());}catch{ /* Future native models must fail open. */ }
-    return {client:matrix?.client,matrix,users,history:find('rs-history'),all};
+    const history = rsHosts.find(host => host.localName === 'rs-history') || find('rs-history');
+    return {client:matrix?.client,matrix,users,history,all,rsHosts};
   }
   function stampNativeEvent(host,client=liveClient()) {
     const value=host.event,raw=value?.event || value,id=value?.getId?.() || raw?.event_id,sender=value?.getSender?.() || raw?.sender,owner=client?.getUserId?.();
@@ -879,14 +898,21 @@
   function nativeBindings(ctx,request) {
     RCSNativeIdentities.update(ctx,request);
     const attribute=(element,key,value)=>{if(value && element.getAttribute(key)!==value)element.setAttribute(key,value);else if(!value)element.removeAttribute(key);};
-    for(const row of ctx.all('rs-rooms-nav-room, rs-room-list-item')) {
+    const rows = ctx.rsHosts ? ctx.rsHosts.filter(el => el.localName==='rs-rooms-nav-room' || el.localName==='rs-room-list-item') : ctx.all('rs-rooms-nav-room, rs-room-list-item');
+    for(const row of rows) {
       attribute(row,'data-rcs-room-id',row.room?.roomId || row.roomId || row.getAttribute('room-id') || row.getAttribute('room'));
     }
-    for(const room of ctx.all('rs-room')) {
+    const rooms = ctx.rsHosts ? ctx.rsHosts.filter(el => el.localName==='rs-room') : ctx.all('rs-room');
+    for(const room of rooms) {
       attribute(room,'data-rcs-room-id',room.roomId || room.roomController?.roomId || room.getAttribute('room-id') || room.getAttribute('room'));
-      for(const event of descendants(room).flatMap(root=>[...root.querySelectorAll('rs-timeline-event')])) {
-        stampNativeEvent(event,ctx.client);
+      if(!ctx.rsHosts) {
+        for(const event of descendants(room).flatMap(root=>[...root.querySelectorAll('rs-timeline-event')])) {
+          stampNativeEvent(event,ctx.client);
+        }
       }
+    }
+    if(ctx.rsHosts) {
+      for(const event of ctx.rsHosts) if(event.localName==='rs-timeline-event') stampNativeEvent(event,ctx.client);
     }
     return {owner:ctx.client.getUserId()};
   }
@@ -1770,22 +1796,23 @@
   // A connecting native component wakes discovery; the heartbeat covers delayed hydration.
   let chatSeen=false,observeTicks=1,skipTicks=0;
   const observeNativeClient=(discover=false)=>{
-    let present=false;
+    let present=false,steady=false;
     try{
       const client=liveClient();
       if(!client && watchedClient)detachNativeClient();
-      if(client && !discover){present=true;announceNativeCache(watchBinding);}
+      if(client && (!discover || watchedHost?.isConnected)){present=true;steady=Boolean(watchedHost?.isConnected);announceNativeCache(watchBinding);}
       else{
         const ctx=context();present=Boolean(ctx.matrix) || Boolean(client);
-        if(ctx.client?.getUserId?.()){watchDirectory(ctx);announceNativeCache(ctx);}
+        if(ctx.client?.getUserId?.()){watchDirectory(ctx);announceNativeCache(ctx);steady=Boolean(watchedHost?.isConnected);}
       }
     }catch{ /* Native discovery is optional and fail open. */ }
-    observeTicks=present ? 1 : Math.min(observeTicks*2,20);skipTicks=observeTicks-1;
+    // Back off once attached or absent; disconnectedCallback/connectedCallback wake discovery immediately.
+    observeTicks=present && !steady ? 1 : Math.min(observeTicks*2,20);skipTicks=observeTicks-1;
   };
   const noteChat=name=>{
     if(!chatSeen){chatSeen=true;document.dispatchEvent(new CustomEvent('rcs-chat-present'));}
     else if(name!=='rs-matrix-client')return;
-    observeTicks=1;setTimeout(()=>observeNativeClient(true),0);
+    observeTicks=1;skipTicks=0;setTimeout(()=>observeNativeClient(true),0);
   };
   if(globalThis.customElements?.define) {
     const define=customElements.define;
@@ -1808,8 +1835,9 @@
     };
   }
   setTimeout(observeNativeClient,0);
-  setInterval(()=>{if(skipTicks>0)skipTicks--;else observeNativeClient();},1500);
-  document.addEventListener('rcs-chat-starting',()=>{chatSeen=true;observeNativeClient(true);});
+  setInterval(()=>{if(document.hidden)return;if(skipTicks>0)skipTicks--;else observeNativeClient();},1500);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden && !liveClient()){observeTicks=1;skipTicks=0;observeNativeClient();}});
+  document.addEventListener('rcs-chat-starting',()=>{chatSeen=true;if(!liveClient()){observeTicks=1;skipTicks=0;observeNativeClient(true);}});
   document.addEventListener(requestEvent,async event => {
     let request;
     try { request=JSON.parse(event.detail); } catch { return; }
