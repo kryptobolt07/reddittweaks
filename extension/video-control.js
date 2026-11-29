@@ -7,7 +7,8 @@
  'use strict';
  if(globalThis.RTVideoControl || window.top!==window)return;
  const Overlay=globalThis.RTVideoOverlay;
- const PLAYERS='shreddit-player, shreddit-player-2',GESTURE_MS=1500,HOVER_MS=300,LEAVE_MS=250,FADE_MS=200,IN_VIEW=0.6,DWELL_MS=600,AUTOPLAY_MS=150,PROBE_MS=2500,HOLD_2X_MOUSE_MS=300,HOLD_2X_TOUCH_MS=350,HOLD_PREVIEW_MS=300,PREF_KEY='rt-video-autoplay-v1',PREF_TTL=3600000,CONTINUE_KEY='rt-video-continue-v1',CONTINUE_MS=12000,VOLUME_KEY='rt-video-volume-v1',DIRECT_PREPARE_MS=1500,DIRECT_TRIAL_MS=250,HELLO_MS=3500,PLAY_SETTLE_MS=1500,EMBED_TRIAL_MS=1500,PREVIEW_STALL_MS=4000;
+ const PLAYERS='shreddit-player, shreddit-player-2',GESTURE_MS=1500,HOVER_MS=300,LEAVE_MS=250,FADE_MS=200,IN_VIEW=0.6,DWELL_MS=600,AUTOPLAY_MS=150,PROBE_MS=2500,HOLD_2X_MOUSE_MS=300,HOLD_2X_TOUCH_MS=350,HOLD_RING_MS=90,HOLD_PREVIEW_MS=300,PREF_KEY='rt-video-autoplay-v1',PREF_TTL=3600000,CONTINUE_KEY='rt-video-continue-v1',CONTINUE_MS=12000,VOLUME_KEY='rt-video-volume-v1',DIRECT_PREPARE_MS=1500,DIRECT_TRIAL_MS=250,HELLO_MS=3500,PLAY_SETTLE_MS=1500,EMBED_TRIAL_MS=1500,PREVIEW_STALL_MS=4000;
+ const UI_CONTROL_SEL='reddit-header-small,reddit-header-large,reddit-search-small,reddit-search-large,faceplate-search-input,dialog,[role="dialog"],[role="menu"],[role="menuitem"],button,a[href],input,textarea,[data-rt-ui="feed-sheet"]';
  const COMMENT='shreddit-comment',MEDIA_NODES=PLAYERS+', '+COMMENT+' video';
  const commentOf=node=>node?.closest?.(COMMENT);
  const closedThread=node=>Boolean(commentOf(node) && node.closest('shreddit-comment[collapsed],details:not([open]),[hidden], [inert]'));
@@ -268,7 +269,7 @@
    this.revealedMediaGates=new WeakSet();
    this.miniDismissed=new WeakSet();this.mini=null;
    this.landing=landing ?? landingPost(this.win);this.direct=null;this.directEmbed=null;
-   this.endedAt=new WeakMap();this.hold2x=null;this.suppressClickUntil=-Infinity;
+   this.endedAt=new WeakMap();this.hold2x=null;this.suppressClickUntil=-Infinity;this.suppressClickTarget=null;
    this.savedVolume=null;this.volumeSaveTimer=null;
    this.readVolume=readVolume || (()=>readStoredVolume(this.win));
    this.saveVolume=saveVolume || (val=>writeStoredVolume(this.win,val));
@@ -290,7 +291,10 @@
      return;
     }
     if(event.type==='click' && event.button===0){
-     if(performance.now()<this.suppressClickUntil){event.preventDefault();event.stopImmediatePropagation();return;}
+     if(performance.now()<this.suppressClickUntil && (!this.suppressClickTarget || path.includes(this.suppressClickTarget))){
+      this.suppressClickUntil=-Infinity;this.suppressClickTarget=null;
+      event.preventDefault();event.stopImmediatePropagation();return;
+     }
      const gate=path.find(node=>node.matches?.(NSFW_GATE+'[blurred]'));
      const card=gate?.closest('shreddit-post[id]');
      if(card && gate.closest(POST_MEDIA) && nativeRevealButton(gate) && path.includes(gate.shadowRoot) &&
@@ -325,8 +329,10 @@
     if(!this.active || this.doc.hidden || !event.isTrusted && !globalThis.__rtVideoControlTest)return;
     if(event.type==='keydown' && (event.repeat || event.key==='Escape' || event.metaKey || event.ctrlKey || event.altKey))return;
     if(event.button>0 || event.isPrimary===false || this.holdPreview || this.hold2x)return;
-    // Taps on the selected player already have their own play and controls handlers.
-    if(event.composedPath().some(node=>node.matches?.(MEDIA_NODES+','+ANY_EMBED)))return;
+    // Taps on the selected player or on header/search/dialog/button UI controls are left alone.
+    const activationPath=event.composedPath();
+    if(activationPath.some(node=>node.matches?.(MEDIA_NODES+','+ANY_EMBED)))return;
+    if(event.type==='pointerup' && activationPath.some(node=>node.matches?.(UI_CONTROL_SEL)))return;
     if(!this.touch){
      if(this.previewNeedsActivation){this.previewNeedsActivation=false;this.recheckPointer();}
      return;
@@ -359,6 +365,7 @@
    // Phones, like YouTube's feed: a preview starts once scrolling has stopped for a moment.
    this.onScroll=()=>{
     if(this.hold2x && !this.hold2x.engaged)this.endHold2x(false);
+    if(this.holdPreview && !this.holdPreview.engaged)this.endHoldPreview(false);
     if(this.inView)this.settle();
     else if(this.pointer){this.win.clearTimeout(this.pointerTimer);this.pointerTimer=this.win.setTimeout(()=>this.recheckPointer(),150);}
     // At most once a frame, and not at all once a scan found no embed to start on this post.
@@ -767,8 +774,9 @@
    },isTouch?HOLD_2X_TOUCH_MS:HOLD_2X_MOUSE_MS);
    this.hold2x=state;
   }
-  // Search Media tab on touch: pressing and holding a clip plays it, muted, while the finger stays down; lifting stops
-  // it again unless it was already previewing. A finger that moves first is a scroll and cancels the hold.
+  // Search Media tab on touch: holding a clip shows the loading ring and preloads it in parallel; once the hold
+  // completes, muted playback latches on and keeps playing after lifting the finger. Holding a clip that is already
+  // playing toggles it off. Moving the finger first (a scroll) or lifting early cancels cleanly.
   startHoldPreview(event,path){
    this.endHoldPreview(false);
    if(event.button>0 || event.isPrimary===false || !this.touch || this.pending?.held || this.embedPending?.held)return;
@@ -777,22 +785,57 @@
    // Only the player's own sliders and sound button are excluded: the tile's link and the big Play button wrap the clip.
    if(path.slice(0,path.indexOf(player)).some(node=>node.matches?.(SOUND_CONTROL+',input,[role="slider"],vds-time-slider,media-time-range')))return;
    const video=this.video(player);
-   const state={player,x:event.clientX,y:event.clientY,engaged:false,keep:Boolean(video && !video.paused),timer:0};
+   const wasPlaying=Boolean(video && !video.paused);
+   const overlayBtn=player.shadowRoot?.querySelector?.('[data-rt-video-play]') || null;
+   const state={player,overlayBtn,x:event.clientX,y:event.clientY,engaged:false,wasPlaying,preloading:false,prevMuted:video?.muted,ringTimer:0,timer:0};
+   if(!wasPlaying){
+    state.ringTimer=this.win.setTimeout(()=>{
+     if(this.holdPreview!==state || this.dead || !player.isConnected)return;
+     state.preloading=true;
+     if(!state.overlayBtn)state.overlayBtn=player.shadowRoot?.querySelector?.('[data-rt-video-play]') || null;
+     Overlay.loading(state.overlayBtn,true);
+     this.attach(player);
+     const v=this.video(player);
+     if(v && v.paused){
+      state.prevMuted=v.muted;
+      v.muted=true;
+      if(v.preload==='none' || !v.preload)v.preload='auto';
+      player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+      if(v.readyState===0 && (v.currentSrc || v.getAttribute('src'))){try{v.load?.();}catch{}}
+     }
+    },HOLD_RING_MS);
+   }
    state.timer=this.win.setTimeout(()=>{
     if(this.holdPreview!==state || this.dead || !player.isConnected)return;
     state.engaged=true;
-    if(state.keep)return;
+    if(state.wasPlaying){
+     if(this.hovered===player)this.stopHover();
+     else{const v=this.video(player);if(v && !v.paused)v.pause();}
+     return;
+    }
     this.stopHover();this.hovered=player;this.viewing=false;
-    if(!this.startPreview(player))state.keep=true;
+    if(!this.startPreview(player,true))Overlay.loading(state.overlayBtn,false);
    },HOLD_PREVIEW_MS);
    this.holdPreview=state;
   }
   endHoldPreview(released=false){
    const state=this.holdPreview;if(!state)return;
-   this.holdPreview=null;this.win.clearTimeout(state.timer);
-   if(!state.engaged)return;
-   if(released)this.suppressClickUntil=performance.now()+500;
-   if(!state.keep && this.hovered===state.player)this.stopHover();
+   this.holdPreview=null;this.win.clearTimeout(state.ringTimer);this.win.clearTimeout(state.timer);
+   if(!state.engaged){
+    if(state.preloading){
+     Overlay.loading(state.overlayBtn,false);
+     const v=this.video(state.player);
+     if(v && v.paused && this.hovered!==state.player){
+      this.releaseMuted(state.player);
+      if(typeof state.prevMuted==='boolean')v.muted=state.prevMuted;
+     }
+    }
+    return;
+   }
+   if(released){
+    this.suppressClickUntil=performance.now()+500;
+    this.suppressClickTarget=state.player.closest(SEARCH_TILE) || state.player;
+   }
   }
   endHold2x(swallowClick=false){
    if(!this.hold2x)return;
@@ -802,7 +845,7 @@
     try{h.video.playbackRate=h.rate;}catch{}
     h.pill?.remove();
     if(h.host)h.host.style.position=h.hostPos || '';
-    if(swallowClick)this.suppressClickUntil=performance.now()+120;
+    if(swallowClick){this.suppressClickUntil=performance.now()+120;this.suppressClickTarget=h.player;}
    }
   }
   enterFullscreen(player,video){
@@ -1134,6 +1177,7 @@
    this.win.clearTimeout(this.hoverTimer);this.win.clearTimeout(this.leaveTimer);this.viewing=false;
    const player=this.hovered;
    this.hovered=null;
+   if(player)Overlay.loading(player.shadowRoot?.querySelector?.('[data-rt-video-play]'),false);
    const preview=player && this.previews.get(player);
    if(!preview?.active)return;
    preview.active=false;

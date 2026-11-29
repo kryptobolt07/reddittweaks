@@ -29,8 +29,10 @@
   const RETURN_RESTORE_MS = 900;
   const POST_SCROLL_WAIT_MS = 1200;
   const HOVER_PREVIEW_MS = 200;
-  // Touch: pressing and holding a clip plays it, muted, for as long as the finger stays down.
+  // Touch: holding a clip shows the loading ring and preloads it in parallel, then latches playback on until stopped.
+  const HOLD_RING_MS = 90;
   const HOLD_PREVIEW_MS = 300;
+  const UI_CONTROL_SEL = 'reddit-header-small, reddit-header-large, reddit-search-small, reddit-search-large, faceplate-search-input, dialog, [role="dialog"], [role="menu"], [role="menuitem"], button, a[href], input, textarea, [data-rt-ui="feed-sheet"]';
   const RETRY_CODES = new Set(['timeout', 'network-error']);
   const AUTO_PREVIEW_MS = 150;
   const DWELL_PREVIEW_MS = 600;
@@ -515,6 +517,7 @@
         if (this.host?.isConnected && this.state?.status === 'ready') this.renderHost();
       };
       this.onScrollPause = () => {
+        if (this.hold && !this.hold.engaged) this.endHold(false);
         if (this.hoveredPreview) this.checkVideoVisibility();
         if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
         // Embeds draw their players inside their own shadow roots, which the page observer can't see: look again for
@@ -600,6 +603,12 @@
       const nsfwChanged = (s.visualNsfw === true) !== this.nsfwDefault;
       this.nsfwDefault = s.visualNsfw === true;
       Model.setNsfwDefault?.(this.nsfwDefault);
+      if (nsfwChanged && this.host && this.state?.parsed) {
+        const reparsed = Model.parseVisualUrl(location.href);
+        if (reparsed?.active && reparsed.filters.nsfw !== this.state.parsed.filters?.nsfw) {
+          this.activeKey = '';
+        }
+      }
       const changed = nextEnabled !== this.enabled || nextMenu !== this.postMenuEnabled || nextLens !== this.mediaLensEnabled || nsfwChanged;
       this.enabled = nextEnabled;
       this.postMenuEnabled = nextMenu;
@@ -1374,7 +1383,7 @@
     async uploadAndSearch(fileOrUrl, { filters = null } = {}) {
       if (this.dead || !this.enabled) return;
       const onVisual = Boolean(Model.parseVisualUrl(location.href)?.active);
-      const nextFilters = filters || Model.parseVisualUrl(location.href)?.filters || {};
+      const nextFilters = filters || Model.parseVisualUrl(location.href)?.filters || { nsfw: this.nsfwDefault };
       const myGen = ++this.gen;
       this.stopPolling();
 
@@ -2468,7 +2477,7 @@
       catch { return ''; }
     }
 
-    makePlayerFrame(videoUrl, { mode = 'preview', time = 0, sound = false, deferred = false, gif = false, onMessage = null } = {}) {
+    makePlayerFrame(videoUrl, { mode = 'preview', time = 0, sound = false, deferred = false, preload = false, gif = false, onMessage = null } = {}) {
       const base = this.playerBase();
       if (!base) return null;
       const id = 'vp' + (++this.playerSeq);
@@ -2476,6 +2485,7 @@
       if (time > 0) params.set('t', time.toFixed(2));
       if (sound) params.set('sound', '1');
       if (deferred) params.set('deferred', '1');
+      if (preload) params.set('preload', '1');
       if (gif) params.set('gif', '1');
       const frame = make('iframe', mode === 'viewer' ? 'rt-vs-viewer-frame' : 'rt-vs-frame');
       frame.src = base + '#' + params.toString();
@@ -2623,13 +2633,14 @@
 
     // Plays one tile's clip muted and looping in place; starting another stops the first. Streams through a player
     // frame when it can, else downloads the clip as a blob: (bounded, see the broker).
-    startPreview(media, { delay = 0, manual = false } = {}) {
+    startPreview(media, { delay = 0, manual = false, preload = false } = {}) {
       if (!media?.matches(PREVIEW_TILE) || !media.isConnected) return;
       if (this.hoveredPreview?.media === media) {
-        if (manual) {
+        if (manual && !preload) {
           this.hoveredPreview.manual = true;
           this.hoveredPreview.cancelActivation?.();
-          this.hoveredPreview.retry?.();
+          if (this.hoveredPreview.preload) this.hoveredPreview.activate?.();
+          else this.hoveredPreview.retry?.();
         }
         return;
       }
@@ -2637,13 +2648,30 @@
       const videoUrl = media.dataset.videoUrl;
       const native = media.hasAttribute('data-rt-native-video');
       const overlay = media.querySelector('[data-rt-ui="native-media-play"], .rt-vs-video-mark');
-      const entry = { media, videoUrl, video: null, player: null, manual, timer: 0, overlay };
+      const entry = { media, videoUrl, video: null, player: null, manual, preload, playCommanded: false, timer: 0, overlay };
       this.hoveredPreview = entry;
       const playing = () => {
         if (this.hoveredPreview !== entry) return;
         entry.cancelActivation?.();
         Overlay.loading(overlay, false);
         media.dataset.previewing = 'playing';
+      };
+      entry.activate = () => {
+        if (this.dead || this.hoveredPreview !== entry || !media.isConnected) return;
+        entry.preload = false;
+        entry.manual = true;
+        if (media.dataset.previewing !== 'playing') {
+          media.dataset.previewing = 'loading';
+          Overlay.loading(overlay, true);
+        }
+        if (entry.player) {
+          if (entry.player.hello && !entry.playCommanded) {
+            entry.playCommanded = true;
+            this.commandPlayer(entry.player, 'play');
+          }
+          return;
+        }
+        if (entry.video && entry.retry) entry.retry();
       };
       const direct = sources => {
         if (this.dead || this.hoveredPreview !== entry || !media.isConnected) return;
@@ -2652,12 +2680,13 @@
         video.muted = true;
         video.loop = true;
         video.playsInline = true;
+        video.preload = 'auto';
         video.setAttribute('aria-hidden', 'true');
         entry.video = video;
         let index = 0;
         const next = () => {
           if (this.hoveredPreview !== entry) return;
-          if (++index < sources.length) { video.src = sources[index]; play(); }
+          if (++index < sources.length) { video.src = sources[index]; if (!entry.preload) play(); else { try { video.load?.(); } catch {} } }
           else this.previewFailed(entry);
         };
         const play = () => {
@@ -2674,7 +2703,8 @@
         video.src = sources[0];
         media.append(video);
         this.videoIO?.observe?.(media);
-        play();
+        if (entry.preload) { try { video.load?.(); } catch {} }
+        else play();
       };
       const viaBlob = async () => {
         try {
@@ -2700,6 +2730,7 @@
         }
         const player = this.makePlayerFrame(videoUrl, {
           mode: 'preview',
+          preload: entry.preload,
           onMessage: msg => {
             if (this.hoveredPreview !== entry) return;
             if (msg.type === 'unavailable' || msg.type === 'error') {
@@ -2708,8 +2739,14 @@
               viaBlob();
               return;
             }
-            if (msg.type === 'playing' || msg.type === 'time' && !msg.paused) playing();
-            else if (msg.type === 'blocked') this.waitForPreviewActivation(entry, () => {
+            if ((msg.type === 'hello' || msg.type === 'ready') && !entry.preload && !entry.playCommanded) {
+              entry.playCommanded = true;
+              this.commandPlayer(player, 'play');
+              return;
+            }
+            if (msg.type === 'playing' || msg.type === 'time' && !msg.paused) {
+              if (!entry.preload) playing();
+            } else if (msg.type === 'blocked' && !entry.preload) this.waitForPreviewActivation(entry, () => {
               Overlay.loading(overlay, true);
               this.commandPlayer(player, 'play');
             });
@@ -2736,6 +2773,7 @@
         if (!event.isTrusted && !globalThis.__rtVisualSearchTest) return;
         if (event.button > 0 || event.isPrimary === false || event.repeat ||
             event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.type === 'pointerup' && (event.composedPath?.() || []).some(node => node?.matches?.(UI_CONTROL_SEL))) return;
         cancel();
         if (!this.dead && this.hoveredPreview === entry && entry.media.isConnected) play();
       };
@@ -3062,7 +3100,12 @@
       }
       show(items[index], startTime);
       if (!list) pageVisual();
-      closeBtn.focus({ preventScroll: true });
+      if (globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches || (isPhone() && !canHover())) {
+        dialog.tabIndex = -1;
+        dialog.focus({ preventScroll: true });
+      } else {
+        closeBtn.focus({ preventScroll: true });
+      }
     }
 
     showViewerClip(stage, item, st, time, go) {
@@ -3474,12 +3517,14 @@
       }
       const styleBtn = (btn, size) => {
         // Shadow roots isolate page CSS, so style directly on the slotted button (Contract Rule 11).
-        btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;transition:background-color 120ms ease,color 120ms ease;`;
-        btn.addEventListener('pointerenter', () => {
+        btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,color 120ms ease;`;
+        btn.addEventListener('pointerenter', e => {
+          if (e.pointerType !== 'mouse') return;
           btn.style.backgroundColor = 'var(--color-secondary-background-hover,rgba(0,0,0,0.06))';
           btn.style.color = 'var(--color-neutral-content-strong,#181c1f)';
         });
-        btn.addEventListener('pointerleave', () => {
+        btn.addEventListener('pointerleave', e => {
+          if (e.pointerType !== 'mouse') return;
           btn.style.backgroundColor = 'transparent';
           btn.style.color = 'var(--color-neutral-content-weak,#576f76)';
         });
@@ -3493,7 +3538,7 @@
         styleBtn(btn, size);
         btn.append(lensIcon(size >= 40 ? 22 : 20));
         btn.addEventListener('pointerdown', e => {
-          e.preventDefault();
+          if (e.pointerType === 'mouse') e.preventDefault();
           e.stopPropagation();
         });
         btn.addEventListener('click', e => {
@@ -3696,31 +3741,43 @@
     }
 
     handlePointerDown(event) {
-      if (!this.enabled || !this.host?.isConnected) return;
-      // If user clicks outside open desktop menus, close them cleanly.
+      if (!this.enabled) return;
       const path = event.composedPath?.() || [];
-      if (this.openDropdown && !path.includes(this.openDropdown.menu) && !path.includes(this.openDropdown.trigger)) {
-        this.closeDropdown();
+      if (this.host?.isConnected) {
+        // If user clicks outside open desktop menus, close them cleanly.
+        if (this.openDropdown && !path.includes(this.openDropdown.menu) && !path.includes(this.openDropdown.trigger)) {
+          this.closeDropdown();
+        }
+        if (this.uploadPopover && !path.includes(this.uploadPopover.panel) && !path.includes(this.uploadPopover.anchor)) {
+          this.closeUploadPopover();
+        }
       }
-      if (this.uploadPopover && !path.includes(this.uploadPopover.panel) && !path.includes(this.uploadPopover.anchor)) {
-        this.closeUploadPopover();
-      }
-      if (event.pointerType === 'touch' || event.pointerType === 'pen') this.startHold(event, path);
+      if ((event.pointerType === 'touch' || event.pointerType === 'pen') && this.previewRoot()) this.startHold(event, path);
     }
 
-    // Press and hold a clip in the grid (touch): it plays, muted, while held and stops when the finger lifts. A clip
-    // that was already previewing keeps playing afterwards. Moving the finger first (a scroll) cancels the hold.
+    // Hold to activate preview (touch): after a brief hold threshold, shows the loading ring and preloads the clip in
+    // parallel; once the hold completes, playback latches on and continues after lifting the finger. Holding a clip
+    // that is already playing stops it. Moving the finger first (a scroll) or lifting early cancels cleanly.
     startHold(event, path) {
       this.endHold(false);
       if (event.button > 0 || event.isPrimary === false) return;
       const media = path.find(node => node?.matches?.(PREVIEW_TILE));
       if (!media || !this.previewRoot()?.contains(media) || path.some(node => node?.matches?.('.rt-vs-overlay-actions, .rt-vs-more-btn'))) return;
-      const hold = { media, x: event.clientX, y: event.clientY, engaged: false, keep: this.hoveredPreview?.media === media, timer: 0 };
+      const wasPlaying = this.hoveredPreview?.media === media && !this.hoveredPreview.preload;
+      const hold = { media, x: event.clientX, y: event.clientY, engaged: false, wasPlaying, preloading: false, ringTimer: 0, timer: 0 };
+      if (!wasPlaying) {
+        hold.ringTimer = setTimeout(() => {
+          if (this.hold !== hold || this.dead || !media.isConnected) return;
+          hold.preloading = true;
+          this.startPreview(media, { manual: true, preload: true });
+        }, HOLD_RING_MS);
+      }
       hold.timer = setTimeout(() => {
         if (this.hold !== hold || this.dead || !media.isConnected) return;
         hold.engaged = true;
         media.dataset.held = 'true';
-        if (this.hoveredPreview?.media !== media) this.startPreview(media, { manual: true });
+        if (hold.wasPlaying) this.stopVideoPreview();
+        else this.startPreview(media, { manual: true });
       }, HOLD_PREVIEW_MS);
       this.hold = hold;
     }
@@ -3729,15 +3786,20 @@
       const hold = this.hold;
       if (!hold) return;
       this.hold = null;
+      clearTimeout(hold.ringTimer);
       clearTimeout(hold.timer);
-      if (!hold.engaged) return;
+      if (!hold.engaged) {
+        if (hold.preloading && this.hoveredPreview?.media === hold.media && this.hoveredPreview.preload) {
+          this.stopVideoPreview();
+        }
+        return;
+      }
       delete hold.media.dataset.held;
       // The lift that ends a hold is not a tap on the result.
       if (released) {
         this.suppressClickUntil = performance.now() + 500;
         this.suppressClickTarget = hold.media.closest(NATIVE_MEDIA_TILE) || this.host;
       }
-      if (!hold.keep && this.hoveredPreview?.media === hold.media) this.stopVideoPreview();
     }
 
     handleDocClick(event) {

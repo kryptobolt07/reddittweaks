@@ -1251,9 +1251,25 @@ dialog.rt-vs-viewer::backdrop {
     pointer-events: auto;
   }
 
-  /* Press and hold previews a clip here too, so the long press must not select text or open the link menu. */
+  /* Responsive single-tap on interactive controls without double-tap zoom delay. */
+  .rt-vs-viewer-btn,
+  .rt-vs-viewer-nav,
+  .rt-vs-viewer-open,
+  .rt-vs-controls .rt-search-inline-filter,
+  .rt-vs-related-pill,
+  .rt-vs-more-btn,
+  .rt-vs-icon-btn,
+  .rt-vs-header-btn,
+  #search-results-page-tab-visual,
+  [data-rt-ui="native-media-expand"],
+  [data-rt-ui="visual-media-lens"] {
+    touch-action: manipulation;
+  }
+
+  /* Hold to activate preview here too, so the long press must not select text or open the link menu. */
   [data-id="search-media-post-unit"] shreddit-player,
-  [data-id="search-media-post-unit"] shreddit-player-2 {
+  [data-id="search-media-post-unit"] shreddit-player-2,
+  [data-id="search-media-post-unit"] [data-rt-native-video] {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;

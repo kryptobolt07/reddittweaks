@@ -10,6 +10,7 @@
   const src = params.get('src') || '';
   const mode = params.get('mode') === 'viewer' ? 'viewer' : 'preview';
   const deferred = mode === 'viewer' && params.get('deferred') === '1';
+  const preloadOnly = mode === 'preview' && params.get('preload') === '1';
   const id = (params.get('id') || '').slice(0, 40);
   const video = document.querySelector('video');
   let parentOrigin = '';
@@ -75,7 +76,7 @@
     }
   };
   video.addEventListener('playing', () => { playing(); post('playing'); });
-  if (!deferred) play();
+  if (!deferred && !preloadOnly) play();
 
   let last = 0;
   video.addEventListener('timeupdate', () => {

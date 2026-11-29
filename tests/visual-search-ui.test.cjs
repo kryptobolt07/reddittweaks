@@ -1199,7 +1199,7 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
   assert.match(read('visual-player.js'), /post\('swipe', \{ direction: dx < 0 \? 'next' : 'previous' \}\)/);
 });
 
-test('touch: pressing and holding a clip previews it while held; lifting stops it and is not a tap', async t => {
+test('touch: holding a clip shows loading ring and preloads in parallel, then latches playback on until stopped', async t => {
   const counter = { fetches: 0 };
   const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'play' }, sendImpl: clipSend(counter) });
   withFrames(W);
@@ -1207,7 +1207,8 @@ test('touch: pressing and holding a clip previews it while held; lifting stops i
   await flush();
   inView(W, D);
   const tile = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"]');
-  const img = tile.querySelector('.rt-vs-media img');
+  const media = tile.querySelector('.rt-vs-media');
+  const img = media.querySelector('img');
   const pointer = (type, target, x = 10) => target.dispatchEvent(new W.MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: 10 }));
   const down = target => { const e = new W.MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10 }); Object.defineProperty(e, 'pointerType', { value: 'touch' }); target.dispatchEvent(e); };
   // A moving finger is a scroll.
@@ -1216,16 +1217,37 @@ test('touch: pressing and holding a clip previews it while held; lifting stops i
   await wait(350);
   assert.equal(tile.querySelector('iframe'), null, 'a scroll starts nothing');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
-  // Holding still plays it.
+  // Lifting early after preload starts cancels cleanly without suppressing tap.
   down(img);
-  await wait(350);
-  assert.ok(tile.querySelector('iframe.rt-vs-frame'), 'held clip plays (even with Play only)');
+  await wait(130);
+  const preloadFrame = tile.querySelector('iframe.rt-vs-frame');
+  assert.ok(preloadFrame, 'holding past ring threshold starts preloading iframe in parallel');
+  assert.match(preloadFrame.src, /preload=1/, 'preload frame buffers without auto-playing yet');
+  assert.ok(media.querySelector('[data-rt-video-loading]'), 'loading ring shows while holding');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
-  assert.equal(tile.querySelector('iframe'), null, 'lifting stops it');
+  assert.equal(tile.querySelector('iframe'), null, 'early lift cancels speculative preload');
+  assert.equal(media.querySelector('[data-rt-video-loading]'), null, 'early lift clears loading ring');
+  // Holding to completion latches playback on after lifting finger.
+  down(img);
+  await wait(130);
+  const heldFrame = tile.querySelector('iframe.rt-vs-frame');
+  assert.ok(heldFrame, 'preloading begins during hold');
+  const cmds = [];
+  heldFrame.contentWindow.postMessage = data => { if (data?.cmd) cmds.push(data.cmd); };
+  frameSays(W, heldFrame, { type: 'hello', paused: true });
+  await wait(220);
+  assert.ok(cmds.includes('play'), 'completing hold commands play on the preloaded frame');
+  W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
+  assert.equal(tile.querySelector('iframe.rt-vs-frame'), heldFrame, 'lifting keeps the latched clip playing');
   let opened = false;
   D.addEventListener('click', e => { if (e.target.closest?.('a')) { opened = !e.defaultPrevented; e.preventDefault(); } });
   img.click();
   assert.equal(opened, false, 'the click after a hold does not open the post');
+  // Holding an already-playing clip toggles it off cleanly.
+  down(img);
+  await wait(350);
+  assert.equal(tile.querySelector('iframe'), null, 'second hold stops the playing clip');
+  W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
 });
 
 test('Back after the post lens: the image search replaces the post entry instead of adding one', async t => {
@@ -1530,8 +1552,41 @@ test('NSFW results by default: the Visual tab follows the reader’s choice, and
   assert.equal(off.searchParams.get('rt_vnsfw'), '0', 'switching it off is written down');
   assert.equal(Model.parseVisualUrl(off.href).filters.nsfw, false);
   assert.equal(Model.buildVisualUrl(W.location.href, { q: 'ice cream', filters: { nsfw: true } }).searchParams.has('rt_vnsfw'), false, 'the default needs no parameter');
+  // Post seed / popular entry points omit explicit filters and must inherit visualNsfw without writing rt_vnsfw=0.
+  const fromPost = Model.buildVisualUrl('https://www.reddit.com/r/pics/comments/abc123/x/', { basePath: '/search/', q: '', postSeed: { subreddit: 'pics', postId: 'abc123' }, cleanNav: true });
+  assert.equal(fromPost.searchParams.has('rt_vnsfw'), false, 'post lens/menu URL omits rt_vnsfw=0');
+  assert.equal(Model.parseVisualUrl(fromPost.href).filters.nsfw, true, 'post visual search applies NSFW default directly');
+  const before = sent.filter(m => m.action === 'query').length;
   controller.applySettings({ visualSearch: true, visualNsfw: false });
+  await flush();
   assert.equal(Model.parseVisualUrl('https://www.reddit.com/search/?q=a&type=media&rt_visual=1').filters.nsfw, false);
+  assert.equal(sent.filter(m => m.action === 'query').length, before + 1, 'toggling visualNsfw reloads an open Visual tab without explicit rt_vnsfw');
+  assert.equal(sent.filter(m => m.action === 'query').at(-1).filters.nsfw, false);
+});
+
+test('touch controls: preview activation ignores header/search buttons and viewer avoids focus halo on close button', async t => {
+  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'autoplay' } });
+  await controller.ready;
+  await flush();
+  inView(W, D);
+  // Blocked preview ignores pointerup on header/search buttons so first tap registers cleanly.
+  const media = D.querySelector('.rt-vs-media[data-video-url]');
+  let attempts = 0;
+  W.HTMLMediaElement.prototype.play = () => { attempts++; return Promise.reject(new W.DOMException('Autoplay blocked', 'NotAllowedError')); };
+  controller.startPreview(media);
+  await flush();
+  const clearBtn = D.createElement('button');
+  clearBtn.id = 'search-input-clear-button';
+  D.body.append(clearBtn);
+  const before = attempts;
+  clearBtn.dispatchEvent(new W.Event('pointerup', { bubbles: true, composed: true }));
+  assert.equal(attempts, before, 'tapping clear/profile button does not trigger background preview retry');
+  controller.stopVideoPreview();
+  // Touch viewer focuses dialog container rather than close button so no focus halo paints on ×.
+  controller.openLightbox(controller.state.items[0]);
+  assert.notEqual(D.activeElement, D.querySelector('.rt-vs-viewer-close'), 'touch viewer does not focus close button directly');
+  assert.equal(D.activeElement, D.querySelector('dialog.rt-vs-viewer'), 'focus moves to dialog container on touch');
+  controller.closeLightbox({ restoreFocus: false });
 });
 
 test('embedded media with no still on the page: the lens is there, and the Visual tab reads the still from the post’s data', async t => {

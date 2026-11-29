@@ -277,3 +277,22 @@ test('searchScopeFromUrl, parseVisualUrl, stripVisualParams, and buildVisualUrl 
   assert.equal(stripped.searchParams.get('type'), 'media');
   assert.equal(stripped.searchParams.get('q'), 'ice cream');
 });
+
+test('buildVisualUrl preserves nsfwDefault when filters omit explicit nsfw (posts, lens, popular, empty filters)', () => {
+  const M = loadModel();
+  M.setNsfwDefault(true);
+  for (const updates of [
+    { basePath: '/search/', q: '', postSeed: { subreddit: 'pics', postId: 'abc123' }, cleanNav: true },
+    { basePath: '/search/', q: '', popular: true, cleanNav: true },
+    { basePath: '/search/', q: 'cats', filters: {} },
+    { basePath: '/search/', q: 'cats', filters: { mediaType: 'videos' } }
+  ]) {
+    const url = M.buildVisualUrl('https://www.reddit.com/r/pics/comments/abc123/test/', updates);
+    assert.equal(url.searchParams.has('rt_vnsfw'), false, 'inherits visualNsfw default without writing rt_vnsfw=0');
+    assert.equal(M.parseVisualUrl(url.href).filters.nsfw, true, 'parsed destination enables NSFW');
+  }
+  const explicitOff = M.buildVisualUrl('https://www.reddit.com/search/?q=cats', { filters: { nsfw: false } });
+  assert.equal(explicitOff.searchParams.get('rt_vnsfw'), '0', 'explicit nsfw:false overrides default');
+  assert.equal(M.parseVisualUrl(explicitOff.href).filters.nsfw, false);
+  M.setNsfwDefault(false);
+});

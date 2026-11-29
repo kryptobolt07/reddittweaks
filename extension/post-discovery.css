@@ -871,6 +871,7 @@ dialog.rt-fsheet-root .rt-fsheet-body{min-height:0}
 .rt-fsheet-action{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex:none;margin:0;padding:0;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer}
 .rt-fsheet-action:hover,.rt-fsheet-action:focus-visible{background:var(--color-neutral-background-hover,#f2f4f5);outline:none}
 .rt-fsheet-avatar{width:32px;height:32px;border-radius:999px;overflow:hidden}.rt-fsheet-avatar img{width:100%;height:100%;margin:0;border-radius:999px;object-fit:cover}
+.rt-fsheet-close,.rt-fsheet-back,.rt-fsheet-row,.rt-fsheet-chip,.rt-fsheet-action{touch-action:manipulation}
 .rt-account-row>a,.rt-account-row>a *{touch-action:manipulation}.rt-account-row>a *{pointer-events:none}
 .rt-fsheet-lead.rt-fsheet-avatar svg{width:32px;height:32px}
 .rt-fsheet-row:is([aria-current],[aria-pressed="true"]) .rt-fsheet-tail{color:var(--color-primary,#0045ac)}

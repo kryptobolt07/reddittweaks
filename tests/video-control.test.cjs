@@ -2408,24 +2408,63 @@ test('embed stills fall back to /svc/shreddit/partial-feed-post when .json retur
  assert.equal(urls.filter(u=>u.includes('.json')).length,1,'switches directly to partial endpoint after .json refusal');
  assert.ok(urls.some(u=>u.includes('/svc/shreddit/partial-feed-post/t3_second')));
 });
-test('Media search tab on touch: press and hold plays a clip while held, lifting stops it and is not a tap',async t=>{
+test('Media search tab on touch: holding a clip shows loading ring and preloads, latches playback on, scopes click suppression, and toggles off on second hold',async t=>{
  const p=page(t);searchTile(p);phone(p);
+ p.W.RTVideoOverlay.bindPlayer(p.player);
  const controller=await hoverController(p,{videoStart:'play'});
+ const playBtn=p.player.shadowRoot.querySelector('[data-rt-video-play]');
+ let prepares=0;p.player.addEventListener('rt-prepare-feed-preview',()=>prepares++);
  const down=(x=50)=>{const ev=new p.W.MouseEvent('pointerdown',{bubbles:true,composed:true,button:0,clientX:x,clientY:150});Object.defineProperty(ev,'pointerType',{value:'touch'});p.video.dispatchEvent(ev);};
  // A moving finger is a scroll.
  down();p.d.dispatchEvent(new p.W.MouseEvent('pointermove',{bubbles:true,clientX:90,clientY:150}));
  await new Promise(r=>setTimeout(r,340));
  assert.equal(p.video.paused,true,'a scroll starts nothing');
  p.W.dispatchEvent(new p.W.MouseEvent('pointerup',{bubbles:true}));
+ // Early lift after ring/preload threshold cancels cleanly.
+ down();await new Promise(r=>setTimeout(r,130));
+ assert.ok(playBtn.querySelector('[data-rt-video-loading]'),'loading ring shows while holding');
+ assert.ok(prepares>=1,'video preloads in parallel during hold');
+ p.W.dispatchEvent(new p.W.MouseEvent('pointerup',{bubbles:true}));
+ assert.equal(playBtn.querySelector('[data-rt-video-loading]'),null,'early lift clears loading ring');
+ assert.equal(p.video.paused,true,'early lift does not start playback');
+ // Full hold latches muted playback ON and keeps playing after finger lifts.
  down();await new Promise(r=>setTimeout(r,340));await flush();
  assert.equal(p.video.paused,false,'held clip plays even with Only when I press Play');assert.equal(p.video.muted,true);
  const ctx=new p.W.Event('contextmenu',{bubbles:true,cancelable:true,composed:true});p.video.dispatchEvent(ctx);
  assert.equal(ctx.defaultPrevented,true,'no long-press menu');
  p.W.dispatchEvent(new p.W.MouseEvent('pointerup',{bubbles:true}));
- assert.equal(p.video.paused,true,'lifting stops it');
- assert.equal(controller.hovered,null);
+ assert.equal(p.video.paused,false,'lifting keeps the latched preview playing');
+ assert.equal(controller.hovered,p.player);
+ // Header/profile taps are NEVER swallowed by the held tile's click suppression.
+ const profileBtn=p.d.createElement('button');profileBtn.id='expand-user-drawer-button';p.d.body.append(profileBtn);
+ let profClicked=0;profileBtn.addEventListener('click',()=>profClicked++);
+ profileBtn.dispatchEvent(new p.W.MouseEvent('click',{bubbles:true,cancelable:true,composed:true,button:0}));
+ assert.equal(profClicked,1,'tapping profile icon right after hold is not swallowed');
+ // Trailing click on the held tile itself IS swallowed.
  const click=new p.W.MouseEvent('click',{bubbles:true,cancelable:true,composed:true,button:0});p.video.dispatchEvent(click);
- assert.equal(click.defaultPrevented,true,'the click that ends a hold is swallowed');
+ assert.equal(click.defaultPrevented,true,'the click on the held tile that ends a hold is swallowed');
+ // Second hold toggles the playing preview off.
+ down();await new Promise(r=>setTimeout(r,340));await flush();
+ assert.equal(p.video.paused,true,'second hold stops the playing preview');
+ assert.equal(controller.hovered,null);
+ p.W.dispatchEvent(new p.W.MouseEvent('pointerup',{bubbles:true}));
+});
+test('phone preview activation skips taps on header/search buttons so first tap registers cleanly',async t=>{
+ const p=page(t);phone(p,true,130);activate(p,{hasBeenActive:true,isActive:false});
+ const controller=await hoverController(p);
+ let attempts=0,inGesture=false;
+ p.video.play=()=>{
+  attempts++;
+  if(!inGesture)return Promise.reject(new p.W.DOMException('Autoplay blocked','NotAllowedError'));
+  p.start();return Promise.resolve();
+ };
+ controller.pickInView(true);await flush();
+ assert.equal(attempts,1);
+ const btn=p.d.createElement('button');btn.id='expand-user-drawer-button';p.d.body.append(btn);
+ inGesture=true;
+ pointer(p,'pointerup','touch',{target:btn});
+ inGesture=false;
+ assert.equal(attempts,1,'tapping profile/cancel button does not trigger background preview activation');
 });
 test('a preview that ends, or that the reader takes over, hands Reddit’s player its own mute state back',async t=>{
  const p=page(t);searchTile(p);phone(p);

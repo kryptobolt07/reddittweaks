@@ -707,7 +707,8 @@
     if (updates.cleanNav) {
       for (const noise of ['cId', 'iId']) base.searchParams.delete(noise);
     }
-    const filters = normalizeFilters(updates.filters);
+    const hasExplicitNsfw = Boolean(updates.filters && typeof updates.filters.nsfw === 'boolean');
+    const filters = normalizeFilters(hasExplicitNsfw ? updates.filters : { ...(updates.filters || {}), nsfw: nsfwDefault });
     if (filters.mediaType) base.searchParams.set('rt_vmedia', filters.mediaType);
     if (filters.time) base.searchParams.set('rt_vtime', filters.time);
     if (filters.nsfw !== nsfwDefault) base.searchParams.set('rt_vnsfw', filters.nsfw ? '1' : '0');

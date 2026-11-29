@@ -44,11 +44,11 @@
     btn.setAttribute('aria-label', 'Search with an image');
     btn.title = 'Search with an image';
     // Shadow roots isolate page CSS, so the slotted button carries its own style.
-    btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;transition:background-color 120ms ease,color 120ms ease;`;
+    btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,color 120ms ease;`;
     btn.append(lensIcon(size >= 40 ? 22 : 20));
-    btn.addEventListener('pointerenter', () => { btn.style.backgroundColor = 'var(--color-secondary-background-hover,rgba(0,0,0,0.06))'; btn.style.color = 'var(--color-neutral-content-strong,#181c1f)'; });
-    btn.addEventListener('pointerleave', () => { btn.style.backgroundColor = 'transparent'; btn.style.color = 'var(--color-neutral-content-weak,#576f76)'; });
-    btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
+    btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'mouse') return; btn.style.backgroundColor = 'var(--color-secondary-background-hover,rgba(0,0,0,0.06))'; btn.style.color = 'var(--color-neutral-content-strong,#181c1f)'; });
+    btn.addEventListener('pointerleave', e => { if (e.pointerType !== 'mouse') return; btn.style.backgroundColor = 'transparent'; btn.style.color = 'var(--color-neutral-content-weak,#576f76)'; });
+    btn.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') e.preventDefault(); e.stopPropagation(); });
     btn.addEventListener('click', e => {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -84,21 +84,22 @@
       for (const root of [host.shadowRoot, host]) root?.querySelectorAll?.('[data-rt-ui="visual-search-trigger"]').forEach(el => el.remove());
     }
   }
-  // Watch the document and each search host's shadow root (where Reddit renders the input) until the controller
-  // has taken over; a frame-batched check keeps this to one pass per frame.
-  let queued = false, observer = null;
+  // Coalesce DOM mutations into one microtask + frame check so rapid taps/input clears never thrash shadow-root queries.
+  let queued = false, microQueued = false, observer = null;
   const watched = new WeakSet();
   const check = () => {
     queued = false;
+    microQueued = false;
     if (!lens.on) return;
     for (const host of document.querySelectorAll(HOSTS)) {
       if (host.shadowRoot && !watched.has(host.shadowRoot)) { watched.add(host.shadowRoot); observer?.observe(host.shadowRoot, { childList: true, subtree: true }); }
     }
     attach();
   };
-  // Observer callbacks run before the next paint, so checking right away puts the lens in the bar's own frame; the
-  // frame callback covers a shadow root that had already rendered before it was observed.
-  const schedule = () => { check(); if (!queued) { queued = true; requestAnimationFrame(check); } };
+  const schedule = () => {
+    if (!microQueued) { microQueued = true; queueMicrotask(check); }
+    if (!queued) { queued = true; requestAnimationFrame(check); }
+  };
   const lens = globalThis.RTVisualLens = {
     on: false, pending: null, attach, detach, icon: lensIcon,
     set(enabled) {
@@ -108,7 +109,8 @@
         observer = new MutationObserver(schedule);
         observer.observe(document.documentElement || document, { childList: true, subtree: true });
       }
-      schedule();
+      check();
+      if (!queued) { queued = true; requestAnimationFrame(check); }
     }
   };
   if (enabledInSession()) lens.set(true);

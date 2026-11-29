@@ -118,7 +118,11 @@
   active=state;document.body.append(root);
   if(modal){if(root.showModal)root.showModal();else root.setAttribute('open','');root.scrollTop=0;}
   render();
-  if(active===state){void root.offsetHeight;root.dataset.open='true';closer.focus({preventScroll:true});}
+  if(active===state){
+   void root.offsetHeight;root.dataset.open='true';
+   if(globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches){sheet.tabIndex=-1;sheet.focus({preventScroll:true});}
+   else closer.focus({preventScroll:true});
+  }
   return {close,refresh:ui.refresh,root};
  }
  function close(){
