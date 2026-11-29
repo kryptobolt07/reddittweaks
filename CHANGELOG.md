@@ -1,3 +1,12 @@
+# 0.68.0 preview
+
+- **Chat RAM & CPU leak fix.** Stopped a self-triggering 138 ms `rcs-chat-starting` feedback loop in `native-identities.js` that churned millions of Blink `NodeList` objects and drove Reddit tab RAM above 1.2 GiB while idling at ~50% CPU. Replaced wildcard `querySelectorAll('*')` shadow-DOM walks in `adapter.js` and `page-bridge.js` with direct element traversal, short-circuited `adapter.query()`, backed off idle chat heartbeats when attached/hidden, fixed unbounded `native-labels.js` inline badge `cssText` growth, and removed `match_about_blank` injection from chat scripts.
+- **Smoother mini-chat scrolling.** Scoped `room-header-actions.js` observers off `rs-room`’s scrolling timeline and debounced resize/mutation syncs, narrowed `content.js` and `chat-startup.js` observers from ~380 per-shadow-root observers (watching `style`/`class`) to structural chat roots only, coalesced `unified-search.js` theme/font updates and `subreddit-archive.js`/`profile-notice.js` mutation scans, and fast-pathed `raffle-ui.js` hover checks.
+- **Faster chat updates (opt-in).** Added a **Faster chat updates** toggle under **Chat search** (`fasterChatSync`, off by default) that keeps Reddit’s own Matrix sync connection warm across brief tab switches (60 s grace period) and lowers stalled poll recovery from 30 s to 10 s without creating a second sync loop.
+- **Minor increment.** Adds a new user-facing opt-in setting alongside high-impact RAM and scroll fixes.
+- **Verification.** Diagnosed live on signed-in Brave via Chromium `memory-infra` and CPU/heap profiling; added targeted regression tests for single-shot `rcs-chat-starting`, zero-wildcard shadow traversal, timeline observer isolation, bounded badge styling, `match_about_blank` omission, and `fasterChatSync` behavior. Live post-reload Brave verification is pending user extension reload.
+- **Release checks.** All 2,502 tests passed. Both Chromium and Firefox packages matched their unpacked builds, and Firefox lint reported zero warnings or errors.
+
 # 0.67.7 preview
 
 - **Playing search previews.** Media and Visual results carry the playing position into the fullscreen viewer or the native Reddit post player. Opening the post follows the selected Seamless post transition setting.
