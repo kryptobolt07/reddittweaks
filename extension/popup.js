@@ -114,8 +114,10 @@ function mergeStored(raw,patch){
 // Standardized platform detection across CSS and JS: true touch-primary devices only.
 const touchQuery=globalThis.matchMedia?.('(hover: none) and (pointer: coarse)');
 const isTouch=Boolean(touchQuery?.matches);
+const isFirefox=Boolean(globalThis.browser?.runtime?.getBrowserInfo);
 const activeDevice=isTouch?'touch':'mouse';
 for(const el of document.querySelectorAll('[data-device]'))el.hidden=el.dataset.device!==activeDevice;
+if(isFirefox)for(const el of document.querySelectorAll('[data-chromium-only]'))el.hidden=true;
 if(isTouch){
   for(const option of document.querySelectorAll('[data-touch-label]')){
     option.textContent=option.dataset.touchLabel;
@@ -599,6 +601,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape' && aboutPane
 
 // Dependency & graceful conflict engine: checkbox parents, choice parents, permissions, and mutual/scoped conflicts.
 function isDeviceHidden(el){
+  if(isFirefox && el?.closest?.('[data-chromium-only]'))return true;
   const scoped=el?.closest?.('[data-device]');
   return Boolean(scoped && scoped.dataset.device!==activeDevice);
 }

@@ -10,7 +10,7 @@ const hostsScript=fs.readFileSync(path.join(__dirname,'../extension/embed-player
 const script=fs.readFileSync(path.join(__dirname,'../extension/popup.js'),'utf8');
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 
-function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,storedTab,mirror,statsMirror,sendMessage,touch=false,embedAccess}={}){
+function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,storedTab,mirror,statsMirror,sendMessage,touch=false,firefox=false,embedAccess}={}){
   const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://extension.test/popup.html'}),w=dom.window;
   t.after(w.close.bind(w));
   if(storedTab)w.localStorage.setItem('rt-popup-tab',storedTab);
@@ -20,6 +20,7 @@ function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,stored
   w.requestAnimationFrame=callback=>frames.push(callback);
   w.matchMedia=query=>({matches:query.includes('pointer: coarse')?touch:false});
   const messages=[],reads=[],state={...(settings||{})};
+  if(firefox)w.browser={runtime:{getBrowserInfo:async()=>({name:'Firefox'})}};
   w.chrome={
     storage:{local:{
       async get(key){reads.push(key);if(storageFailure)throw Error('storage read failed');return {[key]:state[key]};},
@@ -811,4 +812,13 @@ test('Data tab exports normalized preferences JSON without sensitive data and im
   assert.equal(doc.getElementById('collapse-automod').checked,true);
   assert.equal(doc.getElementById('comment-threadlines').textContent.trim(),'Autumn');
   assert.match(backupStatus.textContent,/Imported \d+ settings\./);
+});
+
+test('Firefox hides Chromium-only signed-out profile and comment search rows cleanly',async t=>{
+  const p=popup(t,{storedTab:'settings',firefox:true});await settle();
+  const doc=p.w.document;
+  assert.equal(doc.getElementById('blocked-profiles').closest('.setting-row').hidden,true,'hides blockedProfiles row on Firefox');
+  assert.equal(doc.getElementById('signed-out-search').closest('.setting-row').hidden,true,'hides signedOutSearch row on Firefox');
+  assert.equal(doc.getElementById('post-discovery').closest('.setting-row').hidden,false,'keeps profile discovery visible on Firefox');
+  assert.match(doc.getElementById('feature-summary').textContent,/7 of 42 active/,'excludes Chromium-only rows from active count on Firefox');
 });

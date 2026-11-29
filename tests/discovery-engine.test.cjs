@@ -7,9 +7,10 @@ const raw=(id='abc12',extra={})=>({id,author:'Example',title:'A public post',sel
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // Same harness as post-discovery.test.cjs (synthetic fixtures only).
-function setup(t,{url='https://www.reddit.com/user/Example/submitted/',settings={postDiscovery:true,archiveDiscovery:false},reddit,archive,timing={retryUnitMs:1},observe=false,chrome}={}){
+function setup(t,{url='https://www.reddit.com/user/Example/submitted/',settings={postDiscovery:true,archiveDiscovery:false},reddit,archive,timing={retryUnitMs:1},observe=false,chrome,browser}={}){
   const dom=new JSDOM('<main id="main-content">'+nativeControls+'<shreddit-feed><shreddit-post id="t3_native"></shreddit-post></shreddit-feed></main>',{url,runScripts:'outside-only',pretendToBeVisual:true});const W=dom.window,calls=[];
   if(chrome)W.chrome=chrome;
+  if(browser)W.browser=browser;
   for(const file of ['post-model.js','post-discovery.js'])W.eval(fs.readFileSync('extension/'+file,'utf8'));
   const nativeRenderer=async(post,node)=>{const native=W.document.createElement(post.kind==='comment'?'shreddit-profile-comment':'shreddit-post');if(post.kind==='comment')native.setAttribute('comment-id',post.fullname);else native.id=post.fullname;const title=W.document.createElement('a');title.textContent=post.title || 'Comment';native.append(title);node.replaceChildren(native);};
   const d=new W.RTPostDiscovery.Discovery({nativeRenderer,timing,observe,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':settings}),reddit:async(...args)=>{calls.push(args[0]);if(args[0].action==='render-controls'){W.document.getElementById(args[0].target).innerHTML=nativeControls;return {rendered:true};}if(args[0].stream==='public')return {posts:[],after:null,hasMore:false};return reddit?reddit(...args):{posts:[raw('native'),raw()],after:null,hasMore:false};},archive:archive || (async()=>({posts:[],hasMore:false}))});
@@ -192,12 +193,16 @@ test('an orphaned content script cleans up and stops',async t=>{
   d.onSettings({'rt-settings-v1':{newValue:{postDiscovery:true,archiveDiscovery:true}}},'local');assert.equal(d.host,null);
 });
 
-test('Signed-out comment search: on by default for a comments feed, and its toggle turns the signed-out stream off',async t=>{
-  for(const [settings,expected] of [[{postDiscovery:true},true],[{postDiscovery:true,signedOutSearch:false},false]]){
-    const {d,calls}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings});await d.ready;
+test('Signed-out comment search: on by default for a comments feed, off when toggled, and skipped on Firefox',async t=>{
+  for(const [opts,expected] of [
+    [{settings:{postDiscovery:true}},true],
+    [{settings:{postDiscovery:true,signedOutSearch:false}},false],
+    [{settings:{postDiscovery:true,signedOutSearch:true},browser:{runtime:{getBrowserInfo:async()=>({name:'Firefox'})}}},false]
+  ]){
+    const {d,calls}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',...opts});await d.ready;
     await d.loadReddit();for(let i=0;i<6;i++)await tick();
     const comments=calls.filter(c=>c.action==='profile' && c.kind==='comment');
-    assert.equal(comments.some(c=>c.stream==='public'),expected,JSON.stringify(settings));
+    assert.equal(comments.some(c=>c.stream==='public'),expected,JSON.stringify(opts));
     assert.equal(comments.some(c=>c.stream==='authenticated'),true,'the signed-in stream always runs');
   }
 });
