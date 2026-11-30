@@ -1,5 +1,6 @@
 # Unreleased
 
+- **The page no longer shifts to the right** when entering or leaving a profile or Visual search: Reddit’s logo moved 7.5 px and the right column slid 7 px. A scrollbar rule of ours changed the page width Reddit measures by. Closing the full-screen viewer doesn’t slide the columns either.
 - **Embedded previews stay muted.** A hover preview of an embedded player (YouTube, for example) could end up unmuted with its volume at 0. Previews now use the player’s own mute and never touch its volume. Anything that turns the sound on during a preview is undone, except you. Leaving a preview gives the sound back only if the preview took it, and a player you muted stays muted. Playing with sound no longer fades YouTube in from 0. Volume memory never sends an embed a remembered 0 or mute.
 - **“A preload … credentials mode does not match”** was reported in `post-page-bridge.js`. The preload and the request are Reddit’s own. The extension wrapped every request on the page, so the browser named it as the source. Requests are now wrapped only while **Stream quality** is not Auto.
 - **Raffles is off by default.** Nothing is sent to RedditRaffler until you turn it on; pointing at a post’s ⋯ menu used to ask it whether that post was drawn. If you saved any setting before, your Raffles choice (on) was saved with it and is kept.

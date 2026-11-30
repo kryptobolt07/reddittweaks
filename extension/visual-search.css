@@ -1,10 +1,6 @@
 /* Visual Search (infini.wtf) — 1:1 Reddit theme tokens, desktop 3-col / phone 2-col grid,
    pre-paint transition gate, and zero horizontal overflow on phones. */
 
-html[data-rt-visual-active] {
-  scrollbar-gutter: stable;
-}
-
 /* Suppress Reddit's native search results and filters before first paint on active visual searches.
    Include a 6s failsafe reveal if the controller has not marked data-rt-visual-ready yet. */
 @keyframes rt-visual-failsafe {
@@ -836,7 +832,12 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
    result's actions, side arrows on wide screens, swipes on touch. */
 html[data-rt-vs-viewer] {
   overflow: hidden !important;
-  scrollbar-gutter: auto !important;
+}
+
+/* Closing the viewer gives the page its scrollbar back: Reddit's columns return at once, without sliding into place. */
+html[data-rt-vs-closing],
+html[data-rt-vs-closing] * {
+  transition: none !important;
 }
 
 dialog.rt-vs-viewer {

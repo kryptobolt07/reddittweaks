@@ -2860,7 +2860,11 @@
       document.removeEventListener('keydown', cur.onKey, true);
       try { cur.dialog?.close?.(); } catch {}
       cur.dialog?.remove();
-      document.documentElement.removeAttribute('data-rt-vs-viewer');
+      const root = document.documentElement;
+      root.setAttribute('data-rt-vs-closing', '');
+      root.removeAttribute('data-rt-vs-viewer');
+      void root.offsetWidth;
+      root.removeAttribute('data-rt-vs-closing');
       if (restoreFocus) {
         const tile = cur.nativeTile?.();
         tile?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
