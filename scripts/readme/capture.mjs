@@ -1,0 +1,130 @@
+// Takes the raw pictures for the README: the real extension, in a throwaway profile with every network address blocked,
+// on the made-up pages in scenes.mjs and the chat demo. Run `npm run package` first.
+//   node scripts/readme/capture.mjs [chat|feed|thread|visual|popup ...]
+// Output: artifacts/readme/raw/<name>-<light|dark>.png (ignored). compose.mjs turns them into docs/media/.
+import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as S from './scenes.mjs';
+
+const {chromium} = createRequire(import.meta.url)(path.join(os.homedir(), '.npm-global/lib/node_modules/playwright-core'));
+const OUT = path.join(S.ROOT, 'artifacts/readme/raw'), BUILD = path.join(S.ROOT, 'artifacts/reddit-chat-search'), PORT = 8777;
+fs.mkdirSync(OUT, {recursive: true});
+const want = process.argv.slice(2), wants = name => !want.length || want.includes(name);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const server = spawn('python3', [path.join(S.ROOT, 'scripts/preview-server.py'), String(PORT)], {cwd: S.ROOT, stdio: 'ignore'});
+process.on('exit', () => server.kill());
+
+const context = await chromium.launchPersistentContext(path.join(S.ROOT, 'artifacts/readme/profile'), {
+  executablePath: process.env.RT_CHROME || '/usr/bin/google-chrome-unstable', headless: false,
+  ignoreDefaultArgs: ['--enable-automation', '--disable-extensions'],
+  args: ['--headless=new', '--enable-unsafe-extension-debugging', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--no-first-run'],
+  viewport: {width: 1280, height: 820}, deviceScaleFactor: 2,
+});
+const session = await context.browser().newBrowserCDPSession();
+const {id} = await session.send('Extensions.loadUnpacked', {path: BUILD});
+let worker;
+for (let i = 0; i < 60 && !(worker = context.serviceWorkers().find(w => w.url().includes(id))); i++) await wait(100);
+// The worker's own requests never leave this machine: the two services answer with made-up data, everything else fails.
+await worker.evaluate(({cells, post}) => {
+  self.fetch = async input => {
+    const url = new URL(String(input?.url || input));
+    const reply = (body, type) => { const r = new Response(body, {status: 200, headers: {'content-type': type}}); Object.defineProperty(r, 'url', {value: url.href}); return r; };
+    if (url.hostname === 'infini.wtf') return reply(/related|autocomplete/.test(url.pathname) ? '[]' : cells, url.pathname.includes('related') ? 'application/json' : 'text/vnd.turbo-stream.html; charset=utf-8');
+    if (url.hostname === 'arctic-shift.photon-reddit.com') return reply(JSON.stringify({data: (url.searchParams.get('ids') || '').split(',').filter(Boolean).map(id => ({...post, id: id.replace(/^t1_/, '')}))}), 'application/json');
+    throw new TypeError('Blocked while taking pictures: ' + url.hostname);
+  };
+}, {cells: S.cells(), post: S.archived('c005')});
+const settings = patch => worker.evaluate(p => chrome.storage.local.set({'rt-settings-v1': p}), patch);
+
+let pages = {};
+await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => {
+  const url = new URL(route.request().url());
+  const art = S.picture(url.href);
+  if (art) return route.fulfill({contentType: 'image/svg+xml', body: art, headers: {'access-control-allow-origin': '*'}});
+  if (url.hostname === 'www.reddit.com' && route.request().resourceType() === 'document' && pages[url.pathname]) return route.fulfill({contentType: 'text/html; charset=utf-8', body: pages[url.pathname]});
+  return route.fulfill({status: 404, body: ''});
+});
+await context.addInitScript(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent!important}::-webkit-scrollbar{width:0!important;height:0!important}'; document.addEventListener('DOMContentLoaded', () => (document.head || document.documentElement).append(s)); });
+const page = context.pages()[0] || await context.newPage();
+page.on('pageerror', e => console.error('pageerror', e.message));
+const shot = (name, options = {}) => page.screenshot({path: path.join(OUT, name + '.png'), animations: 'disabled', ...options});
+// More "coffee" messages in the served copy of the demo, so the results list is full.
+await context.route('**/demo/fixture.js', route => route.fulfill({contentType: 'application/javascript', body: fs.readFileSync(path.join(S.ROOT, 'demo/fixture.js'), 'utf8')
+  .replace("messages:[['jules_designs','The new mockups look great.']", "messages:[['jules_designs','Coffee and a quick mockup review on Friday?'],['jules_designs','The new mockups look great.']")
+  .replace("messages:[['sam_on_the_trail','Did you see the route I sent?']", "messages:[['You','I’ll bring the coffee thermos for the summit.'],['sam_on_the_trail','Did you see the route I sent?']")
+  .replace("messages:[['alex_in_space','That was a great recommendation.']", "messages:[['alex_in_space','Try the cold brew at the coffee cart on 5th.'],['alex_in_space','That was a great recommendation.']")}));
+const themes = [['light', false], ['dark', true]];
+
+if (wants('chat')) for (const [theme, dark] of themes) {
+  await page.setViewportSize({width: 1080, height: 640});
+  await page.goto(`http://127.0.0.1:${PORT}/demo/${dark ? '?dark' : ''}`, {waitUntil: 'load'}); await wait(1800);
+  await page.addStyleTag({content: '.demo-controls{display:none!important}'});
+  const input = page.getByPlaceholder('Search chats').first();
+  await input.click(); await wait(300); await input.pressSequentially('coffee', {delay: 60}); await wait(1500);
+  await page.getByRole('tab', {name: /Messages/}).first().click(); await wait(1200);
+  await page.mouse.move(700, 660); await wait(300);
+  await shot('chat-' + theme);
+}
+if (wants('feed')) for (const [theme, dark] of themes) {
+  await settings({feedControls: true}); pages = {'/r/TinyLandscapes/': S.feedPage({dark})};
+  await page.setViewportSize({width: 900, height: 760});
+  await page.goto('https://www.reddit.com/r/TinyLandscapes/', {waitUntil: 'load'}); await wait(2500);
+  await page.locator('[data-rt-community-options]').first().click(); await wait(900);
+  await page.mouse.move(880, 750); await wait(200); await shot('feed-menu-' + theme);
+  await page.locator('[aria-label="Post type"]').first().click(); await wait(700);
+  await page.mouse.move(880, 750); await wait(200); await shot('feed-' + theme);
+}
+if (wants('thread')) for (const [theme, dark] of themes) {
+  const on = {commentThreadlines: 'classic', commentJump: 'pro', backToTop: true, postDiscovery: true, archiveDiscovery: true, restoreDeletedContent: true};
+  pages = {'/r/TinyLandscapes/comments/abc12/fog/': S.threadPage({dark})};
+  await page.setViewportSize({width: 900, height: 820});
+  // "archive-off" and "archive-on" differ in the archive setting only.
+  for (const [name, set] of [['thread', on], ['archive-off', {...on, commentJump: 'off', backToTop: false, archiveDiscovery: false}], ['archive-on', {...on, commentJump: 'off', backToTop: false}]]) {
+    await settings(set);
+    await page.goto('https://www.reddit.com/r/TinyLandscapes/comments/abc12/fog/', {waitUntil: 'load'}); await wait(4500);
+    if (name === 'thread') { await shot('thread-' + theme); continue; }
+    await page.setViewportSize({width: 900, height: 1100}); await wait(400);
+    const box = await page.locator('shreddit-comment[is-comment-deleted]').boundingBox();
+    await shot(name + '-' + theme, {clip: {x: box.x - 16, y: box.y - 2, width: 560, height: 330}});
+    await page.setViewportSize({width: 900, height: 820});
+  }
+}
+if (wants('visual')) for (const [theme, dark] of themes) {
+  await settings({visualSearch: true}); pages = {'/search/': S.searchPage({dark})};
+  await page.setViewportSize({width: 1160, height: 820});
+  await page.goto('https://www.reddit.com/search/?q=misty+mountain+lake&type=media&rt_visual=1', {waitUntil: 'load'}); await wait(4500);
+  await page.mouse.move(1150, 810); await wait(300); await shot('visual-' + theme);
+}
+if (wants('popup')) {
+  await settings({archiveDiscovery: false});
+  const popup = await context.newPage();
+  popup.on('pageerror', e => console.error('popup', e.message));
+  await popup.addInitScript(() => {
+    const real = chrome.runtime.sendMessage.bind(chrome.runtime), owner = n => `@t2_example${n}:reddit.com`;
+    chrome.runtime.sendMessage = async (m, ...rest) => {
+      if (m?.scope === 'rt-accounts' && m.action === 'list') return {ok: true, accounts: [{owner: owner(1), username: 'sunny_otter', current: true}, {owner: owner(2), username: 'paper_fox'}, {owner: owner(3), username: 'night_owl_42'}]};
+      if (m?.scope === 'rcs-messages' && m.action === 'stats') return {ok: true, stats: {messages: 21873, rooms: 184, approxBytes: 6120000}, list: [{owner: owner(1), name: 'sunny_otter', stats: {messages: 18420, rooms: 131, approxBytes: 5100000}}, {owner: owner(2), name: 'paper_fox', stats: {messages: 2961, rooms: 40, approxBytes: 860000}}, {owner: owner(3), name: 'night_owl_42', stats: {messages: 492, rooms: 13, approxBytes: 160000}}]};
+      return real(m, ...rest);
+    };
+  });
+  await popup.setViewportSize({width: 384, height: 600});
+  for (const [theme] of themes) {
+    await popup.emulateMedia({colorScheme: theme});
+    const plain = () => popup.addStyleTag({content: '#version{visibility:hidden}'});
+    const pop = async name => { await popup.mouse.move(380, 598); await wait(300); await popup.screenshot({path: path.join(OUT, `${name}-${theme}.png`), animations: 'disabled'}); };
+    await popup.goto(`chrome-extension://${id}/popup.html`, {waitUntil: 'load'}); await plain(); await wait(1500);
+    await popup.click('#tab-home'); await wait(700); await pop('popup-home');
+    await popup.click('#tab-data'); await wait(800);
+    await popup.evaluate(() => { let sc = document.getElementById('message-accounts'); while (sc && !(sc.scrollHeight > sc.clientHeight + 20 && getComputedStyle(sc).overflowY !== 'visible')) sc = sc.parentElement; if (sc) sc.scrollTop = document.getElementById('message-stats').getBoundingClientRect().top - sc.getBoundingClientRect().top - 60; });
+    await wait(300); await pop('popup-data');
+    await popup.click('#tab-settings'); await wait(700);
+    await popup.evaluate(() => { const card = document.getElementById('videos-card'); let sc = card.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 20 && getComputedStyle(sc).overflowY !== 'visible')) sc = sc.parentElement; if (sc) sc.scrollTop = card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 4; });
+    await wait(400); await popup.click('#video-start'); await wait(500); await pop('popup-videos');
+  }
+  await popup.close();
+}
+await context.close();
+process.exit(0);

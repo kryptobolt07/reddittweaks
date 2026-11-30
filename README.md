@@ -1,183 +1,185 @@
 <div align="center">
 
-<img src="docs/media/logo.png" width="96" height="96" alt="Reddit Tweaks logo">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/banner-dark.webp"><img src="docs/media/banner-light.webp" width="880" alt="Reddit Tweaks: the Reddit website, finished. Chat search and the Sort and filter menu inside reddit.com."></picture>
 
 <h1>Reddit Tweaks</h1>
 
 <p>
-  <b>The Reddit website, finished.</b><br>
-  Search every chat, filter any feed, decide how videos play, switch accounts, and bring back what Reddit hides.
-</p>
-
-<p>
-  <a href="https://chromewebstore.google.com/detail/reddit-tweaks/mmkbhcddnohdcmjplkkclonndnknabnb">
-    <img src="docs/media/chrome-web-store.svg" width="216" height="58" alt="Get it on Chrome Web Store">
-  </a>
+  <a href="https://chromewebstore.google.com/detail/reddit-tweaks/mmkbhcddnohdcmjplkkclonndnknabnb"><img src="docs/media/chrome-web-store.svg" width="216" height="58" alt="Get it on Chrome Web Store"></a>
   &nbsp;&nbsp;
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/reddit-tweaks/">
-    <img src="docs/media/firefox-addons.svg" width="216" height="58" alt="Get it on Firefox Add-ons">
-  </a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/reddit-tweaks/"><img src="docs/media/firefox-addons.svg" width="216" height="58" alt="Get it on Firefox Add-ons"></a>
 </p>
 
 <p>
-  <sub>Free &amp; open source · Zero tracking · Works on Chrome, Edge, Brave, Opera, Vivaldi, and Firefox (desktop &amp; Android)</sub>
+  <sub>Chrome, Edge, Brave, Opera, Vivaldi and Firefox · desktop and Android · free and open source</sub>
 </p>
 
 <p>
-  <a href="#whats-inside">What's inside</a> ·
+  <a href="#install">Install</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="#for-developers">Developers</a>
 </p>
-
-<br>
-
-<img src="docs/media/chat-search.png" width="860" alt="Chat search: the word coffee found in three messages across two conversations, with People, All and Messages tabs">
 
 </div>
 
-<br>
+**Reddit Tweaks adds the features reddit.com is missing, inside Reddit's own pages and in Reddit's own style.** Nearly every feature has its own switch, and the archive and Visual search, which use services outside Reddit, stay off until you turn them on.
 
-Reddit Tweaks is a free browser extension for **reddit.com** on desktop and mobile. It doesn't replace Reddit with a different app — it adds what's missing inside Reddit's own pages, styled like Reddit's own menus and buttons, so it feels like part of the site.
-
-Everything can be switched on or off one feature at a time from the toolbar popup (which includes its own settings search and backup). Everyday improvements work right away; anything that talks to a service outside Reddit stays **off** until you turn it on.
-
-## What's inside
-
-- [Chat search](#chat-search) — find any message or person across your Reddit chats.
-- [Feeds & browsing](#feeds--browsing) — one Sort & filter menu everywhere, smoother scrolling, and Back that remembers your place.
-- [Videos, GIFs & media](#videos-gifs--media) — your rules for how videos, GIFs, and embeds start, sound, loop, open, and download.
-- [Comments & reading](#comments--reading) — color-coded threadlines, jump buttons, AutoModerator collapse, and a better composer.
-- [Profiles, accounts & history](#profiles-accounts--history) — switch accounts, search any profile, view accounts that blocked you, and keep longer history.
-- [The archive *(optional)*](#the-archive-optional) — restore deleted posts and comments, and open banned communities.
-- [Visual search *(optional)*](#visual-search-optional) — search Reddit by image and find visually similar posts.
-- [More tools](#more-tools) — comment raffles, moderation filters, and phone-specific fixes.
+<p align="center">
+  <a href="#chat-search"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-chat-dark.webp"><img src="docs/media/tile-chat-light.webp" width="280" alt="Chat search: find any message, in any chat"></picture></a>
+  <a href="#feeds"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-feeds-dark.webp"><img src="docs/media/tile-feeds-light.webp" width="280" alt="Sort and filter: one menu for every feed"></picture></a>
+  <a href="#videos-and-gifs"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-videos-dark.webp"><img src="docs/media/tile-videos-light.webp" width="280" alt="Videos and GIFs: you decide how they play"></picture></a>
+  <a href="#comments"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-comments-dark.webp"><img src="docs/media/tile-comments-light.webp" width="280" alt="Comments: threads you can follow"></picture></a>
+  <a href="#accounts-and-profiles"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-accounts-dark.webp"><img src="docs/media/tile-accounts-light.webp" width="280" alt="Accounts: switch without signing out"></picture></a>
+  <a href="#visual-search"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-visual-dark.webp"><img src="docs/media/tile-visual-light.webp" width="280" alt="Visual search: find posts by how they look"></picture></a>
+</p>
 
 ## Chat search
 
-Reddit's chat can only scroll back through what it has already loaded. Reddit Tweaks adds a real search box to the chat list, in full-page chat and in the floating chat window.
+Find any message or person in your Reddit chats, in full-page chat and in the floating window.
 
-- **People, Messages, or All.** Find a conversation by name, or find the message itself with each match highlighted. Click a result to jump straight to it.
-- **Every chat, not just recent ones.** Searches older message history on demand, including conversations Reddit no longer shows in the list.
-- **Filters** for who sent it (`from:me`, `from:alice`), what it contains (`has:image`, `has:link`), and when (`after:2026-10-01`, or the date picker).
-- **Private by design.** Your messages are indexed only on your own device and never uploaded anywhere. Check storage, pause indexing, or clear saved data anytime from the popup.
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/chat-search-dark.webp"><img src="docs/media/chat-search-light.webp" width="880" alt="Chat search in Reddit chat: the word coffee highlighted in six messages from five conversations"></picture></p>
 
-## Feeds & browsing
+- **Search People, Messages or All.** Matches are highlighted, and a click jumps straight to the message.
+- **Reach old chats.** It looks through older history when you search, including conversations Reddit no longer lists.
+- **Narrow it down** with a date picker and filters such as `from:me`, `has:image` and `after:2026-10-01`.
+- **Keep accounts apart.** Messages are saved only on your device, in a separate index for each Reddit account that you can delete on its own.
 
-<img src="docs/media/feed-filters.jpg" align="right" width="360" alt="The Sort and filter menu on r/pics, showing the post type filter">
+## Feeds
 
-- **One Sort & filter menu** on Home, Popular, All, communities, custom feeds, and profiles. It combines sort, view (Card or Compact), and filters for:
-  - **post type:** text, images, GIFs, videos, galleries, links, polls, embedded media, and more;
-  - **flair, community, NSFW, and date;**
-  - **posts awaiting approval** (your mod queue where you moderate, or optional archive view elsewhere).
-- **Smooth scrolling** on long feeds, profiles, search results, and long comment threads.
-- **Back returns you to where you were,** with the same posts in the same place, instead of reloading the feed from the top.
-- **Clean shared links** without Reddit's tracking parameters, and **stop automatic translations** so posts stay in their original language.
+One **Sort & filter** menu on Home, Popular, All, communities, custom feeds and profiles.
 
-<br clear="right">
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feeds-dark.webp"><img src="docs/media/feeds-light.webp" width="880" alt="The Sort and filter menu on a community, and its post type choices"></picture></p>
 
-## Videos, GIFs & media
+- **See only what you want:** filter by post type, flair, community and NSFW, and by date on profiles.
+- **Keep your place.** Back returns you to the same posts instead of reloading the feed from the top.
+- **Scroll smoothly.** On desktop, the browser skips drawing what is far off screen.
 
-<img src="docs/media/video-settings.png" align="right" width="300" alt="Video settings in the Reddit Tweaks popup, with the Videos start choices open">
+<details>
+<summary>More for feeds</summary>
 
-Reddit decides when videos play and how loud. With Reddit Tweaks, you do:
+<br>
 
-- **How things start:** Reddit's default, autoplay muted, preview on hover (on phones, preview the one you stop on), or only when you press Play — separately for Reddit videos, GIFs, and embedded players.
-- **What a click does:** play in place, open the post, or go full screen, with or without sound.
-- **Seamless post transition:** a playing video carries on into its post at the exact same moment instead of restarting.
-- **Post opened directly:** when you open a post's link, its video can start muted, with sound, or wait for Play.
-- **Full-screen Media viewer:** browse Reddit's Media tab and Visual search in a full-screen viewer with arrow-key / swipe navigation, touch press-and-hold previews, and smooth continuation into the post.
-- **Comfort settings:** one video at a time, remembered volume, hold to play at 2× speed, custom looping, preferred stream quality, and pause videos you scroll past (or keep them going in a floating mini-player).
-- **Embedded players & downloads:** optionally keep embeds from sending you off to their own sites, use their native controls in place, and **download original images, galleries, GIFs, and videos** directly from posts.
+- **Clean shared links** without Reddit's tracking parameters. *(off until you turn it on)*
+- **Stop auto-translation**, so posts open in their original language. *(off until you turn it on)*
+- **Awaiting approval filter:** posts held for review, from your mod queue where you moderate, or from the archive elsewhere if you use it.
+- **Back to top button** after you scroll down. *(off until you turn it on)*
+- **On phones:** no "Open in App" prompts, and a top bar you can hide for each kind of page. Blurred NSFW media can reveal itself on posts you open. *(the last one is off until you turn it on)*
 
-<br clear="right">
+</details>
 
-## Comments & reading
+## Videos and GIFs
 
-- **Color-coded threadlines:** tint nested reply lines by depth (Classic, Muted, Autumn, plus a color-vision-safe palette) so deep threads are easy to follow.
-- **Quick navigation:** floating **comment jump buttons** to step between top-level threads or sibling replies, plus a **Back to top** button.
-- **Less clutter:** automatically collapse AutoModerator and pinned bot notices (with a one-line preview), start with child replies collapsed, or auto-load *"View more comments"* links as you scroll.
-- **Better comment composer:** auto-opens the formatting bar, submits with `Ctrl+Enter` (`⌘+Enter` on Mac), and keeps session drafts per thread.
+Everything starts on Reddit's own behavior. Change only what bothers you.
 
-## Profiles, accounts & history
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/videos-dark.webp"><img src="docs/media/videos-light.webp" width="880" alt="Video settings in the popup: autoplay muted, preview on hover, or only when I press Play"></picture></p>
 
-- **Switch accounts** right from Reddit's own account menu — or browse anonymously — without signing out and back in. Private windows stay isolated by default.
-- **Profile search:** search anyone's posts and comments, including public activity Reddit hides from their profile.
-- **Profiles that blocked you:** see that an account has blocked you, and view its public profile, posts, and comments anyway.
-- **Longer history:** keep up to 5,000 viewed posts (or all of them) instead of Reddit's last 20 — stored only in your browser and searchable.
-- **Redaction & removed content:** edit or delete your old posts and comments in bulk after reviewing every match, and see which of your posts and comments were quietly removed.
-- **One search language everywhere:** chat, profiles, Saved, History, Hidden, and voted posts support `"exact phrases"`, `OR`, `-exclusions`, `(groups)`, and fields like `title:`, `u/`, `r/`, `site:`, `flair:`, and `type:image`. Press `Ctrl+/` (`⌘+/` on Mac) in any search box for quick tips, or see [docs/search-syntax.md](docs/search-syntax.md).
+- **Choose how they start:** autoplay muted, preview on hover (on phones, the one you stop on) or only when you press Play. Videos, GIFs and embedded players each have their own choice.
+- **Choose what a click does:** play in the feed, open the post or go full screen, with or without sound.
+- **Open a post without restarting its video.** It carries on from the same moment.
+- **Download media** from a post: images, galleries, GIFs and videos.
 
-## The archive *(optional)*
+<details>
+<summary>More for videos</summary>
 
-Reddit Tweaks can use [Arctic Shift](https://arctic-shift.photon-reddit.com), a public archive of Reddit, to show what Reddit no longer does. It stays off until you turn on **Use the archive**. Then you can:
+<br>
 
-- read **deleted and removed comments and posts** where they used to be, including their text, images, and authors;
-- open **banned and private communities** and search their old posts in Reddit's native layout;
-- find **activity missing from profiles,** including deleted and suspended accounts;
-- keep going in a filtered feed after Reddit's listing ends (Reddit stops at about 1,000 posts).
+- **Full-screen viewer** for Reddit's Media tab and Visual search, with arrow keys or swipes.
+- **Posts opened directly** can start muted, with sound or paused.
+- **Play one video at a time**, remember your volume, and hold a video for 2× speed.
+- **Looping and quality:** always, never or short videos only, and Auto, highest or data saver.
+- **Scrolling past** can pause the video or keep it in a floating mini-player *(beta)*.
+- **Embedded players:** control them in place and stop them opening their own sites. Your browser asks for access first.
 
-## Visual search *(optional)*
+</details>
 
-<p align="center">
-  <img src="docs/media/visual-search.jpg" width="860" alt="The Visual tab in Reddit search showing golden retriever photos">
-</p>
+## Comments
 
-Turn on **Visual search** for a **Visual** tab in Reddit search that finds images, GIFs, and videos by what they look like.
+Long threads, made readable. These are all off until you pick the ones you like.
 
-- **Search with your own picture:** upload, paste, or drag in an image (resized and stripped of metadata first).
-- **Find posts that look like one you're viewing:** from any post's `⋯` menu, or from an optional lens button on images, videos, and GIFs.
-- **Built-in viewer:** clips preview as you hover or scroll, open in a full-screen viewer, and carry on into the post.
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/comments-dark.webp"><img src="docs/media/comments-light.webp" width="880" alt="A thread with a different line color for each reply depth"></picture></p>
 
-## More tools
+- **Color-coded threadlines** in three palettes, plus a color-vision-safe one.
+- **Jump buttons** to move between top-level comments and sibling replies.
+- **Less clutter:** collapse AutoModerator and pinned bots, start with replies collapsed, or load more comments as you scroll.
+- **A better composer:** the formatting bar is open, `Ctrl+Enter` (`⌘+Enter`) submits, and drafts last for the session.
 
-- **Raffles:** pick random winners from a post's commenters right from its `⋯` menu, with account-age, karma, and keyword filters.
-- **Awaiting approval filter:** show posts held for review, from your mod queue where you moderate or from the archive elsewhere.
-- **On phones:**
-  - dismiss Reddit's *"Open in App"* and mature-content app prompts so you can keep browsing in your browser;
-  - optionally auto-reveal blurred NSFW media on posts you open;
-  - choose per kind of page (Home, feeds, communities, posts, profiles, and search) whether Reddit's top bar stays visible, hides as you scroll down, or stays hidden until you pull down.
+## Accounts and profiles
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/accounts-dark.webp"><img src="docs/media/accounts-light.webp" width="880" alt="The popup: three saved accounts with Switch buttons, and the saved chat data of each account with its own Delete button"></picture></p>
+
+- **Switch accounts** from Reddit's account menu or the popup without signing out, or browse anonymously.
+- **Search any profile**, including public posts and comments its owner hides from the page.
+- **Keep a longer history:** up to 5,000 viewed posts, or all of them, instead of Reddit's 20.
+- **Clean up your own posts.** Redaction overwrites or deletes them in bulk, after you review every match and confirm.
+
+<details>
+<summary>More for accounts and profiles</summary>
+
+<br>
+
+- **Profiles that blocked you** *(Chrome and other Chromium browsers)*: see that an account blocked you, and view its public profile anyway.
+- **Signed-out comment search** *(Chrome and other Chromium browsers)*: also find comments Reddit leaves out of a profile.
+- **Your removed content:** see which of your posts and comments were quietly removed. *(off until you turn it on)*
+- **Private windows:** accounts saved there are forgotten when the browser closes, unless you choose to keep them.
+- **Raffles:** draw random winners from a post's commenters, with account-age, karma and keyword rules. Draw privately in your browser, or publicly on RedditRaffler.
+- **One search language** for chats, profiles, Saved, History and the rest: `"exact phrases"`, `OR`, `-exclusions`, `(groups)`, `title:`, `flair:` and more. See the [search guide](docs/search-syntax.md).
+
+</details>
+
+## The archive
+
+*Optional, off by default.* Turn on **Use the archive** to fill gaps from [Arctic Shift](https://arctic-shift.photon-reddit.com), a public archive of Reddit.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/archive-dark.webp"><img src="docs/media/archive-light.webp" width="880" alt="The same thread twice: a comment deleted by its author on Reddit, and its original text and author shown with the archive"></picture></p>
+
+- **Read deleted and removed** posts and comments where they used to be.
+- **Find activity missing from profiles,** including deleted and suspended accounts.
+- **Open banned and private communities** with **Banned and private communities** switched on too, and search their old posts.
+
+The archive doesn't have everything, so some posts and comments can't be brought back.
+
+## Visual search
+
+*Optional, off by default.* Adds a **Visual** tab to Reddit search that finds images, GIFs and videos by what they look like, using [infini.wtf](https://infini.wtf).
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/visual-search-dark.webp"><img src="docs/media/visual-search-light.webp" width="880" alt="The Visual tab in Reddit search, with a grid of mountain and lake pictures"></picture></p>
+
+- **Search in words** or with your own picture: upload it, paste it or drag it in.
+- **Find similar posts** from any media post's `⋯` menu, or with a lens button on pictures and videos.
+- **Watch without leaving.** Clips preview in the grid and open in the full-screen viewer.
 
 ## Privacy
 
-> [!NOTE]
-> **Zero tracking, zero analytics, and zero developer servers.** Nothing is ever sent to the developers.
+**No tracking, no analytics, and nothing is ever sent to the developers.**
 
-- Your settings, chat search index, viewed history, and saved accounts stay on your device.
-- Saved account cookies stay strictly inside extension background storage — never shown to web pages or the popup, and deleted the moment you remove an account.
-- Optional outside services (**Arctic Shift** for the archive, **infini.wtf** for Visual search, and **RedditRaffler** for public raffles) only receive what each feature needs, only after you turn them on or trigger them, and never receive your Reddit credentials.
-- Back up or restore your settings anytime from the popup.
+| Your data | Where it is | How to remove it |
+|---|---|---|
+| Settings | On your device | Uninstall the extension |
+| Chat messages | On your device, in a separate index for each Reddit account | Popup → **Data** → **Delete** next to the account |
+| Saved accounts | On your device. Session cookies are never shown to pages or the popup | Remove the account from the switcher |
+| Viewed history | On your device, only if you raise **History length** | Set it back to 20 |
 
-See [PRIVACY.md](PRIVACY.md) for the full breakdown.
+| Outside service | When it is used | What it receives |
+|---|---|---|
+| Arctic Shift | After you turn on **Use the archive** | The names, IDs and search words being looked up |
+| infini.wtf | After you turn on **Visual search** | Your search words, links to public posts, and pictures you search with (resized, metadata removed) |
+| RedditRaffler | When you point at or open a post's `⋯` menu, to show whether it was already drawn, and for public draws. Turn off **Raffles** to stop both | The post's ID or link, your rules for a public draw, and your RedditRaffler sign-in if you have one |
+| Embedded video players | After you allow **Direct embed controls** | A request for a missing preview image, without cookies |
 
-## FAQ
+None of them receives your Reddit password or session. [PRIVACY.md](PRIVACY.md) has the full list.
 
-**How do I install it?**
-Click the **Chrome Web Store** or **Firefox Add-ons** button at the top of this page, then refresh any Reddit tabs you already have open. Store installs update automatically.
+## Install
 
-**Is this an official Reddit product?**
-No. Reddit Tweaks is an independent, open-source project and isn't affiliated with Reddit.
-
-**Does it work on old Reddit?**
-No. It's built for the current website, `www.reddit.com`, on desktop and mobile browsers.
-
-**Do I need to be signed in?**
-Most features work either way. Chat search, account switching, redaction, and your removed-content tracker need you signed in.
-
-**Will it slow Reddit down?**
-It's built to do the opposite. Smooth scrolling skips work for posts far off screen, media settings stay passive until you customize them, and chat search reads from your own device instead of asking Reddit again.
-
-**Something broke after Reddit changed its site.**
-That happens occasionally. Please [open an issue](../../issues) with the page and what you expected to see.
-
-<br>
+1. Get it from the [Chrome Web Store](https://chromewebstore.google.com/detail/reddit-tweaks/mmkbhcddnohdcmjplkkclonndnknabnb) (also for Edge, Brave, Opera and Vivaldi) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/reddit-tweaks/).
+2. Refresh the Reddit tabs you already have open.
+3. Click the toolbar icon to choose your features. Updates are automatic.
 
 <details>
-<summary>Manual install from GitHub releases</summary>
+<summary>Install by hand from GitHub</summary>
 
 <br>
-
-Each [GitHub release](../../releases) also includes ready-to-use packages if you prefer installing manually or trying a build before store review finishes.
 
 **Chrome, Edge, Brave and other Chromium browsers**
 
@@ -193,8 +195,29 @@ Each [GitHub release](../../releases) also includes ready-to-use packages if you
 
 </details>
 
+## FAQ
+
+**Is this an official Reddit product?**
+No. It's an independent, open-source project and isn't affiliated with Reddit.
+
+**Do I need to be signed in?**
+Not for most features. Chat search, redaction and your removed content need you to be.
+
+**Does it work on old Reddit?**
+No. It's built for the current website, `www.reddit.com`, on desktop and in mobile browsers.
+
+**What happens to my saved chats when I update?**
+They're kept. If an update changes how they're stored, they move by themselves in the background and search keeps working meanwhile.
+
+**Something broke after Reddit changed its site.**
+Please [open an issue](../../issues) with the page and what you expected to see.
+
+## For developers
+
 <details>
-<summary>For developers &amp; contributors</summary>
+<summary>Build, test and contribute</summary>
+
+<br>
 
 ```bash
 npm install          # test tools only; the extension itself has no dependencies
@@ -203,6 +226,11 @@ npm run package      # builds artifacts/reddit-chat-search/ (load unpacked) and 
 npm run preview      # local demo pages with made-up data
 ```
 
-How to build, test, and release — and how each feature works internally — are in [docs/development.md](docs/development.md). The contribution workflow is in [AGENTS.md](AGENTS.md).
+- [docs/development.md](docs/development.md): building, testing, releasing, and how each feature works.
+- [docs/](docs): the specification of each feature.
+- [AGENTS.md](AGENTS.md): the contribution workflow.
+- [scripts/readme/](scripts/readme): retakes the pictures on this page.
 
 </details>
+
+<sub>Pictures show the real extension on made-up pages, people and artwork.</sub>
