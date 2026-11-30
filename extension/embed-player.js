@@ -18,7 +18,13 @@
   let targetVolume=null,loopPolicy='default',hold2xEnabled=false,activeHold2x=null,suppressClickUntil=-Infinity;
   // While the Reddit page previews this player (preview on), a click on the video surface is reported as a tap instead
   // of toggling playback, and a click on the player's own controls as the viewer taking the player.
-  let previewOn=false,lastInput=-Infinity;
+  let previewOn=false,lastInput=-Infinity,pressed=false,lastKept=-Infinity;
+  // YouTube's mute and volume are its own (see embed-player-main.js): never its element, never a button.
+  const ownSound=/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+  const own=command=>!document.dispatchEvent(new CustomEvent('rt-player-own',{detail:command,cancelable:true}));
+  const viewerActing=()=>pressed || performance.now()-lastInput<1500;
+  // Muted by the page until the viewer, or the page, turns the sound on.
+  const keptMuted=()=>allowed && (previewOn || sound==='mute');
   const CONTROLS='button,input,select,[role="button"]:not(a[href]),[role="slider"],[role="menu"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="dialog"],[role="listbox"],[role="option"]';
   // Player chrome of the common embed players (YouTube, video.js, Plyr, JW Player): a click there is the viewer using
   // the player, never a tap on the video.
@@ -52,8 +58,9 @@
    video.loop=want;
   }
   function applyVolume(video=media()){
-   if(!video || !Number.isFinite(targetVolume))return;
-   video.volume=targetVolume;
+   if(!video || !(targetVolume>0) || keptMuted())return;
+   if(ownSound)own('volume '+targetVolume);
+   else video.volume=targetVolume;
   }
   function endHold2x(swallowClick=false){
    if(!activeHold2x)return;
@@ -94,18 +101,19 @@
   }
   window.addEventListener('pointerdown',event=>{
    if(event.isTrusted){acted=true;soundRevision++;}
-   if(event.isTrusted || globalThis.__rtEmbedPreviewTest)lastInput=performance.now();
+   if(event.isTrusted || globalThis.__rtEmbedPreviewTest){lastInput=performance.now();pressed=true;}
    startHold2x(event);
   },true);
   window.addEventListener('pointermove',event=>{
    if(!activeHold2x || activeHold2x.engaged)return;
    if(Math.hypot(event.clientX-activeHold2x.x,event.clientY-activeHold2x.y)>10)endHold2x(false);
   },true);
-  for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,()=>endHold2x(type==='pointerup'),true);
+  for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,()=>{if(pressed){pressed=false;lastInput=performance.now();}endHold2x(type==='pointerup');},true);
   window.addEventListener('contextmenu',event=>{if(activeHold2x?.engaged)event.preventDefault();},true);
   for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted){acted=true;soundRevision++;lastInput=performance.now();}},true);
-  document.addEventListener('play',event=>{if(event.target.matches?.('video')){hold(event.target);applyLoop(event.target);applyVolume(event.target);}},true);
-  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){applyLoop(event.target);applyVolume(event.target);}},true);
+  document.addEventListener('play',event=>{if(event.target.matches?.('video')){hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
+  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
+  document.addEventListener('volumechange',event=>{if(event.target.matches?.('video'))keepMuted(event.target);},true);
   document.addEventListener('durationchange',event=>{if(event.target.matches?.('video'))applyLoop(event.target);},true);
   document.addEventListener('ended',event=>{
    const video=event.target;
@@ -133,17 +141,32 @@
       up('hello',video?{playing:!video.paused && !video.ended,rendered:video.readyState>=2}:childState);
     }
   };
+  // An advert, a new source or the player itself turned the sound on: off again. The viewer's own choice stays.
+  function keepMuted(video){
+    if(!keptMuted() || video!==media())return;
+    if(viewerActing()){if(!video.muted)sound='';return;}
+    if(ownSound?own('mute'):video.muted)return;
+    // A provider that keeps unmuting is answered a few times a second at most; setSound checks again by itself.
+    const now=performance.now();if(now-lastKept<250)return;
+    lastKept=now;setSound(video,true);
+  }
   // The player's own sound button, so its icon and its own sound state follow (it re-mutes a video changed behind it).
   const soundButton=()=>[...document.querySelectorAll('button,[role="button"]')].find(node=>/\b(mute|unmute|sound|volume|audio)\b/i.test([node.getAttribute('aria-label'),node.getAttribute('title'),node.getAttribute('data-testid'),typeof node.className==='string'?node.className:''].join(' ')));
   function setSound(video,muted){
     const revision=++soundRevision,keepPlaying=!video.paused && !video.ended;
-    if(video.muted!==muted)soundButton()?.click();
+    if(!ownSound && video.muted!==muted){
+      // A button that names the other state is out of step with its video: pressing it would undo what is wanted.
+      const button=soundButton(),label=[button?.getAttribute('aria-label'),button?.getAttribute('title')].join(' ');
+      if(!(muted?/\bunmute\b/i:/\bmute\b/i).test(label))button?.click();
+    }
     const force=()=>{
       if(revision!==soundRevision || media()!==video)return;
-      if(video.muted!==muted){video.muted=muted;if(!muted){video.defaultMuted=false;if(video.volume===0)video.volume=1;}}
+      if(ownSound)own(muted?'mute':'unmute '+(targetVolume>0?targetVolume:.5));
+      else if(video.muted!==muted){video.muted=muted;if(!muted){video.defaultMuted=false;if(video.volume===0)video.volume=targetVolume>0?targetVolume:.5;}}
+      if(!muted)applyVolume(video);
       if(keepPlaying && playback!=='pause' && video.paused && !video.ended)video.play()?.catch(()=>{});
     };
-    force();setTimeout(force,120);setTimeout(force,600);
+    force();for(const delay of ownSound?[120,600,1500]:[120,600])setTimeout(force,delay);
   }
   function apply(method,video=media()){
     if(!video)return;
@@ -178,12 +201,12 @@
       // stop at the first page message. Announce again on first contact so the page can always control this player.
       if(!parentOrigin)setTimeout(hello,0);
       parentOrigin=event.origin;
-      if(method==='preview'){previewOn=event.data.on===true;down(method,{on:previewOn});return;}
+      if(method==='preview'){previewOn=event.data.on===true;if(previewOn)keepMuted(media());down(method,{on:previewOn});return;}
       if(method==='policy'){block=event.data.block===true;document.documentElement.toggleAttribute('data-rt-block-links',block);}
       else if(method==='volume'){
         const vol=Number(event.data.volume);
-        if(Number.isFinite(vol) && vol>=0 && vol<=1){targetVolume=vol;applyVolume();}
-        down(method,{volume:targetVolume});
+        if(Number.isFinite(vol) && vol>=0 && vol<=1){targetVolume=vol>0?vol:null;applyVolume();}
+        down(method,{volume:targetVolume ?? 0});
         return;
       }
       else if(method==='loop'){
@@ -202,7 +225,10 @@
         instructed=true;
       }
       else if(method==='resume'){
-        playback=method;instructed=true;resumeAt(event.data);
+        playback=method;instructed=true;
+        // Its own sound choice replaces an earlier mute, which would silence it again as it starts.
+        if(typeof event.data.muted==='boolean')sound=event.data.muted?'mute':'unmute';
+        resumeAt(event.data);
         down(method,{time:event.data.time,muted:event.data.muted});
         return;
       }

@@ -414,10 +414,7 @@
      embed.dispatchEvent(new this.win.Event('rt-embed-stop',{bubbles:true}));this.cover(embed,true);return;
     }
     if(this.ePreview?.embed===embed)this.ePreview.playing=true;
-    if(this.volumeMemory && this.savedVolume){
-     embed.dataset.rtTargetVolume=String(this.savedVolume.volume);
-     embed.dispatchEvent(new this.win.Event('rt-embed-volume',{bubbles:true}));
-    }
+    if(this.ePreview?.embed!==embed)this.rememberedEmbedVolume(embed);
     this.exclusive(embed);
    };
    // Clicking into an embed's player moves focus into its iframe (the page sees a blur): that embed is in use, so other
@@ -604,7 +601,7 @@
    if(!this.frames.get(frame)?.direct)return;
    this.postDirect(frame,'loop',{policy:this.loopPolicy});
    this.postDirect(frame,'hold2x',{enabled:this.holdFor2x});
-   if(this.volumeMemory && this.savedVolume)this.postDirect(frame,'volume',{volume:this.savedVolume.volume});
+   if(this.volumeMemory)this.postDirect(frame,'volume',{volume:this.embedVolume});
   }
   configure(settings){
    const before=this.choice;
@@ -700,6 +697,16 @@
    if(muteBtn && (muteBtn.disabled || muteBtn.getAttribute('aria-disabled')==='true'))return false;
    return true;
   }
+  // What volume memory has for an embedded player: never 0 and never a remembered mute, which the player would show as
+  // unmuted at 0.
+  get embedVolume(){return this.volumeMemory && this.savedVolume && !this.savedVolume.muted && this.savedVolume.volume>0?this.savedVolume.volume:0;}
+  rememberedEmbedVolume(embed){
+   if(!this.embedVolume)return;
+   embed.dataset.rtTargetVolume=String(this.embedVolume);
+   embed.dispatchEvent(new this.win.Event('rt-embed-volume',{bubbles:true}));
+  }
+  // A YouTube player plays with sound: at its own volume, or the remembered one.
+  embedSound(embed){this.rememberedEmbedVolume(embed);embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));}
   applySavedVolume(player,video,allowUnmute=false){
    if(!this.volumeMemory || !this.savedVolume || !video || mediaKind(player)==='gif')return;
    const {volume,muted}=this.savedVolume;
@@ -1488,7 +1495,7 @@
    }
    else{
     this.uncover(embed);
-    if(embed.matches(EMBED)){const lite=youTubeLite(embed);if(lite && !lite.classList.contains('lyt-activated'))lite.click();else embed.dispatchEvent(new this.win.Event(wantSound?'rt-embed-sound':'rt-embed-use-muted',{bubbles:true}));}
+    if(embed.matches(EMBED)){const lite=youTubeLite(embed);if(lite && !lite.classList.contains('lyt-activated'))lite.click();else if(wantSound)this.embedSound(embed);else embed.dispatchEvent(new this.win.Event('rt-embed-use-muted',{bubbles:true}));}
     else{
      const player=frame || controlFrame(embed,wantSound?'audible':'muted');
      if(player){
@@ -1901,7 +1908,7 @@
     else if(preview.view && !preview.playing){this.command(preview.frame.frame,'mute');this.command(preview.frame.frame,'play');}
     return;
    }
-   if(sound)preview.embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));
+   if(sound)this.embedSound(preview.embed);
    else preview.embed.dispatchEvent(new this.win.Event('rt-embed-use-muted',{bubbles:true}));
   }
   frameSound({frame,src},reload=true){
@@ -1977,7 +1984,7 @@
    const held=!embed.dispatchEvent(new this.win.Event('rt-hold-feed-embed',{bubbles:true,cancelable:true}));
    this.stopWatchingFeedSound(embed);
    this.watchEmbedHandoff({...handoff,held,restart,frame});
-   if(held && wasMuted && !muted)embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));
+   if(held && wasMuted && !muted)this.embedSound(embed);
    if(!held)embed.dispatchEvent(new this.win.Event('rt-embed-stop',{bubbles:true}));
    return true;
   }
@@ -2519,7 +2526,7 @@
    if(this.outsideViewport(st.embed))return;
    if(st.embed.matches(EMBED)){
     st.embed.dispatchEvent(new this.win.Event('rt-embed-snapshot',{bubbles:true}));
-    if(st.embed.dataset.rtEmbedState==='playing')st.embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));
+    if(st.embed.dataset.rtEmbedState==='playing')this.embedSound(st.embed);
    }else if(st.frame?.isConnected && this.frames.get(st.frame)?.reported!=='pause'){this.command(st.frame,'unmute');this.command(st.frame,'play');}
   }
   endDirectEmbed(){

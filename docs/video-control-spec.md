@@ -148,6 +148,27 @@ Chrome Dev's desktop device emulation can paint a cross-origin iframe smaller th
 | V9 | Back / other page / control before the slot is laid out | Video returns to its card, still playing | Same |
 | V10 | Back after the move | Feed card has a fresh player; the post player stops | Same |
 
+### Sound in embedded players (2026-12-01)
+
+User report: after a muted hover preview, a YouTube player is sometimes **unmuted with its volume at 0**. Expected: it is muted.
+
+A provider's player keeps its own sound state beside its `<video>` element. Measured on YouTube (API and in-frame, Chrome): muting the element behind the player leaves it saying unmuted at 100 while silent; unmuting the element leaves it saying muted; `setVolume(0)` unmuted is "unmuted at 0"; `unMute()` at volume 0 gives 5; `mute()` and `setVolume(n)` while muted both keep it muted.
+
+How the report happened, from the code: (a) the frame script clicked whichever button looked like a sound button, then forced the element. Each preview's end unmuted the element while the player stayed muted, so the next preview's click *unmuted* the player and the element was then forced silent. That inverts on every other preview, hence "sometimes". (b) Volume memory sent the remembered volume without its mute, so a Reddit player left at 0 became volume 0 in the embed, previews included. (c) The sound fade-in went through `setVolume(0)` + `unMute()`; a frame moved mid-fade stayed there.
+
+| | Case | Expected |
+|---|---|---|
+| M1 | Preview starts, resumes or retries | Muted by the player's own mute. Its volume is not touched |
+| M2 | Anything but the viewer unmutes it during a preview (advert, new source, Reddit, the player itself) | Muted again by its own mute |
+| M3 | The viewer unmutes it with the player's own controls, or drags its volume | Theirs: never muted again by us |
+| M4 | Preview ends | Paused. Sound goes back only if the preview muted it. A player the viewer had muted stays muted. One that became ready only after the preview ended does not play on |
+| M5 | Play with sound | The player's own unmute at its own volume. No fade, so no moment at 0. A player left at 0 goes to 50 |
+| M6 | Volume memory | Never 0, never for a remembered mute, never on a preview. It applies when the player plays with sound |
+| M7 | YouTube's API not there yet (frame script) | Nothing is clicked or forced. The command is applied once the player is there |
+| M8 | Other providers' buttons | Pressed only if the label does not already say the wanted state. The element alone is set otherwise |
+
+Evidence: one run each on the real extension and real YouTube players (Chrome Dev, throwaway profile, made-up Reddit page, access granted) read `[player muted, volume, element muted]` during a preview of a plain YouTube frame as `[false, 100, true]` before and `[true, 100, true]` after, three previews each. Reddit's lite-youtube player read muted in both. M2, M3 and M6 are covered by unit tests with a model of the measured player. Not run on live Reddit, in Firefox, or with other providers' players.
+
 ## Limits
 
 Chrome CDP captured Reddit's detail visibility controller pausing native media on scroll. Its `playOutOfViewport` flag suppresses that pause. For supported post embeds, the extension owns the same viewport transition as native detail video. Resume uses YouTube's current player state or the provider's play and pause messages. An embed without usable playback state, such as some TikTok or flag-only players, can retain native pause behavior in Pause & resume mode and may need to be started manually.
@@ -239,7 +260,7 @@ User report (0.51.2): stills still arrived late or not at all, and paused player
 
 ### Enhancements (7 Shipped; Hover-Scrubbing Deferred)
 1. **Play one video at a time** (`singleVideo`, default `false`): opt-in exclusivity across native videos and controllable embeds (always excludes GIFs and held feed-to-post moves).
-2. **Persistent volume memory** (`volumeMemory`, default `false`): records user-driven `volumechange` (ignoring previews and fade ramps) and restores via `rt-video-volume` (`volumeController.setVolume(Math.sqrt(v))`), `rt-embed-volume`, and direct embed `volume`.
+2. **Persistent volume memory** (`volumeMemory`, default `false`): records user-driven `volumechange` (ignoring previews and fade ramps) and restores via `rt-video-volume` (`volumeController.setVolume(Math.sqrt(v))`), `rt-embed-volume`, and direct embed `volume`. An embedded player never gets a remembered 0 or mute (M6).
 3. **When scrolling past media** (`videoScrollAway`: `'default' | 'pause' | 'mini'`, default `'default'`): `'pause'` pauses and resumes post-detail media; `'mini'` (`Beta`) docks playing post-detail media into a fixed bottom-right mini-player via `beginDomReparent` + `moveBefore` with height-preserving slot, scroll-back, and close (`×`) dismissal (embeds without `moveBefore`, e.g. Firefox, gracefully fall back to `'pause'`).
 4. **Timestamp continuity on post open** (`videoOpenPost`: `'default' | 'position' | 'start'`, default `'default'`): `'position'` moves playback seamlessly preserving timestamp; `'start'` resets to `0:00`.
 5. **Hold-for-2x speed** (`holdFor2x`, default `false`): desktop 300 ms pointer hold or mobile 350 ms right-40% long-press on playing native/direct-embed videos displays a `2× ▶▶` pill, suppresses `contextmenu`, restores original speed on release, and swallows the trailing click.
@@ -355,7 +376,7 @@ Same *direct open* as for native video (`landingPost`: the document's own naviga
 | Choice | YouTube (`lite-youtube`, page bridge) | Vimeo `lite-vimeo`; Vimeo, Embedly and YouTube iframes (their protocols) | Direct frames (frame script) | Self-starting provider without the permission |
 |---|---|---|---|---|
 | Play muted | Activated with `mute=1` through `rt-embed-continue` (from 0), plays muted | Activated muted (`autoplay=1&muted=1` for lite-vimeo); `mute` + `play` | `mute` + `play` | Already plays muted; nothing else |
-| Play with sound, page has user activation (`navigator.userActivation.hasBeenActive`, e.g. a reload after interaction) | Activated with sound, faded in | `unmute` + `play` | `unmute` + `play` | Plays muted; its own sound control |
+| Play with sound, page has user activation (`navigator.userActivation.hasBeenActive`, e.g. a reload after interaction) | Activated with sound | `unmute` + `play` | `unmute` + `play` | Plays muted; its own sound control |
 | Play with sound, no activation, or refused (the player reports a pause, or is not playing 1.5 s later) | Plays muted; the first click, tap or key press on the page sends `rt-embed-sound` | Plays muted; the first interaction sends `unmute` + `play` (frames with `allow="autoplay"` inherit the top page's activation) | Same, through the frame script | Same as above |
 | Stay paused until I press Play | Reddit does not start it; a start the reader did not make is stopped (`rt-embed-stop`) | A reported start the reader did not make is paused | Its hello is answered `pause` (held on its first frame; the worker's `holdFeed` is also true with this choice, so it waits from document start) | Unloaded behind its still with a play button until tapped |
 

@@ -417,6 +417,7 @@
     if(watched || typeof player.addEventListener!=='function')return;
     player.addEventListener('onStateChange',change=>{
       const active=playerEmbeds.get(player);
+      if(change?.data===1 && ytPlayers.get(active)===player && active.dataset.rtEmbedPreview==='on' && player.isMuted?.()===false)muteYouTube(player);
       if(change?.data===1 && ytPlayers.get(active)===player)active.dispatchEvent(new Event('rt-embed-playing',{bubbles:true}));
     });
   }
@@ -429,6 +430,10 @@
     }
   });
   const youTubeCall=(embed,run)=>Promise.resolve(ytPlayers.get(embed) || null).then(player=>player && run(player)).catch(()=>{});
+  // A player's own mute only, never its volume, and sound goes back only to a player we muted (M1, M4).
+  const mutedByUs=new WeakSet(),stoppedEarly=new WeakSet();
+  function muteYouTube(player){if(player.isMuted?.()!==true)mutedByUs.add(player);player.mute();}
+  function restYouTube(player){player.pauseVideo();if(mutedByUs.delete(player))player.unMute();}
   // A YouTube video the user starts with its own play button is followed too, so opening its post continues it.
   document.addEventListener('click',event=>{
     const embed=event.composedPath().find(node=>node.matches?.(youTubeEmbed)),lite=liteOf(embed);
@@ -437,22 +442,37 @@
   document.addEventListener('rt-embed-preview',event=>{
     const embed=event.target;if(!liteOf(embed))return;
     event.preventDefault();
-    const play=player=>{if(embed.dataset.rtEmbedPreview==='on'){player?.mute();player?.playVideo();}};
+    const fresh=!liteOf(embed).classList.contains('lyt-activated');
+    const play=player=>{
+      if(!player)return;
+      if(fresh)mutedByUs.add(player);
+      if(embed.dataset.rtEmbedPreview==='on'){muteYouTube(player);player.playVideo();}
+      // Ready only after the preview ended: it must not play on by itself.
+      else if(stoppedEarly.delete(embed))restYouTube(player);
+    };
     const player=ytPlayers.get(embed);
+    stoppedEarly.delete(embed);
     if(player)play(player);
     else youTubePlayer(embed,{mute:'1',autoplay:'1'}).then(play,()=>{});
   });
   document.addEventListener('rt-embed-use-muted',event=>{
     const embed=event.target;
     const play=player=>{
-      if(embed.isConnected && embed.dataset.rtEmbedUsed==='1' && player?.getPlayerState?.()!==1){player?.mute();player?.playVideo();}
+      if(embed.isConnected && embed.dataset.rtEmbedUsed==='1' && player){
+        // Handed over muted: its sound is the viewer's from here.
+        mutedByUs.delete(player);
+        if(player.getPlayerState?.()!==1){player.mute();player.playVideo();}
+      }
     };
     const player=ytPlayers.get(embed);
     if(player)play(player);
-    else pendingYouTube.get(embed)?.then(play).catch(()=>{});
+    else{stoppedEarly.delete(embed);pendingYouTube.get(embed)?.then(play).catch(()=>{});}
   });
   // End of a preview: pause where it is and restore sound for the user's own play button.
-  document.addEventListener('rt-embed-stop',event=>youTubeCall(event.target,player=>{player.pauseVideo();player.unMute();}));
+  document.addEventListener('rt-embed-stop',event=>{
+    if(!ytPlayers.get(event.target) && pendingYouTube.has(event.target))stoppedEarly.add(event.target);
+    youTubeCall(event.target,restYouTube);
+  });
   document.addEventListener('rt-embed-offscreen',event=>{
     const embed=event.target;
     if(!detailEmbed(embed) || !embed.matches(youTubeEmbed))return;
@@ -462,20 +482,16 @@
   document.addEventListener('rt-embed-return',event=>{
     if(detailEmbed(event.target))youTubeCall(event.target,player=>player.playVideo());
   });
-  const soundFades=new WeakMap();
   function playYouTubeWithSound(player){
     if(!player)return;
-    const previous=soundFades.get(player);
-    if(previous){player.unMute();player.playVideo();return;}
-    const target=player.getVolume?.() || 50,begin=performance.now();
-    soundFades.set(player,true);
-    player.setVolume(0);player.unMute();player.playVideo();
-    const step=()=>{const t=Math.min(1,(performance.now()-begin)/200);player.setVolume(Math.round(target*t));if(t<1)setTimeout(step,16);else soundFades.delete(player);};
-    step();
+    mutedByUs.delete(player);
+    if(player.getVolume?.()===0)player.setVolume?.(50);
+    player.unMute();player.playVideo();
   }
   document.addEventListener('rt-embed-sound',event=>{
     const embed=event.target,player=ytPlayers.get(embed);
     if(player){try{playYouTubeWithSound(player);}catch{}return;}
+    stoppedEarly.delete(embed);
     pendingYouTube.get(embed)?.then(ready=>{if(embed.isConnected)playYouTubeWithSound(ready);}).catch(()=>{});
   });
   // Move the browsing context itself, so providers can keep playing even after Reddit removes the feed.
@@ -600,7 +616,7 @@
     youTubePlayer(embed,{start:String(Math.floor(start)),...(muted?{mute:'1'}:{})}).then(player=>{
       if(!player)return;
       player.seekTo(start,true);
-      if(muted)player.mute();
+      if(muted)muteYouTube(player);
       else{playYouTubeWithSound(player);return;}
       player.playVideo();
     },()=>{});
@@ -625,7 +641,7 @@
     const embed=event.target,raw=embed.dataset?.rtTargetVolume;
     if(embed.dataset)delete embed.dataset.rtTargetVolume;
     const target=Number(raw);
-    if(!Number.isFinite(target) || target<0 || target>1)return;
+    if(!(target>0) || target>1)return;
     youTubeCall(embed,player=>player.setVolume?.(Math.round(target*100)));
   });
   // Floating mini-player (Beta) for post-detail media scrolled off screen: reuses reparent/moveBefore for zero reload.

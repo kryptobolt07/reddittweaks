@@ -2531,3 +2531,23 @@ test('the first answer about access is a starting point: players already on the 
  answer({core:true,origins:[]});await c.ready;await flush();
  assert.equal(told.includes('attach'),false);assert.equal(c.held(c.frames.get(e.frame)),true);
 });
+
+// Sound in embedded players (docs/video-control-spec.md, M6): what volume memory may send.
+test('volume memory sends an embedded player only an audible volume, never to a preview, and before its sound comes on',async t=>{
+ for(const [volumeMemory,saved,expected] of [[true,{volume:.4,muted:false},.4],[true,{volume:0,muted:false},0],[true,{volume:0,muted:true},0],[true,{volume:.4,muted:true},0],[true,null,0],[false,{volume:.4,muted:false},0]]){
+  const p=page(t),e=embed(p),log=[],c=await hoverController(p,{volumeMemory});c.savedVolume=saved;
+  e.node.addEventListener('rt-embed-volume',()=>log.push(e.node.dataset.rtTargetVolume));e.node.addEventListener('rt-embed-sound',()=>log.push('sound'));
+  const playing=()=>e.node.dispatchEvent(new p.W.Event('rt-embed-playing',{bubbles:true}));
+  e.over();await waitForHover();playing();assert.deepEqual(log,[],'nothing during the preview '+JSON.stringify(saved));
+  p.click(e.layer().querySelector('button'));assert.deepEqual(log,expected?[String(expected),'sound']:['sound'],JSON.stringify(saved));
+  log.length=0;playing();assert.deepEqual(log,expected?[String(expected)]:[],'and as the viewer’s own play starts');
+  c.destroy?.();
+ }
+});
+test('volume memory tells a controlled frame 0 for “nothing to apply”, and nothing at all when it is off',async t=>{
+ for(const [volumeMemory,saved,expected] of [[true,{volume:.4,muted:false},[.4]],[true,{volume:.4,muted:true},[0]],[true,{volume:0,muted:false},[0]],[false,{volume:.4,muted:false},[]]]){
+  const s=await grantedEmbed(t),sent=[];s.c.choice={...s.c.choice,volumeMemory};s.c.savedVolume=saved;
+  s.e.frame.contentWindow.postMessage=data=>{if(data.rtMedia==='volume')sent.push(data.volume);};
+  s.c.syncDirectEnhancements(s.e.frame);assert.deepEqual(sent,expected,JSON.stringify(saved));
+ }
+});

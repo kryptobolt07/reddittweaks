@@ -5,10 +5,18 @@ const {JSDOM,ResourceLoader}=require('jsdom');
 const read=file=>fs.readFileSync('extension/'+file,'utf8');
 const reddit='https://www.reddit.com';
 
-async function player(t,{authorized=true,deferVideo=false}={}){
+// A player like YouTube's, measured 2026-12-01: its own mute and volume drive the element, and not the other way round.
+function youTube(W,video,{muted=true,volume=100,ready=true}={}){
+ const own={muted,volume,calls:[]},apply=()=>{video.muted=own.muted;video.volume=own.volume/100;},api=W.document.createElement('div');
+ Object.assign(api,{isMuted:()=>own.muted,getVolume:()=>own.volume,mute(){own.calls.push('mute');own.muted=true;apply();},unMute(){own.calls.push('unMute');if(!own.muted)return;own.muted=false;if(own.volume===0)own.volume=5;apply();},setVolume(v){own.calls.push('setVolume '+v);own.volume=v;apply();}});
+ const start=()=>{api.id='movie_player';W.document.body.append(api);apply();};if(ready)start();
+ return {own,start,get state(){return [own.muted,own.volume,video.muted,Math.round(video.volume*100)];}};
+}
+const later=ms=>new Promise(r=>setTimeout(r,ms));
+async function player(t,{authorized=true,deferVideo=false,frameUrl='https://www.redgifs.com/ifr/demo'}={}){
  const html='<a href="https://www.redgifs.com/watch/demo"><video></video></a><button>Volume</button>';
  const resources=new ResourceLoader();resources.fetch=async()=>Buffer.from(html);
- const dom=new JSDOM('<iframe src="https://www.redgifs.com/ifr/demo"></iframe>',{url:reddit,runScripts:'outside-only',resources});
+ const dom=new JSDOM('<iframe src="'+frameUrl+'"></iframe>',{url:reddit,runScripts:'outside-only',resources});
  t.after(()=>dom.window.close());
  const parent=dom.window,frame=parent.document.querySelector('iframe');
  await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));
@@ -18,6 +26,7 @@ async function player(t,{authorized=true,deferVideo=false}={}){
  const access={authorized,asked:0};
  W.chrome={runtime:{sendMessage:async()=>{access.asked++;return access.authorized;}}};
  W.eval(read('embed-player-hosts.js'));
+ W.eval(read('embed-player-main.js'));
  W.eval(read('embed-player.js'));
  await new Promise(resolve=>setImmediate(resolve));
  let paused=false;
@@ -312,4 +321,111 @@ test('sync removes the scripts when access is gone and restores them when it is 
   granted=on;const result=await H.sync(api);
   assert.equal(result.core,on);assert.equal(registered.size,on?2:0);
  }
+});
+
+// ---- Sound in embedded players (docs/video-control-spec.md, M1–M8). State: [player muted, player volume, element muted, element volume]. ----
+const YT='https://www.youtube.com/embed/abc?enablejsapi=1';
+test('YouTube: previews, their ends and the next previews go through its own mute, and its volume is never touched',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80});let pressed=0;W.document.querySelector('button').addEventListener('click',()=>pressed++);
+ for(let n=1;n<=4;n++){
+  await send('mute');await send('play');assert.deepEqual(yt.state,[true,80,true,80],'preview '+n);
+  await later(130);assert.deepEqual(yt.state,[true,80,true,80],'preview '+n+', a moment later');
+  await send('pause');await send('unmute');assert.deepEqual(yt.state,[false,80,false,80],'after preview '+n);await later(130);assert.deepEqual(yt.state,[false,80,false,80]);
+ }
+ assert.equal(pressed,0,'no button is pressed');assert.equal(yt.own.calls.some(c=>c.startsWith('setVolume')),false,'the volume is left alone');
+});
+test('YouTube: a player and an element that disagree are brought together, whichever is wrong',async t=>{
+ for(const [own,element] of [[false,true],[true,false],[false,false],[true,true]])for(const want of ['mute','unmute']){
+  const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:own,volume:60});video.muted=element;
+  await send(want);assert.deepEqual(yt.state,[want==='mute',60,want==='mute',60],JSON.stringify([own,element,want]));
+ }
+});
+test('YouTube: sound on a player left at 0 is audible, and never by way of unmuted-at-0',async t=>{
+ for(const [memory,expected] of [[0,50],[0.3,30]]){
+  const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:true,volume:0}),seen=[];
+  video.addEventListener('volumechange',()=>{});const api=W.document.getElementById('movie_player');for(const name of ['mute','unMute','setVolume']){const real=api[name];api[name]=(...a)=>{real(...a);seen.push(yt.state);};}
+  await send('volume',{volume:memory});await send('unmute');
+  assert.deepEqual(yt.state,[false,expected,false,expected]);assert.equal(seen.some(([muted,volume])=>!muted && volume===0),false);
+ }
+});
+test('YouTube: a command before its API exists presses and forces nothing, and is applied once it is there',async t=>{
+ for(const [command,muted] of [['mute',true],['unmute',false]]){
+  const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:!muted,volume:70,ready:false});let pressed=0;W.document.querySelector('button').addEventListener('click',()=>pressed++);
+  video.muted=!muted;await send(command);assert.equal(video.muted,!muted,'the element is not forced');assert.equal(pressed,0);
+  yt.start();await later(140);assert.deepEqual(yt.state,[muted,70,muted,70]);
+ }
+});
+test('YouTube: whatever turns a preview’s sound on is undone, except the viewer, whose choice stays',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:true,volume:90}),api=W.document.getElementById('movie_player');
+ const event=name=>video.dispatchEvent(new W.Event(name,{bubbles:true}));
+ await send('preview',{on:true});
+ for(const name of ['volumechange','play','loadedmetadata']){api.unMute();event(name);assert.deepEqual(yt.state,[true,90,true,90],'undone on '+name);}
+ video.muted=false;event('volumechange');assert.deepEqual(yt.state,[true,90,true,90],'the element alone too');
+ api.unMute();await send('preview',{on:true});assert.deepEqual(yt.state,[true,90,true,90],'and one already unmuted as the preview starts');
+ // The viewer, pressing and holding its volume slider for longer than the grace time.
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;
+ W.dispatchEvent(new W.Event('pointerdown'));shift=5000;api.unMute();event('volumechange');assert.equal(yt.own.muted,false,'while held');
+ W.dispatchEvent(new W.Event('pointerup'));shift=5500;event('volumechange');assert.equal(yt.own.muted,false,'and just after');
+ await send('preview',{on:false});shift=20000;event('play');assert.deepEqual(yt.state,[false,90,false,90],'and later: theirs');
+});
+test('a viewer who turns the sound on after “stays muted” keeps it',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:true,volume:90}),event=name=>video.dispatchEvent(new W.Event(name,{bubbles:true}));
+ await send('mute');W.document.getElementById('movie_player').unMute();event('play');assert.equal(yt.own.muted,true,'not the viewer');
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;
+ W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));W.document.getElementById('movie_player').unMute();event('volumechange');
+ shift=60000;event('play');event('volumechange');assert.deepEqual(yt.state,[false,90,false,90]);
+});
+test('volume memory: never 0, never on a muted preview, and through YouTube’s own volume',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80}),play=()=>video.dispatchEvent(new W.Event('play',{bubbles:true}));
+ await send('volume',{volume:0});play();assert.deepEqual(yt.state,[false,80,false,80],'0 is not applied');
+ await send('volume',{volume:0.4});assert.deepEqual(yt.state,[false,40,false,40],'the player agrees with its element');
+ await send('volume',{volume:0});await send('mute');await send('volume',{volume:0.25});play();assert.deepEqual(yt.state,[true,40,true,40],'not while muted');
+ await send('unmute');assert.deepEqual(yt.state,[false,25,false,25],'applied with the sound');
+ await send('volume',{volume:0});await later(10);play();assert.deepEqual(yt.state,[false,25,false,25],'0 forgets it');
+});
+test('a resume with sound is not silenced by an earlier mute, and a muted one stays muted',async t=>{
+ for(const muted of [false,true]){
+  const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:!muted,volume:60});Object.defineProperty(video,'readyState',{value:4});Object.defineProperty(video,'duration',{value:100});
+  await send(muted?'unmute':'mute');await send('resume',{time:5,muted});video.dispatchEvent(new W.Event('play',{bubbles:true}));
+  assert.deepEqual(yt.state,[muted,60,muted,60]);
+ }
+});
+test('other players: a sound button that names the other state is left alone, and sound is never left at 0',async t=>{
+ const is=async(label,state,command,presses)=>{
+  const {W,video,send}=await player(t),button=W.document.querySelector('button');let pressed=0;button.addEventListener('click',()=>{pressed++;video.muted=!video.muted;});
+  button.setAttribute('aria-label',label);video.muted=state;await send(command);assert.equal(pressed,presses,label+' '+command);assert.equal(video.muted,command==='mute');};
+ await is('Unmute',false,'mute',0);await is('Mute',false,'mute',1);await is('Mute',true,'unmute',0);await is('Unmute',true,'unmute',1);await is('Volume',false,'mute',1);
+ const {W,video,send}=await player(t);W.document.querySelector('button').remove();video.muted=true;video.volume=0;await send('unmute');assert.deepEqual([video.muted,video.volume],[false,0.5]);
+});
+test('a player that keeps unmuting itself is answered without a loop',async t=>{
+ const {W,video,send}=await player(t);W.document.querySelector('button').remove();let turns=0;
+ await send('preview',{on:true});
+ const fight=()=>{if(turns++>200)return;video.muted=false;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));};
+ for(let i=0;i<50;i++)fight();assert.ok(turns<=51);
+ await later(140);assert.equal(video.muted,true);
+});
+test('YouTube’s page script answers only what it did, refuses a volume of 0, and is silent without a player',async t=>{
+ const {W,video}=await player(t,{frameUrl:YT}),errors=[];W.addEventListener('error',event=>{errors.push(event.message);event.preventDefault();});
+ const ask=detail=>!W.document.dispatchEvent(new W.CustomEvent('rt-player-own',{detail,cancelable:true}));
+ for(const command of ['mute','unmute','volume 0.4'])assert.equal(ask(command),false,command+' without a player');
+ const yt=youTube(W,video,{muted:false,volume:80});
+ assert.equal(ask('mute'),true);assert.equal(ask('unmute'),true);assert.deepEqual(yt.state,[false,80,false,80]);
+ for(const bad of ['volume 0','volume -1','volume 1.5','volume x','volume','other',''])assert.equal(ask(bad),false,bad);
+ assert.deepEqual(yt.state,[false,80,false,80]);assert.equal(ask('volume 0.4'),true);assert.deepEqual(yt.state,[false,40,false,40]);
+ assert.deepEqual(errors,[]);
+});
+test('YouTube: a labelled sound button is never pressed, and a silent change of its own state is undone as it plays or is previewed',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80}),button=W.document.querySelector('button');let pressed=0;button.setAttribute('aria-label','Volume');button.addEventListener('click',()=>pressed++);
+ for(const command of ['mute','unmute','mute','unmute']){await send(command);await later(5);}
+ assert.equal(pressed,0);
+ // Its own state only: the element does not change, so it reports nothing.
+ await later(20);await send('preview',{on:true});
+ for(const name of ['play','loadedmetadata']){yt.own.muted=false;video.dispatchEvent(new W.Event(name,{bubbles:true}));assert.equal(yt.own.muted,true,name);}
+ await send('preview',{on:false});await send('unmute');await later(20);yt.own.muted=false;await send('preview',{on:true});assert.deepEqual(yt.state,[true,80,true,80]);
+});
+test('a provider that keeps unmuting is answered a few times a second, not every time',async t=>{
+ const {W,video,send}=await player(t),button=W.document.querySelector('button');let pressed=0;button.setAttribute('aria-label','Volume');button.addEventListener('click',()=>pressed++);
+ await send('preview',{on:true});pressed=0;
+ for(let i=0;i<40;i++){video.muted=false;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));}
+ assert.ok(pressed>=1 && pressed<=2,String(pressed));
 });
