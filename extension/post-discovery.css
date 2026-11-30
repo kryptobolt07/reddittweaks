@@ -1,4 +1,7 @@
 /* Reddit owns the cards. Styles cover extension controls and managed-profile presentation. */
+/* The page never becomes shorter than the window, so its scrollbar stays (page-scrollbar.js). Not where scrollbars
+   float over the page and take no room. */
+@media (hover:hover) and (pointer:fine){html[data-rt-page-scrollbar]>body{min-height:calc(100vh + 1px)}}
 /* This native creative identifies the curated-profile Welcome panel. Keep other
    empty/error states visible; do not wait for a successful discovery response. */
 html[data-rt-profile-discovery] main #empty-feed-content:has(img[src*="/shreddit/assets/snoo_wave."]),

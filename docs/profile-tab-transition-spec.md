@@ -34,6 +34,18 @@ The follow-up report remained reproducible in Brave 0.43.0 when discovery suppli
 
 **Superseded 2026-12-02.** The gutter rule below is removed, with the same rule on Visual search pages: it was the cause of a new shift. Chrome leaves the scrollbar out of `100vw` while the root has `scrollbar-gutter: stable`, and Reddit places its logo and columns by `100vw`. Measured on live Reddit at 1400 px, every frame: entering a profile moved the logo 16.5 → 24 px and slid the right column 1052 → 1045 over about 100 ms, and leaving moved them back. Native, and ours without the rule: 16.5 and 1052 throughout (apart from a 1 px step of the logo as Reddit's header starts, native too), at 1100 px as well. The rule is no longer needed: Reddit now sets `body {overflow-y: scroll}`, and with the whole profile hidden its client width stays 1385. No page-wide rule of ours may touch the scrollbar (`tests/post-discovery.test.cjs`). The full-screen viewer still hides it while it covers the page. On closing, Reddit's columns return without sliding.
 
+**Corrected 2026-12-02.** "No longer needed" was wrong where an ad blocker is on. Brave's built-in lists and uBlock's annoyance lists have `reddit.com##body:style(overflow: auto !important;)`, which overrides Reddit's `overflow-y: scroll`: a short page loses its scrollbar. Measured on live Reddit at 1280 px, sidebar collapsed, with that rule applied: a profile's logo and column sit at 24 and 120 until the content arrives, then at 16.5 and 112.5 (client width 1280 → 1265). Native does the same between pages.
+
+| | Case | Expected |
+|---|---|---|
+| G1 | Feeds, posts, profiles and search, with or without an ad blocker | The page is at least 1 px taller than the window from the first paint, so its scrollbar is always there. No width changes: `100vw` and the client width are what they are on a long page |
+| G2 | Chat, settings, sign-in, image pages | Untouched |
+| G3 | Scrollbars that float over the page (phones, touch) | Untouched |
+| G4 | Profile search, feed controls and Visual search all off | Untouched |
+| G5 | Reddit's own navigation between these pages | The same from the first frame of the new page |
+
+Measured after, same page, per frame: 16.5, 112.5 and 868.5 from the first frame on a direct load, its Comments tab, r/popular and Back, with and without the ad-block rule. In Brave 158 itself (throwaway profile, made-up page, real extension): its list sets `overflow: auto`; without the fix 24 → 16.5 as content arrives, with it 16.5 throughout. Reddit's own 1 px step of the logo as its header starts remains.
+
 Reserve the document scrollbar gutter while the existing early profile-discovery marker is active. Use the browser's `scrollbar-gutter: stable`, preserving Reddit's own columns, padding and sidebar state. The same rule covers loading, populated, empty and error states. It is removed through the existing marker lifecycle on unsupported routes or discovery opt-out. No custom viewport width, margin, cookie change, network request or extra observer is needed. Overlay-scrollbar browsers retain their native behavior.
 
 | Transition | Acceptance |
