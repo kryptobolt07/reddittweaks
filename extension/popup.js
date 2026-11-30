@@ -7,7 +7,7 @@ const FALLBACK_VIDEO_DEFAULTS={
   videoOpenPost:'default',cardClickAudio:'keep',videoDirectOpen:'default',holdFor2x:false,loopPolicy:'default',streamQuality:'auto'
 };
 const FALLBACK_SETTINGS_DEFAULTS={
-  postDiscovery:true,feedControls:true,blockedProfiles:true,signedOutSearch:true,archiveDiscovery:false,restoreDeletedContent:true,
+  postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
@@ -23,7 +23,10 @@ function fallbackNormalizeSettings(raw){
     postDiscovery:raw?.postDiscovery!==false,
     feedControls:raw?.feedControls!==false,
     blockedProfiles:raw?.blockedProfiles!==false,
-    signedOutSearch:raw?.signedOutSearch!==false,
+    blockedAuthors:typeof raw?.blockedAuthors==='boolean'?raw.blockedAuthors:raw?.blockedProfiles!==false,
+    signedOutSearch:raw?.signedOutSearch===true,
+    signedOutOverview:raw?.signedOutOverview!==false,
+    signedOutComments:raw?.signedOutComments!==false,
     archiveDiscovery:raw?.archiveDiscovery===true,
     restoreDeletedContent:raw?.restoreDeletedContent!==false,
     subredditArchive:raw?.subredditArchive===true,
@@ -117,7 +120,14 @@ const isTouch=Boolean(touchQuery?.matches);
 const isFirefox=Boolean(globalThis.browser?.runtime?.getBrowserInfo);
 const activeDevice=isTouch?'touch':'mouse';
 for(const el of document.querySelectorAll('[data-device]'))el.hidden=el.dataset.device!==activeDevice;
-if(isFirefox)for(const el of document.querySelectorAll('[data-chromium-only]'))el.hidden=true;
+// Settings this browser cannot do: shown greyed and off, with what is stored left as it is.
+const isUnsupported=el=>isFirefox && Boolean(el?.closest?.('[data-chromium-only]'));
+if(isFirefox)for(const row of document.querySelectorAll('.setting-row[data-chromium-only]')){
+  const note=document.createElement('p'),control=row.querySelector('[data-setting]');
+  note.className='unsupported-note';note.id=control.id+'-unsupported';note.textContent='Not available in Firefox.';
+  row.querySelector('.setting-copy').append(note);
+  control.setAttribute('aria-describedby',control.getAttribute('aria-describedby')+' '+note.id);
+}
 if(isTouch){
   for(const option of document.querySelectorAll('[data-touch-label]')){
     option.textContent=option.dataset.touchLabel;
@@ -244,6 +254,7 @@ function initChoices(){
 
 function applySettingsToUI(settings,{enable=false}={}){
   for(const control of document.querySelectorAll('[data-setting]')){
+    if(isUnsupported(control)){control.checked=false;control.disabled=true;continue;}
     const value=Boolean(settings[control.dataset.setting]);
     if(control.checked!==value)control.checked=value;
     if(enable)control.disabled=false;
@@ -634,7 +645,6 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape' && aboutPane
 
 // Dependency & graceful conflict engine: checkbox parents, choice parents, permissions, and mutual/scoped conflicts.
 function isDeviceHidden(el){
-  if(isFirefox && el?.closest?.('[data-chromium-only]'))return true;
   const scoped=el?.closest?.('[data-device]');
   return Boolean(scoped && scoped.dataset.device!==activeDevice);
 }
@@ -719,6 +729,9 @@ function syncDependencies({skipSearch=false}={}){
     if(control && !control.classList.contains('is-unavailable')){
       if(active)control.removeAttribute('aria-disabled');else control.setAttribute('aria-disabled','true');
     }
+  }
+  if(isFirefox)for(const row of document.querySelectorAll('.setting-row[data-chromium-only]')){
+    row.classList.add('is-inactive');row.querySelector('[data-setting]').setAttribute('aria-disabled','true');
   }
   for(const row of document.querySelectorAll('.setting-row[data-requires-choice]')){
     if(isDeviceHidden(row))continue;
@@ -888,6 +901,7 @@ function rowSearchText(row){
 }
 function isRowPlatformHidden(row){
   if(isDeviceHidden(row))return true;
+  if(isUnsupported(row) && isUnsupported(document.getElementById(row.dataset.requires)))return true;
   if(row.id==='direct-embed-row' && !directEmbedAvailable)return true;
   if(row.hasAttribute('data-requires-permission') && !permissionState(row.dataset.requiresPermission).available)return true;
   return false;
@@ -1002,7 +1016,7 @@ document.addEventListener('keydown',event=>{
 });
 
 // Accurate counters: count visible active booleans + visible overridden selectors; exclude historyLimit, clickAudio, action/permission buttons, and hidden device cards.
-const isCountable=control=>!isDeviceHidden(control) && control.dataset.count!=='exclude';
+const isCountable=control=>!isDeviceHidden(control) && !isUnsupported(control) && control.dataset.count!=='exclude';
 function isControlActive(control){
   if(control.closest('.setting-row')?.classList.contains('is-inactive'))return false;
   if(control.hasAttribute('data-setting'))return Boolean(control.checked);

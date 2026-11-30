@@ -361,8 +361,15 @@
     // Smooth long feeds (setting): the page-world feed bridge keeps posts mounted and skips drawing far ones.
     syncSmoothFeed(){const on=!this.dead && Boolean(this.settings?.postDiscovery) && this.settings?.smoothFeeds!==false && this.settings?.smoothProfiles!==false;document.documentElement.toggleAttribute('data-rt-smooth-feed',on);}
     applySettings(next){
-      if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','historyLimit','blockedProfiles'];
-      if(!fresh && names.every(name=>previous[name]===next[name]))return;
+      if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','historyLimit','blockedProfiles'],signedOut=['signedOutSearch','signedOutOverview','signedOutComments'].some(name=>previous?.[name]!==next?.[name]);
+      if(!fresh && names.every(name=>previous[name]===next[name])){
+        if(!signedOut)return;
+        // A view kept for Back was loaded under the old choice. The open one reloads only if its own tab is affected.
+        const affected=this.context?.kind==='profile' && !this.blockedProfile && !this.isSearch() && !this.isOwnList() && this.kinds().includes('comment') && this.signedOutOn(previous)!==this.signedOutOn(next);
+        this.discardAllParked();this.settingsRevision++;this.settings=next;
+        if(affected){this.reset();this.scan();}
+        return;
+      }
       viewedHistoryOn=Boolean(next.postDiscovery) && (next.historyLimit ?? 20)!==20;
       const rebuild=fresh || previous.postDiscovery!==next.postDiscovery || previous.archiveDiscovery!==next.archiveDiscovery || (previous.historyLimit ?? 20)!==(next.historyLimit ?? 20) || previous.blockedProfiles!==next.blockedProfiles;
       if(rebuild)this.discardAllParked();
@@ -371,6 +378,8 @@
       if(rebuild){this.reset({restoreImmediately:(previous.historyLimit ?? 20)!==(next.historyLimit ?? 20)});this.scan();return;}
       this.syncProfileNotice();this.restoreSettingChanged();
     }
+    // Comments read as a signed-out visitor (docs/popup-settings-spec.md §6): a choice of its own for each profile tab.
+    signedOutOn(settings=this.settings){return !quietPublicStream && settings?.signedOutSearch===true && (this.context?.view==='comments'?settings.signedOutComments:settings.signedOutOverview)!==false;}
     restoreSettingChanged(){
       this.clearSourceRetries(key=>key==='recovery');if(this.sourceErrors)delete this.sourceErrors.recovery;
       if(this.context?.kind!=='profile' || !this.host)return;
@@ -2939,7 +2948,7 @@
       finally{if(generation===this.generation){this.busy=false;this.host.removeAttribute('aria-busy');this.more.disabled=false;if(this.feed){this.batchAutoPaused=this.primaryFailure();this.updateProfileLoading();this.updateActivityEmptyState();}else this.loading.hidden=true;this.discover.disabled=this.archiveBusy;if(this.archiveButton)this.archiveButton.disabled=this.archiveBusy;this.ensureActivityArchive();}}
     }
     loadReddit({more=false,retry=false,keys=null,force=false}={}){if(this.isOwnList())return;if(this.isSearch() && !this.clientSearchOn())return;if(this.busy)return this.redditRun;if(force)this.publicBlockedUntil=0;if(!more && !retry){this.initialPrefetchDone=false;this.pages=0;this.recoveryChecked.clear();this.sourceErrors={};this.sourceNotices={};this.clearSourceRetries(key=>!key.startsWith('archive-'));this.refreshStatuses();}if(retry && !keys)this.clearSourceRetries(key=>!key.startsWith('archive-') && !['recovery','replies','verify'].includes(key));if(this.archiveOnly)return this.loadArchive({more});if(this.nativeBatch?.blocked){this.nativeBatch.blocked=false;this.nativeBatch.serverRetryAt=0;this.drainNative(this.nativeBatch);}
-      const frontier=this.publicationFloor(),blockedOverview=this.blockedOverviewStream(),streams=[...(blockedOverview?['overview']:this.kinds()).flatMap(kind=>this.blockedProfile?[{kind,key:kind,stream:'blocked'}]:kind==='comment' && !this.isSearch()?[{kind,key:'comment',stream:'authenticated'},...(!quietPublicStream && this.settings.signedOutSearch!==false?[{kind,key:'comment-public',stream:'public'}]:[])]:[{kind,key:kind}]),...this.blockedHiddenStreams()]      .filter(({key})=>{if(key!=='comment-public' || !(this.publicBlockedUntil>Date.now()))return true;if(!quietPublicStream)this.sourceNotices[key]=publicBlockedNote;this.redMore[key]=false;return false;})
+      const frontier=this.publicationFloor(),blockedOverview=this.blockedOverviewStream(),streams=[...(blockedOverview?['overview']:this.kinds()).flatMap(kind=>this.blockedProfile?[{kind,key:kind,stream:'blocked'}]:kind==='comment' && !this.isSearch()?[{kind,key:'comment',stream:'authenticated'},...(this.signedOutOn()?[{kind,key:'comment-public',stream:'public'}]:[])]:[{kind,key:kind}]),...this.blockedHiddenStreams()]      .filter(({key})=>{if(key!=='comment-public' || !(this.publicBlockedUntil>Date.now()))return true;if(!quietPublicStream)this.sourceNotices[key]=publicBlockedNote;this.redMore[key]=false;return false;})
       .filter(({key})=>retry?(keys?keys.includes(key):Boolean(this.sourceErrors[key])):!more || this.redMore[key] && (this.context.sort!=='new' || (this.sourceFrontiers.get(key)?.floor ?? Infinity)>=frontier));
       for(const {key} of streams){if(!more && !retry)this.sourceFrontiers.delete(key);this.sourcePending.add(key);this.sourceStartedAt.set(key,Date.now());}
       if(streams.length)this.scheduleGate(this.sourceWaitMs);

@@ -193,16 +193,35 @@ test('an orphaned content script cleans up and stops',async t=>{
   d.onSettings({'rt-settings-v1':{newValue:{postDiscovery:true,archiveDiscovery:true}}},'local');assert.equal(d.host,null);
 });
 
-test('Signed-out comment search: on by default for a comments feed, off when toggled, and skipped on Firefox',async t=>{
-  for(const [opts,expected] of [
-    [{settings:{postDiscovery:true}},true],
-    [{settings:{postDiscovery:true,signedOutSearch:false}},false],
-    [{settings:{postDiscovery:true,signedOutSearch:true},browser:{runtime:{getBrowserInfo:async()=>({name:'Firefox'})}}},false]
+const streams=calls=>{const c=calls.filter(c=>c.action==='profile' && c.kind==='comment');return {signedOut:c.some(c=>c.stream==='public'),signedIn:c.some(c=>c.stream==='authenticated')};};
+test('Signed-out comment search: off unless chosen, on only the chosen tabs, and never in Firefox',async t=>{
+  const on={postDiscovery:true,signedOutSearch:true},firefox={runtime:{getBrowserInfo:async()=>({name:'Firefox'})}};
+  for(const [view,settings,browser,expected] of [
+    ['comments/',{postDiscovery:true},null,false],['',{postDiscovery:true},null,false],['comments/',{postDiscovery:true,signedOutSearch:false,signedOutComments:true},null,false],
+    ['comments/',on,null,true],['',on,null,true],
+    ['comments/',{...on,signedOutComments:false},null,false],['',{...on,signedOutComments:false},null,true],
+    ['comments/',{...on,signedOutOverview:false},null,true],['',{...on,signedOutOverview:false},null,false],
+    ['comments/',on,firefox,false],['',on,firefox,false]
   ]){
-    const {d,calls}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',...opts});await d.ready;
+    const {d,calls}=setup(t,{url:'https://www.reddit.com/user/Example/'+view,settings,...(browser?{browser}:{})});await d.ready;
     await d.loadReddit();for(let i=0;i<6;i++)await tick();
-    const comments=calls.filter(c=>c.action==='profile' && c.kind==='comment');
-    assert.equal(comments.some(c=>c.stream==='public'),expected,JSON.stringify(opts));
-    assert.equal(comments.some(c=>c.stream==='authenticated'),true,'the signed-in stream always runs');
+    assert.deepEqual(streams(calls),{signedOut:expected,signedIn:true},view+JSON.stringify(settings)+Boolean(browser));
   }
+});
+
+test('Signed-out comment search changed with a profile open: the affected tab reloads, any other is left alone',async t=>{
+  const store=newValue=>[{'rt-settings-v1':{newValue:{postDiscovery:true,...newValue}}},'local'],on={signedOutSearch:true};
+  const {d,calls}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings:{postDiscovery:true}});await d.ready;
+  const load=async()=>{await d.loadReddit();for(let i=0;i<6;i++)await tick();const got=streams(calls).signedOut;calls.length=0;return got;};
+  let resets=0,dropped=0;const reset=d.reset.bind(d),discard=d.discardAllParked.bind(d);d.reset=(...a)=>{resets++;return reset(...a);};d.discardAllParked=(...a)=>{dropped++;return discard(...a);};
+  assert.equal(await load(),false);for(const unread of [undefined,null,{}])assert.equal(d.signedOutOn(unread),false,'settings that could not be read never turn it on');
+  d.onSettings(...store(on));assert.ok(resets>0,'turned on: this tab reloads');assert.equal(await load(),true);
+  let before=resets,kept=d.host,generation=d.generation;
+  d.onSettings(...store({...on,signedOutOverview:false}));assert.equal(resets,before,'Overview’s own choice does not touch an open Comments tab');assert.equal(d.host,kept);assert.equal(d.generation,generation);
+  assert.ok(dropped>=2,'views kept for Back are dropped: they were loaded under the old choice');
+  d.sourceErrors['comment-public']='Public comments: failed';d.sourceNotices['comment-public']='note';
+  d.onSettings(...store({...on,signedOutOverview:false,signedOutComments:false}));assert.ok(resets>before,'its own choice does');
+  assert.equal(d.sourceErrors['comment-public'],undefined);assert.equal(d.sourceNotices['comment-public'],undefined);assert.equal(await load(),false);
+  before=resets;d.onSettings(...store({...on,signedOutOverview:false,signedOutComments:false}));assert.equal(resets,before,'a repeat changes nothing');
+  d.onSettings(...store({...on,signedOutOverview:false}));assert.equal(await load(),true);d.onSettings(...store({}));assert.equal(await load(),false,'the main switch off');
 });

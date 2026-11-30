@@ -207,6 +207,29 @@ test('blocked content is filled from the signed-out view without the archive, an
  const optOut=setup({settings:{...off,blockedProfiles:false},avatar:blockedReply()});signedInPage(optOut.doc);
  await optOut.r.ready;await settle();assert.equal(optOut.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);
 });
+test('posts and comments by people who blocked you have their own switch, apart from the profiles',async()=>{
+ const off={postDiscovery:true,archiveDiscovery:false,restoreDeletedContent:true},reply=()=>blockedReply({comments:{t1_kid1:{author:'Blocker',body:'Reply words'}}}),asked=e=>e.avatarCalls.some(c=>c.action==='blocked-thread-items');
+ for(const [extra,expected] of [[{blockedProfiles:false,blockedAuthors:true},true],[{blockedProfiles:true,blockedAuthors:false},false]]){const e=setup({settings:{...off,...extra},avatar:reply()});signedInPage(e.doc);await e.r.ready;await settle();assert.equal(asked(e),expected,JSON.stringify(extra));}
+});
+test('turning people who blocked you off with the archive still on puts their items back and lets the archive answer',async()=>{
+ const archive={postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true},e=setup({avatar:blockedReply({comments:{t1_gone1:{author:'Blocker',body:'Real words'}}})});signedInPage(e.doc);
+ await e.r.ready;await settle();await settle();assert.match(comment(e.doc,'t1_gone1').textContent,/Real words/);
+ const asks=e.avatarCalls.filter(c=>c.action==='blocked-thread-items').length;
+ e.r.setSettings({...archive,blockedAuthors:false});assert.doesNotMatch(comment(e.doc,'t1_gone1').textContent,/Real words/);
+ await settle();await settle();
+ assert.equal(comment(e.doc,'t1_gone1').querySelector('[data-state="blocked"]'),null);
+ assert.ok(e.calls.filter(c=>c.action==='archive-comments').flatMap(c=>c.ids).includes('t1_gone1'),'the archive is asked about it now');
+ assert.equal(e.calls.filter(c=>c.action==='archive-comments').flatMap(c=>c.ids).filter(id=>id==='t1_late1').length,2,'and again about the ones it had answered, whose text was put back too');
+ assert.equal(e.avatarCalls.filter(c=>c.action==='blocked-thread-items').length,asks,'nothing more is asked signed out');
+});
+test('an answer that arrives after people who blocked you was turned off is not shown',async()=>{
+ for(const archiveDiscovery of [false,true]){
+  let answer;const held=new Promise(r=>answer=r),real=blockedReply({comments:{t1_kid1:{author:'Blocker',body:'Reply words'}}}),settings={postDiscovery:true,archiveDiscovery,restoreDeletedContent:true};
+  const e=setup({settings,avatar:async m=>{if(m.action==='blocked-thread-items')await held;return real(m);}});signedInPage(e.doc);
+  await e.r.ready;await settle();e.r.setSettings({...settings,blockedAuthors:false});answer();await settle();await settle();
+  assert.doesNotMatch(comment(e.doc,'t1_kid1').textContent,/Reply words/);
+ }
+});
 test('a blocker’s post gets its signed-out author, text and media inside Reddit’s post element',async()=>{
  const e=setup({avatar:blockedReply({post:{id:'abc12',author:'Blocker',title:'Is this good?',body:'Post words',bodyHtml:'<p>Post words</p>',media:[{kind:'image',url:'https://i.redd.it/chair.png'}],url:'https://i.redd.it/chair.png'}})});
  e.doc.querySelector('main').insertAdjacentHTML('afterbegin','<shreddit-post id="t3_abc12" author="[deleted]" is-author-deleted post-title="Is this good?"><span slot="credit-bar"><span class="author-cls">[deleted]</span><span><shreddit-post-overflow-menu></shreddit-post-overflow-menu></span></span><h1 slot="title">Is this good?</h1></shreddit-post>');

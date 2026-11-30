@@ -1,6 +1,9 @@
 # Unreleased
 
 - **Raffles is off by default.** Nothing is sent to RedditRaffler until you turn it on; pointing at a post’s ⋯ menu used to ask it whether that post was drawn. If you saved any setting before, your Raffles choice (on) was saved with it and is kept.
+- **Signed-out comment search is off by default** and has its own choice for a profile’s Overview and Comments tabs. A change reloads an open profile if it affects that tab. If you saved any setting before, your choice (on) was saved with it and is kept.
+- **Posts and comments by people who blocked you** have their own switch, apart from the profiles. Until you choose, it follows **View profiles that blocked you**, which used to cover both. Turning it off now puts what it showed back at once, even while the archive is on.
+- **Firefox:** these settings are shown greyed out with “Not available in Firefox” instead of being hidden. Firefox has no signed-out session the extension can use, and Reddit refuses requests without one (checked again: HTTP 403).
 - **Settings are regrouped** into Feeds, Posts & Comments, Videos & Embeds, Chat, Profiles & History, the archive and Visual Search. Raffles and the chat switches moved there from Home and Data. Nothing changed value.
 - **Direct embed controls is one switch.** The second Revoke access is gone. Turning it off lets go of players on pages you have open, at once; turning it on again takes them back without a refresh. Changes made in the browser’s own settings count too, and a player may act only while its own site is allowed.
 - **Firefox:** the popup closes when Firefox asks for access, so it no longer covers the question. Direct embed controls and Visual search finish turning on by themselves afterwards.

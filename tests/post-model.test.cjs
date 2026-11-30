@@ -6,7 +6,7 @@ const post=(extra={})=>({id:'abc12',author:'Example',created_utc:1700000000,titl
 test('automatic deleted-content restoration defaults on independently of archive opt-in and media defaults are passive',()=>{
  const m=model();
  assert.deepEqual(JSON.parse(JSON.stringify(m.normalizeSettings())),{
-  postDiscovery:true,feedControls:true,blockedProfiles:true,signedOutSearch:true,archiveDiscovery:false,restoreDeletedContent:true,subredditArchive:false,subredditArchiveAutomatic:false,
+  postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,subredditArchive:false,subredditArchiveAutomatic:false,
   cleanShareLinks:false,stopAutoTranslation:false,commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',
   backToTop:false,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,ownRemoval:false,removalNotifications:false,
@@ -17,6 +17,12 @@ test('automatic deleted-content restoration defaults on independently of archive
  assert.deepEqual(JSON.parse(JSON.stringify(m.SETTINGS_DEFAULTS)),JSON.parse(JSON.stringify(m.normalizeSettings())));
  assert.deepEqual(JSON.parse(JSON.stringify(m.VIDEO_DEFAULTS)),JSON.parse(JSON.stringify(m.videoSettings())));
  assert.equal(m.normalizeSettings({blockedProfiles:false}).blockedProfiles,false);
+ // Signed-out reading: the search is off until chosen, a stored choice is kept, and people who blocked you follow the setting they were part of.
+ for(const value of [undefined,null,0,1,'true',false])assert.equal(m.normalizeSettings({signedOutSearch:value}).signedOutSearch,false);
+ assert.equal(m.normalizeSettings({signedOutSearch:true}).signedOutSearch,true);
+ for(const key of ['signedOutOverview','signedOutComments']){assert.equal(m.normalizeSettings({[key]:false})[key],false);assert.equal(m.normalizeSettings({[key]:null})[key],true);}
+ for(const [raw,expected] of [[{},true],[{blockedProfiles:false},false],[{blockedProfiles:false,blockedAuthors:true},true],[{blockedProfiles:true,blockedAuthors:false},false],[{blockedProfiles:false,blockedAuthors:'yes'},false]])assert.equal(m.normalizeSettings(raw).blockedAuthors,expected,JSON.stringify(raw));
+ const backup=m.parseSettingsBackup(JSON.stringify(m.exportSettingsPayload({signedOutSearch:true,signedOutOverview:false,blockedAuthors:false})));assert.deepEqual([backup.settings.signedOutSearch,backup.settings.signedOutOverview,backup.settings.signedOutComments,backup.settings.blockedAuthors],[true,false,true,false]);
  for(const value of [true,null,0,'false'])assert.equal(m.normalizeSettings({blockedProfiles:value}).blockedProfiles,true);
  assert.equal(m.normalizeSettings({restoreDeletedContent:false}).restoreDeletedContent,false);
  for(const value of [true,null,0,'false'])assert.equal(m.normalizeSettings({restoreDeletedContent:value}).restoreDeletedContent,true);

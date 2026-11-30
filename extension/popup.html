@@ -466,13 +466,25 @@
           <div class="setting-copy"><label for="post-discovery">Profile search &amp; hidden activity</label><p id="post-discovery-desc">Search profiles and your activity, find hidden posts, and browse banned communities.</p></div>
           <input class="switch" type="checkbox" id="post-discovery" data-setting="postDiscovery" aria-describedby="post-discovery-desc">
         </div>
-        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
-          <div class="setting-copy"><label for="blocked-profiles">View profiles that blocked you</label><p id="blocked-profiles-desc">Detect when an account has blocked you and show their public signed-out profile (Chromium). Optional archive results require Use the archive.</p></div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true" data-keywords="logged out anonymous signed out">
+          <div class="setting-copy"><label for="blocked-profiles">View profiles that blocked you</label><p id="blocked-profiles-desc">Detect when an account has blocked you and show its public signed-out profile. Optional archive results require Use the archive.</p></div>
           <input class="switch" type="checkbox" id="blocked-profiles" data-setting="blockedProfiles" aria-describedby="blocked-profiles-desc">
         </div>
-        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
-          <div class="setting-copy"><label for="signed-out-search">Signed-out comment search</label><p id="signed-out-search-desc">Also search a profile’s comments as a signed-out visitor (Chromium), to find ones Reddit leaves out of the profile. Never uses your account.</p></div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true" data-keywords="logged out anonymous signed out">
+          <div class="setting-copy"><label for="blocked-authors">Posts and comments by people who blocked you</label><p id="blocked-authors-desc">On post pages, show what looks deleted only to you, as a signed-out visitor sees it.</p></div>
+          <input class="switch" type="checkbox" id="blocked-authors" data-setting="blockedAuthors" aria-describedby="blocked-authors-desc">
+        </div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true" data-keywords="logged out anonymous signed out">
+          <div class="setting-copy"><label for="signed-out-search">Signed-out comment search</label><p id="signed-out-search-desc">Also search a profile’s comments as a signed-out visitor, to find ones Reddit leaves out of the profile. Never uses your account.</p></div>
           <input class="switch" type="checkbox" id="signed-out-search" data-setting="signedOutSearch" aria-describedby="signed-out-search-desc">
+        </div>
+        <div class="setting-row" data-requires="signed-out-search" data-level="3" data-chromium-only="true" data-keywords="logged out anonymous signed out">
+          <div class="setting-copy"><label for="signed-out-overview">On Overview</label><p id="signed-out-overview-desc">Search while a profile’s Overview tab is open.</p></div>
+          <input class="switch" type="checkbox" id="signed-out-overview" data-setting="signedOutOverview" data-count="exclude" aria-describedby="signed-out-overview-desc">
+        </div>
+        <div class="setting-row" data-requires="signed-out-search" data-level="3" data-chromium-only="true" data-keywords="logged out anonymous signed out">
+          <div class="setting-copy"><label for="signed-out-comments">On Comments</label><p id="signed-out-comments-desc">Search while a profile’s Comments tab is open.</p></div>
+          <input class="switch" type="checkbox" id="signed-out-comments" data-setting="signedOutComments" data-count="exclude" aria-describedby="signed-out-comments-desc">
         </div>
         <div class="setting-row" data-requires="post-discovery" data-level="2">
           <div class="setting-copy"><label for="history-limit">History length</label><p id="history-limit-desc">Keep more future views on this device. Reddit’s 20 restores the native list and clears recorded views.</p></div>

@@ -418,22 +418,22 @@ test('Raffles is a setting, off until chosen; Home has no card for it, and each 
 
 test('accurate counters: active booleans + overridden selectors, excluding historyLimit, clickAudio, actions, and hidden device cards',async t=>{
   const p=popup(t,{tabs:redditTab,touch:false});await settle();const doc=p.w.document;
-  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 44 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 45 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
   doc.getElementById('manage-features').click();assert.equal(doc.getElementById('panel-settings').hidden,false);
   const count=id=>doc.querySelector('[aria-labelledby="'+id+'"] .group-count').textContent;
   assert.equal(count('feeds-heading'),'3 of 5 on');
   assert.equal(count('posts-heading'),'1 of 10 on');
   assert.equal(count('chat-settings-heading'),'1 of 2 on');
   assert.equal(count('videos-heading'),'Default');
-  assert.equal(count('profiles-heading'),'3 of 5 on');
+  assert.equal(count('profiles-heading'),'3 of 6 on');
   assert.equal(count('archive-heading'),'0 of 4 on');
   assert.equal(count('visual-search-heading'),'0 of 5 on');
 
   // Numeric History length dropdown does NOT change Profiles & History or Home counts.
   doc.getElementById('history-limit').click();
   doc.querySelector('#history-limit-menu [data-value="500"]').click();await settle();
-  assert.equal(count('profiles-heading'),'3 of 5 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 44 active');
+  assert.equal(count('profiles-heading'),'3 of 6 on');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 45 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow=doc.getElementById('click-audio').closest('.setting-row');
@@ -442,7 +442,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#media-click-action-menu [data-value="inline"]').click();await settle();
   assert.equal(clickAudioRow.hidden,false);
   assert.equal(count('videos-heading'),'1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 44 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 45 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden,false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();await settle();
@@ -467,11 +467,11 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   // Enabling Archive turns on Archive + already-checked restoreDeletedContent (+2).
   const archive=doc.getElementById('archive-discovery');archive.checked=true;archive.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(count('archive-heading'),'2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 44 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 45 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob=popup(t,{tabs:redditTab,touch:true});await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'9 of 52 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'9 of 53 active');
   assert.equal(mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,'1 of 8 on');
 });
 
@@ -485,7 +485,7 @@ test('View profiles that blocked you defaults on, nests under postDiscovery, and
   assert.equal(row.hidden,false);
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,false);
-  assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'2 of 5 on');
+  assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'2 of 6 on');
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,true);
   post.click();await settle();
@@ -882,13 +882,47 @@ test('Data tab exports normalized preferences JSON without sensitive data and im
   assert.match(backupStatus.textContent,/Imported \d+ settings\./);
 });
 
-test('Firefox hides Chromium-only signed-out profile and comment search rows cleanly',async t=>{
-  const p=popup(t,{storedTab:'settings',firefox:true});await settle();
-  const doc=p.w.document;
-  assert.equal(doc.getElementById('blocked-profiles').closest('.setting-row').hidden,true,'hides blockedProfiles row on Firefox');
-  assert.equal(doc.getElementById('signed-out-search').closest('.setting-row').hidden,true,'hides signedOutSearch row on Firefox');
-  assert.equal(doc.getElementById('post-discovery').closest('.setting-row').hidden,false,'keeps profile discovery visible on Firefox');
-  assert.match(doc.getElementById('feature-summary').textContent,/6 of 42 active/,'excludes Chromium-only rows from active count on Firefox');
+test('Firefox shows signed-out reading greyed and off, and leaves what is stored alone',async t=>{
+  const stored={blockedProfiles:true,blockedAuthors:true,signedOutSearch:true,signedOutOverview:false};
+  for(const mirror of [null,stored]){
+    const p=popup(t,{storedTab:'settings',firefox:true,settings:{'rt-settings-v1':{...stored}},...(mirror?{mirror}:{})});
+    const doc=p.w.document,row=id=>doc.getElementById(id).closest('.setting-row'),ids=['blocked-profiles','blocked-authors','signed-out-search'];
+    const greyed=()=>{for(const id of ids){const control=doc.getElementById(id);
+      assert.equal(row(id).hidden,false,id);assert.ok(row(id).classList.contains('is-inactive'));assert.deepEqual([control.checked,control.disabled,control.getAttribute('aria-disabled')],[false,true,'true']);
+      const notes=row(id).querySelectorAll('.unsupported-note');assert.equal(notes.length,1);assert.equal(notes[0].textContent,'Not available in Firefox.');assert.ok(control.getAttribute('aria-describedby').split(' ').includes(notes[0].id));assert.equal(row(id).querySelector('.requires-note'),null);}
+      for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id);};
+    greyed();await settle();greyed();
+    for(const id of ids){doc.getElementById(id).click();await settle();}
+    greyed();
+    doc.getElementById('back-to-top').click();await settle();greyed();
+    for(const [key,value] of Object.entries(stored))assert.equal(p.state['rt-settings-v1'][key],value,key+' is kept');
+    assert.equal(row('post-discovery').hidden,false);assert.equal(doc.getElementById('post-discovery').disabled,false);
+    assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'1 of 3 on');
+    assert.match(doc.getElementById('feature-summary').textContent,/^7 of 42 active/,'greyed rows are not counted');
+    const search=doc.getElementById('settings-search'),type=value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));};
+    type('signed-out');for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id+' stays hidden in search');assert.equal(row('signed-out-search').hidden,false);assert.equal(row('signed-out-search').querySelector('.requires-note'),null);
+    type('anonymous');for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id+' stays hidden when its own words are searched');
+    type('');greyed();
+    doc.getElementById('post-discovery').click();await settle();for(const id of ids)assert.equal(row(id).hidden,true,'hidden with profile search off, as elsewhere');
+    doc.getElementById('post-discovery').click();await settle();greyed();
+  }
+});
+
+test('signed-out comment search is off by default, and each profile tab has its own choice',async t=>{
+  const p=popup(t,{storedTab:'settings',tabs:redditTab});await settle();
+  const doc=p.w.document,el=id=>doc.getElementById(id),row=id=>el(id).closest('.setting-row'),tabs=['signed-out-overview','signed-out-comments'];
+  assert.deepEqual([el('signed-out-search').checked,el('blocked-profiles').checked,el('blocked-authors').checked],[false,true,true]);
+  assert.equal(doc.querySelector('.unsupported-note'),null);
+  for(const id of tabs){assert.equal(row(id).hidden,true);assert.equal(el(id).checked,true);}
+  el('signed-out-search').click();await settle();assert.equal(p.state['rt-settings-v1'].signedOutSearch,true);
+  for(const id of tabs)assert.equal(row(id).hidden,false);
+  el('signed-out-overview').click();await settle();assert.deepEqual([p.state['rt-settings-v1'].signedOutOverview,p.state['rt-settings-v1'].signedOutComments],[false,true]);
+  el('blocked-authors').click();await settle();assert.deepEqual([p.state['rt-settings-v1'].blockedAuthors,p.state['rt-settings-v1'].blockedProfiles],[false,true]);
+  el('signed-out-search').click();await settle();for(const id of tabs)assert.equal(row(id).hidden,true);
+  assert.equal(p.state['rt-settings-v1'].signedOutOverview,false,'the tab choices are kept');
+  const kept=popup(t,{storedTab:'settings',tabs:redditTab,settings:{'rt-settings-v1':{signedOutSearch:true}}});await settle();assert.equal(kept.w.document.getElementById('signed-out-search').checked,true,'a stored choice is kept');
+  const alone=popup(t,{storedTab:'settings',tabs:redditTab,model:false,settings:{'rt-settings-v1':{blockedProfiles:false}}});await settle();
+  assert.deepEqual(['signed-out-search','signed-out-overview','signed-out-comments','blocked-authors'].map(id=>alone.w.document.getElementById(id).checked),[false,true,true,false],'the popup’s own defaults agree');
 });
 
 test('Data tab lists each account’s saved messages, and Delete asks once and names only that account',async t=>{

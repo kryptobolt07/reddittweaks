@@ -6,7 +6,7 @@
 
   const BOOT_KEY = 'rt-boot-cfg-v1';
   const BOOT_SETTING_KEYS = new Set([
-    'postDiscovery', 'feedControls', 'blockedProfiles', 'signedOutSearch', 'archiveDiscovery',
+    'postDiscovery', 'feedControls', 'blockedProfiles', 'blockedAuthors', 'signedOutSearch', 'signedOutOverview', 'signedOutComments', 'archiveDiscovery',
     'restoreDeletedContent', 'subredditArchive', 'subredditArchiveAutomatic',
     'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw',
     'cleanShareLinks', 'stopAutoTranslation',

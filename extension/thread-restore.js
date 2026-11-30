@@ -53,12 +53,18 @@
       }
       this.ready=Promise.resolve().then(settings).then(value=>this.setSettings(value),()=>this.setSettings(null));
     }
-    setSettings(value){this.settings=value?M.normalizeSettings(value):null;if(!this.active()){this.restoreAll();this.requested.clear();this.queue.clear();this.postAuthors.clear();this.signedOutQueue.clear();this.signedOutAsked.clear();}this.syncRootFlag();this.scan();}
+    setSettings(value){
+      const signedOut=this.signedOutEnabled();this.settings=value?M.normalizeSettings(value):null;
+      // Off while the archive stays on: what the signed-out view showed goes back, and the archive is asked afresh.
+      if(signedOut && !this.signedOutEnabled() && this.active()){this.restoreAll();this.requested.clear();this.attempts.clear();this.signedOutPending.clear();this.signedOutQueue.clear();this.signedOutAsked.clear();this.postState=null;}
+      if(!this.active()){this.restoreAll();this.requested.clear();this.queue.clear();this.postAuthors.clear();this.signedOutQueue.clear();this.signedOutAsked.clear();}
+      this.syncRootFlag();this.scan();
+    }
     // Lets CSS show a skeleton (instead of Reddit's removal title) before scripts finish.
     syncRootFlag(){if(globalThis.RTProfileNoticeGuard?.setRestoreEnabled)RTProfileNoticeGuard.setRestoreEnabled(this.active());else document.documentElement.toggleAttribute('data-rt-restore',this.active() && Boolean(postIdOf()));}
     enabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.archiveDiscovery && s.restoreDeletedContent);}
     // Accounts that blocked the reader: checked against Reddit's signed-out view, archive or not.
-    signedOutEnabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.blockedProfiles!==false) && signedIn();}
+    signedOutEnabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.blockedAuthors!==false) && signedIn();}
     active(){return this.enabled() || this.signedOutEnabled();}
     // Where a [deleted]-looking comment is asked first: Reddit's signed-out view, then the archive.
     want(id){
@@ -119,7 +125,8 @@
           let result=null;
           try{result=await this.reddit({action:'blocked-thread-items',postId,ids});}catch{}
           for(const id of ids)this.signedOutPending.delete(id);
-          if(postId!==this.postId)return;
+          // Turned off meanwhile: nothing of it is shown.
+          if(postId!==this.postId || !this.signedOutEnabled())return;
           const found=new Set(),nodes=this.commentNodes(ids);
           for(const raw of result?.comments || []){
             const id='t1_'+String(raw?.id || '').toLowerCase();if(!ids.includes(id) || !M.validateUsername(raw.author) || typeof raw.body!=='string' || !raw.body.trim())continue;

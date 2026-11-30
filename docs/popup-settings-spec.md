@@ -53,14 +53,42 @@ One switch, like every other setting. It shows whether the browser has granted t
 
 Turning it on asks for access as before. In Firefox's toolbar popup the popup closes as it asks (as A2), and the background turns the setting on when access is allowed. Denied: it stays off. When everything is already allowed there is no prompt, and the popup stays. A request left unanswered for two minutes no longer turns anything on.
 
+## 6. Signed-out reading (2026-12-01, before the change)
+
+User request: signed-out search is a fine-grained control, off by default, and greyed out in Firefox if it cannot work there.
+
+Measured in Firefox 161: `credentialless` is not an iframe property, and one cookie-free comment search from the extension was refused (HTTP 403, a 190 kB block page). Firefox has no other signed-out session that leaves the reader's own cookies alone, so there is nothing direct to fix.
+
+| Setting | Default | What it reads as a signed-out visitor |
+|---|---|---|
+| Signed-out comment search | **Off** | A profile's comments, to find ones Reddit leaves out. Master of the next two |
+| → Profile Overview | On | Where the search runs: the Overview tab |
+| → Comments tab | On | Where the search runs: the Comments tab |
+| View profiles that blocked you | On, unchanged | A blocked account's own profile |
+| Posts and comments by people who blocked you | As *View profiles that blocked you* until chosen | A deleted-looking post or comment on a post page. It was part of the setting above and is now separate |
+
+| | Transition | Expected |
+|---|---|---|
+| S1 | Search off (default), or a failed settings read | No signed-out comment request on any profile. The signed-in comments load as always |
+| S2 | On | Runs only on the tabs left on. Both tabs off: none |
+| S3 | Turned off, or one tab turned off, with a profile open | The profile reloads without it: no signed-out request, no leftover error or note |
+| S4 | Turned on with a profile open | The profile reloads with it, no refresh needed |
+| S5 | A change that affects another tab only | The open profile is left alone |
+| S6 | A stored choice | Kept. Settings saved by earlier versions hold every value, so someone who changed any setting before has it stored as on (as Raffles, §2) |
+| S7 | People who blocked you, off, with their items shown on a post | Put back as Reddit had them, whether or not the archive is on. Profiles that blocked you still open |
+| S8 | Firefox | The three rows stay visible, greyed and off, with **Not available in Firefox**. They can be found by search, can't be turned on, aren't counted, and change nothing stored. The two tab rows stay hidden |
+| S9 | Firefox, with settings imported from Chrome | Same as S8: no request is made, and the stored choices survive for Chrome |
+
 ## Evidence (2026-11-30)
 
 - Firefox 161, real popup and prompt: A1–A3, A5, A6 (three rounds), A8 and section 5, denied and allowed.
 - Chrome Dev, real prompt, popup opened as a tab, a made-up Reddit page with a made-up player left open: A1, A3, A5 and A6 (three rounds). Looping, link blocking and the block on new windows follow each change with no refresh. This run found the popup and the background registering scripts at once; only the background does now.
-- Unit tests: the rest, in `tests/access-broker.test.cjs`, `embed-player.test.cjs`, `video-control.test.cjs` and `tweaks-popup.test.cjs`.
+- 2026-12-01, S8 in the real Firefox 161 toolbar popup: three rows greyed, off and disabled, the two tab rows hidden. The search box was focused there too: no shadow, no outline. Chrome Dev, popup as a tab: every new row fits its width.
+- Unit tests: the rest, with S1–S9 in `discovery-engine`, `thread-restore`, `post-model` and `tweaks-popup`, and the others in `tests/access-broker.test.cjs`, `embed-player.test.cjs`, `video-control.test.cjs` and `tweaks-popup.test.cjs`.
 
 ## Limits
 
+- Signed-out comment search was not run on live Reddit with the new per-tab choices.
 - Not tried with the real sites' players, on live Reddit, or with Chrome's toolbar popup itself.
 
 - Players that loaded while access was off get the script on refresh only: adding it to a running player could interrupt what you are watching.

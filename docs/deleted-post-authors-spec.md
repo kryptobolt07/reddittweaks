@@ -33,7 +33,7 @@ Reddit's signed-out profile-form fragments of the same items show the real autho
 
 | Case | Expected behavior |
 |---|---|
-| A signed-in reader on a post page, with the blocked-profile setting on | Ask Reddit's signed-out view first about the `[deleted]` post and `[deleted]`-looking comments, ten comments per request. This happens whether or not the archive is on. |
+| A signed-in reader on a post page, with **Posts and comments by people who blocked you** on | Ask Reddit's signed-out view first about the `[deleted]` post and `[deleted]`-looking comments, ten comments per request. This happens whether or not the archive is on. |
 | Signed-out view shows a live author for this thread's item | Show its author (with the signed-out picture), its text from Reddit's own body HTML, and its media. Mark it “u/… has blocked you · Shown from Reddit's signed-out view”. Skip the archive for it. |
 | Signed-out view shows it deleted, or another thread's item | Treat it as a real deletion: go to the archive when on, otherwise keep Reddit's notice. |
 | Signed-out reader, setting off, or another post | No signed-out reads, which are limited to this post's fragment and comment fragments. Turning the setting off reverts every change. |
