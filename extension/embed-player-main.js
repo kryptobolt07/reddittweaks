@@ -21,7 +21,8 @@
         if(!player.isMuted() && video?.muted)player.mute();
         if(player.getVolume?.()===0)player.setVolume?.(number>0?Math.round(number*100):50);
         if(player.isMuted())player.unMute();
-      }else if(method==='volume'){if(!(number>0) || number>1)return;player.setVolume?.(Math.round(number*100));}
+      }else if(method==='level')document.documentElement.dataset.rtOwnLevel=JSON.stringify({volume:player.getVolume()/100,muted:player.isMuted()});
+      else if(method==='volume'){if(!(number>0) || number>1)return;player.setVolume?.(Math.round(number*100));}
       else return;
       event.preventDefault();
     }catch{ /* Not ready: asked again. */ }

@@ -95,6 +95,37 @@ test('a muted YouTube continuation is muted by its own mute',async t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/example/comments/abc12/title/'}),y=ytPage(W,{volume:70}),card=W.document.createElement('shreddit-post');card.id='t3_abc12';W.document.body.append(card);card.append(y.embed);
  y.player.seekTo=()=>{};y.ready();y.embed.dataset.rtStart='3';y.embed.dataset.rtMuted='true';y.send('rt-embed-continue');await y.settle();assert.deepEqual(y.state(),[true,70,true]);
 });
+test('a remembered mute reaches a YouTube player as its own mute',async t=>{
+ const {W}=setup(t),y=ytPage(W,{volume:70});y.ready();y.start();await y.settle();y.send('rt-embed-sound');await y.settle();
+ y.embed.dataset.rtTargetVolume='0.4';y.embed.dataset.rtTargetMuted='true';y.send('rt-embed-volume');await y.settle();assert.deepEqual(y.state().slice(0,2),[true,40]);
+ y.embed.dataset.rtTargetVolume='0';y.embed.dataset.rtTargetMuted='false';y.send('rt-embed-volume');await y.settle();assert.deepEqual(y.state().slice(0,2),[true,40]);assert.equal('rtTargetMuted' in y.embed.dataset,false);
+});
+test('a YouTube player’s reported level is the viewer’s unless we asked for it, it is a preview’s, or it did not change',async t=>{
+ const {W}=setup(t),y=ytPage(W,{volume:70}),frame=W.document.createElement('iframe'),told=[];W.document.body.append(frame);y.player.getIframe=()=>frame;
+ y.embed.addEventListener('rt-embed-level',()=>{told.push(y.embed.dataset.rtLevel);delete y.embed.dataset.rtLevel;});
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;
+ const say=(info,{origin='https://www.youtube.com',source=frame.contentWindow,event='infoDelivery'}={})=>W.dispatchEvent(new W.MessageEvent('message',{data:JSON.stringify({event,info}),origin,source}));
+ const got=()=>told.splice(0).map(x=>JSON.parse(x));
+ y.ready();y.start();await y.settle();say({volume:70,muted:true},{event:'initialDelivery'});assert.deepEqual(got(),[],'the first report is only where it starts');
+ shift+=5000;say({volume:60,muted:false});assert.deepEqual(got(),[],'in a preview');
+ y.stop();await y.settle();say({muted:false});assert.deepEqual(got(),[],'just after ours');
+ shift+=1500;say({volume:60,muted:true});say({volume:60,muted:false});shift+=5000;got();
+ say({volume:60,muted:false});assert.deepEqual(got(),[],'unchanged');say({currentTime:4});assert.deepEqual(got(),[]);
+ say({volume:35});assert.deepEqual(got(),[{volume:.35,muted:false}]);say({muted:true});assert.deepEqual(got(),[{volume:.35,muted:true}]);
+ for(const other of [{origin:'https://evil.example'},{source:W}])say({volume:10,muted:false},other);W.dispatchEvent(new W.MessageEvent('message',{data:'{"volume":',origin:'https://www.youtube.com',source:frame.contentWindow}));assert.deepEqual(got(),[]);
+ y.embed.dataset.rtTargetVolume='0.8';y.send('rt-embed-volume');await y.settle();shift+=1500;say({volume:80});assert.deepEqual(got(),[],'ours, reported late');
+ shift+=100;say({volume:55});assert.deepEqual(got(),[{volume:.55,muted:true}],'not what we asked');
+ y.embed.dataset.rtTargetVolume='0.8';y.send('rt-embed-volume');await y.settle();shift+=1500;say({volume:80});assert.deepEqual(got(),[]);
+ say({muted:false});assert.deepEqual(got(),[{volume:.8,muted:false}],'the viewer’s unmute, while only a volume was ours');
+});
+test('a YouTube player’s first report, and one that crosses a command of ours, are not the viewer’s',async t=>{
+ const {W}=setup(t),y=ytPage(W,{volume:70}),frame=W.document.createElement('iframe'),told=[];W.document.body.append(frame);y.player.getIframe=()=>frame;
+ y.embed.addEventListener('rt-embed-level',()=>told.push(y.embed.dataset.rtLevel));
+ const say=info=>W.dispatchEvent(new W.MessageEvent('message',{data:JSON.stringify({event:'infoDelivery',info}),origin:'https://www.youtube.com',source:frame.contentWindow}));
+ y.lite.classList.add('lyt-activated');y.ready();y.embed.dispatchEvent(new W.MouseEvent('click',{bubbles:true,composed:true}));await new Promise(r=>setTimeout(r,5));await y.settle();
+ say({volume:70,muted:false});assert.deepEqual(told,[]);
+ y.embed.dataset.rtTargetVolume='0.4';y.send('rt-embed-volume');await y.settle();say({volume:65});assert.deepEqual(told,[],'on its way to what we asked');
+});
 test('Reddit’s requests are wrapped only while a stream quality is chosen',async t=>{
  const native=W=>{W.__native=W.fetch;W.__open=W.XMLHttpRequest.prototype.open;},text=Object.getOwnPropertyDescriptor;
  const plain=setup(t,{before:W=>{W.__open=W.XMLHttpRequest.prototype.open;W.__text=text(W.XMLHttpRequest.prototype,'responseText').get;}}).W;

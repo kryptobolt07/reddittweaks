@@ -375,13 +375,81 @@ test('a viewer who turns the sound on after “stays muted” keeps it',async t=
  W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));W.document.getElementById('movie_player').unMute();event('volumechange');
  shift=60000;event('play');event('volumechange');assert.deepEqual(yt.state,[false,90,false,90]);
 });
-test('volume memory: never 0, never on a muted preview, and through YouTube’s own volume',async t=>{
+test('volume memory: never 0, never on a muted preview, once a start, and through YouTube’s own volume',async t=>{
  const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80}),play=()=>video.dispatchEvent(new W.Event('play',{bubbles:true}));
- await send('volume',{volume:0});play();assert.deepEqual(yt.state,[false,80,false,80],'0 is not applied');
- await send('volume',{volume:0.4});assert.deepEqual(yt.state,[false,40,false,40],'the player agrees with its element');
- await send('volume',{volume:0});await send('mute');await send('volume',{volume:0.25});play();assert.deepEqual(yt.state,[true,40,true,40],'not while muted');
+ await send('volume',{volume:0,muted:false});play();assert.deepEqual(yt.state,[false,80,false,80],'0 is not applied');
+ await send('volume',{volume:0.4,muted:false});assert.deepEqual(yt.state,[false,40,false,40],'the player agrees with its element');
+ yt.own.volume=70;video.volume=.7;play();play();assert.deepEqual(yt.state,[false,70,false,70],'a later play leaves the viewer’s own volume');
+ await send('mute');await send('volume',{volume:0.25,muted:false});play();assert.deepEqual(yt.state,[true,70,true,70],'not while muted');
  await send('unmute');assert.deepEqual(yt.state,[false,25,false,25],'applied with the sound');
- await send('volume',{volume:0});await later(10);play();assert.deepEqual(yt.state,[false,25,false,25],'0 forgets it');
+ video.pause();await send('volume',{volume:0.6,muted:false,later:true});assert.deepEqual(yt.state,[false,60,false,60],'it is paused, so now');
+});
+test('volume memory: another video’s change waits while this one plays',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80});
+ await send('volume',{volume:0.3,muted:false,later:true});assert.deepEqual(yt.state,[false,80,false,80]);
+ video.dispatchEvent(new W.Event('play',{bubbles:true}));assert.deepEqual(yt.state,[false,30,false,30]);
+});
+test('volume memory: a remembered mute is the player’s own, at a start, not after the viewer asked for sound, and a preview’s end is not asking',async t=>{
+ const start=async()=>{const s=await player(t,{frameUrl:YT});return {...s,yt:youTube(s.W,s.video,{muted:false,volume:80}),play:()=>s.video.dispatchEvent(new s.W.Event('play',{bubbles:true}))};};
+ const a=await start();await a.send('volume',{volume:.4,muted:true});assert.deepEqual(a.yt.state,[true,40,true,40]);
+ const b=await start();await b.send('mute');await b.send('volume',{volume:.4,muted:true});await b.send('unmute');b.play();assert.deepEqual(b.yt.state,[false,40,false,40]);
+ const c=await start();await c.send('mute');await c.send('volume',{volume:.4,muted:true});await c.send('unmute',{restore:true});c.play();await later(10);assert.deepEqual(c.yt.state,[true,40,true,40]);
+ const d=await start();d.yt.own.muted=false;W_notready(d);await d.send('volume',{volume:.4,muted:false});assert.deepEqual(d.yt.state.slice(0,2),[false,80]);d.W.document.querySelector('[data-api]').id='movie_player';d.play();assert.deepEqual(d.yt.state,[false,40,false,40],'not ready when it came: at the next start');
+});
+function W_notready(s){const api=s.W.document.getElementById('movie_player');api.id='';api.dataset.api='';}
+test('the viewer’s own volume and mute inside a player are told to the page, with the player’s numbers; ours and a preview’s are not',async t=>{
+ const {W,video,send,messages}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:false,volume:80}),api=W.document.getElementById('movie_player'),change=()=>video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;const press=()=>{W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));};
+ const told=async()=>{await later(170);return messages.splice(0).filter(m=>m.data.rtMedia==='level').map(m=>[m.data.volume,m.data.muted,m.origin]);};
+ await send('policy',{block:false});await told();shift+=5000;
+ api.setVolume(33);change();assert.deepEqual(await told(),[],'not by the viewer');
+ press();api.setVolume(20);change();api.setVolume(45);change();assert.deepEqual(await told(),[[.45,false,reddit]],'once, the last');
+ press();change();assert.deepEqual(await told(),[],'the same again');
+ press();api.mute();change();assert.deepEqual(await told(),[[.45,true,reddit]]);
+ press();api.unMute();api.setVolume(0);change();assert.deepEqual(await told(),[[0,false,reddit]]);
+ shift+=5000;press();await send('unmute');api.setVolume(60);change();assert.deepEqual(await told(),[],'just after a command of ours');
+ shift+=5000;await send('preview',{on:true});press();api.setVolume(70);change();assert.deepEqual(await told(),[],'in a preview');
+ await send('preview',{on:false});shift+=5000;press();api.setVolume(10);change();await send('detach');assert.deepEqual(await told(),[],'nor after access was removed');
+ await send('policy',{block:false});
+ assert.equal('rtOwnLevel' in W.document.documentElement.dataset,false);
+});
+test('starting a player, or touching it, tells nothing: only a change does, through quick key presses too',async t=>{
+ for(const frameUrl of [YT,undefined]){
+  const {W,video,send,messages}=await player(t,frameUrl?{frameUrl}:{}),yt=frameUrl?youTube(W,video,{muted:false,volume:100}):null;if(!yt)video.muted=false;W.__rtEmbedPreviewTest=true;
+  const change=()=>video.dispatchEvent(new W.Event('volumechange',{bubbles:true})),key=()=>W.dispatchEvent(new W.Event('keydown')),set=v=>{if(yt){yt.own.volume=v*100;video.volume=v;}else video.volume=v;};
+  const told=async()=>{await later(170);return messages.splice(0).filter(m=>m.data.rtMedia==='level').map(m=>m.data.volume);};
+  await send('policy',{block:false});await told();
+  W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));video.dispatchEvent(new W.Event('play',{bubbles:true}));change();assert.deepEqual(await told(),[],'started');
+  for(const v of [.9,.8,.7]){key();set(v);change();}assert.deepEqual(await told(),[.7]);
+  key();change();assert.deepEqual(await told(),[]);
+  W.dispatchEvent(new W.Event('pointerdown'));set(.2);change();await later(170);set(.4);change();W.dispatchEvent(new W.Event('pointerup'));assert.deepEqual(await told(),[.2,.4],'a slow drag');
+ }
+  {
+  const {W,video,send,messages}=await player(t),change=()=>video.dispatchEvent(new W.Event('volumechange',{bubbles:true})),told=async()=>{await later(170);return messages.splice(0).filter(m=>m.data.rtMedia==='level').map(m=>m.data.volume);};
+  W.__rtEmbedPreviewTest=true;video.muted=false;const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;const key=()=>W.dispatchEvent(new W.Event('keydown'));
+  await send('policy',{block:false});await told();
+  key();video.volume=.5;change();key();assert.deepEqual(await told(),[.5],'a press right after a change does not lose it');
+  W.dispatchEvent(new W.Event('pointerdown'));video.volume=.2;change();assert.deepEqual(await told(),[.2]);video.volume=.5;change();assert.deepEqual(await told(),[.5],'back where it was');W.dispatchEvent(new W.Event('pointerup'));
+  shift+=5000;video.volume=.9;change();assert.deepEqual(await told(),[],'long after the viewer’s last touch');
+  key();change();assert.deepEqual(await told(),[],'and a touch does not make that change theirs');
+ }
+ const late=await player(t,{frameUrl:YT}),yt=youTube(late.W,late.video,{muted:false,volume:100,ready:false});late.W.__rtEmbedPreviewTest=true;await late.send('policy',{block:false});
+ late.W.dispatchEvent(new late.W.Event('pointerdown'));yt.start();late.video.dispatchEvent(new late.W.Event('volumechange',{bubbles:true}));await later(170);
+ assert.equal(late.messages.some(m=>m.data.rtMedia==='level'),false,'a player that appears after the press has no starting point yet');
+});
+test('YouTube’s own numbers are told, not its element’s, which it lowers for loud videos',async t=>{
+ const {W,video,send,messages}=await player(t,{frameUrl:YT});youTube(W,video,{muted:false,volume:80});const api=W.document.getElementById('movie_player');W.__rtEmbedPreviewTest=true;
+ await send('policy',{block:false});W.dispatchEvent(new W.Event('pointerdown'));api.setVolume(50);video.volume=.31;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));await later(170);
+ assert.deepEqual(messages.filter(m=>m.data.rtMedia==='level').map(m=>m.data.volume),[.5]);
+});
+test('the viewer’s own change is kept through a later play, also in players without an API of their own',async t=>{
+ const {W,video,send,messages}=await player(t);W.document.querySelector('button').remove();const change=()=>video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;video.muted=false;
+ await send('volume',{volume:.4,muted:false});assert.equal(video.volume,.4);shift+=5000;
+ W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));video.volume=.9;change();await later(170);
+ assert.deepEqual(messages.filter(m=>m.data.rtMedia==='level').map(m=>[m.data.volume,m.data.muted]),[[.9,false]]);
+ video.dispatchEvent(new W.Event('play',{bubbles:true}));assert.equal(video.volume,.9);
+ video.dispatchEvent(new W.Event('loadedmetadata',{bubbles:true}));assert.equal(video.volume,.9);
 });
 test('a resume with sound is not silenced by an earlier mute, and a muted one stays muted',async t=>{
  for(const muted of [false,true]){

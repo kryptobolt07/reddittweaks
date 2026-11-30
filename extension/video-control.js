@@ -46,9 +46,26 @@
  function frameMessage(kind,method){
   if(kind==='playerjs')return JSON.stringify({context:'player.js',version:'0.0.11',method});
   // Vimeo keeps muted apart from volume: a player loaded with muted=1 stays silent at any volume until setMuted(false).
-  if(kind==='vimeo')return method==='mute'?[JSON.stringify({method:'setMuted',value:true})]:method==='unmute'?[JSON.stringify({method:'setMuted',value:false}),JSON.stringify({method:'setVolume',value:1})]:JSON.stringify({method});
+  if(kind==='vimeo')return method==='mute'?[JSON.stringify({method:'setMuted',value:true})]:method==='unmute'?[JSON.stringify({method:'setMuted',value:false})]:JSON.stringify({method});
   if(kind==='youtube')return JSON.stringify({event:'command',func:{play:'playVideo',pause:'pauseVideo',mute:'mute',unmute:'unMute'}[method],args:[]});
   return '';
+ }
+ // The viewer's level (volume 0–1, muted) in a player's own protocol. YouTube and player.js count to 100.
+ function levelMessages(kind,{volume,muted}){
+  const messages=[];
+  if(kind==='vimeo'){if(volume>0)messages.push(JSON.stringify({method:'setVolume',value:volume}));if(muted)messages.push(JSON.stringify({method:'setMuted',value:true}));}
+  else if(kind==='youtube'){if(volume>0)messages.push(JSON.stringify({event:'command',func:'setVolume',args:[Math.round(volume*100)]}));if(muted)messages.push(JSON.stringify({event:'command',func:'mute',args:[]}));}
+  else if(kind==='playerjs'){const say=(method,value)=>messages.push(JSON.stringify({context:'player.js',version:'0.0.11',method,...(value===undefined?{}:{value})}));if(volume>0)say('setVolume',Math.round(volume*100));if(muted)say('mute');}
+  return messages;
+ }
+ // What a player without our script says its level is now, or null.
+ function frameLevel(kind,raw){
+  let data=raw;if(typeof data==='string'){if(!/volume|muted/.test(data))return null;try{data=JSON.parse(data);}catch{return null;}}
+  if(!data || typeof data!=='object')return null;
+  const info=kind==='vimeo' && data.event==='volumechange'?data.data:kind==='youtube' && (data.event==='infoDelivery' || data.event==='initialDelivery')?data.info:null;
+  if(!info || typeof info!=='object')return null;
+  const volume=Number.isFinite(info.volume)?Math.max(0,Math.min(1,kind==='youtube'?info.volume/100:info.volume)):undefined,muted=typeof info.muted==='boolean'?info.muted:undefined;
+  return volume===undefined && muted===undefined?null:{volume,muted};
  }
  // Whether a player's message says it started playing, or is ready for commands.
  function frameEvent(kind,raw){
@@ -270,7 +287,7 @@
    this.miniDismissed=new WeakSet();this.mini=null;
    this.landing=landing ?? landingPost(this.win);this.direct=null;this.directEmbed=null;
    this.endedAt=new WeakMap();this.hold2x=null;this.suppressClickUntil=-Infinity;this.suppressClickTarget=null;
-   this.savedVolume=null;this.volumeSaveTimer=null;
+   this.savedVolume=null;this.volumeSaveTimer=null;this.levelRevision=0;this.levelled=new WeakMap();
    this.readVolume=readVolume || (()=>readStoredVolume(this.win));
    this.saveVolume=saveVolume || (val=>writeStoredVolume(this.win,val));
    this.choice=videoSettings({});
@@ -417,6 +434,14 @@
     if(this.ePreview?.embed!==embed)this.rememberedEmbedVolume(embed);
     this.exclusive(embed);
    };
+   // The page bridge reports a level the viewer set in a YouTube player.
+   this.onEmbedLevel=event=>{
+    const embed=event.target;if(!embed?.matches?.(EMBED))return;
+    let level=null;try{level=JSON.parse(embed.dataset.rtLevel);}catch{}
+    delete embed.dataset.rtLevel;
+    if(level && this.ePreview?.embed!==embed)this.recordEmbedLevel(embed,level);
+   };
+   this.onVolumeStored=event=>{if(event.key===VOLUME_KEY){try{this.takeSaved(parseSavedVolume(JSON.parse(event.newValue)));}catch{}}};
    // Clicking into an embed's player moves focus into its iframe (the page sees a blur): that embed is in use, so other
    // videos pause (when singleVideo is on), and opening its post carries it over (when videoOpenPost is on).
    this.onFrameFocus=()=>this.win.setTimeout(()=>{
@@ -468,6 +493,9 @@
        const {time,muted}=event.data;
        if(Number.isFinite(time) && time>=0 && time<=86400 && typeof muted==='boolean')state.progress={time,muted};
       }
+      else if(state.direct && method==='level'){
+       if(!(this.ePreview?.embed===embedOfFrame(frame)))this.recordEmbedLevel(frame,{volume:event.data.volume,muted:event.data.muted});
+      }
       else if(state.direct && ['play','pause'].includes(method))this.framePlayback(frame,state,method,event.data.user===true);
       else if(state.direct && (method==='tap' || method==='take')){
        const preview=this.ePreview;
@@ -479,6 +507,7 @@
       return;
      }
      if(state.direct)return;
+     const level=frameLevel(state.kind,event.data);if(level)this.frameLevelReport(frame,state,level);
      const kind=frameEvent(state.kind,event.data);
      if(kind && !state.readySeen){
       state.readySeen=true;state.pendingStart=null;
@@ -523,7 +552,8 @@
    doc.addEventListener('reddit:route',this.onRoute);
    doc.addEventListener('rt-visual-continue',this.onVisualContinue);
    doc.addEventListener('rt-media-viewer-state',this.onViewerState);
-   doc.addEventListener('rt-embed-playing',this.onEmbedPlaying);
+   doc.addEventListener('rt-embed-playing',this.onEmbedPlaying);doc.addEventListener('rt-embed-level',this.onEmbedLevel);
+   win.addEventListener('storage',this.onVolumeStored);
    doc.addEventListener('rt-mini-dismissed',this.onMiniDismissed);
    win.addEventListener('blur',this.onFrameFocus);
    win.addEventListener('message',this.onFrameMessage);
@@ -573,7 +603,8 @@
    doc.removeEventListener('reddit:route',this.onRoute);
    doc.removeEventListener('rt-visual-continue',this.onVisualContinue);
    doc.removeEventListener('rt-media-viewer-state',this.onViewerState);
-   doc.removeEventListener('rt-embed-playing',this.onEmbedPlaying);
+   doc.removeEventListener('rt-embed-playing',this.onEmbedPlaying);doc.removeEventListener('rt-embed-level',this.onEmbedLevel);
+   win.removeEventListener('storage',this.onVolumeStored);
    doc.removeEventListener('rt-mini-dismissed',this.onMiniDismissed);
    win.removeEventListener('blur',this.onFrameFocus);
    win.removeEventListener('message',this.onFrameMessage);
@@ -601,7 +632,7 @@
    if(!this.frames.get(frame)?.direct)return;
    this.postDirect(frame,'loop',{policy:this.loopPolicy});
    this.postDirect(frame,'hold2x',{enabled:this.holdFor2x});
-   if(this.volumeMemory)this.postDirect(frame,'volume',{volume:this.embedVolume});
+   this.postLevel(frame);
   }
   configure(settings){
    const before=this.choice;
@@ -697,16 +728,61 @@
    if(muteBtn && (muteBtn.disabled || muteBtn.getAttribute('aria-disabled')==='true'))return false;
    return true;
   }
-  // What volume memory has for an embedded player: never 0 and never a remembered mute, which the player would show as
-  // unmuted at 0.
-  get embedVolume(){return this.volumeMemory && this.savedVolume && !this.savedVolume.muted && this.savedVolume.volume>0?this.savedVolume.volume:0;}
+  // What volume memory has for an embedded player (docs/video-control-spec.md, L1–L10). Its volume is never 0, which a
+  // player would show as unmuted at 0: silence is always the player's own mute.
+  get embedLevel(){
+   if(!this.volumeMemory || !this.savedVolume)return null;
+   const {volume,muted}=this.savedVolume;
+   return {volume:volume>0?volume:0,muted:muted===true || !(volume>0)};
+  }
+  // Each player takes the remembered level once, and again only after another video changed it.
+  takesLevel(player){
+   if(!this.embedLevel || this.levelled.get(player)===this.levelRevision)return false;
+   this.levelled.set(player,this.levelRevision);return true;
+  }
   rememberedEmbedVolume(embed){
-   if(!this.embedVolume)return;
-   embed.dataset.rtTargetVolume=String(this.embedVolume);
+   if(!this.takesLevel(embed))return;
+   const {volume,muted}=this.embedLevel;
+   embed.dataset.rtTargetVolume=String(volume);embed.dataset.rtTargetMuted=String(muted);
    embed.dispatchEvent(new this.win.Event('rt-embed-volume',{bubbles:true}));
   }
+  // The same for other providers' frames. A frame with our script applies it by itself.
+  rememberedFrameVolume(frame){
+   const state=this.frameState(frame);
+   if(state.direct || state.kind==='flags' || !this.takesLevel(frame))return;
+   const {volume,muted}=this.embedLevel;
+   state.commandAt=this.win.performance.now();
+   for(const data of levelMessages(state.kind,{volume,muted}))this.post(frame,data);
+  }
+  // The viewer asked for sound: a remembered mute ends.
+  wantsSound(){if(this.embedLevel?.muted)this.keepLevel({volume:this.embedLevel.volume || .5,muted:false});}
   // A YouTube player plays with sound: at its own volume, or the remembered one.
-  embedSound(embed){this.rememberedEmbedVolume(embed);embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));}
+  embedSound(embed){this.wantsSound();this.rememberedEmbedVolume(embed);embed.dispatchEvent(new this.win.Event('rt-embed-sound',{bubbles:true}));}
+  // The viewer changed the level inside an embed. 0 is a mute: the last audible volume is kept for when sound returns.
+  recordEmbedLevel(player,{volume,muted}){
+   if(!this.volumeMemory || !Number.isFinite(volume) || volume<0 || volume>1 || typeof muted!=='boolean')return;
+   const audible=volume>0?volume:this.savedVolume?.volume>0?this.savedVolume.volume:1,next={volume:audible,muted:muted || volume===0};
+   if(this.savedVolume?.volume!==next.volume || this.savedVolume?.muted!==next.muted)this.keepLevel(next,player);
+   this.levelled.set(player,this.levelRevision);
+  }
+  keepLevel(value,source=null){
+   this.savedVolume=value;this.levelRevision++;
+   this.win.clearTimeout(this.volumeSaveTimer);
+   this.volumeSaveTimer=this.win.setTimeout(()=>this.saveVolume(this.savedVolume),150);
+   this.shareLevel(source);
+  }
+  // Controlled frames keep the level themselves, for their next start.
+  shareLevel(source=null){for(const [frame,state] of this.frames)if(state.direct && frame!==source)this.postLevel(frame,true);}
+  postLevel(frame,later=false){
+   if(!this.volumeMemory)return;
+   const level=this.embedLevel || {volume:0,muted:false};
+   this.postDirect(frame,'volume',{...level,later});
+  }
+  // Another tab (or window) changed it.
+  takeSaved(value){
+   if(!value || value.volume===this.savedVolume?.volume && value.muted===this.savedVolume?.muted)return;
+   this.savedVolume=value;this.levelRevision++;this.shareLevel();
+  }
   applySavedVolume(player,video,allowUnmute=false){
    if(!this.volumeMemory || !this.savedVolume || !video || mediaKind(player)==='gif')return;
    const {volume,muted}=this.savedVolume;
@@ -725,9 +801,8 @@
   }
   recordVolume(video){
    if(!this.volumeMemory || !video || !Number.isFinite(video.volume))return;
-   this.savedVolume={volume:Math.max(0,Math.min(1,video.volume)),muted:Boolean(video.muted)};
-   this.win.clearTimeout(this.volumeSaveTimer);
-   this.volumeSaveTimer=this.win.setTimeout(()=>this.saveVolume(this.savedVolume),150);
+   const next={volume:Math.max(0,Math.min(1,video.volume)),muted:Boolean(video.muted)};
+   if(next.volume!==this.savedVolume?.volume || next.muted!==this.savedVolume?.muted)this.keepLevel(next);
   }
   desiredLoop(video){
    if(this.loopPolicy==='always')return true;
@@ -1386,6 +1461,14 @@
     return;
    }
    embed.dataset.rtEmbedUsed='1';this.exclusive(embed);
+   this.rememberedFrameVolume(frame);
+  }
+  // A player without our script reports its level. Ours and a preview's are not the viewer's.
+  frameLevelReport(frame,state,level){
+   const before=state.level;state.level={volume:level.volume ?? before?.volume,muted:level.muted ?? before?.muted ?? false};
+   if(!before || before.volume===state.level.volume && before.muted===state.level.muted)return;
+   if(this.win.performance.now()-(state.commandAt ?? -Infinity)<700 || this.ePreview?.embed===embedOfFrame(frame))return;
+   this.recordEmbedLevel(frame,state.level);
   }
   frameState(frame){
    let state=this.frames.get(frame);
@@ -1412,11 +1495,11 @@
   }
   subscribe(frame,state){
    if(state.kind==='playerjs')for(const value of ['ready','play','pause','ended'])this.post(frame,JSON.stringify({context:'player.js',version:'0.0.11',method:'addEventListener',value,listener:'rt-'+value}));
-   else if(state.kind==='vimeo')for(const value of ['ready','play','pause','ended'])this.post(frame,JSON.stringify({method:'addEventListener',value}));
+   else if(state.kind==='vimeo')for(const value of ['ready','play','pause','ended','volumechange'])this.post(frame,JSON.stringify({method:'addEventListener',value}));
    else if(state.kind==='youtube')this.post(frame,JSON.stringify({event:'listening',id:'rt'}));
   }
   // Sends now and again once the player says it is ready (commands before that are dropped by these players).
-  command(frame,method){
+  command(frame,method,fields){
    const state=this.frameState(frame),sound=method==='mute' || method==='unmute';
    if(!state.direct && this.embedOrigin(frame)){
     if(sound)state.directSound=method;
@@ -1425,7 +1508,8 @@
    if(!state.direct && state.kind==='flags')return false;
    if(method==='play'){state.played=true;state.playing=true;}
    else if(method==='pause'){state.playing=false;state.pendingStart=null;}
-   if(state.direct){this.postDirect(frame,method);return true;}
+   if(state.direct){this.postDirect(frame,method,fields);return true;}
+   if(sound)state.commandAt=this.win.performance.now();
    const messages=[].concat(frameMessage(state.kind,method)),channel=sound?'sound':'playback';
    for(const data of messages)this.post(frame,data);
    state.queue.delete(channel);state.queue.set(channel,messages);
@@ -1914,8 +1998,10 @@
   frameSound({frame,src},reload=true){
    const state=this.frameState(frame);
    if(reload && state.kind==='playerjs' && !state.readySeen)state.pendingStart={src,sound:true};
-   this.command(frame,'unmute');this.command(frame,'play');
+   this.soundOn(frame);this.command(frame,'play');
   }
+  // Sound for the viewer: at the remembered volume.
+  soundOn(frame){this.wantsSound();this.command(frame,'unmute');this.rememberedFrameVolume(frame);}
   restoreHost(preview){if(preview.frame)preview.embed.style.position=preview.frame.position || '';}
   // The preview's click layer goes, or a frame driven from inside stops reporting taps.
   dropLayer(preview){
@@ -1933,7 +2019,7 @@
     this.restoreHost(preview);
     const {frame,src,kind}=preview.frame;
     if(preview.active && frame.isConnected){
-     if(kind!=='flags' || this.held(this.frameState(frame))){this.command(frame,'pause');this.command(frame,'unmute');this.rest(preview.embed);}
+     if(kind!=='flags' || this.held(this.frameState(frame))){this.command(frame,'pause');this.command(frame,'unmute',{restore:true});this.rest(preview.embed);}
      else if(this.feedEmbed(preview.embed)){frame.setAttribute('src',src);this.park(preview.embed,frame);}
      else frame.setAttribute('src',src);
     }
@@ -2470,7 +2556,7 @@
     const state=this.frameState(frame);
     if(state.kind!=='flags' || this.expectDirect(frame)){
      if(state.kind==='playerjs' && !state.readySeen && !state.direct)state.pendingStart={src:frame.getAttribute('src'),sound};
-     this.command(frame,sound?'unmute':'mute');this.command(frame,'play');
+     if(sound)this.soundOn(frame);else this.command(frame,'mute');this.command(frame,'play');
     }
    }
    st.phase=sound?'trial':st.mode==='sound'?'fallback':'playing';
@@ -2527,7 +2613,7 @@
    if(st.embed.matches(EMBED)){
     st.embed.dispatchEvent(new this.win.Event('rt-embed-snapshot',{bubbles:true}));
     if(st.embed.dataset.rtEmbedState==='playing')this.embedSound(st.embed);
-   }else if(st.frame?.isConnected && this.frames.get(st.frame)?.reported!=='pause'){this.command(st.frame,'unmute');this.command(st.frame,'play');}
+   }else if(st.frame?.isConnected && this.frames.get(st.frame)?.reported!=='pause'){this.soundOn(st.frame);this.command(st.frame,'play');}
   }
   endDirectEmbed(){
    const st=this.directEmbed;if(!st || st.ended)return;
@@ -2792,6 +2878,8 @@
   const read=async()=>{const r=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return r?.ok?r.settings:{};};
   const direct=()=>chrome.runtime.sendMessage({scope:'rt-embed-direct'}).then(value=>value,()=>null);
   const videos=new Videos({readSettings:read,readDirect:direct});
+  // Where content scripts may read extension storage (Firefox), the level is kept there: other tabs hear of it here.
+  chrome.storage?.onChanged?.addListener?.((changes,area)=>{if(area==='local' && changes?.[VOLUME_KEY])videos.takeSaved(parseSavedVolume(changes[VOLUME_KEY].newValue));});
   chrome.runtime.onMessage.addListener((message,sender)=>{if(message?.scope==='rt-embed-direct' && message.action==='changed' && sender?.id===chrome.runtime.id)videos.setDirect({core:message.core===true,origins:message.origins});});
   chrome.runtime.onMessage.addListener((message,sender)=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && sender?.id===chrome.runtime.id){videos.refreshDirect();videos.configure(message.settings);};});
   // Visiting Reddit's own settings re-reads the preference next time.

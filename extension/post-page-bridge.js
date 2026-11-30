@@ -432,8 +432,34 @@
   const youTubeCall=(embed,run)=>Promise.resolve(ytPlayers.get(embed) || null).then(player=>player && run(player)).catch(()=>{});
   // A player's own mute only, never its volume, and sound goes back only to a player we muted (M1, M4).
   const mutedByUs=new WeakSet(),stoppedEarly=new WeakSet();
-  function muteYouTube(player){if(player.isMuted?.()!==true)mutedByUs.add(player);player.mute();}
-  function restYouTube(player){player.pauseVideo();if(mutedByUs.delete(player))player.unMute();}
+  function muteYouTube(player){if(player.isMuted?.()!==true)mutedByUs.add(player);ours(player,{muted:true});player.mute();}
+  function restYouTube(player){player.pauseVideo();if(mutedByUs.delete(player)){ours(player,{muted:false});player.unMute();}}
+  // The level a YouTube player reports (its API posts it to this page) and what we last asked of it: anything else is
+  // the viewer's, and is told to the content script (L1, L6, L8).
+  const ytLevels=new WeakMap();
+  function ours(player,change){const level=ytLevels.get(player) || {};ytLevels.set(player,Object.assign(level,{at:performance.now(),asked:{...level.asked,...change}}));}
+  window.addEventListener('message',event=>{
+    if(!/^https:\/\/www\.youtube(?:-nocookie)?\.com$/.test(event.origin) || typeof event.data!=='string' || !/"(?:volume|muted)"/.test(event.data))return;
+    let info;try{const data=JSON.parse(event.data);info=/^(?:infoDelivery|initialDelivery)$/.test(data?.event)?data.info:null;}catch{}
+    if(!info || typeof info!=='object')return;
+    for(const [embed] of playingEmbeds){
+      const player=ytPlayers.get(embed);
+      let frame;try{frame=player?.getIframe?.();}catch{}
+      if(!frame || frame.contentWindow!==event.source)continue;
+      const level=ytLevels.get(player) || {};ytLevels.set(player,level);
+      const before=level.seen,seen={volume:Number.isFinite(info.volume)?info.volume:before?.volume,muted:typeof info.muted==='boolean'?info.muted:before?.muted};
+      level.seen=seen;
+      if(!before || seen.volume===before.volume && seen.muted===before.muted)return;
+      // Ours only when every part that changed is what we asked for.
+      const asked=level.asked || {},expected=['volume','muted'].every(part=>seen[part]===before[part] || asked[part]===seen[part]);
+      if(embed.dataset.rtEmbedPreview==='on' || performance.now()-(level.at ?? -Infinity)<700 || expected && performance.now()-level.at<3000)return;
+      level.asked={};
+      if(!Number.isFinite(seen.volume) || typeof seen.muted!=='boolean')return;
+      embed.dataset.rtLevel=JSON.stringify({volume:Math.max(0,Math.min(1,seen.volume/100)),muted:seen.muted});
+      embed.dispatchEvent(new Event('rt-embed-level',{bubbles:true}));
+      return;
+    }
+  });
   // A YouTube video the user starts with its own play button is followed too, so opening its post continues it.
   document.addEventListener('click',event=>{
     const embed=event.composedPath().find(node=>node.matches?.(youTubeEmbed)),lite=liteOf(embed);
@@ -485,8 +511,8 @@
   function playYouTubeWithSound(player){
     if(!player)return;
     mutedByUs.delete(player);
-    if(player.getVolume?.()===0)player.setVolume?.(50);
-    player.unMute();player.playVideo();
+    if(player.getVolume?.()===0){ours(player,{volume:50});player.setVolume?.(50);}
+    ours(player,{muted:false});player.unMute();player.playVideo();
   }
   document.addEventListener('rt-embed-sound',event=>{
     const embed=event.target,player=ytPlayers.get(embed);
@@ -638,11 +664,13 @@
     if(!player.forceMuted && typeof volume?.setVolume==='function')volume.setVolume(Math.sqrt(target));
   });
   document.addEventListener('rt-embed-volume',event=>{
-    const embed=event.target,raw=embed.dataset?.rtTargetVolume;
-    if(embed.dataset)delete embed.dataset.rtTargetVolume;
-    const target=Number(raw);
-    if(!(target>0) || target>1)return;
-    youTubeCall(embed,player=>player.setVolume?.(Math.round(target*100)));
+    const embed=event.target,target=Number(embed.dataset?.rtTargetVolume),mute=embed.dataset?.rtTargetMuted==='true';
+    if(embed.dataset){delete embed.dataset.rtTargetVolume;delete embed.dataset.rtTargetMuted;}
+    youTubeCall(embed,player=>{
+      // Never 0: silence is the player's own mute (M6, L3).
+      if(target>0 && target<=1){const volume=Math.round(target*100);ours(player,{volume});player.setVolume?.(volume);}
+      if(mute){mutedByUs.delete(player);ours(player,{muted:true});player.mute();}
+    });
   });
   // Floating mini-player (Beta) for post-detail media scrolled off screen: reuses reparent/moveBefore for zero reload.
   let miniMedia=null;

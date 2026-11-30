@@ -1033,7 +1033,7 @@ test('opening the post of a Vimeo preview turns its sound on with Vimeo’s own 
  c.node.addEventListener('rt-hold-feed-embed',event=>event.preventDefault());
  c.over();await waitForHover();c.sent.length=0;
  c.layer().dispatchEvent(new p.W.MouseEvent('click',{bubbles:true,composed:true,cancelable:true}));
- assert.deepEqual(c.sent.filter(m=>m.method!=='addEventListener').map(m=>m.method+(m.value!==undefined?':'+m.value:'')),['setMuted:false','setVolume:1','play']);
+ assert.deepEqual(c.sent.filter(m=>m.method!=='addEventListener').map(m=>m.method+(m.value!==undefined?':'+m.value:'')),['setMuted:false','play']);
 });
 test('Embedly sound is requested on the tap and after the same player lands in the post',async t=>{
  const p=page(t);const c=await controlled(p);
@@ -1052,7 +1052,7 @@ test('a late Vimeo readiness signal applies only the current sound and playback 
  const p=page(t);const c=await controlled(p,{},'https://player.vimeo.com/video/9?dnt=1');
  c.over();await waitForHover();c.layer().querySelector('button').click();c.sent.length=0;
  p.W.dispatchEvent(new p.W.MessageEvent('message',{data:JSON.stringify({event:'ready'}),source:c.frame.contentWindow}));
- assert.deepEqual(c.sent.filter(m=>m.method!=='addEventListener').map(m=>[m.method,m.value]),[['setMuted',false],['setVolume',1],['play',undefined]]);
+ assert.deepEqual(c.sent.filter(m=>m.method!=='addEventListener').map(m=>[m.method,m.value]),[['setMuted',false],['play',undefined]]);
 });
 test('the sound overlay for a Twitch clip hands control to its current player without restarting',async t=>{
  const p=page(t);const c=await controlled(p,{},'https://clips.twitch.tv/embed?clip=x&parent=www.reddit.com');
@@ -2532,22 +2532,83 @@ test('the first answer about access is a starting point: players already on the 
  assert.equal(told.includes('attach'),false);assert.equal(c.held(c.frames.get(e.frame)),true);
 });
 
-// Sound in embedded players (docs/video-control-spec.md, M6): what volume memory may send.
-test('volume memory sends an embedded player only an audible volume, never to a preview, and before its sound comes on',async t=>{
- for(const [volumeMemory,saved,expected] of [[true,{volume:.4,muted:false},.4],[true,{volume:0,muted:false},0],[true,{volume:0,muted:true},0],[true,{volume:.4,muted:true},0],[true,null,0],[false,{volume:.4,muted:false},0]]){
-  const p=page(t),e=embed(p),log=[],c=await hoverController(p,{volumeMemory});c.savedVolume=saved;
-  e.node.addEventListener('rt-embed-volume',()=>log.push(e.node.dataset.rtTargetVolume));e.node.addEventListener('rt-embed-sound',()=>log.push('sound'));
-  const playing=()=>e.node.dispatchEvent(new p.W.Event('rt-embed-playing',{bubbles:true}));
-  e.over();await waitForHover();playing();assert.deepEqual(log,[],'nothing during the preview '+JSON.stringify(saved));
-  p.click(e.layer().querySelector('button'));assert.deepEqual(log,expected?[String(expected),'sound']:['sound'],JSON.stringify(saved));
-  log.length=0;playing();assert.deepEqual(log,expected?[String(expected)]:[],'and as the viewer’s own play starts');
-  c.destroy?.();
+// ---- Volume memory in embedded players (docs/video-control-spec.md, L1–L10). ----
+async function memory(t,settings={},saved=null){
+ const p=page(t),e=embed(p),c=await hoverController(p,{volumeMemory:true,...settings}),log=[],stored=[];c.savedVolume=saved;c.saveVolume=v=>stored.push(v);
+ e.node.addEventListener('rt-embed-volume',()=>{log.push([e.node.dataset.rtTargetVolume,e.node.dataset.rtTargetMuted].join(' '));delete e.node.dataset.rtTargetVolume;delete e.node.dataset.rtTargetMuted;});
+ e.node.addEventListener('rt-embed-sound',()=>log.push('sound'));
+ return {p,e,c,log,stored,playing:()=>e.node.dispatchEvent(new p.W.Event('rt-embed-playing',{bubbles:true})),says:level=>{e.node.dataset.rtLevel=typeof level==='string'?level:JSON.stringify(level);e.node.dispatchEvent(new p.W.Event('rt-embed-level',{bubbles:true}));},saved:()=>JSON.parse(JSON.stringify(c.savedVolume))};
+}
+test('L3/L4/L5 a YouTube player takes the remembered level at its start, once, and again only after another video changed it',async t=>{
+ for(const [saved,first] of [[{volume:.4,muted:false},['0.4 false']],[{volume:.4,muted:true},['0.4 true']],[{volume:0,muted:false},['0 true']],[null,[]]]){
+  const s=await memory(t,{},saved);s.playing();assert.deepEqual(s.log,first,JSON.stringify(saved));
+  s.playing();s.playing();assert.deepEqual(s.log,first,'not on a later play');s.c.destroy?.();
+ }
+ const s=await memory(t,{},{volume:.4,muted:false});s.playing();s.log.length=0;
+ s.says({volume:.7,muted:false});s.playing();assert.deepEqual(s.log,[],'its own change is not applied back to it');
+ s.c.recordVolume({volume:.2,muted:false});assert.deepEqual(s.log,[],'another video’s change waits');s.playing();assert.deepEqual(s.log,['0.2 false']);
+});
+test('L1/L2 a change inside a YouTube player is remembered; 0 is a mute that keeps the last audible volume',async t=>{
+ const s=await memory(t,{},{volume:.4,muted:false});
+ s.says({volume:.7,muted:false});assert.deepEqual(s.saved(),{volume:.7,muted:false});
+ s.says({volume:0,muted:false});assert.deepEqual(s.saved(),{volume:.7,muted:true});
+ s.says({volume:.3,muted:true});assert.deepEqual(s.saved(),{volume:.3,muted:true});
+ for(const bad of ['nonsense','null','{}','{"volume":2,"muted":false}','{"volume":0.5}','{"volume":"1","muted":false}'])s.says(bad);
+ assert.deepEqual(s.saved(),{volume:.3,muted:true});assert.equal('rtLevel' in s.e.node.dataset,false);
+ await new Promise(r=>setTimeout(r,200));assert.deepEqual(JSON.parse(JSON.stringify(s.stored)),[{volume:.3,muted:true}],'stored once, the last');
+ const none=await memory(t);none.says({volume:0,muted:false});assert.deepEqual(none.saved(),{volume:1,muted:true});
+});
+test('L6/L7 a preview takes and tells nothing; its sound comes on at the remembered volume and ends a remembered mute',async t=>{
+ for(const [saved,log,after] of [[{volume:.4,muted:false},['0.4 false','sound'],{volume:.4,muted:false}],[{volume:.4,muted:true},['0.4 false','sound'],{volume:.4,muted:false}],[{volume:0,muted:false},['0.5 false','sound'],{volume:.5,muted:false}],[null,['sound'],null]]){
+  const s=await memory(t,{},saved);s.e.over();await waitForHover();s.playing();s.says({volume:.9,muted:false});assert.deepEqual(s.log,[]);assert.deepEqual(s.saved(),saved);
+  s.p.click(s.e.layer().querySelector('button'));assert.deepEqual(s.log,log,JSON.stringify(saved));assert.deepEqual(s.saved(),after);s.c.destroy?.();
  }
 });
-test('volume memory tells a controlled frame 0 for “nothing to apply”, and nothing at all when it is off',async t=>{
- for(const [volumeMemory,saved,expected] of [[true,{volume:.4,muted:false},[.4]],[true,{volume:.4,muted:true},[0]],[true,{volume:0,muted:false},[0]],[false,{volume:.4,muted:false},[]]]){
-  const s=await grantedEmbed(t),sent=[];s.c.choice={...s.c.choice,volumeMemory};s.c.savedVolume=saved;
-  s.e.frame.contentWindow.postMessage=data=>{if(data.rtMedia==='volume')sent.push(data.volume);};
+test('L9 another tab’s change is taken, and L10 off records and applies nothing',async t=>{
+ const s=await memory(t,{},{volume:.4,muted:false});s.playing();s.log.length=0;
+ const other=(key,newValue)=>{const e=new s.p.W.Event('storage');Object.assign(e,{key,newValue});s.p.W.dispatchEvent(e);};
+ for(const [key,value] of [['other','{"volume":0.9,"muted":false}'],['rt-video-volume-v1','nonsense'],['rt-video-volume-v1',null],['rt-video-volume-v1','{"volume":7}']])other(key,value);
+ assert.deepEqual(s.saved(),{volume:.4,muted:false});
+ other('rt-video-volume-v1','{"volume":0.9,"muted":false}');assert.deepEqual(s.saved(),{volume:.9,muted:false});s.playing();assert.deepEqual(s.log,['0.9 false']);
+ s.log.length=0;other('rt-video-volume-v1','{"volume":0.9,"muted":false}');s.playing();assert.deepEqual(s.log,[],'the same again changes nothing');
+ const off=await memory(t,{volumeMemory:false},{volume:.4,muted:false});off.playing();off.says({volume:.8,muted:false});off.c.recordVolume({volume:.1,muted:false});assert.deepEqual(off.log,[]);assert.deepEqual(off.saved(),{volume:.4,muted:false});
+});
+test('a controlled frame is told the level, and one that reports the viewer’s change is not told it back',async t=>{
+ for(const [on,saved,expected] of [[true,{volume:.4,muted:false},[{volume:.4,muted:false,later:false}]],[true,{volume:.4,muted:true},[{volume:.4,muted:true,later:false}]],[true,{volume:0,muted:false},[{volume:0,muted:true,later:false}]],[true,null,[{volume:0,muted:false,later:false}]],[false,{volume:.4,muted:false},[]]]){
+  const s=await grantedEmbed(t),sent=[];s.c.choice={...s.c.choice,volumeMemory:on};s.c.savedVolume=saved;
+  s.e.frame.contentWindow.postMessage=data=>{if(data.rtMedia==='volume')sent.push({volume:data.volume,muted:data.muted,later:data.later});};
   s.c.syncDirectEnhancements(s.e.frame);assert.deepEqual(sent,expected,JSON.stringify(saved));
+  sent.length=0;s.say('level',{volume:.6,muted:false});assert.deepEqual(sent,[]);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.c.savedVolume)),on?{volume:.6,muted:false}:saved);
+  if(!on)continue;
+  s.c.recordVolume({volume:.25,muted:false});assert.deepEqual(sent,[{volume:.25,muted:false,later:true}],'another video’s change, for its next start');
+  const before=s.c.savedVolume;s.c.ePreview={embed:s.e.node};s.say('level',{volume:.9,muted:false});assert.equal(s.c.savedVolume,before,'nothing from a preview');s.c.ePreview=null;
+  for(const bad of [{volume:2,muted:false},{volume:.5},{volume:'x',muted:false}])s.say('level',bad);assert.equal(s.c.savedVolume,before);
+ }
+});
+test('players without our script take the level in their own protocol once, and report the viewer’s changes',async t=>{
+ const said=(raw)=>{const d=typeof raw==='string'?JSON.parse(raw):raw;return [d.method || d.func,d.value ?? d.args?.[0]].filter(x=>x!==undefined).join(' ');};
+ for(const [src,origin,volume,mute,play,changed] of [
+  ['https://player.vimeo.com/video/123','https://player.vimeo.com','setVolume 0.4','setMuted true',{event:'play'},v=>({event:'volumechange',data:{volume:v}})],
+  ['https://www.youtube.com/embed/abc?enablejsapi=1','https://www.youtube.com','setVolume 40','mute',{event:'infoDelivery',info:{playerState:1}},v=>({event:'infoDelivery',info:{volume:v*100,muted:false}})],
+  [embedly,'https://cdn.embedly.com','setVolume 40','mute',{context:'player.js',event:'play'},null]
+ ])for(const muted of [false,true]){
+  const p=page(t),e=frameEmbed(p,src),c=await hoverController(p,{volumeMemory:true,embedStart:'default'});c.savedVolume={volume:.4,muted};c.saveVolume=()=>{};c.scan();
+  const sent=[];e.frame.contentWindow.postMessage=data=>sent.push(said(data));const state=c.frameState(e.frame);
+  const say=data=>p.W.dispatchEvent(new p.W.MessageEvent('message',{data:JSON.stringify(data),origin,source:e.frame.contentWindow}));
+  const level=()=>sent.filter(x=>/^(setVolume|setMuted|mute)\b/.test(x));
+  say(play);assert.deepEqual(level(),muted?[volume,mute]:[volume],src+' '+muted);
+  if(changed){say(changed(.9));assert.equal(c.savedVolume.volume,.4,'where it starts');say(changed(.6));assert.equal(c.savedVolume.volume,.4,'just after the level we gave it');}
+  sent.length=0;say(play);assert.deepEqual(level(),[],'once');
+  const other=frameEmbed(p,src),otherState=c.frameState(other.frame),otherSent=[];other.frame.contentWindow.postMessage=data=>otherSent.push(data);
+  for(const set of [{direct:true},{direct:false,kind:'flags'}]){Object.assign(otherState,set);otherSent.length=0;c.rememberedFrameVolume(other.frame);assert.deepEqual(otherSent,[],JSON.stringify(set));}
+  if(changed){
+   say(changed(.4));state.commandAt=-Infinity;const before=c.savedVolume;say(changed(.4));assert.equal(c.savedVolume,before,'unchanged');
+   say(changed(.75));assert.deepEqual(JSON.parse(JSON.stringify(c.savedVolume)),{volume:.75,muted:false},src);
+   state.commandAt=p.W.performance.now();say(changed(.2));assert.equal(c.savedVolume.volume,.75,'just after our own command');
+   state.commandAt=-Infinity;c.ePreview={embed:e.node};say(changed(.1));assert.equal(c.savedVolume.volume,.75,'in a preview');c.ePreview=null;
+  }
+  sent.length=0;c.recordVolume({volume:.3,muted:true});c.soundOn(e.frame);assert.equal(c.savedVolume.muted,false);assert.ok(sent.some(x=>x===(src.includes('vimeo')?'setVolume 0.3':'setVolume 30')),sent.join());assert.equal(sent.some(x=>x===mute),false);
+  c.destroy?.();
  }
 });

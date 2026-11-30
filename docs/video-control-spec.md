@@ -163,11 +163,30 @@ How the report happened, from the code: (a) the frame script clicked whichever b
 | M3 | The viewer unmutes it with the player's own controls, or drags its volume | Theirs: never muted again by us |
 | M4 | Preview ends | Paused. Sound goes back only if the preview muted it. A player the viewer had muted stays muted. One that became ready only after the preview ended does not play on |
 | M5 | Play with sound | The player's own unmute at its own volume. No fade, so no moment at 0. A player left at 0 goes to 50 |
-| M6 | Volume memory | Never 0, never for a remembered mute, never on a preview. It applies when the player plays with sound |
+| M6 | Volume memory | Never 0 and never on a preview. A remembered mute is the player's own mute, never a volume (see the next section) |
 | M7 | YouTube's API not there yet (frame script) | Nothing is clicked or forced. The command is applied once the player is there |
 | M8 | Other providers' buttons | Pressed only if the label does not already say the wanted state. The element alone is set otherwise |
 
 Evidence: one run each on the real extension and real YouTube players (Chrome Dev, throwaway profile, made-up Reddit page, access granted) read `[player muted, volume, element muted]` during a preview of a plain YouTube frame as `[false, 100, true]` before and `[true, 100, true]` after, three previews each. Reddit's lite-youtube player read muted in both. M2, M3 and M6 are covered by unit tests with a model of the measured player. Not run on live Reddit, in Firefox, or with other providers' players.
+
+### Volume memory in embedded players (2026-12-02)
+
+User report: volume persistence doesn't work as expected for YouTube and other embeds. From the code: a change made inside an embed was never recorded; a controlled player got Reddit's remembered volume again on every play, over the viewer's own change; Vimeo was always set to 100 %; Embedly players got nothing; other tabs kept the value they had read when they loaded.
+
+| | Case | Expected |
+|---|---|---|
+| L1 | The viewer changes volume or mute inside an embed | Remembered, for embeds and Reddit's own videos alike. YouTube without access (its API reports it), Vimeo without access, and every player with Direct embed controls. Other Embedly players without access report nothing: not remembered |
+| L2 | The viewer drags to 0 | Remembered as muted. The last audible volume is kept for when the sound comes back |
+| L3 | A player starts for the viewer | Takes the remembered volume, and the remembered mute as its own mute, once. Reddit's YouTube, plain YouTube, Vimeo, Embedly, and controlled players |
+| L4 | Pause and play, buffering, seeking | Nothing is applied again: the viewer's own change on that player stays |
+| L5 | The volume changes on another video meanwhile | Applied to this one at its next start, not while it plays |
+| L6 | Preview | Nothing is applied and nothing it does is remembered |
+| L7 | Play with sound, the preview's sound button | Comes on at the remembered volume, and a remembered mute ends |
+| L8 | Our own commands (mute, unmute, volume) | Never remembered as the viewer's |
+| L9 | Another tab | Takes the new value |
+| L10 | Off | Nothing recorded, nothing applied |
+
+Evidence: Chrome Dev, throwaway profile, made-up Reddit page, real YouTube players, real key presses, with and without access. Lite set to 60: remembered; a plain YouTube frame starts at 60. Set to 30, paused and played: stays 30. After a reload the lite player starts at 30. Muted with `m`: remembered as muted at 30, and the next page's player starts muted. Unmuted: remembered. These runs found two faults the unit tests had missed, now fixed and tested: starting a player recorded its default volume, and a viewer's mute within 3 s of our own volume command was taken as ours. Vimeo, Embedly, Firefox and live Reddit were not run.
 
 ## Limits
 
@@ -405,7 +424,7 @@ Evidence: L1 = unit test in `tests/video-control.test.cjs`, `tests/embed-player.
 | Seamless post transition, Post card click audio | Pass (L1) | Pass (L1) | n/a |
 | Post opened directly | **Fixed**: YouTube L3 (muted: plays muted; sound refused: muted from 2.08 s, a click turned it on at 5.87 s and it kept playing, desktop and phone; Reddit Default: never activated); frames and protocols L1 | Pass (verified earlier today) | n/a by design |
 | Play one video at a time | Pass for YouTube, protocol and direct frames (L1); a self-starting provider without the permission cannot be paused | Pass (L1) | Pass (L1) |
-| Persistent volume memory | YouTube and direct frames only; Vimeo and Embedly need the permission (hint). Volume changes inside an embed are not recorded (limit) | Pass (L1) | Pass for videos (L1) |
+| Persistent volume memory | Every embed takes it. Changes inside an embed are recorded except on Embedly players without the permission (L1) | Pass (L1) | Pass for videos (L1) |
 | When scrolling past media | Post embeds: YouTube, protocol and direct frames (L1) | Pass (L3: paused once away at 2.55 s, resumed at the top) | Pass (L1) |
 | Hold for 2× speed | Direct frames only (hint) | Pass (L3: rate 2 with the pill while held, 1 after release, still playing) | Pass for videos (L1) |
 | Looping policy | Direct frames only (hint) | Pass (L1; L3: the loop flag is applied in the feed) | Pass for videos (L1); GIFs excluded by design |

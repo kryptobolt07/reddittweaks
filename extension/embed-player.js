@@ -15,7 +15,7 @@
   let discoveryObserver=null;
   let allowed=false,parentOrigin='',block=false,child=null,childOrigin='',childState={},playback='',sound='',announced=false;
   let waitingForVideo=false;
-  let targetVolume=null,loopPolicy='default',hold2xEnabled=false,activeHold2x=null,suppressClickUntil=-Infinity;
+  let targetVolume=null,targetMuted=false,applied=null,commandAt=-Infinity,levelTimer=null,baseline='',loopPolicy='default',hold2xEnabled=false,activeHold2x=null,suppressClickUntil=-Infinity;
   // While the Reddit page previews this player (preview on), a click on the video surface is reported as a tap instead
   // of toggling playback, and a click on the player's own controls as the viewer taking the player.
   let previewOn=false,lastInput=-Infinity,pressed=false,lastKept=-Infinity;
@@ -59,8 +59,38 @@
   }
   function applyVolume(video=media()){
    if(!video || !(targetVolume>0) || keptMuted())return;
-   if(ownSound)own('volume '+targetVolume);
-   else video.volume=targetVolume;
+   // Once for each player and remembered level: from then on the viewer's own change on it stays.
+   if(applied===video)return;
+   commandAt=performance.now();
+   // Not ready: at its next start.
+   if(ownSound?!own('volume '+targetVolume):(video.volume=targetVolume,false))return;
+   applied=video;
+   if(targetMuted && sound!=='unmute')setSound(video,true);
+  }
+  function levelNow(video=media()){
+   if(!video)return null;
+   if(!ownSound)return {volume:video.volume,muted:video.muted};
+   try{return own('level')?JSON.parse(document.documentElement.dataset.rtOwnLevel):null;}catch{return null;}
+   finally{delete document.documentElement.dataset.rtOwnLevel;}
+  }
+  // The viewer is about to act. A change of theirs still waiting to be told keeps its own starting point.
+  function notePress(){if(!levelTimer){const level=levelNow();baseline=level?JSON.stringify(level):'';}}
+  // The viewer's own change of volume or mute, told to the page. The page's commands and a preview's are not theirs.
+  function noteLevel(){
+   const video=media();
+   if(!video || !parentOrigin || previewOn || !viewerActing() || performance.now()-commandAt<400)return;
+   clearTimeout(levelTimer);
+   levelTimer=setTimeout(()=>{
+    if(!allowed || previewOn || media()!==video)return;
+    levelTimer=null;
+    // Only a change from what it was when the viewer touched the player: one that merely starts also reports its volume.
+    const level=levelNow(video);
+    if(!level || !baseline || JSON.stringify(level)===baseline)return;
+    applied=video;baseline=JSON.stringify(level);
+    if(level.volume>0)targetVolume=level.volume;
+    targetMuted=level.muted || !(level.volume>0);
+    up('level',level);
+   },150);
   }
   function endHold2x(swallowClick=false){
    if(!activeHold2x)return;
@@ -101,7 +131,7 @@
   }
   window.addEventListener('pointerdown',event=>{
    if(event.isTrusted){acted=true;soundRevision++;}
-   if(event.isTrusted || globalThis.__rtEmbedPreviewTest){lastInput=performance.now();pressed=true;}
+   if(event.isTrusted || globalThis.__rtEmbedPreviewTest){notePress();lastInput=performance.now();pressed=true;}
    startHold2x(event);
   },true);
   window.addEventListener('pointermove',event=>{
@@ -110,10 +140,10 @@
   },true);
   for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,()=>{if(pressed){pressed=false;lastInput=performance.now();}endHold2x(type==='pointerup');},true);
   window.addEventListener('contextmenu',event=>{if(activeHold2x?.engaged)event.preventDefault();},true);
-  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted){acted=true;soundRevision++;lastInput=performance.now();}},true);
+  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted || globalThis.__rtEmbedPreviewTest){if(event.isTrusted){acted=true;soundRevision++;}notePress();lastInput=performance.now();}},true);
   document.addEventListener('play',event=>{if(event.target.matches?.('video')){hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
   document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
-  document.addEventListener('volumechange',event=>{if(event.target.matches?.('video'))keepMuted(event.target);},true);
+  document.addEventListener('volumechange',event=>{if(event.target.matches?.('video')){keepMuted(event.target);if(event.target===media())noteLevel();}},true);
   document.addEventListener('durationchange',event=>{if(event.target.matches?.('video'))applyLoop(event.target);},true);
   document.addEventListener('ended',event=>{
    const video=event.target;
@@ -153,6 +183,7 @@
   // The player's own sound button, so its icon and its own sound state follow (it re-mutes a video changed behind it).
   const soundButton=()=>[...document.querySelectorAll('button,[role="button"]')].find(node=>/\b(mute|unmute|sound|volume|audio)\b/i.test([node.getAttribute('aria-label'),node.getAttribute('title'),node.getAttribute('data-testid'),typeof node.className==='string'?node.className:''].join(' ')));
   function setSound(video,muted){
+    commandAt=performance.now();
     const revision=++soundRevision,keepPlaying=!video.paused && !video.ended;
     if(!ownSound && video.muted!==muted){
       // A button that names the other state is out of step with its video: pressing it would undo what is wanted.
@@ -188,7 +219,7 @@
   }
   window.addEventListener('message',async event=>{
     const method=event.data?.rtMedia;
-    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','attach','detach'].includes(method))return;
+    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','level','attach','detach'].includes(method))return;
     if(method==='attach' || method==='detach'){
       if(event.source!==window.parent || !parents.includes(event.origin))return;
       parentOrigin=event.origin;
@@ -196,7 +227,7 @@
       return;
     }
     if(!(await ready).authorized || !allowed)return;
-    if(event.source===window.parent && parents.includes(event.origin) && !['hello','rendered','progress','tap','take'].includes(method)){
+    if(event.source===window.parent && parents.includes(event.origin) && !['hello','rendered','progress','tap','take','level'].includes(method)){
       // The page registers frames on its own schedule: a hello sent before that is dropped there, and the retries
       // stop at the first page message. Announce again on first contact so the page can always control this player.
       if(!parentOrigin)setTimeout(hello,0);
@@ -205,8 +236,13 @@
       if(method==='policy'){block=event.data.block===true;document.documentElement.toggleAttribute('data-rt-block-links',block);}
       else if(method==='volume'){
         const vol=Number(event.data.volume);
-        if(Number.isFinite(vol) && vol>=0 && vol<=1){targetVolume=vol>0?vol:null;applyVolume();}
-        down(method,{volume:targetVolume ?? 0});
+        if(Number.isFinite(vol) && vol>=0 && vol<=1){
+          targetVolume=vol>0?vol:null;targetMuted=event.data.muted===true;applied=null;
+          // A level that changed on another video waits for this one's next start.
+          const video=media();
+          if(event.data.later!==true || video?.paused!==false)applyVolume();
+        }
+        down(method,{volume:targetVolume ?? 0,muted:targetMuted,later:event.data.later===true});
         return;
       }
       else if(method==='loop'){
@@ -233,23 +269,24 @@
         return;
       }
       else{
-        if(method==='mute' || method==='unmute')sound=method;
+        // A preview's end gives the sound back, which is not the viewer asking for it.
+        if(method==='mute' || method==='unmute')sound=event.data.restore===true?'':method;
         else{playback=method;instructed=true;if(method==='pause')eligible=true;}
         const video=media();
         if(video)apply(method,video);
         else waitingForVideo=true;
       }
-      down(method,method==='policy'?{block}:undefined);
+      down(method,method==='policy'?{block}:event.data.restore===true?{restore:true}:undefined);
       return;
     }
-    if(!wrapper || !['hello','play','pause','rendered','progress','tap','take'].includes(method))return;
+    if(!wrapper || !['hello','play','pause','rendered','progress','tap','take','level'].includes(method))return;
     const frame=[...document.querySelectorAll('iframe[src]')].find(frame=>frame.contentWindow===event.source && playerOrigin(frame.src)===event.origin);
     if(!frame)return;
     if(method==='hello'){
       child=event.source;childOrigin=event.origin;
       childState={playing:event.data.playing===true,rendered:event.data.rendered===true};
       down('policy',{block});
-      if(Number.isFinite(targetVolume))down('volume',{volume:targetVolume});
+      if(Number.isFinite(targetVolume))down('volume',{volume:targetVolume,muted:targetMuted,later:false});
       if(loopPolicy!=='default')down('loop',{policy:loopPolicy});
       if(hold2xEnabled)down('hold2x',{enabled:true});
       if(sound)down(sound);if(playback)down(playback);
@@ -257,6 +294,8 @@
       hello();
     }else if(event.source===child && method==='progress'){
       up(method,{time:event.data.time,muted:event.data.muted});
+    }else if(event.source===child && method==='level'){
+      up(method,{volume:event.data.volume,muted:event.data.muted});
     }else if(event.source===child && (method==='tap' || method==='take')){
       if(method==='take')previewOn=false;
       up(method);
@@ -293,7 +332,7 @@
     if(!allowed)return;
     allowed=false;eligible=false;previewOn=false;hold2xEnabled=false;endHold2x(false);
     block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);
-    loopPolicy='default';applyLoop();targetVolume=null;sound='';playback='';waitingForVideo=false;
+    loopPolicy='default';applyLoop();targetVolume=null;targetMuted=false;applied=null;clearTimeout(levelTimer);levelTimer=null;baseline='';sound='';playback='';waitingForVideo=false;
     discoveryObserver?.disconnect();discoveryObserver=null;
   }
   // Access is back: the background decides again whether this player may act. It never holds a player already running.
