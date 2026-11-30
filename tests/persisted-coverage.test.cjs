@@ -11,7 +11,7 @@ function mountBridge(t,{idb,dbName,owner='@me:reddit.com',pages}){
   t.after(()=>dom.window.close());
   const W=dom.window;
   W.TextEncoder=TextEncoder;W.indexedDB=idb;W.IDBKeyRange=IDBKeyRange;W.crypto=crypto;
-  for(const file of ['extension/search-core.js','extension/message-store.js','extension/history-store.js','extension/native-identities.js','extension/data-client.js'])W.eval(source(file));
+  for(const file of ['extension/search-core.js','extension/message-store.js','extension/chat-ownership.js','extension/history-store.js','extension/native-identities.js','extension/data-client.js'])W.eval(source(file));
   const store=new W.RCSMessageStore.Store({indexedDB:idb,name:dbName});
   t.after(async()=>{(await store.db().catch(()=>null))?.close();});
   // Wire chrome.runtime to the shared v2 Store (simulating the worker across page reloads).

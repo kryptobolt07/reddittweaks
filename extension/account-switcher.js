@@ -88,6 +88,8 @@
   // change of account or sign-in state reports again.
   remember(){
    const owner=signedIn();if(owner===null || this.remembering)return this.remembering || Promise.resolve(false);
+   // Whose chats Reddit's cache holds (chat-ownership.js): known from the first page on, so the first switch clears it.
+   if(owner)try{if(!localStorage.getItem('rt-chat-cache-owner'))localStorage.setItem('rt-chat-cache-owner',owner);}catch{}
    this.remembering=this.send({action:'remember',owner}).then(async result=>{
     if(!result?.ok || this.dead || signedIn()!==owner)return false;
     if(result.save){

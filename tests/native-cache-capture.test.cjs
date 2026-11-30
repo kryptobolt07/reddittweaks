@@ -211,7 +211,8 @@ test('local native IndexedDB import reads bounded readonly transactions and neve
   env.client.http.authedRequest=()=>assert.fail('network called');env.client.getRoomList=()=>assert.fail('directory called');
   let timeout;const progress=[],result=await Promise.race([env.W.RCSData.request('cache-native-history',{},value=>progress.push(value.loaded)).promise,new Promise((_,reject)=>timeout=setTimeout(()=>reject(Error('local cache waited for native startup sync')),1000))]).finally(()=>clearTimeout(timeout));
   assert.equal(result.available,true);assert.equal(result.imported,451);assert.deepEqual(progress,[200,400,451]);
-  assert.deepEqual(modes,['readonly','readonly','readonly']);assert.equal(env.batches.flatMap(batch=>batch.events).length,451);
+  // One read of keys only (which rooms name the account), then the bounded pages.
+  assert.deepEqual(modes,['readonly','readonly','readonly','readonly']);assert.equal(env.batches.flatMap(batch=>batch.events).length,451);
   assert.equal(env.batches.every(batch=>batch.events.every(event=>event.room_id==='local-only')),true);
   assert.equal(env.batches.some(batch=>batch.coverage),false);assert.equal(env.api.calls.length,0);
 });
@@ -231,7 +232,7 @@ test('an importer cursor failure cannot bubble its abort into Reddit’s databas
   let nativeAborts=0;db.onabort=()=>{nativeAborts++;db.close();};
   env.client.store={backend:{db}};
   const transaction=db.transaction.bind(db);let fail=true;
-  db.transaction=(...args)=>{const tx=transaction(...args);if(fail){fail=false;const objectStore=tx.objectStore.bind(tx);tx.objectStore=name=>{const store=objectStore(name),open=store.openCursor.bind(store);store.openCursor=(...args)=>{return new Proxy(open(...args),{get(target,key){if(key==='result')throw Error('Synthetic cursor failure');return Reflect.get(target,key);}});};return store;};}return tx;};
+  db.transaction=(...args)=>{const tx=transaction(...args);if(fail){const objectStore=tx.objectStore.bind(tx);tx.objectStore=name=>{const store=objectStore(name),open=store.openCursor.bind(store);store.openCursor=(...args)=>{if(!fail)return open(...args);fail=false;return new Proxy(open(...args),{get(target,key){if(key==='result')throw Error('Synthetic cursor failure');return Reflect.get(target,key);}});};return store;};}return tx;};
   await assert.rejects(env.W.RCSData.request('cache-native-history').promise,/Unable to load Reddit/);await wait(10);
   assert.equal(nativeAborts,0);assert.equal((await env.W.RCSData.request('cache-native-history').promise).imported,2);assert.equal(env.api.calls.length,0);
 });

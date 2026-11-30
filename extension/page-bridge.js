@@ -126,7 +126,7 @@
   }
   function check(job) {
     if (job.cancelled) throw new DOMException('Search cancelled','AbortError');
-    if(job.owner && (watchBinding!==job.binding || !liveClient()))throw problem('Reddit account changed. Please retry.');
+    if(job.owner && (watchBinding!==job.binding || !liveClient() || RCSChatOwnership.foreign(watchedClient)))throw problem('Reddit account changed. Please retry.');
   }
   function emit(request,fields) {
     if(request.broadcast){request.broadcast(fields);return;}
@@ -139,7 +139,7 @@
   }
   function directoryContext(ctx) {
     const owner=ctx.client.getUserId();
-    const rooms=ctx.client.getRooms?.() || [];
+    const rooms=(ctx.client.getRooms?.() || []).filter(room=>owned(ctx,room?.roomId));
     const map=ctx.client.getAccountData?.('m.direct')?.getContent() || {};
     const idSet=new Set();
     const roomMeta={};
@@ -149,11 +149,51 @@
       const unread=unreadCount(room);
       roomMeta[room.roomId]={membership:room.getMyMembership?.() || '',type:event?.getContent?.()?.type || '',name:room.name || '',...(unread!==undefined ? {unreadCount:unread} : {}),hasParticipants:(room.getMembers?.() || []).some(member=>member.userId!==owner && ['join','invite'].includes(member.membership))};
     }
-    for(const list of Object.values(map))if(Array.isArray(list))for(const id of list)if(typeof id==='string')idSet.add(id);
+    for(const list of Object.values(map))if(Array.isArray(list))for(const id of list)if(typeof id==='string' && (!ctx.client.getRoom?.(id) || owned(ctx,id)) && (knownConversations.has(id) || owned(ctx,id)))idSet.add(id);
     const ids=[...idSet].sort();
     return {owner,ids,roomMeta,revision:JSON.stringify(ids),metadataVersion,changedIds:[...changedRooms],profileChangedIds:[...profileChangedRooms]};
   }
+  // Reddit's chat cache can still hold the previous account's rooms after a switch. Nothing of a room is saved until it
+  // is known to be this account's (chat-ownership.js).
+  function owned(ctx,roomId,events){return RCSChatOwnership.owns(ctx.client,roomId,events);}
+  const SERVER_SOURCES=new Set(['directory','navigation','history-page','backfill']);
+  document.addEventListener('rcs-chat-rooms-confirmed',()=>{
+    const state=nativeCapture;if(!state || !liveClient())return;
+    seedNativeTimelines(state);
+    if(state.importHeld){state.importHeld=false;state.attachment=crypto.randomUUID();announceNativeCache(state,{force:true});}
+    signalDirectory('Room');
+  });
+  // Held rooms have no proof in the cache either way: ask the server once which rooms this account has.
+  // Counted from its start: one read at a time, and none for five minutes after one that failed.
+  let ownershipTimer=null;
+  function checkHeldRooms(state) {
+    if(!state || ownershipTimer || Date.now()<(state.askAfter || 0) || !cacheConsumerReady || !RCSChatOwnership.needsCheck(state.client))return;
+    ownershipTimer=setTimeout(async()=>{
+      ownershipTimer=null;
+      const current=()=>nativeCapture===state && liveClient() && RCSChatOwnership.needsCheck(state.client);
+      const client=state.client,job={owner:state.owner,binding:watchBinding,priority:'background',loaded:0};
+      if(!current() || typeof client.getRoomList!=='function' || !client.isInitialSyncComplete?.())return;
+      state.askAfter=Date.now()+300000;
+      try{
+        // Answers only while chat search is on.
+        if(!await storeControl('coverage',state.owner,{roomIds:[]},job) || !current())return;
+        let cursor=null;const seen=new Set();
+        while(true){
+          const options={page_size:200};if(cursor)options.next_batch=cursor;
+          const data=await retryRead(()=>client.getRoomList(options),job);check(job);
+          if(!data || typeof data!=='object' || data.rooms!=null && !Array.isArray(data.rooms))return;
+          for(const raw of data.rooms || [])RCSChatOwnership.confirm(client,raw?.room_id);
+          const next=data.next_batch;
+          if(!next)break;
+          if(typeof next!=='string' || seen.has(next) || !data.rooms?.length)return;
+          seen.add(next);cursor=next;
+        }
+        RCSChatOwnership.checked(client);state.askAfter=0;
+      }catch{ /* Asked again after a later sync. */ }
+    },3000);
+  }
   function detachNativeClient() {
+    clearTimeout(ownershipTimer);ownershipTimer=null;
     clearTimeout(watchTimer);
     clearTimeout(activityTimer);activityTimer=null;
     const client=watchedClient;
@@ -175,6 +215,7 @@
     }
     watchedClient=client;watchedOwner=owner;watchedHost=matrix;lastWatchedClient=new WeakRef(client);
     RCSNativeIdentities.setClient(client);
+    RCSChatOwnership.track(client);
     // Retain only the native client, never the DOM discovery context and its shadow roots.
     const binding={client,owner};watchBinding=binding;
     nativeCapture={...binding,pending:new Map(),snapshots:new Map(),task:null,recovery:null,incomplete:false,missing:new Set()};
@@ -209,6 +250,7 @@
           }
           if(type==='sync'){
             announceNativeCache(binding);
+            if(nativeCapture)checkHeldRooms(nativeCapture);
             // Steady-state SYNCING -> SYNCING heartbeats already deliver any actual changes via
             // targeted Room / Room.timeline / RoomState / Thread / accountData events; avoid
             // re-scanning all 1,000+ rooms (client.getRooms + getThreads + directoryContext) on every heartbeat.
@@ -291,9 +333,14 @@
     return publishCacheBatch(ctx,roomId,compactCacheValues(values,roomId,ctx.client),source,coverage,identityIds,span);
   }
   function publishCacheBatch(ctx,roomId,values,source,coverage,identityIds=[],span) {
-    const owner=ctx.client.getUserId();if(!owner || owner!==watchedOwner || ctx.client!==watchedClient)return;
+    const owner=ctx.client.getUserId();if(!owner || owner!==watchedOwner || ctx.client!==watchedClient || RCSChatOwnership.foreign(ctx.client))return;
+    // A reply from the server to this account's own request is the proof; anything read from the cache needs some.
+    const fromServer=SERVER_SOURCES.has(source);
+    if(fromServer)RCSChatOwnership.confirm(ctx.client,roomId);
+    else if(roomId && !owned(ctx,roomId))return;
     const events=[],ids=new Set(identityIds),identities=[];
     for(const {saved,signature} of values) {
+      if(saved.room_id!==roomId && !owned(ctx,saved.room_id))continue;
       const key=saved.room_id+'\n'+saved.event_id;
       const changed=captureSignatures.get(key)!==signature;
       if(changed){events.push(saved);captureSignatures.delete(key);captureSignatures.set(key,signature);}
@@ -397,6 +444,8 @@
             values=nativeRoomEvents(job.native,job.force?null:before);
             if(!values)continue;
           }
+          // Held: nothing is remembered about it, so its confirmation captures it like a new room.
+          if(!owned(state,job.roomId,values)){checkHeldRooms(state);continue;}
           if(job.native)rememberMembers(stateOf(cachedRoom(job.native)),state);
         }catch{state.incomplete=true;continue;}
         const cleared=clearBaseline(state),clearedRoom=!before && cleared?.get(key);
@@ -468,6 +517,25 @@
       document.dispatchEvent(new CustomEvent('rcs-message-cache-flush',{detail:JSON.stringify({owner,id})}));
     });
   }
+  // Rooms in Reddit's cache that name the account: its membership event, or a message it sent. Keys only, no bodies.
+  function roomsNamingOwner(db,owner) {
+    return new Promise(resolve=>{
+      const found=new Set();let left=0,tx;
+      // A stalled read only means less proof.
+      const timer=setTimeout(()=>{try{tx?.abort();}catch{}finish();},10000);
+      const finish=()=>{clearTimeout(timer);resolve(found);},done=()=>{if(!--left)finish();};
+      try{
+        const names=['room_state','room_timeline'].filter(name=>db.objectStoreNames.contains(name));tx=db.transaction(names,'readonly');
+        // A failure here only means less proof. It must not reach Reddit's handlers, which close its database.
+        tx.onabort=tx.onerror=event=>{event.stopPropagation();finish();};
+        const read=(source,range,accept)=>{left++;const request=source.getAllKeys(range);request.onsuccess=()=>{for(const key of request.result)if(Array.isArray(key) && accept(key))found.add(key[0]);done();};request.onerror=event=>{event.preventDefault();event.stopPropagation();done();};};
+        if(names.includes('room_state'))read(tx.objectStore('room_state'),undefined,key=>key[1]==='m.room.member' && key[2]===owner);
+        const timeline=tx.objectStore('room_timeline');
+        if([...timeline.indexNames].includes('room_timeline@sender_id'))read(timeline.index('room_timeline@sender_id'),IDBKeyRange.only(owner),()=>true);
+        if(!left)finish();
+      }catch{finish();}
+    });
+  }
   async function importNativeHistory(ctx,job) {
     // Read the verified native schema directly. Reddit's high-level loader
     // races network; its degradable store wrapper can clear DB on failure.
@@ -476,11 +544,12 @@
     check(job);
     const db=ctx.client.store?.backend?.db;
     if(db?.name!=='reddit-chat-store' || !db.objectStoreNames?.contains('room_timeline'))return {available:false,retryable:true,imported:0};
-    let lastKey,imported=0,scanned=0,malformed=false;
+    let lastKey,imported=0,scanned=0,malformed=false,held=0;
     const guard=()=>{
       check(job);
       if(ctx.client.store?.backend?.db!==db)throw problem('Reddit’s local cache connection changed. Saved messages remain available; try Refresh.');
     };
+    for(const id of await roomsNamingOwner(db,ctx.client.getUserId()))RCSChatOwnership.confirm(ctx.client,id);
     while(true) {
       guard();
       const chunk=await new Promise((resolve,reject)=>{
@@ -519,6 +588,7 @@
         if(typeof row.content.event_id==='string' && row.content.event_id.startsWith('~'))continue;
         const event=compactCacheEvent(row.content,row.room_id,ctx.client);
         if(!event){malformed=true;continue;}
+        if(!owned(ctx,event.room_id,[row.content])){held++;continue;}
         if(!rooms.has(event.room_id))rooms.set(event.room_id,[]);
         rooms.get(event.room_id).push({saved:event,signature:JSON.stringify(event)});imported++;
       }
@@ -526,7 +596,10 @@
       if(job.request.awaitCache===true)await flushNativeCache(job,guard);
       guard();
       emit(job.request,{progress:{loaded:imported,scanned,label:'Saving messages already cached by Reddit…'}});
-      if(chunk.finished)return {available:!malformed,imported};
+      if(chunk.finished){
+        if(held && nativeCapture){nativeCapture.importHeld=true;checkHeldRooms(nativeCapture);}
+        return {available:!malformed,imported,...(held?{held}:{})};
+      }
       lastKey=chunk.key;
       // End each readonly transaction before yielding or extension storage work.
       await delay(0);
@@ -563,6 +636,8 @@
     for(const host of ctx.all?.('rs-timeline-event') || []) {
       const id=host.event?.getSender?.() || host.event?.event?.sender;
       if(!id)continue;
+      const shown=host.event?.getRoomId?.() || host.event?.event?.room_id || host.event?.room_id;
+      if(shown && !owned(ctx,shown))continue;
       const roots=descendants(host),find=selector=>roots.flatMap(root=>[...root.querySelectorAll(selector)])[0];
       const nameNode=find('.user-name'),name=retainedUsername(nameNode && [...nameNode.childNodes].filter(node=>!node.hasAttribute?.('data-rcs-ui')).map(node=>node.textContent).join('').trim());
       const image=find('.user-avatar img,.user-avatar image'),avatar=safeImage(image?.getAttribute('src') || image?.getAttribute('href') || image?.getAttribute('xlink:href'),ctx.client);
@@ -587,6 +662,7 @@
     if(!isMessage && !isMember && !room && !freshEntry)return;
     const raw=event.room_id===id?event:{...event,room_id:id};
     const ctx={client:watchedClient};
+    if(!owned(ctx,id,[raw])){checkHeldRooms(nativeCapture);return;}
     if(isMember){rememberMembers([raw],ctx);publishIdentityChanges(ctx,new Set([raw.state_key]));signalDirectory('RoomState.events',{roomId:id,event:raw});}
     const changed=room ? histories.accept(room,raw) : [];
     const dirty=room?.dirtyThreads.size>0 || raw.unsigned?.['m.relations']?.['m.thread']?.count>0;
@@ -608,7 +684,7 @@
       const id=value?.getRoomId?.() || value?.roomId || value?.room_id || value?.event?.room_id;
       if(id){changedRooms.add(id);metadataVersion++;}
       const raw=value?.event || value;
-      if(raw?.type==='m.room.member' && watchedClient) {
+      if(raw?.type==='m.room.member' && watchedClient && (!id || owned({client:watchedClient},id,[raw]))) {
         const ctx={client:watchedClient},saved=profileCache(ctx).get(raw.state_key);
         if(id && saved && (raw.origin_server_ts || 0)>(saved.verifiedAt || 0))profileChangedRooms.add(id);
         rememberMembers([raw],ctx);
@@ -1047,7 +1123,7 @@
     for(const [user,ids] of Object.entries(directMap))if(Array.isArray(ids))for(const id of ids) {
       if(!direct.has(id))direct.set(id,[]);direct.get(id).push(user);
     }
-    for(const native of ctx.client.getRooms?.() || [])if(native.roomId) {
+    for(const native of ctx.client.getRooms?.() || [])if(native.roomId && owned(ctx,native.roomId)) {
       const raw=cachedRoom(native);rememberMembers(stateOf(raw),ctx);rooms.set(native.roomId,raw);
     }
     if(delta) {
@@ -1057,7 +1133,7 @@
         const saved=knownConversations.get(id);if(!saved)continue;
         rooms.set(id,knownRoomStates.get(id) || {room_id:id,state:[{type:'com.reddit.chat.type',content:{type:saved.type || 'direct',participants:[own,...(saved.participantIds || [])]}}]});
       }
-      for(const [id,people] of direct)if(!request.knownIds.includes(id)&&!rooms.has(id))rooms.set(id,{room_id:id,state:[]});
+      for(const [id,people] of direct)if(!request.knownIds.includes(id)&&!rooms.has(id)&&owned(ctx,id))rooms.set(id,{room_id:id,state:[]});
     } else {
       job.stage='conversation directory';
       let scan=directoryScans.get(own);
@@ -1467,6 +1543,7 @@
           for(const raw of data.rooms){
             if(typeof raw?.room_id!=='string')continue;
             const timelineEvents=listOf(raw.chunk || raw.timeline);
+            RCSChatOwnership.confirm(ctx.client,raw.room_id);
             if(timelineEvents.length)publishCache(ctx,raw.room_id,timelineEvents,'directory');
             const saved=knownConversations.get(raw.room_id);
             roomRoster.set(raw.room_id,{

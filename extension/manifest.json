@@ -14,6 +14,7 @@
       "run_at": "document_start",
       "world": "MAIN",
       "js": [
+        "chat-ownership.js",
         "chat-cache-read.js",
         "history-store.js",
         "native-identities.js",

@@ -13,6 +13,7 @@ This document specifies the per-account storage layout (`rcs-chat-v3:<owner>`, t
 - **Delete one account** (popup → Data → the account's **Delete**): `deleting` is recorded, any move of that account stops, its rows leave the shared and v1 databases, its database is deleted, then the record. A deletion cut short is finished before the account is read again. Recent searches and, through the directory, saved usernames, leases, cooldown and session state of that account go too. Other accounts are untouched. **Clear saved messages** does this for all accounts and any database the registry does not know.
 - The popup's counts are kept per account (`rcs-message-stats-v2`). A row's name is the saved account's, else what chat recorded, else the account id.
 - A chat tab left open after a delete can save newly received messages again, as before.
+- Which rooms may be saved for an account at all: account-switcher-spec.md, **Chats across a switch**.
 
 ## Moving from the shared database (`rcs-chat-v2`, up to 0.68)
 

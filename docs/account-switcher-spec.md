@@ -20,12 +20,31 @@ User request: switch between Reddit accounts easily, built into Reddit's own int
 - **Only real input acts:** rows ignore scripted clicks (`isTrusted`).
 - **Expired session:** if after a switch the page signs in as a different account or is signed out, the target is marked "Sign in again"; choosing it then runs Add account.
 - **Remove:** forget a saved account (its snapshot is deleted); the current session is untouched.
-- **Data:** every extension store is already keyed by account ID (Removed list and checks, viewed History, archive caches, chat search); the per-tab signed-in name cache is bound to the account ID (fixed separately), so switching never shows one account's data under another.
+- **Data:** every extension store is already keyed by account ID (Removed list and checks, viewed History, archive caches, chat search); the per-tab signed-in name cache is bound to the account ID (fixed separately), so switching never shows one account's data under another. Keys alone are not enough for chat, where Reddit's own cache outlives a switch: see **Chats across a switch**.
 
 ## Reddit settings across a switch (measured 2026-11-19)
 
 - Device preferences live in reddit.com cookies (`pc`, `csv`, `subreddit_sort`, `edgebucket`, `reddit_chat_path`, `reddit_chat_view`, `reddit_supported_media_codecs`, `ads_cookie`, analytics) and local storage (player captions, quality and volume): the switch never touches them, so they stay as they are. Account preferences come from Reddit's servers for the active account.
-- Account-bound local state is reconciled by Reddit itself: `loggedInUserId`/`loggedInState` are rewritten when they differ from the page's account; chat compares its saved `chat:matrix-user-id` with the account (`verifyCache`) and on a mismatch clears its local storage, deletes its chat database (`clearStores`) and reloads (`handleUserMismatch`). Nothing crosses between accounts; switching back re-downloads that account's chat cache, as signing out and in would. Drafts are keyed by account (`comment-draft-items-t2_…`).
+- Account-bound local state is reconciled by Reddit itself: `loggedInUserId`/`loggedInState` are rewritten when they differ from the page's account; chat does **not** (corrected 2026-11-30; this page used to say nothing crosses between accounts): its check needs a saved `chat:matrix-user-id`, which is usually absent, and the owner it compares (`getCurrentUser`) is only in memory. See **Chats across a switch**. Drafts are keyed by account (`comment-draft-items-t2_…`).
+
+## Chats across a switch (measured 2026-11-30)
+
+Reddit keeps one chat cache (`reddit-chat-store`) per browser and nothing in it names its account. After a switch its client ran as the new account over the previous one's cache: 19 of 19 rooms, none with a membership event or a message of the new account (0 of 309), and the server listed no rooms for it. The index saved those rooms under the new account. `chat-ownership.js` (page world) keeps them apart:
+
+- **The cache is emptied on an account change.** `rt-chat-cache-owner` (page storage) is the account the cache was last used with, noted on the first signed-in page. When Reddit starts chat sync under another account, every table is emptied before Reddit opens the database, and Reddit downloads the account's own chats. This covers every kind of change: switch, sign-out and sign-in, an expired session. It is emptied in place, because a deletion waits for other tabs and Reddit's open would wait behind it. After 3 s or an error chat starts anyway and the next load tries again. The same account never waits.
+- **A cached room is saved only once it is known to be this account's:** a server reply named it, it was not in the cache when the server's first sync arrived, its membership event is the account's, or the account sent a message in it. Otherwise it is held: no messages, people or chat-list entry. Reddit's own `getMyMembership` is an assumption and proves nothing.
+- **Held rooms are asked about once:** one room-list read through Reddit's client, only while chat search is on, at most daily for the same rooms, and not for five minutes after a failure. Confirmed rooms are captured then, and remembered (hashed) in page storage. An import with held rooms is not marked complete.
+- **A page handed another account's token saves nothing.** Reddit shares chat tokens between tabs. The account a token names is compared in Reddit's own page and goes nowhere.
+
+| # | Transition | Result |
+|---|---|---|
+| C1 | Switch, then open chat | Cache emptied before chat starts; only the new account's chats |
+| C2 | Same account, reload or navigate | No wait, cache kept |
+| C3 | First chat after updating, cache already mixed | Nothing emptied; rooms without proof are held |
+| C4 | Cache can't be emptied | Chat starts; rooms are held; tried again next load |
+| C5 | Old tab still open on the previous account | What it writes to the cache is held for the new account |
+
+Limits: an index mixed by an earlier version is not repaired by itself (popup → Data → **Delete** for that account rebuilds it). Between an update and the first chat start, Reddit's own chat can still show the previous account's rooms once. Two copies of the extension installed side by side each save on their own; an older one does not follow these rules.
 
 ## Interface
 

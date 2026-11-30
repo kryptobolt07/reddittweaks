@@ -71,7 +71,9 @@
    clearPause(this);
    if(this.isConnected)liveHosts.add(this);
    try{applyHostTimeout(this);tune(this.client);}catch{ /* Reddit's client changed: start it unchanged. */ }
-   return start.apply(this,args);
+   // Another account than last time: its cache is emptied before Reddit reads it. The same account never waits.
+   let clearing=null;try{clearing=globalThis.RCSChatOwnership?.beforeStart(this.client) || null;}catch{ /* Start it unchanged. */ }
+   return clearing?clearing.then(()=>start.apply(this,args),()=>start.apply(this,args)):start.apply(this,args);
   };
   if(typeof proto.pauseSync==='function' && !Object.hasOwn(proto,'__rcsPauseSync')){
    Object.defineProperty(proto,'__rcsPauseSync',{value:true});const pause=proto.pauseSync;

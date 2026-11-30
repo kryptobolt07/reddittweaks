@@ -1,3 +1,5 @@
+/* Every room of the fixture is the signed-in account's; chat-ownership.js decides that on Reddit. */
+window.RCSChatOwnership ||= {owns:()=>true,confirm:()=>true,foreign:()=>false,track(){},held:()=>[],needsCheck:()=>false,checked(){},beforeStart:()=>null};
 /* Synthetic fixtures mirror Reddit's live rs-* chat markup and CSS tokens, using invented data and Reddit default avatars. */
 (() => {
   const make = (tag, text, className) => { const e = document.createElement(tag); if (text) e.textContent = text; if (className) e.className = className; return e; };
