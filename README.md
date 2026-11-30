@@ -5,9 +5,9 @@
 <h1>Reddit Tweaks</h1>
 
 <p>
-  <a href="https://chromewebstore.google.com/detail/reddit-tweaks/mmkbhcddnohdcmjplkkclonndnknabnb"><img src="docs/media/chrome-web-store.svg" width="216" height="58" alt="Get it on Chrome Web Store"></a>
+  <a href="https://chromewebstore.google.com/detail/reddit-tweaks/mmkbhcddnohdcmjplkkclonndnknabnb"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/chrome-web-store-dark.svg"><img src="docs/media/chrome-web-store.svg" width="216" height="58" alt="Get it on Chrome Web Store"></picture></a>
   &nbsp;&nbsp;
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/reddit-tweaks/"><img src="docs/media/firefox-addons.svg" width="216" height="58" alt="Get it on Firefox Add-ons"></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/reddit-tweaks/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/firefox-addons-dark.svg"><img src="docs/media/firefox-addons.svg" width="216" height="58" alt="Get it on Firefox Add-ons"></picture></a>
 </p>
 
 <p>
@@ -24,7 +24,7 @@
 
 </div>
 
-**Reddit Tweaks adds the features reddit.com is missing, inside Reddit's own pages and in Reddit's own style.** Nearly every feature has its own switch, and the archive and Visual search, which use services outside Reddit, stay off until you turn them on.
+**Reddit Tweaks adds the features reddit.com is missing, inside Reddit's own pages and in Reddit's own style.** Nearly every feature has its own switch, and anything that uses a service outside Reddit stays off until you turn it on.
 
 <p align="center">
   <a href="#chat-search"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-chat-dark.webp"><img src="docs/media/tile-chat-light.webp" width="280" alt="Chat search: find any message, in any chat"></picture></a>
@@ -123,7 +123,7 @@ Long threads, made readable. These are all off until you pick the ones you like.
 - **Signed-out comment search** *(Chrome and other Chromium browsers)*: also find comments Reddit leaves out of a profile.
 - **Your removed content:** see which of your posts and comments were quietly removed. *(off until you turn it on)*
 - **Private windows:** accounts saved there are forgotten when the browser closes, unless you choose to keep them.
-- **Raffles:** draw random winners from a post's commenters, with account-age, karma and keyword rules. Draw privately in your browser, or publicly on RedditRaffler.
+- **Raffles:** draw random winners from a post's commenters, with account-age, karma and keyword rules. Draw privately in your browser, or publicly on RedditRaffler. *(off until you turn it on)*
 - **One search language** for chats, profiles, Saved, History and the rest: `"exact phrases"`, `OR`, `-exclusions`, `(groups)`, `title:`, `flair:` and more. See the [search guide](docs/search-syntax.md).
 
 </details>
@@ -165,7 +165,7 @@ The archive doesn't have everything, so some posts and comments can't be brought
 |---|---|---|
 | Arctic Shift | After you turn on **Use the archive** | The names, IDs and search words being looked up |
 | infini.wtf | After you turn on **Visual search** | Your search words, links to public posts, and pictures you search with (resized, metadata removed) |
-| RedditRaffler | When you point at or open a post's `⋯` menu, to show whether it was already drawn, and for public draws. Turn off **Raffles** to stop both | The post's ID or link, your rules for a public draw, and your RedditRaffler sign-in if you have one |
+| RedditRaffler | After you turn on **Raffles**: when you point at or open a post's `⋯` menu, to show whether it was already drawn, and for public draws | The post's ID or link, your rules for a public draw, and your RedditRaffler sign-in if you have one |
 | Embedded video players | After you allow **Direct embed controls** | A request for a missing preview image, without cookies |
 
 None of them receives your Reddit password or session. [PRIVACY.md](PRIVACY.md) has the full list.
