@@ -395,6 +395,26 @@ test('the popup gets one named row per account, and deleting one removes only th
   await w.messages.close();
 });
 
+test('each account’s row carries the saved account’s picture, else chat’s, and only an https one',async()=>{
+  const C='@t2_carol:reddit.com',D='@t2_dave:reddit.com',E='@t2_erin:reddit.com',pic=n=>'https://i.redd.it/snoovatar/avatars/'+n+'-headshot.png';
+  const directory=(owner,avatar,name='You')=>({schema:2,owner,records:[],identities:{[owner]:{id:owner,name,avatar}}});
+  const w=worker(new IDBFactory(),{
+    'rt-accounts-v1':{accounts:[
+      {owner:'t2_alice',username:'alice_saved',avatar:pic('alice'),cookies:[{name:'reddit_session',value:'secret'}]},
+      {owner:'t2_bob',username:'bob_saved',avatar:'',cookies:[]},
+      {owner:'t2_dave',username:'dave_saved',avatar:'http://insecure.test/d.png',cookies:[]}]},
+    ['rcs-directory-v2:'+A]:directory(A,pic('alice-chat')),['rcs-directory-v2:'+B]:directory(B,pic('bob-chat'),'bob_chat'),
+    ['rcs-directory-v2:'+C]:directory(C,pic('carol-chat')),['rcs-directory-v2:'+D]:directory(D,'javascript:alert(1)')});
+  for(const owner of [A,B,C,D,E])await w.send({action:'ingest',owner,roomId:'!r:reddit.com',events:[msg('$1','!r:reddit.com','hello',1000)]},tab);
+  const rows=async()=>Object.fromEntries((await w.send({action:'stats'},popup)).list.map(x=>[x.owner,[x.name,x.avatar]]));
+  const expected={[A]:['alice_saved',pic('alice')],[B]:['bob_saved',pic('bob-chat')],[C]:['',pic('carol-chat')],[D]:['dave_saved',''],[E]:['','']};
+  const first=await rows();for(const owner of Object.keys(expected))assert.deepEqual(first[owner],expected[owner],owner);
+  // A picture changed since the counts were cached is the one shown.
+  w.local['rt-accounts-v1'].accounts[0].avatar=pic('alice-new');
+  assert.deepEqual((await rows())[A],['alice_saved',pic('alice-new')]);
+  await w.messages.close();
+});
+
 test('after an update the worker moves the saved messages on its own, without chat being opened',async()=>{
   const idb=new IDBFactory();await seedShared(idb);
   const w=worker(idb);w.messages.copyDelay=0;

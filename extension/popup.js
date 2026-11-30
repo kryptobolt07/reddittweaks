@@ -456,8 +456,14 @@ function renderMessageAccounts(accounts){
   if(armed && list.contains(armed.button))disarm();
   list.replaceChildren(...(Array.isArray(accounts)?accounts:[]).map(account=>{
     const name=account.name?'u/'+account.name:'Account '+String(account.owner).replace(/^@/,'').split(':')[0],stats=account.stats || {};
-    const li=make('li',''),avatar=make('span','account-avatar',account.name?.[0] || '?'),copy=make('span','account-copy'),remove=make('button','account-remove','Delete');
-    li.dataset.owner=account.owner;avatar.setAttribute('aria-hidden','true');
+    const li=make('li',''),initial=make('span','account-avatar',account.name?.[0] || '?'),copy=make('span','account-copy'),remove=make('button','account-remove','Delete');
+    li.dataset.owner=account.owner;initial.setAttribute('aria-hidden','true');
+    let avatar=initial;
+    if(account.avatar){
+      const image=avatar=make('img','account-avatar');image.alt='';image.referrerPolicy='no-referrer';
+      image.addEventListener('error',()=>image.replaceWith(initial),{once:true});
+      image.src=account.avatar;
+    }
     copy.append(make('span','account-name',name),make('span','account-caption',`${(stats.messages || 0).toLocaleString()} messages · ${(stats.rooms || 0).toLocaleString()} chats · ${formatBytes(stats.approxBytes || 0)}`));
     remove.type='button';remove.setAttribute('aria-label',`Delete saved chat data for ${name}`);
     clearAction(remove,{scopes:['rcs-messages','rcs-directory'],owner:account.owner,confirm:'Delete?',

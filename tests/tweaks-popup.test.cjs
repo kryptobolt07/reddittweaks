@@ -916,6 +916,19 @@ test('Data tab lists each account’s saved messages, and Delete asks once and n
   assert.match(doc.getElementById('message-stats').textContent,/^5 saved messages/);
 });
 
+test('saved chats show each account’s picture, and its initial when there is none or it cannot load',async t=>{
+  const row=(owner,name,avatar)=>({owner,name,avatar,stats:{messages:1,rooms:1,approxBytes:10}}),src='https://preview.redd.it/snoovatar/avatars/a-headshot.png?width=64&s=x';
+  const p=popup(t,{storedTab:'data',sendMessage:()=>({ok:true,stats:{messages:3,rooms:3,approxBytes:30},list:[row('@t2_a:reddit.com','alice',src),row('@t2_b:reddit.com','bob',''),row('@t2_c:reddit.com','','')]})});
+  await settle();
+  const pictures=[...p.w.document.querySelectorAll('#message-accounts li')].map(li=>li.firstElementChild),[a,b,c]=pictures,li=a.parentElement;
+  assert.deepEqual(pictures.map(x=>[x.tagName,x.className]),[['IMG','account-avatar'],['SPAN','account-avatar'],['SPAN','account-avatar']]);
+  assert.equal(a.src,src);assert.equal(a.alt,'');assert.equal(a.referrerPolicy || a.getAttribute('referrerpolicy'),'no-referrer');
+  assert.deepEqual([b.textContent,c.textContent],['b','?']);
+  a.dispatchEvent(new p.w.Event('error'));
+  assert.equal(li.querySelector('img'),null);assert.equal(li.firstElementChild.className,'account-avatar');assert.equal(li.firstElementChild.textContent,'a');
+  assert.equal(li.childElementCount,3,'the name and Delete stay');
+});
+
 test('a failed account delete says so, and a list without accounts stays hidden',async t=>{
   const p=popup(t,{storedTab:'data',sendMessage:request=>request.action==='clear'?{ok:request.scope!=='rcs-directory'}:{ok:true,stats:{messages:1,rooms:1,approxBytes:10},list:[{owner:'@t2_a:reddit.com',name:'a',stats:{messages:1,rooms:1,approxBytes:10}}]}});
   await settle();

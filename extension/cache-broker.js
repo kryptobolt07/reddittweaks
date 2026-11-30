@@ -210,7 +210,7 @@ let messageStatsWork=Promise.resolve();
 let pendingGlobalStats=null;
 const emptyMessageStats=()=>({messages:0,rooms:0,completeRooms:0,approxBytes:0});
 const messageStatNames=Object.keys(emptyMessageStats());
-// Per account: {owner:{name,avatar,stats}}.
+// Per account: {owner:{name,stats}}.
 function validMessageStats(entry) {
   return Boolean(entry && entry.accounts && typeof entry.accounts==='object' && Object.entries(entry.accounts).every(([owner,account])=>
     RCSMessageStore.ownerOK(owner) && account?.stats && messageStatNames.every(name=>Number.isFinite(account.stats[name]) && account.stats[name]>=0)));
@@ -245,15 +245,16 @@ function updateMessageStatsCache(delta) {
     await chrome.storage?.local?.set?.({[messageStatsKey]:messageStatsCache});
   }).catch(()=>{});
 }
-// The saved account's current name first, then what chat itself has recorded for the account.
+// The saved account's current name and picture first, then what chat itself has recorded for the account.
 async function messageAccountList(accounts) {
   let saved=[];
   try{saved=(await chrome.storage?.local?.get?.('rt-accounts-v1'))?.['rt-accounts-v1']?.accounts || [];}catch{}
   const list=await Promise.all(Object.entries(accounts).map(async([owner,account])=>{
     const known=saved.find(item=>'@'+item?.owner===owner.split(':')[0]);
-    const person=known?.username?null:(await entryFor(owner,{cached:true}).catch(()=>null))?.identities?.[owner];
+    const picture=value=>globalThis.RTPostModel?.avatarUrl?.(value) || '';
+    const savedPicture=picture(known?.avatar),person=known?.username && savedPicture?null:(await entryFor(owner,{cached:true}).catch(()=>null))?.identities?.[owner];
     const name=known?.username || (person?.name && person.name!=='You'?person.name:'') || account.name || '';
-    return {owner,name:String(name).replace(/^u\//,''),stats:{...account.stats}};
+    return {owner,name:String(name).replace(/^u\//,''),avatar:savedPicture || picture(person?.avatar),stats:{...account.stats}};
   }));
   return list.sort((a,b)=>b.stats.messages-a.stats.messages || a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner));
 }
