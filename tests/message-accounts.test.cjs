@@ -309,6 +309,21 @@ test('updating from 0.59 or earlier: a message saved before the first search doe
   await all.close();
 });
 
+test('one account in the shared database and another in v1, with the same ordinal, never mix',async()=>{
+  for(const [inShared,inV1] of [[A,B],[B,A]]){
+    const idb=new IDBFactory(),{Store,Accounts}=env(idb),old=new Store({indexedDB:idb,legacyName:null});
+    await old.ingest({owner:inShared,roomId:'!s:reddit.com',events:[msg('$s','!s:reddit.com','shared words',2000)]});
+    await old.importState(inShared,true);(await old.db()).close();
+    await seedV1(idb,[inV1]);
+    const all=new Accounts({indexedDB:idb});await all.resume({recheck:true});await all.close();
+    const shared=await dump(idb,'rcs-chat-v3:'+inShared),v1=await dump(idb,'rcs-chat-v3:'+inV1);
+    assert.deepEqual([shared.accounts[0].a,v1.accounts[0].a],[1,1]);
+    assert.deepEqual([shared.msgs.map(m=>m.e),shared.rooms.map(r=>r.roomId)],[['$s'],['!s:reddit.com']]);
+    assert.deepEqual([v1.msgs.map(m=>m.e),v1.rooms.map(r=>r.roomId)],[['$v1'],['!v1:reddit.com']]);
+    assert.deepEqual([...shared.accounts,...v1.accounts].map(a=>a.owner),[inShared,inV1]);
+  }
+});
+
 test('an account an earlier version marked migrated too soon gets its old messages back',async()=>{
   const idb=new IDBFactory(),{Store,Accounts}=env(idb);
   const old=new Store({indexedDB:idb,legacyName:null});
