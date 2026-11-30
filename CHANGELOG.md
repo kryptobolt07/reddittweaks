@@ -1,4 +1,4 @@
-# Unreleased
+# 0.69.0 preview
 
 - **Volume memory works in embedded players.** A change you make inside YouTube or Vimeo is remembered, and in every player with Direct embed controls. Players take the remembered volume or mute once, when they start, so your own change on one is no longer overwritten on its next play. Dragging to 0 is remembered as muted. Vimeo is no longer forced to 100%. Other open tabs take the new value.
 - **The page no longer shifts to the right** while it loads. Ad-block lists, Brave’s included, turn off Reddit’s always-on scrollbar, so a page that was short while loading lost it and everything sat about 7 px to the right until the content arrived. An earlier fix of ours for this moved Reddit’s logo and right column instead. The page now always keeps its scrollbar, with every width as it is. Closing the full-screen viewer doesn’t slide the columns either.
@@ -16,6 +16,10 @@
 - **A separate chat index for each account.** Every Reddit account’s saved messages now live in their own database on your device. Popup → **Data** lists each account with its picture, its own counts and its own **Delete**, which removes that account’s saved messages, recent searches and saved usernames and leaves the others alone.
 - **Updating.** Your existing index moves by itself in the background, one account at a time. Search and saving keep working meanwhile, an interrupted move continues where it stopped, and the old database is removed only after every row is accounted for. If there isn’t enough space, the old index stays in use and the move is tried again later. Going back to an older version starts an empty chat index there.
 - **Old messages missing after updating from 0.59 or earlier.** If a message arrived before the first chat search, the old index was skipped and its messages could no longer be found. It is now always migrated, and leftovers from affected updates are brought back.
+- **Saved chats** show each account's profile picture.
+- **Minor increment.** New features (a chat index for each account, signed-out reading choices, one embed access switch, volume memory in embeds) alongside the fixes. Saved chats move to one database per account by themselves; an older version cannot read them afterwards.
+- **Verification.** Measured frame by frame on signed-in Reddit in Chrome Dev, and in Brave 158 on a made-up page: the shift while loading. Checked with real YouTube players on a made-up page: previews, volume and mute. Checked in the real Firefox 161 popup: permissions, revoke and allow, and the greyed-out settings. Not run: other providers' players, Firefox for Android, live Reddit inside Brave or Firefox, a real account switch, and signed-out search with its new choices.
+- **Release checks.** All 2,617 tests passed (UTC). Both packages matched their unpacked builds and the source, and Firefox lint reported no errors, notices or warnings.
 
 # 0.68.0 preview
 
