@@ -10,7 +10,7 @@ const hostsScript=fs.readFileSync(path.join(__dirname,'../extension/embed-player
 const script=fs.readFileSync(path.join(__dirname,'../extension/popup.js'),'utf8');
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 
-function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,storedTab,mirror,statsMirror,sendMessage,touch=false,firefox=false,embedAccess}={}){
+function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,storedTab,mirror,statsMirror,sendMessage,touch=false,firefox=false,embedAccess,prepare,model=true}={}){
   const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://extension.test/popup.html'}),w=dom.window;
   t.after(w.close.bind(w));
   if(storedTab)w.localStorage.setItem('rt-popup-tab',storedTab);
@@ -29,27 +29,31 @@ function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,stored
     runtime:{async sendMessage(request){
       messages.push(request);
       if(runtimeFailure)throw Error('runtime failed');
+      // The background's part: it alone registers and removes player scripts.
+      if(request.scope==='rt-access' && request.action==='sync')return {ok:true,...await w.RTEmbedHosts.sync(w.chrome)};
       if(sendMessage)return sendMessage(request);
       return request.action==='stats'?{ok:true,stats:{messages:42,rooms:3,approxBytes:2048}}:{ok:true};
     }}
   };
   w.chrome.tabs=tabs;
   Object.assign(w.chrome,embedAccess);
-  w.eval(modelScript);
+  prepare?.(w);
+  if(model)w.eval(modelScript);
   w.eval(hostsScript);
   w.eval(script);
   return {w,state,messages,reads,paint(){for(const callback of frames.splice(0))callback();}};
 }
 
 function embedAccess({granted=false,grant=true}={}){
-  const access={granted,registered:[],requests:0};
+  const access={granted,registered:[],requests:0,removed:0,listeners:[]};
+  const event={addListener:fn=>access.listeners.push(fn)};
   access.api={
-    permissions:{contains:async()=>access.granted,request:async()=>{access.requests++;return (access.granted=grant);},remove:async()=>{access.granted=false;}},
+    permissions:{contains:async()=>access.granted,request:async()=>{access.requests++;return (access.granted=grant);},remove:async()=>{access.removed++;access.granted=false;},onAdded:event,onRemoved:event},
     scripting:{getRegisteredContentScripts:async()=>access.registered,registerContentScripts:async scripts=>{access.registered=scripts;},unregisterContentScripts:async()=>{access.registered=[];}}
   };
   return access;
 }
-test('Direct embed controls uses Grant/Revoke access; Block embed links stays visible but dimmed until granted',async t=>{
+test('Direct embed controls is one switch, with no second way to revoke; Block embed links stays visible but dimmed until granted',async t=>{
   const access=embedAccess();
   const p=popup(t,{storedTab:'settings',embedAccess:access.api});
   await settle();
@@ -57,7 +61,7 @@ test('Direct embed controls uses Grant/Revoke access; Block embed links stays vi
   const button=document.querySelector('#direct-embed-controls');
   const control=document.querySelector('#embed-block-links'),blockRow=control.closest('.setting-row');
   assert.equal(access.requests,0);
-  assert.equal(button.textContent,'Grant access');
+  assert.equal(button.checked,false);assert.equal(document.querySelectorAll('#direct-embed-row button:not([hidden])').length,0,'only the switch');
   assert.equal(blockRow.hidden,false,'shown, so the reader knows it exists');
   assert.ok(blockRow.classList.contains('is-inactive'));
   assert.equal(control.getAttribute('aria-disabled'),'true');
@@ -69,7 +73,9 @@ test('Direct embed controls uses Grant/Revoke access; Block embed links stays vi
 
   button.click();await settle();
   assert.equal(access.requests,1);
-  assert.equal(button.textContent,'Revoke access');
+  assert.equal(button.checked,true);assert.equal(button.disabled,false);
+  assert.match(document.querySelector('#direct-embed-status').textContent,/^Refresh Reddit to control players already on the page/);
+  assert.equal(document.querySelectorAll('#direct-embed-row button:not([hidden])').length,0,'still only the switch');
   assert.equal(blockRow.classList.contains('is-inactive'),false,'enabled in place after the grant');
   assert.equal(control.hasAttribute('aria-disabled'),false);
   assert.equal(blockRow.querySelector('[data-permission-note]'),null,'the note goes away');
@@ -86,13 +92,13 @@ test('Direct embed controls uses Grant/Revoke access; Block embed links stays vi
   button.click();await settle();
   assert.equal(access.granted,false);
   assert.equal(access.registered.length,0);
-  assert.equal(button.textContent,'Grant access');
+  assert.equal(button.checked,false);assert.match(document.querySelector('#direct-embed-status').textContent,/let go/);
   assert.ok(blockRow.classList.contains('is-inactive'),'dims again when revoked');
   assert.equal(blockRow.hidden,false);
   assert.equal(p.state['rt-settings-v1'].embedBlockLinks,'both','stored value preserved across revoke');
   assert.equal(document.querySelector('[aria-labelledby="videos-heading"] .group-count').textContent,'Default','inactive nested control no longer counts as active');
 });
-test('a dimmed option leads to Direct embed controls: scroll, a brief outline and focus on Grant access',async t=>{
+test('a dimmed option leads to Direct embed controls: scroll, a brief outline and focus on its switch',async t=>{
   const access=embedAccess();
   const p=popup(t,{storedTab:'settings',embedAccess:access.api});
   await settle();
@@ -102,7 +108,7 @@ test('a dimmed option leads to Direct embed controls: scroll, a brief outline an
   let scrolled=0;permissionRow.scrollIntoView=()=>scrolled++;
   control.click();
   assert.equal(menu.hidden,true,'the menu does not open');
-  assert.equal(document.activeElement,button,'Grant access has focus');
+  assert.equal(document.activeElement,button,'the switch has focus');
   assert.equal(scrolled,1);
   assert.ok(permissionRow.classList.contains('is-pulsing'));
   await new Promise(resolve=>setTimeout(resolve,1050));
@@ -143,7 +149,7 @@ test('a denied prompt says so and keeps the option dimmed; partly dependent opti
   assert.equal(scrolled,1);assert.equal(document.activeElement,button);
   button.click();await settle();
   assert.equal(access.requests,1);
-  assert.match(document.querySelector('#direct-embed-status').textContent,/Allow access/);
+  assert.match(document.querySelector('#direct-embed-status').textContent,/wasn’t allowed/);
   assert.ok(document.querySelector('#embed-block-links').closest('.setting-row').classList.contains('is-inactive'));
   assert.ok(document.querySelector('#loop-policy').closest('.setting-row').querySelector('.permission-hint'));
 });
@@ -211,7 +217,7 @@ test('Reddit Tweaks popup reports settings storage failures and marks switches u
   const control=p.w.document.querySelector('#post-discovery');
   assert.equal(control.disabled,true);assert.match(p.w.document.querySelector('#settings-status').textContent,/Could not load settings/);
   assert.equal(p.w.document.querySelector('#settings-status').classList.contains('error'),true);
-  for(const sw of p.w.document.querySelectorAll('.switch')){assert.equal(sw.indeterminate,true);assert.equal(sw.getAttribute('aria-disabled'),'true');assert.ok(sw.classList.contains('is-unavailable'));}
+  for(const sw of p.w.document.querySelectorAll('.switch[data-setting]')){assert.equal(sw.indeterminate,true);assert.equal(sw.getAttribute('aria-disabled'),'true');assert.ok(sw.classList.contains('is-unavailable'));}
 });
 
 test('Data tab has local chat search toggle (default On), Paused state when off, and keeps Clear actions active',async t=>{
@@ -392,31 +398,42 @@ test('three tabs (Home, Settings, Data) with tab semantics, keyboard movement an
   assert.ok(panel('home').contains(doc.getElementById('open-redaction')));assert.ok(panel('settings').contains(doc.getElementById('post-discovery')));assert.ok(panel('data').contains(doc.getElementById('clear-messages')));
 });
 
-test('Home: Raffles explains where to find them and can be turned on in place',async t=>{
-  const p=popup(t,{tabs:redditTab,settings:{'rt-settings-v1':{raffles:false}}});await settle();const doc=p.w.document,card=doc.getElementById('raffles-home');
-  assert.match(card.textContent,/⋯ menu/);assert.equal(card.querySelector('.state-pill').textContent,'Off');const turnOn=doc.getElementById('raffles-turn-on');assert.equal(turnOn.hidden,false);
-  turnOn.click();await settle();assert.equal(p.state['rt-settings-v1'].raffles,true);assert.equal(doc.getElementById('raffles').checked,true);assert.equal(card.querySelector('.state-pill').textContent,'On');assert.equal(turnOn.hidden,true);
+test('Raffles is a setting, off until chosen; Home has no card for it, and each setting appears once',async t=>{
+  const p=popup(t,{tabs:redditTab});await settle();const doc=p.w.document;
+  assert.equal(doc.querySelector('#panel-home').textContent.includes('Raffles'),false);
+  const raffles=doc.getElementById('raffles');assert.equal(raffles.checked,false);
+  assert.equal(raffles.closest('section').getAttribute('aria-labelledby'),'posts-heading');
+  assert.match(doc.getElementById('raffles-desc').textContent,/redditraffler\.com/);
+  raffles.click();await settle();assert.equal(p.state['rt-settings-v1'].raffles,true);
+  const kept=popup(t,{tabs:redditTab,settings:{'rt-settings-v1':{raffles:true}}});await settle();
+  assert.equal(kept.w.document.getElementById('raffles').checked,true,'a stored choice is kept');
+  const alone=popup(t,{tabs:redditTab,model:false});await settle();
+  assert.equal(alone.w.document.getElementById('raffles').checked,false,'the popup’s own defaults agree');
+  const keys=[...doc.querySelectorAll('[data-setting]')].map(el=>el.dataset.setting),choices=[...doc.querySelectorAll('[data-choice]')].map(el=>el.dataset.choice);
+  assert.equal(new Set([...keys,...choices]).size,keys.length+choices.length);
+  const defaults=Object.keys(p.w.RTPostModel.SETTINGS_DEFAULTS);
+  assert.deepEqual(defaults.filter(key=>![...keys,...choices].includes(key)),[],'every setting is in the popup');
+  assert.equal(doc.querySelectorAll('#panel-data [data-setting], #panel-home [data-setting]').length,0,'switches are all in Settings');
 });
 
 test('accurate counters: active booleans + overridden selectors, excluding historyLimit, clickAudio, actions, and hidden device cards',async t=>{
   const p=popup(t,{tabs:redditTab,touch:false});await settle();const doc=p.w.document;
-  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 44 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 44 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
   doc.getElementById('manage-features').click();assert.equal(doc.getElementById('panel-settings').hidden,false);
   const count=id=>doc.querySelector('[aria-labelledby="'+id+'"] .group-count').textContent;
-  assert.equal(count('browsing-heading'),'4 of 6 on');
-  assert.equal(count('comments-heading'),'0 of 7 on');
-  assert.equal(count('performance-heading'),'1 of 2 on');
+  assert.equal(count('feeds-heading'),'3 of 5 on');
+  assert.equal(count('posts-heading'),'1 of 10 on');
+  assert.equal(count('chat-settings-heading'),'1 of 2 on');
   assert.equal(count('videos-heading'),'Default');
-  assert.equal(count('tools-heading'),'3 of 3 on');
-  assert.equal(count('removal-settings-heading'),'0 of 2 on');
+  assert.equal(count('profiles-heading'),'3 of 5 on');
   assert.equal(count('archive-heading'),'0 of 4 on');
   assert.equal(count('visual-search-heading'),'0 of 5 on');
 
-  // Numeric History length dropdown does NOT change Browsing & Feed or Home counts.
+  // Numeric History length dropdown does NOT change Profiles & History or Home counts.
   doc.getElementById('history-limit').click();
   doc.querySelector('#history-limit-menu [data-value="500"]').click();await settle();
-  assert.equal(count('browsing-heading'),'4 of 6 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 44 active');
+  assert.equal(count('profiles-heading'),'3 of 5 on');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 44 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow=doc.getElementById('click-audio').closest('.setting-row');
@@ -425,7 +442,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#media-click-action-menu [data-value="inline"]').click();await settle();
   assert.equal(clickAudioRow.hidden,false);
   assert.equal(count('videos-heading'),'1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 44 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 44 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden,false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();await settle();
@@ -450,11 +467,11 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   // Enabling Archive turns on Archive + already-checked restoreDeletedContent (+2).
   const archive=doc.getElementById('archive-discovery');archive.checked=true;archive.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(count('archive-heading'),'2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'12 of 44 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 44 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob=popup(t,{tabs:redditTab,touch:true});await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'10 of 52 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'9 of 52 active');
   assert.equal(mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,'1 of 8 on');
 });
 
@@ -468,7 +485,7 @@ test('View profiles that blocked you defaults on, nests under postDiscovery, and
   assert.equal(row.hidden,false);
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,false);
-  assert.equal(doc.querySelector('[aria-labelledby="browsing-heading"] .group-count').textContent,'3 of 6 on');
+  assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'2 of 5 on');
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,true);
   post.click();await settle();
@@ -555,7 +572,9 @@ test('popup styles: fixed desktop height, scroll fade, fluid touch targets, and 
   assert.match(css,/@media\(hover:hover\) and \(pointer:fine\)\{[^}]*\[data-device="touch"\]\{display:none\}/);
   const touchBlock=css.slice(css.indexOf('@media(hover:none) and (pointer:coarse){'));
   const block=touchBlock.slice(0,touchBlock.indexOf('\n}')+2);
-  for(const rule of ['html,body{width:auto;min-width:0}','.tabs{position:sticky;top:0','.tab{min-height:44px','.switch{width:52px;height:32px}','.setting-row .setting-choice,.permission-action{min-height:40px','.info-trigger{width:40px;height:40px','.link-action,.chat-link{min-height:40px','.account-switch,.account-remove{min-height:40px}'])assert.ok(block.includes(rule),rule);
+  assert.match(css,/\.settings-search-input:focus\{outline:0;border-color:var\(--accent\)\}/,'the search box only recolors its border');
+  assert.match(css,/\.link-action\[hidden\]\{display:none\}/,'display must not override hidden');
+  for(const rule of ['html,body{width:auto;min-width:0}','.tabs{position:sticky;top:0','.tab{min-height:44px','.switch{width:52px;height:32px}','.setting-row .setting-choice{min-height:40px','.info-trigger{width:40px;height:40px','.link-action,.chat-link{min-height:40px','.account-switch,.account-remove{min-height:40px}'])assert.ok(block.includes(rule),rule);
   assert.match(css,/\.account-actions\{display:flex;flex-wrap:wrap;gap:8px\}\.account-actions \.secondary-action\{flex:1 1 auto;width:auto;white-space:nowrap\}/);
 });
 
@@ -588,7 +607,7 @@ test('switches and choices show the last known settings on first paint via mirro
   const fresh=popup(t,{tabs:redditTab});assert.equal(fresh.w.document.getElementById('raffles').disabled,true,'without a mirror, controls wait for storage');
 });
 
-test('a grant made before the other embed providers were added stays on, and Grant access adds the rest',async t=>{
+test('a grant made before the other embed providers were added stays on, and one line offers the rest',async t=>{
   const access=embedAccess({granted:true});let requested=null;
   const hostsContext={};require('node:vm').runInNewContext(require('node:fs').readFileSync('extension/embed-player-hosts.js','utf8'),hostsContext);
   const granted=new Set(hostsContext.RTEmbedHosts.origins);
@@ -597,16 +616,65 @@ test('a grant made before the other embed providers were added stays on, and Gra
   access.api.permissions.remove=async({origins})=>{for(const origin of origins)granted.delete(origin);};
   const p=popup(t,{storedTab:'settings',embedAccess:access.api});
   await settle();
-  const {document}=p.w,button=document.querySelector('#direct-embed-controls'),revoke=document.querySelector('#direct-embed-revoke');
-  assert.equal(button.textContent,'Grant access');assert.equal(button.dataset.granted,'true');assert.equal(button.dataset.partial,'true');
-  assert.match(document.querySelector('#direct-embed-status').textContent,/^Granted for most embedded players\. Some others need one more Grant access\.$/);
-  assert.equal(revoke.hidden,false);
+  const {document}=p.w,button=document.querySelector('#direct-embed-controls'),more=document.querySelector('#direct-embed-more');
+  assert.equal(button.checked,true);assert.equal(button.dataset.granted,'true');assert.equal(button.dataset.partial,'true');
+  assert.match(more.textContent,/^Allow \d+ more players$/);assert.equal(more.hidden,false);
   const blockRow=document.querySelector('#embed-block-links').closest('.setting-row');
   assert.equal(blockRow.classList.contains('is-inactive'),false,'options that need the grant stay on');
-  button.click();await settle();
+  more.click();await settle();
   assert.ok(requested.includes('https://www.youtube.com/*') && requested.includes('https://www.redgifs.com/*'));
-  assert.equal(button.textContent,'Revoke access');assert.equal(button.dataset.partial,'false');assert.equal(revoke.hidden,true);
+  assert.equal(button.checked,true);assert.equal(button.dataset.partial,'false');assert.equal(more.hidden,true);
   assert.ok(access.registered[0].matches.includes('https://www.youtube.com/embed/*'));
+});
+
+// A real Firefox popup is one of the extension's popup views; opened as a tab it is not.
+function firefoxPopup(t,{granted=false,grant=true,view=true,touch=false}={}){
+  const access=embedAccess({granted,grant}),order=[];
+  const request=access.api.permissions.request;access.api.permissions.request=async value=>{order.push('ask');return request(value);};
+  const p=popup(t,{storedTab:'settings',embedAccess:access.api,touch,sendMessage:async m=>{if(m.scope==='rt-access' && m.action!=='sync')order.push(m.action+(m.setting?' '+m.setting:''));return {ok:true};},prepare(w){
+    w.close=()=>order.push('close');
+    w.browser={runtime:{getBrowserInfo:async()=>({name:'Firefox'})},permissions:access.api.permissions,scripting:access.api.scripting,extension:{getViews:({type})=>type==='popup' && view?[w]:[]}};
+  }});
+  return {p,access,order,doc:p.w.document};
+}
+test('Firefox: the toolbar popup closes as it asks, so it never covers the consent prompt',async t=>{
+  const s=firefoxPopup(t);await settle();
+  s.doc.getElementById('direct-embed-controls').click();await settle();
+  assert.deepEqual(s.order,['ask','close']);
+  const off=firefoxPopup(t,{granted:true});await settle();
+  off.doc.getElementById('direct-embed-controls').click();await settle();
+  assert.equal(off.access.removed,1);assert.deepEqual(off.order,[],'removing access asks nothing and stays open');
+  for(const options of [{view:false},{touch:true}]){const tab=firefoxPopup(t,options);await settle();tab.doc.getElementById('direct-embed-controls').click();await settle();assert.deepEqual(tab.order,['ask'],'a popup opened as a tab stays');}
+});
+test('Firefox: Visual search tells the background what it waits for before asking, and stays open when nothing is missing',async t=>{
+  const s=firefoxPopup(t);await settle();
+  s.doc.getElementById('visual-search').click();await settle();
+  assert.deepEqual(s.order,['want visualSearch','ask','close']);
+  const all=firefoxPopup(t,{granted:true});await settle();
+  all.doc.getElementById('visual-search').click();await settle();
+  assert.deepEqual(all.order,['want visualSearch','ask']);assert.equal(all.p.state['rt-settings-v1'].visualSearch,true);
+  const refused=firefoxPopup(t,{grant:false,view:false});await settle();
+  refused.doc.getElementById('visual-search').click();await settle();
+  assert.deepEqual(refused.order,['want visualSearch','ask','cancel'],'a refusal is not remembered');
+  assert.equal(refused.doc.getElementById('visual-search').checked,false);
+});
+test('access changed elsewhere shows in an open popup, and the switch ignores clicks while a change runs',async t=>{
+  const access=embedAccess(),p=popup(t,{storedTab:'settings',embedAccess:access.api});await settle();
+  const toggle=p.w.document.getElementById('direct-embed-controls');
+  access.granted=true;for(const fn of access.listeners)fn({});await settle();
+  assert.equal(toggle.checked,true);
+  access.granted=false;for(const fn of access.listeners)fn({});await settle();
+  assert.equal(toggle.checked,false);
+  let answer;access.api.permissions.request=()=>{access.requests++;return new Promise(resolve=>{answer=resolve;});};
+  toggle.click();assert.equal(toggle.disabled,true);toggle.click();
+  assert.equal(access.requests,1);
+  access.granted=true;answer(true);await settle();
+  assert.equal(toggle.checked,true);assert.equal(toggle.disabled,false);
+  assert.equal(p.messages.some(m=>m.scope==='rt-access' && m.action==='sync'),true);
+  // Off and on again from the same popup.
+  toggle.click();await settle();assert.equal(toggle.checked,false);assert.equal(access.registered.length,0);
+  access.api.permissions.request=async()=>(access.granted=true);
+  toggle.click();await settle();assert.equal(toggle.checked,true);assert.ok(access.registered.length>0);
 });
 
 test('Visual Search defaults off, asks for infini.wtf access when turned on, and stays off if refused',async t=>{
@@ -679,7 +747,7 @@ test('settings search filters cards, keywords, and drawer items, reveals matched
   assert.equal(enhBody.dataset.open,'true','matching drawer opens automatically');
   assert.equal(enhBody.querySelector('.drawer-inner').hasAttribute('inert'),false);
   assert.equal(doc.getElementById('video-scroll-away').closest('.setting-row').hidden,false);
-  assert.equal(doc.getElementById('comments-heading').closest('.card').hidden,true,'non-matching cards hide');
+  assert.equal(doc.getElementById('posts-heading').closest('.card').hidden,true,'non-matching cards hide');
   assert.equal(doc.getElementById('direct-embed-row').hidden,true,'unavailable platform permission row stays hidden');
 
   // Match keyword alias (`tl`) and also matched dependent row (`Okabe-Ito`) with clickable Requires link.
@@ -701,7 +769,7 @@ test('settings search filters cards, keywords, and drawer items, reveals matched
   assert.equal(enhBody.querySelector('.drawer-inner').hasAttribute('inert'),true);
   assert.equal(smoothBody.dataset.open,'true','pre-search open drawer preserved');
   assert.equal(cvdRow.hidden,true,'unmet dependent row hides again when search clears');
-  assert.equal(doc.getElementById('comments-heading').closest('.card').hidden,false);
+  assert.equal(doc.getElementById('posts-heading').closest('.card').hidden,false);
 
   // `/` focuses search when Settings tab is active, and Escape clears non-empty query.
   doc.getElementById('settings-search-reset').focus();
@@ -735,7 +803,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   backRow.dataset.conflicts='collapse-automod:paused:Paused while AutoMod collapse test blocker is on.';
   back.click();await settle();
   assert.equal(p.state['rt-settings-v1'].backToTop,true);
-  assert.equal(doc.querySelector('[aria-labelledby="comments-heading"] .group-count').textContent,'2 of 7 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 5 on');
 
   const automod=doc.getElementById('collapse-automod'),automodRow=automod.closest('.setting-row');
   let scrolled=0;automodRow.scrollIntoView=()=>scrolled++;
@@ -745,7 +813,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(back.getAttribute('aria-disabled'),'true');
   assert.equal(back.checked,true,'UI preserves saved toggle');
   assert.equal(p.state['rt-settings-v1'].backToTop,true,'stored value preserved during paused conflict');
-  assert.equal(doc.querySelector('[aria-labelledby="comments-heading"] .group-count').textContent,'2 of 7 on','paused control excluded from active count');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'3 of 5 on','paused control excluded from active count');
   assert.ok(backRow.querySelector('.conflict-note'));
 
   // Clicking or pressing Enter on paused conflicted row jumps to blocker without toggling back-to-top.
@@ -760,11 +828,11 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(scrolled,2);
   assert.equal(doc.activeElement,automod);
 
-  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = 2 of 7 on).
+  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = feeds 4 of 5 on).
   automod.click();await settle();
   assert.equal(backRow.classList.contains('is-conflicted'),false);
   assert.equal(back.hasAttribute('aria-disabled'),false);
-  assert.equal(doc.querySelector('[aria-labelledby="comments-heading"] .group-count').textContent,'2 of 7 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 5 on');
 });
 
 test('Data tab exports normalized preferences JSON without sensitive data and imports with 2-step confirmation',async t=>{
@@ -820,7 +888,7 @@ test('Firefox hides Chromium-only signed-out profile and comment search rows cle
   assert.equal(doc.getElementById('blocked-profiles').closest('.setting-row').hidden,true,'hides blockedProfiles row on Firefox');
   assert.equal(doc.getElementById('signed-out-search').closest('.setting-row').hidden,true,'hides signedOutSearch row on Firefox');
   assert.equal(doc.getElementById('post-discovery').closest('.setting-row').hidden,false,'keeps profile discovery visible on Firefox');
-  assert.match(doc.getElementById('feature-summary').textContent,/7 of 42 active/,'excludes Chromium-only rows from active count on Firefox');
+  assert.match(doc.getElementById('feature-summary').textContent,/6 of 42 active/,'excludes Chromium-only rows from active count on Firefox');
 });
 
 test('Data tab lists each account’s saved messages, and Delete asks once and names only that account',async t=>{

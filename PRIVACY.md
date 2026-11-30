@@ -15,14 +15,14 @@ Saved accounts keep each account's Reddit session cookies in extension storage t
 
 ## What is sent elsewhere, and when
 
-Reddit Tweaks talks to Reddit the same way Reddit's own site does when you browse. A few features use outside services:
+Reddit Tweaks talks to Reddit the same way Reddit's own site does when you browse. A few features use outside services, and all of them are off until you turn them on:
 
 | Feature | Service | What it receives |
 |---|---|---|
 | **Use the archive** (off by default): restore deleted posts and comments, browse banned or private communities, find hidden activity | [Arctic Shift](https://arctic-shift.photon-reddit.com) | Usernames, community names, post and comment IDs and search words being looked up |
 | **Visual search** (off by default) | [infini.wtf](https://infini.wtf) | Your visual search words, links to public posts you search from, and images you choose to search with (resized, with metadata removed). Never your Reddit account or cookies |
-| **Raffles** (on by default): pointing at or opening a post’s ⋯ menu checks whether the post was already drawn, and you can run a public draw. Turn off **Raffles** to stop both | [RedditRaffler](https://www.redditraffler.com) | The post’s ID or link, the rules you set for a public draw, and your RedditRaffler sign-in if you have one |
-| **Direct embed controls** (asks for permission first) | The video players already embedded in Reddit posts | It lets the extension control players that are already loaded. When a player has no still picture, the extension reads one from that video’s own page, without cookies |
+| **Raffles** (off by default): pointing at or opening a post’s ⋯ menu checks whether the post was already drawn, and you can run a public draw | [RedditRaffler](https://www.redditraffler.com) | The post’s ID or link, the rules you set for a public draw, and your RedditRaffler sign-in if you have one |
+| **Direct embed controls** (off by default; your browser asks first) | The video players already embedded in Reddit posts | It lets the extension control players that are already loaded. When a player has no still picture, the extension reads one from that video’s own page, without cookies |
 
 Downloads use your browser's own download manager.
 

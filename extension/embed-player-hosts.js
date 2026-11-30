@@ -92,5 +92,14 @@
     }
     return true;
   }
-  globalThis.RTEmbedHosts={redditOrigins,wrapperOrigin,origins,extraOrigins,allOrigins,matches,allMatches,providerNames,playerOrigin,isExtra,access,missingProviders,ensureScripts};
+  // Makes the registered scripts match what is granted now, removing them when nothing is. {core, origins} for the page.
+  async function sync(api){
+    if(await ensureScripts(api)){
+      const {hosts}=await access(api);
+      return {core:true,origins:hosts.map(host=>'https://'+host)};
+    }
+    for(const id of ['rt-embed-player','rt-embed-player-main'])try{await api.scripting?.unregisterContentScripts?.({ids:[id]});}catch{ /* Not registered. */ }
+    return {core:false,origins:[]};
+  }
+  globalThis.RTEmbedHosts={redditOrigins,wrapperOrigin,origins,extraOrigins,allOrigins,matches,allMatches,providerNames,playerOrigin,isExtra,access,missingProviders,ensureScripts,sync};
 })();

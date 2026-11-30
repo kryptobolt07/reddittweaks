@@ -441,7 +441,7 @@
       const method=event.data.rtMedia;
       if(method==='hello'){
        const first=!state.direct,embed=embedOfFrame(frame);
-       state.direct=true;state.pendingStart=null;state.queue.clear();
+       state.direct=true;state.lapsed=false;state.pendingStart=null;state.queue.clear();
        if(typeof event.data.playing==='boolean')state.playing=event.data.playing;
        if(state.playing)state.played=true;
        if(this.ePreview?.embed===embed && typeof event.data.playing==='boolean')this.ePreview.playing=event.data.playing;
@@ -1063,9 +1063,35 @@
    Promise.resolve(this.readDirect()).then(value=>this.setDirect(value),()=>{});
   }
   // true (original players only) or {core, origins}: extra providers count only once granted.
+  // Unknown (the background did not answer) changes nothing.
   setDirect(value){
+   if(value==null)return;
+   const covers=frame=>Boolean(this.directReady && this.grantedFrame(frame)),before=new Map([...this.frames].map(([frame])=>[frame,covers(frame)]));
    this.directReady=value===true || value?.core===true;
    this.directOrigins=new Set(Array.isArray(value?.origins)?value.origins.filter(origin=>typeof origin==='string'):[]);
+   // The first answer is where the page starts from: nothing was taken or given back yet.
+   const first=!this.directKnown;this.directKnown=true;
+   if(first)return;
+   if(this.ePreview?.ytDirect && !(this.directReady && this.originGranted('https://www.youtube.com')))this.stopEmbed();
+   for(const [frame,state] of [...this.frames]){
+    const now=covers(frame);
+    if(now===before.get(frame) || !frame.isConnected)continue;
+    if(now)this.takeBack(frame,state);else this.letGo(frame,state);
+   }
+  }
+  // Access went away while the player is on the page: it returns to its own behaviour (docs/popup-settings-spec.md, A5).
+  letGo(frame,state){
+   if(this.ePreview?.frame?.frame===frame || this.ePreview?.ytFrame===frame)this.stopEmbed();
+   this.postDirect(frame,'detach');
+   this.win.clearTimeout(state.helloTimer);state.helloTimer=null;
+   state.direct=false;state.lapsed=false;state.progress=null;state.directSound='';state.directPlayback='';state.queue.clear();
+  }
+  // Access came back: a player that already holds the script answers hello. One that loaded meanwhile has no script
+  // until it loads again, so it is not waited for (A6).
+  takeBack(frame,state){
+   if(state.direct)return;
+   state.lapsed=true;state.directSound='';state.directPlayback='';
+   this.postDirect(frame,'attach');
   }
   // A pointer already resting on a video gets no new pointerover: when settings arrive, a player attaches, the tab
   // shows again or scrolling stops, the media under the last known pointer position is treated as just hovered
@@ -1285,7 +1311,7 @@
    const origin=this.embedOrigin(frame);
    if(origin)frame.contentWindow?.postMessage({rtMedia,...fields},origin);
   }
-  held(state){return Boolean(state.direct || this.directReady && state.kind==='flags' && state.frame && this.grantedFrame(state.frame));}
+  held(state){return Boolean(state.direct || this.directReady && state.kind==='flags' && !state.lapsed && state.frame && this.grantedFrame(state.frame));}
   // A supported player address whose provider is covered by the current grant (the original players, or an extra
   // provider granted host by host).
   grantedFrame(frame){
@@ -1309,7 +1335,7 @@
   expectDirect(frame){
    const state=this.frameState(frame);
    if(state.direct)return true;
-   if(!this.directReady || state.noHello)return false;
+   if(!this.directReady || state.noHello || state.lapsed)return false;
    if(!this.grantedFrame(frame))return false;
    if(!frame.dataset.rtParked && !state.helloTimer)state.helloTimer=this.win.setTimeout(()=>{
     state.helloTimer=null;
@@ -1361,6 +1387,7 @@
     if(state.kind!=='flags')this.subscribe(frame,state);
     frame.addEventListener('load',()=>{
      if(frame.dataset.rtParked)return;
+     state.lapsed=false;
      this.framePolicy(frame,state.block,true);
      if(frame.dataset.rtWaiting==='1'){
       this.win.clearTimeout(state.drawTimer);
@@ -2756,8 +2783,9 @@
  globalThis.RTVideoControl=Object.freeze({Videos,readAutoplayDisabled});
  if(globalThis.chrome?.runtime?.id && !globalThis.__rtVideoControlTest){
   const read=async()=>{const r=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return r?.ok?r.settings:{};};
-  const direct=()=>chrome.runtime.sendMessage({scope:'rt-embed-direct'}).then(value=>value,()=>false);
+  const direct=()=>chrome.runtime.sendMessage({scope:'rt-embed-direct'}).then(value=>value,()=>null);
   const videos=new Videos({readSettings:read,readDirect:direct});
+  chrome.runtime.onMessage.addListener((message,sender)=>{if(message?.scope==='rt-embed-direct' && message.action==='changed' && sender?.id===chrome.runtime.id)videos.setDirect({core:message.core===true,origins:message.origins});});
   chrome.runtime.onMessage.addListener((message,sender)=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && sender?.id===chrome.runtime.id){videos.refreshDirect();videos.configure(message.settings);};});
   // Visiting Reddit's own settings re-reads the preference next time.
   if(/^\/settings\//.test(location.pathname))try{sessionStorage.removeItem(PREF_KEY);}catch{}

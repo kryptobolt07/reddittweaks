@@ -10,7 +10,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,signedOutSearch:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
-  modUnapprovedFilter:true,raffles:true,downloadMedia:true,
+  modUnapprovedFilter:true,raffles:false,downloadMedia:true,
   ownRemoval:false,removalNotifications:false,historyLimit:20,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
@@ -45,7 +45,7 @@ function fallbackNormalizeSettings(raw){
     autoLoadMoreComments:raw?.autoLoadMoreComments===true,
     betterComposer:raw?.betterComposer===true,
     modUnapprovedFilter:raw?.modUnapprovedFilter!==false,
-    raffles:raw?.raffles!==false,
+    raffles:raw?.raffles===true,
     downloadMedia:raw?.downloadMedia!==false,
     ownRemoval:raw?.ownRemoval===true,
     removalNotifications:raw?.removalNotifications===true,
@@ -288,14 +288,14 @@ async function loadSettings(){
 
 // Ask from the toggle's user gesture for service access and for stills the background may need to read.
 const VISUAL_ORIGINS=['https://infini.wtf/*','https://video.infini.wtf/*','https://i.redd.it/*','https://preview.redd.it/*','https://cf.preview.redd.it/*','https://external-preview.redd.it/*','https://i.ytimg.com/*'];
+// Known ahead of the click, which has no time to ask: whether the browser will prompt.
+let visualMissing=true;
+async function readVisualAccess(){try{visualMissing=!await extensionApi.permissions.contains({origins:VISUAL_ORIGINS});}catch{}}
 function saveSetting(control){
   const key=control.dataset.setting,next=control.checked;
-  const perms=(globalThis.browser || globalThis.chrome)?.permissions;
-  if(key==='visualSearch' && next && perms?.request){
-    let ask;
-    // Called inside the click: browsers show the prompt only for a user gesture.
-    try{ask=perms.request({origins:VISUAL_ORIGINS});}catch{ask=false;}
-    return Promise.resolve(ask).catch(()=>false).then(granted=>{
+  if(key==='visualSearch' && next && extensionApi?.permissions?.request){
+    return askAccess(VISUAL_ORIGINS,{missing:visualMissing,want:'visualSearch'}).then(granted=>{
+      readVisualAccess();
       if(granted)return writeSetting(control,key,next);
       control.checked=false;syncDependencies();syncSummary();settled();
       setStatus('Visual search needs access to infini.wtf and image hosts. Turn it on again and choose Allow.',{error:true});
@@ -374,64 +374,72 @@ for(const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]')){
   body.addEventListener('transitionend',()=>settled());
 }
 
-// Direct embed controls: explicit Grant access / Revoke access permission button. The original players are one grant;
-// the other embed providers are checked host by host, so a grant made before they were added still works and shows
-// what one more Grant access adds (docs/video-control-spec.md, Direct embed controls).
+// Optional access to other sites (docs/popup-settings-spec.md, 4 and 5).
+const extensionApi=globalThis.browser || globalThis.chrome;
+// Firefox draws its consent prompt where its toolbar popup is, so the popup must go for the prompt to be seen. Opened as
+// a tab (or on Android, where the prompt is over the page) it stays.
+const coversPrompt=()=>{try{return isFirefox && !isTouch && Boolean(extensionApi.extension?.getViews?.({type:'popup'})?.includes(window));}catch{return false;}};
+// Call inside the click: browsers ask only then. `missing` says a prompt is expected. The background finishes the change
+// (access-broker.js), so it does not matter whether this page lives to see the answer.
+function askAccess(origins,{missing=true,want=''}={}){
+  const tell=message=>{try{Promise.resolve(chrome.runtime.sendMessage({scope:'rt-access',...message})).catch(()=>{});}catch{}};
+  if(want)tell({action:'want',setting:want});
+  let ask;try{ask=Promise.resolve(extensionApi.permissions.request({origins}));}catch{ask=Promise.resolve(false);}
+  if(missing && coversPrompt())window.close();
+  return ask.catch(()=>false).then(granted=>{if(want && !granted)tell({action:'cancel'});return granted===true;});
+}
+
+// Direct embed controls: one switch that shows what the browser has granted. An older grant without the newer players
+// counts as on, and one line offers the rest.
 let directEmbedAvailable=false;
 async function loadDirectEmbedControls(){
-  const api=globalThis.browser || globalThis.chrome,hosts=globalThis.RTEmbedHosts;
-  const button=document.getElementById('direct-embed-controls'),status=document.getElementById('direct-embed-status');
-  const revoke=document.getElementById('direct-embed-revoke');
-  const heading=document.getElementById('embed-controls-heading');
-  if(!button || !hosts || !api?.permissions?.request || !api.scripting?.registerContentScripts)return;
+  const api=extensionApi,hosts=globalThis.RTEmbedHosts;
+  const toggle=document.getElementById('direct-embed-controls'),status=document.getElementById('direct-embed-status');
+  const more=document.getElementById('direct-embed-more'),heading=document.getElementById('embed-controls-heading');
+  if(!toggle || !hosts || !api?.permissions?.request || !api.scripting?.registerContentScripts)return;
   directEmbedAvailable=true;
-  const ids=['rt-embed-player','rt-embed-player-main'];
   if(heading)heading.hidden=false;
-  button.closest('.setting-row').hidden=false;
-  button.disabled=true;
-  let core=false,missing=[];
-  const read=async()=>{
-    const state=hosts.access?await hosts.access(api):{core:await api.permissions.contains({origins:hosts.origins}),hosts:[]};
-    core=state.core;missing=hosts.missingProviders?hosts.missingProviders(state.hosts):[];
-  };
+  toggle.closest('.setting-row').hidden=false;
+  toggle.disabled=true;
+  let core=false,missing=[],busy=false;
+  const read=async()=>{const state=await hosts.access(api);core=state.core;missing=core?hosts.missingProviders(state.hosts):[];};
   const paint=()=>{
-    const partial=core && missing.length>0;
-    button.textContent=core && !partial?'Revoke access':'Grant access';
-    button.dataset.granted=String(core);
-    button.dataset.partial=String(partial);
-    if(revoke)revoke.hidden=!partial;
-    button.disabled=false;
+    toggle.checked=core;toggle.disabled=busy;
+    toggle.dataset.granted=String(core);toggle.dataset.partial=String(missing.length>0);
+    more.hidden=!missing.length;more.disabled=busy;
+    more.textContent=missing.length===1?'Allow '+missing[0]+' too':'Allow '+missing.length+' more players';
     syncDependencies();syncSummary();settled();
   };
-  const describe=()=>{
-    if(core && missing.length)status.textContent='Granted for most embedded players. Some others need one more Grant access.';
-    else if(core)status.textContent='Access granted for supported players.';
+  // Only the background registers and removes player scripts: two contexts doing it at once collide (Chrome refuses a
+  // duplicate, and the loser then tells no page).
+  const settleAccess=async()=>{const result=await chrome.runtime.sendMessage({scope:'rt-access',action:'sync'});if(!result?.ok)throw Error('Access is unavailable.');return result;};
+  const change=async work=>{
+    busy=true;paint();
+    try{status.textContent=await work();}
+    catch{status.textContent='Could not change access. Please retry.';}
+    try{await read();}catch{}
+    busy=false;paint();
   };
-  try{await read();if(core)await hosts.ensureScripts(api);}catch{}
-  describe();paint();
-  const unregister=async()=>{for(const id of ids){try{await api.scripting.unregisterContentScripts({ids:[id]});}catch{}}};
-  revoke?.addEventListener('click',async()=>{
-    revoke.disabled=true;
-    try{await api.permissions.remove({origins:hosts.allOrigins || hosts.origins});await unregister();core=false;missing=[];status.textContent='Access revoked. Refresh open Reddit tabs to apply.';}
-    catch{status.textContent='Could not update direct embed controls. Please retry.';}
-    revoke.disabled=false;paint();
+  const allow=()=>{
+    const asked=askAccess(hosts.allOrigins);
+    return change(async()=>{
+      if(!await asked)return 'Access wasn’t allowed, so nothing changed.';
+      if(!(await settleAccess()).core)throw Error('Player permission is unavailable.');
+      return 'Refresh Reddit to control players already on the page.';
+    });
+  };
+  const revoke=()=>change(async()=>{
+    await api.permissions.remove({origins:hosts.allOrigins});
+    await settleAccess();
+    return 'Access removed. Players on open pages were let go.';
   });
-  button.addEventListener('click',async()=>{
-    button.disabled=true;
-    try{
-      if(core && !missing.length){
-        await api.permissions.remove({origins:hosts.allOrigins || hosts.origins});
-        await unregister();
-        core=false;missing=[];
-        status.textContent='Access revoked. Refresh open Reddit tabs to apply.';
-      }else if(await api.permissions.request({origins:hosts.allOrigins || hosts.origins})){
-        if(!await hosts.ensureScripts(api))throw Error('Player permission is unavailable.');
-        await read();
-        status.textContent='Access granted. Refresh open Reddit tabs to apply.';
-      }else status.textContent='Allow access to supported players to enable direct controls.';
-    }catch{status.textContent='Could not update direct embed controls. Please retry.';}
-    paint();
-  });
+  toggle.addEventListener('change',()=>{if(!busy)(toggle.checked?allow():revoke());});
+  more.addEventListener('click',()=>{if(!busy)allow();});
+  // Changed by the background, another window or the browser's own settings.
+  const refresh=()=>{if(!busy)read().then(paint,()=>{});};
+  api.permissions.onAdded?.addListener(refresh);api.permissions.onRemoved?.addListener(refresh);
+  try{await read();}catch{}
+  paint();
 }
 
 // Data tab: chat message stats, two-click clear actions, and About popover.
@@ -1000,14 +1008,12 @@ function isControlActive(control){
 }
 function syncSummary(){
   const switches=[...document.querySelectorAll('[data-setting]')];
-  const pill=document.querySelector('#raffles-home .state-pill');
   if(switches.some(c=>c.classList.contains('is-unavailable'))){
     const summary=document.getElementById('feature-summary');
     if(summary)summary.textContent='Settings unavailable';
-    if(pill)pill.hidden=true;
     return;
   }
-  const allControls=[...document.querySelectorAll('#panel-settings [data-setting], #panel-settings .setting-choice[data-choice], #panel-data [data-setting]')].filter(isCountable);
+  const allControls=[...document.querySelectorAll('#panel-settings [data-setting], #panel-settings .setting-choice[data-choice]')].filter(isCountable);
   const summary=document.getElementById('feature-summary');
   if(summary)summary.textContent=allControls.filter(isControlActive).length+' of '+allControls.length+' active';
 
@@ -1051,15 +1057,6 @@ function syncSummary(){
       return Boolean(view && view.isModified());
     });
     resetBtn.hidden=!anyVideoModified;
-  }
-
-  // Home Raffles card status pill + Turn on CTA.
-  const raffles=document.getElementById('raffles'),raffleCard=document.getElementById('raffles-home');
-  if(raffles && raffleCard){
-    raffleCard.querySelector('.state-pill').textContent=raffles.checked?'On':'Off';
-    raffleCard.dataset.state=raffles.checked?'on':'off';
-    const turnOn=document.getElementById('raffles-turn-on');
-    if(turnOn)turnOn.hidden=raffles.checked;
   }
 
   // Data tab Chat Search Paused indicator (Clear buttons stay active).
@@ -1126,11 +1123,6 @@ for(const tab of tabs){
 }
 document.getElementById('manage-features')?.addEventListener('click',()=>showTab('settings',{focus:true}));
 document.addEventListener('change',event=>{if(event.target.matches?.('[data-setting]')){syncDependencies();syncSummary();settled();}});
-document.getElementById('raffles-turn-on')?.addEventListener('click',()=>{
-  const raffles=document.getElementById('raffles');
-  if(!raffles || raffles.disabled || raffles.checked)return;
-  raffles.checked=true;raffles.dispatchEvent(new Event('change',{bubbles:true}));
-});
 
 // Removal account check clearing (scoped to active signed-in Reddit tab).
 let removalTab=null,removalAccount=null,removalClearTimer=null,removalRead=0,removalClearing=false;
@@ -1165,6 +1157,7 @@ document.getElementById('clear-removal-history')?.addEventListener('click',async
 });
 
 initChoices();
+readVisualAccess();
 loadDirectEmbedControls();
 loadSettings();
 {let saved='';try{saved=localStorage.getItem(TAB_KEY) || '';}catch{}showTab(saved || 'home');}

@@ -45,7 +45,7 @@ test('without an active Reddit identity the clear button stays disabled',async t
 
 test('clearing removal history stays in Your Removed Content settings, needs a second click and identifies the current account scope',async t=>{
   const s=await setup(t),d=s.W.document,b=d.querySelector('#clear-removal-history');
-  assert.ok(b.closest('[aria-labelledby="removal-settings-heading"]'),'kept with the removal settings');
+  assert.ok(b.closest('[aria-labelledby="profiles-heading"]') && d.querySelector('#removal-settings-heading').compareDocumentPosition(b)&4,'kept with the removal settings');
   assert.equal(b.disabled,true);
   d.querySelector('#tab-settings').click();await settle();
   assert.deepEqual(s.calls.filter(m=>m.scope==='rt-removal').map(m=>m.action),['identity']);
@@ -110,10 +110,10 @@ test('History menu escapes the masked settings panel, uses uniform rows and stay
   menu.dispatchEvent(new s.W.Event('scroll'));assert.equal(menu.hidden,false,'scrolling the overlay does not dismiss it');
 });
 
-test('Performance keeps Smooth scrolling clean with a collapsible Choose surfaces drawer for all 5 regions',async t=>{
+test('Feeds keeps Smooth scrolling clean with a collapsible Choose surfaces drawer for all 5 regions',async t=>{
   const s=await setup(t),d=s.W.document,box=d.querySelector('#smooth-feeds');await settle();
   assert.ok(box);assert.equal(box.dataset.setting,'smoothFeeds');assert.equal(box.checked,true);
-  assert.equal(box.closest('section').getAttribute('aria-labelledby'),'performance-heading');
+  assert.equal(box.closest('section').getAttribute('aria-labelledby'),'feeds-heading');
   assert.equal(box.closest('.setting-row').dataset.requires,undefined);
   const toggle=d.querySelector('#smooth-surfaces-toggle'),body=d.querySelector('#smooth-surfaces'),badge=d.querySelector('#smooth-surfaces-badge');
   assert.equal(toggle.getAttribute('aria-expanded'),'false','surface fine-tuning drawer starts collapsed');

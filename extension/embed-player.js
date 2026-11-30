@@ -6,11 +6,12 @@
   const wrapper=location.origin===wrapperOrigin;
   const parents=window.parent===window.top?redditOrigins:[wrapperOrigin];
   // The worker checks the browser-supplied tab URL and returns {authorized, holdFeed} (or bare true in unit tests).
-  const ready=(globalThis.browser || globalThis.chrome).runtime.sendMessage({scope:'rt-embed-player'}).then(res=>{
+  const authorize=()=>(globalThis.browser || globalThis.chrome).runtime.sendMessage({scope:'rt-embed-player'}).then(res=>{
     if(res===true)return {authorized:true,holdFeed:true};
     if(res && typeof res==='object')return {authorized:res.authorized===true,holdFeed:res.holdFeed===true};
     return {authorized:false,holdFeed:false};
   },()=>({authorized:false,holdFeed:false}));
+  let ready=authorize();
   let discoveryObserver=null;
   let allowed=false,parentOrigin='',block=false,child=null,childOrigin='',childState={},playback='',sound='',announced=false;
   let waitingForVideo=false;
@@ -114,6 +115,7 @@
   document.addEventListener('loadeddata',event=>{const video=event.target;if(video.matches?.('video') && holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
   setTimeout(()=>{if(!instructed && heldOnce && eligible && !acted)media()?.play()?.catch(()=>{});},3050);
   const up=(rtMedia,fields)=>{
+    if(!allowed)return;
     if(parentOrigin)window.parent.postMessage({rtMedia,...fields},parentOrigin);
     else for(const origin of parents)window.parent.postMessage({rtMedia,...fields},origin);
   };
@@ -163,7 +165,14 @@
   }
   window.addEventListener('message',async event=>{
     const method=event.data?.rtMedia;
-    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take'].includes(method) || !(await ready).authorized)return;
+    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','attach','detach'].includes(method))return;
+    if(method==='attach' || method==='detach'){
+      if(event.source!==window.parent || !parents.includes(event.origin))return;
+      parentOrigin=event.origin;
+      if(method==='detach')detach();else await attach();
+      return;
+    }
+    if(!(await ready).authorized || !allowed)return;
     if(event.source===window.parent && parents.includes(event.origin) && !['hello','rendered','progress','tap','take'].includes(method)){
       // The page registers frames on its own schedule: a hello sent before that is dropped there, and the retries
       // stop at the first page message. Announce again on first contact so the page can always control this player.
@@ -252,19 +261,28 @@
     if(video && event.button===0){if(video.paused)apply('play',video);else video.pause();}
   }
   for(const type of ['click','auxclick'])window.addEventListener(type,intercept,true);
-  ready.then(({authorized,holdFeed})=>{
-    if(!authorized){
-      // Not a Reddit player after all: let a held video play as it would have.
-      const wasHeld=eligible && heldOnce && !acted;eligible=false;
-      if(wasHeld)media()?.play()?.catch(()=>{});
-      return;
+  // Access was taken away while this player is on the page: everything the page set goes, and the script stays silent.
+  function detach(){
+    down('detach');
+    if(!allowed)return;
+    allowed=false;eligible=false;previewOn=false;hold2xEnabled=false;endHold2x(false);
+    block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);
+    loopPolicy='default';applyLoop();targetVolume=null;sound='';playback='';waitingForVideo=false;
+    discoveryObserver?.disconnect();discoveryObserver=null;
+  }
+  // Access is back: the background decides again whether this player may act. It never holds a player already running.
+  async function attach(){
+    if(!allowed){
+      ready=authorize();
+      if(!(await ready).authorized || allowed)return;
+      allowed=true;eligible=false;instructed=true;listen();
     }
-    if(!holdFeed){
-      const wasHeld=eligible && heldOnce && !acted && !instructed;
-      eligible=false;
-      if(wasHeld)media()?.play()?.catch(()=>{});
-    }
-    allowed=true;
+    hello();
+    down('attach');
+  }
+  let listening=false;
+  function listen(){
+    if(listening)return;listening=true;
     // A start that follows the viewer's own input inside the player is theirs (user), so the page never pauses it.
     for(const type of ['play','pause','ended'])document.addEventListener(type,event=>{
       if(event.target.matches?.('video') && parentOrigin)up(type==='ended'?'pause':type,type==='play'?{user:performance.now()-lastInput<1500}:undefined);
@@ -278,6 +296,20 @@
       if(!parentOrigin || video.paused || now-lastProgress<750 || video!==media())return;
       lastProgress=now;up('progress',{time:video.currentTime,muted:video.muted});
     },true);
+  }
+  ready.then(({authorized,holdFeed})=>{
+    if(!authorized){
+      // Not a Reddit player after all: let a held video play as it would have.
+      const wasHeld=eligible && heldOnce && !acted;eligible=false;
+      if(wasHeld)media()?.play()?.catch(()=>{});
+      return;
+    }
+    if(!holdFeed){
+      const wasHeld=eligible && heldOnce && !acted && !instructed;
+      eligible=false;
+      if(wasHeld)media()?.play()?.catch(()=>{});
+    }
+    allowed=true;listen();
     hello();
     if(!announced){
       discoveryObserver=new MutationObserver(()=>{if(media())hello();});

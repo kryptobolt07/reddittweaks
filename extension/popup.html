@@ -34,10 +34,6 @@
         <p id="redaction-open-status" class="settings-status inline-status" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="card tool-card" id="raffles-home" aria-labelledby="raffles-home-heading">
-        <div class="tool-head"><span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.6 3H3.4A2.4 2.4 0 001 5.4v2.2a.9.9 0 00.9.9 1.5 1.5 0 010 3 .9.9 0 00-.9.9v2.2A2.4 2.4 0 003.4 17h13.2a2.4 2.4 0 002.4-2.4v-2.2a.9.9 0 00-.9-.9 1.5 1.5 0 010-3 .9.9 0 00.9-.9V5.4A2.4 2.4 0 0016.6 3Zm.6 4.26a3.3 3.3 0 000 5.48v1.86a.6.6 0 01-.6.6H3.4a.6.6 0 01-.6-.6v-1.86a3.3 3.3 0 000-5.48V5.4a.6.6 0 01.6-.6h13.2a.6.6 0 01.6.6v1.86Z"/></svg></span><div class="tool-copy"><h2 id="raffles-home-heading">Raffles <span class="state-pill">On</span></h2><p>In a post’s ⋯ menu: <strong>Run a raffle</strong></p></div><button id="raffles-turn-on" class="turn-on" type="button" hidden>Turn on</button></div>
-      </section>
-
       <section class="card summary-card" aria-labelledby="features-heading">
         <h2 id="features-heading" class="visually-hidden">Features</h2>
         <p id="feature-summary" class="feature-summary">Checking features…</p>
@@ -56,117 +52,24 @@
         <p>No matching settings.</p>
         <button id="settings-search-reset" class="link-action" type="button">Clear search</button>
       </section>
-      <!-- 2.1 Browsing & Feed -->
-      <section class="card" aria-labelledby="browsing-heading">
-        <div class="card-heading"><h2 id="browsing-heading">Browsing &amp; Feed</h2><span class="group-count"></span></div>
-        <div class="setting-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8.5 2a6.5 6.5 0 0 1 5.18 10.43l3.94 3.95a.9.9 0 0 1-1.27 1.27l-3.95-3.94A6.5 6.5 0 1 1 8.5 2Zm0 1.8a4.7 4.7 0 1 0 0 9.4 4.7 4.7 0 0 0 0-9.4Z"/></svg></span>
-          <div class="setting-copy"><label for="post-discovery">Profile search &amp; hidden activity</label><p id="post-discovery-desc">Search profiles and your activity, find hidden posts, and browse banned communities.</p></div>
-          <input class="switch" type="checkbox" id="post-discovery" data-setting="postDiscovery" aria-describedby="post-discovery-desc">
-        </div>
-        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
-          <div class="setting-copy"><label for="blocked-profiles">View profiles that blocked you</label><p id="blocked-profiles-desc">Detect when an account has blocked you and show their public signed-out profile (Chromium). Optional archive results require Use the archive.</p></div>
-          <input class="switch" type="checkbox" id="blocked-profiles" data-setting="blockedProfiles" aria-describedby="blocked-profiles-desc">
-        </div>
-        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
-          <div class="setting-copy"><label for="signed-out-search">Signed-out comment search</label><p id="signed-out-search-desc">Also search a profile’s comments as a signed-out visitor (Chromium), to find ones Reddit leaves out of the profile. Never uses your account.</p></div>
-          <input class="switch" type="checkbox" id="signed-out-search" data-setting="signedOutSearch" aria-describedby="signed-out-search-desc">
-        </div>
-        <div class="setting-row" data-requires="post-discovery" data-level="2">
-          <div class="setting-copy"><label for="history-limit">History length</label><p id="history-limit-desc">Keep more future views on this device. Reddit’s 20 restores the native list and clears recorded views.</p></div>
-          <button id="history-limit" class="setting-choice" type="button" data-choice="historyLimit" data-default="20" data-value-type="number" data-count="exclude" data-menu-width="164" aria-haspopup="menu" aria-expanded="false" aria-controls="history-limit-menu" aria-describedby="history-limit-desc" disabled><span data-choice-value>20</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="history-limit-menu" class="setting-menu" role="menu" aria-label="History length" hidden>
-            <button type="button" role="menuitemradio" data-value="20" data-short="20" aria-checked="true">20</button>
-            <button type="button" role="menuitemradio" data-value="100" data-short="100" aria-checked="false">100 posts</button>
-            <button type="button" role="menuitemradio" data-value="500" data-short="500" aria-checked="false">500 posts</button>
-            <button type="button" role="menuitemradio" data-value="1000" data-short="1,000" aria-checked="false">1,000 posts</button>
-            <button type="button" role="menuitemradio" data-value="5000" data-short="5,000" aria-checked="false">5,000 posts</button>
-            <button type="button" role="menuitemradio" data-value="0" data-short="No limit" aria-checked="false">No limit</button>
-          </div>
-        </div>
+      <!-- Feeds -->
+      <section class="card" aria-labelledby="feeds-heading">
+        <div class="card-heading"><h2 id="feeds-heading">Feeds</h2><span class="group-count"></span></div>
         <div class="setting-row">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 5.1h9.1a2.6 2.6 0 0 0 5 0h.1a.9.9 0 1 0 0-1.8h-.1a2.6 2.6 0 0 0-5 0H3a.9.9 0 0 0 0 1.8Zm11.6-1.7a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6ZM3 10.9h.1a2.6 2.6 0 0 0 5 0H17a.9.9 0 1 0 0-1.8H8.1a2.6 2.6 0 0 0-5 0H3a.9.9 0 1 0 0 1.8Zm2.6-1.7a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6ZM17 14.9h-4.9a2.6 2.6 0 0 0-5 0H3a.9.9 0 1 0 0 1.8h4.1a2.6 2.6 0 0 0 5 0H17a.9.9 0 1 0 0-1.8Zm-7.4 1.7a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6Z"/></svg></span>
           <div class="setting-copy"><label for="feed-controls">Sort &amp; filter on feeds</label><p id="feed-controls-desc">Replaces Reddit’s sort and view menus on Home, Popular, All, communities and custom feeds with one menu that also filters by post type, flair, community and posts awaiting approval. Off keeps Reddit’s own.</p></div>
           <input class="switch" type="checkbox" id="feed-controls" data-setting="feedControls" aria-describedby="feed-controls-desc">
         </div>
         <div class="setting-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8 5H5a5 5 0 0 0 0 10h3v-2H5a3 3 0 0 1 0-6h3V5Zm4 0v2h3a3 3 0 0 1 0 6h-3v2h3a5 5 0 0 0 0-10h-3ZM5 9v2h10V9H5Z"/></svg></span>
-          <div class="setting-copy"><label for="clean-share-links">Clean shared links</label><p id="clean-share-links-desc">Copy post and comment links without Reddit’s tracking parameters.</p></div>
-          <input class="switch" type="checkbox" id="clean-share-links" data-setting="cleanShareLinks" aria-describedby="clean-share-links-desc">
-        </div>
-        <div class="setting-row" data-keywords="translate language tl original">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 4.2h7.6v1.6H7.8a8.9 8.9 0 0 1-1.9 4.5c.6.6 1.3 1.1 2 1.5l-.8 1.5a10 10 0 0 1-2.3-1.8 10.6 10.6 0 0 1-2.2 1.6l-.8-1.5a8.8 8.8 0 0 0 2-1.4A9.2 9.2 0 0 1 2.4 7h1.8c.2.8.6 1.5 1 2.1.5-.9.9-2 1-3.3H3V4.2Zm9.7 1.3h1.8l3.7 10.2h-1.8l-.8-2.3h-4l-.8 2.3H9l3.7-10.2Zm.9 2.4L12.1 12h3l-1.5-4.1Z"/></svg></span>
-          <div class="setting-copy"><label for="stop-auto-translation">Stop auto-translation</label><p id="stop-auto-translation-desc">Remove Reddit’s ?tl= translation parameter so posts open in their original language.</p></div>
-          <input class="switch" type="checkbox" id="stop-auto-translation" data-setting="stopAutoTranslation" aria-describedby="stop-auto-translation-desc">
-        </div>
-      </section>
-
-      <!-- 2.1b Comments & Reading -->
-      <section class="card" aria-labelledby="comments-heading">
-        <div class="card-heading"><h2 id="comments-heading">Comments &amp; Reading</h2><span class="group-count"></span></div>
-        <div class="setting-row" data-keywords="rainbow colors nesting depth lines">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 3h1.8v14H3.5V3Zm4 2.5h1.8v11.5H7.5V5.5Zm4 2.5h1.8v9h-1.8V8Zm4 2.5h1.8v6.5h-1.8v-6.5Z"/></svg></span>
-          <div class="setting-copy"><label for="comment-threadlines">Color-coded threadlines</label><p id="comment-threadlines-desc">Color nested comment indent bars by depth to make deep branches easier to follow.</p></div>
-          <button id="comment-threadlines" class="setting-choice" type="button" data-choice="commentThreadlines" data-default="off" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-threadlines-menu" aria-describedby="comment-threadlines-desc" disabled><span data-choice-value>Off</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="comment-threadlines-menu" class="setting-menu" role="menu" aria-label="Color-coded threadlines" hidden>
-            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="true">Off (Reddit default)</button>
-            <button type="button" role="menuitemradio" data-value="classic" data-short="Classic" aria-checked="false">Classic</button>
-            <button type="button" role="menuitemradio" data-value="muted" data-short="Muted" aria-checked="false">Muted</button>
-            <button type="button" role="menuitemradio" data-value="autumn" data-short="Autumn" aria-checked="false">Autumn</button>
-          </div>
-        </div>
-        <div class="setting-row" data-requires-choice="comment-threadlines" data-requires-not="off" data-level="2" data-keywords="colorblind cvd okabe-ito accessible">
-          <div class="setting-copy"><label for="comment-threadlines-cvd">Color-vision-safe palette</label><p id="comment-threadlines-cvd-desc">Use the Okabe-Ito high-distinctiveness palette for nested threadlines.</p></div>
-          <input class="switch" type="checkbox" id="comment-threadlines-cvd" data-setting="commentThreadlinesCvd" data-count="exclude" aria-describedby="comment-threadlines-cvd-desc">
-        </div>
-        <div class="setting-row" data-keywords="next previous navigator root sibling thread" data-conflicts="smooth-comments:scoped:Reveals skipped comments automatically when paired with">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m10 3.2 4.8 4.8-1.3 1.3-2.6-2.6v6.6l2.6-2.6 1.3 1.3L10 16.8 5.2 12l1.3-1.3 2.6 2.6V6.7L6.5 9.3 5.2 8 10 3.2Z"/></svg></span>
-          <div class="setting-copy"><label for="comment-jump">Comment jump buttons</label><p id="comment-jump-desc">Show a floating pill on post pages to jump between top-level comments and sibling branches.</p></div>
-          <button id="comment-jump" class="setting-choice" type="button" data-choice="commentJump" data-default="off" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-jump-menu" aria-describedby="comment-jump-desc" disabled><span data-choice-value>Off</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="comment-jump-menu" class="setting-menu" role="menu" aria-label="Comment jump buttons" hidden>
-            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="true">Off</button>
-            <button type="button" role="menuitemradio" data-value="easy" data-short="Easy" aria-checked="false">Easy — Next / previous thread</button>
-            <button type="button" role="menuitemradio" data-value="pro" data-short="Pro" aria-checked="false">Pro — Threads + sibling depth</button>
-          </div>
-        </div>
-        <div class="setting-row" data-requires-choice="comment-jump" data-requires-not="off" data-level="2" data-keywords="left right thumb dock position">
-          <div class="setting-copy"><label for="comment-jump-side">Jump buttons side</label><p id="comment-jump-side-desc">Choose which bottom corner holds the floating jump buttons.</p></div>
-          <button id="comment-jump-side" class="setting-choice" type="button" data-choice="commentJumpSide" data-default="right" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-jump-side-menu" aria-describedby="comment-jump-side-desc" disabled><span data-choice-value>Right</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="comment-jump-side-menu" class="setting-menu" role="menu" aria-label="Jump buttons side" hidden>
-            <button type="button" role="menuitemradio" data-value="right" data-short="Right" aria-checked="true">Right</button>
-            <button type="button" role="menuitemradio" data-value="left" data-short="Left" aria-checked="false">Left</button>
-          </div>
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1.5 3 4.3v5.2c0 4.2 2.9 7.8 7 9 4.1-1.2 7-4.8 7-9V4.3l-7-2.8Zm5.2 8c0 3.2-2.1 6-5.2 7.1-3.1-1.1-5.2-3.9-5.2-7.1V5.5L10 3.4l5.2 2.1v4Zm-6.1 1.4L7.4 9.2 6.1 10.5l3 3 5-5-1.3-1.3-3.7 3.7Z"/></svg></span>
+          <div class="setting-copy"><label for="mod-unapproved-filter">Awaiting approval filter</label><p id="mod-unapproved-filter-desc">Show posts held for review and not yet approved in any community: your mod queue where you moderate, otherwise Arctic Shift (needs Use the archive).</p></div>
+          <input class="switch" type="checkbox" id="mod-unapproved-filter" data-setting="modUnapprovedFilter" aria-describedby="mod-unapproved-filter-desc">
         </div>
         <div class="setting-row" data-keywords="scroll top floating button" data-conflicts="comment-jump:scoped:Combines into one pill with">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 3.5h12v1.8H4V3.5Zm6 3.1 4.8 4.8-1.3 1.3-2.6-2.6v6.9H9.1v-6.9l-2.6 2.6-1.3-1.3L10 6.6Z"/></svg></span>
           <div class="setting-copy"><label for="back-to-top">Back to top button</label><p id="back-to-top-desc">Show a quick Back to top button after scrolling down feeds and comment threads.</p></div>
           <input class="switch" type="checkbox" id="back-to-top" data-setting="backToTop" aria-describedby="back-to-top-desc">
         </div>
-        <div class="setting-row" data-keywords="automoderator stickied bot pinned preview">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2.2a1.2 1.2 0 0 1 1.2 1.2V5h2.3A2.5 2.5 0 0 1 16 7.5v6a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 13.5v-6A2.5 2.5 0 0 1 6.5 5h2.3V3.4A1.2 1.2 0 0 1 10 2.2ZM7.4 9.5a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm5.2 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm-5.1 3.5h5v1.4h-5V13Z"/></svg></span>
-          <div class="setting-copy"><label for="collapse-automod">Auto-collapse AutoMod &amp; pinned bots</label><p id="collapse-automod-desc">Collapse AutoModerator and pinned bot notices with a one-line preview beside the header.</p></div>
-          <input class="switch" type="checkbox" id="collapse-automod" data-setting="collapseAutoMod" aria-describedby="collapse-automod-desc">
-        </div>
-        <div class="setting-row" data-keywords="replies nested top-level threads">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 4.2h14V6H3V4.2Zm3 4h11V10H6V8.2Zm0 4h8V14H6v-1.8ZM3 16h14v1.8H3V16Z"/></svg></span>
-          <div class="setting-copy"><label for="collapse-child-comments">Collapse child comments</label><p id="collapse-child-comments-desc">Collapse nested replies by default so only top-level comments start expanded (except comment permalinks).</p></div>
-          <input class="switch" type="checkbox" id="collapse-child-comments" data-setting="collapseChildComments" aria-describedby="collapse-child-comments-desc">
-        </div>
-        <div class="setting-row" data-keywords="expand replies load more comments" data-conflicts="collapse-child-comments:scoped:Loads top-level batches only while paired with">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.2a.9.9 0 0 1 .9.9v5h5a.9.9 0 0 1 0 1.8h-5v5a.9.9 0 0 1-1.8 0v-5h-5a.9.9 0 0 1 0-1.8h5v-5a.9.9 0 0 1 .9-.9Z"/></svg></span>
-          <div class="setting-copy"><label for="auto-load-more-comments">Auto-load more comments</label><p id="auto-load-more-comments-desc">Automatically trigger “View more comments” links near the viewport with built-in rate limiting.</p></div>
-          <input class="switch" type="checkbox" id="auto-load-more-comments" data-setting="autoLoadMoreComments" aria-describedby="auto-load-more-comments-desc">
-        </div>
-        <div class="setting-row" data-keywords="ctrl enter submit toolbar draft autosave">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M13.9 2.6a2.1 2.1 0 0 1 3 3l-8.9 8.9-3.9.9.9-3.9 8.9-8.9Zm-1.7 3.7L5.9 12.6l-.4 1.6 1.6-.4 6.3-6.3-1.2-1.2Z"/></svg></span>
-          <div class="setting-copy"><label for="better-composer">Better comment composer</label><p id="better-composer-desc">Auto-open the formatting bar, submit with Ctrl/Cmd+Enter, and keep per-thread session drafts.</p></div>
-          <input class="switch" type="checkbox" id="better-composer" data-setting="betterComposer" aria-describedby="better-composer-desc">
-        </div>
-      </section>
-
-      <!-- 2.2 Performance -->
-      <section class="card" aria-labelledby="performance-heading">
-        <div class="card-heading"><h2 id="performance-heading">Performance</h2><span class="group-count"></span></div>
         <div class="setting-row">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M11.3 1.8a.8.8 0 0 1 .7.92L10.8 8h4.5a.8.8 0 0 1 .64 1.28l-7 9.2a.8.8 0 0 1-1.42-.65L8.9 12H4.7a.8.8 0 0 1-.64-1.28l6.6-8.68a.8.8 0 0 1 .64-.24Z"/></svg></span>
           <div class="setting-copy"><label for="smooth-feeds">Smooth scrolling</label><p id="smooth-feeds-desc">Reuse page measurements while scrolling and skip drawing far off-screen content on desktop.</p></div>
@@ -207,7 +110,87 @@
         </div>
       </section>
 
-      <!-- 2.3 Videos & Embeds -->
+      <!-- Posts & Comments -->
+      <section class="card" aria-labelledby="posts-heading">
+        <div class="card-heading"><h2 id="posts-heading">Posts &amp; Comments</h2><span class="group-count"></span></div>
+        <div class="sub-heading">Posts</div>
+        <div class="setting-row">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2.5a.9.9 0 0 1 .9.9v7.76l2.46-2.46a.9.9 0 1 1 1.28 1.28l-4 4a.9.9 0 0 1-1.28 0l-4-4a.9.9 0 0 1 1.28-1.28l2.46 2.46V3.4a.9.9 0 0 1 .9-.9ZM3.4 15.2h13.2a.9.9 0 0 1 0 1.8H3.4a.9.9 0 0 1 0-1.8Z"/></svg></span>
+          <div class="setting-copy"><label for="download-media">Download media</label><p id="download-media-desc">Add a download option for images, galleries, GIFs, and videos on Reddit posts.</p></div>
+          <input class="switch" type="checkbox" id="download-media" data-setting="downloadMedia" aria-describedby="download-media-desc">
+        </div>
+        <div class="setting-row">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8 5H5a5 5 0 0 0 0 10h3v-2H5a3 3 0 0 1 0-6h3V5Zm4 0v2h3a3 3 0 0 1 0 6h-3v2h3a5 5 0 0 0 0-10h-3ZM5 9v2h10V9H5Z"/></svg></span>
+          <div class="setting-copy"><label for="clean-share-links">Clean shared links</label><p id="clean-share-links-desc">Copy post and comment links without Reddit’s tracking parameters.</p></div>
+          <input class="switch" type="checkbox" id="clean-share-links" data-setting="cleanShareLinks" aria-describedby="clean-share-links-desc">
+        </div>
+        <div class="setting-row" data-keywords="translate language tl original">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 4.2h7.6v1.6H7.8a8.9 8.9 0 0 1-1.9 4.5c.6.6 1.3 1.1 2 1.5l-.8 1.5a10 10 0 0 1-2.3-1.8 10.6 10.6 0 0 1-2.2 1.6l-.8-1.5a8.8 8.8 0 0 0 2-1.4A9.2 9.2 0 0 1 2.4 7h1.8c.2.8.6 1.5 1 2.1.5-.9.9-2 1-3.3H3V4.2Zm9.7 1.3h1.8l3.7 10.2h-1.8l-.8-2.3h-4l-.8 2.3H9l3.7-10.2Zm.9 2.4L12.1 12h3l-1.5-4.1Z"/></svg></span>
+          <div class="setting-copy"><label for="stop-auto-translation">Stop auto-translation</label><p id="stop-auto-translation-desc">Remove Reddit’s ?tl= translation parameter so posts open in their original language.</p></div>
+          <input class="switch" type="checkbox" id="stop-auto-translation" data-setting="stopAutoTranslation" aria-describedby="stop-auto-translation-desc">
+        </div>
+        <div class="setting-row">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.6 3H3.4A2.4 2.4 0 001 5.4v2.2a.9.9 0 00.9.9 1.5 1.5 0 010 3 .9.9 0 00-.9.9v2.2A2.4 2.4 0 003.4 17h13.2a2.4 2.4 0 002.4-2.4v-2.2a.9.9 0 00-.9-.9 1.5 1.5 0 010-3 .9.9 0 00.9-.9V5.4A2.4 2.4 0 0016.6 3Zm.6 4.26a3.3 3.3 0 000 5.48v1.86a.6.6 0 01-.6.6H3.4a.6.6 0 01-.6-.6v-1.86a3.3 3.3 0 000-5.48V5.4a.6.6 0 01.6-.6h13.2a.6.6 0 01.6.6v1.86Z"/></svg></span>
+          <div class="setting-copy"><label for="raffles">Raffles</label><p id="raffles-desc">Pick winners from a post’s ⋯ menu. Pointing at a menu asks redditraffler.com whether that post was drawn. Public draws also send the post link and rules.</p></div>
+          <input class="switch" type="checkbox" id="raffles" data-setting="raffles" aria-describedby="raffles-desc">
+        </div>
+        <div class="sub-heading">Comments</div>
+        <div class="setting-row" data-keywords="rainbow colors nesting depth lines">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 3h1.8v14H3.5V3Zm4 2.5h1.8v11.5H7.5V5.5Zm4 2.5h1.8v9h-1.8V8Zm4 2.5h1.8v6.5h-1.8v-6.5Z"/></svg></span>
+          <div class="setting-copy"><label for="comment-threadlines">Color-coded threadlines</label><p id="comment-threadlines-desc">Color nested comment indent bars by depth to make deep branches easier to follow.</p></div>
+          <button id="comment-threadlines" class="setting-choice" type="button" data-choice="commentThreadlines" data-default="off" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-threadlines-menu" aria-describedby="comment-threadlines-desc" disabled><span data-choice-value>Off</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="comment-threadlines-menu" class="setting-menu" role="menu" aria-label="Color-coded threadlines" hidden>
+            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="true">Off (Reddit default)</button>
+            <button type="button" role="menuitemradio" data-value="classic" data-short="Classic" aria-checked="false">Classic</button>
+            <button type="button" role="menuitemradio" data-value="muted" data-short="Muted" aria-checked="false">Muted</button>
+            <button type="button" role="menuitemradio" data-value="autumn" data-short="Autumn" aria-checked="false">Autumn</button>
+          </div>
+        </div>
+        <div class="setting-row" data-requires-choice="comment-threadlines" data-requires-not="off" data-level="2" data-keywords="colorblind cvd okabe-ito accessible">
+          <div class="setting-copy"><label for="comment-threadlines-cvd">Color-vision-safe palette</label><p id="comment-threadlines-cvd-desc">Use the Okabe-Ito high-distinctiveness palette for nested threadlines.</p></div>
+          <input class="switch" type="checkbox" id="comment-threadlines-cvd" data-setting="commentThreadlinesCvd" data-count="exclude" aria-describedby="comment-threadlines-cvd-desc">
+        </div>
+        <div class="setting-row" data-keywords="next previous navigator root sibling thread" data-conflicts="smooth-comments:scoped:Reveals skipped comments automatically when paired with">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m10 3.2 4.8 4.8-1.3 1.3-2.6-2.6v6.6l2.6-2.6 1.3 1.3L10 16.8 5.2 12l1.3-1.3 2.6 2.6V6.7L6.5 9.3 5.2 8 10 3.2Z"/></svg></span>
+          <div class="setting-copy"><label for="comment-jump">Comment jump buttons</label><p id="comment-jump-desc">Show a floating pill on post pages to jump between top-level comments and sibling branches.</p></div>
+          <button id="comment-jump" class="setting-choice" type="button" data-choice="commentJump" data-default="off" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-jump-menu" aria-describedby="comment-jump-desc" disabled><span data-choice-value>Off</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="comment-jump-menu" class="setting-menu" role="menu" aria-label="Comment jump buttons" hidden>
+            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="true">Off</button>
+            <button type="button" role="menuitemradio" data-value="easy" data-short="Easy" aria-checked="false">Easy — Next / previous thread</button>
+            <button type="button" role="menuitemradio" data-value="pro" data-short="Pro" aria-checked="false">Pro — Threads + sibling depth</button>
+          </div>
+        </div>
+        <div class="setting-row" data-requires-choice="comment-jump" data-requires-not="off" data-level="2" data-keywords="left right thumb dock position">
+          <div class="setting-copy"><label for="comment-jump-side">Jump buttons side</label><p id="comment-jump-side-desc">Choose which bottom corner holds the floating jump buttons.</p></div>
+          <button id="comment-jump-side" class="setting-choice" type="button" data-choice="commentJumpSide" data-default="right" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-jump-side-menu" aria-describedby="comment-jump-side-desc" disabled><span data-choice-value>Right</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="comment-jump-side-menu" class="setting-menu" role="menu" aria-label="Jump buttons side" hidden>
+            <button type="button" role="menuitemradio" data-value="right" data-short="Right" aria-checked="true">Right</button>
+            <button type="button" role="menuitemradio" data-value="left" data-short="Left" aria-checked="false">Left</button>
+          </div>
+        </div>
+        <div class="setting-row" data-keywords="automoderator stickied bot pinned preview">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2.2a1.2 1.2 0 0 1 1.2 1.2V5h2.3A2.5 2.5 0 0 1 16 7.5v6a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 13.5v-6A2.5 2.5 0 0 1 6.5 5h2.3V3.4A1.2 1.2 0 0 1 10 2.2ZM7.4 9.5a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm5.2 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm-5.1 3.5h5v1.4h-5V13Z"/></svg></span>
+          <div class="setting-copy"><label for="collapse-automod">Auto-collapse AutoMod &amp; pinned bots</label><p id="collapse-automod-desc">Collapse AutoModerator and pinned bot notices with a one-line preview beside the header.</p></div>
+          <input class="switch" type="checkbox" id="collapse-automod" data-setting="collapseAutoMod" aria-describedby="collapse-automod-desc">
+        </div>
+        <div class="setting-row" data-keywords="replies nested top-level threads">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 4.2h14V6H3V4.2Zm3 4h11V10H6V8.2Zm0 4h8V14H6v-1.8ZM3 16h14v1.8H3V16Z"/></svg></span>
+          <div class="setting-copy"><label for="collapse-child-comments">Collapse child comments</label><p id="collapse-child-comments-desc">Collapse nested replies by default so only top-level comments start expanded (except comment permalinks).</p></div>
+          <input class="switch" type="checkbox" id="collapse-child-comments" data-setting="collapseChildComments" aria-describedby="collapse-child-comments-desc">
+        </div>
+        <div class="setting-row" data-keywords="expand replies load more comments" data-conflicts="collapse-child-comments:scoped:Loads top-level batches only while paired with">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.2a.9.9 0 0 1 .9.9v5h5a.9.9 0 0 1 0 1.8h-5v5a.9.9 0 0 1-1.8 0v-5h-5a.9.9 0 0 1 0-1.8h5v-5a.9.9 0 0 1 .9-.9Z"/></svg></span>
+          <div class="setting-copy"><label for="auto-load-more-comments">Auto-load more comments</label><p id="auto-load-more-comments-desc">Automatically trigger “View more comments” links near the viewport with built-in rate limiting.</p></div>
+          <input class="switch" type="checkbox" id="auto-load-more-comments" data-setting="autoLoadMoreComments" aria-describedby="auto-load-more-comments-desc">
+        </div>
+        <div class="setting-row" data-keywords="ctrl enter submit toolbar draft autosave">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M13.9 2.6a2.1 2.1 0 0 1 3 3l-8.9 8.9-3.9.9.9-3.9 8.9-8.9Zm-1.7 3.7L5.9 12.6l-.4 1.6 1.6-.4 6.3-6.3-1.2-1.2Z"/></svg></span>
+          <div class="setting-copy"><label for="better-composer">Better comment composer</label><p id="better-composer-desc">Auto-open the formatting bar, submit with Ctrl/Cmd+Enter, and keep per-thread session drafts.</p></div>
+          <input class="switch" type="checkbox" id="better-composer" data-setting="betterComposer" aria-describedby="better-composer-desc">
+        </div>
+      </section>
+
+      <!-- Videos & Embeds -->
       <section class="card" id="videos-card" aria-labelledby="videos-heading">
         <div class="card-heading">
           <h2 id="videos-heading">Videos &amp; Embeds</h2>
@@ -313,8 +296,8 @@
         <div class="sub-heading" id="embed-controls-heading" hidden>Embed Controls</div>
         <div class="setting-row" id="direct-embed-row" hidden>
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 7H1v6h3l5 4V3L4 7Zm7 .8a3 3 0 0 1 0 4.4l1.2 1.2a4.7 4.7 0 0 0 0-6.8L11 7.8Zm2.4-2.4a6.5 6.5 0 0 1 0 9.2l1.2 1.2a8.2 8.2 0 0 0 0-11.6l-1.2 1.2Z"/></svg></span>
-          <div class="setting-copy"><label for="direct-embed-controls">Direct embed controls</label><p id="direct-embed-status" role="status">Allow in-place sound, controls and link blocking on video players embedded in Reddit posts.</p><button id="direct-embed-revoke" class="link-action" type="button" hidden>Revoke access</button></div>
-          <button id="direct-embed-controls" class="permission-action" type="button" data-granted="false" aria-describedby="direct-embed-status">Grant access</button>
+          <div class="setting-copy"><label for="direct-embed-controls">Direct embed controls</label><p id="direct-embed-desc">Control sound, playback and links inside players from other sites. Your browser asks first.</p><p id="direct-embed-status" class="access-status" role="status"></p><button id="direct-embed-more" class="link-action" type="button" hidden>Allow more players</button></div>
+          <input class="switch" type="checkbox" id="direct-embed-controls" data-granted="false" aria-describedby="direct-embed-desc">
         </div>
 
         <div class="setting-row" data-requires-permission="direct-embed-controls" data-level="2">
@@ -384,7 +367,7 @@
         </div>
       </section>
 
-      <!-- 2.4 Mobile Web (hidden on desktop) -->
+      <!-- Mobile Web -->
       <section class="card" id="mobile-web-card" data-device="touch" aria-labelledby="mobile-heading">
         <div class="card-heading"><h2 id="mobile-heading">Mobile Web</h2><span class="group-count"></span></div>
         <div class="setting-row">
@@ -460,29 +443,50 @@
         </div>
       </section>
 
-      <!-- 2.5 Tools & Moderation -->
-      <section class="card" aria-labelledby="tools-heading">
-        <div class="card-heading"><h2 id="tools-heading">Tools &amp; Moderation</h2><span class="group-count"></span></div>
+      <!-- Chat -->
+      <section class="card" aria-labelledby="chat-settings-heading">
+        <div class="card-heading"><h2 id="chat-settings-heading">Chat</h2><span class="group-count"></span></div>
         <div class="setting-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.6 3H3.4A2.4 2.4 0 001 5.4v2.2a.9.9 0 00.9.9 1.5 1.5 0 010 3 .9.9 0 00-.9.9v2.2A2.4 2.4 0 003.4 17h13.2a2.4 2.4 0 002.4-2.4v-2.2a.9.9 0 00-.9-.9 1.5 1.5 0 010-3 .9.9 0 00.9-.9V5.4A2.4 2.4 0 0016.6 3Zm.6 4.26a3.3 3.3 0 000 5.48v1.86a.6.6 0 01-.6.6H3.4a.6.6 0 01-.6-.6v-1.86a3.3 3.3 0 000-5.48V5.4a.6.6 0 01.6-.6h13.2a.6.6 0 01.6.6v1.86Z"/></svg></span>
-          <div class="setting-copy"><label for="raffles">Raffles</label><p id="raffles-desc">Pick winners from a post’s ⋯ menu. Public draws send the post link and rules to redditraffler.com.</p></div>
-          <input class="switch" type="checkbox" id="raffles" data-setting="raffles" aria-describedby="raffles-desc">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1.5a8.5 8.5 0 0 0-8.5 8.5c0 1.84.74 3.38 1.83 4.68l-2.55 2.55a.74.74 0 0 0 .53 1.27H10a8.5 8.5 0 0 0 0-17Zm0 15.3H6.38c-.94 0-1.8.05-2.88.13l-.07-.18c.75-.6 1.48-1.27 2.2-1.97l-.99-1.2A6.5 6.5 0 0 1 3.2 10a6.8 6.8 0 1 1 6.8 6.8Z"/></svg></span>
+          <div class="setting-copy"><label for="chat-search">Chat search</label><p id="chat-search-desc">Search your chats and save loaded messages on this device. Turning off pauses saving and keeps what is saved.</p></div>
+          <input class="switch" type="checkbox" id="chat-search" data-setting="chatSearch" aria-describedby="chat-search-desc">
         </div>
-        <div class="setting-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2.5a.9.9 0 0 1 .9.9v7.76l2.46-2.46a.9.9 0 1 1 1.28 1.28l-4 4a.9.9 0 0 1-1.28 0l-4-4a.9.9 0 0 1 1.28-1.28l2.46 2.46V3.4a.9.9 0 0 1 .9-.9ZM3.4 15.2h13.2a.9.9 0 0 1 0 1.8H3.4a.9.9 0 0 1 0-1.8Z"/></svg></span>
-          <div class="setting-copy"><label for="download-media">Download media</label><p id="download-media-desc">Add a download option for images, galleries, GIFs, and videos on Reddit posts.</p></div>
-          <input class="switch" type="checkbox" id="download-media" data-setting="downloadMedia" aria-describedby="download-media-desc">
-        </div>
-        <div class="setting-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1.5 3 4.3v5.2c0 4.2 2.9 7.8 7 9 4.1-1.2 7-4.8 7-9V4.3l-7-2.8Zm5.2 8c0 3.2-2.1 6-5.2 7.1-3.1-1.1-5.2-3.9-5.2-7.1V5.5L10 3.4l5.2 2.1v4Zm-6.1 1.4L7.4 9.2 6.1 10.5l3 3 5-5-1.3-1.3-3.7 3.7Z"/></svg></span>
-          <div class="setting-copy"><label for="mod-unapproved-filter">Awaiting approval filter</label><p id="mod-unapproved-filter-desc">Show posts held for review and not yet approved in any community: your mod queue where you moderate, otherwise Arctic Shift (needs Use the archive).</p></div>
-          <input class="switch" type="checkbox" id="mod-unapproved-filter" data-setting="modUnapprovedFilter" aria-describedby="mod-unapproved-filter-desc">
+        <div class="setting-row" data-keywords="chat sync poll updates realtime faster background tab">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M11.3 1.8 4.4 11h4.8l-.8 7.2 7.2-9.4h-4.9l.6-7Z"/></svg></span>
+          <div class="setting-copy"><label for="faster-chat-sync">Faster chat updates</label><p id="faster-chat-sync-desc">Keep Reddit’s chat connection warm across brief tab switches (60 s) and recover stalled polls in 10 s instead of 30 s. Uses Reddit’s own sync loop.</p></div>
+          <input class="switch" type="checkbox" id="faster-chat-sync" data-setting="fasterChatSync" aria-describedby="faster-chat-sync-desc">
         </div>
       </section>
 
-      <!-- 2.6 Your Removed Content -->
-      <section class="card" aria-labelledby="removal-settings-heading">
-        <div class="card-heading"><h2 id="removal-settings-heading">Your Removed Content</h2><span class="group-count"></span></div>
+      <!-- Profiles & History -->
+      <section class="card" aria-labelledby="profiles-heading">
+        <div class="card-heading"><h2 id="profiles-heading">Profiles &amp; History</h2><span class="group-count"></span></div>
+        <div class="setting-row">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8.5 2a6.5 6.5 0 0 1 5.18 10.43l3.94 3.95a.9.9 0 0 1-1.27 1.27l-3.95-3.94A6.5 6.5 0 1 1 8.5 2Zm0 1.8a4.7 4.7 0 1 0 0 9.4 4.7 4.7 0 0 0 0-9.4Z"/></svg></span>
+          <div class="setting-copy"><label for="post-discovery">Profile search &amp; hidden activity</label><p id="post-discovery-desc">Search profiles and your activity, find hidden posts, and browse banned communities.</p></div>
+          <input class="switch" type="checkbox" id="post-discovery" data-setting="postDiscovery" aria-describedby="post-discovery-desc">
+        </div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
+          <div class="setting-copy"><label for="blocked-profiles">View profiles that blocked you</label><p id="blocked-profiles-desc">Detect when an account has blocked you and show their public signed-out profile (Chromium). Optional archive results require Use the archive.</p></div>
+          <input class="switch" type="checkbox" id="blocked-profiles" data-setting="blockedProfiles" aria-describedby="blocked-profiles-desc">
+        </div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-chromium-only="true">
+          <div class="setting-copy"><label for="signed-out-search">Signed-out comment search</label><p id="signed-out-search-desc">Also search a profile’s comments as a signed-out visitor (Chromium), to find ones Reddit leaves out of the profile. Never uses your account.</p></div>
+          <input class="switch" type="checkbox" id="signed-out-search" data-setting="signedOutSearch" aria-describedby="signed-out-search-desc">
+        </div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2">
+          <div class="setting-copy"><label for="history-limit">History length</label><p id="history-limit-desc">Keep more future views on this device. Reddit’s 20 restores the native list and clears recorded views.</p></div>
+          <button id="history-limit" class="setting-choice" type="button" data-choice="historyLimit" data-default="20" data-value-type="number" data-count="exclude" data-menu-width="164" aria-haspopup="menu" aria-expanded="false" aria-controls="history-limit-menu" aria-describedby="history-limit-desc" disabled><span data-choice-value>20</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="history-limit-menu" class="setting-menu" role="menu" aria-label="History length" hidden>
+            <button type="button" role="menuitemradio" data-value="20" data-short="20" aria-checked="true">20</button>
+            <button type="button" role="menuitemradio" data-value="100" data-short="100" aria-checked="false">100 posts</button>
+            <button type="button" role="menuitemradio" data-value="500" data-short="500" aria-checked="false">500 posts</button>
+            <button type="button" role="menuitemradio" data-value="1000" data-short="1,000" aria-checked="false">1,000 posts</button>
+            <button type="button" role="menuitemradio" data-value="5000" data-short="5,000" aria-checked="false">5,000 posts</button>
+            <button type="button" role="menuitemradio" data-value="0" data-short="No limit" aria-checked="false">No limit</button>
+          </div>
+        </div>
+        <div class="sub-heading" id="removal-settings-heading">Your removed content</div>
         <div class="setting-row">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1.8a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4ZM9.1 6.2h1.8v4.8H9.1V6.2Zm0 6.4h1.8v1.8H9.1v-1.8Z"/></svg></span>
           <div class="setting-copy"><label for="own-removal">Check my posts and comments</label><p id="own-removal-desc">Show removal evidence while browsing Reddit. Archive evidence requires “Use the archive”. No checks with Reddit tabs closed.</p></div>
@@ -496,7 +500,7 @@
         <p id="removal-status" class="settings-status inline-status" role="status"></p>
       </section>
 
-      <!-- 2.7 Arctic Shift Archive -->
+      <!-- Arctic Shift Archive -->
       <section class="card" aria-labelledby="archive-heading">
         <div class="card-heading"><h2 id="archive-heading">Arctic Shift Archive</h2><span class="group-count"></span></div>
         <p class="group-note">Optional third-party archive. Off unless you turn it on.</p>
@@ -519,7 +523,7 @@
         </div>
       </section>
 
-      <!-- 2.8 Visual Search -->
+      <!-- Visual Search -->
       <section class="card" aria-labelledby="visual-search-heading">
         <div class="card-heading"><h2 id="visual-search-heading">Visual Search</h2><span class="group-count"></span></div>
         <p class="group-note">Optional third-party visual search powered by infini.wtf. Off unless you turn it on.</p>
@@ -554,17 +558,7 @@
 
     <div class="panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
       <section class="card chat-category" aria-labelledby="chat-heading">
-        <div class="card-heading"><h2 id="chat-heading">Chat search</h2><span class="category-hint">Saved on this device</span></div>
-        <div class="setting-row chat-toggle-row">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1.5a8.5 8.5 0 0 0-8.5 8.5c0 1.84.74 3.38 1.83 4.68l-2.55 2.55a.74.74 0 0 0 .53 1.27H10a8.5 8.5 0 0 0 0-17Zm0 15.3H6.38c-.94 0-1.8.05-2.88.13l-.07-.18c.75-.6 1.48-1.27 2.2-1.97l-.99-1.2A6.5 6.5 0 0 1 3.2 10a6.8 6.8 0 1 1 6.8 6.8Z"/></svg></span>
-          <div class="setting-copy"><label for="chat-search">Enable local chat search &amp; indexing</label><p id="chat-search-desc">Index loaded chat messages on this device. Turning off pauses capture without deleting saved history.</p></div>
-          <input class="switch" type="checkbox" id="chat-search" data-setting="chatSearch" aria-describedby="chat-search-desc">
-        </div>
-        <div class="setting-row" data-keywords="chat sync poll updates realtime faster background tab">
-          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M11.3 1.8 4.4 11h4.8l-.8 7.2 7.2-9.4h-4.9l.6-7Z"/></svg></span>
-          <div class="setting-copy"><label for="faster-chat-sync">Faster chat updates</label><p id="faster-chat-sync-desc">Keep Reddit’s chat connection warm across brief tab switches (60 s) and recover stalled polls in 10 s instead of 30 s. Uses Reddit’s own sync loop.</p></div>
-          <input class="switch" type="checkbox" id="faster-chat-sync" data-setting="fasterChatSync" aria-describedby="faster-chat-sync-desc">
-        </div>
+        <div class="card-heading"><h2 id="chat-heading">Saved chats</h2><span class="category-hint">Saved on this device</span></div>
         <div class="chat-intro-row">
           <p class="chat-intro">Search loaded messages across all chats. <span id="chat-paused-pill" class="badge badge-muted" hidden>Paused</span></p>
           <div class="cache-about" id="cache-about">

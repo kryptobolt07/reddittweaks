@@ -409,6 +409,8 @@ Verified: unit tests for V1–V3. Live: previews started on cold loads before an
 
 ## Direct embed controls for every provider (2026-11-23)
 
+Since 2026-11-30 the popup row is one switch and access can be given, removed and given again with Reddit open: `docs/popup-settings-spec.md`, 4. Where this section, the popup table above or D3–D4 say otherwise, that spec applies.
+
 User request: with Direct embed controls granted, no overlay for any embed provider, and the player's own controls (sound, seek bar, settings) usable without counting as a tap on the video.
 
 - **Providers:** the original players (RedGIFs, Vimeo, Streamable, Twitch, Embedly's wrapper) plus every other video provider Reddit embeds, directly or inside Embedly's wrapper: YouTube (including youtube-nocookie), Dailymotion, TikTok, Rumble, Kick, GIPHY, X, Facebook video, Instagram, Bilibili, Medal, Streamff, Streamja, Imgur albums and Gfycat. Only each provider's embed page counts (`RTEmbedHosts.playerOrigin`).
@@ -432,7 +434,8 @@ User request: with Direct embed controls granted, no overlay for any embed provi
 | D1 | Original grant only, YouTube preview | Unchanged: the transparent layer with a sound button, and no 3.5 s wait for a hello |
 | D2 | All providers granted, YouTube preview | No layer. The frame reports taps; YouTube's mute, seek bar and settings work in place and keep the player in the feed |
 | D3 | Grant more in the popup while a Reddit tab is open | The page re-reads the grant when the tab shows again; frames load with the script after a reload, since Chrome injects into new documents only |
-| D4 | Revoke | Every provider's scripts are unregistered; open tabs keep the old frames until refresh |
+| D4 | Revoke | Every provider's scripts are unregistered, and players in open tabs are let go at once (`detach`) |
+| D4b | Grant again, same tab | Players that hold the script answer `attach` with a hello; others are treated as players without it until they load again |
 | D5 | A granted frame previews before its hello arrives | No layer while the hello is on its way; the hello turns tap reporting on |
 | D6 | Reddit's own lite-youtube preview, YouTube granted | No layer. Its iframe is created on activation inside lite-youtube's shadow root, which the scan never registers, so its hello is matched by searching the embeds |
 

@@ -90,12 +90,13 @@ test('the phone bottom sheet keeps one raffle item and updates it with the menu 
  s.D.querySelector('button[aria-haspopup]').dispatchEvent(new s.W.Event('pointerdown',{bubbles:true,composed:true}));await flush();
  assert.equal(portal.querySelector('[data-rt-raffle="item"]').querySelector('.text-body-2').textContent,'View raffle results','the copied row gets the status too');
 });
-test('a failed settings read keeps raffles on and retries; the item is ensured as ⋯ is pressed; a created slot has no role',async t=>{
+test('a failed settings read never turns raffles on and is retried, and a later failure keeps what was known; the item is ensured as ⋯ is pressed; a created slot has no role',async t=>{
  let reads=0;const dom=new JSDOM(page().replace('<div slot="devvit-context-actions" role="menuitem"></div>',''),{url:'https://www.reddit.com/r/Alpha/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;let r;t.after(()=>{r?.destroy();W.close();});
  for(const file of ['post-model.js','feed-filters.js','raffle-model.js','raffle-ui.js'])W.eval(read(file));
- r=new W.RTRaffle.Raffle({observe:false,read:async()=>({}),raffler:noRaffle,readSettings:async()=>{reads++;if(reads===1)throw Error('worker asleep');return {raffles:false};}});await r.ready;await flush();
- const item=W.document.querySelector('[data-rt-raffle="item"]');assert.ok(item,'default on while settings are unknown');assert.equal(item.parentElement.hasAttribute('role'),false,'no menuitem inside a menuitem');
- await new Promise(res=>setTimeout(res,1100));await flush();assert.equal(reads,2,'retried');assert.equal(W.document.querySelector('[data-rt-raffle="item"]'),null,'the real setting applies once read');
+ r=new W.RTRaffle.Raffle({observe:false,read:async()=>({}),raffler:noRaffle,readSettings:async()=>{reads++;if(reads===1)throw Error('worker asleep');if(reads===3)throw Error('worker asleep');return {raffles:true};}});await r.ready;await flush();
+ assert.equal(W.document.querySelector('[data-rt-raffle="item"]'),null,'nothing while settings are unknown');
+ await new Promise(res=>setTimeout(res,1100));await flush();assert.equal(reads,2,'retried');const item=W.document.querySelector('[data-rt-raffle="item"]');assert.ok(item,'the real setting applies once read');assert.equal(item.parentElement.hasAttribute('role'),false,'no menuitem inside a menuitem');
+ await r.loadSettings();assert.equal(r.enabled,true,'a later failed read changes nothing');
  const s2=await ui(t);s2.item().remove();s2.D.querySelector('button[aria-haspopup]').dispatchEvent(new s2.W.Event('pointerdown',{bubbles:true,composed:true}));assert.ok(s2.item(),'re-added as the ⋯ button is pressed');
 });
 test('the ⋯ item is strictly single-line, shows Reddit’s skeleton until status is known, then the full wording',async t=>{

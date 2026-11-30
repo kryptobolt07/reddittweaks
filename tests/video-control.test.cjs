@@ -2147,7 +2147,10 @@ test('an extra provider’s frame is expected to drive itself only once that pro
  assert.equal(controller.grantedFrame(frame),false,'the original grant does not cover YouTube');assert.equal(controller.grantedFrame(vimeo),true);
  assert.equal(controller.expectDirect(frame),false);
  controller.setDirect({core:true,origins:['https://www.youtube.com']});
- assert.equal(controller.grantedFrame(frame),true);assert.equal(controller.expectDirect(frame),true);
+ assert.equal(controller.grantedFrame(frame),true);
+ assert.equal(controller.expectDirect(frame),false,'already loaded without the script: not waited for');
+ frame.dispatchEvent(new p.W.Event('load'));
+ assert.equal(controller.expectDirect(frame),true,'it has the script once it loads again');
  controller.setDirect({core:false,origins:[]});assert.equal(controller.directReady,false);assert.equal(controller.expectDirect(vimeo),false);
 });
 
@@ -2474,4 +2477,57 @@ test('a preview that ends, or that the reader takes over, hands Reddit’s playe
  assert.equal(p.video.paused,false);
  controller.stopHover();
  assert.deepEqual(events,['rt-prepare-feed-preview','rt-release-feed-preview']);
+});
+
+// Allow → revoke → allow again while the page stays open (docs/popup-settings-spec.md, A5 and A6).
+async function grantedEmbed(t){
+ const p=page(t),e=frameEmbed(p,'https://www.redgifs.com/ifr/example'),told=[];
+ const c=new p.W.RTVideoControl.Videos({readSettings:async()=>({embedStart:'preview',embedBlockLinks:'both',loopPolicy:'never'}),readPreference:async()=>true,readDirect:async()=>({core:true,origins:[]}),observe:false});
+ t.after(()=>c.destroy?.());
+ await c.ready;await flush();c.scan();
+ e.frame.contentWindow.postMessage=data=>told.push(data.rtMedia+(data.block===undefined?'':' '+data.block));
+ const say=(rtMedia,fields={})=>p.W.dispatchEvent(new p.W.MessageEvent('message',{data:{rtMedia,...fields},origin:'https://www.redgifs.com',source:e.frame.contentWindow}));
+ say('hello',{playing:false,rendered:true});
+ return {p,e,c,told,say,state:()=>c.frames.get(e.frame)};
+}
+test('removing access lets every controlled player go at once, and what it says afterwards is ignored',async t=>{
+ const s=await grantedEmbed(t);assert.equal(s.state().direct,true);
+ s.told.length=0;s.c.setDirect({core:false,origins:[]});
+ assert.ok(s.told.includes('detach'));
+ assert.equal(s.state().direct,false);assert.equal(s.c.held(s.state()),false);assert.equal(s.c.expectDirect(s.e.frame),false);
+ const progress=s.state().progress;s.say('progress',{time:5,muted:true});assert.equal(s.state().progress,progress);
+ s.told.length=0;s.c.setDirect({core:false,origins:[]});assert.deepEqual(s.told,[],'told once');
+});
+test('a running preview stops when access is removed',async t=>{
+ const s=await grantedEmbed(t);
+ s.c.ePreview={embed:s.e.node,card:s.e.node.closest('shreddit-post'),active:true,direct:true,frame:{frame:s.e.frame,src:s.e.frame.getAttribute('src'),kind:'direct',position:''}};
+ s.c.setDirect({core:false,origins:[]});
+ assert.equal(s.c.ePreview,null);assert.ok(s.told.indexOf('pause')>=0 && s.told.indexOf('pause')<s.told.indexOf('detach'),'paused while it still listens');
+});
+test('allowing again asks players on the page to answer; one without the script is not waited for, and nothing old is replayed',async t=>{
+ const s=await grantedEmbed(t);
+ s.c.setDirect({core:false,origins:[]});
+ s.c.command(s.e.frame,'play');
+ s.told.length=0;s.c.setDirect({core:true,origins:[]});
+ assert.deepEqual(s.told,['attach']);
+ assert.equal(s.c.held(s.state()),false,'until it answers it is treated as a player without the script');
+ s.told.length=0;s.say('hello',{playing:false,rendered:true});
+ assert.equal(s.state().direct,true);assert.equal(s.c.held(s.state()),true);
+ assert.equal(s.told.includes('play'),false,'a command from while it was off is gone');
+ for(let i=0;i<4;i++){s.c.setDirect({core:false,origins:[]});s.c.setDirect({core:true,origins:[]});}
+ s.told.length=0;s.say('hello');assert.equal(s.state().direct,true);assert.equal(s.told.filter(x=>x.startsWith('policy')).length,1,'one answer, one set of instructions');
+});
+test('removing only the newer players lets those go and keeps the others; no answer from the background changes nothing',async t=>{
+ const s=await grantedEmbed(t);
+ s.told.length=0;s.c.setDirect(null);s.c.setDirect(undefined);
+ assert.equal(s.state().direct,true);assert.deepEqual(s.told,[]);
+ s.c.setDirect({core:true,origins:['https://www.youtube.com']});s.c.setDirect({core:true,origins:[]});
+ assert.equal(s.state().direct,true);assert.deepEqual(s.told,[]);
+});
+test('the first answer about access is a starting point: players already on the page are not treated as given back',async t=>{
+ const p=page(t),e=frameEmbed(p,'https://www.redgifs.com/ifr/example');let answer;
+ const c=new p.W.RTVideoControl.Videos({readSettings:async()=>({embedStart:'preview'}),readPreference:async()=>true,readDirect:()=>new Promise(resolve=>{answer=resolve;}),observe:false});
+ c.frameState(e.frame);const told=[];e.frame.contentWindow.postMessage=data=>told.push(data.rtMedia);
+ answer({core:true,origins:[]});await c.ready;await flush();
+ assert.equal(told.includes('attach'),false);assert.equal(c.held(c.frames.get(e.frame)),true);
 });

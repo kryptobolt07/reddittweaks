@@ -1,0 +1,67 @@
+# Popup settings and browser access
+
+Status: expected behaviour fixed 2026-11-30, before the change. User report: Raffles should be off by default and sits in an odd place, as do other settings; the settings search box glows when clicked; Embed Controls shows two Revoke access buttons; in Firefox the popup stays open over the consent prompt; allowing, revoking and allowing again must work.
+
+Measured before the change (Firefox 161, real popup and prompt on a private display): the consent prompt opens at 802,80 (438×297) and the popup is at 855,81 (384×550), so they share one spot. A request made just before `window.close()` still shows its prompt and, once allowed, is granted; the popup's own promise is lost. `.link-action{display:inline-flex}` overrides `hidden`, so the second Revoke access showed in every state, even with nothing granted.
+
+## 1. Where settings are
+
+| Place | Contents | Why |
+|---|---|---|
+| Home | Accounts, Redaction, feature count | Things you do. Raffles is a setting, so it leaves Home |
+| Settings → Feeds | Sort & filter, Awaiting approval filter, Back to top button, Smooth scrolling (with its surfaces) | What changes a list of posts |
+| Settings → Posts & Comments | Posts: Download media, Clean shared links, Stop auto-translation, Raffles. Comments: threadlines, jump buttons, collapsing, auto-load, composer | What changes an open post or its menu |
+| Settings → Videos & Embeds | Unchanged order | |
+| Settings → Mobile Web | Unchanged, touch only | |
+| Settings → Chat | Chat search, Faster chat updates | They were in Data, away from every other switch |
+| Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: checks and counts | What concerns a profile or your own activity |
+| Settings → Archive, Visual Search | Unchanged | Outside services, last |
+| Data | Saved chats (totals, accounts, clearing), settings backup, search tips | Only what is stored |
+
+Every setting keeps its ID, stored value, dependencies and search words. No setting appears twice.
+
+## 2. Raffles
+
+- **Off by default.** Off: no row in any menu, and nothing is sent to RedditRaffler, pointing at `⋯` included (the worker refuses as well).
+- A stored choice is kept. Settings saved by earlier versions hold every value, so someone who changed any setting before has Raffles stored as on and keeps it.
+- A failed settings read never turns Raffles on.
+
+## 3. Settings search box
+
+Focus changes the border colour only: no outline ring, glow or movement, by mouse or keyboard. High-contrast mode keeps its outline.
+
+## 4. Direct embed controls
+
+One switch, like every other setting. It shows whether the browser has granted the original players; nothing else is stored.
+
+| | Transition | Expected |
+|---|---|---|
+| A1 | Off → on, allowed | Switch on, frame scripts registered, dependent options enabled, open Reddit tabs told. Players that load from then on are controlled; ones already on the page after a refresh, which the row says |
+| A2 | Off → on in Firefox's toolbar popup | The popup closes as it asks, so the prompt is visible. The background finishes A1. Opening the popup again shows On |
+| A3 | Denied or dismissed | Switch off, nothing registered or stored. Asking again works |
+| A4 | The popup closes for any reason while the prompt is open | Same result as if it had stayed |
+| A5 | On → off | No question. Every embed provider's access is removed, scripts unregistered, dependent options dim with their values kept. Players in open tabs are let go at once: links work, looping, volume and hold-for-2× return to the player's own, a running preview stops, and its script stays silent |
+| A6 | Off → on again, same tab, no refresh | Players that already hold the script answer again and are controlled, with no second script, listener or cover. Players that loaded while it was off need a refresh. Chrome allows again without asking; Firefox asks |
+| A7 | Repeated quickly | The switch waits while a change runs. Only the background registers or removes scripts, one change at a time, and it ends as the browser says |
+| A8 | Access changed in the browser's own settings | Same as A1 or A5 everywhere, an open popup included |
+| A9 | An older grant without the newer players | Switch on, plus one line offering **Allow more players**. The switch turns everything off. Never two ways to revoke |
+| A10 | A player's script asks to act after access was removed | The background refuses: it checks the player's own access, not only where the player is |
+| A11 | Extension update or browser start | Scripts are restored only for access still granted, and removed otherwise |
+| A12 | The browser has no permission API for this | The row and its dependants stay hidden, as before |
+
+## 5. Visual search
+
+Turning it on asks for access as before. In Firefox's toolbar popup the popup closes as it asks (as A2), and the background turns the setting on when access is allowed. Denied: it stays off. When everything is already allowed there is no prompt, and the popup stays. A request left unanswered for two minutes no longer turns anything on.
+
+## Evidence (2026-11-30)
+
+- Firefox 161, real popup and prompt: A1–A3, A5, A6 (three rounds), A8 and section 5, denied and allowed.
+- Chrome Dev, real prompt, popup opened as a tab, a made-up Reddit page with a made-up player left open: A1, A3, A5 and A6 (three rounds). Looping, link blocking and the block on new windows follow each change with no refresh. This run found the popup and the background registering scripts at once; only the background does now.
+- Unit tests: the rest, in `tests/access-broker.test.cjs`, `embed-player.test.cjs`, `video-control.test.cjs` and `tweaks-popup.test.cjs`.
+
+## Limits
+
+- Not tried with the real sites' players, on live Reddit, or with Chrome's toolbar popup itself.
+
+- Players that loaded while access was off get the script on refresh only: adding it to a running player could interrupt what you are watching.
+- Firefox for Android shows its prompt over the page and opens the popup as a tab, so nothing is closed there. Not verified on a device.

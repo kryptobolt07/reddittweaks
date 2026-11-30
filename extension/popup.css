@@ -49,13 +49,10 @@ svg{display:block}
 .secondary-action[hidden]{display:none}
 #cache-status:empty{display:none}
 .message-accounts{margin-top:8px}.message-accounts[hidden]{display:none}.message-accounts .account-caption{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.turn-on{flex:none;align-self:center;min-height:28px;margin:0;padding:0 12px;border:0;border-radius:999px;background:var(--link-bg);color:#fff;font:inherit;font-size:11.5px;font-weight:750;cursor:pointer}.turn-on:hover{filter:brightness(1.07)}.turn-on[hidden]{display:none}
 .inline-status{margin:0;padding-left:0;text-align:center}.inline-status:before{display:none}.inline-status:empty{display:none}
-.state-pill{padding:1px 7px;border-radius:999px;background:#e3f4ea;color:#17663a;font-size:10px;font-weight:750;letter-spacing:.2px}
-#raffles-home[data-state="off"] .state-pill{background:var(--surface);color:var(--muted)}
 .summary-card{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px}
 .feature-summary{margin:0;font-size:12px;font-weight:650}
-.link-action{display:inline-flex;align-items:center;gap:4px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:none;color:var(--link-text);font:inherit;font-size:12px;font-weight:750;cursor:pointer;transition:background .15s ease}.link-action:hover{background:var(--surface)}.link-action:disabled{opacity:.5;cursor:not-allowed}
+.link-action{display:inline-flex;align-items:center;gap:4px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:none;color:var(--link-text);font:inherit;font-size:12px;font-weight:750;cursor:pointer;transition:background .15s ease}.link-action:hover{background:var(--surface)}.link-action:disabled{opacity:.5;cursor:not-allowed}.link-action[hidden]{display:none}
 
 /* Cards & section headings */
 main{display:flex;flex-direction:column;gap:8px}
@@ -106,9 +103,9 @@ main{display:flex;flex-direction:column;gap:8px}
 .settings-search{position:relative;display:flex;align-items:center}
 .settings-search-icon{position:absolute;left:11px;display:grid;place-items:center;width:15px;height:15px;color:var(--muted);pointer-events:none}
 .settings-search-icon svg{width:15px;height:15px;fill:currentColor}
-.settings-search-input{width:100%;height:34px;min-height:34px;margin:0;padding:0 32px 0 32px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:12.5px;transition:border-color .15s ease,box-shadow .15s ease}
+.settings-search-input{width:100%;height:34px;min-height:34px;margin:0;padding:0 32px 0 32px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:12.5px;transition:border-color .15s ease}
 .settings-search-input::placeholder{color:var(--muted)}
-.settings-search-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.settings-search-input:focus{outline:0;border-color:var(--accent)}
 .settings-search-input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .settings-search-clear{position:absolute;right:5px;display:grid;place-items:center;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:50%;background:var(--surface);color:var(--muted);font:inherit;font-size:14px;line-height:1;cursor:pointer}
 .settings-search-clear:hover{color:var(--text);background:var(--line)}
@@ -148,14 +145,9 @@ main{display:flex;flex-direction:column;gap:8px}
 .switch:checked{background:var(--accent)}.switch:checked:after{transform:translateX(16px)}.switch:indeterminate:after{transform:translateX(8px)}.switch:disabled{opacity:.55;cursor:wait}
 .switch:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-/* Permission action button */
-.permission-action{flex:none;align-self:center;min-height:28px;margin:0;padding:4px 11px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .15s ease,border-color .15s ease,color .15s ease}
-.permission-action:hover{background:var(--surface)}
-.permission-action[data-granted="false"]{border-color:transparent;background:var(--link-bg);color:#fff}
-.permission-action[data-granted="false"]:hover{filter:brightness(1.07)}
-.permission-action[data-granted="true"]{border-color:var(--line);background:var(--surface);color:var(--muted)}
-.permission-action[data-granted="true"]:hover{border-color:var(--danger);color:var(--danger)}
-.permission-action:disabled{opacity:.55;cursor:wait}
+/* Optional access: what just changed, and an offer to add the rest */
+.access-status{font-weight:600}.access-status:empty{display:none}
+#direct-embed-more{margin:2px 0 0 -8px}
 
 /* Choice triggers & unified overlay menu */
 .setting-choice{display:flex;align-items:center;gap:5px;flex:none;align-self:center;min-height:28px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;font-size:11px;font-weight:650;cursor:pointer;white-space:nowrap;transition:background .15s ease,border-color .15s ease,color .15s ease}
@@ -181,7 +173,6 @@ main{display:flex;flex-direction:column;gap:8px}
 .settings-status-bar[data-inactive="true"]{visibility:hidden}
 
 /* Data / Chat tab */
-.chat-toggle-row{padding-top:4px;padding-bottom:10px;margin-bottom:8px;border-top:0;border-bottom:1px solid var(--line)}
 .chat-intro-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 10px}
 .chat-intro{min-width:0;margin:0;color:var(--muted);font-size:11px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .stats{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:12px;background:var(--surface);transition:opacity .15s ease}
@@ -220,7 +211,6 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   :root{--text:#eef1f3;--muted:#9fadb3;--surface:#1c2124;--card:#151a1c;--line:#2b3236;--page:#0e1113;--tile:#3a1d10;--accent-soft:#3a1d10;--danger:#ff8a75;--link-text:#ff6b35;--beta-bg:#382810;--beta-fg:#f5c16c;--mobile-bg:#18293d;--mobile-fg:#8fc1ff}
   .switch{--track:#6b7a80}.cache-actions button:hover{border-color:#46525a}
   .cache-popover,.setting-menu{box-shadow:0 10px 28px rgba(0,0,0,.5)}
-  .state-pill{background:#173a26;color:#7fd8a3}
   .tab[aria-selected="true"]{box-shadow:none}
 }
 
@@ -236,7 +226,7 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .switch{width:52px;height:32px}.switch:after{width:26px;height:26px}.switch:checked:after{transform:translateX(20px)}
   .cache-actions button{min-height:40px;font-size:12px}
   .setting-copy label{font-size:14px}.setting-copy p,.tool-copy p{font-size:12.5px}
-  .setting-row .setting-choice,.permission-action{min-height:40px;padding:6px 12px;font-size:13px}
+  .setting-row .setting-choice{min-height:40px;padding:6px 12px;font-size:13px}
   [aria-labelledby="videos-heading"] .setting-row .setting-choice{min-height:44px}
   .drawer-toggle{min-height:44px}
   .info-trigger{width:40px;height:40px;margin:-10px -10px -10px 0}
@@ -257,10 +247,11 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .switch:checked{background:Highlight;border-color:Highlight}.switch:checked:after{background:HighlightText}
   .switch.is-unavailable,.setting-row.is-inactive .switch{border-style:dashed}
   .chat-link,.link-action,.reset-action{border:1px solid LinkText;background:Canvas;color:LinkText}
-  .tab[aria-selected="true"],.primary-action,.permission-action[data-granted="false"]{border:2px solid Highlight;background:Highlight;color:HighlightText;forced-color-adjust:none}
-  .setting-menu,.setting-choice,.permission-action[data-granted="true"],.badge{border:1px solid ButtonText;background:Canvas;color:CanvasText}
+  .tab[aria-selected="true"],.primary-action{border:2px solid Highlight;background:Highlight;color:HighlightText;forced-color-adjust:none}
+  .setting-menu,.setting-choice,.badge{border:1px solid ButtonText;background:Canvas;color:CanvasText}
   .setting-menu button[aria-checked="true"],.setting-choice[data-modified="true"]{outline:1px solid Highlight}
   .settings-search-input,.settings-search-clear{border:1px solid ButtonText;background:Canvas;color:CanvasText}
+  .settings-search-input:focus{outline:2px solid Highlight}
   .conflict-link{color:LinkText}
   .switch:focus-visible,button:focus-visible,a:focus-visible{outline-color:Highlight}
 }

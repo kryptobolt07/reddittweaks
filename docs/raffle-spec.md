@@ -2,6 +2,8 @@
 
 Status: implemented 2026-11-14; official raffles via Reddit Raffler added 2026-11-15 (§4b) (`extension/raffle-model.js`, `extension/raffle-ui.js`, bridge actions `raffle-thread`, `raffle-tree`, `raffle-user`); reading and the dialog reworked the same day after live checks. Native measurements: `artifacts/research/verify/raffle/FINDINGS.md` (ignored). Follows the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
 
+Off by default since 2026-11-30 (`docs/popup-settings-spec.md`, 2).
+
 ## 1. The problem
 
 Giveaway hosts pick random winners from a post's commenters with Reddit Raffler (redditraffler.com): paste a link, set rules, draw. The user wants that inside Reddit, from the post's own ⋯ menu.

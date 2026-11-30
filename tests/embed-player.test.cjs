@@ -15,7 +15,8 @@ async function player(t,{authorized=true,deferVideo=false}={}){
  const W=frame.contentWindow,video=W.document.querySelector('video'),messages=[];
  if(deferVideo)video.remove();
  parent.postMessage=(data,origin)=>messages.push({data,origin});
- W.chrome={runtime:{sendMessage:async()=>authorized}};
+ const access={authorized,asked:0};
+ W.chrome={runtime:{sendMessage:async()=>{access.asked++;return access.authorized;}}};
  W.eval(read('embed-player-hosts.js'));
  W.eval(read('embed-player.js'));
  await new Promise(resolve=>setImmediate(resolve));
@@ -28,7 +29,7 @@ async function player(t,{authorized=true,deferVideo=false}={}){
   await new Promise(resolve=>setImmediate(resolve));
  };
  const click=target=>target.dispatchEvent(new W.MouseEvent('click',{bubbles:true,cancelable:true}));
- return {W,video,messages,send,click};
+ return {W,video,messages,send,click,access};
 }
 
 test('a Reddit-embedded player unmutes in place and can block its source link without swallowing controls',async t=>{
@@ -265,4 +266,50 @@ test('a player announces again on the page\'s first message, so a hello sent bef
  assert.equal(hellos(),early+1,'re-announced once on first contact');
  await send('pause');await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal(hellos(),early+1,'not on later messages');
+});
+
+test('detach clears everything the page set and the player goes silent; attach asks the background again',async t=>{
+ const {W,video,messages,send,click,access}=await player(t);
+ video.loop=true;
+ await send('policy',{block:true});await send('loop',{policy:'never'});await send('volume',{volume:0.2});await send('preview',{on:true});
+ assert.equal(W.document.documentElement.hasAttribute('data-rt-block-links'),true);assert.equal(video.loop,false);
+ await send('detach');
+ assert.equal(W.document.documentElement.hasAttribute('data-rt-block-links'),false);assert.equal(video.loop,true,'the player’s own looping is back');
+ messages.length=0;
+ W.__rtEmbedPreviewTest=true;const link=W.document.querySelector('a');let prevented=null;W.document.addEventListener('click',event=>{prevented=event.defaultPrevented;event.preventDefault();});
+ click(link);assert.equal(prevented,false,'its links work');
+ for(const method of ['pause','policy','loop','volume','preview','unmute'])await send(method,{block:true,policy:'always',volume:0.9,on:true});
+ assert.equal(W.document.documentElement.hasAttribute('data-rt-block-links'),false);assert.equal(video.paused,false);assert.equal(video.muted,true);
+ video.dispatchEvent(new W.Event('play'));assert.deepEqual(messages,[],'nothing reaches the page');
+ access.authorized=false;const asked=access.asked;
+ await send('attach');await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(access.asked,asked+1);assert.deepEqual(messages,[],'the background refused');
+ await send('pause');assert.equal(video.paused,false);
+ access.authorized=true;
+ await send('attach');await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(messages.filter(m=>m.data.rtMedia==='hello').length,1);
+ await send('pause');assert.equal(video.paused,true,'controlled again');
+ await send('attach');await new Promise(resolve=>setTimeout(resolve,10));
+ messages.length=0;video.dispatchEvent(new W.Event('play'));
+ assert.equal(messages.filter(m=>m.data.rtMedia==='play').length,1,'one set of listeners after detach and attach');
+});
+test('only the Reddit page around a player can detach or attach it',async t=>{
+ const {W,send}=await player(t);
+ await send('policy',{block:true});
+ await send('detach',{},'https://evil.test');
+ assert.equal(W.document.documentElement.hasAttribute('data-rt-block-links'),true);
+ const {messages,send:say,access}=await player(t,{authorized:false});
+ await say('attach',{},'https://evil.test');assert.equal(access.asked,1);assert.deepEqual(messages,[]);
+});
+test('sync removes the scripts when access is gone and restores them when it is back',async t=>{
+ const {W}=await player(t),H=W.RTEmbedHosts,registered=new Map();let granted=true;
+ const api={permissions:{contains:async({origins})=>granted && origins.every(origin=>H.origins.includes(origin))},scripting:{
+  getRegisteredContentScripts:async()=>[...registered.values()],
+  registerContentScripts:async scripts=>{for(const script of scripts){if(registered.has(script.id))throw Error('Duplicate');registered.set(script.id,{...script});}},
+  unregisterContentScripts:async({ids})=>{for(const id of ids){if(!registered.has(id))throw Error('Nonexistent');registered.delete(id);}}
+ }};
+ for(const on of [true,false,false,true,true]){
+  granted=on;const result=await H.sync(api);
+  assert.equal(result.core,on);assert.equal(registered.size,on?2:0);
+ }
 });

@@ -121,13 +121,13 @@
       document.addEventListener('pointerover',this.onNear,true);document.addEventListener('focusin',this.onNear,true);
       this.ready=this.loadSettings();
     }
-    /* Settings decide whether the item shows. A failed read (the worker waking, or just reloaded) must not hide raffles
-       for the page's whole life: keep the default (on) meanwhile and retry with backoff. */
+    /* Settings decide whether the item shows. A failed read (the worker waking, or just reloaded) must not change that
+       for the page's whole life: keep what was known (off at first) and retry with backoff. */
     async loadSettings(attempt=0){
       clearTimeout(this.settingsRetry);let settings=null;try{settings=M.normalizeSettings(await this.readSettings());}catch{}
       if(this.dead)return;
       if(settings)this.enabled=Boolean(settings.raffles);
-      else{this.enabled=M.normalizeSettings({}).raffles;if(attempt<6)this.settingsRetry=setTimeout(()=>this.loadSettings(attempt+1),Math.min(30000,1000*2**attempt));}
+      else{if(attempt<6)this.settingsRetry=setTimeout(()=>this.loadSettings(attempt+1),Math.min(30000,1000*2**attempt));}
       this.sync();
     }
     destroy(){this.dead=true;clearTimeout(this.settingsRetry);document.removeEventListener('pointerdown',this.onPress,true);document.removeEventListener('keydown',this.onPress,true);document.removeEventListener('pointerover',this.onNear,true);document.removeEventListener('focusin',this.onNear,true);this.observer?.disconnect();try{chrome.storage?.onChanged?.removeListener(this.onSettings);}catch{}try{chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}this.close(true);const slots=new Set();for(const item of document.querySelectorAll('[data-rt-raffle="item"]')){const slot=item.closest?.('[slot="devvit-context-actions"]');if(slot)slots.add(slot);item.remove();}for(const slot of slots)globalThis.RTPostMenuDOM?.reconcile?.(slot);}
