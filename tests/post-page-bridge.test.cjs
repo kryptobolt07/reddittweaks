@@ -95,6 +95,17 @@ test('a muted YouTube continuation is muted by its own mute',async t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/example/comments/abc12/title/'}),y=ytPage(W,{volume:70}),card=W.document.createElement('shreddit-post');card.id='t3_abc12';W.document.body.append(card);card.append(y.embed);
  y.player.seekTo=()=>{};y.ready();y.embed.dataset.rtStart='3';y.embed.dataset.rtMuted='true';y.send('rt-embed-continue');await y.settle();assert.deepEqual(y.state(),[true,70,true]);
 });
+test('Reddit’s requests are wrapped only while a stream quality is chosen',async t=>{
+ const native=W=>{W.__native=W.fetch;W.__open=W.XMLHttpRequest.prototype.open;},text=Object.getOwnPropertyDescriptor;
+ const plain=setup(t,{before:W=>{W.__open=W.XMLHttpRequest.prototype.open;W.__text=text(W.XMLHttpRequest.prototype,'responseText').get;}}).W;
+ assert.equal(plain.fetch.name==='' || !/streamManifestUrl/.test(String(plain.fetch)),true);assert.equal(/streamManifestUrl/.test(String(plain.fetch)),false,'fetch is Reddit’s own');
+ assert.equal(plain.XMLHttpRequest.prototype.open,plain.__open);assert.equal(text(plain.XMLHttpRequest.prototype,'responseText').get,plain.__text);
+ for(const mirror of ['{"streamQuality":"auto"}','not json','null','[]','{"streamQuality":"4k"}'])assert.equal(/streamManifestUrl/.test(String(setup(t,{before:W=>W.localStorage.setItem('rt-boot-cfg-v1',mirror)}).W.fetch)),false,mirror);
+ for(const q of ['max','saver'])assert.equal(/streamManifestUrl/.test(String(setup(t,{before:W=>W.localStorage.setItem('rt-boot-cfg-v1',JSON.stringify({streamQuality:q}))}).W.fetch)),true,q+' known from the start');
+ plain.document.documentElement.setAttribute('data-rt-stream-quality','max');await new Promise(r=>setImmediate(r));
+ const wrapped=plain.fetch;assert.equal(/streamManifestUrl/.test(String(wrapped)),true,'chosen while the page is open');
+ plain.document.documentElement.setAttribute('data-rt-stream-quality','saver');await new Promise(r=>setImmediate(r));assert.equal(plain.fetch,wrapped,'wrapped once');
+});
 test('the detail YouTube player starts a saved continuation with sound',async t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/example/comments/abc12/title/'});
  const card=W.document.createElement('shreddit-post');card.id='t3_abc12';W.document.body.append(card);
@@ -229,7 +240,7 @@ test('stream quality filters v.redd.it HLS and DASH manifests only when html[dat
  // Passive default ('auto'): untouched
  assert.equal(await (await W.fetch(hlsUrl)).text(),hls);
  // Max quality
- W.document.documentElement.setAttribute('data-rt-stream-quality','max');
+ W.document.documentElement.setAttribute('data-rt-stream-quality','max');await new Promise(r=>setImmediate(r));
  const hlsMaxRes=await W.fetch(hlsUrl);
  assert.equal(hlsMaxRes.url,hlsUrl,'preserves response.url for relative HLS segment resolution');
  const hlsMax=await hlsMaxRes.text();

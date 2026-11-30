@@ -798,7 +798,11 @@
     const q=document.documentElement?.getAttribute('data-rt-stream-quality');
     return q==='max' || q==='saver'?q:'';
   };
-  (()=>{
+  // Reddit's requests are wrapped only while a quality is chosen (the settings mirror says so before the first request,
+  // the attribute later). Otherwise every request Reddit makes would run through, and be reported as, this file.
+  let streamWrapped=false;
+  function wrapStreams(){
+    if(streamWrapped)return;streamWrapped=true;
     const nativeFetch=window.fetch;
     if(typeof nativeFetch==='function'){
       window.fetch=function(input,init){
@@ -839,7 +843,14 @@
         }});
       }
     }
-  })();
+  }
+  const mirroredQuality=()=>{try{return ['max','saver'].includes(JSON.parse(localStorage.getItem('rt-boot-cfg-v1'))?.streamQuality);}catch{return false;}};
+  if(activeStreamQuality() || mirroredQuality())wrapStreams();
+  else{
+    const wanted=new MutationObserver(()=>{if(activeStreamQuality()){wanted.disconnect();wrapStreams();}});
+    const watch=()=>wanted.observe(document.documentElement,{attributes:true,attributeFilter:['data-rt-stream-quality']});
+    if(document.documentElement)watch();else document.addEventListener('readystatechange',()=>{if(document.documentElement && !streamWrapped)watch();},{once:true});
+  }
   document.addEventListener('rt-release-feed-video',releaseVideo);
   // Reddit's volume sync (syncVolumeToActivePlayers) applies the reader's saved Reddit volume, often unmuted, to
   // every active player as the feed scrolls: measured on native Reddit too, 2026-11-25. On a muted preview that is an
