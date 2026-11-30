@@ -13,7 +13,7 @@ function worker(t,idb=new IDBFactory()){
   context.chrome={runtime:{id:'test-extension',getURL:path=>'chrome-extension://test-extension/'+path,onMessage:{addListener:fn=>listeners.push(fn)}},storage:{local,session:local},tabs:{query:async()=>[...tabs.keys()].map(id=>({id})),sendMessage:async(id,message)=>tabs.get(id)?.(message)}};
   context.importScripts=(...files)=>files.forEach(file=>vm.runInContext(source('extension/'+file),context));
   vm.runInContext(source('extension/cache-broker.js'),context);
-  t.after(async()=>{const db=await vm.runInContext('messages.db()',context);db?.close();});
+  t.after(()=>vm.runInContext('messages.close()',context));
   const send=(message,sender)=>new Promise(resolve=>{for(const listener of listeners)listener(message,sender,resolve);});
   return {tabs,send,store:vm.runInContext('messages',context)};
 }
@@ -66,8 +66,8 @@ test('native capture, worker persistence, reload and account isolation share glo
 test('worker committed reads bypass paused mutations while captures and clear remain ordered',async t=>{
   const broker=worker(t),owner='@t2_me:reddit.com',sender={id:'test-extension',url:'https://www.reddit.com/chat/',tab:{id:1}},send=(action,extra={},from=sender)=>broker.send({scope:'rcs-messages',owner,action,...extra},from);
   await send('ingest',{roomId:'alex',events:[event('$saved','already committed')]});
-  let release;const gate=new Promise(resolve=>release=resolve),write=broker.store.write.bind(broker.store),order=[];
-  broker.store.write=async value=>{await gate;order.push(value.events[0].event_id);return write(value);};
+  let release;const own=broker.store._own(owner),gate=new Promise(resolve=>release=resolve),write=own.write.bind(own),order=[];
+  own.write=async value=>{await gate;order.push(value.events[0].event_id);return write(value);};
   const one=send('ingest',{roomId:'alex',events:[event('$one','queued first')]}),two=send('ingest',{roomId:'alex',events:[event('$two','queued second')]}),clearing=send('clear',{}, {id:'test-extension',url:'chrome-extension://test-extension/popup.html'});let timeout;
   try {
     const reads=await Promise.race([Promise.all([send('search',{query:'committed'}),send('room',{roomId:'alex'}),send('stats')]),new Promise((_,reject)=>timeout=setTimeout(()=>reject(Error('worker reads joined the mutation queue')),1000))]);

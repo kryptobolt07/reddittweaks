@@ -7,7 +7,7 @@ Reddit Tweaks runs in your browser. It has no account system, no analytics and n
 | Data | Why | How to remove it |
 |---|---|---|
 | Your settings | To remember your choices | Uninstall the extension |
-| Chat directory and saved messages (when **Chat search** is on) | To search your Reddit chats and messages offline and instantly | Popup → Data → **Clear saved messages** / **Clear saved usernames** |
+| Chat directory and saved messages (when **Chat search** is on) | To search your Reddit chats and messages offline and instantly. Each Reddit account has its own separate index | Popup → Data → **Delete** next to an account removes that account’s; **Clear saved messages** / **Clear saved usernames** remove every account’s |
 | Viewed-post history (only if you raise **History length**) | To keep more than Reddit's last 20 viewed posts | Set **History length** back to Reddit's default |
 | Saved accounts (when you use **Switch accounts**) | To switch between your Reddit accounts | Remove the account from the switcher |
 

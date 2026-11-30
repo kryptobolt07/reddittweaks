@@ -438,9 +438,27 @@ async function loadDirectEmbedControls(){
 const MESSAGE_STATS_KEY='rt-message-stats-v1';
 let messageStatsRead=0;
 function formatMessageStats(stats){
-  const bytes=stats?.approxBytes || 0;
-  const size=bytes<1048576?`${Math.ceil(bytes/1024).toLocaleString()} KB`:`${(bytes/1048576).toFixed(1)} MB`;
-  return `${(stats?.messages || 0).toLocaleString()} saved messages · ${(stats?.rooms || 0).toLocaleString()} chats · ${size} estimated data`;
+  return `${(stats?.messages || 0).toLocaleString()} saved messages · ${(stats?.rooms || 0).toLocaleString()} chats · ${formatBytes(stats?.approxBytes || 0)} estimated data`;
+}
+function formatBytes(bytes){return bytes<1048576?`${Math.ceil(bytes/1024).toLocaleString()} KB`:`${(bytes/1048576).toFixed(1)} MB`;}
+// One row per Reddit account with its own index and its own Delete.
+function renderMessageAccounts(accounts){
+  const list=document.querySelector('#message-accounts');if(!list)return;
+  const make=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!=null)el.textContent=text;return el;};
+  if(armed && list.contains(armed.button))disarm();
+  list.replaceChildren(...(Array.isArray(accounts)?accounts:[]).map(account=>{
+    const name=account.name?'u/'+account.name:'Account '+String(account.owner).replace(/^@/,'').split(':')[0],stats=account.stats || {};
+    const li=make('li',''),avatar=make('span','account-avatar',account.name?.[0] || '?'),copy=make('span','account-copy'),remove=make('button','account-remove','Delete');
+    li.dataset.owner=account.owner;avatar.setAttribute('aria-hidden','true');
+    copy.append(make('span','account-name',name),make('span','account-caption',`${(stats.messages || 0).toLocaleString()} messages · ${(stats.rooms || 0).toLocaleString()} chats · ${formatBytes(stats.approxBytes || 0)}`));
+    remove.type='button';remove.setAttribute('aria-label',`Delete saved chat data for ${name}`);
+    clearAction(remove,{scopes:['rcs-messages','rcs-directory'],owner:account.owner,confirm:'Delete?',
+      warning:`Deletes saved chat data for ${name} on this device only. Your Reddit chats and other accounts stay. Click Delete? to proceed.`,
+      done:`Saved chat data for ${name} deleted.`,failed:`Could not delete ${name}’s saved chat data. Please retry.`,
+      after:()=>{writeCachedMessageStats(null);return updateMessageStats({fresh:true});}});
+    li.append(avatar,copy,remove);return li;
+  }));
+  list.hidden=!list.childElementCount;
 }
 function readCachedMessageStats(){
   try{
@@ -465,7 +483,7 @@ async function updateMessageStats({fresh=false}={}){
     if(!result?.ok)throw Error('Cache unavailable');
     const stats=result.stats || {};
     writeCachedMessageStats(stats);
-    if(read===messageStatsRead)element.textContent=formatMessageStats(stats);
+    if(read===messageStatsRead){element.textContent=formatMessageStats(stats);renderMessageAccounts(result.list);}
   }catch{if(read===messageStatsRead)element.textContent='Statistics unavailable. Reopen to retry.';}
   if(read===messageStatsRead)settled();
 }
@@ -474,27 +492,28 @@ function disarm(){
   if(!armed)return;clearTimeout(armed.timer);armed.button.classList.remove('confirming');armed.button.textContent=armed.label;
   const status=document.querySelector('#cache-status');if(status.dataset.confirming)status.textContent='';delete status.dataset.confirming;armed=null;
 }
-function clearAction(id,{scope,warning,done,failed,after}){
-  const button=document.querySelector(id),status=document.querySelector('#cache-status');
+function clearAction(target,{scopes,owner,confirm='Confirm clear',warning,done,failed,after}){
+  const button=typeof target==='string'?document.querySelector(target):target,status=document.querySelector('#cache-status');
   if(!button)return;
   button.addEventListener('click',async()=>{
     if(armed?.button!==button){
       disarm();
       armed={button,label:button.textContent,timer:setTimeout(disarm,CONFIRM_MS)};
-      button.classList.add('confirming');button.textContent='Confirm clear';
+      button.classList.add('confirming');button.textContent=confirm;
       status.dataset.confirming='1';status.textContent=warning;return;
     }
     disarm();status.textContent='';button.disabled=true;
     try{
-      const result=await chrome.runtime.sendMessage({scope,action:'clear'});
-      status.textContent=result?.ok?done:failed;
-      if(result?.ok && after)await after();
+      let ok=true;
+      for(const scope of scopes)ok=(await chrome.runtime.sendMessage({scope,action:'clear',...(owner?{owner}:{})}))?.ok===true && ok;
+      status.textContent=ok?done:failed;
+      if((ok || scopes.length>1) && after)await after();
     }catch{status.textContent=failed;}
     finally{button.disabled=false;}
   });
 }
-clearAction('#clear-cache',{scope:'rcs-directory',warning:'Clears saved usernames for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved usernames cleared. Refresh Reddit to rebuild.',failed:'Could not clear the cache. Please retry.'});
-clearAction('#clear-messages',{scope:'rcs-messages',warning:'Clears saved messages for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved messages cleared. Open chats can save newly received messages.',failed:'Could not clear saved messages. Please retry.',after:()=>{writeCachedMessageStats(null);return updateMessageStats({fresh:true});}});
+clearAction('#clear-cache',{scopes:['rcs-directory'],warning:'Clears saved usernames for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved usernames cleared. Refresh Reddit to rebuild.',failed:'Could not clear the cache. Please retry.'});
+clearAction('#clear-messages',{scopes:['rcs-messages'],warning:'Clears saved messages for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved messages cleared. Open chats can save newly received messages.',failed:'Could not clear saved messages. Please retry.',after:()=>{writeCachedMessageStats(null);return updateMessageStats({fresh:true});}});
 
 // Data tab: allowlisted Settings JSON Export/Import (never touches saved accounts/cookies or chat messages).
 const exportBtn=document.getElementById('export-settings');

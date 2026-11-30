@@ -66,16 +66,19 @@ async function handle(message,sender) {
   if(sender.id!==chrome.runtime.id || message?.scope!=='rcs-directory')return;
   if(message.action==='clear') {
     if(!isPopup(sender))throw Error('Open the extension popup to clear the cache.');
+    const only=message.owner;
+    if(only!==undefined && (typeof only!=='string' || !/^@[^:\s]{1,200}:[^\s]{1,200}$/.test(only)))throw Error('Invalid account');
+    const keyOf=prefix=>key=>only?key===prefix+only:key.startsWith(prefix);
     const all=await chrome.storage.local.get(null);
-    await chrome.storage.local.remove(Object.keys(all).filter(key=>key.startsWith(cachePrefix)||key.startsWith(oldPrefix)||key.startsWith(cooldownPrefix)));
-    directoryCache.clear();
+    await chrome.storage.local.remove(Object.keys(all).filter(key=>[cachePrefix,oldPrefix,cooldownPrefix].some(prefix=>keyOf(prefix)(key))));
+    if(only)directoryCache.delete(only);else directoryCache.clear();
     const session=await withBackfillLeases(async()=>{
       const saved=await chrome.storage.session.get(null);
-      await chrome.storage.session.remove(Object.keys(saved).filter(key=>key.startsWith(leasePrefix)||key.startsWith(backfillLeasePrefix)||key.startsWith(sessionPrefix)));
+      await chrome.storage.session.remove(Object.keys(saved).filter(key=>[leasePrefix,backfillLeasePrefix,sessionPrefix].some(prefix=>keyOf(prefix)(key))));
       return saved;
     });
     // Traffic state keeps a session copy of the cooldown; clearing must end a lockout but not live permits.
-    const traffic={};for(const key of Object.keys(session))if(key.startsWith(trafficPrefix))traffic[key]={...session[key],cooldownUntil:0};
+    const traffic={};for(const key of Object.keys(session))if(keyOf(trafficPrefix)(key))traffic[key]={...session[key],cooldownUntil:0};
     if(Object.keys(traffic).length)await chrome.storage.session.set(traffic);
     return {cleared:true};
   }
@@ -199,17 +202,18 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
 });
 
 /* Independent write queue: directory refreshes cannot block saved-message searches. */
-importScripts('search-core.js','message-store.js');
-const messageStatsKey='rcs-message-stats-v1';
+importScripts('search-core.js','message-store.js','message-accounts.js');
+const messageStatsKey='rcs-message-stats-v2';
+const oldMessageStatsKey='rcs-message-stats-v1';
 let messageStatsCache=undefined;
 let messageStatsWork=Promise.resolve();
 let pendingGlobalStats=null;
+const emptyMessageStats=()=>({messages:0,rooms:0,completeRooms:0,approxBytes:0});
+const messageStatNames=Object.keys(emptyMessageStats());
+// Per account: {owner:{name,avatar,stats}}.
 function validMessageStats(entry) {
-  return Boolean(entry && Array.isArray(entry.owners) && entry.owners.every(owner=>typeof owner==='string') && entry.stats
-    && Number.isFinite(entry.stats.messages) && entry.stats.messages>=0
-    && Number.isFinite(entry.stats.rooms) && entry.stats.rooms>=0
-    && Number.isFinite(entry.stats.completeRooms) && entry.stats.completeRooms>=0
-    && Number.isFinite(entry.stats.approxBytes) && entry.stats.approxBytes>=0);
+  return Boolean(entry && entry.accounts && typeof entry.accounts==='object' && Object.entries(entry.accounts).every(([owner,account])=>
+    RCSMessageStore.ownerOK(owner) && account?.stats && messageStatNames.every(name=>Number.isFinite(account.stats[name]) && account.stats[name]>=0)));
 }
 async function readMessageStatsCache() {
   if(messageStatsCache!==undefined)return messageStatsCache;
@@ -217,58 +221,76 @@ async function readMessageStatsCache() {
     const stored=await chrome.storage?.local?.get?.(messageStatsKey);
     const entry=stored?.[messageStatsKey];
     if(messageStatsCache===undefined)messageStatsCache=validMessageStats(entry)?entry:null;
+    // The combined totals earlier versions kept.
+    await chrome.storage?.local?.remove?.(oldMessageStatsKey);
   }catch{if(messageStatsCache===undefined)messageStatsCache=null;}
   return messageStatsCache;
 }
 function updateMessageStatsCache(delta) {
   messageStatsWork=messageStatsWork.then(async()=>{
     if(delta.clearAll){
-      messageStatsCache={owners:[],stats:{messages:0,rooms:0,completeRooms:0,approxBytes:0}};
-      await chrome.storage?.local?.remove?.(messageStatsKey);
-      return;
-    }
-    if(delta.reset){
-      messageStatsCache=null;
-      await chrome.storage?.local?.remove?.(messageStatsKey);
+      messageStatsCache={accounts:{}};
+      await chrome.storage?.local?.remove?.([messageStatsKey,oldMessageStatsKey]);
       return;
     }
     const current=await readMessageStatsCache();
     if(!current)return;
-    const owners=current.owners.includes(delta.owner)?current.owners:[...current.owners,delta.owner];
-    messageStatsCache={
-      owners,
-      stats:{
-        messages:Math.max(0,current.stats.messages+(delta.messages || 0)),
-        rooms:Math.max(0,current.stats.rooms+(delta.rooms || 0)),
-        completeRooms:Math.max(0,current.stats.completeRooms+(delta.completeRooms || 0)),
-        approxBytes:Math.max(0,current.stats.approxBytes+(delta.approxBytes || 0))
-      }
-    };
+    const accounts={...current.accounts};
+    if(delta.removed)delete accounts[delta.owner];
+    else{
+      const before=accounts[delta.owner] || {stats:emptyMessageStats()};
+      accounts[delta.owner]={...before,stats:Object.fromEntries(messageStatNames.map(name=>[name,Math.max(0,before.stats[name]+(delta[name] || 0))]))};
+    }
+    messageStatsCache={accounts};
     await chrome.storage?.local?.set?.({[messageStatsKey]:messageStatsCache});
   }).catch(()=>{});
 }
+// The saved account's current name first, then what chat itself has recorded for the account.
+async function messageAccountList(accounts) {
+  let saved=[];
+  try{saved=(await chrome.storage?.local?.get?.('rt-accounts-v1'))?.['rt-accounts-v1']?.accounts || [];}catch{}
+  const list=await Promise.all(Object.entries(accounts).map(async([owner,account])=>{
+    const known=saved.find(item=>'@'+item?.owner===owner.split(':')[0]);
+    const person=known?.username?null:(await entryFor(owner,{cached:true}).catch(()=>null))?.identities?.[owner];
+    const name=known?.username || (person?.name && person.name!=='You'?person.name:'') || account.name || '';
+    return {owner,name:String(name).replace(/^u\//,''),stats:{...account.stats}};
+  }));
+  return list.sort((a,b)=>b.stats.messages-a.stats.messages || a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner));
+}
 async function globalMessageStats() {
+  const total=async accounts=>{
+    const stats=emptyMessageStats();
+    for(const account of Object.values(accounts))for(const name of messageStatNames)stats[name]+=account.stats[name];
+    return {persistent:messages.persistent,accounts:Object.keys(accounts).length,stats,list:await messageAccountList(accounts)};
+  };
   await messageStatsWork;
   const cached=await readMessageStatsCache();
-  if(cached)return {persistent:messages.persistent,accounts:cached.owners.length,stats:{...cached.stats}};
+  if(cached)return total(cached.accounts);
   if(!pendingGlobalStats){
     pendingGlobalStats=(async()=>{
       const epoch=messages.writeEpoch;
-      const full=await messages.stats(undefined,{committed:true,includeOwners:true});
+      const accounts=Object.fromEntries((await messages.accounts()).map(({owner,name,stats})=>[owner,{name,stats}]));
       if(messages.writeEpoch===epoch){
-        const seeded={owners:full.owners,stats:{...full.stats}};
         messageStatsWork=messageStatsWork.then(async()=>{
           if(messages.writeEpoch!==epoch)return;
-          messageStatsCache=seeded;
-          await chrome.storage?.local?.set?.({[messageStatsKey]:seeded});
+          messageStatsCache={accounts};
+          await chrome.storage?.local?.set?.({[messageStatsKey]:messageStatsCache});
         }).catch(()=>{});
       }
-      return {persistent:full.persistent,accounts:full.accounts,stats:full.stats};
+      return total(accounts);
     })().finally(()=>{pendingGlobalStats=null;});
   }
   return pendingGlobalStats;
 }
-const messages=new RCSMessageStore.Store({onStatsDelta:updateMessageStatsCache});
+// Moving an account to its own database can outlast the worker's idle limit; an extension call now and then extends it.
+let lastKeepAlive=0;
+const messages=new RCSMessageAccounts.Accounts({onStatsDelta:updateMessageStatsCache,copyDelay:1500,onWorking(){
+  const now=Date.now();
+  if(now-lastKeepAlive>15000){lastKeepAlive=now;try{chrome.runtime.getPlatformInfo?.(()=>{});}catch{}}
+}});
+// An update moves every account's saved messages right away, so nothing waits for chat to be opened.
+chrome.runtime.onInstalled?.addListener(()=>{messages.resume({recheck:true}).catch(()=>{});});
+chrome.runtime.onStartup?.addListener(()=>{messages.resume().catch(()=>{});});
 let messageQueue=Promise.resolve();
 async function notifyMessageTabs(owner,cleared=false,roomIds,coverageChanged=false) {
   const tabs=await chrome.tabs.query({});
@@ -308,7 +330,8 @@ async function handleMessages(message,sender,sendRoomRecords) {
     await messages.clear(message.owner);
     // Recent searches are typed message queries: they are cleared with the messages they came from.
     // Profile and subreddit recents (rt-recent-v1:) are cleared the same way, for every scope.
-    if(message.owner)await chrome.storage.local.remove([recentPrefix+message.owner,scopedRecentPrefix+message.owner]);
+    // Profile and subreddit recents use the bare t2_ id; chat uses @t2_…:reddit.com.
+    if(message.owner)await chrome.storage.local.remove([recentPrefix+message.owner,scopedRecentPrefix+message.owner,scopedRecentPrefix+message.owner.slice(1).split(':')[0]]);
     else {const all=await chrome.storage.local.get(null);await chrome.storage.local.remove(Object.keys(all).filter(key=>key.startsWith(recentPrefix) || key.startsWith(scopedRecentPrefix)));}
     await notifyMessageTabs(message.owner || null,true);return {cleared:true};
   }

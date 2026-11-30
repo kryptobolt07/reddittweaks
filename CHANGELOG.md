@@ -1,3 +1,9 @@
+# Unreleased
+
+- **A separate chat index for each account.** Every Reddit account’s saved messages now live in their own database on your device. Popup → **Data** lists each account with its own counts and its own **Delete**, which removes that account’s saved messages, recent searches and saved usernames and leaves the others alone.
+- **Updating.** Your existing index moves by itself in the background, one account at a time. Search and saving keep working meanwhile, an interrupted move continues where it stopped, and the old database is removed only after every row is accounted for. If there isn’t enough space, the old index stays in use and the move is tried again later. Going back to an older version starts an empty chat index there.
+- **Old messages missing after updating from 0.59 or earlier.** If a message arrived before the first chat search, the old index was skipped and its messages could no longer be found. It is now always migrated, and leftovers from affected updates are brought back.
+
 # 0.68.0 preview
 
 - **Chat RAM & CPU leak fix.** Stopped a self-triggering 138 ms `rcs-chat-starting` feedback loop in `native-identities.js` that churned millions of Blink `NodeList` objects and drove Reddit tab RAM above 1.2 GiB while idling at ~50% CPU. Replaced wildcard `querySelectorAll('*')` shadow-DOM walks in `adapter.js` and `page-bridge.js` with direct element traversal, short-circuited `adapter.query()`, backed off idle chat heartbeats when attached/hidden, fixed unbounded `native-labels.js` inline badge `cssText` growth, and removed `match_about_blank` injection from chat scripts.

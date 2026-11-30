@@ -4,9 +4,37 @@
 
 Reddit's Matrix homeserver (`matrix.redditspace.com`) does not expose `/_matrix/client/v3/search` for chat messages. Finding matches in unfetched chat history therefore requires fetching uncovered history ranges at most once, persisting verified coverage spans, and executing all search queries locally.
 
-This document specifies the storage v2 layout (`rcs-chat-v2`), the O(batch) write path, the in-memory column search projection, verified coverage spans, v1→v2 migration, and search-driven backfill.
+This document specifies the per-account storage layout (`rcs-chat-v3:<owner>`, the v2 tables in one database per account), the O(batch) write path, the in-memory column search projection, verified coverage spans, v1 and shared-v2 migration, and search-driven backfill.
 
-## Storage Layout (`rcs-chat-v2`)
+## One database per account
+
+- Each Reddit account's index is its own IndexedDB database, `rcs-chat-v3:<owner>`. `Accounts` (`message-accounts.js`) picks the database for the account named in each call; a `Store` bound to an owner refuses any other account.
+- `rcs-chat-accounts` lists them. Its `state` is the only thing that decides where an account is read: `copying` (still the shared database), `ready` (its own), `deleting`. It is written with strict durability.
+- **Delete one account** (popup → Data → the account's **Delete**): `deleting` is recorded, any move of that account stops, its rows leave the shared and v1 databases, its database is deleted, then the record. A deletion cut short is finished before the account is read again. Recent searches and, through the directory, saved usernames, leases, cooldown and session state of that account go too. Other accounts are untouched. **Clear saved messages** does this for all accounts and any database the registry does not know.
+- The popup's counts are kept per account (`rcs-message-stats-v2`). A row's name is the saved account's, else what chat recorded, else the account id.
+- A chat tab left open after a delete can save newly received messages again, as before.
+
+## Moving from the shared database (`rcs-chat-v2`, up to 0.68)
+
+- Starts on update, on browser start and on the first chat call of a worker (1.5 s after it), one account at a time. Chat does not have to be opened.
+- Until an account is `ready`, the shared database answers its reads and takes its writes. Every row write there marks its room in the same transaction, so the copy can never miss a change.
+- `msgs` and `rels` are copied in 1,000-row batches; the position is saved with the rows, so a stopped worker continues there. Marked rooms are copied again. The last marked rooms, the small tables (`accounts`, `rooms`, `spans`, `people`), the row-count check and the switch happen under the account's write lock.
+- The account's shared rows are removed only after the switch, once reads that started on them have finished; the shared database is deleted when it is empty. Ordinals do not change, so the search projection carries over.
+- A failed copy (no space, counts differ) keeps the shared database in use and is tried again after 30 minutes, doubling to a day. Out of space or a mismatch also deletes the partial copy.
+- **Going back to an older version** starts an empty shared index there. On the next update, accounts known only to it are moved; for the others their own database wins and the shared rows are removed. An unfinished move starts over, because older versions do not mark changes.
+
+| # | Transition | Result |
+|---|---|---|
+| M1 | Update from 0.60–0.68 | Every account moves in the background; search answers throughout |
+| M2 | Update from 0.59 or earlier | v1 is migrated straight into each account's database; an account's v1 rows go once it is verified |
+| M3 | Worker stopped at any point | Next worker continues; nothing lost or duplicated |
+| M4 | Message, edit or deletion during the move | Saved, and present after the switch |
+| M5 | Account deleted during its move | The delete wins; other accounts keep moving |
+| M6 | Clear everything during a move | No index database is left; a message arriving meanwhile is saved after the clear |
+| M7 | Copy fails | Shared database stays in use; retried later |
+| M8 | Older version, then update again | As described above; nothing is left where Delete cannot reach it |
+
+## Storage layout
 
 Every record is scoped by integer account ordinal `a` (and per-account room ordinal `n`) so long Matrix IDs are not duplicated across every key and index entry.
 
@@ -36,10 +64,11 @@ Every record is scoped by integer account ordinal `a` (and per-account room ordi
 
 ## Migration from `rcs-messages-v1`
 
-- On opening `rcs-chat-v2`, any existing `rcs-messages-v1` database is migrated per owner in resumable 500-event transactions tracked in `accounts.migration.cursor`.
+- Any existing `rcs-messages-v1` database is migrated per owner into that account's database in resumable 500-event transactions tracked in `accounts.migration.cursor`.
 - Until an owner finishes migration, reads fall back to v1 and new ingests dual-write to both v1 and v2.
 - Rooms marked `coverage.complete === true` in v1 become `rooms.legacyComplete` (never reported complete until an overlapping head span verifies them).
-- After migration completes, 20 fixed differential queries compare v1 vs v2 totals and IDs. `rcs-messages-v1` is deleted only after every owner passes verification.
+- After migration completes, 20 fixed differential queries compare v1 vs v2 totals and IDs. No save can land between the two sides of a comparison. An account's v1 rows are deleted once it passes; `rcs-messages-v1` goes with the last one.
+- A new account whose messages are still in v1 starts as `pending`, whichever write comes first. Earlier versions could mark it migrated when a message was saved before the first search, which hid its old messages; those leftovers are saved again.
 
 ## People Previews
 

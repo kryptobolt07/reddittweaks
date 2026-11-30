@@ -822,3 +822,36 @@ test('Firefox hides Chromium-only signed-out profile and comment search rows cle
   assert.equal(doc.getElementById('post-discovery').closest('.setting-row').hidden,false,'keeps profile discovery visible on Firefox');
   assert.match(doc.getElementById('feature-summary').textContent,/7 of 42 active/,'excludes Chromium-only rows from active count on Firefox');
 });
+
+test('Data tab lists each account’s saved messages, and Delete asks once and names only that account',async t=>{
+  const A='@t2_alice:reddit.com',B='@t2_bob:reddit.com';let deleted=false;
+  const list=()=>[{owner:A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}},{owner:B,name:'',stats:{messages:5,rooms:1,approxBytes:900}}].filter(account=>!deleted || account.owner!==A);
+  const p=popup(t,{storedTab:'data',sendMessage:request=>{
+    if(request.action==='clear'){if(request.owner===A)deleted=true;return {ok:true};}
+    return {ok:true,stats:{messages:deleted?5:1205,rooms:13,approxBytes:2098052},list:list()};
+  }});
+  await settle();
+  const doc=p.w.document,ul=doc.getElementById('message-accounts'),status=doc.getElementById('cache-status'),clears=()=>p.messages.filter(m=>m.action==='clear');
+  assert.equal(ul.hidden,false);
+  const rows=[...ul.children];
+  assert.deepEqual(rows.map(li=>li.querySelector('.account-name').textContent),['u/alice','Account t2_bob']);
+  assert.equal(rows[0].querySelector('.account-caption').textContent,'1,200 messages · 12 chats · 2.0 MB');
+  const remove=rows[0].querySelector('button');
+  assert.equal(remove.getAttribute('aria-label'),'Delete saved chat data for u/alice');
+  remove.click();await settle();
+  assert.equal(clears().length,0);assert.equal(remove.textContent,'Delete?');assert.match(status.textContent,/Deletes saved chat data for u\/alice.*Your Reddit chats and other accounts stay/);
+  doc.body.click();assert.equal(remove.textContent,'Delete');assert.equal(status.textContent,'');
+  remove.click();remove.click();await settle();await settle();
+  assert.deepEqual(clears().map(m=>[m.scope,m.owner]),[['rcs-messages',A],['rcs-directory',A]]);
+  assert.match(status.textContent,/u\/alice deleted/);
+  assert.deepEqual([...ul.children].map(li=>li.dataset.owner),[B]);
+  assert.match(doc.getElementById('message-stats').textContent,/^5 saved messages/);
+});
+
+test('a failed account delete says so, and a list without accounts stays hidden',async t=>{
+  const p=popup(t,{storedTab:'data',sendMessage:request=>request.action==='clear'?{ok:request.scope!=='rcs-directory'}:{ok:true,stats:{messages:1,rooms:1,approxBytes:10},list:[{owner:'@t2_a:reddit.com',name:'a',stats:{messages:1,rooms:1,approxBytes:10}}]}});
+  await settle();
+  const doc=p.w.document,button=doc.querySelector('#message-accounts button');button.click();button.click();await settle();await settle();
+  assert.match(doc.getElementById('cache-status').textContent,/Could not delete u\/a/);
+  const empty=popup(t,{storedTab:'data'});await settle();assert.equal(empty.w.document.getElementById('message-accounts').hidden,true);
+});

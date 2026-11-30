@@ -571,11 +571,12 @@
             <button type="button" id="cache-info-toggle" class="info-trigger" aria-expanded="false" aria-controls="cache-info-panel" aria-label="About saved chat history" title="About saved chat history"><svg class="info-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 7.2v4.1"/><circle class="info-dot" cx="8" cy="4.9" r=".6"/></svg></button>
             <div class="cache-popover" id="cache-info-panel" role="dialog" aria-labelledby="cache-info-title" tabindex="-1" hidden>
               <div class="popover-head"><strong id="cache-info-title">About saved chat history</strong><button type="button" class="popover-close" aria-label="Close">×</button></div>
-              <p class="note cache-info"><strong>Saved messages only.</strong> History may be incomplete: messages become searchable after Reddit or a conversation search loads them, so older messages, chats or threads may be missing. It stays on this device. Clear removes it for every Reddit account on this device.</p>
+              <p class="note cache-info"><strong>Saved messages only.</strong> History may be incomplete: messages become searchable after Reddit or a conversation search loads them, so older messages, chats or threads may be missing. It stays on this device, in a separate index for each Reddit account. <strong>Delete</strong> removes one account’s saved messages, recent searches and saved usernames. <strong>Clear saved messages</strong> removes them for every Reddit account on this device.</p>
             </div>
           </div>
         </div>
         <div class="stats" id="chat-stats-box"><span class="tile small" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1a9 9 0 0 0-9 9c0 1.95.79 3.58 1.94 4.96L.23 17.66A.78.78 0 0 0 .79 19H10a9 9 0 0 0 0-18Zm0 16.2H6.16c-.99 0-1.9.05-3.04.14l-.08-.19c.79-.63 1.57-1.34 2.33-2.08l-1.05-1.27C3.3 12.58 2.8 11.33 2.8 10a7.2 7.2 0 1 1 7.2 7.2Z"/></svg></span><p id="message-stats" class="message-stats" role="status">Checking saved messages…</p><a class="chat-link" href="https://www.reddit.com/chat/" target="_blank" rel="noopener noreferrer" aria-label="Open Reddit chat">Open <span aria-hidden="true">↗</span></a></div>
+        <ul id="message-accounts" class="account-list message-accounts" aria-label="Saved messages by account" hidden></ul>
         <div class="cache-actions"><button id="clear-messages" type="button">Clear saved messages</button><button id="clear-cache" type="button">Clear saved usernames</button></div>
         <p id="cache-status" role="status" aria-live="polite"></p>
       </section>

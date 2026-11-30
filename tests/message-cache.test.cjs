@@ -466,7 +466,7 @@ test('popup global stats are cached persistently and updated incrementally witho
   // Seeded in chrome.storage.local; subsequent reads & mutations must never invoke full IndexedDB getAll scans.
   const b2=makeBroker();
   const b2Messages=vm.runInContext('messages',b2.ctx);
-  const db=await b2Messages.db(),origTx=db.transaction.bind(db);
+  const ownStore=await b2Messages._route(owner),db=await ownStore.db(),origTx=db.transaction.bind(db);
   let fullScans=0;
   db.transaction=(...args)=>{
     const tx=origTx(...args),getStore=tx.objectStore.bind(tx);
@@ -485,7 +485,8 @@ test('popup global stats are cached persistently and updated incrementally witho
   assert.equal(fullScans,0,'incremental updates avoid full IndexedDB scans');
   // Compare against a fresh ground-truth full scan
   db.transaction=origTx;
-  const truth=await b2Messages.stats(undefined,{committed:true});
+  const listed=await b2Messages.accounts(),truth={accounts:listed.length,stats:{messages:0,rooms:0,completeRooms:0,approxBytes:0}};
+  for(const account of listed)for(const name of Object.keys(truth.stats))truth.stats[name]+=account.stats[name];
   assert.deepEqual({...incremental.stats},{...truth.stats},'incremental stats match full IndexedDB scan byte-for-byte');
   assert.equal(incremental.accounts,truth.accounts);
   // Per-owner clear invalidates cache and recomputes accurately; full clear zeroes cache without scanning

@@ -316,9 +316,9 @@
   // Lightweight read-only + dual-write helper for legacy rcs-messages-v1 during migration.
   class LegacyV1Bridge {
     constructor(idb,name){this.idb=idb;this.name=name;this.dbPromise=null;this.checked=false;this.exists=false;}
-    async probe(){
-      if(this.checked)return this.exists;
-      this.checked=true;
+    // One probe shared by every caller: a second caller must not read "no v1" while the first is still opening it.
+    probe(){return this.checked?Promise.resolve(this.exists):this.probing ||= this._probe().finally(()=>{this.checked=true;this.probing=null;});}
+    async _probe(){
       if(!this.idb || !this.name)return false;
       try{
         const db=await new Promise((resolve,reject)=>{
@@ -363,6 +363,12 @@
       for(const k of roomKeys)if(Array.isArray(k) && ownerOK(k[0]))set.add(k[0]);
       for(const k of idKeys)if(ownerOK(k))set.add(k);
       return [...set];
+    }
+    async hasOwner(owner){
+      const db=await this.db();if(!db)return false;
+      const tx=db.transaction(['rooms','identities'],'readonly');
+      const [rooms,id]=await Promise.all([request(tx.objectStore('rooms').count(IDBKeyRange.bound([owner,''],[owner,'\uffff']))),request(tx.objectStore('identities').count(owner))]);
+      return rooms>0 || id>0;
     }
     async readRoomBatch(owner,afterRoomId,limit=25){
       const db=await this.db();if(!db)return {rows:[],done:true};
@@ -454,11 +460,36 @@
     }
   }
 
+  const changedKey=(a,n)=>'changed:'+a+':'+n;
+  // A v1 room's compacted events as the raw events ingest() reads.
+  function legacyEvents(row){
+    return (row.events || []).filter(e=>e?.id && !e.id.startsWith('~')).map(e=>({
+      event_id:e.id,room_id:row.roomId,type:e.type,sender:e.sender,origin_server_ts:e.time,
+      content:{
+        body:e.body,
+        ...(e.attachmentType && e.type!=='m.sticker'?{msgtype:'m.'+e.attachmentType}:{}),
+        ...(e.attachmentMime || e.attachmentWidth?{info:{...(e.attachmentMime?{mimetype:e.attachmentMime}:{}),...(e.attachmentWidth?{w:e.attachmentWidth,h:e.attachmentHeight}:{})}}:{}),
+        ...(e.attachmentPreview?{rcs_preview_url:e.attachmentPreview}:{}),
+        ...(e.replaces?{'m.new_content':{body:e.body,...(e.attachmentType?{msgtype:'m.'+e.attachmentType}:{}),...(e.attachmentMime || e.attachmentWidth?{info:{...(e.attachmentMime?{mimetype:e.attachmentMime}:{}),...(e.attachmentWidth?{w:e.attachmentWidth,h:e.attachmentHeight}:{})}}:{}),...(e.attachmentPreview?{rcs_preview_url:e.attachmentPreview}:{})},'m.relates_to':{rel_type:'m.replace',event_id:e.replaces}}:{}),
+        ...(e.thread && e.threadRoot?{'m.relates_to':{rel_type:'m.thread',event_id:e.threadRoot}}:{}),
+        ...(e.redacts?{redacts:e.redacts}:{})
+      },
+      ...(e.redacts?{redacts:e.redacts}:{}),
+      ...(e.redacted?{unsigned:{redacted_because:{event_id:'$v1'}}}:{})
+    }));
+  }
+
   class Store {
-    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,onStatsDelta=null}={}) {
+    // owner binds the store to one account's own database; anything for another account is refused.
+    // legacy shares one v1 bridge between stores (a second open connection would block deleting v1). migrateLegacy=false
+    // keeps v1 readable and dual-written without moving it: the account's own database takes it over instead.
+    // trackChanges records which rooms' rows changed, in the same transaction, for the copy out of the shared database.
+    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,legacy,onStatsDelta=null,owner='',migrateLegacy=true,trackChanges=false}={}) {
       this.idb=indexedDB;this.name=name;this.persistent=Boolean(indexedDB);this.onStatsDelta=onStatsDelta;
+      this.owner=owner;this.migrateLegacy=migrateLegacy;this.trackChanges=trackChanges;this.changedRooms=new WeakMap();this.closed=false;
       this.legacyName=legacyName!==undefined?legacyName:(name==='rcs-chat-v2'?'rcs-messages-v1':null);
-      this.legacy=this.persistent && this.legacyName?new LegacyV1Bridge(indexedDB,this.legacyName):null;
+      this.legacyShared=Boolean(legacy);
+      this.legacy=legacy || (this.persistent && this.legacyName?new LegacyV1Bridge(indexedDB,this.legacyName):null);
       this.writeEpoch=0;this.activeWrites=0;
       this.database=null;this.connection=null;this.queue=Promise.resolve();
       this.projections=new Map(); // owner -> AccountProjection
@@ -470,6 +501,7 @@
     }
     forgetConnection(db) {if(this.connection===db){this.connection=null;this.database=null;}}
     async db() {
+      if(this.closed)throw Error('Saved messages were cleared. Please retry.');
       if(!this.persistent)return null;
       if(!this.database)this.database=new Promise((resolve,reject)=>{
         const open=this.idb.open(this.name,1);let blocked=false;
@@ -488,10 +520,20 @@
           db.createObjectStore('people',{keyPath:['a','id']});
           db.createObjectStore('meta',{keyPath:'key'});
         };
-        open.onsuccess=()=>{const db=open.result;if(blocked){db.close();return;}this.connection=db;db.onclose=()=>this.forgetConnection(db);db.onversionchange=()=>{this.forgetConnection(db);db.close();};resolve(db);};
+        open.onsuccess=()=>{const db=open.result;if(blocked){db.close();return;}if(this.closed){db.close();reject(Error('Saved messages were cleared. Please retry.'));return;}this.connection=db;db.onclose=()=>this.forgetConnection(db);db.onversionchange=()=>{this.forgetConnection(db);db.close();};resolve(db);};
         open.onerror=()=>reject(open.error);open.onblocked=()=>{blocked=true;reject(Error('Message database blocked'));};
       });
       const opening=this.database;try{return await opening;}catch(error){if(this.database===opening)this.database=null;throw error;}
+    }
+    // Final: the database is being deleted, so nothing may reopen (and recreate) it.
+    async close(){
+      this.closed=true;
+      const opening=this.database;
+      await this.queue.catch(()=>{});
+      for(const task of [...this.migrationTasks.values()])await task.catch(()=>{});
+      try{(await opening)?.close();}catch{}
+      this.connection?.close();this.connection=null;this.database=null;
+      this.dropProjection(null);
     }
     // Cached projections are published only when no write ran while they were read: the epoch moves when a write
     // starts and again when it settles, and activeWrites covers writes still running when a read finishes.
@@ -527,15 +569,28 @@
     }
 
     // --- Low-level store adapters (uniform across IDB and memory fallback) ---
-    async _getAccount(tx,owner){return tx?request(tx.objectStore('accounts').get(owner)):this.mem.accounts.get(owner);}
-    async _ensureAccount(tx,owner){
+    _assertOwner(owner){if(this.owner && owner!==this.owner)throw Error('Saved messages belong to another account');}
+    async _getAccount(tx,owner){this._assertOwner(owner);return tx?request(tx.objectStore('accounts').get(owner)):this.mem.accounts.get(owner);}
+    // A brand-new account whose messages are still in v1 must not start out as migrated: they would never be copied.
+    async _initialMigration(owner){
+      if(!this.legacy || !await this.legacy.probe() || await this._readAccountQuick(owner))return undefined;
+      return await this.legacy.hasOwner(owner)?{state:'pending',cursor:''}:undefined;
+    }
+    // Same transaction as the row itself, so a change can never be missed by the copy out of the shared database.
+    _markChanged(tx,a,n){
+      if(!this.trackChanges || !tx)return;
+      let rooms=this.changedRooms.get(tx);if(!rooms){rooms=new Set();this.changedRooms.set(tx,rooms);}
+      if(rooms.has(n))return;
+      rooms.add(n);tx.objectStore('meta').put({key:changedKey(a,n),a,n,stamp:Date.now()+':'+Math.random()});
+    }
+    async _ensureAccount(tx,owner,migration){
       let acc=await this._getAccount(tx,owner);
       if(acc)return acc;
       const meta=tx?await request(tx.objectStore('meta').get('nextAccount')):this.mem.meta.get('nextAccount');
       const a=(meta?.value || 0)+1;
       const nextMeta={key:'nextAccount',value:a};
       if(tx)tx.objectStore('meta').put(nextMeta);else this.mem.meta.set('nextAccount',nextMeta);
-      acc={owner,a,nextRoom:1,nativeImportComplete:false,nativeReconciledAt:0,migration:{state:'done',cursor:''},stats:{messages:0,rooms:0,completeRooms:0,bytes:0,unknownEvents:0},mediaTypeCounts:emptyMediaCounts()};
+      acc={owner,a,nextRoom:1,nativeImportComplete:false,nativeReconciledAt:0,migration:migration || {state:'done',cursor:''},stats:{messages:0,rooms:0,completeRooms:0,bytes:0,unknownEvents:0},mediaTypeCounts:emptyMediaCounts()};
       if(tx)tx.objectStore('accounts').put(acc);else this.mem.accounts.set(owner,acc);
       return acc;
     }
@@ -554,8 +609,8 @@
       else{this.mem.rooms.set(room.a+'\0'+room.n,room);this.mem.roomsById.set(room.a+'\0'+room.roomId,room.n);}
     }
     async _getMsg(tx,a,n,e){return tx?request(tx.objectStore('msgs').get([a,n,e])):this.mem.msgs.get(a+'\0'+n+'\0'+e);}
-    _putMsg(tx,msg){if(tx)tx.objectStore('msgs').put(msg);else this.mem.msgs.set(msg.a+'\0'+msg.n+'\0'+msg.e,msg);}
-    _deleteMsg(tx,a,n,e){if(tx)tx.objectStore('msgs').delete([a,n,e]);else this.mem.msgs.delete(a+'\0'+n+'\0'+e);}
+    _putMsg(tx,msg){this._markChanged(tx,msg.a,msg.n);if(tx)tx.objectStore('msgs').put(msg);else this.mem.msgs.set(msg.a+'\0'+msg.n+'\0'+msg.e,msg);}
+    _deleteMsg(tx,a,n,e){this._markChanged(tx,a,n);if(tx)tx.objectStore('msgs').delete([a,n,e]);else this.mem.msgs.delete(a+'\0'+n+'\0'+e);}
     async _getRoomMsgs(tx,a,n){
       if(tx)return request(tx.objectStore('msgs').getAll(IDBKeyRange.bound([a,n,''],[a,n,'\uffff'])));
       const out=[];for(const m of this.mem.msgs.values())if(m.a===a && m.n===n)out.push(m);return out;
@@ -571,6 +626,7 @@
       const out=[];for(const r of this.mem.rels.values())if(r.a===a && r.n===n)out.push(r);return out;
     }
     _putRel(tx,rel){
+      this._markChanged(tx,rel.a,rel.n);
       if(tx)tx.objectStore('rels').put(rel);
       else{
         this.mem.rels.set(rel.a+'\0'+rel.n+'\0'+rel.e,rel);
@@ -611,6 +667,8 @@
     async write(batch) {
       if(!ownerOK(batch?.owner))throw Error('Invalid account');
       if(!Array.isArray(batch.events) || batch.events.length>1000 || (batch.identities?.length || 0)>1000)throw Error('Invalid message batch');
+      this._assertOwner(batch.owner);
+      const initial=batch._internalMigration?undefined:await this._initialMigration(batch.owner);
       // Dual-write into legacy v1 if this owner is still mid-migration (skip for migration's own copy batches).
       if(!batch._internalMigration && this.legacy && await this.legacy.probe()){
         const accCheck=await this._readAccountQuick(batch.owner);
@@ -631,7 +689,7 @@
       const tx=await this.transaction(['accounts','rooms','msgs','rels','spans','people','meta'],'readwrite'),completion=tx?done(tx):null;
       const projUpdates=[];
       try {
-        const acc=await this._ensureAccount(tx,batch.owner);
+        const acc=await this._ensureAccount(tx,batch.owner,initial);
         const a=acc.a;
         let deltaMessages=0,deltaRooms=0,deltaCompleteRooms=0,deltaBytes=0,deltaUnknown=0,identitiesChanged=false;
 
@@ -1116,7 +1174,7 @@
     async writeDimensions({owner,records}={}){
       if(!ownerOK(owner) || !Array.isArray(records) || records.length>100)throw Error('Invalid image dimensions');
       for(const r of records)if(typeof r?.roomId!=='string' || !r.roomId || r.roomId.length>1000 || typeof r.eventId!=='string' || !r.eventId || r.eventId.length>1000 || !previewURL(r.preview) || !Number.isFinite(r.width) || !Number.isFinite(r.height) || r.width<1 || r.height<1 || r.width>100000 || r.height>100000)throw Error('Invalid image dimensions');
-      const tx=await this.transaction(['accounts','rooms','msgs','rels'],'readwrite'),completion=tx?done(tx):null;
+      const tx=await this.transaction(['accounts','rooms','msgs','rels',...(this.trackChanges?['meta']:[])],'readwrite'),completion=tx?done(tx):null;
       try{
         const acc=await this._getAccount(tx,owner);
         if(!acc){if(completion)await completion;return {owner,changed:false,roomIds:[]};}
@@ -1194,9 +1252,10 @@
     markInaccessible(owner,roomId,status){return this.enqueueWrite(()=>this._writeInaccessible(owner,roomId,status));}
     async _writeInaccessible(owner,roomId,status){
       if(!ownerOK(owner) || typeof roomId!=='string' || !roomId || roomId.length>1000)throw Error('Invalid room');
+      const initial=await this._initialMigration(owner);
       const tx=await this.transaction(['accounts','rooms','meta'],'readwrite'),completion=tx?done(tx):null;
       try{
-        const acc=await this._ensureAccount(tx,owner);
+        const acc=await this._ensureAccount(tx,owner,initial);
         let rm=await this._getRoomById(tx,acc.a,roomId);
         const isNew=!rm,prevComplete=rm?.coverage?.complete?1:0,prevBytes=rm?(rm.approxBytes ?? bytes(rm)):0;
         if(!rm){
@@ -1219,9 +1278,10 @@
     updateHeads(owner,heads){return this.enqueueWrite(()=>this._writeHeads(owner,heads));}
     async _writeHeads(owner,heads){
       if(!ownerOK(owner) || !Array.isArray(heads))throw Error('Invalid head update');
+      const initial=await this._initialMigration(owner);
       const tx=await this.transaction(['accounts','rooms','spans','meta'],'readwrite'),completion=tx?done(tx):null;
       try{
-        const acc=await this._ensureAccount(tx,owner);
+        const acc=await this._ensureAccount(tx,owner,initial);
         const now=Date.now();let deltaRooms=0,deltaComplete=0,deltaBytes=0;const updatedRooms=[];
         for(const item of heads){
           const roomId=str(item?.roomId);if(!roomId)continue;
@@ -1248,6 +1308,7 @@
         }
         if(completion)await completion;
         if(updatedRooms.length)this.patchProjection(owner,proj=>{for(const rm of updatedRooms)proj.registerRoom(rm);proj.account=acc;});
+        if(updatedRooms.length && this.onStatsDelta)this.onStatsDelta({owner,messages:0,rooms:deltaRooms,completeRooms:deltaComplete,approxBytes:deltaBytes});
         return {owner,updated:updatedRooms.length};
       }catch(error){try{tx?.abort();}catch{}await completion?.catch(()=>{});throw error;}
     }
@@ -1851,11 +1912,12 @@
     async importState(owner,mark=false) {
       if(!ownerOK(owner))throw Error('Invalid account');
       await this.queue;
+      const initial=mark?await this._initialMigration(owner):undefined;
       const tx=await this.transaction(['accounts','meta'],mark?'readwrite':'readonly'),completion=tx && mark?done(tx):null;
       try{
         let acc=await this._getAccount(tx,owner);
         if(mark){
-          acc ||= await this._ensureAccount(tx,owner);
+          acc ||= await this._ensureAccount(tx,owner,initial);
           acc={...acc,nativeImportComplete:true,nativeReconciledAt:Date.now()};
           this._putAccount(tx,acc);
         }
@@ -1887,6 +1949,41 @@
       return {persistent:this.persistent,accounts:active.length,...(includeOwners?{owners:active.map(acc=>acc.owner)}:{}),stats:totals};
     }
 
+    // One account's rows only. The caller's transaction covers every store these touch.
+    _deleteRows(tx,acc){
+      if(!acc)return;
+      const a=acc.a,owner=acc.owner;
+      if(tx){
+        const delRange=(storeName,upper)=>tx.objectStore(storeName).delete(IDBKeyRange.bound([a],upper));
+        delRange('rooms',[a,Number.MAX_SAFE_INTEGER]);
+        delRange('msgs',[a,Number.MAX_SAFE_INTEGER,'\uffff']);
+        delRange('rels',[a,Number.MAX_SAFE_INTEGER,'\uffff']);
+        delRange('spans',[a,Number.MAX_SAFE_INTEGER,'\uffff',Number.MAX_SAFE_INTEGER]);
+        delRange('people',[a,'\uffff']);
+        tx.objectStore('accounts').delete(owner);
+      }else{
+        this.mem.accounts.delete(owner);
+        for(const [k,v] of this.mem.rooms)if(v.a===a)this.mem.rooms.delete(k);
+        for(const k of this.mem.roomsById.keys())if(k.startsWith(a+'\0'))this.mem.roomsById.delete(k);
+        for(const [k,v] of this.mem.msgs)if(v.a===a)this.mem.msgs.delete(k);
+        for(const [k,v] of this.mem.rels)if(v.a===a)this.mem.rels.delete(k);
+        for(const k of this.mem.relsByTarget.keys())if(k.startsWith(a+'\0'))this.mem.relsByTarget.delete(k);
+        for(const [k,v] of this.mem.spans)if(v.a===a)this.mem.spans.delete(k);
+        for(const [k,v] of this.mem.people)if(v.a===a)this.mem.people.delete(k);
+      }
+    }
+
+    async accountsList(){
+      const tx=await this.transaction('accounts','readonly');
+      return tx?request(tx.objectStore('accounts').getAll()):[...this.mem.accounts.values()];
+    }
+    // The account's own saved profile: only used to label it in the popup.
+    async person(owner){
+      const tx=await this.transaction(['accounts','people'],'readonly'),acc=await this._getAccount(tx,owner);
+      const person=acc && await this._getPerson(tx,acc.a,owner);
+      return {name:person && person.name!=='You'?meaningfulName(person.name):'',avatar:person?.avatar || ''};
+    }
+
     async clear(owner) {
       if(owner && !ownerOK(owner))throw Error('Invalid account');
       await this.queue;
@@ -1900,28 +1997,7 @@
             for(const map of [this.mem.accounts,this.mem.rooms,this.mem.roomsById,this.mem.msgs,this.mem.rels,this.mem.relsByTarget,this.mem.spans,this.mem.people])map.clear();
           }
         }else{
-          const acc=await this._getAccount(tx,owner);
-          if(acc){
-            const a=acc.a;
-            if(tx){
-              const delRange=(storeName,upper)=>tx.objectStore(storeName).delete(IDBKeyRange.bound([a],upper));
-              delRange('rooms',[a,Number.MAX_SAFE_INTEGER]);
-              delRange('msgs',[a,Number.MAX_SAFE_INTEGER,'\uffff']);
-              delRange('rels',[a,Number.MAX_SAFE_INTEGER,'\uffff']);
-              delRange('spans',[a,Number.MAX_SAFE_INTEGER,'\uffff',Number.MAX_SAFE_INTEGER]);
-              delRange('people',[a,'\uffff']);
-              tx.objectStore('accounts').delete(owner);
-            }else{
-              this.mem.accounts.delete(owner);
-              for(const [k,v] of this.mem.rooms)if(v.a===a)this.mem.rooms.delete(k);
-              for(const k of this.mem.roomsById.keys())if(k.startsWith(a+'\0'))this.mem.roomsById.delete(k);
-              for(const [k,v] of this.mem.msgs)if(v.a===a)this.mem.msgs.delete(k);
-              for(const [k,v] of this.mem.rels)if(v.a===a)this.mem.rels.delete(k);
-              for(const k of this.mem.relsByTarget.keys())if(k.startsWith(a+'\0'))this.mem.relsByTarget.delete(k);
-              for(const [k,v] of this.mem.spans)if(v.a===a)this.mem.spans.delete(k);
-              for(const [k,v] of this.mem.people)if(v.a===a)this.mem.people.delete(k);
-            }
-          }
+          this._deleteRows(tx,await this._getAccount(tx,owner));
         }
         if(completion)await completion;
         if(this.legacy && await this.legacy.probe()){
@@ -1934,7 +2010,7 @@
 
     // --- Resumable v1 -> v2 Migration with Differential Verification (3.8) ---
     ensureMigration(owner,{batchEvents=500,onBatch}={}){
-      if(!this.legacy)return Promise.resolve({migrated:false});
+      if(!this.legacy || !this.migrateLegacy)return Promise.resolve({migrated:false});
       const key=owner || '*';
       if(!this.migrationTasks.has(key)){
         const task=this._runMigration(owner,{batchEvents,onBatch}).finally(()=>{this.migrationTasks.delete(key);});
@@ -1951,6 +2027,12 @@
       for(const owner of owners){
         const res=await this._migrateSingleOwner(owner,{batchEvents,onBatch});
         if(!res.ok)return {migrated:false,error:res.error};
+        // With one database per account, each account's v1 rows go as soon as that account is verified.
+        if(this.legacyShared)await this.legacy.clearOwner(owner);
+      }
+      if(this.legacyShared){
+        if((await this.legacy.owners()).length)return {migrated:true,deletedV1:false};
+        await this.legacy.closeAndDelete();return {migrated:true,deletedV1:true};
       }
       // Delete v1 ONLY once every owner in v1 has passed differential verification.
       const allLegacyOwners=await this.legacy.owners();
@@ -1966,10 +2048,30 @@
       return {migrated:true,deletedV1:false};
     }
 
+    async _absorbLegacy(owner,batchEvents=500){
+      const saved=await this.legacy.readIdentities(owner),people=Object.values(saved?.people || {});
+      for(let at=0;at<people.length;at+=500)await this.ingest({owner,events:[],identities:people.slice(at,at+500),_internalMigration:true});
+      let cursor='';
+      while(true){
+        const {rows,done:eof}=await this.legacy.readRoomBatch(owner,cursor,20);
+        for(const row of rows){
+          const events=legacyEvents(row);
+          for(let at=0;at<events.length;at+=batchEvents)await this.ingest({owner,roomId:row.roomId,events:events.slice(at,at+batchEvents),_internalMigration:true});
+          cursor=row.roomId;
+        }
+        if(eof || !rows.length)return;
+      }
+    }
+
     async _migrateSingleOwner(owner,{batchEvents=500,onBatch}={}){
       try{
         let acc=await this._readAccountQuick(owner);
-        if(acc?.migration?.state==='done')return {ok:true};
+        if(acc?.migration?.state==='done'){
+          // Older versions could mark an account migrated before copying it. Saving is idempotent, so the leftovers are
+          // saved again before this account's v1 rows go.
+          if(this.legacyShared)await this._absorbLegacy(owner,batchEvents);
+          return {ok:true};
+        }
 
         // Step 1: Initialize account migration state and copy identities.
         const v1Id=await this.legacy.readIdentities(owner);
@@ -2008,20 +2110,7 @@
           const {rows,done:eof}=await this.legacy.readRoomBatch(owner,cursor,20);
           if(!rows.length)break;
           for(const row of rows){
-            const rawEvents=(row.events || []).filter(e=>e?.id && !e.id.startsWith('~')).map(e=>({
-              event_id:e.id,room_id:row.roomId,type:e.type,sender:e.sender,origin_server_ts:e.time,
-              content:{
-                body:e.body,
-                ...(e.attachmentType && e.type!=='m.sticker'?{msgtype:'m.'+e.attachmentType}:{}),
-                ...(e.attachmentMime || e.attachmentWidth?{info:{...(e.attachmentMime?{mimetype:e.attachmentMime}:{}),...(e.attachmentWidth?{w:e.attachmentWidth,h:e.attachmentHeight}:{})}}:{}),
-                ...(e.attachmentPreview?{rcs_preview_url:e.attachmentPreview}:{}),
-                ...(e.replaces?{'m.new_content':{body:e.body,...(e.attachmentType?{msgtype:'m.'+e.attachmentType}:{}),...(e.attachmentMime || e.attachmentWidth?{info:{...(e.attachmentMime?{mimetype:e.attachmentMime}:{}),...(e.attachmentWidth?{w:e.attachmentWidth,h:e.attachmentHeight}:{})}}:{}),...(e.attachmentPreview?{rcs_preview_url:e.attachmentPreview}:{})},'m.relates_to':{rel_type:'m.replace',event_id:e.replaces}}:{}),
-                ...(e.thread && e.threadRoot?{'m.relates_to':{rel_type:'m.thread',event_id:e.threadRoot}}:{}),
-                ...(e.redacts?{redacts:e.redacts}:{})
-              },
-              ...(e.redacts?{redacts:e.redacts}:{}),
-              ...(e.redacted?{unsigned:{redacted_because:{event_id:'$v1'}}}:{})
-            }));
+            const rawEvents=legacyEvents(row);
             for(let off=0;off<Math.max(1,rawEvents.length);off+=batchEvents){
               const slice=rawEvents.slice(off,off+batchEvents);
               await this.ingest({owner,roomId:row.roomId,events:slice,_internalMigration:true});
@@ -2067,8 +2156,10 @@
         });
         this.dropProjection(owner);
         const savedLegacy=this.legacy;
-        this.legacy=null;
         let verified=true;
+        // Under the write queue: a save landing between the two sides would fail the comparison, and skip v1, for good.
+        await this.enqueueWrite(async()=>{
+        this.legacy=null;
         try{
           for(const q of checks){
             const [r1,r2]=await Promise.all([savedLegacy.searchV1(owner,{...q,limit:500,offset:0}),this.search(owner,{...q,limit:500,offset:0,committed:true})]);
@@ -2078,6 +2169,7 @@
             }
           }
         }finally{this.legacy=savedLegacy;}
+        });
 
         if(!verified)throw Error('Differential migration check mismatch');
         await this.queue.then(async()=>{
@@ -2102,5 +2194,5 @@
     }
   }
 
-  globalThis.RCSMessageStore=Object.freeze({Store,compact,reduce,ownerOK,previewURL,parseSeq,isUnknownEvent,mergeSpanList,MEDIA_BITS});
+  globalThis.RCSMessageStore=Object.freeze({Store,LegacyV1Bridge,compact,reduce,ownerOK,previewURL,parseSeq,isUnknownEvent,mergeSpanList,MEDIA_BITS});
 })();
