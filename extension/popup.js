@@ -9,7 +9,7 @@ const FALLBACK_VIDEO_DEFAULTS={
 const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
-  commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
+  commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,cardTextSelect:true,
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
@@ -50,6 +50,7 @@ function fallbackNormalizeSettings(raw){
     collapseChildComments:raw?.collapseChildComments===true,
     autoLoadMoreComments:raw?.autoLoadMoreComments===true,
     betterComposer:raw?.betterComposer===true,
+    cardTextSelect:raw?.cardTextSelect!==false,
     unreadComments:raw?.unreadComments===true,
     unreadFeedBadge:raw?.unreadFeedBadge!==false,
     unreadDimVisited:['visited','accent','dim','both','off'].includes(raw?.unreadDimVisited)?raw.unreadDimVisited:raw?.unreadDimVisited===true?'dim':raw?.unreadDimVisited===false?'off':'visited',

@@ -8,7 +8,7 @@ test('automatic deleted-content restoration defaults on independently of archive
  assert.deepEqual(JSON.parse(JSON.stringify(m.normalizeSettings())),{
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,subredditArchive:false,subredditArchiveAutomatic:false,
   cleanShareLinks:false,stopAutoTranslation:false,commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',
-  backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
+  backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,cardTextSelect:true,
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,ownRemoval:false,removalNotifications:false,

@@ -992,3 +992,8 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
 
 /* NSFW posts in Reddit’s Recent Posts (recent-posts.js). */
 .rt-recent-nsfw{font-weight:600;color:var(--color-tags-nsfw-content,#b2007f)}
+/* Selecting text on a card (text-select.js): while dragging, and while the mouse is over what is selected, the link laid
+   over the card steps aside so the text itself is under the pointer. */
+html:is([data-rt-text-selecting],[data-rt-text-selected]) :is(a[slot="full-post-link"],shreddit-profile-comment a.absolute.inset-0,[data-testid^="search-"] a.absolute.inset-0){pointer-events:none!important}
+html:is([data-rt-text-selecting],[data-rt-text-selected]) a[slot="text-body"]{pointer-events:auto!important}
+html[data-rt-text-selecting],html[data-rt-text-selecting] *{cursor:text!important}

@@ -148,3 +148,12 @@ Every such setting has the same list, closed, under it: *Choose surfaces*, how m
 
 - Players that loaded while access was off get the script on refresh only: adding it to a running player could interrupt what you are watching.
 - Firefox for Android shows its prompt over the page and opens the popup as a tab, so nothing is closed there. Not verified on a device.
+
+### Select text on cards (2026-12-02)
+
+`cardTextSelect`, on by default, in Feeds, mouse devices only (`text-select.js`, document_start). Reddit lays `a.absolute.inset-0` (`slot="full-post-link"` on feed cards) over the title and text, so a press opens the card and a drag drags the link.
+
+- A left press without modifiers whose point lies on a card's drawn text (text rects, honouring line limits) arms it; 4 px of movement starts selecting with `setBaseAndExtent`, after which the click is swallowed. Nothing about a plain press changes, and no element is moved or restyled while idle.
+- Not armed: names, links written in the text, buttons, media, the open post (`view-context="CommentsPage"`), touch.
+- Over the finished selection the link steps aside (`html[data-rt-text-selected]`), so the right click is the text's; a press on the selection clears it and doesn't open the card.
+- Measured live in Chrome (signed in): feed title, search title and snippet, searched comment title and body, profile comment; a plain click still opened the post. Firefox 161 (made-up page): same selection, right click and click. Not measured: community feeds' compact view, pen.

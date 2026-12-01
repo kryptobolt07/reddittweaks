@@ -92,6 +92,7 @@
         "android-app-prompt.js",
         "visual-search-boot.js",
         "page-arrival.js",
+        "text-select.js",
         "feed-filters.js",
         "feed-sheet.js",
         "mobile-home-header.js",

@@ -9,7 +9,7 @@
     'postDiscovery', 'feedControls', 'blockedProfiles', 'blockedAuthors', 'signedOutSearch', 'signedOutOverview', 'signedOutComments', 'archiveDiscovery',
     'restoreDeletedContent', 'subredditArchive', 'subredditArchiveAutomatic',
     'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw',
-    'cleanShareLinks', 'stopAutoTranslation',
+    'cleanShareLinks', 'stopAutoTranslation', 'cardTextSelect',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
     'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
     'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadUnvisitedTheme', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',

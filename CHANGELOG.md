@@ -1,5 +1,6 @@
 # 0.71.0 preview (unreleased)
 
+- **Select and copy text on cards** (on by default; Feeds → *Select text on cards*, mouse only). Drag over a title or text in feeds, profiles and search results to select it. A click still opens the post, names and links keep theirs, and a right click on the selection offers Copy.
 - **Visual search: Back returns to the feed where you left it.** The results were placed in the old page while Reddit was still loading the new one, which shortened it and made Reddit remember the top.
 - **Visual search from a gallery uses the image you are looking at**, from the lens and the ⋯ menu, instead of the first.
 - **Leaving a visual search cancels it.** Going Back, or closing the upload panel, before it finishes can no longer send you to its results later.
