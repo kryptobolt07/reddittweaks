@@ -179,7 +179,7 @@
       const type=String(post.getAttribute('post-type') || '').toLowerCase();
       if(!SUPPORTED.has(type))return;
       const existing=menu.querySelector(':scope > [slot="devvit-context-actions"] [data-rt-download="item"]');
-      if(existing || !M.hasMediaSource(post,type))return;
+      if(existing || globalThis.RTPostMenuDOM?.holds?.(menu,'[data-rt-download="item"]') || !M.hasMediaSource(post,type))return;
       let slot=menu.querySelector(':scope > [slot="devvit-context-actions"]');
       if(!slot){slot=make('div');slot.setAttribute('slot','devvit-context-actions');menu.append(slot);}
       slot.append(this.menuItem(menu,post));

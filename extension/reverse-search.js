@@ -134,6 +134,7 @@
       if (!post || !this.usable(post)) return;
       const inject = () => {
         const portal = document.querySelector('#post-overflow-menu-bottom-sheet') || menu;
+        if (MenuDOM?.holds?.(menu, '[data-rt-ui="reverse-menu-action"]') && portal === menu) return;
         let slot = portal.querySelector('[slot="devvit-context-actions"]');
         if (!slot) {
           slot = make('div');
@@ -348,7 +349,7 @@
   }
 
   let controller = null;
-  const api = { PROVIDERS, publicImage, providersFor, ReverseSearchController, open: (...args) => controller?.open(...args) ?? false };
+  const api = { active: () => Boolean(controller?.enabled), PROVIDERS, publicImage, providersFor, ReverseSearchController, open: (...args) => controller?.open(...args) ?? false };
   globalThis.RTReverseSearch = Object.freeze(api);
   if (globalThis.__rtReverseSearchTest) return;
   controller = new ReverseSearchController();

@@ -803,17 +803,13 @@
 
       const inject = () => {
         const portal = this.doc.querySelector('#post-overflow-menu-bottom-sheet') || menu;
-        let slot = portal.querySelector('[slot="devvit-context-actions"]');
-        // Where Reddit puts actions of other apps; it is only there when a post has some.
-        if (!slot) {
-          slot = this.doc.createElement('div');
-          slot.setAttribute('slot', 'devvit-context-actions');
-          portal.append(slot);
-        }
+        const slot = portal.querySelector('[slot="devvit-context-actions"]');
+        if (!slot) return;
+        const has = key => portal.querySelector(`[data-rt-menu-action="${key}"]`) || globalThis.RTPostMenuDOM?.holds?.(menu, `[data-rt-menu-action="${key}"]`);
         // On phones every post shares one sheet: a row left from another post would mute that post's author.
         for (const item of slot.querySelectorAll('[data-rt-ui="mute-menu-action"]')) if (item.dataset.rtMutePost !== meta.id) item.remove();
         const author = Model.normalizeUsername(meta.author);
-        if (author && !slot.querySelector('[data-rt-menu-action="mute-author"]')) {
+        if (author && !has('mute-author')) {
           const item = this.buildMenuAction('mute-author', `Mute u/${author}`, () => this.quickMute({
             kind: 'user',
             pattern: author,
@@ -823,7 +819,7 @@
           slot.append(item);
         }
         const ctxSub = contextSubredditFromPath(this.win.location?.pathname || '');
-        if (meta.subreddit && !ctxSub && !slot.querySelector('[data-rt-menu-action="mute-subreddit"]')) {
+        if (meta.subreddit && !ctxSub && !has('mute-subreddit')) {
           const item = this.buildMenuAction('mute-subreddit', `Mute r/${meta.subreddit}`, () => this.quickMute({
             kind: 'subreddit',
             pattern: meta.subreddit,

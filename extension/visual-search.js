@@ -3713,6 +3713,12 @@
 
     syncPostMenuItem(menu, post) {
       if (!this.postMenuEnabled) return;
+      // With reverse search on, its one row offers Visual search too.
+      if (globalThis.RTReverseSearch?.active?.()) {
+        for (const item of menu.querySelectorAll('[data-rt-visual-menu="item"]')) item.remove();
+        return;
+      }
+      if (MenuDOM?.holds?.(menu, '[data-rt-visual-menu="item"]')) return;
       const type = String(post.getAttribute('post-type') || '').toLowerCase();
       if (!SUPPORTED_POST_TYPES.has(type) && !post.querySelector('shreddit-embed')) return;
       const media = extractPostMedia(post);

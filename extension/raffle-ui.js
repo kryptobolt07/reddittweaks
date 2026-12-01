@@ -146,7 +146,7 @@
         if(existing){const slot=existing.closest?.('[slot="devvit-context-actions"]');existing.remove();globalThis.RTPostMenuDOM?.reconcile?.(slot || menu);}
         return;
       }
-      if(existing || !/^t3_[a-z0-9]{1,10}$/i.test(menu.getAttribute('post-id') || ''))return;
+      if(existing || globalThis.RTPostMenuDOM?.holds?.(menu,'[data-rt-raffle="item"]') || !/^t3_[a-z0-9]{1,10}$/i.test(menu.getAttribute('post-id') || ''))return;
       let slot=menu.querySelector(':scope > [slot="devvit-context-actions"]');
       if(!slot){slot=make('div');slot.setAttribute('slot','devvit-context-actions');menu.append(slot);}
       slot.append(this.menuItem(menu));

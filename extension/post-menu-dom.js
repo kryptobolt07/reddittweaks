@@ -72,6 +72,16 @@
 
   // Active flyout/sheet state for collapsed ">2 actions" Reddit Tweaks submenu.
   let activeSubmenu=null;
+  // Up to this many of our rows stand in the menu itself.
+  const MAX_ROWS=4;
+  // Whether a post's menu already has a row, wherever it is: while the submenu is open its rows live outside the menu.
+  // A feature that only looked in the menu added its row again, the extra one was removed, and that change made it look
+  // again: without end, with the page frozen.
+  function holds(menu,selector){
+    if(!menu)return false;
+    if(menu.querySelector(selector))return true;
+    return Boolean(activeSubmenu?.panel && menu.contains(activeSubmenu.trigger) && activeSubmenu.panel.querySelector(selector));
+  }
   function closeSubmenu(focusTrigger=false){
     const current=activeSubmenu;
     if(!current)return;
@@ -231,7 +241,7 @@
     const menu=slot.closest?.(inline);
     if(menu)clampMenu(menu);
     const {trigger,bucket,ordered}=collectActions(slot);
-    if(ordered.length>2){
+    if(ordered.length>MAX_ROWS){
       const group=trigger || buildGroupTrigger();
       const targetBucket=group.querySelector(':scope > [data-rt-menu-group="items"]');
       const openHere=activeSubmenu?.trigger===group && activeSubmenu.panel;
@@ -273,7 +283,7 @@
   },true);
 
   globalThis.RTPostMenuDOM=Object.freeze({
-    inline,sheet,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
+    inline,sheet,holds,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
     onlyMenuChanges:records=>records.length>0 && records.every(isMenuMutation)
   });
 })();

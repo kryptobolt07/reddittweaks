@@ -8,7 +8,7 @@
 - **Visual search: Back returns to the feed where you left it.** The results were placed in the old page while Reddit was still loading the new one, which shortened it and made Reddit remember the top.
 - **Visual search from a gallery uses the image you are looking at**, from the lens and the ⋯ menu, instead of the first.
 - **Leaving a visual search cancels it.** Going Back, or closing the upload panel, before it finishes can no longer send you to its results later.
-- **⋯ menu.** Mute rows were missing on posts where Reddit has no other apps’ actions.
+- **⋯ menu no longer freezes the page.** With the *Reddit Tweaks* submenu open, features took their rows for missing and added them again without end. Up to four rows now stand in the menu itself, so the submenu is rarely needed, and reverse search and *Find visually similar* share one row.
 - **Community icons.** On a community’s own page its icon could be a poster’s avatar.
 - **The accent no longer lands on the open post** while Reddit moves from it to another page.
 - **Minor increment.** New features. One new permission, `contextMenus`, which shows no prompt.
