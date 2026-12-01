@@ -308,12 +308,15 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   await new Promise(r => setTimeout(r, 40));
   assert.equal(p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
 
-  // Opt-out cleanly removes everything
-  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: true });
-  assert.equal(p1.post.getAttribute('data-rt-visited-post'), 'true', 'visited post gets dimmed when unreadDimVisited is on');
-  assert.equal(pUnvisited.post.getAttribute('data-rt-visited-post'), null, 'unvisited post stays bright');
-  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: false });
-  assert.equal(p1.post.getAttribute('data-rt-visited-post'), null, 'turning unreadDimVisited off clears dimmed state immediately');
+  // Visited dimming & unvisited post accents work independently or combined and clean up immediately
+  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: 'both', unreadUnvisitedTheme: 'blue' });
+  assert.equal(p1.post.getAttribute('data-rt-visited-post'), 'true', 'visited post gets dimmed when mode is both');
+  assert.equal(p1.post.getAttribute('data-rt-unvisited-post'), null, 'visited post does not get unvisited accent');
+  assert.equal(pUnvisited.post.getAttribute('data-rt-visited-post'), null, 'unvisited post is not dimmed');
+  assert.equal(pUnvisited.post.getAttribute('data-rt-unvisited-post'), 'true', 'unvisited post gets calibrated accent');
+  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: 'off' });
+  assert.equal(p1.post.getAttribute('data-rt-visited-post'), null, 'turning mode off clears visited dimming');
+  assert.equal(pUnvisited.post.getAttribute('data-rt-unvisited-post'), null, 'turning mode off clears unvisited accents');
   ctrl.configure({ unreadComments: false });
   assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
   assert.equal(p1.post.shadowRoot.querySelector('style[data-rt-unread-shadow]'), null);

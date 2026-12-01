@@ -317,12 +317,13 @@
     return `${months}mo ago`;
   }
 
-  function buildHighlightCss(themeName = 'gold') {
+  function buildHighlightCss(themeName = 'gold', unvisitedThemeName = 'match') {
     const t = Object.hasOwn(THEMES, themeName) ? THEMES[themeName] : THEMES.gold;
+    const u = unvisitedThemeName && unvisitedThemeName !== 'match' && Object.hasOwn(THEMES, unvisitedThemeName) ? THEMES[unvisitedThemeName] : t;
     return [
-      `:root{--rt-unread-bg:${t.lightBg};--rt-unread-border:${t.lightBorder};--rt-unread-badge-bg:${t.lightBadgeBg};--rt-unread-badge-text:${t.lightBadgeText};}`,
-      `:root.theme-dark,html[class*="theme-dark"],html[data-theme="dark"],body.theme-dark{--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};}`,
-      `@media (prefers-color-scheme:dark){:root:not(.theme-light):not(.theme-beta){--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};}}`
+      `:root{--rt-unread-bg:${t.lightBg};--rt-unread-border:${t.lightBorder};--rt-unread-badge-bg:${t.lightBadgeBg};--rt-unread-badge-text:${t.lightBadgeText};--rt-unvisited-bg:${u.lightBg};--rt-unvisited-border:${u.lightBorder};}`,
+      `:root.theme-dark,html[class*="theme-dark"],html[data-theme="dark"],body.theme-dark{--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}`,
+      `@media (prefers-color-scheme:dark){:root:not(.theme-light):not(.theme-beta){--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}}`
     ].join('\n');
   }
 

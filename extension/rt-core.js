@@ -12,7 +12,7 @@
     'cleanShareLinks', 'stopAutoTranslation',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
     'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
-    'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
+    'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadUnvisitedTheme', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
     'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
     'historyLimit',

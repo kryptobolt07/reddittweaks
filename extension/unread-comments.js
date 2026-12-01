@@ -47,7 +47,8 @@
     return {
       unreadComments: raw?.unreadComments === true,
       unreadFeedBadge: raw?.unreadFeedBadge !== false,
-      unreadDimVisited: raw?.unreadDimVisited === true,
+      unreadDimVisited: ['off', 'dim', 'accent', 'both'].includes(raw?.unreadDimVisited) ? raw.unreadDimVisited : (raw?.unreadDimVisited === true ? 'dim' : 'off'),
+      unreadUnvisitedTheme: ['match', 'gold', 'amber', 'teal', 'blue'].includes(raw?.unreadUnvisitedTheme) ? raw.unreadUnvisitedTheme : 'match',
       unreadDefaultMode: ['lastVisit', '15m', '1h', '6h', '24h', 'off'].includes(raw?.unreadDefaultMode) ? raw.unreadDefaultMode : 'lastVisit',
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
@@ -291,11 +292,13 @@
       }
 
       this.applyThemeCss();
+      const feedStyle = next.unreadDimVisited || 'off';
       if (!next.unreadFeedBadge && prev.unreadFeedBadge) {
-        this.clearAllFeedBadges({ keepVisited: next.unreadDimVisited });
+        this.clearAllFeedBadges({ keepVisited: feedStyle !== 'off' });
       }
-      if (!next.unreadDimVisited && prev.unreadDimVisited) {
-        this.clearVisitedDimming();
+      if (feedStyle !== (prev.unreadDimVisited || 'off')) {
+        if (feedStyle === 'off' || feedStyle === 'accent') this.clearVisitedDimming();
+        if (feedStyle === 'off' || feedStyle === 'dim') this.clearUnvisitedAccents();
       }
 
       if (prev.unreadSkipOwn !== next.unreadSkipOwn) {
@@ -306,7 +309,9 @@
     }
 
     applyThemeCss() {
-      const css = this.settings.unreadComments ? Model.buildHighlightCss(this.settings.unreadTheme) : '';
+      const css = this.settings.unreadComments
+        ? Model.buildHighlightCss(this.settings.unreadTheme, this.settings.unreadUnvisitedTheme)
+        : '';
       adoptCss(this.doc, 'rt-unread-theme', css);
     }
 
@@ -442,7 +447,8 @@
     // --- Feed "(N new)" Badge Engine ---
 
     scanFeedCards() {
-      if (this.dead || !this.settings.unreadComments || (!this.settings.unreadFeedBadge && !this.settings.unreadDimVisited)) return;
+      const feedStyle = this.settings.unreadDimVisited || 'off';
+      if (this.dead || !this.settings.unreadComments || (!this.settings.unreadFeedBadge && feedStyle === 'off')) return;
       const activeId = Model.postIdFromPath(this.win.location?.pathname || '');
       const cards = this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card');
       let needLookup = false;
@@ -452,16 +458,18 @@
         const postId = readCardPostId(card);
         if (!postId) continue;
 
-        // Skip the open post's own primary card on its post page (never put "(N new)" or dim the post you're currently reading)
+        // Skip the open post's own primary card on its post page (never put "(N new)", dim, or accent the post you're currently reading)
         if (activeId && postId === activeId && !card.closest('shreddit-feed')) {
           this.removeFeedBadge(card);
           card.removeAttribute('data-rt-visited-post');
+          card.removeAttribute('data-rt-unvisited-post');
           continue;
         }
 
         if (isMutedNode(card)) {
           this.removeFeedBadge(card);
           card.removeAttribute('data-rt-visited-post');
+          card.removeAttribute('data-rt-unvisited-post');
           continue;
         }
 
@@ -502,11 +510,21 @@
     }
 
     renderFeedBadge(card, postId, entry) {
+      const feedStyle = this.settings.unreadDimVisited || 'off';
       const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
-      if (this.settings.unreadDimVisited && visited) {
+      const dimVisited = (feedStyle === 'dim' || feedStyle === 'both') && visited;
+      const accentUnvisited = (feedStyle === 'accent' || feedStyle === 'both') && !visited;
+
+      if (dimVisited) {
         if (card.getAttribute('data-rt-visited-post') !== 'true') card.setAttribute('data-rt-visited-post', 'true');
       } else if (card.hasAttribute('data-rt-visited-post')) {
         card.removeAttribute('data-rt-visited-post');
+      }
+
+      if (accentUnvisited) {
+        if (card.getAttribute('data-rt-unvisited-post') !== 'true') card.setAttribute('data-rt-unvisited-post', 'true');
+      } else if (card.hasAttribute('data-rt-unvisited-post')) {
+        card.removeAttribute('data-rt-unvisited-post');
       }
 
       if (!this.settings.unreadFeedBadge) {
@@ -567,11 +585,20 @@
       }
     }
 
+    clearUnvisitedAccents() {
+      for (const card of this.doc.querySelectorAll('[data-rt-unvisited-post]')) {
+        card.removeAttribute('data-rt-unvisited-post');
+      }
+    }
+
     clearAllFeedBadges({ keepVisited = false } = {}) {
       for (const card of this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card')) {
         this.removeFeedBadge(card);
         card.shadowRoot?.querySelectorAll(`style[${SHADOW_STYLE_ATTR}]`).forEach(el => el.remove());
-        if (!keepVisited) card.removeAttribute('data-rt-visited-post');
+        if (!keepVisited) {
+          card.removeAttribute('data-rt-visited-post');
+          card.removeAttribute('data-rt-unvisited-post');
+        }
       }
     }
 
@@ -1734,7 +1761,7 @@
 
       if (message.action === 'updated' && message.owner === this.owner && message.postId && message.entry) {
         this.entryCache.set(message.postId, message.entry);
-        if (this.settings.unreadComments && (this.settings.unreadFeedBadge || this.settings.unreadDimVisited)) {
+        if (this.settings.unreadComments && (this.settings.unreadFeedBadge || (this.settings.unreadDimVisited && this.settings.unreadDimVisited !== 'off'))) {
           this.scanFeedCards();
         }
       }

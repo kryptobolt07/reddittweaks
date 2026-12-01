@@ -10,7 +10,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
-  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:false,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
+  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'off',unreadUnvisitedTheme:'match',unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
   ownRemoval:false,removalNotifications:false,historyLimit:20,
@@ -52,7 +52,8 @@ function fallbackNormalizeSettings(raw){
     betterComposer:raw?.betterComposer===true,
     unreadComments:raw?.unreadComments===true,
     unreadFeedBadge:raw?.unreadFeedBadge!==false,
-    unreadDimVisited:raw?.unreadDimVisited===true,
+    unreadDimVisited:['off','dim','accent','both'].includes(raw?.unreadDimVisited)?raw.unreadDimVisited:(raw?.unreadDimVisited===true?'dim':'off'),
+    unreadUnvisitedTheme:pick('unreadUnvisitedTheme',['match','gold','amber','teal','blue'],'match'),
     unreadDefaultMode:pick('unreadDefaultMode',['lastVisit','15m','1h','6h','24h','off'],'lastVisit'),
     unreadTheme:pick('unreadTheme',['gold','amber','teal','blue'],'gold'),
     unreadSkipOwn:raw?.unreadSkipOwn!==false,
@@ -808,9 +809,9 @@ function syncDependencies({skipSearch=false}={}){
     if(isDeviceHidden(row))continue;
     const parent=document.getElementById(row.dataset.requiresChoice);
     const parentView=parent?choiceViews.get(parent.dataset.choice):null;
-    const forbidden=row.dataset.requiresNot;
+    const forbidden=String(row.dataset.requiresNot || '').split(',');
     const parentRow=parent?.closest('.setting-row');
-    const active=Boolean(parentView) && String(parentView.value)!==String(forbidden) && (!parentRow || !parentRow.classList.contains('is-inactive'));
+    const active=Boolean(parentView) && !forbidden.includes(String(parentView.value)) && (!parentRow || !parentRow.classList.contains('is-inactive'));
     row.classList.toggle('is-inactive',!active);
     if(!active)prereqInactive.add(row);
     row.hidden=!active && row.dataset.searchReveal!=='1';

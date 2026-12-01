@@ -85,6 +85,19 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
   opacity: 0.92;
 }
 
+/* Optional "Accent unvisited posts": crisp calibrated accent stripe + subtle wash on unvisited feed cards */
+shreddit-post[data-rt-unvisited-post="true"],
+[data-testid="search-sdui-post"][data-rt-unvisited-post="true"],
+.rt-native-card[data-rt-unvisited-post="true"] {
+  display: block;
+  border-inline-start: 2.5px solid var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
+  background-color: var(--rt-unvisited-bg, var(--rt-unread-bg, rgba(217, 155, 0, 0.08))) !important;
+  padding-inline-start: 10px !important;
+  border-radius: 0 12px 12px 0 !important;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
 /* Native Reddit inline control row directly above <shreddit-comment-tree>:
    transparent surface, flush-left with Sort by / Search Comments, zero garish box. */
 .rt-unread-bar {
