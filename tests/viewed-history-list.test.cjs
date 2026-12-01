@@ -81,3 +81,44 @@ test('NSFW posts Reddit leaves out sit among its recent views by when they were 
  own.d.applySettings({postDiscovery:true,archiveDiscovery:false,historyLimit:20,historyNsfw:false});
  assert.equal(own.W.RTPostDiscovery.pageRoute('/user/Example/history/','','Example').view,'list-tab');
 });
+
+// ---- Between your own tabs (F1: the address changes first, the old tab stays until Reddit replaces it) ----
+const overview=W=>W.document.querySelector('main').outerHTML;
+const swap=(s,main)=>{s.W.document.querySelector('main').replaceWith(main);s.d.scan();};
+const tabMain=(s,selected)=>{const main=s.W.document.createElement('main');main.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];for(const a of main.querySelectorAll('#profile-feed-tabgroup>a')){a.classList.remove('tab-selected');if(a.getAttribute('href')==='/user/Example/'+selected)a.classList.add('tab-selected');}return main;};
+test('Overview → History → Back: each tab stays until Reddit replaces it, and Overview comes back with its feed',async t=>{
+ const s=await setup(t,{path:'/user/Example/',local:[viewed('v3',1)]}),D=s.W.document;
+ assert.equal(s.d.context?.view,'overview');const first=D.querySelector('main'),native=first.querySelector('#original-feed');
+ s.W.history.pushState({},'','/user/Example/history/');s.d.scan();
+ assert.equal(native.hidden,false,'Overview is not emptied while History loads');assert.equal(first.querySelector('[data-rt-ui="removed-feed"]'),null);assert.equal(s.d.context.view,'overview');
+ swap(s,tabMain(s,'history/'));await s.d.refreshActivity();await flush();
+ assert.equal(s.d.context.list,'history');assert.deepEqual(shown(s),['t3_h1','t3_h2','t3_v3']);assert.equal(native.hidden,false);assert.equal(native.hasAttribute('data-rt-search-hidden'),false);
+ const history=D.querySelector('main'),feed=s.d.feed;
+ s.W.history.pushState({},'','/user/Example/');s.d.scan();
+ assert.equal(feed.isConnected,true,'History stays until Overview is there');assert.equal(history.querySelector('#original-feed').hidden,true,'and Reddit’s short list never shows through');
+ swap(s,first);
+ assert.equal(D.querySelector('main'),first);assert.equal(native.hidden,false,'Overview shows at once');assert.equal(D.querySelector('main [data-rt-search-hidden]'),null);assert.equal(s.d.context.view,'overview');assert.equal(s.d.feed,native);
+ s.W.history.pushState({},'','/user/Example/history/');s.d.scan();swap(s,history);await flush();
+ assert.equal(s.d.feed,feed,'Forward shows the kept History');assert.equal(history.querySelector('#original-feed').hidden,true);
+});
+test('History → a tab Reddit draws itself: History stays until then, and nothing of ours is left in either page',async t=>{
+ const s=await setup(t,{path:'/user/Example/history/'}),D=s.W.document;await s.d.refreshActivity();await flush();const feed=s.d.feed;
+ s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();assert.equal(feed.isConnected,true);assert.equal(D.querySelector('#original-feed').hidden,true);
+ const next=tabMain(s,'downvoted/');swap(s,next);
+ assert.equal(next.querySelector('#original-feed').hidden,false);assert.equal(next.querySelector('[data-rt-ui="removed-feed"]'),null);assert.equal(s.d.context,null);
+});
+test('a click that leads nowhere does not hold a tab for ever; coming back first carries on',async t=>{
+ let release;const s=await setup(t,{path:'/user/Example/history/'}),D=s.W.document;s.d.outgoingHoldMs=40;
+ await s.d.refreshActivity();await flush();
+ s.W.history.pushState({},'','/user/Example/');s.d.scan();assert.equal(s.d.context.list,'history');
+ s.W.history.pushState({},'','/user/Example/history/');s.d.scan();assert.equal(s.d.context.list,'history');assert.deepEqual(shown(s),['t3_h1','t3_h2']);
+ s.W.history.pushState({},'','/user/Example/');s.d.scan();await new Promise(r=>setTimeout(r,90));assert.equal(s.d.context?.view,'overview','Reddit reused the page');
+});
+test('History shows Reddit’s loader until its first card is drawn, not only while the list is read',async t=>{
+ const s=await setup(t,{path:'/user/Example/history/'}),waiting=[];
+ s.d.nativeRenderer=(post,node)=>new Promise(resolve=>waiting.push(()=>{node.innerHTML='<shreddit-post id="'+post.fullname+'"><span slot="credit-bar"></span></shreddit-post>';resolve();}));
+ await s.d.refreshActivity();await flush();
+ assert.equal(s.d.listState.loading,false);assert.equal(s.d.loading.hidden,false,'cards are still undrawn: the page is loading');
+ for(const draw of waiting.splice(0))draw();await flush();assert.equal(s.d.loading.hidden,true);
+ const none=await setup(t,{path:'/user/Example/history/',reddit:[]});await none.d.refreshActivity();await flush();assert.equal(none.d.loading.hidden,true,'an empty History is not loading');
+});

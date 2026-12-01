@@ -131,3 +131,26 @@ test('a card filtered out while swapped for a placeholder hides that placeholder
  const s=await setup(t);await s.d.refreshActivity();await flush();const card=[...s.d.nodes.values()].find(n=>n.dataset.fullname==='t1_reply'),placeholder=s.W.document.createElement('div');placeholder.className='virtualized-placeholder';card.replaceWith(placeholder);await flush();
  s.d.listState.items.get('t1_reply').removal={...s.d.listState.items.get('t1_reply').removal,removed:false,state:'visible'};s.d.renderOwnList();assert.equal(placeholder.hidden,true,'no blank box is left for a card that is no longer listed');
 });
+
+test('Removed → Downvoted: Removed stays selected until the page is replaced; Hidden, whose address Removed uses, never lights up',async t=>{
+ const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
+ const group=D.querySelector('#profile-feed-tabgroup'),tab=name=>group.querySelector('a[href="/user/Example/'+name+'"]'),lit=()=>[...group.querySelectorAll(':scope>a')].filter(a=>a.classList.contains('tab-selected') || a.hasAttribute('faceplate-tab-selected')).map(a=>a.dataset.rtUi || a.getAttribute('href'));
+ assert.deepEqual(lit(),['removed-tab']);const page=group.getAttribute('pageindex');
+ // Reddit marks the pressed tab, then changes the address, then (later) the page.
+ tab('downvoted/').toggleAttribute('faceplate-tab-selected',true);await flush();
+ s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();await flush();
+ assert.deepEqual(lit(),['removed-tab']);assert.equal(group.getAttribute('pageindex'),page,'the strip is not told to go to Hidden');assert.equal(s.d.feed.isConnected,true);
+ const main=D.createElement('main');main.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];D.querySelector('main').replaceWith(main);s.d.scan();await flush();
+ const fresh=D.querySelector('#profile-feed-tabgroup');assert.equal(fresh.querySelector('[data-rt-ui="removed-tab"]').classList.contains('tab-selected'),false);assert.equal(s.d.removedTabSelection,null);
+});
+test('Removed → Downvoted in the same tab strip selects Downvoted, not what Reddit had painted when Removed opened',async t=>{
+ const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
+ const group=D.querySelector('#profile-feed-tabgroup'),lit=()=>[...group.querySelectorAll(':scope>a')].filter(a=>a.classList.contains('tab-selected')).map(a=>a.dataset.rtUi || a.getAttribute('href'));
+ s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();s.d.feed.remove();D.querySelector('#original-feed').replaceWith(D.createElement('shreddit-feed'));s.d.scan();await flush();
+ assert.deepEqual(lit(),['/user/Example/downvoted/']);
+});
+test('turning profile search off while leaving Removed still restores Reddit’s own tab',async t=>{
+ const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
+ s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();s.d.applySettings({postDiscovery:false,archiveDiscovery:false});
+ assert.equal(D.querySelector('[data-rt-ui="removed-tab"]'),null);assert.equal(D.querySelector('#original-feed').hidden,false);
+});

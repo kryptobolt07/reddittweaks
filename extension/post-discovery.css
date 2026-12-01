@@ -100,8 +100,8 @@ html[data-rt-profile-scope-pending] [data-rt-account-state="blocked"] .rt-native
 .rt-post-loading .rt-search-loading[hidden],shreddit-feed[data-rt-loading-owner="native"]>[data-rt-ui="profile-loading"]>.rt-search-loading{display:none!important}
 .rt-search-skeleton .shimmer-placeholder:not(.bg-shimmer){background:var(--color-neutral-background-weak,#f2f4f5)}
 /* Supplemental linear loading tracks are redundant with the native halo. */
-html[data-rt-profile-discovery] shreddit-feed>:is(faceplate-progress,progress),
-html[data-rt-profile-discovery] shreddit-feed faceplate-partial[slot="load-after"]:not([data-rt-ui] *):not(:has(shreddit-post,shreddit-profile-comment)) :is(faceplate-progress,progress){display:none!important}
+html[data-rt-profile-discovery]:not([data-rt-profile-list]) shreddit-feed>:is(faceplate-progress,progress),
+html[data-rt-profile-discovery]:not([data-rt-profile-list]) shreddit-feed faceplate-partial[slot="load-after"]:not([data-rt-ui] *):not(:has(shreddit-post,shreddit-profile-comment)) :is(faceplate-progress,progress){display:none!important}
 
 [data-rt-ui="profile-navigation"][data-state="idle"] flex-left-nav-container,[data-rt-ui="profile-navigation"][data-state="loading"] flex-left-nav-container{visibility:hidden}
 

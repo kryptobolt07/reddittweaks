@@ -280,7 +280,7 @@
       if(tipsCard){event.preventDefault();closeTips(true);return;}const target=tipsTarget(event);if(!target)return;event.preventDefault();event.stopPropagation();openTips(target);},true);}
   function link(text,url,cls){const a=make('a',cls,text);a.href=url;a.rel='noopener noreferrer';return a;}
   // Instance fields that belong to the extension, not to one profile view.
-  const sharedKeys=new Set(['settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight']),parkLimit=4;let generationSeq=0;
+  const sharedKeys=new Set(['holdKey','holdSince','holdTimer','settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight']),parkLimit=4;let generationSeq=0;
   const publishedProfileCard=':scope > [data-rt-ui="activity-item"][data-rt-native-state="ready"]:not([hidden])';
   const profileHandoffMs=12000;
   const pageMain=()=>document.querySelector('main:not([data-rt-profile-handoff] main)');
@@ -430,6 +430,8 @@
       const route=pageRoute(),leavingSearch=!restoreImmediately && !this.dead && this.settings?.postDiscovery!==false && !(route?.kind==='profile' && route.view==='search');
       const restore=entries=>{for(const [node,hidden] of entries)if(node.hasAttribute('data-rt-search-hidden')){node.hidden=hidden;node.removeAttribute('data-rt-search-hidden');}};
       clearTimeout(this.leaveRestoreTimer);const pendingLeave=this.leaveHidden || [];this.leaveHidden=null;
+      // Only the page being left is held; a page Reddit has already put back (Back) shows at once.
+      const leftMain=this.searchFeed?.closest('main') || this.feed?.closest('main');if(leavingSearch && leftMain)for(const entry of this.searchHidden || [])if(!leftMain.contains(entry[0])){restore([entry]);this.searchHidden.delete(entry[0]);}
       if(leavingSearch && this.searchHidden?.size && this.leaveRestoreMs!==0){
         // Anything Reddit didn't replace comes back once its page has had time to load.
         const entries=[...pendingLeave,...this.searchHidden];this.leaveHidden=entries;this.leaveRestoreTimer=setTimeout(()=>{if(this.leaveHidden===entries){this.leaveHidden=null;const now=pageRoute();if(!(now?.kind==='profile' && now.view==='search'))restore(entries.filter(([node])=>node.isConnected));}},this.leaveRestoreMs ?? 5000);
@@ -656,6 +658,27 @@
       // after Reddit removes its profile tabs. IDs can recur in the post view.
       return this.presentedFeedNodes?.size?current.some(node=>this.presentedFeedNodes.has(node)):current.length===0;
     }
+    // Between your own tabs Reddit changes the address first and keeps the old tab on screen until the new one has
+    // arrived (docs/interaction-lifecycle-contract.md, F1). Leaving early hid or emptied what was still on screen:
+    // History drew itself into Overview's page, and Back to Overview then found its feed hidden and its cards gone.
+    holdsOutgoingTab(context){
+      const at=this.context,stop=()=>{clearTimeout(this.holdTimer);this.holdTimer=null;this.holdKey='';return false;};
+      if(!at || !context || this.dead || !this.settings.postDiscovery || this.archiveOnly || this.blockedProfile || at.kind!=='profile' || context.kind!=='profile' || at.key===context.key || at.username.toLowerCase()!==context.username.toLowerCase())return stop();
+      const own=context.view==='list-tab' || context.section,shown=at.section?(own || context.view!=='search') && this.sectionShown():at.view!=='search' && own && this.presentedProfileVisible();
+      if(!shown)return stop();
+      if(this.holdKey!==context.key){this.holdKey=context.key;this.holdSince=Date.now();clearTimeout(this.holdTimer);this.holdTimer=setTimeout(()=>{this.holdTimer=null;if(!this.dead)this.scan();},this.outgoingHoldMs ?? 6000);}
+      return Date.now()-this.holdSince<(this.outgoingHoldMs ?? 6000);
+    }
+    // Our section's page is still Reddit's current one: neither our feed nor the feed it stands in for was replaced.
+    sectionShown(){return Boolean(this.host?.isConnected && this.feed?.isConnected && (this.sectionNative?this.sectionNative.isConnected:this.feed.closest('main')===pageMain()));}
+    // Coming back before Reddit replaced anything: a list read cut off by the address change carries on.
+    resumeOwnList(){const list=this.listState;if(!this.isOwnList() || !list?.interrupted)return;list.interrupted=false;list.loading=false;this.loadOwnList({resume:this.context.list!=='history'});}
+    // Reddit keeps the pages it takes out and puts them back on Back. Nothing of ours may stay hidden in one.
+    releaseStrayHidden(context){
+      if(context?.kind==='profile' && context.view==='search')return;
+      const main=pageMain(),held=new Set((this.leaveHidden || []).map(([node])=>node));
+      for(const node of main?.querySelectorAll('[data-rt-search-hidden]') || [])if(!held.has(node) && !this.searchHidden?.has(node)){node.hidden=false;node.removeAttribute('data-rt-search-hidden');}
+    }
     outgoingProfileVisible(context){
       if(this.context?.view==='search' || context?.view==='search' || this.archiveOnly || this.blockedProfile || context?.kind!=='profile' || this.context?.kind!=='profile' || this.context.key===context.key)return false;
       const other=this.context.username.toLowerCase()!==context.username.toLowerCase();
@@ -807,10 +830,14 @@
       }
       if(this.blockedProfile && document.querySelector('shreddit-app[user-logged-in="false"]')){this.blockedProbes?.clear();this.discardAllParked();this.reset();}
       if(this.context?.section && (nativeAccount && nativeAccount.username.toLowerCase()!==this.context.username.toLowerCase() || document.querySelector('shreddit-app[user-logged-in="false"]'))){this.discardAllParked();this.reset({restoreImmediately:true});}
-      this.syncRemovedTab(this.settings.postDiscovery?nativeAccount?.owner:'',context);
-      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:true});return;}
+      const held=this.holdsOutgoingTab(context);
+      this.syncRemovedTab(this.settings.postDiscovery?nativeAccount?.owner:'',context,held);
+      if(held){this.profileTransition=true;return;}
+      this.releaseStrayHidden(context);
+      // Our own History and Removed are kept for Back; a tab Reddit draws itself has nothing of ours to keep.
+      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});return;}
       if(!this.isSearch() && this.settings.postDiscovery && (context?.kind==='post' || context?.kind!=='profile' && !/^\/user\//i.test(location.pathname)) && this.presentedProfileVisible()){this.profileOverlay=true;return;}
-      if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();}
+      if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;this.resumeOwnList();if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();}
       // Post pages belong to the thread module when it is loaded; it follows the URL
       // alone, so restoration works however the post was opened.
       if((!this.settings.postDiscovery && !this.settingsError) || context?.view==='search' && ((!context.list && (this.settings.archiveDiscovery && !globalThis.RTArchiveQuery?.search)) || !globalThis.RTFeedFilters || !globalThis.RCSCore?.parseQuery) || !context || context.kind==='post' && globalThis.RTThreadRestore || location.hostname==='old.reddit.com'){
@@ -883,7 +910,7 @@
       if(!main)return;
       this.showProfileHandoff(main);
       if(context.view==='search' && !this.blockedProfile && this.restoreSearchPark(context,main)){this.scan();return;}
-      let target=context.section?this.mountRemovedFeed(main):context.view==='search'?this.mountSearchFeed(main):context.kind==='profile'?main.querySelector('shreddit-feed,[data-rt-archive-feed]'):main.querySelector('shreddit-post');
+      let target=context.section?this.mountRemovedFeed(main):context.view==='search'?this.mountSearchFeed(main):context.kind==='profile'?main.querySelector('shreddit-feed:not([data-rt-ui="removed-feed"]),[data-rt-archive-feed]'):main.querySelector('shreddit-post');
       if(!target)return;
       if(this.profileReturnKey===context.key && target.matches('shreddit-feed')){
         this.profileReturnKey=null;
@@ -1250,7 +1277,7 @@
       if(!resume){for(const node of this.nodes.values())node.remove();this.nodes.clear();}
       const state=this.listState,context=this.context,generation=this.generation;
       const current=()=>!this.dead && this.listState===state && generation===this.generation && pageRoute()?.key===context.key && this.host?.isConnected;
-      if(resume)state.loading=true;else{state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;}
+      if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;}
       if(this.listEmpty){this.listEmpty.hidden=true;this.listEmpty.rtNativeEmptyFailed=false;}this.discover.disabled=true;this.summarizeOwnList();this.updateProfileLoading();const cursors=new Set(resume && state.after?[state.after]:[]);
       // Saved, History and the other lists are Reddit listings that end at 1,000 items; Removed reads the whole profile.
       const removed=context.list==='removed',cap=this.ownListCap ?? (removed?removedItemBound:1000);
@@ -1296,7 +1323,7 @@
         if(removed && state.history){await state.history;if(!current())return;this.mergeArchiveHistory();}
         if(removed && state.liveDone && !state.error)this.settleSavedRemoved(state);
       }catch(error){if(current()){state.error='Could not search your '+context.list+': '+error.message;if(/signed-in account changed|Sign in to Reddit/i.test(error.message)){state.items.clear();for(const node of this.nodes.values())node.remove();this.nodes.clear();this.clearOwnListHeader();this.ownHeaderDismissed=location.pathname+':'+context.list;this.ownIdentityChecked=false;queueMicrotask(()=>{if(!this.dead)this.scan();});}}}
-      finally{if(current()){state.loading=false;this.discover.disabled=false;this.renderOwnList();}}
+      finally{if(current()){state.loading=false;this.discover.disabled=false;this.renderOwnList();}else if(this.listState===state && generation===this.generation)state.interrupted=true;}
     }
     // Removed list (docs/own-removal-detection-spec.md U2): classify each of your items with RTRemovalModel.
     // Posts carry Reddit's own removal category; comments only count as removed when the archive captured the
@@ -1541,7 +1568,7 @@
     }
     reattachSearchView(){
       const main=document.querySelector('main#main-content,main[role="main"],main');if(!main || this.host.contains(this.feed))return false;
-      if(this.context.section){const fresh=this.mountRemovedFeed(main);if(!fresh)return false;fresh.replaceWith(this.feed);this.searchFeed=this.feed;this.feed.before(this.host);return true;}
+      if(this.context.section){for(const [node,hidden] of this.searchHidden || [])if(!main.contains(node)){node.hidden=hidden;node.removeAttribute('data-rt-search-hidden');this.searchHidden.delete(node);}const fresh=this.mountRemovedFeed(main);if(!fresh)return false;queueMicrotask(()=>this.resumeOwnList());fresh.replaceWith(this.feed);this.searchFeed=this.feed;this.feed.before(this.host);return true;}
       const results=[...main.children].find(el=>el.matches('div.bg-neutral-background') && !el.querySelector('#search-results-page-tabgroup')),tabs=main.querySelector('#search-results-page-tabgroup');
       if(results)results.before(this.feed);else if(tabs){let row=tabs;while(row.parentElement!==main)row=row.parentElement;row.after(this.feed);}else main.append(this.feed);
       this.feed.before(this.host);this.scopeSwitcher?.remove();this.scopeSwitcher=null;this.searchHidden ||= new Map();
@@ -1562,8 +1589,8 @@
     }
     mountRemovedFeed(main){
       const native=main.querySelector('shreddit-feed:not([data-rt-ui])');if(!native && !document.querySelector('#profile-feed-tabgroup'))return null;
-      this.searchHidden ||= new Map();
-      for(const node of [native,...main.querySelectorAll('#empty-feed-content,[data-testid="empty-state"]')].filter(Boolean)){if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');}
+      this.searchHidden ||= new Map();this.sectionNative=native;
+      for(const node of [native,...main.querySelectorAll('#empty-feed-content,[data-testid="empty-state"]')].filter(Boolean)){if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hasAttribute('data-rt-search-hidden')?false:node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');}
       const feed=this.searchFeed=make('shreddit-feed','nd:visible');feed.dataset.rtUi='removed-feed';if(native)native.before(feed);else main.append(feed);return feed;
     }
     mountSearchFeed(main){
@@ -1861,7 +1888,7 @@
     }
     /* Removed beside Saved and History (spec §18 P4): a tab in Reddit's own profile tab bar, on your own profile only.
        It copies Reddit's last tab (unselected) and opens the Removed list; a stale tab never navigates. */
-    syncRemovedTab(owner,route=pageRoute()){
+    syncRemovedTab(owner,route=pageRoute(),held=false){
       const group=document.querySelector('#profile-feed-tabgroup');let tab=document.querySelector('[data-rt-ui="removed-tab"]');
       const me=globalThis.RTNativeRemoval?.identity(document),allowed=!this.dead && this.settings.postDiscovery && owner && me?.owner===owner && route?.kind==='profile' && me.username.toLowerCase()===route.username.toLowerCase();
       const restoreTab=(node,state)=>{node.className=state.cls;node.tabIndex=state.index;node.toggleAttribute('faceplate-tab-selected',state.selected);if(state.current==null)node.removeAttribute('aria-current');else node.setAttribute('aria-current',state.current);if(state.style==null)node.removeAttribute('style');else if(node.getAttribute('style')!==state.style)node.setAttribute('style',state.style);};
@@ -1880,31 +1907,40 @@
         tab.dataset.rtUi='removed-tab';tab.dataset.rtOwner=owner;last.after(tab);this.tabPages={group,native:Number(group.getAttribute('pages')) || Number(group.pages) || tabs.length,index:Number(group.getAttribute('pageindex')) || group.pageIndex || 1};
       }
       const href='/user/'+encodeURIComponent(route.username)+'/hidden/?rt_view=removed';if(tab.getAttribute('href')!==href)tab.setAttribute('href',href);
-      const selected=Boolean(route.section) && route.list==='removed',classes=['bg-secondary-background-selected','!text-neutral-content-strong','tab-selected'];
+      // Leaving Removed: Reddit changes the address first. Removed stays the selected tab, as Reddit's own outgoing tab
+      // does, until the page is replaced. (Removed lives under Hidden's address: putting back what Reddit had painted when
+      // Removed was opened lit Hidden up for the whole transition and scrolled the strip to it.)
+      const leaving=held && this.context?.section && this.context.list==='removed' && this.removedTabSelection?.size>0;
+      const selected=leaving || Boolean(route.section) && route.list==='removed',classes=['bg-secondary-background-selected','!text-neutral-content-strong','tab-selected'];
       // Reddit paints the selected tab with an inline background as well as classes, and only from its own page index.
       const paintTab=(node,on)=>{for(const name of classes)if(node.classList.contains(name)!==on)node.classList.toggle(name,on);node.toggleAttribute('faceplate-tab-selected',on);const index=on?0:-1;if(node.tabIndex!==index)node.tabIndex=index;const background=on?'var(--color-secondary-background-selected)':'transparent';if(node.style.backgroundColor!==background)node.style.backgroundColor=background;};
       if(selected){this.removedTabSelection ||= new Map();for(const node of group.querySelectorAll(':scope > a:not([data-rt-ui="removed-tab"])')){
         if(!this.removedTabSelection.has(node))this.removedTabSelection.set(node,{cls:node.className,index:node.tabIndex,selected:node.hasAttribute('faceplate-tab-selected'),current:node.getAttribute('aria-current'),style:node.getAttribute('style')});
         paintTab(node,false);node.removeAttribute('aria-current');
-      }}else if(this.removedTabSelection){for(const [node,state] of this.removedTabSelection)restoreTab(node,state);this.removedTabSelection=null;}
+      }}else if(this.removedTabSelection){
+        for(const [node,state] of this.removedTabSelection)restoreTab(node,state);this.removedTabSelection=null;
+        // The same strip serves the new tab: select the one whose address this is, not the one selected back then.
+        const here=location.pathname.replace(/\/$/,'').toLowerCase(),now=[...group.querySelectorAll(':scope > a[href]:not([data-rt-ui="removed-tab"])')].find(node=>node.pathname.replace(/\/$/,'').toLowerCase()===here);
+        if(now){for(const node of group.querySelectorAll(':scope > a:not([data-rt-ui="removed-tab"])'))paintTab(node,node===now);const page=Number(now.getAttribute('slot')?.split('-')[1]);if(page)this.tabPages.index=page;}
+      }
       paintTab(tab,selected);if(selected){if(tab.getAttribute('aria-current')!=='page')tab.setAttribute('aria-current','page');}else tab.removeAttribute('aria-current');
       // Reddit scrolls its strip for its own selected tab only. Bring Removed into view once per selection and let the
       // strip recompute its fade arrows, which otherwise keep covering the end of Removed.
-      if(!selected)this.removedTabShown=null;else if(this.removedTabShown!==tab){this.removedTabShown=tab;Promise.resolve(group.updateComplete).then(()=>setTimeout(()=>{const list=group.shadowRoot?.querySelector('.tablist');if(!list || !tab.isConnected || this.removedTabShown!==tab)return;list.scrollLeft=list.scrollWidth;list.dispatchEvent(new Event('scroll'));},0));}
+      if(!selected)this.removedTabShown=null;else if(this.removedTabShown!==tab){this.removedTabShown=tab;Promise.resolve(group.updateComplete).then(()=>setTimeout(()=>{const list=group.shadowRoot?.querySelector('.tablist');if(!list || !tab.isConnected || this.removedTabShown!==tab)return;if(typeof list.scrollTo==='function')list.scrollTo({left:list.scrollWidth,behavior:'instant'});else list.scrollLeft=list.scrollWidth;list.dispatchEvent(new Event('scroll'));},0));}
       const slot=Number(tab.getAttribute('slot').split('-')[1]),linked=document.getElementById(group.getAttribute('for')),nativeFeed=document.querySelector('main shreddit-feed:not([data-rt-ui])'),linkedFeed=nativeFeed && linked?.contains(nativeFeed);
       // Native pagination synchronizes through `for`. Selecting a ninth panel would hide a feed hosted in
       // one of Reddit's real panels. Keep that panel, selecting only our header tab and its accessible wrapper.
       this.setTabgroupPages(group,slot,selected && !linkedFeed?slot:0);
       if(!selected && Number(group.getAttribute('pageindex'))===slot)this.setTabgroupPages(group,slot,this.tabPages.index);
       if(selected && linkedFeed)Promise.resolve(group.updateComplete).then(()=>{
-        if(!tab.isConnected || pageRoute()?.list!=='removed' || !pageRoute()?.section || this.dead)return;
+        if(!tab.isConnected || !this.removedTabSelection || this.dead)return;
         for(const node of group.querySelectorAll(':scope > a'))paintTab(node,node===tab);
         for(const wrapper of group.shadowRoot?.querySelectorAll('.tablist > [data-i][role="tab"]') || [])wrapper.setAttribute('aria-selected',String(Number(wrapper.dataset.i)===slot));
       });
       // A native repaint or a reset tab count re-runs this sync; records from our own writes are dropped below.
       this.removedTabOwner=owner;
       if(this.removedTabObserver?.group!==group){
-        this.removedTabObserver?.disconnect();const observer=this.removedTabObserver=new MutationObserver(records=>{if(this.removedTabObserver===observer && !this.dead && records.some(record=>record.type!=='childList' || record.target===group || record.target.getRootNode()===group.shadowRoot))this.syncRemovedTab(this.removedTabOwner);});observer.group=group;
+        this.removedTabObserver?.disconnect();const observer=this.removedTabObserver=new MutationObserver(records=>{if(this.removedTabObserver===observer && !this.dead && records.some(record=>record.type!=='childList' || record.target===group || record.target.getRootNode()===group.shadowRoot))this.syncRemovedTab(this.removedTabOwner,pageRoute(),this.holdsOutgoingTab(pageRoute()));});observer.group=group;
         // Reddit can replace the light-DOM tab children on navigation. Restore
         // Removed in the same mutation checkpoint so the strip keeps its width.
         observer.observe(group,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','faceplate-tab-selected','pages','pageindex']});
@@ -3290,7 +3326,11 @@
     updateProfileLoading(){
       // The loader follows the page kind (search skeleton or profile halo) once the route is known.
       if(this.loading && this.context && !this.isOwnList()){const halo=this.loading.querySelector('.rt-native-loading'),want=this.isSearch()?'search':'feed';if(halo && (halo.dataset.rtLoader || 'feed')!==want){const next=this.feedLoader();next.hidden=halo.hidden;halo.replaceWith(next);}}
-      if(this.isOwnList()){const hidden=!this.listState?.loading && !this.listState?.hiddenHistory;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
+      if(this.isOwnList()){
+        // The list is read in one go; its cards are then drawn by Reddit two or three at a time, and stay undrawn until
+        // ready. Until the first one shows, the page is still loading.
+        const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && ['ready','failed'].includes(node.dataset.rtNativeState));
+        const hidden=!this.listState?.loading && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
       if(!this.feed || !this.loading)return;
       const pending=this.batchedProfile && this.pendingProfilePosts().length>0,more=this.hasMoreProfile();
       const paused=this.nativeBatch.blocked || (this.batchAutoPaused || this.primaryFailure()) && !pending && !this.activeProfileBatch;
