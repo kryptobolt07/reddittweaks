@@ -8,7 +8,7 @@
   const BOOT_SETTING_KEYS = new Set([
     'postDiscovery', 'feedControls', 'blockedProfiles', 'blockedAuthors', 'signedOutSearch', 'signedOutOverview', 'signedOutComments', 'archiveDiscovery',
     'restoreDeletedContent', 'subredditArchive', 'subredditArchiveAutomatic',
-    'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw', 'reverseImageSearch', 'reverseLens', 'reverseGoogle', 'reverseBing', 'reverseYandex', 'reverseTineye', 'reverseSaucenao', 'reverseTracemoe', 'reverseCopyseeker', 'reverseAscii2d', 'reverseIqdb', 'reverseAnimetrace', 'reverseImgops', 'reverseFotoforensics',
+    'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw', 'reverseImageSearch', 'reverseLens', 'reverseCopyFrame', 'reverseGoogle', 'reverseBing', 'reverseYandex', 'reverseTineye', 'reverseSaucenao', 'reverseTracemoe', 'reverseCopyseeker', 'reverseAscii2d', 'reverseIqdb', 'reverseAnimetrace', 'reverseImgops', 'reverseFotoforensics',
     'cleanShareLinks', 'stopAutoTranslation', 'cardTextSelect',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
     'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',

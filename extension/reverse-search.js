@@ -28,6 +28,7 @@
   ].map(Object.freeze));
   const MENU_ROW_CLS = 'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
+  const COPY_WAIT_MS = 2500;
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const make = (tag, cls, text) => {
     const el = document.createElement(tag);
@@ -195,6 +196,13 @@
       const media = Visual.extractPostMedia(post), instance = globalThis.RTVisualSearchInstance;
       const played = Visual.playedVideo(post), frame = played ? Visual.captureFrame(post) : null;
       const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
+      const mode = played && globalThis.ClipboardItem && navigator.clipboard?.write ? this.settings.reverseCopyFrame || 'manual' : 'off';
+      const copy = () => {
+        // Handed over as a promise, inside the press: Safari and Firefox refuse a copy that starts later.
+        const png = frame.then(found => found ? toPng(found.url) : Promise.reject(Error('No frame')));
+        try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => true, () => false); }
+        catch { return Promise.resolve(false); }
+      };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
         if (played) list.push({ label: 'Visual search: this frame', lens: true, run: async () => {
@@ -204,23 +212,26 @@
         list.push({ label: played ? 'Visual search: thumbnail' : 'Visual search', lens: true, run: () => instance.searchFromPost(media) });
       }
       for (const provider of providersFor(this.settings)) {
-        list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: () => {
+        list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: async () => {
+          // Copied before the tab opens, while this page still has the focus a copy needs. Never long: a press must
+          // open its site, and a browser only lets a press open a tab for a few seconds.
+          if (mode === 'auto') {
+            const done = await Promise.race([copy(), new Promise(resolve => setTimeout(() => resolve(null), COPY_WAIT_MS))]);
+            this.say(done ? 'Frame copied: paste it on ' + provider.name + '.' : 'The frame could not be copied. ' + provider.name + ' gets the thumbnail.');
+          }
           const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
           // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
           if (media.fallbackImageUrl) go(media.fallbackImageUrl);
           else still.then(go, () => this.fail());
         } });
       }
-      if (played && globalThis.ClipboardItem && navigator.clipboard?.write) {
-        list.push({ label: 'Copy this frame', note: 'To paste on any site', copy: true, run: async () => {
-          try {
-            const png = frame.then(found => found ? toPng(found.url) : Promise.reject(Error('No frame')));
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-            this.say('Frame copied.');
-          } catch { this.say('This frame could not be copied.'); }
+      if (mode !== 'off') {
+        list.push({ label: 'Copy this frame', note: mode === 'auto' ? 'Without opening a site' : 'To paste on any site', copy: true, run: async () => {
+          this.say(await copy() ? 'Frame copied.' : 'This frame could not be copied.');
         } });
       }
-      return { list, title: played ? 'Search this video' : 'Search this image', note: played ? 'Sites outside Visual search get the video’s thumbnail.' : '' };
+      const note = !played ? '' : mode === 'auto' ? 'Picking a site copies this frame to paste there; its address is the thumbnail’s.' : 'Sites outside Visual search get the video’s thumbnail.';
+      return { list, title: played ? 'Search this video' : 'Search this image', note };
     }
 
     // Returns false when reverse search is off, so the lens goes on to Visual search by itself.

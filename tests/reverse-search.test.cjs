@@ -113,3 +113,21 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
   const row=menu.querySelector('[slot="devvit-context-actions"] [data-rt-ui="reverse-menu-action"] [role=menuitem]');assert.ok(row);
   row.click();await pause();assert.equal(closed,1);assert.ok(s.menu());s.controller.close(false);
 });
+test('Copy video frame: manual, automatic when a site is picked, or off',async()=>{
+  const run=async(mode,{copies=true,still=false}={})=>{
+    const s=setup(),order=[];if(!still)video(s);
+    s.W.ClipboardItem=class{constructor(items){this.items=items;}};
+    Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async items=>{try{await items[0].items['image/png'];}catch{}await pause(5);if(!copies)throw Error('denied');order.push('copied');}}});
+    s.W.Image=class{set src(u){this.naturalWidth=4;this.naturalHeight=3;setTimeout(()=>this.onload?.(),0);}};s.W.HTMLCanvasElement.prototype.toBlob=function(done){done(new s.W.Blob(['x'],{type:'image/png'}));};
+    const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,openTab:u=>order.push('opened '+new URL(u).hostname)});
+    c.configure({reverseImageSearch:true,...(mode?{reverseCopyFrame:mode}:{})});
+    const toast=()=>s.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '';
+    const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;r.click();await pause(40);return {order:order.splice(0),toast:toast()};};
+    return {site:await press('TinEye'),copy:await press('Copy this frame')};
+  };
+  for(const mode of [undefined,'manual']){const r=await run(mode);assert.deepEqual(r.site,{order:['opened tineye.com'],toast:''});assert.deepEqual(r.copy,{order:['copied'],toast:'Frame copied.'});}
+  const auto=await run('auto');assert.deepEqual(auto.site,{order:['copied','opened tineye.com'],toast:'Frame copied: paste it on TinEye.'},'before the tab takes the focus');assert.deepEqual(auto.copy.order,['copied'],'and by itself');
+  const denied=await run('auto',{copies:false});assert.deepEqual(denied.site.order,['opened tineye.com'],'the site opens all the same');assert.match(denied.site.toast,/could not be copied\. TinEye gets the thumbnail/);
+  const off=await run('off');assert.deepEqual(off.site.order,['opened tineye.com']);assert.equal(off.copy,null);
+  const image=await run('auto',{still:true});assert.deepEqual(image.site,{order:['opened tineye.com'],toast:''},'a picture needs no copy');assert.equal(image.copy,null);
+});

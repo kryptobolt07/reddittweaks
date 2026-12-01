@@ -8,7 +8,7 @@ const FALLBACK_VIDEO_DEFAULTS={
 };
 const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
-  subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,reverseImageSearch:false,reverseLens:true,reverseGoogle:true,reverseBing:true,reverseYandex:true,reverseTineye:true,reverseSaucenao:false,reverseTracemoe:false,reverseCopyseeker:false,reverseAscii2d:false,reverseIqdb:false,reverseAnimetrace:false,reverseImgops:false,reverseFotoforensics:false,cleanShareLinks:false,stopAutoTranslation:false,
+  subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,reverseImageSearch:false,reverseLens:true,reverseCopyFrame:'manual',reverseGoogle:true,reverseBing:true,reverseYandex:true,reverseTineye:true,reverseSaucenao:false,reverseTracemoe:false,reverseCopyseeker:false,reverseAscii2d:false,reverseIqdb:false,reverseAnimetrace:false,reverseImgops:false,reverseFotoforensics:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,cardTextSelect:true,
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
@@ -40,6 +40,7 @@ function fallbackNormalizeSettings(raw){
     visualNsfw:raw?.visualNsfw===true,
     reverseImageSearch:raw?.reverseImageSearch===true,
     reverseLens:raw?.reverseLens!==false,
+    reverseCopyFrame:pick('reverseCopyFrame',['manual','auto','off'],'manual'),
     reverseGoogle:raw?.reverseGoogle!==false,
     reverseBing:raw?.reverseBing!==false,
     reverseYandex:raw?.reverseYandex!==false,
