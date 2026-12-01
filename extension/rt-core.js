@@ -12,7 +12,7 @@
     'cleanShareLinks', 'stopAutoTranslation',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
     'backToTop', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
-    'unreadComments', 'unreadFeedBadge', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
+    'unreadComments', 'unreadFeedBadge', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
     'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
     'historyLimit',
@@ -200,6 +200,9 @@
     pendingRemoved.clear();
 
     if (routeSubscribers.size && location.href !== lastHref) notifyRoute({ navType: 'mutation' });
+    if (navBar && added.some(n => n.matches?.('shreddit-post, shreddit-feed, shreddit-comment-tree, main') || n.querySelector?.('shreddit-post, shreddit-feed, shreddit-comment-tree'))) {
+      finishTraverseBar();
+    }
     if (!added.length && !removed.length) return;
     const batch = { added, removed };
     for (const fn of [...observerSubscribers]) {
@@ -292,15 +295,91 @@
     watchSelector
   });
 
-  // Unified SPA route bus layered over Baseline Navigation API + popstate + reddit:route.
+  // Unified SPA route bus layered over Baseline Navigation API + popstate + reddit:route,
+  // plus a native-style 2px orange top progress bar during Back/Forward (traverse) SPA swaps.
   const routeSubscribers = new Set();
   let lastHref = location.href;
   let routeEventsBound = false;
+  let navBar = null;
+  let navBarTimer = 0;
+  let navBarCapTimer = 0;
 
-  const onNavEvent = event => notifyRoute({ navType: event?.navigationType || '' });
-  const onPopState = () => notifyRoute({ navType: 'traverse' });
-  const onPageShow = event => notifyRoute({ force: Boolean(event?.persisted), navType: 'pageshow' });
-  const onRedditRoute = () => notifyRoute({ force: true, navType: 'reddit' });
+  function pathAndSearch(href) {
+    try {
+      const u = new URL(href, location.origin);
+      return u.pathname + u.search;
+    } catch {
+      return '';
+    }
+  }
+
+  function startTraverseBar() {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    if (document.querySelector('[data-rt-ui="visual-progress"]')) return;
+    clearTimeout(navBarTimer);
+    clearTimeout(navBarCapTimer);
+    if (!navBar || !navBar.isConnected) {
+      navBar = document.createElement('div');
+      navBar.className = 'rt-nav-progress';
+      navBar.setAttribute('data-rt-ui', 'nav-progress');
+      navBar.setAttribute('role', 'progressbar');
+      navBar.setAttribute('aria-label', 'Loading page');
+      (document.body || document.documentElement).append(navBar);
+    }
+    navBar.classList.remove('is-finishing');
+    // Restart sweep animation cleanly on rapid consecutive Back/Forward taps
+    void navBar.offsetWidth;
+    navBarCapTimer = setTimeout(() => finishTraverseBar(), 2400);
+  }
+
+  function finishTraverseBar() {
+    clearTimeout(navBarCapTimer);
+    navBarCapTimer = 0;
+    const bar = navBar;
+    if (!bar || !bar.isConnected) { navBar = null; return; }
+    if (bar.classList.contains('is-finishing')) return;
+    clearTimeout(navBarTimer);
+    bar.classList.add('is-finishing');
+    navBarTimer = setTimeout(() => {
+      if (navBar === bar) {
+        bar.remove();
+        navBar = null;
+      }
+    }, 260);
+  }
+
+  const onNavStart = event => {
+    if (event?.navigationType !== 'traverse') return;
+    const dest = event?.destination?.url || '';
+    if (dest && pathAndSearch(dest) !== pathAndSearch(location.href)) {
+      startTraverseBar();
+    }
+  };
+  const onNavEvent = event => {
+    if (event?.navigationType === 'traverse' && pathAndSearch(location.href) !== pathAndSearch(lastHref)) {
+      startTraverseBar();
+    }
+    notifyRoute({ navType: event?.navigationType || '' });
+  };
+  const onNavSuccess = () => {
+    finishTraverseBar();
+    notifyRoute({ force: true, navType: 'settled' });
+  };
+  const onNavError = () => finishTraverseBar();
+  const onPopState = () => {
+    if (pathAndSearch(location.href) !== pathAndSearch(lastHref)) {
+      startTraverseBar();
+    }
+    notifyRoute({ navType: 'traverse' });
+  };
+  const onPageShow = event => {
+    finishTraverseBar();
+    notifyRoute({ force: Boolean(event?.persisted), navType: 'pageshow' });
+  };
+  const onRedditRoute = () => {
+    finishTraverseBar();
+    notifyRoute({ force: true, navType: 'reddit' });
+  };
 
   function notifyRoute({ force = false, navType = '' } = {}) {
     const href = location.href;
@@ -324,7 +403,10 @@
     if (routeEventsBound) return;
     routeEventsBound = true;
     lastHref = location.href;
+    window.navigation?.addEventListener?.('navigate', onNavStart);
     window.navigation?.addEventListener?.('currententrychange', onNavEvent);
+    window.navigation?.addEventListener?.('navigatesuccess', onNavSuccess);
+    window.navigation?.addEventListener?.('navigateerror', onNavError);
     window.addEventListener('popstate', onPopState);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('reddit:route', onRedditRoute);
@@ -335,7 +417,10 @@
     routeEventsBound = false;
     try {
       if (typeof window !== 'undefined') {
+        window?.navigation?.removeEventListener?.('navigate', onNavStart);
         window?.navigation?.removeEventListener?.('currententrychange', onNavEvent);
+        window?.navigation?.removeEventListener?.('navigatesuccess', onNavSuccess);
+        window?.navigation?.removeEventListener?.('navigateerror', onNavError);
         window?.removeEventListener?.('popstate', onPopState);
         window?.removeEventListener?.('pageshow', onPageShow);
       }
@@ -343,6 +428,7 @@
         document?.removeEventListener?.('reddit:route', onRedditRoute);
       }
     } catch {}
+    finishTraverseBar();
     teardownRootObserverIfIdle();
   }
 

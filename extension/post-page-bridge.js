@@ -2230,12 +2230,19 @@
     return data.data.name;
   }
   const communitySuggestions=new Map();
+  function safeSuggestionIcon(raw){
+    if(typeof raw!=='string' || !raw)return '';
+    try{const u=new URL(raw,location.origin);if(u.protocol==='https:' && /(?:^|\.)(?:redditmedia\.com|redd\.it|redditstatic\.com)$/i.test(u.hostname))return u.href;}catch{}
+    return '';
+  }
   async function readCommunitySuggestions(input,signal){
     if(typeof input.query!=='string' || input.query.length>50 || /[\u0000-\u001f\u007f]/.test(input.query) || ['url','origin','headers','method'].some(k=>input[k]!==undefined))throw Error('Invalid community search.');
-    const query=input.query.trim().replace(/^\/?r\//i,''),username=await signedInUsername(signal),key=username.toLowerCase()+'|'+query.toLowerCase();
+    const query=input.query.trim().replace(/^\/?r\//i,'');
+    const username=query?(globalThis.RTNativeRemoval?.identity(document)?.username || ''):await signedInUsername(signal);
+    const key=(username || 'anon').toLowerCase()+'|'+query.toLowerCase();
     const cached=communitySuggestions.get(key);if(cached?.expires>Date.now())return cached.value;
     let doc=document;
-    const own=route()?.username?.toLowerCase()===username.toLowerCase() && document.querySelector('main shreddit-feed');
+    const own=Boolean(username) && route()?.username?.toLowerCase()===username.toLowerCase() && document.querySelector('main shreddit-feed');
     if(query || !own){
       try{
       const url=new URL(query?'/svc/shreddit/search-typeahead':'/user/'+encodeURIComponent(username)+'/',location.origin);
@@ -2246,9 +2253,9 @@
       if(!query && !doc.querySelector('shreddit-feed'))throw Error('Reddit returned no profile suggestions.');
       }catch(error){if(query || signal?.aborted)throw error;return {username,entries:[],source:'native-profile',unavailable:true};}
     }
-    const counts=new Map(),add=name=>{if(!/^[A-Za-z0-9_]{2,21}$/.test(name || '') && !/^u_[A-Za-z0-9_-]{3,20}$/.test(name || ''))return;const k=name.toLowerCase(),old=counts.get(k);if(old)old.count++;else counts.set(k,{key:name,count:query?0:1});};
+    const counts=new Map(),add=(name,icon='')=>{if(!/^[A-Za-z0-9_]{2,21}$/.test(name || '') && !/^u_[A-Za-z0-9_-]{3,20}$/.test(name || ''))return;const k=name.toLowerCase(),old=counts.get(k);if(old){old.count++;if(icon && !old.icon)old.icon=icon;}else counts.set(k,{key:name,count:query?0:1,...(icon?{icon}:{})});};
     if(query){
-      for(const anchor of doc.querySelectorAll('a[href]')){try{const url=new URL(anchor.getAttribute('href'),location.origin),name=url.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/$/)?.[1];if(url.origin===location.origin && name && !counts.has(name.toLowerCase()))add(name);}catch{}}
+      for(const anchor of doc.querySelectorAll('a[href]')){try{const url=new URL(anchor.getAttribute('href'),location.origin),name=url.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/$/)?.[1];if(url.origin===location.origin && name && !counts.has(name.toLowerCase())){const img=anchor.querySelector('img[src]') || anchor.closest('li,faceplate-tracker')?.querySelector('img[src]');add(name,safeSuggestionIcon(img?.getAttribute('src') || ''));}}catch{}}
     }else for(const card of doc.querySelectorAll('main shreddit-feed shreddit-post,main shreddit-feed shreddit-profile-comment')){
       if(card.closest('[data-rt-ui]'))continue;const author=card.getAttribute('author') || card.querySelector('[id^="poster-info-"] a[href*="/user/"]')?.getAttribute('href')?.match(/\/user\/([A-Za-z0-9_-]{3,20})\/?$/)?.[1];
       if(author?.toLowerCase()!==username.toLowerCase())continue;

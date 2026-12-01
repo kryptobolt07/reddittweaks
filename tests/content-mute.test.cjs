@@ -433,5 +433,20 @@ test('RTContentMute UI: native rpl-modal-card Mute Manager uses styled popovers 
 
   ctrl.closeMuteManager();
   assert.equal(document.querySelector('dialog[data-rt-ui="mute-manager"]'), null);
+
+  // rt-mutes-page community-suggestions returns both entries and items with icon & matched flag
+  window.RTRaffle = {
+    async bridgeRead(params) {
+      assert.equal(params.action, 'community-suggestions');
+      return { entries: [{ key: 'AskReddit', count: 0, icon: 'https://styles.redditmedia.com/t5_2qh1i/icon.png' }] };
+    }
+  };
+  const suggestionRes = await new Promise(resolve => {
+    ctrl.handleBrokerMessage({ scope: 'rt-mutes-page', action: 'community-suggestions', query: 'ask' }, { id: 'ext-1' }, resolve);
+  });
+  assert.equal(suggestionRes.ok, true);
+  assert.ok(suggestionRes.items.some(it => it.name === 'AskReddit' && it.icon.includes('redditmedia.com') && it.matched === true));
+  assert.ok(suggestionRes.entries.some(it => it.key === 'AskReddit'));
+
   ctrl.destroy();
 });

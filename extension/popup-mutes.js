@@ -38,8 +38,10 @@
   let subMenuOpen = false;
   let subSearchInput = null;
   let subListEl = null;
+  let subStatusEl = null;
   let subSuggestTimer = 0;
   let subSuggestGen = 0;
+  let subSearching = false;
   let remoteSuggestions = [];
 
   function sendMutes(msg) {
@@ -286,33 +288,68 @@
   async function findActiveRedditTab() {
     if (!tabsApi?.query) return null;
     try {
-      const [tab] = await tabsApi.query({ active: true, currentWindow: true });
-      if (!tab?.id || !tab.url) return null;
-      const url = new URL(tab.url);
-      if (url.protocol === 'https:' && REDDIT_HOSTS.includes(url.hostname)) return { tab, url };
+      const [active] = await tabsApi.query({ active: true, currentWindow: true });
+      if (active?.id && active.url) {
+        const url = new URL(active.url);
+        if (url.protocol === 'https:' && REDDIT_HOSTS.includes(url.hostname)) return { tab: active, url };
+      }
+      const redditTabs = await tabsApi.query({
+        url: ['https://www.reddit.com/*', 'https://reddit.com/*', 'https://sh.reddit.com/*', 'https://new.reddit.com/*']
+      });
+      for (const tab of redditTabs || []) {
+        if (!tab?.id || !tab.url) continue;
+        try {
+          const url = new URL(tab.url);
+          if (url.protocol === 'https:' && REDDIT_HOSTS.includes(url.hostname)) return { tab, url };
+        } catch {}
+      }
     } catch {}
     return null;
   }
 
   async function fetchRemoteSubSuggestions(query) {
     const gen = ++subSuggestGen;
+    const cleanQ = String(query || '').trim().replace(/^\/?r\//i, '');
+    subSearching = cleanQ.length >= 2;
+    if (subStatusEl) {
+      subStatusEl.textContent = subSearching ? 'Searching Reddit…' : '';
+      subStatusEl.hidden = !subSearching;
+    }
     const active = await findActiveRedditTab();
-    if (!active || !tabsApi?.sendMessage) return;
+    if (!active || !tabsApi?.sendMessage) {
+      if (gen === subSuggestGen) {
+        subSearching = false;
+        if (subStatusEl) { subStatusEl.textContent = ''; subStatusEl.hidden = true; }
+      }
+      return;
+    }
     try {
       const res = await tabsApi.sendMessage(
         active.tab.id,
-        { scope: 'rt-mutes-page', action: 'community-suggestions', query },
+        { scope: 'rt-mutes-page', action: 'community-suggestions', query: cleanQ },
         { frameId: 0 }
       );
       if (gen !== subSuggestGen) return;
-      if (res?.ok && Array.isArray(res.items)) {
-        remoteSuggestions = res.items;
-        for (const item of res.items) {
-          if (item?.name && item.icon) iconCache.set(item.name.toLowerCase(), item.icon);
+      const list = Array.isArray(res?.items) ? res.items : Array.isArray(res?.entries) ? res.entries : [];
+      if (res?.ok && list.length) {
+        remoteSuggestions = list.map(item => ({
+          name: item?.name || item?.key || '',
+          icon: item?.icon || '',
+          matched: item?.matched === true || cleanQ.length >= 2
+        })).filter(it => it.name);
+        for (const item of remoteSuggestions) {
+          if (item.icon) iconCache.set(item.name.toLowerCase(), item.icon);
         }
+      } else if (cleanQ.length >= 2) {
+        remoteSuggestions = [];
+      }
+    } catch {} finally {
+      if (gen === subSuggestGen) {
+        subSearching = false;
+        if (subStatusEl) { subStatusEl.textContent = ''; subStatusEl.hidden = true; }
         if (subMenuOpen) renderSubOptions();
       }
-    } catch {}
+    }
   }
 
   function renderSubOptions() {
@@ -321,30 +358,44 @@
     const normQuery = rawQuery.replace(/^\/?r\//i, '').toLowerCase();
     const merged = new Map();
 
-    const addCandidate = (name, icon = '') => {
+    const addCandidate = (name, icon = '', { matched = false } = {}) => {
       const clean = cleanSubName(name);
       if (!clean) return;
-      if (normQuery && !clean.includes(normQuery)) return;
+      if (normQuery && !matched && !clean.includes(normQuery)) return;
       const prev = merged.get(clean);
-      merged.set(clean, { name: clean, icon: icon || prev?.icon || iconCache.get(clean) || '' });
+      merged.set(clean, {
+        name: clean,
+        display: String(name || '').trim().replace(/^\/?r\//i, '') || clean,
+        icon: icon || prev?.icon || iconCache.get(clean) || ''
+      });
     };
 
     for (const s of selectedSubs) addCandidate(s);
-    for (const item of remoteSuggestions) addCandidate(item?.name, item?.icon || '');
+    for (const item of remoteSuggestions) addCandidate(item?.name || item?.key, item?.icon || '', { matched: item?.matched === true });
     for (const s of knownLocalSubs()) addCandidate(s);
     const exactTyped = cleanSubName(rawQuery);
-    if (exactTyped && !merged.has(exactTyped)) addCandidate(exactTyped);
+    if (exactTyped && !merged.has(exactTyped)) addCandidate(exactTyped, '', { matched: true });
 
-    const list = [...merged.values()].slice(0, 14);
+    const list = [...merged.values()].slice(0, 16);
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'mute-sub-empty';
-      empty.textContent = normQuery
-        ? 'Type a valid community name (2–21 letters, numbers, or _).'
-        : 'Type a community name to search or add.';
+      empty.textContent = subSearching
+        ? 'Searching Reddit…'
+        : normQuery
+          ? 'Type a valid community name (2–21 letters, numbers, or _).'
+          : 'Type a community name to search or add.';
       subListEl.replaceChildren(empty);
       return;
     }
+
+    const makeFallbackGlyph = () => {
+      const glyph = document.createElement('span');
+      glyph.className = 'mute-sub-icon';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = 'r/';
+      return glyph;
+    };
 
     const nodes = list.map(entry => {
       const btn = document.createElement('button');
@@ -357,20 +408,18 @@
       if (entry.icon && /^https:\/\//i.test(entry.icon)) {
         const img = document.createElement('img');
         img.className = 'mute-sub-icon';
+        img.referrerPolicy = 'no-referrer';
         img.src = entry.icon;
         img.alt = '';
+        img.addEventListener('error', () => img.replaceWith(makeFallbackGlyph()), { once: true });
         btn.append(img);
       } else {
-        const glyph = document.createElement('span');
-        glyph.className = 'mute-sub-icon';
-        glyph.setAttribute('aria-hidden', 'true');
-        glyph.textContent = 'r/';
-        btn.append(glyph);
+        btn.append(makeFallbackGlyph());
       }
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'mute-sub-name';
-      nameSpan.textContent = `r/${entry.name}`;
+      nameSpan.textContent = `r/${entry.display || entry.name}`;
       btn.append(nameSpan);
 
       btn.addEventListener('click', () => {
@@ -397,15 +446,21 @@
     subSearchInput.spellcheck = false;
     searchWrap.append(subSearchInput);
 
+    subStatusEl = document.createElement('div');
+    subStatusEl.className = 'mute-sub-empty';
+    subStatusEl.setAttribute('role', 'status');
+    subStatusEl.hidden = true;
+
     subListEl = document.createElement('div');
     subListEl.className = 'mute-sub-list';
 
-    subsMenuEl.replaceChildren(searchWrap, subListEl);
+    subsMenuEl.replaceChildren(searchWrap, subListEl, subStatusEl);
 
     subSearchInput.addEventListener('input', () => {
+      const q = subSearchInput.value.trim().replace(/^\/?r\//i, '');
+      if (q.length >= 2) remoteSuggestions = [];
       renderSubOptions();
       clearTimeout(subSuggestTimer);
-      const q = subSearchInput.value.trim().replace(/^\/?r\//i, '');
       subSuggestTimer = setTimeout(() => fetchRemoteSubSuggestions(q), 150);
     });
 

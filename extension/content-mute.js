@@ -773,18 +773,20 @@
         }
       }
       const cleanQ = String(query || '').trim().replace(/^\/?r\//i, '');
-      if (globalThis.RTRaffle?.bridgeRead && (cleanQ.length >= 2 || cleanQ === '')) {
+      const bridgeRead = this.win.RTRaffle?.bridgeRead || globalThis.RTRaffle?.bridgeRead;
+      if (bridgeRead && (cleanQ.length >= 2 || cleanQ === '')) {
         try {
-          const remote = await globalThis.RTRaffle.bridgeRead({ action: 'community-suggestions', query: cleanQ }, { signal, timeout: 8000 });
+          const remote = await bridgeRead({ action: 'community-suggestions', query: cleanQ }, { signal, timeout: 8000 });
           for (const entry of remote?.entries || []) {
             const sub = Model.normalizeSubreddit(entry?.key);
             if (!sub) continue;
             const prev = map.get(sub);
+            const icon = entry?.icon || prev?.icon || globalThis.RTCommunityIcons?.peek?.(sub) || '';
             map.set(sub, {
-              key: sub,
+              key: entry.key || sub,
               count: Math.max(prev?.count || 0, Number(entry.count) || 0),
               matched: Boolean(cleanQ),
-              icon: prev?.icon || globalThis.RTCommunityIcons?.peek?.(sub) || ''
+              icon
             });
           }
         } catch {}
@@ -1500,9 +1502,20 @@
           return;
         }
         if (message.action === 'community-suggestions') {
+          const toPayload = list => {
+            const entries = list.slice(0, 40);
+            const items = entries.map(e => ({
+              name: e.key,
+              key: e.key,
+              count: e.count || 0,
+              matched: Boolean(e.matched),
+              icon: e.icon || globalThis.RTCommunityIcons?.peek?.(e.key) || ''
+            }));
+            return { ok: true, entries, items };
+          };
           this.fetchCommunitySuggestions(message.query || '').then(
-            entries => respond?.({ ok: true, entries: entries.slice(0, 40) }),
-            () => respond?.({ ok: true, entries: collectPageCommunities(this.doc, this.win).slice(0, 40) })
+            entries => respond?.(toPayload(entries)),
+            () => respond?.(toPayload(collectPageCommunities(this.doc, this.win)))
           );
           return true;
         }

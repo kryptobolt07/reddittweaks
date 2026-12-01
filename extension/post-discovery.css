@@ -522,6 +522,11 @@ dialog.rt-raffle-dialog::backdrop{background-color:var(--color-scrim-background,
 .rt-raffle-status-card:not([data-state="loading"]) .rt-raffle-progress{display:none}
 @keyframes rt-raffle-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 @media (prefers-reduced-motion:reduce){.rt-raffle-progress span{animation:none;width:100%;opacity:.5}}
+/* Native Reddit-style 2px top orange loading bar for Back/Forward (traverse) SPA navigation. */
+.rt-nav-progress{position:fixed;top:0;left:0;right:0;height:2px;z-index:2147483640;pointer-events:none;background:var(--color-brand-background,#ff4500);transform-origin:0 50%;transform:scaleX(.14);opacity:1;transition:transform 220ms cubic-bezier(.22,.61,.36,1),opacity 180ms ease;animation:rt-nav-progress-sweep 1.2s ease-out forwards}
+.rt-nav-progress.is-finishing{animation:none;transform:scaleX(1);opacity:0}
+@keyframes rt-nav-progress-sweep{0%{transform:scaleX(.12)}50%{transform:scaleX(.68)}100%{transform:scaleX(.86)}}
+@media (prefers-reduced-motion:reduce){.rt-nav-progress{animation:none;transform:scaleX(.75)}}
 /* Settings rows */
 .rt-raffle-form{display:flex;flex-direction:column;margin:0}
 .rt-raffle-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;min-height:32px;cursor:default}

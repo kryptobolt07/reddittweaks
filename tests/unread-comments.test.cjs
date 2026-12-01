@@ -342,11 +342,20 @@ test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace 
   assert.equal(c1.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(c1.comment.querySelector('[slot="comment"]').getAttribute('data-rt-unread-body'), 'true');
 
-  // Open desktop popover and select "Off"
+  // Open desktop unified drill-down menu, drill into Time window submenu (no repeated clock icons), then select "Off"
   trigger.click();
   const pop = document.querySelector('[data-rt-ui="unread-menu"]');
   assert.ok(pop);
-  const offBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.includes('Off'));
+  const timeRow = pop.querySelector('[data-rt-submenu="time"]');
+  assert.ok(timeRow, 'top-level menu has Time window drill-down row');
+  timeRow.click();
+  assert.equal(pop.hasAttribute('data-rt-drill'), true);
+  const presetOpt = pop.querySelector('[data-rt-option="preset:1h"]');
+  assert.ok(presetOpt, 'Time window submenu lists relative presets');
+  assert.equal(presetOpt.querySelectorAll('svg').length, 0, 'submenu preset rows omit repeated clock icons');
+  pop.querySelector('.rt-sub-back').click();
+  assert.equal(pop.hasAttribute('data-rt-drill'), false);
+  const offBtn = [...pop.querySelectorAll('[role="menuitemradio"]')].find(b => b.textContent.includes('Off'));
   assert.ok(offBtn);
   offBtn.click();
   assert.equal(document.querySelector('[data-rt-ui="unread-menu"]'), null);
@@ -359,7 +368,7 @@ test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace 
   window.RTFeedSheet = {
     open(opts) {
       sheetOpened = true;
-      assert.equal(opts.title, 'Highlight comments since');
+      assert.equal(opts.title, 'Highlight new comments');
       assert.equal(typeof opts.build, 'function');
       return { close() {} };
     }
@@ -514,6 +523,58 @@ test('RTUnreadComments: first-visit menu shows Since last visit info, unreadDefa
   await new Promise(r => setTimeout(r, 20));
   assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), null);
+
+  ctrl.destroy();
+});
+
+test('RTUnreadComments: active highlight cutoff and New only filter persist across SPA Back/Forward and reload', async () => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/nav1/slug/', width: 1280 });
+  const main = document.querySelector('main');
+  const now = Date.now();
+
+  const mountPostDom = () => {
+    main.replaceChildren();
+    const postCard = makeShredditPost(document, { id: 't3_nav1', count: 5 });
+    const tree = document.createElement('shreddit-comment-tree');
+    const cOld = makeShredditComment(document, { thingid: 't1_navold', created: new Date(now - 6 * 3600_000).toISOString(), author: 'alice', depth: 0 });
+    const cFresh = makeShredditComment(document, { thingid: 't1_navnew', created: new Date(now - 10 * 60_000).toISOString(), author: 'bob', depth: 0 });
+    tree.append(cOld.comment, cFresh.comment);
+    main.append(postCard.post, tree);
+    return { cOld, cFresh };
+  };
+
+  const firstMount = mountPostDom();
+  const send = async msg => {
+    if (msg.action === 'visit') {
+      return { ok: true, recorded: true, entry: { count: 5, visits: [now], lastVisit: now }, previousVisit: 0, previousCount: null, previousVisits: [] };
+    }
+    return { ok: true };
+  };
+
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
+  ctrl.configure({ unreadComments: true, unreadDefaultMode: 'lastVisit', unreadTheme: 'gold' });
+  await new Promise(r => setTimeout(r, 30));
+
+  // Pick "Last 1 hour" and turn on "New only"
+  ctrl.onSelectCutoff('preset:1h');
+  document.querySelector('[data-rt-unread-action="only-new"]').click();
+  assert.equal(firstMount.cFresh.comment.getAttribute('data-rt-unread-comment'), 'true');
+  assert.equal(firstMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
+
+  // Navigate Back to feed -> bar torn down
+  window.history.pushState({}, '', '/r/test/');
+  main.replaceChildren(document.createElement('shreddit-feed'));
+  ctrl.onRoute();
+  assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
+
+  // Navigate Forward back to Post -> BOTH Last 1 hour highlight AND New only filter stay intact!
+  window.history.pushState({}, '', '/r/test/comments/nav1/slug/');
+  const secondMount = mountPostDom();
+  ctrl.onRoute();
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(secondMount.cFresh.comment.getAttribute('data-rt-unread-comment'), 'true');
+  assert.equal(secondMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
+  assert.equal(document.querySelector('[data-rt-unread-action="only-new"]').getAttribute('aria-pressed'), 'true');
 
   ctrl.destroy();
 });

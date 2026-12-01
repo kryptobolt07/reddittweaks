@@ -1022,7 +1022,7 @@ test('popup Mute rules UI has zero raw selects, uses custom overlay menus, targe
       async sendMessage(tabId,msg){
         tabMessages.push({tabId,msg});
         if(msg.scope==='rt-mutes-page' && msg.action==='community-suggestions'){
-          return {ok:true,items:[{name:'explainlikeimfive',icon:'https://styles.redditmedia.com/t5_2qh1i/icon.png'},{name:'movies',icon:''}]};
+          return {ok:true,entries:[{key:'explainlikeimfive',icon:'https://styles.redditmedia.com/t5_2qh1i/icon.png',matched:true},{key:'movies',icon:'',matched:false}]};
         }
         if(msg.scope==='rt-mutes-page' && msg.action==='open-manager')return {ok:true,opened:true};
         return {ok:false};

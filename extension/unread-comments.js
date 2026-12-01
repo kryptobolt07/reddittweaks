@@ -11,6 +11,8 @@
   if (!Model) return;
 
   const SHADOW_STYLE_ATTR = 'data-rt-unread-shadow';
+  const THREAD_UI_KEY = 'rt-unread-ui-v1';
+  const MAX_THREAD_UI_ENTRIES = 80;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = Object.freeze({
     caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
@@ -18,7 +20,9 @@
     next: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
     check: 'M7.09 15.84c-.23 0-.46-.09-.64-.26L1.3 10.42a.9.9 0 0 1 0-1.27.9.9 0 0 1 1.27 0l4.52 4.52L17.5 3.26a.9.9 0 0 1 1.27 0 .9.9 0 0 1 0 1.27L7.73 15.58c-.18.18-.41.26-.64.26Z',
     clock: 'M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1.8a6.2 6.2 0 1 1 0 12.4 6.2 6.2 0 0 1 0-12.4Zm-.9 2.2v4.37l2.9 1.74.93-1.54-2.03-1.22V6h-1.8Z',
-    filter: 'M3 4.8A.8.8 0 0 1 3.8 4h12.4a.8.8 0 0 1 .62 1.3l-4.62 5.66v4.64a.8.8 0 0 1-1.2.69l-2.4-1.4a.8.8 0 0 1-.4-.69v-3.24L3.18 5.3A.8.8 0 0 1 3 4.8Z'
+    filter: 'M3 4.8A.8.8 0 0 1 3.8 4h12.4a.8.8 0 0 1 .62 1.3l-4.62 5.66v4.64a.8.8 0 0 1-1.2.69l-2.4-1.4a.8.8 0 0 1-.4-.69v-3.24L3.18 5.3A.8.8 0 0 1 3 4.8Z',
+    chevronRight: 'M7.3 5.2a.9.9 0 0 1 1.28 0l4.5 4.5a.9.9 0 0 1 0 1.28l-4.5 4.5a.9.9 0 1 1-1.28-1.28L11.16 10.34 7.3 6.48a.9.9 0 0 1 0-1.28Z',
+    arrowBack: 'M12.7 14.8a.9.9 0 0 1-1.28 0l-4.5-4.5a.9.9 0 0 1 0-1.28l4.5-4.5a.9.9 0 1 1 1.28 1.28L8.84 9.66l3.86 3.86a.9.9 0 0 1 0 1.28Z'
   });
 
   function svgGlyph(doc, name, size = 16) {
@@ -207,7 +211,9 @@
       // Active post thread session state
       this.routeGen = 0;
       this.activePostId = '';
-      this.session = null; // { postId, owner, previousVisit, previousCount, previousVisits, entry, incognitoSkipped, mode, presetId, cutoffMs }
+      this.session = null; // { postId, owner, previousVisit, previousCount, previousVisits, entry, incognitoSkipped, mode, presetId, cutoffMs, onlyNew }
+      this.threadUiState = new Map(); // `${owner}|${postId}` -> { mode, presetId, cutoffMs, onlyNew, updatedAt }
+      this.hydrationTimers = new Set();
       this.visitRequestedFor = ''; // `${owner}|${postId}`
       this.bar = null;
       this.barParts = null;
@@ -224,6 +230,7 @@
       this.scanFrame = 0;
 
       this.onRouteChange = () => this.onRoute();
+      this.onPageShow = () => this.onRoute();
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
       this.onComposerSubmit = event => this.handlePossibleSubmit(event);
       this.onMutesApplied = () => this.scheduleScan();
@@ -233,6 +240,7 @@
       doc.addEventListener('submit', this.onComposerSubmit, true);
       doc.addEventListener('click', this.onComposerSubmit, true);
       doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
+      win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
@@ -247,12 +255,16 @@
 
       if (observe) {
         if (globalThis.RTCore?.observer && doc === document) {
-          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added }) => this.onNodesAdded(added)));
+          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => this.onMutations(added, removed)));
         } else if (typeof win.MutationObserver === 'function') {
           this.mo = new win.MutationObserver(records => {
             const added = [];
-            for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) added.push(n);
-            if (added.length) this.onNodesAdded(added);
+            const removed = [];
+            for (const r of records) {
+              for (const n of r.addedNodes) if (n.nodeType === 1) added.push(n);
+              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
+            }
+            if (added.length || removed.length) this.onMutations(added, removed);
           });
           this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
         }
@@ -338,7 +350,16 @@
       this.ensureThreadSession();
       this.mountOrUpdateBar();
       this.applyThreadHighlights();
+      this.scheduleHydrationRetries();
       this.scanFeedCards();
+    }
+
+    onMutations(added, removed) {
+      if (this.dead || !this.settings.unreadComments) return;
+      if (added?.length) this.onNodesAdded(added);
+      else if (removed?.length && this.activePostId && (!this.bar || !this.bar.isConnected)) {
+        this.scheduleScan();
+      }
     }
 
     onNodesAdded(added) {
@@ -499,6 +520,89 @@
       return null;
     }
 
+    readStoredUiMap() {
+      try {
+        const raw = this.win.sessionStorage?.getItem?.(THREAD_UI_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    loadThreadUiState(owner, postId) {
+      const key = `${owner}|${postId}`;
+      const mem = this.threadUiState.get(key);
+      if (mem) return mem;
+      const all = this.readStoredUiMap();
+      const rec = all[key];
+      if (!rec || typeof rec !== 'object') return null;
+      const validMode = ['visit', 'preset', 'off'].includes(rec.mode) ? rec.mode : '';
+      if (!validMode) return null;
+      const clean = {
+        mode: validMode,
+        presetId: typeof rec.presetId === 'string' ? rec.presetId : '',
+        cutoffMs: Number.isFinite(Number(rec.cutoffMs)) && Number(rec.cutoffMs) > 0 ? Number(rec.cutoffMs) : 0,
+        onlyNew: rec.onlyNew === true,
+        updatedAt: Number.isFinite(Number(rec.updatedAt)) ? Number(rec.updatedAt) : 0
+      };
+      this.threadUiState.set(key, clean);
+      return clean;
+    }
+
+    saveThreadUiState(session) {
+      if (!session?.postId || !session?.owner) return;
+      const key = `${session.owner}|${session.postId}`;
+      const rec = {
+        mode: ['visit', 'preset', 'off'].includes(session.mode) ? session.mode : 'off',
+        presetId: typeof session.presetId === 'string' ? session.presetId : '',
+        cutoffMs: Number.isFinite(Number(session.cutoffMs)) && Number(session.cutoffMs) > 0 ? Number(session.cutoffMs) : 0,
+        onlyNew: session.onlyNew === true,
+        updatedAt: Date.now()
+      };
+      this.threadUiState.set(key, rec);
+      if (this.threadUiState.size > MAX_THREAD_UI_ENTRIES) {
+        const oldestKey = this.threadUiState.keys().next().value;
+        if (oldestKey) this.threadUiState.delete(oldestKey);
+      }
+      try {
+        const all = this.readStoredUiMap();
+        all[key] = rec;
+        const keys = Object.keys(all);
+        if (keys.length > MAX_THREAD_UI_ENTRIES) {
+          keys.sort((a, b) => (all[a]?.updatedAt || 0) - (all[b]?.updatedAt || 0));
+          for (let i = 0; i < keys.length - MAX_THREAD_UI_ENTRIES; i++) delete all[keys[i]];
+        }
+        this.win.sessionStorage?.setItem?.(THREAD_UI_KEY, JSON.stringify(all));
+      } catch {}
+    }
+
+    clearThreadUiStates() {
+      this.threadUiState.clear();
+      try { this.win.sessionStorage?.removeItem?.(THREAD_UI_KEY); } catch {}
+    }
+
+    clearHydrationRetries() {
+      for (const t of this.hydrationTimers) clearTimeout(t);
+      this.hydrationTimers.clear();
+    }
+
+    scheduleHydrationRetries() {
+      this.clearHydrationRetries();
+      const myGen = this.routeGen;
+      for (const delay of [200, 650, 1500, 3000]) {
+        const t = this.win.setTimeout(() => {
+          this.hydrationTimers.delete(t);
+          if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || !this.activePostId) return;
+          this.ensureThreadSession();
+          this.mountOrUpdateBar();
+          this.applyThreadHighlights();
+        }, delay);
+        this.hydrationTimers.add(t);
+      }
+    }
+
     ensureThreadSession() {
       const postId = this.activePostId;
       if (!postId || this.dead || !this.settings.unreadComments) return;
@@ -524,18 +628,43 @@
       }).then(res => {
         // Stale transition guard: if user already navigated away or disabled feature, discard!
         if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || this.activePostId !== postId) return;
-        if (!res?.ok) return;
+        if (!res?.ok) {
+          if (this.visitRequestedFor === visitKey) this.visitRequestedFor = '';
+          return;
+        }
 
         if (res.entry) this.entryCache.set(postId, res.entry);
         const previousVisit = Number(res.previousVisit || 0);
         const previousCount = res.previousCount != null ? Number(res.previousCount) : null;
         const previousVisits = Array.isArray(res.previousVisits) ? res.previousVisits.filter(v => Number.isFinite(v) && v > 0) : [];
 
+        const saved = this.loadThreadUiState(owner, postId);
         const defaultMode = this.settings.unreadDefaultMode || 'lastVisit';
         let mode = 'off';
         let presetId = '';
         let cutoffMs = 0;
-        if (defaultMode === 'off') {
+        let onlyNew = false;
+
+        if (saved) {
+          if (saved.mode === 'preset' && saved.presetId) {
+            const preset = Model.RELATIVE_PRESETS.find(p => p.id === saved.presetId);
+            if (preset) {
+              mode = 'preset';
+              presetId = preset.id;
+              cutoffMs = saved.cutoffMs > 0 ? saved.cutoffMs : (Date.now() - preset.ms);
+              onlyNew = saved.onlyNew;
+            }
+          } else if (saved.mode === 'visit' && saved.cutoffMs > 0) {
+            mode = 'visit';
+            cutoffMs = saved.cutoffMs;
+            onlyNew = saved.onlyNew;
+            if (!previousVisits.includes(saved.cutoffMs)) previousVisits.unshift(saved.cutoffMs);
+          } else if (saved.mode === 'off') {
+            mode = 'off';
+            cutoffMs = 0;
+            onlyNew = false;
+          }
+        } else if (defaultMode === 'off') {
           mode = 'off';
         } else if (previousVisit > 0) {
           mode = 'visit';
@@ -560,10 +689,11 @@
           mode,
           presetId,
           cutoffMs,
-          onlyNew: false
+          onlyNew
         };
         this.mountOrUpdateBar();
         this.applyThreadHighlights();
+        this.scheduleHydrationRetries();
       });
     }
 
@@ -675,7 +805,17 @@
     }
 
     buildCutoffOptions() {
-      if (!this.session) return { sections: [], currentVal: 'off', currentLabel: 'Highlight new' };
+      if (!this.session) {
+        return {
+          latestVisit: null,
+          earlierVisits: [],
+          presets: [],
+          offItem: { value: 'off', label: 'Off', shortLabel: 'Highlight new' },
+          currentVal: 'off',
+          currentLabel: 'Highlight new',
+          timeSummary: ''
+        };
+      }
       const s = this.session;
       const now = Date.now();
       const currentVal = s.mode === 'visit'
@@ -684,62 +824,53 @@
           ? 'preset:' + s.presetId
           : 'off';
 
-      const sections = [];
       const uniqueVisits = [...new Set(s.previousVisits)].sort((a, b) => b - a);
       if (s.previousVisit > 0 && !uniqueVisits.includes(s.previousVisit)) {
         uniqueVisits.unshift(s.previousVisit);
       }
 
-      if (uniqueVisits.length) {
-        sections.push({
-          title: 'Previous visits',
-          items: uniqueVisits.map((ts, idx) => {
-            const rel = Model.formatRelativeDuration(ts, now);
-            const shortRel = Model.formatShortDuration ? Model.formatShortDuration(ts, now) : rel;
-            return {
-              value: 'visit:' + ts,
-              label: idx === 0 ? `Last visit (${rel})` : `Earlier visit (${rel})`,
-              shortLabel: idx === 0 ? `New since last visit (${shortRel})` : `New since ${shortRel}`
-            };
-          })
-        });
-      } else {
-        sections.push({
-          title: 'Previous visits',
-          items: [{
-            value: 'visit:none',
-            disabled: true,
-            label: 'Since last visit',
-            hint: s.incognitoSkipped ? 'Paused in private tabs' : 'First visit — saved for next time',
-            shortLabel: 'Highlight new'
-          }]
-        });
-      }
+      const toVisitItem = (ts, isLatest) => {
+        const rel = Model.formatRelativeDuration(ts, now);
+        const shortRel = Model.formatShortDuration ? Model.formatShortDuration(ts, now) : rel;
+        return {
+          value: 'visit:' + ts,
+          label: isLatest ? 'Since last visit' : rel,
+          tail: shortRel,
+          subtitle: rel,
+          shortLabel: isLatest ? `New since last visit (${shortRel})` : `New since ${shortRel}`
+        };
+      };
 
-      sections.push({
-        title: 'Recent window',
-        items: Model.RELATIVE_PRESETS.map(preset => ({
-          value: 'preset:' + preset.id,
-          label: preset.label,
-          shortLabel: `New in ${preset.label.toLowerCase()}`
-        }))
-      });
+      const latestVisit = uniqueVisits.length
+        ? toVisitItem(uniqueVisits[0], true)
+        : {
+          value: 'visit:none',
+          disabled: true,
+          label: 'Since last visit',
+          hint: s.incognitoSkipped ? 'Paused in private tabs' : 'First visit — saved for next time',
+          shortLabel: 'Highlight new'
+        };
 
-      sections.push({
-        title: '',
-        items: [{
-          value: 'off',
-          label: s.incognitoSkipped ? 'Off (private tab)' : 'Off',
-          shortLabel: s.incognitoSkipped ? 'Highlight new (private)' : 'Highlight new'
-        }]
-      });
+      const earlierVisits = uniqueVisits.slice(1).map(ts => toVisitItem(ts, false));
+      const presets = Model.RELATIVE_PRESETS.map(preset => ({
+        value: 'preset:' + preset.id,
+        label: preset.label,
+        tail: preset.id,
+        shortLabel: `New in ${preset.label.toLowerCase()}`
+      }));
+      const offItem = {
+        value: 'off',
+        label: s.incognitoSkipped ? 'Off (private tab)' : 'Off',
+        shortLabel: s.incognitoSkipped ? 'Highlight new (private)' : 'Highlight new'
+      };
 
-      let currentLabel = s.incognitoSkipped ? 'Highlight new (private)' : 'Highlight new';
-      for (const sec of sections) {
-        const hit = sec.items.find(it => it.value === currentVal);
-        if (hit) { currentLabel = hit.shortLabel; break; }
-      }
-      return { sections, currentVal, currentLabel };
+      const allItems = [latestVisit, ...presets, ...earlierVisits, offItem];
+      const activeHit = allItems.find(it => !it.disabled && it.value === currentVal);
+      const currentLabel = activeHit ? activeHit.shortLabel : offItem.shortLabel;
+      const subHit = [...presets, ...earlierVisits].find(it => it.value === currentVal);
+      const timeSummary = subHit ? subHit.label : '';
+
+      return { latestVisit, earlierVisits, presets, offItem, currentVal, currentLabel, timeSummary };
     }
 
     closeCutoffMenu(restoreFocus = false) {
@@ -767,44 +898,86 @@
       if (!this.barParts?.trigger || !this.session) return;
       this.closeCutoffMenu(false);
       const { trigger } = this.barParts;
-      const { sections, currentVal } = this.buildCutoffOptions();
+      const { latestVisit, earlierVisits, presets, offItem, currentVal, timeSummary } = this.buildCutoffOptions();
       const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
       const isPhone = Boolean(Sheet && (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767));
 
+      const makeInfoRow = (item, iconSize = 18) => {
+        const info = this.doc.createElement('div');
+        info.className = 'rt-unread-menu-info';
+        info.setAttribute('role', 'presentation');
+        info.setAttribute('aria-disabled', 'true');
+        const copy = this.doc.createElement('span');
+        copy.className = 'rt-unread-menu-info-copy';
+        const t = this.doc.createElement('span');
+        t.className = 'rt-unread-menu-info-title';
+        t.textContent = item.label;
+        const h = this.doc.createElement('span');
+        h.className = 'rt-unread-menu-info-hint';
+        h.textContent = item.hint || '';
+        copy.append(t, h);
+        info.append(svgGlyph(this.doc, 'clock', iconSize), copy);
+        return info;
+      };
+
       if (isPhone && Sheet) {
         trigger.setAttribute('aria-expanded', 'true');
+        const buildTimeSubmenu = (_body, subUi) => {
+          subUi.title('Recent');
+          for (const item of presets) {
+            subUi.row({
+              label: item.label,
+              icon: null,
+              selected: item.value === currentVal,
+              onSelect: () => this.onSelectCutoff(item.value)
+            });
+          }
+          if (earlierVisits.length) {
+            subUi.divider();
+            subUi.title('Earlier visits');
+            for (const item of earlierVisits) {
+              subUi.row({
+                label: item.label,
+                icon: null,
+                selected: item.value === currentVal,
+                onSelect: () => this.onSelectCutoff(item.value)
+              });
+            }
+          }
+        };
+
         const sheet = Sheet.open({
-          title: 'Highlight comments since',
+          title: 'Highlight new comments',
           returnFocus: trigger,
           build: (sheetBody, ui) => {
-            sections.forEach((sec, idx) => {
-              if (idx > 0) ui.divider();
-              if (sec.title) ui.title(sec.title);
-              for (const item of sec.items) {
-                if (item.disabled) {
-                  const info = this.doc.createElement('div');
-                  info.className = 'rt-unread-menu-info';
-                  info.setAttribute('aria-disabled', 'true');
-                  const copy = this.doc.createElement('span');
-                  copy.className = 'rt-unread-menu-info-copy';
-                  const t = this.doc.createElement('span');
-                  t.className = 'rt-unread-menu-info-title';
-                  t.textContent = item.label;
-                  const h = this.doc.createElement('span');
-                  h.className = 'rt-unread-menu-info-hint';
-                  h.textContent = item.hint || '';
-                  copy.append(t, h);
-                  info.append(svgGlyph(this.doc, 'clock', 20), copy);
-                  sheetBody.append(info);
-                  continue;
-                }
-                ui.row({
-                  label: item.label,
-                  icon: item.value === 'off' ? null : svgGlyph(this.doc, 'clock', 20),
-                  selected: item.value === currentVal,
-                  onSelect: () => this.onSelectCutoff(item.value)
-                });
+            if (latestVisit.disabled) {
+              sheetBody.append(makeInfoRow(latestVisit, 20));
+            } else {
+              ui.row({
+                label: latestVisit.label,
+                subtitle: latestVisit.subtitle,
+                icon: svgGlyph(this.doc, 'clock', 20),
+                selected: latestVisit.value === currentVal,
+                onSelect: () => this.onSelectCutoff(latestVisit.value)
+              });
+            }
+            ui.row({
+              label: 'Time window',
+              subtitle: timeSummary || 'Recent & earlier visits',
+              icon: svgGlyph(this.doc, 'clock', 20),
+              chevron: true,
+              keepOpen: true,
+              onSelect: () => {
+                ui.push({ title: 'Time window', build: buildTimeSubmenu });
+                return { stay: true };
               }
+            });
+            ui.divider();
+            ui.row({
+              label: offItem.label,
+              icon: null,
+              selected: offItem.value === currentVal,
+              onSelect: () => this.onSelectCutoff(offItem.value)
             });
           },
           onClose: () => {
@@ -816,88 +989,159 @@
         return;
       }
 
-      // Desktop native-styled floating menu popover (matches .rt-redact-popover / Sort & filter)
+      // Desktop unified filter-style drill-down menu (.rt-inline-menu.rt-community-feed-menu)
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
       const menu = this.doc.createElement('div');
-      menu.className = 'rt-redact-popover rt-unread-popover';
+      menu.className = 'rt-inline-menu rt-community-feed-menu rt-unread-popover';
       menu.setAttribute('role', 'menu');
       menu.setAttribute('data-rt-ui', 'unread-menu');
-      menu.setAttribute('aria-label', 'Highlight comments since');
+      menu.setAttribute('data-rt-feed-options', '');
+      menu.setAttribute('aria-label', 'Highlight new comments');
 
-      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
-      const ctx = F?.plainContext ? F.plainContext(name => svgGlyph(this.doc, name === 'checkmark' ? 'check' : 'clock', 18), { role: 'menuitemradio' }) : null;
+      const glyph = (name, size = 16) => (F?.svgIcon ? F.svgIcon(name, size) : svgGlyph(this.doc, name === 'checkmark' ? 'check' : name === 'chevron-right' ? 'chevronRight' : name === 'arrow-back' ? 'arrowBack' : 'clock', size));
+      const navCtx = F?.plainContext ? F.plainContext(name => glyph(name, 16), { role: 'menuitem' }) : null;
+      const radioCtx = F?.plainContext ? F.plainContext(name => glyph(name, 16), { role: 'menuitemradio' }) : null;
 
-      for (const sec of sections) {
-        if (sec.title) {
-          const heading = F?.sectionLabel ? F.sectionLabel(sec.title) : (() => {
-            const h = this.doc.createElement('div');
-            h.className = 'rt-menu-section';
-            h.setAttribute('role', 'presentation');
-            h.textContent = sec.title;
-            return h;
-          })();
-          menu.append(heading);
+      const makeSection = text => {
+        if (F?.sectionLabel) return F.sectionLabel(text);
+        const h = this.doc.createElement('div');
+        h.className = 'rt-menu-section';
+        h.setAttribute('role', 'presentation');
+        h.textContent = text;
+        return h;
+      };
+
+      const makeSubHead = (titleText, onBack) => {
+        if (F?.submenuHeader) return F.submenuHeader(titleText, onBack);
+        const head = this.doc.createElement('div');
+        head.className = 'rt-sub-head';
+        const backBtn = this.doc.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'rt-sub-back';
+        backBtn.setAttribute('aria-label', 'Back');
+        backBtn.append(svgGlyph(this.doc, 'arrowBack', 16));
+        backBtn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onBack(); });
+        const title = this.doc.createElement('span');
+        title.className = 'rt-sub-title';
+        title.textContent = titleText;
+        head.append(backBtn, title);
+        return { head, back: backBtn };
+      };
+
+      const makeRadioRow = (item, { icon = false, tail = '' } = {}) => {
+        const checked = item.value === currentVal;
+        const choose = () => {
+          this.closeCutoffMenu(true);
+          this.onSelectCutoff(item.value);
+        };
+        if (radioCtx && F?.menuOption) {
+          return F.menuOption(radioCtx, {
+            label: item.label,
+            icon,
+            checked,
+            value: item.value,
+            tail,
+            slot: true,
+            onSelect: choose
+          });
         }
-        for (const item of sec.items) {
-          if (item.disabled) {
-            const info = this.doc.createElement('div');
-            info.className = 'rt-unread-menu-info';
-            info.setAttribute('role', 'presentation');
-            info.setAttribute('aria-disabled', 'true');
-            const copy = this.doc.createElement('span');
-            copy.className = 'rt-unread-menu-info-copy';
-            const t = this.doc.createElement('span');
-            t.className = 'rt-unread-menu-info-title';
-            t.textContent = item.label;
-            const h = this.doc.createElement('span');
-            h.className = 'rt-unread-menu-info-hint';
-            h.textContent = item.hint || '';
-            copy.append(t, h);
-            info.append(svgGlyph(this.doc, 'clock', 16), copy);
-            menu.append(info);
-            continue;
-          }
-          const checked = item.value === currentVal;
-          const choose = () => {
-            this.closeCutoffMenu(true);
-            this.onSelectCutoff(item.value);
-          };
-          if (ctx && F?.menuOption) {
-            const row = F.menuOption(ctx, {
-              label: item.label,
-              icon: item.value === 'off' ? false : svgGlyph(this.doc, 'clock', 16),
-              checked,
-              value: item.value,
-              onSelect: choose
-            });
-            menu.append(row);
-          } else {
-            const row = this.doc.createElement('button');
-            row.type = 'button';
-            row.className = 'rt-menu-row';
-            row.setAttribute('role', 'menuitemradio');
-            row.setAttribute('aria-checked', String(checked));
-            row.dataset.rtOption = item.value;
-            row.tabIndex = -1;
-            row.textContent = item.label;
-            row.addEventListener('click', choose);
-            menu.append(row);
-          }
-        }
-      }
+        const row = this.doc.createElement('button');
+        row.type = 'button';
+        row.className = 'rt-menu-row';
+        row.setAttribute('role', 'menuitemradio');
+        row.setAttribute('aria-checked', String(checked));
+        row.dataset.rtOption = item.value;
+        row.tabIndex = -1;
+        row.textContent = tail ? `${item.label} (${tail})` : item.label;
+        row.addEventListener('click', choose);
+        return row;
+      };
 
+      let inSubmenu = false;
       const place = () => {
         if (!trigger.isConnected) { this.closeCutoffMenu(false); return; }
         const a = trigger.getBoundingClientRect();
         const vw = this.win.innerWidth || 1024;
         const vh = this.win.innerHeight || 768;
-        const width = Math.min(280, vw - 16);
+        const width = Math.min(272, vw - 16);
         menu.style.width = width + 'px';
-        const h = Math.min(menu.getBoundingClientRect().height || 240, vh - 24);
+        const h = Math.min(menu.getBoundingClientRect().height || 220, vh - 24);
         const left = Math.max(8, Math.min(a.left, vw - width - 8));
         const below = a.bottom + 4;
         const top = below + h <= vh - 8 ? below : Math.max(8, a.top - h - 4);
         menu.style.left = Math.round(left) + 'px';
         menu.style.top = Math.round(top) + 'px';
+      };
+
+      const renderMenu = (sub = false) => {
+        inSubmenu = sub;
+        menu.replaceChildren();
+        menu.toggleAttribute('data-rt-drill', sub);
+
+        if (sub) {
+          const header = makeSubHead('Time window', () => {
+            renderMenu(false);
+            menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
+          });
+          const body = this.doc.createElement('div');
+          body.className = 'rt-community-menu-body';
+          body.append(makeSection('Recent'));
+          for (const item of presets) {
+            body.append(makeRadioRow(item, { icon: false }));
+          }
+          if (earlierVisits.length) {
+            body.append(makeSection('Earlier visits'));
+            for (const item of earlierVisits) {
+              body.append(makeRadioRow(item, { icon: false }));
+            }
+          }
+          menu.append(header.head, body);
+          place();
+          const firstFocus = body.querySelector('[aria-checked="true"]') || header.back;
+          if (firstFocus) {
+            if (firstFocus.getAttribute('role')) firstFocus.tabIndex = 0;
+            firstFocus.focus({ preventScroll: true });
+          }
+          return;
+        }
+
+        const body = this.doc.createElement('div');
+        body.className = 'rt-community-menu-body';
+
+        if (latestVisit.disabled) {
+          body.append(makeInfoRow(latestVisit, 16));
+        } else {
+          body.append(makeRadioRow(latestVisit, { icon: svgGlyph(this.doc, 'clock', 16), tail: latestVisit.tail }));
+        }
+
+        // Unified filter-style drill-down row for Time window (Recent presets + Earlier visits)
+        let timeRow;
+        if (navCtx) {
+          timeRow = navCtx.row('Time window', glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16));
+          timeRow.setAttribute('aria-haspopup', 'menu');
+          timeRow.dataset.rtSubmenu = 'time';
+          const trailing = this.doc.createElement('span');
+          trailing.className = 'rt-menu-value text-12 text-neutral-content-weak';
+          trailing.dataset.rtMenuValue = '';
+          trailing.textContent = timeSummary || (earlierVisits.length ? 'Recent & visits' : 'Recent');
+          timeRow.firstElementChild.append(trailing, glyph('chevron-right', 16));
+          navCtx.activate(timeRow, () => renderMenu(true));
+        } else {
+          timeRow = this.doc.createElement('button');
+          timeRow.type = 'button';
+          timeRow.className = 'rt-menu-row';
+          timeRow.setAttribute('role', 'menuitem');
+          timeRow.setAttribute('aria-haspopup', 'menu');
+          timeRow.dataset.rtSubmenu = 'time';
+          timeRow.tabIndex = -1;
+          timeRow.textContent = timeSummary ? `Time window · ${timeSummary}` : 'Time window ›';
+          timeRow.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); renderMenu(true); });
+        }
+        body.append(timeRow);
+        body.append(makeRadioRow(offItem, { icon: false }));
+
+        menu.append(makeSection('Highlight new'), body);
+        place();
       };
 
       const outside = event => {
@@ -908,11 +1152,29 @@
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          this.closeCutoffMenu(true);
+          if (inSubmenu) {
+            renderMenu(false);
+            menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
+          } else {
+            this.closeCutoffMenu(true);
+          }
+          return;
+        }
+        if (event.key === 'ArrowLeft' && inSubmenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          renderMenu(false);
+          menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.key === 'ArrowRight' && !inSubmenu && this.doc.activeElement?.dataset?.rtSubmenu === 'time') {
+          event.preventDefault();
+          event.stopPropagation();
+          renderMenu(true);
           return;
         }
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-        const rows = [...menu.querySelectorAll('[role="menuitemradio"]')];
+        const rows = [...menu.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')];
         if (!rows.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -927,14 +1189,14 @@
 
       this.doc.body.append(menu);
       trigger.setAttribute('aria-expanded', 'true');
-      place();
+      renderMenu(false);
       this.doc.addEventListener('pointerdown', outside, true);
       this.doc.addEventListener('keydown', onKey, true);
       this.win.addEventListener('resize', place);
       this.win.addEventListener('scroll', place, true);
       this.menuPopup = { el: menu, place, outside, onKey };
 
-      const activeRow = menu.querySelector('[aria-checked="true"]') || menu.querySelector('[role="menuitemradio"]');
+      const activeRow = menu.querySelector('[aria-checked="true"]') || menu.querySelector('[role="menuitemradio"], [role="menuitem"]');
       if (activeRow) {
         activeRow.tabIndex = 0;
         activeRow.focus({ preventScroll: true });
@@ -955,7 +1217,7 @@
       if (!tree) return;
 
       if (!this.bar) this.buildBar();
-      if (this.bar.nextElementSibling !== tree && this.bar.nextElementSibling !== this.emptyNotice) {
+      if (!this.bar.isConnected || (this.bar.nextElementSibling !== tree && this.bar.nextElementSibling !== this.emptyNotice)) {
         tree.before(this.bar);
       }
 
@@ -973,6 +1235,7 @@
       } else {
         this.session.onlyNew = typeof force === 'boolean' ? force : !this.session.onlyNew;
       }
+      this.saveThreadUiState(this.session);
       this.applyThreadHighlights();
     }
 
@@ -999,6 +1262,7 @@
           this.session.cutoffMs = Date.now() - preset.ms;
         }
       }
+      this.saveThreadUiState(this.session);
       this.mountOrUpdateBar();
       this.applyThreadHighlights();
     }
@@ -1027,6 +1291,7 @@
         this.session.presetId = '';
         this.session.cutoffMs = now;
         this.session.onlyNew = false;
+        this.saveThreadUiState(this.session);
         this.mountOrUpdateBar();
         this.applyThreadHighlights();
       } finally {
@@ -1332,6 +1597,7 @@
 
       if (message.action === 'cleared') {
         this.entryCache.clear();
+        this.clearThreadUiStates();
         this.clearAllFeedBadges();
         if (this.session) {
           this.session.previousVisit = 0;
@@ -1339,6 +1605,7 @@
           this.session.previousVisits = [];
           this.session.mode = 'off';
           this.session.cutoffMs = 0;
+          this.session.onlyNew = false;
           this.mountOrUpdateBar();
           this.applyThreadHighlights();
         }
@@ -1354,6 +1621,10 @@
     }
 
     teardownThread() {
+      if (this.session && (this.session.mode !== 'off' || this.session.onlyNew)) {
+        this.saveThreadUiState(this.session);
+      }
+      this.clearHydrationRetries();
       this.closeCutoffMenu(false);
       this.activePostId = '';
       this.session = null;
@@ -1402,6 +1673,7 @@
       this.doc.removeEventListener('submit', this.onComposerSubmit, true);
       this.doc.removeEventListener('click', this.onComposerSubmit, true);
       this.doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
+      this.win.removeEventListener('pageshow', this.onPageShow);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
       }

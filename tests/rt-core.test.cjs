@@ -245,3 +245,29 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
   core.adoptStyles(D, 'rt-test', '');
   assert.equal(D.querySelector('[data-rt-sheet="rt-test"]'), null);
 });
+
+test('RTCore shows native-style top orange loading bar on Back/Forward traverse and finishes on settles', t => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/comments/abc12/post/', runScripts: 'outside-only' });
+  const W = dom.window;
+  t.after(() => W.close());
+  const navBus = new W.EventTarget();
+  W.navigation = navBus;
+  W.eval(coreSource);
+
+  const seen = [];
+  const off = W.RTCore.routes.subscribe(info => seen.push(info.navType));
+
+  // Simulate Back/Forward traverse to a different path
+  W.history.pushState({}, '', '/r/pics/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
+  assert.ok(bar, 'traverse popstate mounts top orange progress bar');
+  assert.equal(bar.classList.contains('is-finishing'), false);
+
+  // navigatesuccess settles both the route bus and the progress bar
+  navBus.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(bar.classList.contains('is-finishing'), true);
+  assert.ok(seen.includes('settled'));
+
+  off();
+});
