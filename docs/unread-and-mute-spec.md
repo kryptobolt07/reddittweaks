@@ -22,7 +22,7 @@ The count on a post is a chip inside Reddit's comments button, in the highlight'
 
 ## Phones
 
-One 32 px row above the comments: the count (opens the sheet, which has the cutoffs and *Mark all as read*), the muted count, *New only*, previous and next. Above feeds the muted count joins the Sort & filter row. A muted comment is one 28 px line. Controls are drawn 28 to 32 px and pressed 44 px. Measured offline at 320, 360 and 412 px: 44 px between the post and the comments (152 before), 40 px above a feed (96 before), 28 px per muted comment (50 before).
+One 32 px row above the comments: the count (opens the sheet, which has the cutoffs and *Mark all as read*), the muted count, *New only*, previous and next. Each says what it is; words leave only while the row doesn't fit as measured, in this order: the funnel, *muted*, *only*. *New* and the counts stay. Above feeds the muted count joins the Sort & filter row. A muted comment is one 28 px line. Controls are drawn 28 to 32 px and pressed 44 px. Measured offline at 320, 360 and 412 px: 44 px between the post and the comments (152 before), 40 px above a feed (96 before), 28 px per muted comment (50 before).
 
 ## Mute patterns
 

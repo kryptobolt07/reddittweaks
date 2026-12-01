@@ -699,8 +699,10 @@
         chip.type = 'button';
         chip.className = 'rt-mute-peek-chip';
         chip.setAttribute('aria-haspopup', 'dialog');
-        const chipText = this.doc.createElement('span');
-        chip.append(muteIconSvg(this.doc, 14), chipText);
+        const chipCount = this.doc.createElement('span');
+        const chipWord = this.doc.createElement('span');
+        chipWord.className = 'rt-mute-peek-word';
+        chip.append(muteIconSvg(this.doc, 14), chipCount, chipWord);
         chip.addEventListener('click', () => this.openPeekSheet());
         bar.append(muteIconSvg(this.doc, 15), label, showBtn, manageBtn, chip);
         this.peekBar = bar;
@@ -713,8 +715,9 @@
       this.peekBar.dataset.phone = phone ? 'true' : 'false';
       const chip = this.peekBar.querySelector('.rt-mute-peek-chip'), inBar = Boolean(phone && unreadBar);
       this.peekBar.dataset.inBar = String(inBar);
-      const chipLabel = inBar ? String(count) : this.peekActive ? `${count} shown` : `${count} muted`;
-      if (chip.lastChild.textContent !== chipLabel) chip.lastChild.textContent = chipLabel;
+      const [chipCount, chipWord] = chip.querySelectorAll('span'), word = this.peekActive ? ' shown' : ' muted';
+      if (chipCount.textContent !== String(count)) chipCount.textContent = String(count);
+      if (chipWord.textContent !== word) chipWord.textContent = word;
       chip.setAttribute('aria-label', `${count} muted ${noun}${this.peekActive ? ', shown' : ''}`);
       if (label) {
         const text = this.peekActive ? `Showing ${count} muted ${noun}` : `${count} muted ${noun}`;
@@ -759,6 +762,8 @@
         this.doc.documentElement.removeAttribute('data-rt-mute-peek');
       }
       if (rescan && this.settings.contentMuting) this.applyAll();
+      // The row it sits in may need to fit the other word.
+      this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied'));
     }
 
     // --- Quick Mute from Post ⋯ Menu + 5s Undo Toast ---

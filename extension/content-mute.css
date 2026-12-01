@@ -424,6 +424,17 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   .rt-mute-peek-bar[data-phone="true"][data-active="true"] > .rt-mute-peek-chip {
     color: var(--color-brand-background, #d93900);
   }
+  .rt-mute-peek-chip > .rt-mute-peek-word {
+    white-space: pre;
+    margin-inline-start: -4px;
+  }
+  .rt-unread-bar[data-fit="2"] .rt-mute-peek-word,
+  .rt-unread-bar[data-fit="3"] .rt-mute-peek-word {
+    display: none;
+  }
+  .rt-unread-bar > .rt-mute-peek-bar[data-phone="true"] {
+    flex: none;
+  }
   .rt-mute-peek-chip::after,
   .rt-mute-comment-placeholder .rt-mute-inline-btn::after,
   .rt-mute-open-post-banner .rt-mute-inline-btn::after {

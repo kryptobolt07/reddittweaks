@@ -269,13 +269,14 @@
         if (event?.persisted) { this.entryCache.clear(); this.visitRequestedFor = ''; this.routeKey = ''; this.traversed = true; }
         this.onRoute();
       };
+      this.onResize = () => this.fitBar();
       this.onVisible = () => {
         if (this.doc.hidden || this.dead || !this.settings.unreadComments) return;
         this.scheduleScan();
       };
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
       this.onComposerSubmit = event => this.handlePossibleSubmit(event);
-      this.onMutesApplied = () => this.scheduleScan();
+      this.onMutesApplied = () => { this.fitBar(); this.scheduleScan(); };
       this.onRuntimeMessage = (message, sender) => this.handleBrokerBroadcast(message, sender);
 
       doc.addEventListener('toggle', this.onDetailsToggle, true);
@@ -283,6 +284,7 @@
       doc.addEventListener('click', this.onComposerSubmit, true);
       doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
       doc.addEventListener('visibilitychange', this.onVisible);
+      win.addEventListener('resize', this.onResize);
       win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
@@ -1031,7 +1033,11 @@
       onlyNewBtn.setAttribute('aria-label', 'New only');
       const onlyNewText = this.doc.createElement('span');
       onlyNewText.className = 'rt-unread-btn-text';
-      onlyNewText.textContent = 'New only';
+      onlyNewText.textContent = 'New';
+      const onlyNewRest = this.doc.createElement('span');
+      onlyNewRest.className = 'rt-unread-btn-rest';
+      onlyNewRest.textContent = ' only';
+      onlyNewText.append(onlyNewRest);
       onlyNewBtn.append(svgGlyph(this.doc, 'filter', 14), onlyNewText);
       onlyNewBtn.addEventListener('click', () => this.toggleOnlyNew());
 
@@ -1742,6 +1748,11 @@
     }
 
     updateBarStats() {
+      this.paintBarStats();
+      this.fitBar();
+    }
+
+    paintBarStats() {
       if (!this.barParts || !this.session) return;
       const { countPill, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn, triggerShort } = this.barParts;
       const short = text => { if (triggerShort.textContent !== text) triggerShort.textContent = text; };
@@ -1804,6 +1815,24 @@
         } else {
           this.emptyNotice.remove();
         }
+      }
+    }
+
+    // Phones: every control says what it is, on one line. Words are left out only while the row truly doesn't fit, in
+    // this order: the funnel (its label stays), "muted", "only". "New" and the counts always stay.
+    fitBar() {
+      const bar = this.bar;
+      if (!bar?.isConnected || !this.barParts) return;
+      const phone = Boolean(this.win.matchMedia?.('(max-width: 767.98px)')?.matches);
+      const key = phone ? [this.win.innerWidth, this.barParts.triggerShort.textContent, bar.querySelector('.rt-mute-peek-chip')?.textContent || '', this.barParts.stepper.hidden].join('|') : '';
+      if (this.fitKey === key && this.fitFor === bar) return;
+      this.fitKey = key;
+      this.fitFor = bar;
+      if (!phone) { bar.removeAttribute('data-fit'); return; }
+      const short = this.barParts.triggerShort;
+      for (let level = 0; level <= 3; level++) {
+        bar.dataset.fit = String(level);
+        if (bar.scrollWidth <= bar.clientWidth && short.scrollWidth <= short.clientWidth) break;
       }
     }
 
@@ -2085,6 +2114,7 @@
       this.doc.removeEventListener('click', this.onComposerSubmit, true);
       this.doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
       this.doc.removeEventListener('visibilitychange', this.onVisible);
+      this.win.removeEventListener('resize', this.onResize);
       this.win.removeEventListener('pageshow', this.onPageShow);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);

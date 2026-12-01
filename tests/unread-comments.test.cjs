@@ -919,3 +919,17 @@ test('phones: one thin row, with nothing that can wrap and hit areas of 44 px', 
   assert.match(rule('.rt-unread-bar'), /flex-wrap: nowrap/); assert.match(rule('.rt-unread-bar'), /height: 32px/); assert.match(rule('.rt-unread-trigger-text'), /display: none/);
   assert.match(phone, /\.rt-unread-trigger::after,\s+\.rt-unread-btn::after \{[^}]*inset: -6px 0/); assert.match(phone, /\.rt-unread-btn \{\s+width: 40px;\s+min-width: 40px;\s+height: 32px/);
 });
+
+test('phones: the filter says New only and the count says muted; words leave only while the row does not fit, New never', async () => {
+  const s = openThread({ loaded: 3, width: 412 }); s.window.matchMedia = q => ({ matches: /max-width: 767/.test(q), addEventListener() {} });
+  await tick(60); s.tree.append(s.add('n1', 1).comment); await tick(40);
+  const bar = s.ctrl.bar, btn = bar.querySelector('[data-rt-unread-action="only-new"]'); assert.equal(btn.textContent, 'New only'); assert.equal(btn.getAttribute('aria-label'), 'New only');
+  const needs = [300, 282, 240, 210]; let room = 400; // what the row needs at each level, and what there is
+  Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => room }); Object.defineProperty(bar, 'scrollWidth', { configurable: true, get: () => Math.max(room, needs[Number(bar.dataset.fit)]) });
+  for (const [width, level] of [[400, '0'], [300, '0'], [290, '1'], [250, '2'], [215, '3'], [150, '3'], [400, '0']]) { room = width; s.ctrl.fitKey = null; s.ctrl.fitBar(); assert.equal(bar.dataset.fit, level, width + ' px'); }
+  // Measured once per content and width, not on every change to the page.
+  let reads = 0; Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => { reads++; return 400; } }); s.ctrl.fitKey = null; s.ctrl.fitBar(); const once = reads; for (let i = 0; i < 5; i++) s.ctrl.fitBar(); assert.equal(reads, once);
+  s.tree.append(s.add('n2', 1).comment); await tick(40); assert.ok(reads > once, 'another count is measured again');
+  const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8'); assert.doesNotMatch(css.slice(css.indexOf('/* Phones: one 32 px row')), /\.rt-unread-btn-text[^{]*\{[^}]*display: none/);
+  s.window.matchMedia = () => ({ matches: false, addEventListener() {} }); s.ctrl.fitBar(); assert.equal(bar.hasAttribute('data-fit'), false); s.ctrl.destroy();
+});

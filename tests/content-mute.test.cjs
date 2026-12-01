@@ -594,7 +594,7 @@ test('phones: the muted count joins a row that is already there, and opens a she
   const unread = s => { const bar = s.document.createElement('div'); bar.setAttribute('data-rt-ui', 'unread-bar'); bar.innerHTML = '<button class="rt-unread-trigger"></button><div class="rt-unread-actions"></div>'; s.tree.before(bar); };
   const thread = 'https://www.reddit.com/r/movies/comments/m1/slug/', p = await run(true, undefined, thread, unread); p.add('c', 'badword'); await pause();
   assert.equal(p.bar().parentElement.getAttribute('data-rt-ui'), 'unread-bar'); assert.equal(p.bar().nextElementSibling.className, 'rt-unread-actions'); assert.equal(p.bar().dataset.phone, 'true');
-  const chip = p.bar().querySelector('.rt-mute-peek-chip'); assert.equal(chip.textContent, '1'); assert.equal(chip.getAttribute('aria-label'), '1 muted comment');
+  const chip = p.bar().querySelector('.rt-mute-peek-chip'); assert.equal(chip.textContent, '1 muted'); assert.equal(chip.getAttribute('aria-label'), '1 muted comment');
   chip.click(); assert.equal(p.sheets[0].title, '1 muted comment'); assert.deepEqual(p.sheets[0].rows.map(r => r.label), ['Show them', 'Mute words & filters']);
   p.sheets[0].rows[0].onSelect(); assert.equal(p.document.documentElement.getAttribute('data-rt-mute-peek'), 'true'); p.bar().querySelector('.rt-mute-peek-chip').click(); assert.equal(p.sheets[1].rows[0].label, 'Hide them');
   p.add('d', 'badword'); await pause(); assert.equal(p.document.querySelectorAll('[data-rt-ui="mute-peek"]').length, 1); p.ctrl.destroy();

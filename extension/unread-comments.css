@@ -463,6 +463,13 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   .rt-unread-trigger,
   .rt-unread-btn {
     position: relative;
+    flex: none;
+  }
+  .rt-unread-trigger {
+    flex: 0 1 auto;
+  }
+  .rt-unread-actions {
+    flex: none;
   }
   .rt-unread-trigger::after,
   .rt-unread-btn::after {
@@ -518,29 +525,35 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
     width: 18px;
     height: 18px;
   }
-  .rt-unread-btn-text,
   .rt-unread-btn[data-rt-unread-action="mark-read"] {
     display: none;
   }
-  .rt-unread-filter-btn {
+  .rt-unread-btn.rt-unread-filter-btn {
+    width: auto;
+    min-width: 40px;
+    height: 28px;
+    padding: 0 8px;
+    gap: 4px;
     background: transparent;
+    font-size: 12px;
+  }
+  .rt-unread-filter-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .rt-unread-filter-btn .rt-unread-btn-text {
+    white-space: pre;
+  }
+  .rt-unread-bar[data-fit="1"] .rt-unread-filter-btn svg,
+  .rt-unread-bar[data-fit="2"] .rt-unread-filter-btn svg,
+  .rt-unread-bar[data-fit="3"] .rt-unread-filter-btn svg,
+  .rt-unread-bar[data-fit="3"] .rt-unread-btn-rest {
+    display: none;
   }
   .rt-unread-filter-btn[aria-pressed="true"] {
-    background: transparent;
+    background: var(--rt-unread-badge-bg, rgba(196, 136, 0, 0.14)) !important;
     box-shadow: none;
     color: var(--rt-unread-badge-text, #855a00);
-  }
-  .rt-unread-filter-btn[aria-pressed="true"]::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: var(--rt-unread-badge-bg, rgba(196, 136, 0, 0.14));
-  }
-  .rt-unread-filter-btn {
-    z-index: 0;
   }
   .rt-unread-stepper {
     overflow: visible;
