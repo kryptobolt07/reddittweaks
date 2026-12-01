@@ -307,7 +307,7 @@
       if(this.threadState){this.cancelAutoRetry(this.threadState);this.threadState.modulesController?.abort();}
       this.scrollKeeper?.stop();this.scrollKeeper=null;this.threadState=null;this.savedFeedAnchor=null;
       this.threadViewport?.removeEventListener('change',this.onThreadViewport);this.threadViewport=null;
-      this.io?.disconnect();this.io=null;this.pickerHost?.remove();this.closeMenus();
+      this.io?.disconnect();this.io=null;this.picker?.close(false);this.closeMenus();
       if(!m.thread)this.feedStash={name:m.name.toLowerCase(),states:this.states,scrollY:this.feedScrollY ?? scrollY,at:Date.now()};
       for(const state of this.states.values())this.retireFeedState(state);
       if(this.recentPosts?.size>600)this.recentPosts=new Map([...this.recentPosts].slice(-300));
@@ -1045,17 +1045,12 @@
     }
     openDatePicker(anchorButton=null){
       const Picker=globalThis.RCSDatePicker,f=globalThis.RTFeedFilters;if(!Picker || !f)return;
-      this.pickerHost?.remove();const host=this.pickerHost=make('div');host.dataset.rtUi='date-picker';
+      this.picker?.close(false);
       const from=anchorButton?.isConnected && anchorButton.getClientRects?.().length?anchorButton:this.dateMenu.button;
-      const anchor=from.getBoundingClientRect?.() || {left:0,bottom:0};
-      host.style.cssText=`position:fixed;z-index:2147483000;pointer-events:none;width:0;height:0;left:${Math.max(0,Math.round(anchor.left))}px;top:${Math.max(0,Math.round(anchor.bottom))}px`;
-      const shadow=host.attachShadow({mode:'open'}),style=make('style','',`:host{--rcs-bg:var(--color-neutral-background,#fff);--rcs-soft:var(--color-neutral-background-weak,#f2f4f5);--rcs-text:var(--color-neutral-content-strong,#0f1a1c);--rcs-muted:var(--color-neutral-content-weak,#576f76);--rcs-line:var(--color-neutral-border-weak,#e5e8eb);--rcs-hover:var(--color-neutral-background-hover,#e8edef);--rcs-accent:#ff4500}.date-popover{pointer-events:auto;left:0;right:auto;top:4px}`+(Picker.styles || '')+'');
-      const away=event=>{if(!event.composedPath().includes(host))picker.close(false);};
-      const picker=new Picker({getAnchor:()=>anchor,onChange:bounds=>{
-        const today=new Date(),iso=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`,from=bounds.from || '2005-06-01',to=bounds.to || iso,next=f.clone(this.filterState());
-        next.date={from:from<=to?from:to,to:from<=to?to:from};this.applyFilters(next);},onClose:()=>{document.removeEventListener('pointerdown',away,true);host.remove();from?.focus?.({preventScroll:true});}});
-      const date=this.filterState().date;if(date?.from)picker.applied={mode:'Between',start:date.from,end:date.to};
-      shadow.append(style,picker.element);document.body.append(host);picker.show();document.addEventListener('pointerdown',away,true);
+      const picker=this.picker=Picker.hosted({label:'Filter archived posts by date',anchor:()=>from,onChange:bounds=>{
+        const next=f.clone(this.filterState());next.date=Picker.toRange(bounds);this.applyFilters(next);
+      },onClose:()=>{if(this.picker===picker)this.picker=null;}});
+      picker.applied=Picker.fromRange(this.filterState().date);picker.show();
     }
 
     // ---- search page -----------------------------------------------------------------------------------------------

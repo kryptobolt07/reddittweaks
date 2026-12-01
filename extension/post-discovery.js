@@ -1827,7 +1827,7 @@
       for(const group of this.menuGroups || []){for(const restore of group.rtIconRestores || [])restore();for(const item of group.items){if(item.hasAttribute('data-rt-search-sort-hidden')){item.hidden=item.dataset.rtSearchSortHidden==='true';item.removeAttribute('data-rt-search-sort-hidden');}group.anchor.before(item);}if(group.header)group.header.hidden=group.headerHidden;group.anchor.remove();}
       this.menuGroups=[];
       if(!this.keepSearchControls()){this.searchInlineBar?.remove();this.searchInlineBar=null;this.searchInlineButtons=null;}for(const b of document.querySelectorAll('button.rt-feed-trigger-anchor')){b.classList.remove('rt-feed-trigger-anchor');for(const k of ['left','top','width','height'])b.style[k]='';}
-      for(const row of this.activityMenuRows || [])row.remove();this.activityMenuRows=[];this.host?.removeAttribute('data-rt-menu-ready');this.rtMenu=null;this.rtPickerHost?.remove();this.activityMenu=null;this.activityMain=null;this.activityDropdown=null;this.activityOpen=false;this.openSubmenu=null;this.openFeedSubmenu=null;
+      for(const row of this.activityMenuRows || [])row.remove();this.activityMenuRows=[];this.host?.removeAttribute('data-rt-menu-ready');this.rtMenu=null;this.rtPicker?.close(false);this.activityMenu=null;this.activityMain=null;this.activityDropdown=null;this.activityOpen=false;this.openSubmenu=null;this.openFeedSubmenu=null;
     }
     detachActivityMenu(){
       // Leave the menu as it is in the parked view; only drop live references.
@@ -2598,19 +2598,14 @@
       community.sub.dataset.rtPanel='true';community.sub.append(panel.el);m.sub={panel,input:panel.input,list:panel.list,note:panel.note,fx};
       this.renderSubredditOptions();
     }
-    // Calendar for Custom…: Reddit Tweaks' own date picker in a shadow root over the page.
+    // Calendar for Custom…: the same one as everywhere (docs/date-picker-mobile-spec.md).
     openDatePicker(dropdown){
       const Picker=globalThis.RCSDatePicker;if(!Picker)return;
-      this.rtPickerHost?.remove();const host=this.rtPickerHost=make('div');host.dataset.rtUi='date-picker';
-      const button=dropdown?.querySelector(FEED_TRIGGER),anchor=button?.getBoundingClientRect?.() || {left:0,bottom:0};
-      host.style.cssText=`position:fixed;z-index:2147483000;pointer-events:none;width:0;height:0;left:${Math.max(0,Math.round(anchor.left))}px;top:${Math.max(0,Math.round(anchor.bottom))}px`;
-      const shadow=host.attachShadow({mode:'open'}),style=make('style','',`:host{--rcs-bg:var(--color-neutral-background,#fff);--rcs-soft:var(--color-neutral-background-weak,#f2f4f5);--rcs-text:var(--color-neutral-content-strong,#0f1a1c);--rcs-muted:var(--color-neutral-content-weak,#576f76);--rcs-line:var(--color-neutral-border-weak,#e5e8eb);--rcs-hover:var(--color-neutral-background-hover,#e8edef);--rcs-accent:#ff4500}.date-popover{pointer-events:auto;left:0;right:auto;top:4px}`+(Picker.styles || ''));
-      const away=event=>{if(!event.composedPath().includes(host))picker.close(false);};
-      const picker=new Picker({getAnchor:()=>anchor,onChange:(bounds)=>{
-        const today=new Date(),iso=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`,from=bounds.from || '2005-06-01',to=bounds.to || iso,next=globalThis.RTFeedFilters.clone(this.rtFilters || globalThis.RTFeedFilters.empty());
-        next.date={from:from<=to?from:to,to:from<=to?to:from};this.setFilters(next);},onClose:()=>{document.removeEventListener('pointerdown',away,true);host.remove();button?.focus?.({preventScroll:true});}});
-      const date=this.rtFilters?.date;if(date?.from)picker.applied={mode:'Between',start:date.from,end:date.to};
-      shadow.append(style,picker.element);document.body.append(host);picker.show();document.addEventListener('pointerdown',away,true);
+      this.rtPicker?.close(false);
+      const picker=this.rtPicker=Picker.hosted({label:'Filter activity by date',anchor:()=>dropdown?.querySelector(FEED_TRIGGER),onChange:bounds=>{
+        const next=globalThis.RTFeedFilters.clone(this.rtFilters || globalThis.RTFeedFilters.empty());next.date=Picker.toRange(bounds);this.setFilters(next);
+      },onClose:()=>{if(this.rtPicker===picker)this.rtPicker=null;}});
+      picker.applied=Picker.fromRange(this.rtFilters?.date);picker.show();
     }
     ensureActivityArchive(){
       if(this.isOwnList())return;

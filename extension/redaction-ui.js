@@ -64,7 +64,6 @@
       const from=input('from','hidden'),to=input('to','hidden');
       const dateField=choice('date','Date range','calendar','','Any date'),dateButton=controls.date.button;
       dateField.append(from,to);
-      const dateHost=make('div','rt-redact-popover rt-redact-calendar');dateHost.hidden=true;dialog.append(dateHost);
       const includeField=choice('onlyIn','Include communities','community','','All communities');
       const excludeField=choice('neverIn','Exclude communities','community','','None excluded');
       const actionField=choice('operation','Action','collection','overwrite-delete',operations['overwrite-delete']);
@@ -88,8 +87,9 @@
       const primary=make('button','button-medium button-primary button inline-flex items-center justify-center px-md','Find matching items');primary.type='button';primary.slot='primary-button';
       card.append(head,close,body,cancel,primary);dialog.append(card);document.body.append(dialog);
       // Below 640 px Reddit's card stacks its button group: Cancel moves to the leading slot, on the main action's line.
-      cancel.dataset.rtSlot='secondary-button';const media=globalThis.matchMedia?.('(max-width: 639px)'),footer=()=>{cancel.slot=media?.matches?'tertiary-button':'secondary-button';};footer();media?.addEventListener?.('change',footer);
-      const state=this.state={media,onMedia:footer,dialog,h2,step,steps,intro,form,messageField,controls,dateButton,dateHost,from,to,status,preview,confirmation,confirm,confirmWrap,confirmLabel,results,primary,cancel,username:'',items:new Map(),selection:null,phase:'idle',controller:new AbortController(),finding:null,running:null,closeAsked:false};
+      // Phones: Reddit's own bottom sheet, as raffles use, switched live when the window changes.
+      cancel.dataset.rtSlot='secondary-button';const media=globalThis.matchMedia?.('(max-width: 639px)'),footer=()=>{const small=Boolean(media?.matches);cancel.slot=small?'tertiary-button':'secondary-button';dialog.classList.toggle('rt-raffle-sheet',small);card.setAttribute('appearance',small?'bottom-sheet':'modal');};footer();media?.addEventListener?.('change',footer);
+      const state=this.state={media,onMedia:footer,dialog,h2,step,steps,intro,form,messageField,controls,dateButton,from,to,status,preview,confirmation,confirm,confirmWrap,confirmLabel,results,primary,cancel,username:'',items:new Map(),selection:null,phase:'idle',controller:new AbortController(),finding:null,running:null,closeAsked:false};
       const requestClose=()=>this.close();
       close.addEventListener('click',requestClose);cancel.addEventListener('click',()=>{
         if(state.phase==='confirming'){state.phase='previewed';state.confirm.value='';this.showStep('review');this.syncSelection();}
@@ -123,27 +123,28 @@
     }
     closeFilter(restore=true){
       const s=this.state,p=s?.popup;if(!p)return;s.popup=null;
-      clearTimeout(p.searchTimer);document.removeEventListener('pointerdown',p.outside,true);document.removeEventListener('focusin',p.focus);
-      window.removeEventListener('resize',p.place);window.removeEventListener('scroll',p.place,true);if(p.follow){s.dialog.removeEventListener('wheel',p.follow);s.dialog.removeEventListener('touchmove',p.follow);}
+      clearTimeout(p.searchTimer);if(p.outside)document.removeEventListener('pointerdown',p.outside,true);if(p.focus)document.removeEventListener('focusin',p.focus);
+      if(p.place){window.removeEventListener('resize',p.place);window.removeEventListener('scroll',p.place,true);}if(p.follow){s.dialog.removeEventListener('wheel',p.follow);s.dialog.removeEventListener('touchmove',p.follow);}
       p.button.setAttribute('aria-expanded','false');
-      if(p.name==='date'){s.picker?.close(false);p.el.hidden=true;}else p.el.remove();
+      if(p.name==='date'){s.picker?.close(false);if(restore && p.button.isConnected)p.button.focus({preventScroll:true});return;}
+      // The sheet gives the focus back itself.
+      if(p.sheet){p.sheet.close();return;}
+      p.el.remove();
       if(restore && p.button.isConnected)p.button.focus({preventScroll:true});
     }
     attachFilter(name,el){
       const s=this.state,button=s.controls[name].button;el.hidden=false;el.id='rt-redact-filter-'+name;button.setAttribute('aria-controls',el.id);button.setAttribute('aria-expanded','true');
       const p=s.popup={name,el,button};p.place=()=>this.positionFilter();
       p.outside=event=>{const path=event.composedPath();if(!path.includes(el) && !path.includes(button))this.closeFilter(false);};
-      // A calendar's focused day lives inside its shadow root.
       p.focus=event=>{const path=event.composedPath();if(!path.includes(el) && !path.includes(button))this.closeFilter(false);};
       document.addEventListener('pointerdown',p.outside,true);document.addEventListener('focusin',p.focus);
       window.addEventListener('resize',p.place);window.addEventListener('scroll',p.place,true);
       // The card scrolls inside Reddit's scrollbox (a shadow root), whose scroll events don't reach the page.
       p.follow=()=>requestAnimationFrame(p.place);s.dialog.addEventListener('wheel',p.follow,{passive:true});s.dialog.addEventListener('touchmove',p.follow,{passive:true});
-      if(name!=='date')el.addEventListener('keydown',event=>{
+      el.addEventListener('keydown',event=>{
         if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.closeFilter();return;}
         if(event.key==='Enter' && event.target.matches('input[type=search]')){
-          const term=event.target.value.trim().replace(/^\/?r\//i,'').toLowerCase(),row=[...el.querySelectorAll('[data-rt-sub-row]')].find(row=>row.dataset.rtSubRow.toLowerCase()===term);
-          if(row){event.preventDefault();event.stopPropagation();row.click();}return;
+          this.pickTyped(event,el);return;
         }
         if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key) || event.target.matches('input') && !['ArrowDown','ArrowUp'].includes(event.key))return;
         const rows=[...el.querySelectorAll('[role^=menuitem]:not([aria-disabled=true])')];if(!rows.length)return;
@@ -152,12 +153,17 @@
       },true);
       this.positionFilter();
     }
+    // Enter (a phone keyboard's Go) picks the community whose name was typed.
+    pickTyped(event,el){
+      const term=event.target.value.trim().replace(/^\/?r\//i,'').toLowerCase(),row=[...el.querySelectorAll('[data-rt-sub-row]')].find(row=>row.dataset.rtSubRow.toLowerCase()===term);
+      if(row){event.preventDefault();event.stopPropagation();row.click();}
+    }
     positionFilter(){
       const p=this.state?.popup;if(!p)return;
       if(!p.button.isConnected){this.closeFilter(false);return;}
-      const a=p.button.getBoundingClientRect(),width=Math.min(p.name==='date'?288:256,innerWidth-16),height=p.name==='date'?410:240;
+      const a=p.button.getBoundingClientRect(),width=Math.min(256,innerWidth-16),height=240;
       const below=innerHeight-a.bottom-12,above=a.top-12,up=below<Math.min(height,240) && above>below,available=Math.max(80,up?above:below),size=Math.min(height,available);
-      p.el.style.width=width+'px';p.el.style.maxHeight=size+'px';p.el.style.setProperty('--rt-popover-height',size+'px');
+      p.el.style.width=width+'px';p.el.style.maxHeight=size+'px';
       p.el.style.left=Math.max(8,Math.min(a.left,innerWidth-width-8))+'px';
       p.el.style.top=(up?Math.max(8,a.top-Math.min(p.el.getBoundingClientRect().height || size,size)-4):a.bottom+4)+'px';
     }
@@ -181,15 +187,16 @@
     openFilter(name){
       const s=this.state;if(!s)return;if(s.popup?.name===name){this.closeFilter();return;}this.closeFilter(false);
       const menu=make('div','rt-redact-popover');menu.setAttribute('data-rt-feed-options','');menu.setAttribute('role','menu');menu.setAttribute('aria-label',s.controls[name].button.getAttribute('aria-label'));
-      const radio=['kinds','operation','confirmationOperation'].includes(name),ctx=F.plainContext(kind=>F.svgIcon(kind),{role:radio?'menuitemradio':'menuitemcheckbox'});
+      const phone=this.phone(),rows=[],radio=['kinds','operation','confirmationOperation'].includes(name),ctx=F.plainContext(kind=>F.svgIcon(kind),{role:radio?'menuitemradio':'menuitemcheckbox'});
       const change=value=>{s.controls[name].input.value=value;s.controls[name].input.dispatchEvent(new Event('input',{bubbles:true}));};
       if(radio){
         const choices=name==='kinds'?[['both','Posts and comments','collection'],['posts','Posts only','text-post'],['comments','Comments only','comment']]:Object.keys(operations).map(value=>[value,operations[value],operationIcons[value]]);
         for(const [value,label,icon] of choices){
-          const row=F.menuOption(ctx,{label,icon,value,checked:s.controls[name].input.value===value,onSelect:()=>{
+          const choose=()=>{
             // Step 3: switch the action in place (the selection stays reviewed); the control is rebuilt, so focus the new one.
             if(name==='confirmationOperation'){this.closeFilter(false);this.changeConfirmationOperation(value);return;}
-            change(value);s.controls[name].caption.textContent=label;this.syncControlIcon(name,icon);this.closeFilter();}});menu.append(row);
+            change(value);s.controls[name].caption.textContent=label;this.syncControlIcon(name,icon);this.closeFilter();};
+          rows.push({label,icon,value,choose});menu.append(F.menuOption(ctx,{label,icon,value,checked:s.controls[name].input.value===value,onSelect:choose}));
         }
       }else{
         const picked=()=>X.normalizeRules({onlyIn:s.controls[name].input.value}).onlyIn;
@@ -206,7 +213,7 @@
           s.controls[name].caption.textContent=picked().length?picked().length===1?F.subLabel(picked()[0]):n(picked().length)+' communities':name==='onlyIn'?'All communities':'None excluded';
           const row=panel.list.querySelector('[role^=menuitem]');if(row)row.tabIndex=0;
         };
-        const panel=F.subredditPanel({ctx,nativeHeader:true,clearLabel:name==='neverIn'?'None excluded':'All communities',onClear:()=>{change('');sync();},onToggle:key=>{const next=picked(),at=next.findIndex(n=>n.toLowerCase()===key.toLowerCase());if(at>=0)next.splice(at,1);else next.push(key);change(next.join(','));sync();panel.input.focus({preventScroll:true});}});
+        const panel=F.subredditPanel({ctx,nativeHeader:true,clearLabel:name==='neverIn'?'None excluded':'All communities',onClear:()=>{change('');sync();},onToggle:key=>{const next=picked(),at=next.findIndex(n=>n.toLowerCase()===key.toLowerCase());if(at>=0)next.splice(at,1);else next.push(key);change(next.join(','));sync();if(!phone)panel.input.focus({preventScroll:true});}});
         panel.input.placeholder='Search or enter r/name';panel.input.title='Search communities or enter an exact r/name';
         panel.input.maxLength=50;
         panel.input.addEventListener('input',()=>{
@@ -214,24 +221,35 @@
           const generation=p.queryGeneration=(p.queryGeneration || 0)+1;menu.rtRemote=[];menu.rtSearching=query.length>=2;sync();
           if(query.length<2)return;
           p.searchTimer=setTimeout(async()=>{try{const result=await this.read({action:'community-suggestions',query},{signal:s.controller.signal,timeout:10000});if(this.state!==s || s.popup!==p || p.queryGeneration!==generation)return;menu.rtRemote=result.entries || [];}catch{}finally{if(this.state===s && s.popup===p && p.queryGeneration===generation){menu.rtSearching=false;sync();this.positionFilter();}}},250);
-        });menu.append(panel.el,note);sync();menu.rtCommunityPanel=panel;menu.rtRefresh=sync;
+        });menu.append(panel.el,note);sync();menu.rtCommunityPanel=panel;menu.rtNote=note;menu.rtRefresh=sync;
       }
+      if(phone){this.openSheet(name,menu,rows);if(menu.rtCommunityPanel)this.loadCommunityHistory(s);return;}
       s.dialog.append(menu);this.attachFilter(name,menu);
       const focus=menu.rtCommunityPanel?.input || menu.querySelector('[aria-checked=true]') || menu.querySelector('[role^=menuitem]');if(focus){focus.tabIndex=0;focus.focus({preventScroll:true});}
       if(menu.rtCommunityPanel)this.loadCommunityHistory(s);
     }
+    // Phones: the pull-up sheet the rest of the extension uses, in place of a menu beside the control.
+    phone(){return Boolean(globalThis.RTFeedSheet && globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);}
+    openSheet(name,menu,rows){
+      const s=this.state,button=s.controls[name].button,p=s.popup={name,el:menu,button},panel=menu.rtCommunityPanel;
+      button.setAttribute('aria-expanded','true');
+      p.sheet=globalThis.RTFeedSheet.open({title:button.getAttribute('aria-label'),modal:true,returnFocus:button,className:panel?'rt-redact-sheet-tall':'',build:(body,ui)=>{
+        if(!panel){for(const row of rows)ui.row({label:row.label,icon:F.svgIcon(row.icon,20),selected:s.controls[name].input.value===row.value,onSelect:row.choose});return;}
+        // Several can be picked, so the sheet stays until Done; every choice is applied as it is made.
+        const done=make('button','rt-fsheet-done','Done');done.type='button';done.addEventListener('click',()=>this.closeFilter());
+        panel.input.addEventListener('keydown',event=>{if(event.key==='Enter')this.pickTyped(event,panel.el);});
+        panel.el.setAttribute('data-rt-feed-options','');// The menu's own row styles; the menu element stays behind.
+        ui.lend(panel.el,()=>{});body.append(menu.rtNote,done);
+      },onClose:()=>{button.setAttribute('aria-expanded','false');clearTimeout(p.searchTimer);if(s.popup===p)s.popup=null;}});
+    }
     openCalendar(){
       const state=this.state,Picker=globalThis.RCSDatePicker;if(!state || !Picker)return;
-      if(state.popup?.name==='date'){this.closeFilter();return;}this.closeFilter(false);
-      if(!state.picker){
-        const shadow=state.dateHost.attachShadow({mode:'open'}),style=make('style','',`:host{--rcs-bg:var(--color-neutral-background,#fff);--rcs-soft:var(--color-neutral-background-weak,#f2f4f5);--rcs-text:var(--color-neutral-content-strong,#181c1f);--rcs-muted:var(--color-neutral-content-weak,#576f76);--rcs-line:var(--color-neutral-border-weak,#e5e8eb);--rcs-hover:var(--color-neutral-background-hover,#e8edef);--rcs-accent:var(--color-brand-background,#d93900)}`+(Picker.styles || '')+'.date-popover{position:relative;top:0!important;left:0!important;right:auto!important;width:100%;max-width:100%;max-height:var(--rt-popover-height,420px)!important;pointer-events:auto}');
-        const picker=state.picker=new Picker({getBounds:()=>({left:8,top:8,right:innerWidth-8,bottom:innerHeight-8}),onChange:bounds=>{
-          state.from.value=bounds.from || '';state.to.value=bounds.to || '';state.controls.date.caption.textContent=picker.summary() || 'Any date';
-          state.from.dispatchEvent(new Event('input',{bubbles:true}));
-        },onClose:restore=>{state.dateHost.hidden=true;state.dateButton.setAttribute('aria-expanded','false');if(state.popup?.name==='date')this.closeFilter(restore);}});
-        picker.element.setAttribute('aria-label','Filter your posts and comments by date');shadow.append(style,picker.element);
-      }
-      this.attachFilter('date',state.dateHost);state.picker.show();this.positionFilter();
+      if(state.picker?.open){this.closeFilter();return;}this.closeFilter(false);
+      const picker=state.picker ||= Picker.hosted({label:'Filter your posts and comments by date',anchor:()=>state.dateButton,toggles:true,parent:()=>state.dialog,onChange:bounds=>{
+        state.from.value=bounds.from || '';state.to.value=bounds.to || '';state.controls.date.caption.textContent=picker.applied.start?picker.summary():'Any date';
+        state.from.dispatchEvent(new Event('input',{bubbles:true}));
+      },onClose:()=>{state.dateButton.setAttribute('aria-expanded','false');if(state.popup?.name==='date')state.popup=null;}});
+      state.popup={name:'date',el:picker.host,button:state.dateButton};state.dateButton.setAttribute('aria-expanded','true');picker.show();
     }
     showStep(view){
       const s=this.state;s.form.hidden=view!=='filters';s.intro.hidden=view!=='filters';s.preview.hidden=view!=='review';s.confirmation.hidden=view!=='confirm';s.results.hidden=view!=='results';

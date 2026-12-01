@@ -147,9 +147,9 @@ test('review exposes every match and confirmation writes only the selected set',
 });
 test('shared calendar supplies the date bounds and invalidates a previous review',async t=>{
  const s=await dialog(t,{items:fresh});assert.equal(s.D.querySelector('input[type=date]'),null);
- s.r.state.dateButton.click();const picker=s.r.state.picker;assert.ok(picker instanceof s.W.RCSDatePicker);assert.equal(s.r.state.dateHost.hidden,false);
+ s.r.state.dateButton.click();const picker=s.r.state.picker;assert.ok(picker instanceof s.W.RCSDatePicker);assert.equal(picker.open,true);
  picker.draft={mode:'Between',start:'2023-01-01',end:'2023-06-30'};picker.apply();
- assert.equal(s.q('[name=from]').value,'2023-01-01');assert.equal(s.q('[name=to]').value,'2023-06-30');assert.equal(s.r.state.dateHost.hidden,true);
+ assert.equal(s.q('[name=from]').value,'2023-01-01');assert.equal(s.q('[name=to]').value,'2023-06-30');assert.equal(picker.open,false);
  s.primary().click();await flush();assert.equal(s.r.state.phase,'previewed');s.r.state.cancel.click();
  s.r.state.dateButton.click();picker.reset();assert.equal(s.q('[name=from]').value,'');assert.equal(s.r.state.selection,null);
 });
@@ -190,8 +190,9 @@ test('include and exclude communities reuse the shared picker, support exact nam
 test('calendar is an icon control beside the other filters and opening it does not insert a form section',async t=>{
  const s=await dialog(t,{items:fresh}),state=s.r.state;
  assert.equal(state.dateButton.className,state.controls.kinds.button.className);assert.equal(state.dateButton.querySelectorAll('svg').length,2);
- assert.equal(state.dateHost.parentElement,state.dialog);state.dateButton.click();assert.equal(state.popup.name,'date');assert.ok(state.dateHost.style.width);
- state.controls.onlyIn.button.click();assert.equal(state.picker.open,false);assert.equal(state.dateHost.hidden,true);assert.equal(state.popup.name,'onlyIn');
+ const before=state.form.innerHTML;state.dateButton.click();assert.equal(state.popup.name,'date');assert.equal(state.picker.host.parentElement,state.dialog,'above the dialog');assert.equal(state.form.innerHTML.replace('aria-expanded="true"','aria-expanded="false"'),before);assert.equal(state.dateButton.getAttribute('aria-expanded'),'true');
+ state.dateButton.dispatchEvent(new s.W.Event('pointerdown',{bubbles:true,composed:true}));state.dateButton.click();assert.equal(state.picker.open,false,'its button closes it again');state.dateButton.click();
+ state.controls.onlyIn.button.click();assert.equal(state.picker.open,false);assert.equal(state.picker.host.isConnected,false);assert.equal(state.popup.name,'onlyIn');
  assert.equal(s.q('[name=keepScoreAtLeast]').closest('label').firstElementChild.textContent,'Minimum votes to keep');assert.match(s.r.state.form.textContent,/10 keeps items with 10 or more votes/);
 });
 test('a later source failure keeps already found matches and labels discovery incomplete',async t=>{
@@ -410,4 +411,62 @@ test('on phones the redaction footer keeps Cancel and the main action on one lin
  const r=new W.RTRedaction.Redaction({read:async()=>({}),sleep:async()=>{},readSettings:async()=>({})});await flush();
  const cancel=W.document.querySelector('[data-rt-redact] button[data-rt-slot="secondary-button"]');assert.equal(cancel.slot,'tertiary-button');
  media.matches=false;for(const fn of media.listeners)fn();assert.equal(cancel.slot,'secondary-button');r.destroy();
+});
+
+// ---- Phones (docs/redaction-spec.md, P1–P7). ----
+async function phoneDialog(t,options={}){
+ const s=await dialog(t,{items:fresh,...options});s.W.matchMedia=query=>({matches:/max-width/.test(query),addEventListener(){},removeEventListener(){}});s.W.eval(read('feed-sheet.js'));
+ const sheet=()=>s.D.querySelector('dialog.rt-fsheet-root'),rows=()=>[...sheet().querySelectorAll('.rt-fsheet-row')];
+ return {...s,state:s.r.state,sheet,rows};
+}
+test('P1 on phones the dialog is Reddit’s bottom sheet, switched live without losing what was typed',async t=>{
+ const dom=new JSDOM('<main></main>',{url:'https://www.reddit.com/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;t.after(()=>W.close());W.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ const media={matches:true,listeners:[],addEventListener(type,fn){this.listeners.push(fn);},removeEventListener(type,fn){this.listeners=this.listeners.filter(f=>f!==fn);}};W.matchMedia=()=>media;
+ W.eval(read('feed-filters.js'));W.eval(read('date-picker.js'));W.eval(read('redaction-model.js'));W.eval(read('redaction-ui.js'));
+ const r=new W.RTRedaction.Redaction({read:async()=>({}),observe:false});t.after(()=>r.destroy());r.open();const {dialog:d}=r.state,card=d.querySelector('.rt-raffle-card'),field=d.querySelector('[name=onlyContaining]');
+ assert.ok(d.classList.contains('rt-raffle-sheet'));assert.equal(card.getAttribute('appearance'),'bottom-sheet');field.value='kept';
+ media.matches=false;media.listeners.forEach(f=>f());assert.equal(d.classList.contains('rt-raffle-sheet'),false);assert.equal(card.getAttribute('appearance'),'modal');assert.equal(field.value,'kept');
+ media.matches=true;media.listeners.forEach(f=>f());assert.equal(card.getAttribute('appearance'),'bottom-sheet');r.close();assert.equal(media.listeners.length,0);
+});
+test('P2 content type and action open in the shared sheet: one tap chooses, closes and returns to the control',async t=>{
+ const s=await phoneDialog(t),button=s.state.controls.kinds.button;button.click();
+ assert.ok(s.sheet().open || s.sheet().hasAttribute('open'));assert.equal(s.sheet().querySelector('.rt-fsheet-title').textContent,'Content type');assert.equal(s.D.querySelector('.rt-redact-popover'),null,'no menu beside the control');
+ assert.deepEqual(s.rows().map(r=>r.querySelector('.rt-fsheet-label').textContent),['Posts and comments','Posts only','Comments only']);assert.equal(s.rows()[0].getAttribute('aria-current'),'true');assert.equal(button.getAttribute('aria-expanded'),'true');
+ s.rows()[1].click();assert.equal(s.sheet(),null);assert.equal(s.state.controls.kinds.input.value,'posts');assert.equal(button.textContent,'Posts only');assert.equal(s.state.popup,null);assert.equal(button.getAttribute('aria-expanded'),'false');assert.equal(s.D.activeElement,button);
+ s.state.controls.operation.button.click();s.rows()[2].click();assert.equal(s.r.rules().operation,'delete');assert.ok(s.state.dialog.hasAttribute('open'));
+});
+test('P2 the action on the confirmation step uses the sheet too, and keeps the reviewed selection',async t=>{
+ const s=await phoneDialog(t);s.primary().click();await flush();s.primary().click();const count=s.state.selection.matches.length;
+ s.state.controls.confirmationOperation.button.click();assert.equal(s.sheet().querySelector('.rt-fsheet-title').textContent,'Action for the selected items');s.rows()[2].click();
+ assert.equal(s.sheet(),null);assert.equal(s.state.selection.rules.operation,'delete');assert.equal(s.state.selection.matches.length,count);assert.equal(s.state.phase,'confirming');assert.equal(s.D.activeElement,s.state.controls.confirmationOperation.button,'the rebuilt control');
+});
+test('P3 communities open in a tall sheet: taps apply at once without opening a keyboard, Done closes',async t=>{
+ const s=await phoneDialog(t,{suggestions:()=>({username:'Example',entries:[{key:'Alpha',count:3},{key:'Beta',count:1}]})});s.W.RTCommunityIcons={peek:()=>'',get:async()=>''};
+ const button=s.state.controls.onlyIn.button;button.click();await flush();assert.ok(s.sheet().classList.contains('rt-redact-sheet-tall'));
+ const panel=s.state.popup.el.rtCommunityPanel;assert.equal(s.sheet().querySelector('.rt-fsheet-body').firstElementChild,panel.el);assert.ok(panel.el.hasAttribute('data-rt-feed-options'),'its rows keep the menu’s spacing, icon and count styles');assert.notEqual(s.D.activeElement,panel.input);
+ for(const name of ['alpha','beta']){panel.list.querySelector('[data-rt-sub-row="'+name+'"]').click();assert.notEqual(s.D.activeElement,panel.input,'no keyboard');assert.ok(s.sheet());}
+ panel.input.value='r/gamma';panel.input.dispatchEvent(new s.W.Event('input',{bubbles:true}));panel.input.dispatchEvent(new s.W.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.equal(s.r.rules().onlyIn.join(','),'alpha,beta,gamma','the keyboard’s Go picks the typed name');panel.list.querySelector('[data-rt-sub-row=gamma]').click();
+ assert.equal(s.r.rules().onlyIn.join(','),'alpha,beta');assert.equal(s.state.controls.onlyIn.caption.textContent,'2 communities');
+ s.sheet().querySelector('.rt-fsheet-done').click();assert.equal(s.sheet(),null);assert.equal(s.state.popup,null);assert.equal(s.D.activeElement,button);assert.equal(s.r.rules().onlyIn.join(','),'alpha,beta');
+ s.state.controls.neverIn.button.click();assert.equal(s.r.rules().neverIn.length,0);assert.equal(s.state.popup.name,'neverIn');
+});
+test('P5 closing a sheet any way closes only it; the dialog and what was typed stay',async t=>{
+ const s=await phoneDialog(t),field=s.q('[name=onlyContaining]'),button=s.state.controls.kinds.button;field.value='kept';
+ const ways=[()=>s.sheet().querySelector('.rt-fsheet-close').click(),()=>s.D.dispatchEvent(new s.W.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})),()=>s.sheet().dispatchEvent(new s.W.Event('cancel',{cancelable:true})),()=>s.state.dialog.dispatchEvent(new s.W.Event('cancel',{cancelable:true}))];
+ for(const way of ways){button.click();assert.ok(s.sheet());way();assert.equal(s.sheet(),null);assert.equal(s.state.popup,null);assert.ok(s.state.dialog.hasAttribute('open'));assert.equal(field.value,'kept');assert.equal(button.getAttribute('aria-expanded'),'false');}
+ button.click();s.r.close(true);assert.equal(s.sheet(),null,'and it goes with the dialog');
+});
+test('P4/P5 the calendar’s phone sheet opens over the dialog and closes alone',async t=>{
+ const s=await phoneDialog(t);s.state.dateButton.click();const picker=s.state.picker;assert.ok(picker.element.classList.contains('date-sheet'));assert.equal(picker.host.parentElement,s.state.dialog);
+ s.state.dialog.dispatchEvent(new s.W.Event('cancel',{cancelable:true}));assert.equal(picker.open,false);assert.ok(s.state.dialog.hasAttribute('open'));assert.equal(s.D.activeElement,s.state.dateButton);
+ s.state.dateButton.click();picker.host.shadowRoot.querySelector('.date-sheet-scrim').click();assert.equal(picker.open,false);assert.ok(s.state.dialog.hasAttribute('open'));
+ s.state.dateButton.click();picker.draft={mode:'On',start:'2023-05-01',end:''};picker.apply();assert.equal(s.state.controls.date.caption.textContent.startsWith('On'),true);assert.equal(s.q('[name=from]').value,'2023-05-01');
+ s.state.dateButton.click();picker.element.querySelector('.calendar-clear').click();assert.equal(s.state.controls.date.caption.textContent,'Any date');assert.equal(s.q('[name=from]').value,'');
+});
+test('P7 on a computer the menus stay beside their control',async t=>{
+ const s=await dialog(t,{items:fresh});s.W.eval(read('feed-sheet.js'));s.r.state.controls.kinds.button.click();assert.equal(s.D.querySelector('.rt-fsheet-root'),null);assert.ok(s.D.querySelector('.rt-redact-popover'));assert.equal(s.r.state.dialog.classList.contains('rt-raffle-sheet'),false);
+});
+test('P6 fields and controls are touch-sized on phones, with text that does not zoom the page',()=>{
+ const css=read('post-discovery.css'),phone=css.slice(css.indexOf("/* Phones: communities get a taller sheet"));
+ assert.match(phone,/@media\(max-width:639px\)\{[\s\S]*?font-size:16px[\s\S]*?height:44px[\s\S]*?grid-template-columns:minmax\(0,1fr\)/);assert.match(phone,/\.rt-redact-sheet-tall \.rt-fsheet\{height:min\(85dvh,640px\)/);
 });

@@ -6,7 +6,9 @@
 - **Removed:** the rest of a Firefox workaround shipped from 0.58.0 to 0.67.7, which could not work: its client code and a Referer rule for requests nothing makes any more.
 - **Correction:** 0.68.0 and 0.69.0 said Firefox made no signed-out request. It did.
 - **The popup always opens on Home**, as browser popups normally do, instead of on the tab it was last closed on.
-- **Patch increment.** Fixes and clearer options; no new setting. All 2,630 tests passed. In a browser, only these popup rows were looked at (Firefox 161, light and dark).
+- **One calendar everywhere.** Chat, the chat list, profiles, archived communities and redaction now use the same one: chat’s width, the same colours, the same seven quick ranges. It opens upwards when there is more room above, and on phones it is always the pull-up sheet, above everything else, with a whole month visible, also on small phones and on a phone held sideways. **Clear** on profiles and archived communities now removes the date filter (it set “2005 to today”), and reopening keeps **On** and **Before**.
+- **Redaction on phones** is a bottom sheet, with one column of touch-sized fields. Content type, action and communities open as pull-up sheets instead of small menus; the community list stays open until **Done** and doesn’t open the keyboard on every tap. Its calendar was squeezed to as little as 80 px high and cut months off.
+- **Patch increment.** Fixes and clearer options; no new setting. All 2,646 tests passed. In a browser: the popup rows (Firefox 161, light and dark), and the calendar and redaction sheets on an offline page with made-up data (Chrome Dev, eight phone sizes and a computer). Not run on Reddit, on a real phone or in Firefox for Android; nothing was redacted.
 
 # 0.69.0 preview
 

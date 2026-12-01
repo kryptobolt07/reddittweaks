@@ -40,6 +40,8 @@
         }
         const button=target.closest('button[data-date]');if(button)this.dayKey(event,button);
       });
+      // The page behind the sheet stays where it is: only its own lists move.
+      this.element.addEventListener('touchmove',event=>{if(this.sheet && !event.composedPath().some(node=>node?.classList && ['calendar-months','calendar-presets','date-sheet-choices'].some(name=>node.classList.contains(name))))event.preventDefault();},{passive:false});
     }
     today(){return iso(new Date());}
     // Cached message days are hints, never proof that earlier history is unavailable.
@@ -58,9 +60,9 @@
     }
     announce(text){this.notice=text;if(this.status)this.status.textContent=text;}
     visibleRanges(){const today=this.today();return [{label:'Today',start:today,end:today},{label:'Yesterday',start:shift(today,-1),end:shift(today,-1)},{label:'Last 7 days',short:'7 days',start:shift(today,-6),end:today},{label:'Last 30 days',short:'30 days',start:shift(today,-29),end:today}];}
-    // The room calendar offers the four everyday ranges; the global calendar adds calendar-period ranges, clamped to today.
+    // The same ranges in every place (C2); calendar periods are clamped to today.
     quickRanges(){
-      const ranges=this.visibleRanges();if(this.chatMode)return ranges;
+      const ranges=this.visibleRanges();
       const today=this.today(),now=parse(today),year=now.getFullYear(),month=now.getMonth()+1,lastDay=(year,month)=>{const value=validDate(year,month,1);value.setMonth(value.getMonth()+1,0);return iso(value);},limit=value=>value>today?today:value,previous=new Date(now);previous.setMonth(previous.getMonth(),0);
       return [...ranges,{label:'This month',start:iso(validDate(year,month,1)),end:limit(lastDay(year,month))},{label:'Last month',start:iso(validDate(previous.getFullYear(),previous.getMonth()+1,1)),end:iso(previous)},{label:'This year',start:iso(validDate(year,1,1)),end:limit(iso(validDate(year,12,31)))}];
     }
@@ -99,17 +101,21 @@
     setMode(mode){this.chooser='';this.draft={...this.draft,mode,end:''};this.render();this.element.querySelector(`[data-mode="${mode}"]`)?.focus({preventScroll:true});}
     get open(){return !this.element.hidden;}
     // Phones (Reddit's layout below 768 px): a pull-up sheet with months to scroll through and touch-sized days.
-    sheetLayout(){return Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);}
+    // A phone on its side is as wide as a computer, but has no room for the popover.
+    sheetLayout(){return ['(max-width: 767.98px)','(pointer: coarse) and (max-height: 500px)'].some(query=>globalThis.matchMedia?.(query)?.matches);}
+    // Phones: above everything on the page, whatever its transforms, stacking and dialogs (C7).
+    raise(node){try{if(typeof node.showPopover==='function'){node.setAttribute('popover','manual');node.showPopover();}}catch{node.removeAttribute('popover');}}
+    lower(node){if(!node?.hasAttribute('popover'))return;try{node.hidePopover();}catch{}node.removeAttribute('popover');}
     show(mode='') {
       this.sheet=this.sheetLayout();this.element.classList.toggle('date-sheet',this.sheet);this.sheetFirst=null;this.sheetLast=null;this.sheetJump=true;
-      if(this.sheet && !this.scrim?.isConnected){this.scrim=make('div','date-sheet-scrim');this.scrim.setAttribute('aria-hidden','true');this.scrim.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();this.close();});this.element.before(this.scrim);}
+      if(this.sheet && !this.scrim?.isConnected){this.scrim=make('div','date-sheet-scrim');this.scrim.setAttribute('aria-hidden','true');this.scrim.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();this.close();});this.scrim.addEventListener('touchmove',event=>event.preventDefault(),{passive:false});this.element.before(this.scrim);}
       this.element.setAttribute('aria-modal',String(this.sheet));
       this.chooser='';this.draft=mode?{mode,start:'',end:''}:{...this.applied};const day=parse(this.draft.start)||parse(this.today())||new Date();this.view=validDate(day.getFullYear(),day.getMonth()+1,1);
-      this.element.hidden=false;this.detectScheme();this.render();{const strip=this.element.querySelector('.calendar-presets'),pressed=strip?.querySelector('[aria-pressed=true]');if(pressed)this.revealPreset(strip,pressed);}this.element.scrollTop=0;this.startPosition();const focus=this.element.querySelector('[data-date].selected')||this.element.querySelector('[data-date].today')||this.element.querySelector('[data-date]');if(focus)this.focusDay(focus.dataset.date);
+      this.element.hidden=false;if(this.sheet){this.raise(this.scrim);this.raise(this.element);}this.detectScheme();this.render();{const strip=this.element.querySelector('.calendar-presets'),pressed=strip?.querySelector('[aria-pressed=true]');if(pressed)this.revealPreset(strip,pressed);}this.element.scrollTop=0;this.startPosition();const focus=this.element.querySelector('[data-date].selected')||this.element.querySelector('[data-date].today')||this.element.querySelector('[data-date]');if(focus)this.focusDay(focus.dataset.date);
     }
     // Reddit's theme is not always the OS scheme: sample the resolved surface colour to pick border and shadow strength.
     detectScheme(){const match=/^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(getComputedStyle(this.element).backgroundColor||'');if(match)this.element.dataset.scheme=(0.2126*match[1]+0.7152*match[2]+0.0722*match[3])/255<0.45?'dark':'light';}
-    close(restoreFocus=true){this.stopPosition();this.element.hidden=true;this.scrim?.remove();this.scrim=null;this.onClose?.(restoreFocus);}
+    close(restoreFocus=true){this.stopPosition();this.lower(this.element);this.lower(this.scrim);this.element.hidden=true;this.scrim?.remove();this.scrim=null;this.onClose?.(restoreFocus);}
     reset(){this.chooser='';this.applied={mode:this.chatMode?'On':'Between',start:'',end:''};this.draft={...this.applied};this.onChange?.({from:'',to:''},'');this.render();}
     focusDay(value){const next=this.element.querySelector(`[data-date="${value}"]`);if(!next)return;for(const day of this.element.querySelectorAll('[data-date]'))day.tabIndex=-1;next.tabIndex=0;next.focus({preventScroll:true});}
     focusOption(option){if(!option)return;option.focus({preventScroll:true});const list=option.parentElement;if(list&&list.clientHeight)list.scrollTop=Math.max(0,option.offsetTop-(list.clientHeight-option.offsetHeight)/2);}
@@ -158,7 +164,7 @@
     }
     clip(){const viewport=window.visualViewport,bounds={left:viewport?.offsetLeft||0,top:viewport?.offsetTop||0,right:(viewport?.offsetLeft||0)+(viewport?.width||window.innerWidth),bottom:(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)};const supplied=this.getBounds?.();if(supplied)for(const key of ['left','top','right','bottom'])if(Number.isFinite(supplied[key]))bounds[key]=key==='left'||key==='top'?Math.max(bounds[key],supplied[key]):Math.min(bounds[key],supplied[key]);return bounds;}
     // offsetWidth/Height round to integers; computed sizes also preserve native zoom.
-    place(){if(!this.open||!this.element.isConnected)return;if(this.sheet){for(const key of ['top','left','right','maxWidth'])this.element.style[key]='';return;}const root=this.element;root.style.top='';root.style.left='';root.style.right='';root.style.maxWidth='';const bounds=this.clip(),initial=root.getBoundingClientRect(),style=getComputedStyle(root),sx=initial.width/(parseFloat(style.width)||root.offsetWidth)||1,sy=initial.height/(parseFloat(style.height)||root.offsetHeight)||1;root.style.maxWidth=Math.max(0,(bounds.right-bounds.left-12)/sx)+'px';const anchor=this.getAnchor?.(),top=Math.max(Number.isFinite(anchor?.bottom)?anchor.bottom+4:initial.top,bounds.top+4),base=parseFloat(getComputedStyle(root).top)||root.offsetTop;root.style.top=base+(top-initial.top)/sy+'px';root.style.maxHeight=Math.max(0,(bounds.bottom-top-6)/sy)+'px';const rect=root.getBoundingClientRect(),anchorRight=Number.isFinite(anchor?.right)?anchor.right:Number.isFinite(anchor?.left)?anchor.left+rect.width:rect.right,left=Math.max(bounds.left+6,Math.min(anchorRight-rect.width,bounds.right-rect.width-6));if(left!==rect.left){root.style.left=root.offsetLeft+(left-rect.left)/sx+'px';root.style.right='auto';}}
+    place(){if(!this.open||!this.element.isConnected)return;if(this.sheet){for(const key of ['top','left','right','maxWidth','maxHeight'])this.element.style[key]='';return;}const root=this.element;for(const key of ['top','left','right','maxWidth','maxHeight'])root.style[key]='';const bounds=this.clip(),initial=root.getBoundingClientRect(),style=getComputedStyle(root),sx=initial.width/(parseFloat(style.width)||root.offsetWidth)||1,sy=initial.height/(parseFloat(style.height)||root.offsetHeight)||1;root.style.maxWidth=Math.max(0,(bounds.right-bounds.left-12)/sx)+'px';const anchor=this.getAnchor?.(),down=Math.max(Number.isFinite(anchor?.bottom)?anchor.bottom+4:initial.top,bounds.top+4),body=root.querySelector('.calendar-body'),whole=initial.height+Math.max(0,(body?.scrollHeight || 0)-(body?.clientHeight || 0))*sy,below=bounds.bottom-down-6,above=Number.isFinite(anchor?.top)?anchor.top-4-bounds.top-4:-1,up=below<whole && above>below,room=up?above:below,top=up?anchor.top-4-Math.min(whole,above):down,base=parseFloat(getComputedStyle(root).top)||root.offsetTop;root.style.top=base+(top-initial.top)/sy+'px';root.style.maxHeight=Math.max(0,room/sy)+'px';const rect=root.getBoundingClientRect(),anchorRight=Number.isFinite(anchor?.right)?anchor.right:Number.isFinite(anchor?.left)?anchor.left+rect.width:rect.right,left=Math.max(bounds.left+6,Math.min(anchorRight-rect.width,bounds.right-rect.width-6));if(left!==rect.left){root.style.left=root.offsetLeft+(left-rect.left)/sx+'px';root.style.right='auto';}}
     queuePosition(){if(!this.open||this.positionFrame)return;this.positionFrame=frame(()=>{this.positionFrame=0;this.place();});}
     startPosition(){this.stopPosition();this.positionListener=event=>{if(!(event?.target instanceof Node)||!this.element.contains(event.target))this.queuePosition();};window.addEventListener('resize',this.positionListener);window.addEventListener('scroll',this.positionListener,true);this.visual=window.visualViewport;this.visual?.addEventListener('resize',this.positionListener);this.visual?.addEventListener('scroll',this.positionListener);this.place();}
     stopPosition(){if(this.positionListener){window.removeEventListener('resize',this.positionListener);window.removeEventListener('scroll',this.positionListener,true);this.visual?.removeEventListener('resize',this.positionListener);this.visual?.removeEventListener('scroll',this.positionListener);}if(this.positionFrame)cancelFrame(this.positionFrame);this.positionFrame=0;this.positionListener=null;this.visual=null;}
@@ -329,6 +335,34 @@
       presets.scrollLeft=scrolled;this.syncPresetFade(presets);this.queuePosition();
     }
   }
+  // Dates as the filters keep them ({from,to}, both set), and back to the condition that made them (C5, C6).
+  const FIRST='2005-06-01';
+  DatePicker.toRange=({from='',to=''}={})=>{if(!from && !to)return null;const range=[from || FIRST,to || iso(new Date())].sort();return {from:range[0],to:range[1]};};
+  DatePicker.fromRange=range=>{
+    if(!parse(range?.from) || !parse(range?.to))return {mode:'Between',start:'',end:''};
+    if(range.from===range.to)return {mode:'On',start:range.from,end:''};
+    if(range.from===FIRST && shift(range.to,1)<=iso(new Date()))return {mode:'Before',start:shift(range.to,1),end:''};
+    return {mode:'Between',start:range.from,end:range.to};
+  };
+  // A calendar of its own over the page, for places without a calendar slot: profiles, archived communities, redaction.
+  // One look and one behaviour for all of them (C1–C4, C7, C10).
+  DatePicker.hosted=({anchor,toggles=false,parent=()=>document.body,label='Filter by date',onClose,...options})=>{
+    const host=make('div'),shadow=host.attachShadow({mode:'open'});host.dataset.rtUi='date-picker';
+    let box={left:0,right:0,top:0,bottom:0};
+    const button=()=>anchor?.(),away=event=>{const path=event.composedPath();if(!path.includes(host) && !(toggles && path.includes(button())))picker.close(false);};
+    const place=()=>{const node=button();if(node?.isConnected && node.getClientRects?.().length)box=node.getBoundingClientRect();return box;};
+    const picker=new DatePicker({...options,getAnchor:place,onClose:restore=>{
+      document.removeEventListener('pointerdown',away,true);picker.lower(host);host.remove();onClose?.(restore);
+      if(restore)button()?.focus?.({preventScroll:true});
+    }});
+    const show=picker.show.bind(picker),close=picker.close.bind(picker);
+    picker.host=host;picker.element.setAttribute('aria-label',label);shadow.append(make('style','',HOSTED+DatePicker.styles+HOSTED_PLACE),picker.element);
+    picker.show=mode=>{place();parent().append(host);picker.raise(host);document.addEventListener('pointerdown',away,true);show(mode);};
+    picker.close=restore=>{if(picker.open)close(restore);};
+    return picker;
+  };
+  const HOSTED=':host{all:initial;position:fixed;inset:auto;left:0;top:0;z-index:2147483000;width:0;height:0;margin:0;padding:0;border:0;overflow:visible;background:transparent;pointer-events:none;--rcs-bg:var(--color-neutral-background,#fff);--rcs-soft:var(--color-neutral-background-weak,#f2f4f5);--rcs-text:var(--color-neutral-content-strong,#181c1f);--rcs-muted:var(--color-neutral-content-weak,#576f76);--rcs-line:var(--color-neutral-border-weak,#e5e8eb);--rcs-hover:var(--color-neutral-background-hover,#e8edef)}:host(:popover-open){display:block}';
+  const HOSTED_PLACE='.date-popover{pointer-events:auto;top:0;left:0;right:auto;max-width:none}';
   DatePicker.styles=`
     .date-popover{box-sizing:border-box;--calendar-cell:26px;--calendar-head:18px;--calendar-body:calc(var(--calendar-head) + var(--calendar-cell) * 6);--calendar-control:26px;--calendar-accent:var(--color-brand-background,#d93900);--calendar-band:color-mix(in srgb,var(--calendar-accent) 13%,var(--rcs-bg));--calendar-ring:color-mix(in srgb,var(--rcs-text) 16%,var(--rcs-bg));--calendar-focus:var(--rcs-focus,#167cb0);container-type:inline-size;position:absolute;top:calc(100% + 4px);right:8px;z-index:9;display:flex;flex-direction:column;gap:5px;width:248px;max-width:calc(100% - 16px);max-height:min(400px,var(--rcs-calendar-height,80vh));overflow:hidden;padding:6px 6px 8px;background:var(--rcs-bg);color:var(--rcs-text);border:1px solid var(--rcs-line);border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.14),0 1px 2px rgba(0,0,0,.08);font:12px/1.35 var(--font-sans,Arial,sans-serif)}
     .date-popover[data-scheme=dark]{--calendar-band:color-mix(in srgb,var(--calendar-accent) 24%,var(--rcs-bg));--calendar-ring:color-mix(in srgb,var(--rcs-text) 24%,var(--rcs-bg));border-color:var(--calendar-ring);box-shadow:0 6px 22px rgba(0,0,0,.6),0 1px 3px rgba(0,0,0,.5)}
@@ -358,8 +392,8 @@
     /* Phones: a pull-up sheet (docs/date-picker-mobile-spec.md) aligned with the desktop picker's visual language:
        underline mode tabs, scrollable quick-range chips, a clear month/year button on each sticky header,
        rounded-square 44 px day cells, and a clean sticky footer. */
-    .date-sheet-scrim{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);pointer-events:auto}
-    .date-popover.date-sheet{position:fixed!important;left:0!important;right:0!important;top:auto!important;bottom:0!important;z-index:2147483001;width:100%!important;max-width:none!important;height:min(640px,88vh);height:min(640px,88dvh);max-height:none;display:flex;flex-direction:column;gap:8px;margin:0;padding:0 16px calc(12px + env(safe-area-inset-bottom,0px));border:0;border-radius:16px 16px 0 0;box-shadow:0 -2px 15px rgba(26,26,27,.3);pointer-events:auto;--calendar-cell:44px;--calendar-control:40px;--calendar-head:26px;font-size:15px;overflow:hidden}
+    .date-sheet-scrim{position:fixed;inset:0;z-index:2147483000;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:rgba(0,0,0,.6);pointer-events:auto;touch-action:none}
+    .date-popover.date-sheet{position:fixed!important;left:0!important;right:0!important;top:auto!important;bottom:0!important;z-index:2147483001;width:100%!important;max-width:none!important;height:min(680px,92vh);height:min(680px,92dvh);max-height:none!important;display:flex;flex-direction:column;gap:8px;margin:0;padding:0 16px calc(12px + env(safe-area-inset-bottom,0px));border:0;border-radius:16px 16px 0 0;box-shadow:0 -2px 15px rgba(26,26,27,.3);pointer-events:auto;overscroll-behavior:contain;--calendar-cell:clamp(32px,calc((min(680px,92vh) - 290px)/6 - 3px),44px);--calendar-control:40px;--calendar-head:26px;font-size:15px;overflow:hidden}
     .date-sheet .date-sheet-head{position:relative;display:flex;align-items:center;gap:8px;flex:none;min-height:48px;padding-top:12px}
     .date-sheet .date-sheet-handle{position:absolute;top:6px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--rcs-line,#d0d7da)}
     .date-sheet .date-sheet-title{flex:1;min-width:0;margin:0;color:var(--rcs-text);font-size:18px;font-weight:700;line-height:24px;text-transform:capitalize}
@@ -383,7 +417,7 @@
     .date-sheet .date-chooser-tab{height:36px;padding:0 12px;border:0;border-radius:0;background:transparent;color:var(--rcs-muted);font-size:14px;font-weight:600;box-shadow:inset 0 -2px 0 transparent}
     .date-sheet .date-chooser-tab[aria-selected=true]{color:var(--rcs-text);font-weight:700;box-shadow:inset 0 -2px 0 var(--calendar-accent)}
     .date-sheet .calendar-grid{gap:3px;grid-template-rows:none}.date-sheet .calendar-day{font-size:15px;font-weight:500}
-    .date-sheet .calendar-day::before{width:min(40px,100%);height:40px;border-radius:8px}
+    .date-sheet .calendar-day::before{width:min(40px,100%);height:min(40px,calc(var(--calendar-cell) - 2px));border-radius:8px}
     .date-sheet .calendar-day.today:not(.selected)::before{box-shadow:inset 0 0 0 1.5px var(--calendar-accent)}
     .date-sheet .calendar-day:active:not([aria-disabled=true])::before{transform:translate(-50%,-50%) scale(.93)}
     .date-sheet .calendar-day[aria-disabled=true]{opacity:.35}
@@ -393,6 +427,11 @@
     .date-popover.date-sheet .calendar-option[aria-pressed=true]{border-color:var(--calendar-accent);background:var(--calendar-accent);color:#fff;font-weight:700}
     .date-sheet .calendar-footer{flex-wrap:wrap;gap:8px;padding-top:10px}.date-sheet .calendar-summary{flex-basis:100%;font-size:14px;line-height:20px;color:var(--rcs-text)}
     .date-sheet .calendar-actions{flex:1 1 100%;gap:8px}.date-sheet .calendar-clear,.date-sheet .calendar-apply{height:44px;font-size:15px}.date-sheet .calendar-clear{flex:none;padding:0 18px}.date-sheet .calendar-apply{flex:1}
+    @supports (height:1dvh){.date-popover.date-sheet{--calendar-cell:clamp(32px,calc((min(680px,92dvh) - 290px)/6 - 3px),44px)}}
+    /* Short screens: one line for the status and the buttons, so a whole month still fits. */
+    @media (max-height:700px){.date-sheet .calendar-footer{flex-wrap:nowrap;padding-top:8px}.date-sheet .calendar-summary{flex:1 1 0;font-size:13px}.date-sheet .calendar-actions{flex:none}.date-sheet .calendar-clear{padding:0 12px}.date-sheet .calendar-apply{flex:none;min-width:88px}.date-popover.date-sheet{gap:6px}.date-sheet .calendar-month-block{padding:0 0 8px}.date-sheet .calendar-month-header{padding:3px 0 4px}}
+    /* A phone on its side: the choices on the left, the month on the right. */
+    @media (max-height:500px) and (min-width:560px){.date-popover.date-sheet{height:100vh;height:100dvh;border-radius:0;--calendar-cell:clamp(28px,calc((100vh - 150px)/6 - 3px),40px)}.date-popover.date-sheet:has(.calendar-months){display:grid;grid-template-columns:minmax(240px,2fr) minmax(0,3fr);grid-template-rows:auto auto minmax(0,1fr) auto;column-gap:16px}.date-sheet .date-sheet-head{grid-column:1/-1;grid-row:1;min-height:40px;padding-top:8px}.date-sheet .date-sheet-handle{display:none}.date-sheet:has(.calendar-months) .date-modes{grid-column:1;grid-row:2;margin:0;padding:0}.date-sheet:has(.calendar-months) .calendar-presets{grid-column:1;grid-row:3;flex-wrap:wrap;align-content:flex-start;margin:0;padding:0;overflow:auto;-webkit-mask-image:none;mask-image:none}.date-sheet:has(.calendar-months) .calendar-weekdays{grid-column:2;grid-row:2;align-self:end}.date-sheet:has(.calendar-months) .calendar-months{grid-column:2;grid-row:3/5;margin:0;padding:0}.date-sheet:has(.calendar-months) .calendar-footer{grid-column:1;grid-row:4}}
     @media (prefers-reduced-motion:no-preference){.date-popover.date-sheet:not([hidden]){animation:date-sheet-in .2s ease-out}.date-sheet-scrim{animation:date-sheet-fade .2s ease-out}}
     @keyframes date-sheet-in{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}@keyframes date-sheet-fade{from{opacity:0}to{opacity:1}}
   `;

@@ -53,6 +53,20 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 | R5 | Overwrite only where there is text; delete always; success only on Reddit's success | A5: unit on the bridge with a fake `fetch`, including `json.errors` |
 | R6 | Honest reporting | A6: unit: partial failures, overwritten-not-deleted, stop |
 
+### Phones (2026-12-01)
+
+User report: redaction on phones isn't implemented properly. It kept the centred desktop card, with 256 px menus capped at 240 px and a calendar squeezed to a few rows.
+
+| | Case | Expected |
+|---|---|---|
+| P1 | Below 640 px | Reddit's own bottom sheet (`rpl-modal-card` `bottom-sheet`, full width, up to 92 % of the height, pinned header and buttons), as raffles use. Switched live on rotation, nothing typed is lost |
+| P2 | Content type, Action (both steps) | The shared pull-up sheet over the dialog: one tap chooses and closes, the current one is checked |
+| P3 | Include and Exclude communities | A taller pull-up sheet: search on top, list, **Done**. Each tap applies at once and opens no keyboard; only the search field does |
+| P4 | Date range | The calendar's phone sheet (docs/date-picker-mobile-spec.md) over the dialog |
+| P5 | Back, Escape, Close or the dimmed area on one of these | Closes only it, with focus back on its control. The dialog and what was typed stay |
+| P6 | Fields and controls | 44 px tall, 16 px text (no page zoom on focus), one column |
+| P7 | Computers | Menus beside their control, as before |
+
 ## 6. Transitions
 
 | T | Transition | Expected |
