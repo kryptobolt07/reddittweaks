@@ -144,6 +144,32 @@
     }
     return items;
   }
+  // Which page of a gallery is on screen, counting from 0. Reddit's carousel announces it ("Item 2 of 9"); the pages
+  // themselves say it by visibility. The archive's own gallery hides every slide but the current one.
+  function galleryIndex(post) {
+    const carousel=post?.querySelector?.('gallery-carousel');
+    if(carousel){
+      const said=/\d+/.exec(carousel.shadowRoot?.querySelector('faceplate-carousel')?.getAttribute('current-aria-live-msg') || '');
+      if(said && Number(said[0])>0)return Number(said[0])-1;
+      const frame=carousel.getBoundingClientRect(),view=carousel.ownerDocument.defaultView;
+      let best=0,most=0;
+      for(const page of carousel.querySelectorAll('li[slot^="page-"]')){
+        if(view.getComputedStyle(page).visibility==='hidden')continue;
+        const box=page.getBoundingClientRect(),seen=Math.min(box.right,frame.right)-Math.max(box.left,frame.left);
+        if(seen>most){most=seen;best=(Number(page.getAttribute('slot').split('-')[1]) || 1)-1;}
+      }
+      return best;
+    }
+    const slides=[...(post?.querySelectorAll?.('.rt-gallery-slide') || [])];
+    return slides.length>1?Math.max(0,slides.findIndex(slide=>!slide.hidden)):0;
+  }
+  // The gallery image on screen. Its page is read directly: the item list leaves out pages it can't use, so positions differ.
+  function galleryCurrent(post) {
+    const index=galleryIndex(post);
+    const page=post?.querySelector?.('gallery-carousel li[slot="page-'+(index+1)+'"]') || [...(post?.querySelectorAll?.('.rt-gallery-slide') || [])][index];
+    const image=page && bestImage(page);
+    return image?{index,...image}:null;
+  }
   function bitrateText(value) {
     const bitrate=Number(value);
     if(!Number.isFinite(bitrate) || bitrate<=0)return '';
@@ -234,5 +260,5 @@
     const list=Array.isArray(items)?items.slice(0,MAX_FILES):[];
     return {files:list.map((item,index)=>({url:safeDownloadUrl(item.url),filename:filenameFor(post,item,index,list.length)})).filter(file=>file.url)};
   }
-  globalThis.RTDownloadModel=Object.freeze({MAX_FILES,safeDownloadUrl,isRedditPage,safeFilename,hasMediaSource,mediaFor,labelFor,captionFor,filenameFor,filesFor,extensionOf});
+  globalThis.RTDownloadModel=Object.freeze({MAX_FILES,safeDownloadUrl,isRedditPage,safeFilename,hasMediaSource,mediaFor,labelFor,galleryCurrent,captionFor,filenameFor,filesFor,extensionOf});
 })();

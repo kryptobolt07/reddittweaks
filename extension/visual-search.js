@@ -26,6 +26,8 @@
   const MAX_POLLS = 18;
   const MAX_IMAGE_DIM = 1280;
   const LEAVE_FAILSAFE_MS = 6000;
+  const OUTGOING_HOLD_MS = 8000;
+  const SEARCH_DOM = '#search-results-page-tabgroup, search-media-feed, [data-testid="search-sdui-post"], [data-testid="search-error-message"]';
   const RETURN_RESTORE_MS = 900;
   const POST_SCROLL_WAIT_MS = 1200;
   const HOVER_PREVIEW_MS = 200;
@@ -123,6 +125,7 @@
     return svg;
   }
 
+  const seedKey = seed => POST_SEED_PREFIX + [seed.subreddit, seed.postId, seed.part].filter(Boolean).join('/');
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const canHover = () => Boolean(globalThis.matchMedia?.('(any-hover: hover) and (any-pointer: fine)')?.matches ||
     globalThis.matchMedia?.('(hover: hover) and (pointer: fine)')?.matches);
@@ -381,12 +384,14 @@
     const subreddit = (subMatch?.[1] || subAttr || '').toLowerCase();
     const title = String(post?.getAttribute?.('post-title') || post?.querySelector?.('[slot="title"]')?.textContent || '').trim().slice(0, 300);
 
-    let fallbackImageUrl = '';
+    let fallbackImageUrl = '', part = '';
     const type = String(post?.getAttribute?.('post-type') || '').toLowerCase();
     if (DownloadModel?.mediaFor && (type === 'image' || type === 'gallery')) {
-      const info = DownloadModel.mediaFor(post);
-      const imgUrl = info?.items?.[0]?.url;
-      fallbackImageUrl = redditImage(imgUrl);
+      // A gallery is searched with the image on screen, not always its first.
+      const current = type === 'gallery' ? DownloadModel.galleryCurrent?.(post) : null;
+      fallbackImageUrl = redditImage(current?.url);
+      if (fallbackImageUrl && current.index > 0) part = String(current.index + 1);
+      if (!fallbackImageUrl) fallbackImageUrl = redditImage(DownloadModel.mediaFor(post)?.items?.[0]?.url);
     }
     if (!fallbackImageUrl) {
       const player = post?.querySelector?.('shreddit-player, shreddit-player-2');
@@ -419,7 +424,7 @@
       ].filter(Boolean);
       fallbackImageUrl = candidates.map(redditImage).find(Boolean) || candidates.map(httpsImage).find(Boolean) || '';
     }
-    return { postId, subreddit, title, fallbackImageUrl, embed: Boolean(embed) };
+    return { postId, subreddit, title, fallbackImageUrl, embed: Boolean(embed), ...(part ? { part } : {}) };
   }
 
   class VisualSearchController {
@@ -716,10 +721,13 @@
           }
         }
       } else {
+        if (this.holdingOutgoing) this.finishProgress();
         this.waitingForReplacedMain = null;
+        this.holdingOutgoing = false;
         clearTimeout(this.waitingTimer);
         this.waitingTimer = 0;
       }
+      if (this.pendingUpload && urlKey() !== this.pendingUpload) this.cancelSearch();
       this.sync();
     }
 
@@ -740,6 +748,7 @@
       // Returning to baseNativeUrl (same <main> with hidden native Media) unmounts right away; real <main> transitions hold until swapped.
       if (!activeVisual && !this.outgoing && this.host?.isConnected && this.mountedMain?.isConnected) {
         if (urlKey(location.href) === this.baseNativeUrl) {
+          this.cancelSearch();
           this.savePark();
           this.unmountVisualHost();
         } else {
@@ -768,13 +777,20 @@
         }
       }
 
+      // Opened from a page that isn't search results: Reddit changes the address first and keeps that page on screen while
+      // it fetches (F1). Mounting there would hide its feed, shorten the document and so move the page's scroll, which
+      // Reddit then remembers for Back. Reddit's own page stays until the new one is there.
+      if (activeVisual) this.holdForOutgoingPage(main);
+      else { this.nativeMain = main ? new WeakRef(main) : null; this.nativeUrl = location.href; }
+
       // If returning via Back to Visual while the outgoing page's <main> hasn't swapped out yet, hold off mounting until search DOM or a new <main> arrives.
-      if (activeVisual && main && main === this.waitingForReplacedMain && main.isConnected && !main.querySelector('#search-results-page-tabgroup, search-media-feed, [data-testid="search-sdui-post"], [data-testid="search-error-message"]')) {
-        document.documentElement?.setAttribute('data-rt-visual-active', '');
+      if (activeVisual && main && main === this.waitingForReplacedMain && main.isConnected && !main.querySelector(SEARCH_DOM)) {
+        if (!this.holdingOutgoing) document.documentElement?.setAttribute('data-rt-visual-active', '');
         return;
       }
       if (this.waitingForReplacedMain) {
         this.waitingForReplacedMain = null;
+        this.holdingOutgoing = false;
         clearTimeout(this.waitingTimer);
         this.waitingTimer = 0;
       }
@@ -797,6 +813,25 @@
       if (this.postMenuEnabled) this.syncPostMenus();
       if (this.mediaLensEnabled) this.syncMediaLenses();
       this.syncNativeMediaViewer();
+    }
+
+    holdForOutgoingPage(main) {
+      const native = this.nativeMain?.deref();
+      if (!main || main !== native || this.waitingForReplacedMain === main || this.mountedMain === main) return;
+      this.nativeMain = null; // Once per visit.
+      if (Model.searchScopeFromUrl(this.nativeUrl) || main.querySelector(SEARCH_DOM)) return;
+      this.waitingForReplacedMain = main;
+      this.holdingOutgoing = true;
+      document.documentElement?.removeAttribute('data-rt-visual-active');
+      this.startProgress();
+      clearTimeout(this.waitingTimer);
+      this.waitingTimer = setTimeout(() => {
+        if (this.waitingForReplacedMain !== main) return;
+        this.waitingForReplacedMain = null;
+        this.holdingOutgoing = false;
+        this.waitingTimer = 0;
+        this.schedule(true);
+      }, OUTGOING_HOLD_MS);
     }
 
     notifyOtherModules() {
@@ -1072,11 +1107,21 @@
       return park;
     }
 
+    // The reader left: whatever this search was still waiting for must not act on the page they went to. What was on
+    // screen is parked by then, and starts again if they come back to it.
+    cancelSearch() {
+      this.gen++;
+      this.pendingUpload = '';
+      this.stopPolling();
+      if (this.state) this.state.loadingMore = false;
+    }
+
     startDeparture({ clickedUuid = '', clickedOffset = 0, expectPost = false } = {}) {
       if (!this.host?.isConnected || !this.mountedMain) return;
       this.stopVideoPreview();
       this.stopPolling();
       this.closeDropdown();
+      this.cancelSearch();
       this.savePark({ clickedUuid, clickedOffset });
       if (expectPost) {
         this.pendingPostScrollReset = true;
@@ -1116,7 +1161,7 @@
     unmountVisualHost() {
       if (!this.host && !this.hiddenNodes.size) return;
       this.stopVideoPreview();
-      this.stopPolling();
+      this.cancelSearch();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
       this.finishProgress();
@@ -1319,7 +1364,10 @@
       this.renderHost();
 
       try {
-        const res = await this.send({ action: 'resolve-post', subreddit, postId, force });
+        // infini.wtf knows a post by one picture. Another of its gallery images, or a frame of its video, is searched
+        // with that picture itself.
+        const own = Boolean(parsed.postSeed.part && this.state.postSeed?.fallbackImageUrl);
+        const res = own ? { ok: true, indexed: false } : await this.send({ action: 'resolve-post', subreddit, postId, force });
         if (this.dead || myGen !== this.gen) return;
 
         if (!res?.ok) {
@@ -1386,6 +1434,9 @@
       const nextFilters = filters || Model.parseVisualUrl(location.href)?.filters || { nsfw: this.nsfwDefault };
       const myGen = ++this.gen;
       this.stopPolling();
+      // Started from another page: closing the panel or leaving that page cancels it.
+      this.pendingUpload = onVisual ? '' : urlKey();
+      const stale = () => this.dead || myGen !== this.gen || (!onVisual && this.pendingUpload !== urlKey());
 
       let thumbDataUrl = '';
       let previewUrl = '';
@@ -1416,10 +1467,10 @@
               if (response.ok) blob = await response.blob();
             }
           } catch {}
-          if (this.dead || myGen !== this.gen) return;
+          if (stale()) return;
           if (typeof blob === 'string') {
             const still = await this.send({ action: 'fetch-still', url: fileOrUrl });
-            if (this.dead || myGen !== this.gen) return;
+            if (stale()) return;
             if (!still?.ok) throw Object.assign(
               Error(still?.error || 'Could not read this post’s picture.'), { code: still?.code }
             );
@@ -1427,7 +1478,7 @@
           }
         }
         const prep = await this.prepareImage(blob);
-        if (this.dead || myGen !== this.gen) {
+        if (stale()) {
           URL.revokeObjectURL(prep.previewUrl);
           return;
         }
@@ -1442,7 +1493,7 @@
         }
 
         const up = await this.send({ action: 'upload-image', dataBase64: prep.dataBase64, mimeType: prep.mimeType });
-        if (this.dead || myGen !== this.gen) return;
+        if (stale()) return;
         if (!up?.ok) {
           if (onVisual && this.state) {
             this.state.status = up?.code === 'permission-required' ? 'permission-required' : 'error';
@@ -1460,6 +1511,7 @@
         if (up.hash) this.saveUploadPreview(up.hash, storedThumb);
 
         if (!onVisual) {
+          this.pendingUpload = '';
           this.closeUploadPopover();
           Sheet?.close?.();
           const dest = up.hasEmbedding && up.uuid
@@ -1482,7 +1534,7 @@
         this.renderHost();
         this.schedulePoll(myGen);
       } catch (err) {
-        if (this.dead || myGen !== this.gen) return;
+        if (stale()) return;
         if (onVisual && this.state) {
           this.state.status = err?.code === 'permission-required' ? 'permission-required' : 'error';
           this.state.error = err?.message || 'Unable to process image.';
@@ -1539,13 +1591,14 @@
       if (document.visibilityState === 'hidden') {
         this.stopVideoPreview();
         this.stopPolling();
-      } else if (this.state?.status === 'embedding' && this.state.pollHash) {
+      } else if (this.state?.status === 'embedding' && this.state.pollHash && this.host?.isConnected && Model.parseVisualUrl(location.href)?.active) {
         this.runPollStep(this.gen);
       }
     }
 
     commitUploadUuid(uuid, filters) {
       const cur = Model.parseVisualUrl(location.href);
+      if (!cur?.active) return;
       const next = Model.buildVisualUrl(location.href, {
         basePath: cur?.scope?.surface === 'user' ? '/search/' : cur?.scope?.path || '/search/',
         q: this.currentQuery(),
@@ -1813,7 +1866,7 @@
           : 'Visually similar results';
         const subline = parsed.kind === 'view'
           ? 'infini.wtf similarity matches do not apply Safe/Media/Time filters.'
-          : ['hashing', 'uploading', 'embedding'].includes(st.status) ? 'Not in infini.wtf’s index yet: searching with its picture'
+          : ['hashing', 'uploading', 'embedding'].includes(st.status) ? (st.postSeed?.part ? 'Searching with the picture you chose' : 'Not in infini.wtf’s index yet: searching with its picture')
           : st.status === 'ready' || st.status === 'empty' ? 'Searched with this post’s picture'
           : st.status === 'error' || st.status === 'permission-required' || st.status === 'not-indexed' ? ''
           : 'Checking infini.wtf index…';
@@ -2151,9 +2204,9 @@
       const head = make('div', 'rt-community-state-head');
       const iconBox = make('span', 'rt-community-state-icon');
       iconBox.append(icon('camera', 20));
-      head.append(iconBox, make('span', 'rt-community-state-title', 'This post is not in infini.wtf’s index yet'));
+      head.append(iconBox, make('span', 'rt-community-state-title', st.postSeed?.part ? 'Search with this picture?' : 'This post is not in infini.wtf’s index yet'));
       card.append(head);
-      card.append(make('p', 'rt-community-state-body', 'You can upload this post’s image to find visually similar matches, or search by its title instead.'));
+      card.append(make('p', 'rt-community-state-body', st.postSeed?.part ? 'Its picture is uploaded to infini.wtf to find visually similar matches. You can also search by the post’s title instead.' : 'You can upload this post’s image to find visually similar matches, or search by its title instead.'));
       const actions = make('div', 'rt-community-state-actions');
       if (st.postSeed?.fallbackImageUrl) {
         const upBtn = make('button', 'rt-community-action rt-community-action-primary', 'Upload post image to search visually');
@@ -2345,6 +2398,7 @@
       const pop = this.uploadPopover;
       if (!pop) return;
       this.uploadPopover = null;
+      if (this.pendingUpload) this.cancelSearch();
       pop.panel?.remove();
       if (restoreFocus && pop.anchor?.isConnected) pop.anchor.focus({ preventScroll: true });
     }
@@ -3647,7 +3701,7 @@
         const dest = Model.buildVisualUrl(location.href, {
           basePath: '/search/',
           q: '',
-          postSeed: { subreddit: media.subreddit, postId: media.postId },
+          postSeed: { subreddit: media.subreddit, postId: media.postId, part: media.part },
           cleanNav: true
         });
         this.navigateUrl(dest.href);
@@ -3996,9 +4050,10 @@
 
     savePostSeed(media) {
       try {
-        sessionStorage.setItem(POST_SEED_PREFIX + media.subreddit + '/' + media.postId, JSON.stringify({
+        sessionStorage.setItem(seedKey(media), JSON.stringify({
           subreddit: media.subreddit,
           postId: media.postId,
+          ...(media.part ? { part: media.part } : {}),
           title: media.title,
           fallbackImageUrl: media.fallbackImageUrl,
           autoUpload: media.autoUpload === true
@@ -4009,7 +4064,7 @@
     readPostSeed(seed) {
       if (!seed) return null;
       try {
-        const raw = sessionStorage.getItem(POST_SEED_PREFIX + seed.subreddit + '/' + seed.postId);
+        const raw = sessionStorage.getItem(seedKey(seed));
         return raw ? JSON.parse(raw) : null;
       } catch { return null; }
     }
@@ -4041,11 +4096,11 @@
     // infini.wtf, and when it isn't indexed its picture is uploaded as an image search.
     searchFromPost(media) {
       if (!media?.postId || !media.subreddit || !(media.fallbackImageUrl || media.embed)) return;
-      this.savePostSeed({ postId: media.postId, subreddit: media.subreddit, title: media.title || '', fallbackImageUrl: media.fallbackImageUrl, autoUpload: true });
+      this.savePostSeed({ postId: media.postId, subreddit: media.subreddit, title: media.title || '', part: media.part, fallbackImageUrl: media.fallbackImageUrl, autoUpload: true });
       const dest = Model.buildVisualUrl(location.href, {
         basePath: '/search/',
         q: '',
-        postSeed: { subreddit: media.subreddit, postId: media.postId },
+        postSeed: { subreddit: media.subreddit, postId: media.postId, part: media.part },
         cleanNav: true
       });
       this.navigateUrl(dest.href);

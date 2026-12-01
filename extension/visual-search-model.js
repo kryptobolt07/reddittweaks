@@ -622,7 +622,8 @@
     const vupload = str(params.get('rt_vupload') || '', 80).trim();
     const vhash = str(params.get('rt_vhash') || '', 64).trim().toLowerCase();
     const vpost = str(params.get('rt_vpost') || '', 60).trim();
-    const postMatch = /^([A-Za-z0-9_]{2,24})\/([A-Za-z0-9]{1,12})$/.exec(vpost);
+    // The third part names which of the post's pictures: a gallery image (2 to 99), or a video frame (its time).
+    const postMatch = /^([A-Za-z0-9_]{2,24})\/([A-Za-z0-9]{1,12})(?:\/([0-9]{1,2}|f[a-z0-9]{1,10}))?$/.exec(vpost);
     const vscope = ['sub', 'user', 'all'].includes(params.get('rt_vscope')) ? params.get('rt_vscope') : '';
     const vpopular = params.get('rt_vpopular') === '1';
     const filters = normalizeFilters({
@@ -677,7 +678,7 @@
       viewId: VIEW_RE.test(vview) ? vview : '',
       uploadUuid: UUID_RE.test(vupload) ? vupload : '',
       uploadHash: HASH_RE.test(vhash) ? vhash : '',
-      postSeed: postMatch ? { subreddit: postMatch[1].toLowerCase(), postId: postMatch[2].toLowerCase() } : null,
+      postSeed: postMatch ? { subreddit: postMatch[1].toLowerCase(), postId: postMatch[2].toLowerCase(), ...(postMatch[3] ? { part: postMatch[3] } : {}) } : null,
       vscope,
       popular: vpopular,
       filters,
@@ -718,7 +719,8 @@
     else if (updates.postSeed?.subreddit && updates.postSeed?.postId) {
       const sub = String(updates.postSeed.subreddit).replace(/^r\//i, '').toLowerCase();
       const id = String(updates.postSeed.postId).replace(/^t3_/i, '').toLowerCase();
-      if (SUB_RE.test(sub) && POST_ID_RE.test(id)) base.searchParams.set('rt_vpost', sub + '/' + id);
+      const part = /^(?:[0-9]{1,2}|f[a-z0-9]{1,10})$/.test(updates.postSeed.part || '') ? '/' + updates.postSeed.part : '';
+      if (SUB_RE.test(sub) && POST_ID_RE.test(id)) base.searchParams.set('rt_vpost', sub + '/' + id + part);
     } else if (updates.popular) base.searchParams.set('rt_vpopular', '1');
     if (['sub', 'user', 'all'].includes(updates.vscope)) base.searchParams.set('rt_vscope', updates.vscope);
     return base;

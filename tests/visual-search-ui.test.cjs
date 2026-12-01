@@ -650,6 +650,9 @@ test('post overflow menu adds "Find visually similar" and unindexed post offers 
   // Navigate to unindexed rt_vpost URL -> displays thumbnail + explicit actions without auto-upload
   W.history.pushState({}, '', navigated);
   controller.handleRoute();
+  assert.equal(D.querySelector('[data-rt-ui="visual-search"]'), null, 'not mounted into the page being left');
+  D.querySelector('main').replaceWith(D.createElement('main'));
+  controller.sync();
   await flush();
   const host = D.querySelector('[data-rt-ui="visual-search"]');
   assert.ok(host);
@@ -1628,4 +1631,113 @@ test('embedded media with no still on the page: the lens is there, and the Visua
   assert.ok(fetched.some(u => /\/comments\/gif111\.json/.test(u)), 'the post’s own data was read');
   assert.equal(JSON.parse(vis.W.sessionStorage.getItem('rt-visual-seed:clips/gif111')).fallbackImageUrl, 'https://external-preview.redd.it/still.jpg?s=1');
   assert.equal(uploads.length, 1, 'and its still searched');
+});
+
+const feedPage = `<!doctype html><html><body><main><shreddit-feed>
+  <shreddit-post id="t3_gal1" post-type="gallery" permalink="/r/pics/comments/gal1/set/" post-title="A set"><div slot="post-media-container"><div style="position:relative">
+    <gallery-carousel><ul>
+      <li slot="page-1" style="visibility:hidden"><img src="https://preview.redd.it/one.jpg?width=640&s=a"></li>
+      <li slot="page-2" style="visibility:hidden"></li>
+      <li slot="page-3" style="visibility:visible"><img src="https://preview.redd.it/three.jpg?width=640&s=c"></li>
+    </ul></gallery-carousel></div></div></shreddit-post>
+</shreddit-feed></main></body></html>`;
+const lensOn = { visualSearch: true, visualSearchMediaButton: true };
+
+test('the lens on a gallery searches with the image on screen, and only that one', async t => {
+  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
+  await controller.ready;
+  controller.sync();
+  const gallery = D.querySelector('gallery-carousel');
+  const shadow = gallery.attachShadow({ mode: 'open' });
+  shadow.innerHTML = '<faceplate-carousel current-aria-live-msg="Item 3 of 3"></faceplate-carousel>';
+  const opened = [];
+  D.addEventListener('click', e => { const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]'); if (a) { e.preventDefault(); opened.push(new URL(a.href).searchParams.get('rt_vpost')); } });
+  const lens = D.querySelector('[data-rt-ui="visual-media-lens"]');
+  lens.click();
+  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1/3')).fallbackImageUrl, 'https://preview.redd.it/three.jpg?width=640&s=c');
+  shadow.firstElementChild.setAttribute('current-aria-live-msg', 'Item 1 of 3');
+  lens.click();
+  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1')).fallbackImageUrl, 'https://preview.redd.it/one.jpg?width=640&s=a');
+  assert.deepEqual(opened, ['pics/gal1/3', 'pics/gal1']);
+});
+
+test('a gallery image is uploaded itself: the index knows the post by its first picture', async t => {
+  const { W, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/gal1/3' });
+  W.sessionStorage.setItem('rt-visual-seed:pics/gal1/3', JSON.stringify({ subreddit: 'pics', postId: 'gal1', part: '3', title: 'A set', fallbackImageUrl: 'https://preview.redd.it/three.jpg?width=640&s=c', autoUpload: true }));
+  const tried = [];
+  controller.uploadAndSearch = url => { tried.push(url); };
+  await controller.ready;
+  await flush();
+  assert.equal(sent.some(m => m.action === 'resolve-post'), false);
+  assert.deepEqual(tried, ['https://preview.redd.it/three.jpg?width=640&s=c']);
+});
+
+test('opening a visual search leaves the page it came from alone until Reddit replaces it', async t => {
+  const { W, D, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
+  await controller.ready;
+  controller.sync();
+  const feed = D.querySelector('shreddit-feed');
+  W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/gal1');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
+  assert.equal(feed.hidden, false, 'a hidden feed shortens the page, and Reddit remembers that scroll for Back');
+  assert.equal(D.documentElement.hasAttribute('data-rt-visual-active'), false);
+  controller.sync();
+  assert.equal(D.querySelector('[data-rt-ui="visual-search"]'), null);
+  // Back while it was still opening: nothing was asked for and nothing changed.
+  W.history.pushState({}, '', '/r/pics/');
+  controller.handleRoute({ type: 'popstate' });
+  assert.equal(controller.waitingForReplacedMain, null);
+  assert.equal(sent.some(m => m.action === 'resolve-post'), false);
+  // Opened again, and this time the new page arrives.
+  W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/gal1');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
+  D.querySelector('main').replaceWith(D.createElement('main'));
+  controller.sync();
+  assert.ok(D.querySelector('main [data-rt-ui="visual-search"]'));
+});
+
+test('Back during a search cancels it: an answer that arrives later changes nothing', async t => {
+  let answer;
+  const { W, D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123',
+    sendImpl: async msg => msg.action === 'resolve-post' ? { ok: true, indexed: false }
+      : msg.action === 'upload-image' ? new Promise(resolve => { answer = resolve; }) : { ok: true, items: [] }
+  });
+  W.sessionStorage.setItem('rt-visual-seed:pics/abc123', JSON.stringify({ subreddit: 'pics', postId: 'abc123', title: '', fallbackImageUrl: 'https://i.redd.it/x.jpg', autoUpload: true }));
+  W.fetch = async () => ({ ok: true, blob: async () => new W.Blob(['x'], { type: 'image/jpeg' }) });
+  W.URL.revokeObjectURL = () => {};
+  controller.prepareImage = async () => ({ dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' });
+  await controller.ready;
+  await flush();
+  assert.equal(typeof answer, 'function', 'the upload is under way');
+  W.history.pushState({}, '', '/r/pics/');
+  controller.handleRoute({ type: 'popstate' });
+  answer({ ok: true, hasEmbedding: true, uuid: '12345678-1234-4234-8234-123456789abc', hash: 'a'.repeat(64) });
+  await flush();
+  assert.equal(W.location.pathname, '/r/pics/');
+  D.dispatchEvent(new W.Event('visibilitychange'));
+  await flush();
+  assert.equal(W.location.pathname, '/r/pics/');
+});
+
+test('an upload started from another page is dropped when its panel is closed or that page is left', async t => {
+  for (const leave of ['close', 'navigate']) {
+    let answer, navigated = '';
+    const { W, D, controller } = setupUi(t, {
+      url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn,
+      sendImpl: async msg => msg.action === 'upload-image' ? new Promise(resolve => { answer = resolve; }) : { ok: true, items: [] }
+    });
+    W.URL.revokeObjectURL = () => {};
+    controller.prepareImage = async () => ({ dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' });
+    controller.navigateUrl = href => { navigated = href; };
+    await controller.ready;
+    controller.openUploadUi(D.body);
+    controller.uploadAndSearch(new W.Blob(['x'], { type: 'image/png' }));
+    await flush();
+    if (leave === 'close') controller.closeUploadPopover(true);
+    else { W.history.pushState({}, '', '/r/aww/'); controller.handleRoute({ type: 'popstate' }); }
+    answer({ ok: true, hasEmbedding: true, uuid: '12345678-1234-4234-8234-123456789abc', hash: 'a'.repeat(64) });
+    await flush();
+    assert.equal(navigated, '', leave);
+  }
 });

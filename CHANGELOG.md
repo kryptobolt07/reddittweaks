@@ -1,3 +1,10 @@
+# 0.71.0 preview (unreleased)
+
+- **Visual search: Back returns to the feed where you left it.** The results were placed in the old page while Reddit was still loading the new one, which shortened it and made Reddit remember the top.
+- **Visual search from a gallery uses the image you are looking at**, from the lens and the ⋯ menu, instead of the first.
+- **Leaving a visual search cancels it.** Going Back, or closing the upload panel, before it finishes can no longer send you to its results later.
+- **The accent no longer lands on the open post** while Reddit moves from it to another page.
+
 # 0.70.0 preview
 
 - **New comments since your last visit** (off by default). Posts you opened before show how many comments are new, in a small chip in the comments button. In a thread, new comments are tinted, collapsed replies say “+N new”, and a bar above the comments picks the cutoff (last visit, an earlier one, or the last 15 minutes to 24 hours), steps between new comments, shows only new ones, or marks all read. Posts you already opened get an accent on feeds (**Accent visited posts**, the default); you can accent unvisited ones instead, dim visited ones, or turn it off. Kept on this device, per account; private tabs are left out unless you choose otherwise.
