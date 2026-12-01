@@ -820,3 +820,35 @@ test('nothing is loaded when Reddit’s own count says nothing is new, in a hidd
   const away = openThread({ loaded: 4, visit: () => ({ ok: true, entry: null, previousVisit: 0, previousVisits: [] }) }); fast(away); const b = withMore(away, { pages: [[600]] }); await tick(40);
   away.ctrl.onSelectCutoff('preset:15m'); Object.defineProperty(away.document, 'hidden', { configurable: true, get: () => true }); away.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(b, []); away.ctrl.destroy();
 });
+
+// ---- Which posts are marked on feeds ----
+test('posts already opened are accented by default; each other choice marks only what it says, and nothing is left behind', async () => {
+  const { window, document } = createRuntimeEnv();
+  const feed = document.createElement('shreddit-feed'), seen = makeShredditPost(document, { id: 't3_seen', count: 9 }), fresh = makeShredditPost(document, { id: 't3_fresh', count: 4 }), muted = makeShredditPost(document, { id: 't3_muted', count: 4 });
+  muted.article.setAttribute('data-rt-muted', 'true'); feed.append(seen.article, fresh.article, muted.article); document.querySelector('main').append(feed);
+  const visit = { count: 9, visits: [1764500000000], lastVisit: 1764500000000 };
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async () => ({ ok: true, entries: { t3_seen: visit, t3_muted: visit } }) });
+  const marks = p => ['data-rt-visited-accent', 'data-rt-visited-post', 'data-rt-unvisited-post'].filter(n => p.post.hasAttribute(n)).map(n => n.slice(8)).join('+');
+  const look = async value => { ctrl.configure({ unreadComments: true, unreadDimVisited: value }); await tick(80); return [marks(seen), marks(fresh), marks(muted)]; };
+  assert.deepEqual(await look(undefined), ['visited-accent', '', ''], 'the default');
+  assert.deepEqual(await look('accent'), ['', 'unvisited-post', '']);
+  assert.deepEqual(await look('dim'), ['visited-post', '', '']);
+  assert.deepEqual(await look('both'), ['visited-post', 'unvisited-post', '']);
+  assert.deepEqual(await look('visited'), ['visited-accent', '', '']);
+  assert.deepEqual(await look('off'), ['', '', '']);
+  await look('visited'); ctrl.configure({ unreadComments: true, unreadFeedBadge: false, unreadDimVisited: 'visited' }); await tick(40); assert.equal(marks(seen), 'visited-accent', 'without the badges too');
+  ctrl.configure({ unreadComments: false }); assert.deepEqual([marks(seen), marks(fresh)], ['', '']);
+  // A post opened now is marked when the visit is recorded.
+  ctrl.configure({ unreadComments: true }); await tick(60); ctrl.handleBrokerBroadcast({ scope: 'rt-thread-visits', action: 'updated', owner: 't2_user1', postId: 't3_fresh', entry: visit }); await tick(40); assert.equal(marks(fresh), 'visited-accent');
+  ctrl.destroy();
+});
+test('the mark is visited by default and a stored choice, old on/off values included, is kept', () => {
+  const { PostModel } = loadModels(), N = v => PostModel.normalizeSettings(v === undefined ? {} : { unreadDimVisited: v }).unreadDimVisited;
+  assert.deepEqual([N(undefined), N('nonsense'), N(null)], ['visited', 'visited', 'visited']);
+  for (const v of ['visited', 'accent', 'dim', 'both', 'off']) assert.equal(N(v), v);
+  assert.deepEqual([N(true), N(false)], ['dim', 'off']);
+});
+test('both accents share one look that never changes a post’s size', () => {
+  const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), rules = css.match(/[^{}]*data-rt-visited-accent[^{}]*\{[^}]*\}/g);
+  assert.equal(rules.length, 2); for (const rule of rules) { assert.match(rule, /data-rt-unvisited-post/); assert.match(rule, /box-shadow: inset/); assert.doesNotMatch(rule, /padding|border-inline|margin/); }
+});

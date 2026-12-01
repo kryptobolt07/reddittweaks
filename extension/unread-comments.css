@@ -85,17 +85,15 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
   opacity: 0.92;
 }
 
-/* Optional "Accent unvisited posts": crisp calibrated accent stripe + subtle wash on unvisited feed cards. Drawn over the
+/* "Accent visited posts" (the default) or "Accent unvisited posts": crisp calibrated accent stripe + subtle wash. Drawn over the
    card, not added to its size: the answer comes after the card, and padding would move what is already being read (and,
    on phones, push every card's text and media in from the edge). */
-shreddit-post[data-rt-unvisited-post="true"],
-[data-testid="search-sdui-post"][data-rt-unvisited-post="true"],
-.rt-native-card[data-rt-unvisited-post="true"] {
+:is(shreddit-post, [data-testid="search-sdui-post"], .rt-native-card):is([data-rt-visited-accent="true"], [data-rt-unvisited-post="true"]) {
   background-color: var(--rt-unvisited-bg, var(--rt-unread-bg, rgba(217, 155, 0, 0.08))) !important;
   box-shadow: inset 3px 0 0 var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
   transition: background-color 140ms ease;
 }
-:dir(rtl) shreddit-post[data-rt-unvisited-post="true"] {
+:is(shreddit-post, [data-testid="search-sdui-post"], .rt-native-card):is([data-rt-visited-accent="true"], [data-rt-unvisited-post="true"]):dir(rtl) {
   box-shadow: inset -3px 0 0 var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
 }
 

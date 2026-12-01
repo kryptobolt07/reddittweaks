@@ -1004,6 +1004,13 @@ test('Settings search: a result leaves the search and goes to its place; its own
   const n=scrolled.length;type('zzzz');search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.equal(scrolled.length,n);assert.equal(search.value,'zzzz');
   type('');click(row('raffles').querySelector('p'));assert.equal(scrolled.length,n,'outside a search a row is just a row');
 });
+test('Accent visited posts is the first choice and the default, with its colour under it; a stored choice is kept',async t=>{
+  const p=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{unreadComments:true}}});await settle();const doc=p.w.document,button=doc.getElementById('unread-dim-visited'),menu=doc.getElementById('unread-dim-visited-menu'),values=[...menu.querySelectorAll('button')].map(b=>b.dataset.value);
+  assert.deepEqual(values,['visited','accent','dim','both','off']);assert.equal(button.textContent.trim(),'Accent visited');assert.equal(menu.querySelector('[aria-checked="true"]').dataset.value,'visited');
+  const colour=doc.getElementById('unread-unvisited-theme').closest('.setting-row');assert.equal(colour.classList.contains('is-inactive'),false);
+  button.click();menu.querySelector('[data-value="dim"]').click();await settle();assert.equal(p.state['rt-settings-v1'].unreadDimVisited,'dim');assert.ok(colour.hidden || colour.classList.contains('is-inactive'));
+  const kept=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{unreadComments:true,unreadDimVisited:'off'}}});await settle();assert.equal(kept.w.document.getElementById('unread-dim-visited').textContent.trim(),'Off');
+});
 test('Data tab groups everything that is kept by account: chats, thread visits, viewed posts and removal checks',async t=>{
   const p=popup(t,{openTab:'data',sendMessage:dataReplies({
     chats:()=>({stats:{messages:1200,rooms:12,approxBytes:2097152},list:[{owner:CHAT_A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}}]}),

@@ -14,6 +14,10 @@ Both are off by default, make no Reddit request of their own (except *New only*,
 | C6 | The worker never waits for tabs |
 | C7 | Thread visits: one IndexedDB record per account and post, 2,000 per account, dropped after the chosen days for every account |
 
+## Marks on feeds
+
+`unreadDimVisited`: `visited` (accent on posts already opened, the default), `accent` (on unopened ones), `dim`, `both` (dim opened, accent unopened), `off`. A stored choice is kept. An accent is drawn over the card and never changes its size. A private tab with tracking off knows nothing, so nothing is marked unopened.
+
 ## Mute patterns
 
 One open-ended repeat, runs of spaces between words, and a bounded number of ways to match the rest; no lookarounds, backreferences or repeated groups that repeat or branch. A regex reads 2,000 characters, and one that takes over 50 ms is left out on that page. A page changes one rule at a time; only the popup may replace them all.

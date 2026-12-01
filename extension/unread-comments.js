@@ -14,6 +14,7 @@
   const THREAD_UI_KEY = 'rt-unread-ui-v1';
   const MAX_THREAD_UI_ENTRIES = 80;
   const MAX_ENTRY_CACHE = 2000;
+  const CARD_MARKS = ['data-rt-visited-accent', 'data-rt-visited-post', 'data-rt-unvisited-post'];
   const CARDS = 'shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card';
   // How long a thread's own highlight choice outlives leaving it. Later it is a new visit, and starts like one: kept
   // for good, it showed comments already read as new again on every return.
@@ -56,7 +57,7 @@
     return {
       unreadComments: raw?.unreadComments === true,
       unreadFeedBadge: raw?.unreadFeedBadge !== false,
-      unreadDimVisited: ['off', 'dim', 'accent', 'both'].includes(raw?.unreadDimVisited) ? raw.unreadDimVisited : (raw?.unreadDimVisited === true ? 'dim' : 'off'),
+      unreadDimVisited: ['visited', 'accent', 'dim', 'both', 'off'].includes(raw?.unreadDimVisited) ? raw.unreadDimVisited : raw?.unreadDimVisited === true ? 'dim' : raw?.unreadDimVisited === false ? 'off' : 'visited',
       unreadUnvisitedTheme: ['match', 'gold', 'amber', 'teal', 'blue'].includes(raw?.unreadUnvisitedTheme) ? raw.unreadUnvisitedTheme : 'match',
       unreadDefaultMode: ['lastVisit', '15m', '1h', '6h', '24h', 'off'].includes(raw?.unreadDefaultMode) ? raw.unreadDefaultMode : 'lastVisit',
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
@@ -330,8 +331,7 @@
         this.clearAllFeedBadges({ keepVisited: feedStyle !== 'off' });
       }
       if (feedStyle !== (prev.unreadDimVisited || 'off')) {
-        if (feedStyle === 'off' || feedStyle === 'accent') this.clearVisitedDimming();
-        if (feedStyle === 'off' || feedStyle === 'dim') this.clearUnvisitedAccents();
+        this.clearCardMarks();
       }
 
       this.syncRouteAndScan();
@@ -566,6 +566,7 @@
     renderFeedBadge(card, postId, entry) {
       const feedStyle = this.settings.unreadDimVisited || 'off';
       const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
+      const accentVisited = feedStyle === 'visited' && visited;
       const dimVisited = (feedStyle === 'dim' || feedStyle === 'both') && visited;
       const accentUnvisited = (feedStyle === 'accent' || feedStyle === 'both') && !visited && !this.noHistory;
 
@@ -573,6 +574,12 @@
         if (card.getAttribute('data-rt-visited-post') !== 'true') card.setAttribute('data-rt-visited-post', 'true');
       } else if (card.hasAttribute('data-rt-visited-post')) {
         card.removeAttribute('data-rt-visited-post');
+      }
+
+      if (accentVisited) {
+        if (card.getAttribute('data-rt-visited-accent') !== 'true') card.setAttribute('data-rt-visited-accent', 'true');
+      } else if (card.hasAttribute('data-rt-visited-accent')) {
+        card.removeAttribute('data-rt-visited-accent');
       }
 
       if (accentUnvisited) {
@@ -640,20 +647,11 @@
     }
 
     unmarkCard(card) {
-      if (card.hasAttribute('data-rt-visited-post')) card.removeAttribute('data-rt-visited-post');
-      if (card.hasAttribute('data-rt-unvisited-post')) card.removeAttribute('data-rt-unvisited-post');
+      for (const name of CARD_MARKS) if (card.hasAttribute(name)) card.removeAttribute(name);
     }
 
-    clearVisitedDimming() {
-      for (const card of this.doc.querySelectorAll('[data-rt-visited-post]')) {
-        card.removeAttribute('data-rt-visited-post');
-      }
-    }
-
-    clearUnvisitedAccents() {
-      for (const card of this.doc.querySelectorAll('[data-rt-unvisited-post]')) {
-        card.removeAttribute('data-rt-unvisited-post');
-      }
+    clearCardMarks() {
+      for (const card of this.doc.querySelectorAll(CARD_MARKS.map(name => `[${name}]`).join(','))) this.unmarkCard(card);
     }
 
     clearAllFeedBadges({ keepVisited = false } = {}) {
@@ -661,8 +659,7 @@
         this.removeFeedBadge(card);
         card.shadowRoot?.querySelectorAll(`style[${SHADOW_STYLE_ATTR}]`).forEach(el => el.remove());
         if (!keepVisited) {
-          card.removeAttribute('data-rt-visited-post');
-          card.removeAttribute('data-rt-unvisited-post');
+          this.unmarkCard(card);
         }
       }
     }
