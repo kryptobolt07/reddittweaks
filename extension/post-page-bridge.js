@@ -2766,6 +2766,8 @@
       if(context.id && (comments || ids.length!==1 || ids[0]!==context.id))throw Error('Post changed. Try again.');
       url.searchParams.set('id',ids.map(id=>(comments?'t1_':'t3_')+id).join(','));
     }else throw Error('Unknown public post operation.');
+    // Signed-out reads need a signed-out session: without one a request could only be refused (S8, S15).
+    if(anonymous && !publicBrowserSupported())return {unsupported:true,posts:[],after:null,hasMore:false};
     const now=Date.now();
     if(now<cooldown)throw Error('Reddit asked us to wait. Try again shortly.');
     if(active>=2)return {deferred:true,retryAfterMs:250};
@@ -2776,7 +2778,11 @@
     try{
       const operation=(async()=>{
         const useBrowser=nativeSearch && anonymous && globalThis.RTPublicBrowser?.hasSession?.();
-        const response=useBrowser?null:await fetch(url.href,{method:'GET',credentials:input.action==='profile' && anonymous?'omit':'include',...(input.action==='profile' && nativeSearch && (comments || anonymous)?{cache:'no-store',referrerPolicy:'no-referrer'}:{}),redirect:'error',headers:{Accept:nativeSearch?'text/vnd.reddit.partial+html, text/html;q=0.9':'application/json'},signal:controller.signal});
+        const response=useBrowser?null:await fetch(url.href,{method:'GET',credentials:input.action==='profile' && anonymous?'omit':'include',...(input.action==='profile' && nativeSearch && (comments || anonymous)?{cache:'no-store',referrerPolicy:'no-referrer'}:{}),redirect:'error',headers:{Accept:nativeSearch?'text/vnd.reddit.partial+html, text/html;q=0.9':'application/json'},signal:controller.signal}).catch(error=>{
+          // Reddit redirects some cookie-free requests, which fails as a network error: refused, like 403 (S16).
+          if(nativeSearch && anonymous && error?.name==='TypeError' && !controller.signal.aborted)return {status:403,ok:false,headers:new Headers()};
+          throw error;
+        });
         if(response?.status===429){const hint=response.headers.get('retry-after'),seconds=Number(hint),retry=Number.isFinite(seconds)?seconds*1000:Date.parse(hint)-Date.now();cooldown=Date.now()+Math.max(1000,Math.min(3600000,retry>0?retry:60000));throw Error('Reddit rate limit reached. Try again later.');}
         let publicText=useBrowser?await publicBrowserRead(url.href,controller.signal,input.refresh===true):undefined;
         // Cold anonymous reads start a browser only after explicit refusal;

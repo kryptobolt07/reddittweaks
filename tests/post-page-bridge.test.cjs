@@ -2,8 +2,10 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
-function setup(t,{url='https://www.reddit.com/user/Example/',fetcher,intersection=false,before}={}){
+function setup(t,{url='https://www.reddit.com/user/Example/',fetcher,intersection=false,before,signedOut=true}={}){
   const dom=new JSDOM('<body></body>',{url,runScripts:'outside-only'}),W=dom.window,calls=[];t.after(()=>W.close());W.AbortController=AbortController;before?.(W);
+  // Chromium: the signed-out transport exists. Tests that use it replace it.
+  if(signedOut)W.RTPublicBrowser={isSupported:()=>true,hasSession:()=>false,read:()=>Promise.reject(Error('Reddit blocked logged-out search (HTTP 403).'))};
   // jsdom has no IntersectionObserver; feed tests install a controllable one before the bridge loads.
   if(intersection){W.__observers=[];W.IntersectionObserver=class{constructor(callback,options){this.callback=callback;this.options=options;this.targets=new Set();W.__observers.push(this);}observe(target){this.targets.add(target);}unobserve(target){this.targets.delete(target);}disconnect(){this.targets.clear();}};}
   W.fetch=async(...args)=>{calls.push(args);return fetcher?fetcher(...args):{ok:true,status:200,headers:new Headers(),text:async()=>new URL(args[0]).pathname==='/svc/shreddit/search/'?nativePostHtml():JSON.stringify({data:{children:[{kind:'t3',data:{id:'abc12',author:'Example',title:'Public',created_utc:1700000000}}],after:'t3_abc12'}})};};
@@ -94,6 +96,26 @@ test('a remembered volume of 0 or out of range never reaches a YouTube player',a
 test('a muted YouTube continuation is muted by its own mute',async t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/example/comments/abc12/title/'}),y=ytPage(W,{volume:70}),card=W.document.createElement('shreddit-post');card.id='t3_abc12';W.document.body.append(card);card.append(y.embed);
  y.player.seekTo=()=>{};y.ready();y.embed.dataset.rtStart='3';y.embed.dataset.rtMuted='true';y.send('rt-embed-continue');await y.settle();assert.deepEqual(y.state(),[true,70,true]);
+});
+test('without signed-out frames no signed-out request leaves the page, comments, blocked posts and continuations included',async t=>{
+ for(const W_ of [w=>{w.RTPublicBrowser={isSupported:()=>false,read:()=>assert.fail('read')};},()=>{}]){
+  const e=setup(t,{signedOut:false,before:W_,fetcher:async()=>assert.fail('requested')});
+  const none=r=>assert.deepEqual([r.ok,r.unsupported,r.posts.length,r.hasMore,r.after],[true,true,0,false,null]);
+  none(await e.send({action:'profile',kind:'comment',username:'Example',stream:'public'}));
+  e.W.document.body.innerHTML='<aside id="right-sidebar-container"><faceplate-tracker source="profile" noun="unblock_user"></faceplate-tracker></aside>';
+  none(await e.send({action:'profile',username:'Example'}));
+  assert.equal((await e.send({action:'profile',kind:'comment',username:'Other',stream:'public'})).ok,false,'an invalid request is still refused as one');
+  assert.equal(e.calls.length,0);
+ }
+ const signedIn=setup(t,{signedOut:false,fetcher:async()=>nativeResponse(nativeCommentHtml())});assert.equal((await signedIn.send({action:'profile',kind:'comment',username:'Example'})).posts.length,1,'signed-in search is untouched');
+});
+test('a cookie-free search that fails as a network error is read in the signed-out frame, as a 403 is; other failures are not',async t=>{
+ const net=()=>{throw new TypeError('NetworkError when attempting to fetch resource.');};
+ const e=setup(t,{fetcher:async()=>net()}),reads=publicBrowserMock(e,()=>nativeCommentHtml());
+ const r=await e.send({action:'profile',kind:'comment',username:'Example',stream:'public'});assert.equal(r.ok,true,r.error);assert.equal(r.posts.length,1);
+ const refused=setup(t,{fetcher:async()=>net()});const bad=await refused.send({action:'profile',kind:'comment',username:'Example',stream:'public'});assert.equal(bad.ok,false);assert.match(bad.error,/HTTP 403/);assert.doesNotMatch(bad.error,/NetworkError/);
+ const signedIn=setup(t,{fetcher:async()=>net()});publicBrowserMock(signedIn,()=>assert.fail('signed-in search never uses the frame'));assert.equal((await signedIn.send({action:'profile',kind:'comment',username:'Example'})).ok,false);
+ const other=setup(t,{fetcher:async()=>{throw Error('other');}});publicBrowserMock(other,()=>assert.fail('not a network error'));assert.equal((await other.send({action:'profile',kind:'comment',username:'Example',stream:'public'})).ok,false);
 });
 test('a remembered mute reaches a YouTube player as its own mute',async t=>{
  const {W}=setup(t),y=ytPage(W,{volume:70});y.ready();y.start();await y.settle();y.send('rt-embed-sound');await y.settle();
@@ -955,9 +977,8 @@ test('Google referrer rule applies only to explicitly marked credential-free ext
  const manifest=JSON.parse(fs.readFileSync('extension/manifest.json','utf8'));
  assert.ok(manifest.permissions.includes('declarativeNetRequestWithHostAccess'));
  const all=manifest.declarative_net_request.rule_resources;assert.deepEqual(all.map(r=>r.id).sort(),['logged_out_search_referrer','raffler_referer']);const resources=all.filter(r=>r.id==='logged_out_search_referrer');assert.equal(resources[0].enabled,true);
- const rules=JSON.parse(fs.readFileSync('extension/'+resources[0].path,'utf8'));assert.equal(rules.length,2);
+ const rules=JSON.parse(fs.readFileSync('extension/'+resources[0].path,'utf8'));assert.equal(rules.length,1,'the rule of the removed Firefox workaround is gone');
  const rule=rules[0],matches=new RegExp(rule.condition.regexFilter);
- assert.deepEqual( rules[1],{id:2,priority:1,action:{type:'modifyHeaders',requestHeaders:[{header:'Referer',operation:'set',value:'https://www.reddit.com/'}]},condition:{urlFilter:'|https://www.reddit.com/',excludedInitiatorDomains:['reddit.com'],requestMethods:['get'],resourceTypes:['xmlhttprequest','other']}});
  assert.deepEqual(rule.action,{type:'modifyHeaders',requestHeaders:[{header:'Referer',operation:'set',value:'https://www.google.com/'}]});
  assert.deepEqual(rule.condition.initiatorDomains,['reddit.com']);assert.deepEqual(rule.condition.resourceTypes,['xmlhttprequest']);assert.deepEqual(rule.condition.requestMethods,['get']);assert.equal(rule.condition.isUrlFilterCaseSensitive,true);
  for(const host of ['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com']){
@@ -1315,7 +1336,7 @@ test('a moving player keeps the rounded corners Reddit gives the media in the fe
 });
 
 test('blocked-probe reports unsupported cleanly when RTPublicBrowser is absent or credentialless is unsupported',async t=>{
- const missing=setup(t,{url:'https://www.reddit.com/user/BlockedUser/'});
+ const missing=setup(t,{url:'https://www.reddit.com/user/BlockedUser/',signedOut:false});
  const r1=await missing.send({action:'blocked-probe',username:'BlockedUser'});
  assert.equal(r1.ok,true);assert.equal(r1.blocked,false);assert.equal(r1.reason,'unsupported');assert.equal(missing.calls.length,0);
  const firefox=setup(t,{url:'https://www.reddit.com/user/BlockedUser/'});

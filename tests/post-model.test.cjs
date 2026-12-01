@@ -323,3 +323,11 @@ test('settings JSON export/import round-trips allowlisted settings and rejects i
  assert.equal(M.parseSettingsBackup(JSON.stringify({app:'Reddit Tweaks',schema:2,settings:{backToTop:true}})).ok,false);
  assert.equal(M.parseSettingsBackup(JSON.stringify({app:'Reddit Tweaks',schema:1,settings:{onlyUnknown:true}})).ok,false);
 });
+test('signed-out reading is decided by the browser’s own ability, not by its name',()=>{
+ const {JSDOM}=require('jsdom');
+ for(const [able,browser] of [[true,null],[false,null],[false,{runtime:{getBrowserInfo:async()=>({name:'Firefox'})}}],[true,{runtime:{getBrowserInfo:async()=>({name:'Firefox'})}}],[false,{runtime:{}}]]){
+  const {window:W}=new JSDOM('',{runScripts:'outside-only'});if(browser)W.browser=browser;if(able)Object.defineProperty(W.HTMLIFrameElement.prototype,'credentialless',{value:false});
+  W.eval(require('node:fs').readFileSync('extension/post-model.js','utf8'));assert.equal(W.RTPostModel.signedOutReads(),able);
+  for(const file of ['post-discovery','thread-restore','post-page-bridge','profile-notice','post-model'])assert.doesNotMatch(require('node:fs').readFileSync('extension/'+file+'.js','utf8'),/getBrowserInfo/,file+': content scripts are not given it');W.close();
+ }
+});

@@ -47,11 +47,9 @@
   // These bounds only stop a runaway walk, and stopping at one is reported as incomplete.
   const removedItemBound=20000,removedVisitorPages=1000,removedHistoryPages=500;
   const publicBlockMs=600000,publicBlockedNote='Some comments may be missing · Reddit is blocking logged-out search';
-  // The public comment stream is a cookie-free Reddit search. Reddit often refuses those (HTTP 403, or a redirect the
-  // request treats as a network error); Chrome then reads the same search in a credentialless frame, which Firefox
-  // doesn't have. Firefox still tries the plain request, but a refusal there is quiet: no error, no note, and no new
-  // attempt for a while (docs/firefox-build-spec.md).
-  const quietPublicStream=Boolean(globalThis.browser?.runtime?.getBrowserInfo);
+  // The public comment stream is a cookie-free Reddit search. Reddit often refuses those; Chromium then reads the same
+  // search in a credentialless frame. A browser without such frames (Firefox) does not ask at all (S8).
+  const signedOutReads=()=>M.signedOutReads();
   // Viewed-posts History (docs/viewed-history-spec.md): above Reddit's own 20, your History tab is drawn by the extension.
   let viewedHistoryOn=false;
   function historySectionRoute(username,search,ownName){
@@ -139,6 +137,10 @@
       line.dataset.state='blocked';line.dataset.testid='profile-account-state';
       line.append(glyph('hidden'),make('span','','This user has blocked your account. Showing public signed-out activity.'));
       return line;
+    }
+    if(state==='unverified'){
+      const line=make('p','rt-account-state m-0 mt-2xs text-12 text-neutral-content-weak flex items-center gap-2xs');line.dataset.state=state;line.dataset.testid='profile-account-state';
+      line.append(glyph('archive'),make('span','','Not visible to you on Reddit. It may have blocked you, or no longer exist. Showing archived public activity.'));return line;
     }
     const own=notice?.querySelector?.('#shreddit-forbidden-title,h3')?.textContent?.replace(/\s+/g,' ').trim() || '';
     let text=own && own.length<=120?own:state==='banned'?'This account has been suspended.':'This account has been deleted.';
@@ -379,7 +381,7 @@
       this.syncProfileNotice();this.restoreSettingChanged();
     }
     // Comments read as a signed-out visitor (docs/popup-settings-spec.md §6): a choice of its own for each profile tab.
-    signedOutOn(settings=this.settings){return !quietPublicStream && settings?.signedOutSearch===true && (this.context?.view==='comments'?settings.signedOutComments:settings.signedOutOverview)!==false;}
+    signedOutOn(settings=this.settings){return signedOutReads() && settings?.signedOutSearch===true && (this.context?.view==='comments'?settings.signedOutComments:settings.signedOutOverview)!==false;}
     restoreSettingChanged(){
       this.clearSourceRetries(key=>key==='recovery');if(this.sourceErrors)delete this.sourceErrors.recovery;
       if(this.context?.kind!=='profile' || !this.host)return;
@@ -846,7 +848,7 @@
           const notFound=guard?guard.notFoundNotice():document.querySelector('shreddit-app[user-logged-in="true"] > #shreddit-forbidden:has(#shreddit-forbidden-not_found):has(svg[icon-name="meme-fill"]):not(:has(svg[icon-name="ban-fill"],img[alt="Deleted user"]))');
           if(notFound){
             const userKey=context.username.toLowerCase(),cached=this.blockedProbes?.get(userKey);
-            if(!cached || cached.owner!==loggedInOwner() || (Date.now()-cached.at>300000 && !blockedTabChange)){this.probeBlockedProfile(context);return;}
+            if(!cached || cached.owner!==loggedInOwner() || (Date.now()-cached.at>300000 && !blockedTabChange)){if(signedOutReads())this.probeBlockedProfile(context);else this.probeArchivedProfile(context);return;}
             guard?.resolveBlockedNotice(userKey,cached.blocked);
             if(cached.blocked){
               const parked=[...this.parked].reverse().find(([feed,state])=>state.blockedProfile && state.archiveNotice===notFound && state.archiveShell.contains(feed) && state.context.key===context.key && state.rtSearch===location.search);
@@ -870,8 +872,8 @@
               if(aboutOpen!==undefined)main.querySelector('[data-rt-ui="mobile-about"]').open=aboutOpen;
             }
             else if(cached.reason==='unsupported'){
-              if(cached.forceArchive && this.settings.archiveDiscovery)main=this.mountArchiveProfile(context,notFound,notFound,'banned',cached.profile);
-              else{this.renderBlockedUnsupportedNote(context,notFound);return;}
+              if(cached.archived && this.settings.archiveDiscovery)main=this.mountArchiveProfile(context,notFound,notFound,'unverified');
+              else{this.renderBlockedUnsupportedNote(context,notFound,cached);return;}
             }
           }
         }
@@ -1657,23 +1659,43 @@
         }
       }
     }
-    renderBlockedUnsupportedNote(context,notice){
-      if(!notice || notice.querySelector('[data-rt-ui="blocked-unsupported"]'))return;
-      const box=make('div','rt-blocked-unsupported');box.dataset.rtUi='blocked-unsupported';
-      box.append(make('span','','If this user has blocked you, signed-out profile checks are not available in Firefox.'));
-      if(this.settings.archiveDiscovery){
-        const btn=button('Search Arctic Shift archive',()=>{
-          this.blockedProbes ||= new Map();
-          this.blockedProbes.set(context.username.toLowerCase(),{blocked:false,reason:'unsupported',forceArchive:true,owner:loggedInOwner(),at:Date.now()});
-          box.remove();this.scan();
-        },'archive');
-        btn.className='button button-small button-bordered';
-        box.append(btn);
+    // Without signed-out sessions a block can't be told from a missing account: the archive is asked whether it knows the
+    // name, and only then is its profile opened (S10, S11).
+    async probeArchivedProfile(context){
+      const key=context.username.toLowerCase(),path=location.pathname,owner=loggedInOwner(),revision=this.settingsRevision;
+      const pending=this.blockedProbeInFlight;
+      if(pending?.path===path && pending.owner===owner && pending.revision===revision)return;
+      const probe=this.blockedProbeInFlight={path,owner,revision},result={blocked:false,reason:'unsupported',archived:false,checked:false,profile:null,owner};
+      const current=()=>!this.dead && this.blockedProbeInFlight===probe && this.settingsRevision===revision && location.pathname===path && loggedInOwner()===owner;
+      try{
+        if(this.settings.archiveDiscovery){
+          const replies=await Promise.allSettled(['post','comment'].map(kind=>this.archive({action:'archive-profile',username:context.username,kind})));
+          result.archived=replies.some(reply=>reply.status==='fulfilled' && reply.value?.posts?.length>0);
+          result.checked=result.archived || replies.every(reply=>reply.status==='fulfilled');
+        }
+        if(current())(this.blockedProbes ||= new Map()).set(key,{...result,at:Date.now()});
+      }finally{
+        if(this.blockedProbeInFlight===probe){
+          this.blockedProbeInFlight=null;
+          if(!this.dead && pageRoute()?.username?.toLowerCase()===key)this.scan();
+        }
+      }
+    }
+    renderBlockedUnsupportedNote(context,notice,cached={}){
+      const old=notice?.querySelector('[data-rt-ui="blocked-unsupported"]');
+      const text=!this.settings.archiveDiscovery?'If this account has blocked you, this browser can’t show it. With “Use the archive” on, its archived activity would open here.':
+        cached.checked?'If this account has blocked you, this browser can’t show it, and the archive has nothing under this name.':'The archive couldn’t be reached to look for this account.';
+      if(!notice || old?.firstChild?.textContent===text)return;
+      old?.remove();
+      const box=make('div','rt-blocked-unsupported');box.dataset.rtUi='blocked-unsupported';box.append(make('span','',text));
+      if(this.settings.archiveDiscovery && !cached.checked){
+        const btn=button('Try again',()=>{this.blockedProbes?.delete(context.username.toLowerCase());box.remove();this.scan();},'archive');
+        btn.className='button button-small button-bordered';box.append(btn);
       }
       notice.append(box);
     }
     mountArchiveProfile(context,notice,anchor=notice,state='deleted',profileMeta=null){
-      this.accountState=state;this.blockedProfile=state==='blocked';this.archiveOnly=!this.blockedProfile;this.archiveNotice=notice;this.archiveNoticeAnchor=anchor;
+      this.accountState=state==='unverified'?'':state;this.blockedProfile=state==='blocked';this.archiveOnly=!this.blockedProfile;this.archiveNotice=notice;this.archiveNoticeAnchor=anchor;
       const layout=this.archiveShell=make('div','grid-container theme-rpl grid '+navClass());layout.dataset.rtUi='archive-profile';layout.dataset.rtUsername=context.username;layout.dataset.rtAccountState=state;layout.dir='ltr';
       const subgrid=make('div','subgrid-container m:col-start-2 box-border flex flex-col order-2 w-full m:w-[1120px] xs:px-md m:px-lg mx-auto min-h-[calc(100dvh_-_var(--shreddit-header-height))] justify-stretch');subgrid.id='subgrid-container';
       const columns=make('div','main-container gap-lg w-full flex-1 grid place-content-between grid-cols-[minmax(0,1fr)] fixed-sidebar xs:[&.fixed-sidebar]:grid-cols-[minmax(0,756px)_minmax(0,316px)] xs:[&.flex-sidebar]:grid-cols-[minmax(0,756px)_auto]');
@@ -1692,6 +1714,7 @@
       }else{
         this.avatarPlaceholder.setAttribute('aria-label',(state==='banned'?'Banned or suspended':'Deleted')+' account · Profile picture unavailable');
         profileIcon=unavailableAvatar(state,64,notice);
+        if(state==='unverified'){profileIcon=defaultAvatar(context.username,64);this.avatarPlaceholder.setAttribute('aria-label',context.username+' profile picture');}
       }
       profileIcon.id='profile-icon';profileIcon.dataset.testid='profile-icon';this.avatarPlaceholder.append(profileIcon);this.avatarSlot.append(this.avatarPlaceholder);header.append(this.avatarSlot,copy);
       const mobileAbout=this.buildMobileAbout(context,state,profileMeta);
@@ -2948,7 +2971,7 @@
       finally{if(generation===this.generation){this.busy=false;this.host.removeAttribute('aria-busy');this.more.disabled=false;if(this.feed){this.batchAutoPaused=this.primaryFailure();this.updateProfileLoading();this.updateActivityEmptyState();}else this.loading.hidden=true;this.discover.disabled=this.archiveBusy;if(this.archiveButton)this.archiveButton.disabled=this.archiveBusy;this.ensureActivityArchive();}}
     }
     loadReddit({more=false,retry=false,keys=null,force=false}={}){if(this.isOwnList())return;if(this.isSearch() && !this.clientSearchOn())return;if(this.busy)return this.redditRun;if(force)this.publicBlockedUntil=0;if(!more && !retry){this.initialPrefetchDone=false;this.pages=0;this.recoveryChecked.clear();this.sourceErrors={};this.sourceNotices={};this.clearSourceRetries(key=>!key.startsWith('archive-'));this.refreshStatuses();}if(retry && !keys)this.clearSourceRetries(key=>!key.startsWith('archive-') && !['recovery','replies','verify'].includes(key));if(this.archiveOnly)return this.loadArchive({more});if(this.nativeBatch?.blocked){this.nativeBatch.blocked=false;this.nativeBatch.serverRetryAt=0;this.drainNative(this.nativeBatch);}
-      const frontier=this.publicationFloor(),blockedOverview=this.blockedOverviewStream(),streams=[...(blockedOverview?['overview']:this.kinds()).flatMap(kind=>this.blockedProfile?[{kind,key:kind,stream:'blocked'}]:kind==='comment' && !this.isSearch()?[{kind,key:'comment',stream:'authenticated'},...(this.signedOutOn()?[{kind,key:'comment-public',stream:'public'}]:[])]:[{kind,key:kind}]),...this.blockedHiddenStreams()]      .filter(({key})=>{if(key!=='comment-public' || !(this.publicBlockedUntil>Date.now()))return true;if(!quietPublicStream)this.sourceNotices[key]=publicBlockedNote;this.redMore[key]=false;return false;})
+      const frontier=this.publicationFloor(),blockedOverview=this.blockedOverviewStream(),streams=[...(blockedOverview?['overview']:this.kinds()).flatMap(kind=>this.blockedProfile?[{kind,key:kind,stream:'blocked'}]:kind==='comment' && !this.isSearch()?[{kind,key:'comment',stream:'authenticated'},...(this.signedOutOn()?[{kind,key:'comment-public',stream:'public'}]:[])]:[{kind,key:kind}]),...this.blockedHiddenStreams()]      .filter(({key})=>{if(key!=='comment-public' || !(this.publicBlockedUntil>Date.now()))return true;this.sourceNotices[key]=publicBlockedNote;this.redMore[key]=false;return false;})
       .filter(({key})=>retry?(keys?keys.includes(key):Boolean(this.sourceErrors[key])):!more || this.redMore[key] && (this.context.sort!=='new' || (this.sourceFrontiers.get(key)?.floor ?? Infinity)>=frontier));
       for(const {key} of streams){if(!more && !retry)this.sourceFrontiers.delete(key);this.sourcePending.add(key);this.sourceStartedAt.set(key,Date.now());}
       if(streams.length)this.scheduleGate(this.sourceWaitMs);
@@ -2987,6 +3010,7 @@
             result=await this.request({action:'profile',username:this.context.username,sort:this.effectiveSort(),range:this.isSearch()?'all':this.context.range,kind,...(force?{refresh:true}:{}),...(this.isSearch()?{query:globalThis.RCSCore.toRedditQuery(this.searchReddit.server)}:{}),...(stream?{stream}:{}),...(old?{after:old}:{})});
           }
           if(!current())return;
+          if(result?.unsupported && kind==='post' && !this.blockedProfile)this.sourceNotices[key]='Posts of an account you blocked can’t be searched in this browser';
           const listed=this.blockedProfile && result?.mode==='profile';
           const incoming=new Map(),page=[];for(const raw of result.posts || []){const p=M.normalizeItem(raw,{source:'reddit'});if(!p || p.author.toLowerCase()!==this.context.username.toLowerCase())continue;page.push(p);if(listed)(this.blockedListed ||= new Set()).add(p.fullname);const id=itemKey(p),previous=this.live.get(id);
             if(stream==='public' && previous && this.commentOrigins.get(id)!=='public'){this.live.set(id,{...previous,over18:previous.over18 || p.over18,spoiler:previous.spoiler || p.spoiler});continue;}
@@ -2999,7 +3023,7 @@
           }
           this.afterByKind[key]=result.after;this.redMore[key]=Boolean(result.hasMore && result.after && result.after!==old);this.noteSourcePage(key,page,this.redMore[key]);succeeded=true;this.loaded=true;delete this.sourceErrors[key];this.clearSourceRetries(name=>name===key);this.moreReddit=Object.values(this.redMore).some(Boolean);this.render();
         }catch(error){if(!current())return;this.redMore[key]=false;this.noteSourcePage(key,[],false);
-          if(stream==='public' && (quietPublicStream || /\(HTTP 403\)/.test(error.message))){this.publicBlockedUntil=Date.now()+publicBlockMs;if(!quietPublicStream)this.sourceNotices[key]=publicBlockedNote;return;}
+          if(stream==='public' && /\(HTTP 403\)/.test(error.message)){this.publicBlockedUntil=Date.now()+publicBlockMs;this.sourceNotices[key]=publicBlockedNote;return;}
           if(this.scheduleSourceRetry(key,error,'reddit'))return;
           this.sourceErrors[key]=error.message;errors.push((stream==='public'?'Public comments: ':kind==='overview'?'':kind==='comment'?'Comments: ':'Posts: ')+error.message);}
         finally{if(current()){this.sourcePending.delete(key);this.sourceStartedAt.delete(key);}}

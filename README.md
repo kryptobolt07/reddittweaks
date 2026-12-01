@@ -119,8 +119,8 @@ Long threads, made readable. These are all off until you pick the ones you like.
 
 <br>
 
-- **Profiles that blocked you** *(Chrome and other Chromium browsers)*: see that an account blocked you, and view its public profile anyway. Their posts and comments on post pages have their own switch.
-- **Signed-out comment search** *(Chrome and other Chromium browsers)*: also find comments Reddit leaves out of a profile, on the tabs you choose. *(off until you turn it on)*
+- **Profiles that blocked you:** see that an account blocked you, and view its public profile anyway. *(In Firefox: archived activity, with the archive on.)* Their posts and comments on post pages have their own switch.
+- **Signed-out comment search** *(Chrome and other Chromium browsers; in Firefox the archive covers part of it)*: also find comments Reddit leaves out of a profile, on the tabs you choose. *(off until you turn it on)*
 - **Your removed content:** see which of your posts and comments were quietly removed. *(off until you turn it on)*
 - **Private windows:** accounts saved there are forgotten when the browser closes, unless you choose to keep them.
 - **Raffles:** draw random winners from a post's commenters, with account-age, karma and keyword rules. Draw privately in your browser, or publicly on RedditRaffler. *(off until you turn it on)*

@@ -20,6 +20,8 @@ Measured before the change (Firefox 161, real popup and prompt on a private disp
 
 Every setting keeps its ID, stored value, dependencies and search words. No setting appears twice.
 
+The popup always opens on Home (2026-12-02). Earlier versions reopened the last tab, with no time limit; what they kept is dropped. Firefox closes the popup to show a permission prompt, so it too opens on Home afterwards.
+
 ## 2. Raffles
 
 - **Off by default.** Off: no row in any menu, and nothing is sent to RedditRaffler, pointing at `⋯` included (the worker refuses as well).
@@ -57,7 +59,9 @@ Turning it on asks for access as before. In Firefox's toolbar popup the popup cl
 
 User request: signed-out search is a fine-grained control, off by default, and greyed out in Firefox if it cannot work there.
 
-Measured in Firefox 161: `credentialless` is not an iframe property, and one cookie-free comment search from the extension was refused (HTTP 403, a 190 kB block page). Firefox has no other signed-out session that leaves the reader's own cookies alone, so there is nothing direct to fix.
+Measured in Firefox 161: `credentialless` is not an iframe property, and one cookie-free comment search from the extension was refused (HTTP 403, a 190 kB block page). Firefox has no other signed-out session that leaves the reader's own cookies alone.
+
+**Corrected 2026-12-02.** This section first said Firefox made no signed-out request. It did: the page script recognised Firefox by `runtime.getBrowserInfo`, which Firefox does not give to content scripts, so the check was never true on a page. The cookie-free search ran, Reddit redirected it, and profiles showed “Public comments: NetworkError when attempting to fetch resource.” (reported on Firefox for Android). The tests had passed because their stand-in for Firefox had that function. What decides now is the ability itself, in the page and in the popup: `credentialless` in `HTMLIFrameElement.prototype`. A workaround for Firefox was shipped from 0.58.0 to 0.67.7 (a background relay that could not work) and removed in 0.68.0; its client half and its Referer rule were still there and are now removed.
 
 | Setting | Default | What it reads as a signed-out visitor |
 |---|---|---|
@@ -76,14 +80,21 @@ Measured in Firefox 161: `credentialless` is not an iframe property, and one coo
 | S5 | A change that affects another tab only | The open profile is left alone |
 | S6 | A stored choice | Kept. Settings saved by earlier versions hold every value, so someone who changed any setting before has it stored as on (as Raffles, §2) |
 | S7 | People who blocked you, off, with their items shown on a post | Put back as Reddit had them, whether or not the archive is on. Profiles that blocked you still open |
-| S8 | Firefox | The three rows stay visible, greyed and off, with **Not available in Firefox**. They can be found by search, can't be turned on, aren't counted, and change nothing stored. The two tab rows stay hidden |
-| S9 | Firefox, with settings imported from Chrome | Same as S8: no request is made, and the stored choices survive for Chrome |
+| S8 | A browser without signed-out sessions (Firefox) | No signed-out request from any feature, whatever is stored: the page does not ask and the page bridge refuses. No error or note about it. Stored choices are kept for Chrome |
+| S9 | *View profiles that blocked you*, archive on | A real switch. It says: archived activity only, can't tell a block from a missing account. Archive off: greyed, *Needs Use the archive* with a link |
+| S10 | A “nobody goes by that name” page, S9 on | The archive is asked once whether it has anything for the name. Yes: the archived profile opens, headed *Not visible to you on Reddit. It may have blocked you, or no longer exist. Showing archived public activity.*, with the plain default picture. It never says banned or blocked. Nothing: Reddit's notice stays, with one line saying the archive has nothing. Failed: Reddit's notice, one line and **Try again** |
+| S11 | The same page, archive off or the switch off | Reddit's notice. With the switch on, one line says what Use the archive would add |
+| S12 | *Posts and comments by people who blocked you* | Restore deleted content already shows them, and can't tell a block from a deletion. With it on: half-on, not switchable, saying so, with a link. Else greyed, with a link to what is missing |
+| S13 | *Signed-out comment search*, archive on | The archive already adds archived comments to profiles sorted by New. Half-on, not switchable, saying so, with a link. Archive off: greyed, with a link. The two tab rows stay hidden |
+| S14 | Use the archive (or Restore deleted content) switched while the popup is open | These rows follow at once |
+| S15 | Posts of an account you blocked yourself | Reddit leaves them out of signed-in search, and the signed-out one is not possible: one quiet note, no error |
+| S16 | Chrome: the cookie-free request fails as a network error instead of 403 (a redirect) | Read in the signed-out frame, as for 403 |
 
 ## Evidence (2026-11-30)
 
 - Firefox 161, real popup and prompt: A1–A3, A5, A6 (three rounds), A8 and section 5, denied and allowed.
 - Chrome Dev, real prompt, popup opened as a tab, a made-up Reddit page with a made-up player left open: A1, A3, A5 and A6 (three rounds). Looping, link blocking and the block on new windows follow each change with no refresh. This run found the popup and the background registering scripts at once; only the background does now.
-- 2026-12-01, S8 in the real Firefox 161 toolbar popup: three rows greyed, off and disabled, the two tab rows hidden. The search box was focused there too: no shadow, no outline. Chrome Dev, popup as a tab: every new row fits its width.
+- 2026-12-01, the first version of S8 in the real Firefox 161 toolbar popup: three rows greyed, off and disabled, the two tab rows hidden (superseded by S8–S14). The search box was focused there too: no shadow, no outline. Chrome Dev, popup as a tab: every new row fits its width.
 - Unit tests: the rest, with S1–S9 in `discovery-engine`, `thread-restore`, `post-model` and `tweaks-popup`, and the others in `tests/access-broker.test.cjs`, `embed-player.test.cjs`, `video-control.test.cjs` and `tweaks-popup.test.cjs`.
 
 ## Limits

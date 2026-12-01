@@ -64,7 +64,7 @@
     syncRootFlag(){if(globalThis.RTProfileNoticeGuard?.setRestoreEnabled)RTProfileNoticeGuard.setRestoreEnabled(this.active());else document.documentElement.toggleAttribute('data-rt-restore',this.active() && Boolean(postIdOf()));}
     enabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.archiveDiscovery && s.restoreDeletedContent);}
     // Accounts that blocked the reader: checked against Reddit's signed-out view, archive or not.
-    signedOutEnabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.blockedAuthors!==false) && signedIn();}
+    signedOutEnabled(){const s=this.settings;return Boolean(s?.postDiscovery && s.blockedAuthors!==false) && M.signedOutReads() && signedIn();}
     active(){return this.enabled() || this.signedOutEnabled();}
     // Where a [deleted]-looking comment is asked first: Reddit's signed-out view, then the archive.
     want(id){

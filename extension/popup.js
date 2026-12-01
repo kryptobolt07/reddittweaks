@@ -120,13 +120,44 @@ const isTouch=Boolean(touchQuery?.matches);
 const isFirefox=Boolean(globalThis.browser?.runtime?.getBrowserInfo);
 const activeDevice=isTouch?'touch':'mouse';
 for(const el of document.querySelectorAll('[data-device]'))el.hidden=el.dataset.device!==activeDevice;
-// Settings this browser cannot do: shown greyed and off, with what is stored left as it is.
-const isUnsupported=el=>isFirefox && Boolean(el?.closest?.('[data-chromium-only]'));
-if(isFirefox)for(const row of document.querySelectorAll('.setting-row[data-chromium-only]')){
-  const note=document.createElement('p'),control=row.querySelector('[data-setting]');
-  note.className='unsupported-note';note.id=control.id+'-unsupported';note.textContent='Not available in Firefox.';
-  row.querySelector('.setting-copy').append(note);
-  control.setAttribute('aria-describedby',control.getAttribute('aria-describedby')+' '+note.id);
+// Settings that read Reddit signed out, in a browser without signed-out sessions (Firefox): what is stored stays as it
+// is, and the rows say what the archive can do instead (docs/popup-settings-spec.md, S8–S14).
+const signedOutReads=Boolean(globalThis.HTMLIFrameElement && 'credentialless' in HTMLIFrameElement.prototype);
+const isUnsupported=el=>!signedOutReads && Boolean(el?.closest?.('[data-chromium-only]'));
+const storedSignedOut={};
+const here=isFirefox?'Firefox':'this browser';
+// The archive's part of each row: what it needs, and what to say once that is on.
+const ARCHIVE_PART={
+  'blocked-profiles':{needs:['archive-discovery'],usable:true,before:'In '+here+', archived activity only, through ',after:'. It can’t tell a block from a missing account.'},
+  'blocked-authors':{needs:['archive-discovery','restore-deleted-content'],before:'Partly on in '+here+', through ',after:'. It can’t tell a block from a deletion.'},
+  'signed-out-search':{needs:['archive-discovery'],before:'Partly on in '+here+', through ',after:': archived comments are added to profiles sorted by New.'}
+};
+function unsupportedNote(row,control,before,target,after){
+  let note=row.querySelector('.unsupported-note');
+  if(!note){
+    note=document.createElement('p');note.className='unsupported-note';note.id=control.id+'-unsupported';
+    const link=document.createElement('button');link.type='button';link.className='permission-link conflict-link';
+    note.append('',link,'');row.querySelector('.setting-copy').append(note);
+    control.setAttribute('aria-describedby',control.getAttribute('aria-describedby')+' '+note.id);
+  }
+  note.firstChild.textContent=before;note.lastChild.textContent=after;
+  const link=note.querySelector('.conflict-link');link.dataset.jumpTarget=target;link.textContent=controlLabel(document.getElementById(target));
+}
+function syncUnsupported(){
+  if(signedOutReads)return;
+  for(const [id,part] of Object.entries(ARCHIVE_PART)){
+    const control=document.getElementById(id),row=control?.closest('.setting-row');if(!row || control.classList.contains('is-unavailable'))continue;
+    const parent=document.getElementById(row.dataset.requires),missing=part.needs.find(need=>!document.getElementById(need)?.checked);
+    const usable=Boolean(part.usable && !missing && parent?.checked);
+    if(missing)unsupportedNote(row,control,'In '+here+' this needs ',missing,'.');
+    else unsupportedNote(row,control,part.before,part.needs.at(-1),part.after);
+    row.classList.toggle('is-inactive',Boolean(missing) || !parent?.checked);
+    control.indeterminate=!missing && !part.usable;
+    control.checked=usable && Boolean(storedSignedOut[control.dataset.setting]);
+    if(usable && control.dataset.ready==='1')control.disabled=false;else control.disabled=true;
+    if(usable)control.removeAttribute('aria-disabled');else control.setAttribute('aria-disabled','true');
+    control.dataset.usable=String(usable);
+  }
 }
 if(isTouch){
   for(const option of document.querySelectorAll('[data-touch-label]')){
@@ -254,7 +285,7 @@ function initChoices(){
 
 function applySettingsToUI(settings,{enable=false}={}){
   for(const control of document.querySelectorAll('[data-setting]')){
-    if(isUnsupported(control)){control.checked=false;control.disabled=true;continue;}
+    if(isUnsupported(control)){storedSignedOut[control.dataset.setting]=Boolean(settings[control.dataset.setting]);if(enable)control.dataset.ready='1';control.checked=false;control.disabled=true;continue;}
     const value=Boolean(settings[control.dataset.setting]);
     if(control.checked!==value)control.checked=value;
     if(enable)control.disabled=false;
@@ -315,6 +346,7 @@ function saveSetting(control){
   return writeSetting(control,key,next);
 }
 function writeSetting(control,key,next){
+  if(isUnsupported(control))storedSignedOut[key]=next;
   syncDependencies();syncSummary();settled();
   control.disabled=true;setStatus('Saving…');
   settingsWrite=settingsWrite.catch(()=>{}).then(async()=>{
@@ -325,9 +357,9 @@ function writeSetting(control,key,next){
     writeMirror(normalizeSettings(merged));
     setStatus('Settings saved automatically.');
   }).catch(()=>{
-    control.checked=!next;syncDependencies();syncSummary();settled();
+    control.checked=!next;if(isUnsupported(control))storedSignedOut[key]=!next;syncDependencies();syncSummary();settled();
     setStatus('Could not save this setting. Please retry.',{error:true});
-  }).finally(()=>{control.disabled=false;});
+  }).finally(()=>{control.disabled=false;if(isUnsupported(control))syncUnsupported();});
   return settingsWrite;
 }
 
@@ -730,9 +762,7 @@ function syncDependencies({skipSearch=false}={}){
       if(active)control.removeAttribute('aria-disabled');else control.setAttribute('aria-disabled','true');
     }
   }
-  if(isFirefox)for(const row of document.querySelectorAll('.setting-row[data-chromium-only]')){
-    row.classList.add('is-inactive');row.querySelector('[data-setting]').setAttribute('aria-disabled','true');
-  }
+  syncUnsupported();
   for(const row of document.querySelectorAll('.setting-row[data-requires-choice]')){
     if(isDeviceHidden(row))continue;
     const parent=document.getElementById(row.dataset.requiresChoice);
@@ -1016,7 +1046,7 @@ document.addEventListener('keydown',event=>{
 });
 
 // Accurate counters: count visible active booleans + visible overridden selectors; exclude historyLimit, clickAudio, action/permission buttons, and hidden device cards.
-const isCountable=control=>!isDeviceHidden(control) && !isUnsupported(control) && control.dataset.count!=='exclude';
+const isCountable=control=>!isDeviceHidden(control) && (!isUnsupported(control) || control.dataset.usable==='true') && control.dataset.count!=='exclude';
 function isControlActive(control){
   if(control.closest('.setting-row')?.classList.contains('is-inactive'))return false;
   if(control.hasAttribute('data-setting'))return Boolean(control.checked);
@@ -1105,7 +1135,7 @@ document.getElementById('open-redaction')?.addEventListener('click',async event=
 });
 
 // Tabs & scroll-fade
-const TAB_KEY='rt-popup-tab',tabs=[...document.querySelectorAll('[role="tab"]')];
+const tabs=[...document.querySelectorAll('[role="tab"]')];
 let selectedTab;
 function showTab(name,{focus=false}={}){
   const tab=tabs.find(t=>t.dataset.tab===name) || tabs[0];
@@ -1121,7 +1151,6 @@ function showTab(name,{focus=false}={}){
   const statusBar=document.getElementById('settings-status');
   if(statusBar)statusBar.dataset.inactive=String(tab.dataset.tab!=='settings' && !statusBar.classList.contains('error'));
   if(focus)tab.focus({preventScroll:true});
-  try{localStorage.setItem(TAB_KEY,tab.dataset.tab);}catch{}
   if(tab.dataset.tab==='data' && !messageStatsRead)updateMessageStats();
   if(tab.dataset.tab==='settings')loadRemovalAccount();
   settled();
@@ -1180,4 +1209,6 @@ initChoices();
 readVisualAccess();
 loadDirectEmbedControls();
 loadSettings();
-{let saved='';try{saved=localStorage.getItem(TAB_KEY) || '';}catch{}showTab(saved || 'home');}
+// Always opens on Home. Versions up to 0.69.0 kept the last tab.
+try{localStorage.removeItem('rt-popup-tab');}catch{}
+showTab('home');

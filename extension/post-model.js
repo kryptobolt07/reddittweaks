@@ -68,6 +68,9 @@
       return url.href;
     }catch{return '';}
   }
+  // Whether this browser can hold a signed-out Reddit session beside the reader's own (Chromium's credentialless frames).
+  // Asked of the browser itself: content scripts have no reliable way to be told which browser it is.
+  function signedOutReads(){return Boolean(globalThis.HTMLIFrameElement?.prototype && 'credentialless' in globalThis.HTMLIFrameElement.prototype);}
   function avatarUrl(value){const url=safeUrl(value);return url.startsWith('https://')?url:'';}
   // Only Reddit's image hosts are loaded automatically. Archive URLs may contain
   // HTML-escaped query separators; decoding those is not HTML execution.
@@ -597,5 +600,5 @@
       }
     }
   }
-  globalThis.RTPostModel=Object.freeze({WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,domStatus,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
+  globalThis.RTPostModel=Object.freeze({WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
 })();

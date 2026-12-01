@@ -10,10 +10,9 @@ const hostsScript=fs.readFileSync(path.join(__dirname,'../extension/embed-player
 const script=fs.readFileSync(path.join(__dirname,'../extension/popup.js'),'utf8');
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 
-function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,storedTab,mirror,statsMirror,sendMessage,touch=false,firefox=false,embedAccess,prepare,model=true}={}){
+function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,openTab,mirror,statsMirror,sendMessage,touch=false,firefox=false,signedOut=true,embedAccess,prepare,model=true}={}){
   const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://extension.test/popup.html'}),w=dom.window;
   t.after(w.close.bind(w));
-  if(storedTab)w.localStorage.setItem('rt-popup-tab',storedTab);
   if(mirror)w.localStorage.setItem('rt-settings-mirror-v1',JSON.stringify(mirror));
   if(statsMirror)w.localStorage.setItem('rt-message-stats-v1',JSON.stringify(statsMirror));
   const frames=[];
@@ -21,6 +20,7 @@ function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,stored
   w.matchMedia=query=>({matches:query.includes('pointer: coarse')?touch:false});
   const messages=[],reads=[],state={...(settings||{})};
   if(firefox)w.browser={runtime:{getBrowserInfo:async()=>({name:'Firefox'})}};
+  else if(signedOut)Object.defineProperty(w.HTMLIFrameElement.prototype,'credentialless',{configurable:true,writable:true,value:false});
   w.chrome={
     storage:{local:{
       async get(key){reads.push(key);if(storageFailure)throw Error('storage read failed');return {[key]:state[key]};},
@@ -41,6 +41,8 @@ function popup(t,{settings,storageFailure=false,runtimeFailure=false,tabs,stored
   if(model)w.eval(modelScript);
   w.eval(hostsScript);
   w.eval(script);
+  // Where the test starts: the popup itself always opens on Home.
+  if(openTab)w.document.querySelector('[role="tab"][data-tab="'+openTab+'"]').click();
   return {w,state,messages,reads,paint(){for(const callback of frames.splice(0))callback();}};
 }
 
@@ -55,7 +57,7 @@ function embedAccess({granted=false,grant=true}={}){
 }
 test('Direct embed controls is one switch, with no second way to revoke; Block embed links stays visible but dimmed until granted',async t=>{
   const access=embedAccess();
-  const p=popup(t,{storedTab:'settings',embedAccess:access.api});
+  const p=popup(t,{openTab:'settings',embedAccess:access.api});
   await settle();
   const {document}=p.w;
   const button=document.querySelector('#direct-embed-controls');
@@ -100,7 +102,7 @@ test('Direct embed controls is one switch, with no second way to revoke; Block e
 });
 test('a dimmed option leads to Direct embed controls: scroll, a brief outline and focus on its switch',async t=>{
   const access=embedAccess();
-  const p=popup(t,{storedTab:'settings',embedAccess:access.api});
+  const p=popup(t,{openTab:'settings',embedAccess:access.api});
   await settle();
   const {document}=p.w;
   const button=document.querySelector('#direct-embed-controls'),permissionRow=button.closest('.setting-row');
@@ -133,7 +135,7 @@ test('a dimmed option leads to Direct embed controls: scroll, a brief outline an
 });
 test('a denied prompt says so and keeps the option dimmed; partly dependent options carry a hint instead',async t=>{
   const access=embedAccess({grant:false});
-  const p=popup(t,{storedTab:'settings',embedAccess:access.api});
+  const p=popup(t,{openTab:'settings',embedAccess:access.api});
   await settle();
   const {document}=p.w;
   const button=document.querySelector('#direct-embed-controls');
@@ -154,7 +156,7 @@ test('a denied prompt says so and keeps the option dimmed; partly dependent opti
   assert.ok(document.querySelector('#loop-policy').closest('.setting-row').querySelector('.permission-hint'));
 });
 test('without the permission API, permission-only options stay hidden and no hints show',async t=>{
-  const p=popup(t,{storedTab:'settings'});
+  const p=popup(t,{openTab:'settings'});
   await settle();
   const {document}=p.w;
   assert.equal(document.querySelector('#direct-embed-row').hidden,true);
@@ -180,10 +182,10 @@ test('Reddit Tweaks popup loads canonical passive defaults and persists individu
 });
 
 test('Mobile Web card is hidden on desktop and visible with Mobile Only badges on touch devices',async t=>{
-  const desktop=popup(t,{storedTab:'settings',touch:false});await settle();
+  const desktop=popup(t,{openTab:'settings',touch:false});await settle();
   assert.equal(desktop.w.document.getElementById('mobile-web-card').hidden,true,'hidden on desktop');
 
-  const mobile=popup(t,{storedTab:'settings',touch:true});await settle();
+  const mobile=popup(t,{openTab:'settings',touch:true});await settle();
   const card=mobile.w.document.getElementById('mobile-web-card');
   assert.equal(card.hidden,false,'visible on touch');
   assert.equal(card.querySelectorAll('.badge-mobile').length,2);
@@ -192,7 +194,7 @@ test('Mobile Web card is hidden on desktop and visible with Mobile Only badges o
   assert.equal(control.checked,true);
   control.click();await settle();
   assert.equal(mobile.state['rt-settings-v1'].hideMatureOverlay,false);
-  const reopened=popup(t,{storedTab:'settings',touch:true,settings:mobile.state});await settle();
+  const reopened=popup(t,{openTab:'settings',touch:true,settings:mobile.state});await settle();
   assert.equal(reopened.w.document.querySelector('#hide-mature-overlay').checked,false);
   const media=reopened.w.document.querySelector('#reveal-nsfw-post-media');
   assert.equal(media.checked,false);
@@ -221,7 +223,7 @@ test('Reddit Tweaks popup reports settings storage failures and marks switches u
 });
 
 test('Data tab has local chat search toggle (default On), Paused state when off, and keeps Clear actions active',async t=>{
-  const p=popup(t,{storedTab:'data'});await settle();
+  const p=popup(t,{openTab:'data'});await settle();
   const doc=p.w.document,toggle=doc.getElementById('chat-search'),paused=doc.getElementById('chat-paused-pill'),stats=doc.getElementById('chat-stats-box');
   assert.equal(toggle.checked,true);assert.equal(paused.hidden,true);assert.equal(stats.classList.contains('is-paused'),false);
   assert.match(doc.querySelector('#message-stats').textContent,/42 saved messages.*3 chats/);
@@ -242,7 +244,7 @@ test('Data tab has local chat search toggle (default On), Paused state when off,
 test('Data tab shows cached message stats immediately on reopen without flashing loading text',async t=>{
   let resolveStats;
   const p=popup(t,{
-    storedTab:'data',
+    openTab:'data',
     statsMirror:{messages:36331,rooms:2075,approxBytes:22124954},
     sendMessage:request=>request.action==='stats'?new Promise(resolve=>{resolveStats=resolve;}):{ok:true}
   });
@@ -308,7 +310,7 @@ test('clear usernames disables its button while the request runs',async t=>{
 });
 
 test('popup accessibility wiring: descriptions, dependent state, focusable About panel, unified menu mutual exclusion',async t=>{
-  const p=popup(t,{storedTab:'settings'});await settle();const doc=p.w.document;
+  const p=popup(t,{openTab:'settings'});await settle();const doc=p.w.document;
   for(const sw of doc.querySelectorAll('.switch')){const desc=doc.getElementById(sw.getAttribute('aria-describedby'));assert.ok(desc&&desc.textContent.length>10,sw.id);}
   for(const ch of doc.querySelectorAll('.setting-choice[data-choice]')){const desc=doc.getElementById(ch.getAttribute('aria-describedby'));assert.ok(desc&&desc.textContent.length>10,ch.id);}
   const archive=doc.querySelector('#archive-discovery'),restore=doc.querySelector('#restore-deleted-content');
@@ -382,7 +384,7 @@ test('Redaction uses the own-profile fallback outside Reddit and reports tab fai
 });
 
 const redditTab={async query(){return [{id:7,url:'https://www.reddit.com/r/Alpha/'}];},async update(){},async create(){}};
-test('three tabs (Home, Settings, Data) with tab semantics, keyboard movement and a remembered choice',async t=>{
+test('three tabs (Home, Settings, Data) with tab semantics and keyboard movement, always opening on Home',async t=>{
   const p=popup(t,{tabs:redditTab});await settle();const doc=p.w.document,tabs=[...doc.querySelectorAll('[role="tab"]')];
   assert.equal(doc.querySelector('[role="tablist"]').getAttribute('aria-label'),'Reddit Tweaks sections');
   assert.deepEqual(tabs.map(tab=>tab.textContent.trim()),['Home','Settings','Data']);
@@ -393,8 +395,9 @@ test('three tabs (Home, Settings, Data) with tab semantics, keyboard movement an
   tabs[1].click();assert.equal(selected(),'settings');assert.equal(panel('settings').hidden,false);assert.equal(panel('home').hidden,true);
   tabs[1].dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));assert.equal(selected(),'data');assert.equal(doc.activeElement,tabs[2]);
   tabs[2].dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));assert.equal(selected(),'home','wraps');
-  tabs[0].dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'End',bubbles:true}));assert.equal(selected(),'data');assert.equal(p.w.localStorage.getItem('rt-popup-tab'),'data');
-  const again=popup(t,{tabs:redditTab,storedTab:'settings'});await settle();assert.equal(again.w.document.getElementById('panel-settings').hidden,false,'reopens on the last tab');
+  tabs[0].dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'End',bubbles:true}));assert.equal(selected(),'data');assert.equal(p.w.localStorage.getItem('rt-popup-tab'),null,'the tab is not kept');
+  for(const left of ['settings','data','nonsense']){const again=popup(t,{tabs:redditTab,prepare:w=>w.localStorage.setItem('rt-popup-tab',left)});await settle();assert.equal(again.w.document.getElementById('panel-home').hidden,false,left);assert.equal(again.w.document.querySelector('[role="tab"][aria-selected="true"]').dataset.tab,'home');assert.equal(again.w.localStorage.getItem('rt-popup-tab'),null,'what earlier versions kept is dropped');}
+  const blocked=popup(t,{tabs:redditTab,prepare:w=>Object.defineProperty(w,'localStorage',{get(){throw Error('denied');}})});await settle();assert.equal(blocked.w.document.getElementById('panel-home').hidden,false);
   assert.ok(panel('home').contains(doc.getElementById('open-redaction')));assert.ok(panel('settings').contains(doc.getElementById('post-discovery')));assert.ok(panel('data').contains(doc.getElementById('clear-messages')));
 });
 
@@ -476,7 +479,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
 });
 
 test('View profiles that blocked you defaults on, nests under postDiscovery, and persists independently',async t=>{
-  const p=popup(t,{storedTab:'settings',tabs:redditTab});await settle();
+  const p=popup(t,{openTab:'settings',tabs:redditTab});await settle();
   const doc=p.w.document,post=doc.getElementById('post-discovery'),blocked=doc.getElementById('blocked-profiles');
   const row=blocked.closest('.setting-row');
   assert.equal(blocked.checked,true);
@@ -495,7 +498,7 @@ test('View profiles that blocked you defaults on, nests under postDiscovery, and
 });
 
 test('collapsible Enhancements drawer toggles smoothly, tracks live active badge, and Reset restores video defaults',async t=>{
-  const p=popup(t,{tabs:redditTab,storedTab:'settings'});await settle();const doc=p.w.document;
+  const p=popup(t,{tabs:redditTab,openTab:'settings'});await settle();const doc=p.w.document;
   const toggle=doc.getElementById('enhancements-toggle'),body=doc.getElementById('video-enhancements'),inner=body.querySelector('.drawer-inner'),badge=doc.getElementById('enhancements-badge'),reset=doc.getElementById('reset-video-defaults');
   assert.equal(toggle.getAttribute('aria-expanded'),'false');
   assert.equal(body.dataset.open,'false');
@@ -528,11 +531,11 @@ test('collapsible Enhancements drawer toggles smoothly, tracks live active badge
 });
 
 test('adaptive platform copy switches between mouse and touch labels without duplicate controls',async t=>{
-  const desktop=popup(t,{storedTab:'settings',touch:false});await settle();
+  const desktop=popup(t,{openTab:'settings',touch:false});await settle();
   assert.equal(desktop.w.document.querySelector('#video-start-menu [data-value="preview"]').textContent,'Preview on hover, muted');
   assert.match(desktop.w.document.getElementById('hold-for-2x-desc').textContent,/Press and hold/);
 
-  const touch=popup(t,{storedTab:'settings',touch:true});await settle();
+  const touch=popup(t,{openTab:'settings',touch:true});await settle();
   assert.equal(touch.w.document.querySelector('#video-start-menu [data-value="preview"]').textContent,'Preview the one I stop on, muted');
   assert.match(touch.w.document.getElementById('hold-for-2x-desc').textContent,/Long-press the right side/);
   touch.w.document.getElementById('video-start').click();
@@ -543,7 +546,7 @@ test('adaptive platform copy switches between mouse and touch labels without dup
 
 test('legacy saved settings migrate cleanly in popup while preserving per-surface smooth toggles and stripping deprecated media keys',async t=>{
   const legacy={videoPreviews:false,videoPreviewsInView:true,videoPreviewClick:'here',videoUnmutePreview:false,smoothHome:false,smoothSubreddits:true,smoothProfiles:false,smoothSearch:true,futureOption:'keep'};
-  const p=popup(t,{storedTab:'settings',settings:{'rt-settings-v1':legacy}});await settle();
+  const p=popup(t,{openTab:'settings',settings:{'rt-settings-v1':legacy}});await settle();
   const doc=p.w.document;
   assert.equal(doc.getElementById('video-start').textContent.trim(),'On hover');
   assert.equal(doc.getElementById('media-click-action').textContent.trim(),'Play in feed');
@@ -585,7 +588,7 @@ test('a tab taller than the popup fades at the edge that has more, and touch ski
   panel.scrollTop=100;panel.dispatchEvent(new p.w.Event('scroll'));p.paint();assert.equal(panel.dataset.more,'both');
   panel.scrollTop=400;panel.dispatchEvent(new p.w.Event('scroll'));p.paint();assert.equal(panel.dataset.more,'start');
 
-  const touchP=popup(t,{tabs:redditTab,storedTab:'settings',touch:true});
+  const touchP=popup(t,{tabs:redditTab,openTab:'settings',touch:true});
   const tPanel=touchP.w.document.getElementById('panel-settings');
   let reads=0;Object.defineProperty(tPanel,'scrollHeight',{get(){reads++;return 800;}});
   await settle();
@@ -614,7 +617,7 @@ test('a grant made before the other embed providers were added stays on, and one
   access.api.permissions.contains=async({origins})=>origins.every(origin=>granted.has(origin));
   access.api.permissions.request=async({origins})=>{requested=origins;for(const origin of origins)granted.add(origin);return true;};
   access.api.permissions.remove=async({origins})=>{for(const origin of origins)granted.delete(origin);};
-  const p=popup(t,{storedTab:'settings',embedAccess:access.api});
+  const p=popup(t,{openTab:'settings',embedAccess:access.api});
   await settle();
   const {document}=p.w,button=document.querySelector('#direct-embed-controls'),more=document.querySelector('#direct-embed-more');
   assert.equal(button.checked,true);assert.equal(button.dataset.granted,'true');assert.equal(button.dataset.partial,'true');
@@ -631,7 +634,7 @@ test('a grant made before the other embed providers were added stays on, and one
 function firefoxPopup(t,{granted=false,grant=true,view=true,touch=false}={}){
   const access=embedAccess({granted,grant}),order=[];
   const request=access.api.permissions.request;access.api.permissions.request=async value=>{order.push('ask');return request(value);};
-  const p=popup(t,{storedTab:'settings',embedAccess:access.api,touch,sendMessage:async m=>{if(m.scope==='rt-access' && m.action!=='sync')order.push(m.action+(m.setting?' '+m.setting:''));return {ok:true};},prepare(w){
+  const p=popup(t,{openTab:'settings',embedAccess:access.api,touch,sendMessage:async m=>{if(m.scope==='rt-access' && m.action!=='sync')order.push(m.action+(m.setting?' '+m.setting:''));return {ok:true};},prepare(w){
     w.close=()=>order.push('close');
     w.browser={runtime:{getBrowserInfo:async()=>({name:'Firefox'})},permissions:access.api.permissions,scripting:access.api.scripting,extension:{getViews:({type})=>type==='popup' && view?[w]:[]}};
   }});
@@ -659,7 +662,7 @@ test('Firefox: Visual search tells the background what it waits for before askin
   assert.equal(refused.doc.getElementById('visual-search').checked,false);
 });
 test('access changed elsewhere shows in an open popup, and the switch ignores clicks while a change runs',async t=>{
-  const access=embedAccess(),p=popup(t,{storedTab:'settings',embedAccess:access.api});await settle();
+  const access=embedAccess(),p=popup(t,{openTab:'settings',embedAccess:access.api});await settle();
   const toggle=p.w.document.getElementById('direct-embed-controls');
   access.granted=true;for(const fn of access.listeners)fn({});await settle();
   assert.equal(toggle.checked,true);
@@ -687,7 +690,7 @@ test('Visual Search defaults off, asks for infini.wtf access when turned on, and
     },
     scripting:{async getRegisteredContentScripts(){return [];},async registerContentScripts(){},async unregisterContentScripts(){}}
   };
-  const p=popup(t,{storedTab:'settings',tabs:redditTab,embedAccess:permsApi});
+  const p=popup(t,{openTab:'settings',tabs:redditTab,embedAccess:permsApi});
   await settle();
   const doc=p.w.document;
   const toggle=doc.getElementById('visual-search');
@@ -728,7 +731,7 @@ test('Visual Search defaults off, asks for infini.wtf access when turned on, and
 });
 
 test('settings search filters cards, keywords, and drawer items, reveals matched dependents, and restores drawer state on clear',async t=>{
-  const p=popup(t,{storedTab:'settings',tabs:redditTab});await settle();
+  const p=popup(t,{openTab:'settings',tabs:redditTab});await settle();
   const doc=p.w.document,search=doc.getElementById('settings-search'),clear=doc.getElementById('settings-search-clear');
   const status=doc.getElementById('settings-search-status'),empty=doc.getElementById('settings-search-empty');
   const enhBody=doc.getElementById('video-enhancements'),smoothBody=doc.getElementById('smooth-surfaces');
@@ -782,7 +785,7 @@ test('settings search filters cards, keywords, and drawer items, reveals matched
 });
 
 test('conflict engine renders non-dimmed scoped hints and non-destructive paused overrides with jump links',async t=>{
-  const p=popup(t,{storedTab:'settings',tabs:redditTab});await settle();
+  const p=popup(t,{openTab:'settings',tabs:redditTab});await settle();
   const doc=p.w.document;
 
   // Scoped coordination: Collapse child comments + Auto-load more comments shows hint without disabling.
@@ -837,7 +840,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
 
 test('Data tab exports normalized preferences JSON without sensitive data and imports with 2-step confirmation',async t=>{
   let exportedText='',revoked=0;
-  const p=popup(t,{storedTab:'data',tabs:redditTab,settings:{'rt-settings-v1':{commentThreadlines:'classic',betterComposer:true,secretCookie:'never-export'}}});
+  const p=popup(t,{openTab:'data',tabs:redditTab,settings:{'rt-settings-v1':{commentThreadlines:'classic',betterComposer:true,secretCookie:'never-export'}}});
   await settle();
   const doc=p.w.document;
   p.w.Blob=Blob;
@@ -882,34 +885,61 @@ test('Data tab exports normalized preferences JSON without sensitive data and im
   assert.match(backupStatus.textContent,/Imported \d+ settings\./);
 });
 
-test('Firefox shows signed-out reading greyed and off, and leaves what is stored alone',async t=>{
-  const stored={blockedProfiles:true,blockedAuthors:true,signedOutSearch:true,signedOutOverview:false};
-  for(const mirror of [null,stored]){
-    const p=popup(t,{storedTab:'settings',firefox:true,settings:{'rt-settings-v1':{...stored}},...(mirror?{mirror}:{})});
-    const doc=p.w.document,row=id=>doc.getElementById(id).closest('.setting-row'),ids=['blocked-profiles','blocked-authors','signed-out-search'];
-    const greyed=()=>{for(const id of ids){const control=doc.getElementById(id);
-      assert.equal(row(id).hidden,false,id);assert.ok(row(id).classList.contains('is-inactive'));assert.deepEqual([control.checked,control.disabled,control.getAttribute('aria-disabled')],[false,true,'true']);
-      const notes=row(id).querySelectorAll('.unsupported-note');assert.equal(notes.length,1);assert.equal(notes[0].textContent,'Not available in Firefox.');assert.ok(control.getAttribute('aria-describedby').split(' ').includes(notes[0].id));assert.equal(row(id).querySelector('.requires-note'),null);}
-      for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id);};
-    greyed();await settle();greyed();
-    for(const id of ids){doc.getElementById(id).click();await settle();}
-    greyed();
-    doc.getElementById('back-to-top').click();await settle();greyed();
-    for(const [key,value] of Object.entries(stored))assert.equal(p.state['rt-settings-v1'][key],value,key+' is kept');
-    assert.equal(row('post-discovery').hidden,false);assert.equal(doc.getElementById('post-discovery').disabled,false);
-    assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'1 of 3 on');
-    assert.match(doc.getElementById('feature-summary').textContent,/^7 of 42 active/,'greyed rows are not counted');
-    const search=doc.getElementById('settings-search'),type=value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));};
-    type('signed-out');for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id+' stays hidden in search');assert.equal(row('signed-out-search').hidden,false);assert.equal(row('signed-out-search').querySelector('.requires-note'),null);
-    type('anonymous');for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(row(id).hidden,true,id+' stays hidden when its own words are searched');
-    type('');greyed();
-    doc.getElementById('post-discovery').click();await settle();for(const id of ids)assert.equal(row(id).hidden,true,'hidden with profile search off, as elsewhere');
-    doc.getElementById('post-discovery').click();await settle();greyed();
+// ---- Browsers without signed-out sessions (docs/popup-settings-spec.md, S8–S14). ----
+async function partly(t,stored={},options={}){
+  const p=popup(t,{openTab:'settings',firefox:true,settings:{'rt-settings-v1':{...stored}},...options});await settle();
+  const doc=p.w.document,el=id=>doc.getElementById(id),row=id=>el(id).closest('.setting-row');
+  const state=id=>{const c=el(id),r=row(id),notes=r.querySelectorAll('.unsupported-note');assert.equal(notes.length,1,id);assert.equal(r.querySelector('.requires-note'),null);assert.ok(c.getAttribute('aria-describedby').split(' ').includes(notes[0].id));
+    return [r.hidden?'hidden':r.classList.contains('is-inactive')?'greyed':'shown',c.indeterminate?'half':c.checked?'on':'off',c.disabled?'fixed':'switch',notes[0].textContent,notes[0].querySelector('button').dataset.jumpTarget];};
+  return {p,doc,el,row,state,kept:()=>p.state['rt-settings-v1'],count:()=>doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,click:async id=>{el(id).click();await settle();}};
+}
+const NEEDS=(what,id)=>['greyed','off','fixed','In Firefox this needs '+what+'.',id];
+const ROWS=['blocked-profiles','blocked-authors','signed-out-search'],STORED={blockedProfiles:true,blockedAuthors:true,signedOutSearch:true,signedOutOverview:false};
+test('Firefox, archive off: the signed-out rows are greyed and say what they need, with a link; nothing stored changes',async t=>{
+  for(const mirror of [null,STORED]){
+    const s=await partly(t,STORED,mirror?{mirror}:{});
+    for(const id of ROWS)assert.deepEqual(s.state(id),NEEDS('Use the archive','archive-discovery'));
+    for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true);
+    for(const id of ROWS)await s.click(id);await s.click('back-to-top');
+    for(const [key,value] of Object.entries(STORED))assert.equal(s.kept()[key],value,key+' is kept');
+    assert.equal(s.count(),'1 of 3 on');
+    s.row('blocked-profiles').querySelector('.unsupported-note button').click();assert.equal(s.doc.activeElement.id,'archive-discovery');
   }
+});
+test('Firefox, archive on: profiles that blocked you is a real switch, the others are half-on through the archive and not switchable',async t=>{
+  const s=await partly(t,{...STORED,archiveDiscovery:true});
+  assert.deepEqual(s.state('blocked-profiles'),['shown','on','switch','In Firefox, archived activity only, through Use the archive. It can’t tell a block from a missing account.','archive-discovery']);
+  assert.deepEqual(s.state('blocked-authors'),['shown','half','fixed','Partly on in Firefox, through Restore deleted content. It can’t tell a block from a deletion.','restore-deleted-content']);
+  assert.deepEqual(s.state('signed-out-search'),['shown','half','fixed','Partly on in Firefox, through Use the archive: archived comments are added to profiles sorted by New.','archive-discovery']);
+  for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true);
+  assert.equal(s.count(),'2 of 4 on','the real switch counts');
+  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,false);assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);assert.equal(s.count(),'1 of 4 on');
+  for(const id of ['blocked-authors','signed-out-search'])await s.click(id);
+  assert.deepEqual([s.kept().blockedAuthors,s.kept().signedOutSearch,s.kept().signedOutOverview],[true,true,false]);
+  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,true);
+});
+test('Firefox: the rows follow the archive’s switches at once, and a stored “off” stays off',async t=>{
+  const s=await partly(t,{...STORED,blockedProfiles:false,restoreDeletedContent:false});
+  await s.click('archive-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);assert.deepEqual(s.state('blocked-authors'),NEEDS('Restore deleted content','restore-deleted-content'));
+  await s.click('restore-deleted-content');assert.equal(s.state('blocked-authors')[1],'half');
+  await s.click('archive-discovery');for(const id of ROWS)assert.deepEqual(s.state(id),NEEDS('Use the archive','archive-discovery'));
+  await s.click('archive-discovery');await s.click('post-discovery');for(const id of ROWS)assert.equal(s.row(id).hidden,true,'hidden with profile search off, as elsewhere');
+  await s.click('post-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);
+  const search=s.el('settings-search'),type=value=>{search.value=value;search.dispatchEvent(new s.p.w.Event('input',{bubbles:true}));};
+  type('anonymous');for(const id of ROWS)assert.equal(s.row(id).hidden,false,id);for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true,id+' stays hidden in search');type('');
+});
+test('a save that fails puts Firefox’s switch back, and settings that cannot be read leave it unavailable',async t=>{
+  const s=await partly(t,{...STORED,archiveDiscovery:true});s.p.w.chrome.storage.local.set=async()=>{throw Error('x');};
+  await s.click('blocked-profiles');assert.deepEqual(s.state('blocked-profiles').slice(1,3),['on','switch']);
+  const broken=popup(t,{openTab:'settings',firefox:true,storageFailure:true});await settle();for(const id of ROWS){const c=broken.w.document.getElementById(id);assert.deepEqual([c.disabled,c.classList.contains('is-unavailable')],[true,true]);}
+});
+test('another browser without signed-out frames is not called Firefox, and Chrome shows none of this',async t=>{
+  const other=popup(t,{openTab:'settings',signedOut:false,settings:{'rt-settings-v1':{}}});await settle();assert.equal(other.w.document.getElementById('blocked-profiles').closest('.setting-row').querySelector('.unsupported-note').textContent,'In this browser this needs Use the archive.');
+  const chrome=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{archiveDiscovery:true}}});await settle();assert.equal(chrome.w.document.querySelector('.unsupported-note'),null);for(const id of ROWS)assert.deepEqual([chrome.w.document.getElementById(id).disabled,chrome.w.document.getElementById(id).indeterminate],[false,false]);
 });
 
 test('signed-out comment search is off by default, and each profile tab has its own choice',async t=>{
-  const p=popup(t,{storedTab:'settings',tabs:redditTab});await settle();
+  const p=popup(t,{openTab:'settings',tabs:redditTab});await settle();
   const doc=p.w.document,el=id=>doc.getElementById(id),row=id=>el(id).closest('.setting-row'),tabs=['signed-out-overview','signed-out-comments'];
   assert.deepEqual([el('signed-out-search').checked,el('blocked-profiles').checked,el('blocked-authors').checked],[false,true,true]);
   assert.equal(doc.querySelector('.unsupported-note'),null);
@@ -920,15 +950,15 @@ test('signed-out comment search is off by default, and each profile tab has its 
   el('blocked-authors').click();await settle();assert.deepEqual([p.state['rt-settings-v1'].blockedAuthors,p.state['rt-settings-v1'].blockedProfiles],[false,true]);
   el('signed-out-search').click();await settle();for(const id of tabs)assert.equal(row(id).hidden,true);
   assert.equal(p.state['rt-settings-v1'].signedOutOverview,false,'the tab choices are kept');
-  const kept=popup(t,{storedTab:'settings',tabs:redditTab,settings:{'rt-settings-v1':{signedOutSearch:true}}});await settle();assert.equal(kept.w.document.getElementById('signed-out-search').checked,true,'a stored choice is kept');
-  const alone=popup(t,{storedTab:'settings',tabs:redditTab,model:false,settings:{'rt-settings-v1':{blockedProfiles:false}}});await settle();
+  const kept=popup(t,{openTab:'settings',tabs:redditTab,settings:{'rt-settings-v1':{signedOutSearch:true}}});await settle();assert.equal(kept.w.document.getElementById('signed-out-search').checked,true,'a stored choice is kept');
+  const alone=popup(t,{openTab:'settings',tabs:redditTab,model:false,settings:{'rt-settings-v1':{blockedProfiles:false}}});await settle();
   assert.deepEqual(['signed-out-search','signed-out-overview','signed-out-comments','blocked-authors'].map(id=>alone.w.document.getElementById(id).checked),[false,true,true,false],'the popup’s own defaults agree');
 });
 
 test('Data tab lists each account’s saved messages, and Delete asks once and names only that account',async t=>{
   const A='@t2_alice:reddit.com',B='@t2_bob:reddit.com';let deleted=false;
   const list=()=>[{owner:A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}},{owner:B,name:'',stats:{messages:5,rooms:1,approxBytes:900}}].filter(account=>!deleted || account.owner!==A);
-  const p=popup(t,{storedTab:'data',sendMessage:request=>{
+  const p=popup(t,{openTab:'data',sendMessage:request=>{
     if(request.action==='clear'){if(request.owner===A)deleted=true;return {ok:true};}
     return {ok:true,stats:{messages:deleted?5:1205,rooms:13,approxBytes:2098052},list:list()};
   }});
@@ -952,7 +982,7 @@ test('Data tab lists each account’s saved messages, and Delete asks once and n
 
 test('saved chats show each account’s picture, and its initial when there is none or it cannot load',async t=>{
   const row=(owner,name,avatar)=>({owner,name,avatar,stats:{messages:1,rooms:1,approxBytes:10}}),src='https://preview.redd.it/snoovatar/avatars/a-headshot.png?width=64&s=x';
-  const p=popup(t,{storedTab:'data',sendMessage:()=>({ok:true,stats:{messages:3,rooms:3,approxBytes:30},list:[row('@t2_a:reddit.com','alice',src),row('@t2_b:reddit.com','bob',''),row('@t2_c:reddit.com','','')]})});
+  const p=popup(t,{openTab:'data',sendMessage:()=>({ok:true,stats:{messages:3,rooms:3,approxBytes:30},list:[row('@t2_a:reddit.com','alice',src),row('@t2_b:reddit.com','bob',''),row('@t2_c:reddit.com','','')]})});
   await settle();
   const pictures=[...p.w.document.querySelectorAll('#message-accounts li')].map(li=>li.firstElementChild),[a,b,c]=pictures,li=a.parentElement;
   assert.deepEqual(pictures.map(x=>[x.tagName,x.className]),[['IMG','account-avatar'],['SPAN','account-avatar'],['SPAN','account-avatar']]);
@@ -964,9 +994,9 @@ test('saved chats show each account’s picture, and its initial when there is n
 });
 
 test('a failed account delete says so, and a list without accounts stays hidden',async t=>{
-  const p=popup(t,{storedTab:'data',sendMessage:request=>request.action==='clear'?{ok:request.scope!=='rcs-directory'}:{ok:true,stats:{messages:1,rooms:1,approxBytes:10},list:[{owner:'@t2_a:reddit.com',name:'a',stats:{messages:1,rooms:1,approxBytes:10}}]}});
+  const p=popup(t,{openTab:'data',sendMessage:request=>request.action==='clear'?{ok:request.scope!=='rcs-directory'}:{ok:true,stats:{messages:1,rooms:1,approxBytes:10},list:[{owner:'@t2_a:reddit.com',name:'a',stats:{messages:1,rooms:1,approxBytes:10}}]}});
   await settle();
   const doc=p.w.document,button=doc.querySelector('#message-accounts button');button.click();button.click();await settle();await settle();
   assert.match(doc.getElementById('cache-status').textContent,/Could not delete u\/a/);
-  const empty=popup(t,{storedTab:'data'});await settle();assert.equal(empty.w.document.getElementById('message-accounts').hidden,true);
+  const empty=popup(t,{openTab:'data'});await settle();assert.equal(empty.w.document.getElementById('message-accounts').hidden,true);
 });

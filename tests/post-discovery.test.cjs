@@ -5,8 +5,9 @@ const {JSDOM}=require('jsdom');
 const parkedState=(d,key)=>[...d.parked.values()].find(state=>state.context?.key===key);
 const nativeControls=fs.readFileSync('tests/fixtures/native-profile-controls.html','utf8');
 const raw=(id='abc12',extra={})=>({id,author:'Example',title:'A public post',selftext:'Public text',subreddit:'example',created_utc:1700000000,score:7,num_comments:2,...extra});
-function setup(t,{url='https://www.reddit.com/user/Example/submitted/',settings={postDiscovery:true,archiveDiscovery:false,signedOutSearch:true},reddit,publicReddit,archive,readSettings,nativeRender,timing,pre=[]}={}){
+function setup(t,{url='https://www.reddit.com/user/Example/submitted/',settings={postDiscovery:true,archiveDiscovery:false,signedOutSearch:true},reddit,publicReddit,archive,readSettings,nativeRender,timing,pre=[],signedOut=true}={}){
   const dom=new JSDOM('<main id="main-content">'+nativeControls+'<shreddit-feed><shreddit-post id="t3_native"></shreddit-post></shreddit-feed></main>',{url,runScripts:'outside-only',pretendToBeVisual:true});const W=dom.window,calls=[];
+  if(signedOut)Object.defineProperty(W.HTMLIFrameElement.prototype,'credentialless',{configurable:true,writable:true,value:false});
   for(const file of [...pre,'post-model.js','post-discovery.js'])W.eval(fs.readFileSync('extension/'+file,'utf8'));
   const nativeRenderer=nativeRender || (async(post,node)=>{const native=W.document.createElement(post.kind==='comment'?'shreddit-profile-comment':'shreddit-post');if(post.kind==='comment')native.setAttribute('comment-id',post.fullname);else native.id=post.fullname;const credit=W.document.createElement('span');credit.slot='credit-bar';const title=W.document.createElement('a');title.textContent=post.title || 'Comment';title.href=post.permalink;native.append(credit,title);if(!post.over18 && !post.spoiler){const body=W.document.createElement('p');if(post.kind==='comment')body.className='md';else body.slot='text-body';body.textContent=post.source==='arctic-shift'?'Current native text':post.body;native.append(body);}node.replaceChildren(native);});
   const d=new W.RTPostDiscovery.Discovery({nativeRenderer,timing,observe:false,readSettings:readSettings || (async()=>({'rt-settings-v1':settings})),reddit:async(...args)=>{calls.push(args[0]);if(args[0].action==='render-controls'){const target=W.document.getElementById(args[0].target);target.innerHTML=nativeControls;return {rendered:true};}if(args[0].stream==='public')return publicReddit?publicReddit(...args):{posts:[],after:null,hasMore:false};return reddit?reddit(...args):{posts:[raw('native'),raw()],after:null,hasMore:false};},archive:archive || (async()=>({posts:[raw('old12')],hasMore:false}))});t.after(()=>{d.destroy();dom.window.close();});return {W,d,calls};
@@ -2401,35 +2402,47 @@ test('signed-out search continuations pass Reddit’s cursor',async t=>{
  assert.ok(d.live.has('pg002') || [...d.live.values()].some(p=>p.id==='pg002'),'page two arrives');
 });
 
-test('blocked-probe leaves genuine 404 profiles untouched and shows a non-intrusive Firefox note on unsupported',async t=>{
- let mode='not-found';
- const {W,d}=setup(t,{
-  url:'https://www.reddit.com/user/NoSuchUser/',
-  settings:{postDiscovery:true,archiveDiscovery:true,blockedProfiles:true},
-  reddit:async input=>{
-   if(input.action==='blocked-probe')return {ok:true,blocked:false,reason:mode};
-   return {posts:[],hasMore:false};
-  },
-  archive:async()=>({posts:[raw('arch1')],hasMore:false})
- });
- await d.ready;d.reset();
- const notice=blockedNotFoundPage(W);
- d.scan();
- for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
- assert.equal(W.document.querySelector('[data-rt-ui="archive-profile"]'),null,'genuine 404 is left untouched');
- assert.equal(notice.hasAttribute('data-rt-archive-notice'),false);
-
- mode='unsupported';
- d.blockedProbes?.clear();
- d.scan();
- for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
- const note=notice.querySelector('[data-rt-ui="blocked-unsupported"]');
- assert.ok(note,'Firefox unsupported note is shown');
- const btn=note.querySelector('button');
- assert.ok(btn,'offers Arctic Shift archive fallback button when archiveDiscovery is on');
- btn.click();
- for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
- assert.ok(W.document.querySelector('[data-rt-ui="archive-profile"]'),'clicking fallback mounts archive profile');
+test('blocked-probe leaves genuine 404 profiles untouched',async t=>{
+ const {W,d}=setup(t,{url:'https://www.reddit.com/user/NoSuchUser/',settings:{postDiscovery:true,archiveDiscovery:true,blockedProfiles:true},reddit:async input=>input.action==='blocked-probe'?{ok:true,blocked:false,reason:'not-found'}:{posts:[],hasMore:false},archive:async()=>({posts:[raw('arch1')],hasMore:false})});
+ await d.ready;d.reset();const notice=blockedNotFoundPage(W);d.scan();for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(W.document.querySelector('[data-rt-ui="archive-profile"]'),null);assert.equal(notice.hasAttribute('data-rt-archive-notice'),false);assert.equal(notice.querySelector('[data-rt-ui]'),null);
+});
+// ---- Browsers without signed-out sessions (docs/popup-settings-spec.md, S8–S11). ----
+async function withoutFrames(t,{archiveDiscovery=true,blockedProfiles=true,archive}={}){
+ const asked=[],probes=[],s=setup(t,{signedOut:false,url:'https://www.reddit.com/user/NoSuchUser/',settings:{postDiscovery:true,archiveDiscovery,blockedProfiles},reddit:async input=>{if(/blocked|public/.test(input.action+input.stream))probes.push(input);return {posts:[],hasMore:false};},archive:async input=>{asked.push(input);return archive?archive(input):{posts:[],hasMore:false};}});
+ await s.d.ready;s.d.reset();const notice=blockedNotFoundPage(s.W),settle=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));};
+ s.d.scan();await settle();
+ return {...s,notice,asked,probes,settle,shell:()=>s.W.document.querySelector('[data-rt-ui="archive-profile"]'),note:()=>notice.querySelector('[data-rt-ui="blocked-unsupported"]')};
+}
+test('without signed-out frames, an archived account opens from the archive, and is never called banned or blocked',async t=>{
+ for(const kind of ['post','comment']){
+  const s=await withoutFrames(t,{archive:async input=>({posts:input.kind===kind?[kind==='post'?raw('arch1',{author:'NoSuchUser'}):{...comment(),author:'NoSuchUser'}]:[],hasMore:false})});
+  assert.ok(s.shell(),kind);assert.equal(s.shell().dataset.rtAccountState,'unverified');assert.equal(s.notice.hasAttribute('data-rt-archive-notice'),true);assert.equal(s.note(),null);
+  const line=s.shell().querySelector('[data-testid="profile-account-state"]').textContent;assert.equal(line,'Not visible to you on Reddit. It may have blocked you, or no longer exist. Showing archived public activity.');
+  assert.doesNotMatch(s.shell().innerHTML,/suspended|Banned|has blocked your account/i);
+  assert.equal(s.probes.length,0,'nothing is asked signed out');assert.equal(s.d.archiveOnly,true);assert.equal(s.d.blockedProfile,false);
+ }
+});
+test('without signed-out frames, a name the archive does not know keeps Reddit’s notice with one line',async t=>{
+ const s=await withoutFrames(t);assert.equal(s.shell(),null);assert.equal(s.notice.hasAttribute('data-rt-archive-notice'),false);
+ assert.match(s.note().textContent,/archive has nothing under this name/);assert.equal(s.note().querySelector('button'),null);assert.equal(s.asked.filter(a=>a.action==='archive-profile').length,2);
+ s.d.scan();await s.settle();s.d.scan();await s.settle();assert.equal(s.notice.querySelectorAll('[data-rt-ui="blocked-unsupported"]').length,1);assert.equal(s.asked.filter(a=>a.action==='archive-profile').length,2,'asked once');
+});
+test('without signed-out frames, an archive that fails says so and can be asked again; one kind answering is enough',async t=>{
+ let fail=true;const s=await withoutFrames(t,{archive:async()=>{if(fail)throw Error('down');return {posts:[raw('arch1',{author:'NoSuchUser'})],hasMore:false};}});
+ assert.equal(s.shell(),null);assert.match(s.note().textContent,/couldn’t be reached/);
+ fail=false;s.note().querySelector('button').click();await s.settle();assert.ok(s.shell());
+ const half=await withoutFrames(t,{archive:async input=>{if(input.kind==='post')throw Error('down');return {posts:[{...comment(),author:'NoSuchUser'}],hasMore:false};}});assert.ok(half.shell());
+ const unsure=await withoutFrames(t,{archive:async input=>{if(input.kind==='post')throw Error('down');return {posts:[],hasMore:false};}});assert.match(unsure.note().textContent,/couldn’t be reached/,'half an answer is not “nothing”');
+});
+test('without signed-out frames, archive off offers it and asks nothing; the switch off leaves Reddit’s page alone',async t=>{
+ const off=await withoutFrames(t,{archiveDiscovery:false});assert.equal(off.shell(),null);assert.equal(off.asked.length,0);assert.match(off.note().textContent,/With “Use the archive” on/);assert.equal(off.note().querySelector('button'),null);
+ const none=await withoutFrames(t,{blockedProfiles:false});assert.equal(none.shell(),null);assert.equal(none.note(),null);assert.equal(none.asked.length,0);
+ off.d.onSettings({'rt-settings-v1':{newValue:{postDiscovery:true,archiveDiscovery:true,blockedProfiles:true}}},'local');off.d.archive=async()=>({posts:[raw('arch1',{author:'NoSuchUser'})],hasMore:false});off.d.blockedProbes?.clear();off.d.scan();await off.settle();assert.ok(off.shell(),'turned on with the page open');
+});
+test('without signed-out frames, posts of an account you blocked yourself give one quiet note and no error',async t=>{
+ const {d}=setup(t,{signedOut:false,reddit:async input=>input.kind==='comment'?{posts:[],hasMore:false}:{unsupported:true,posts:[],after:null,hasMore:false}});await d.ready;await d.loadReddit();await new Promise(r=>setImmediate(r));
+ assert.equal(d.sourceNotices.post,'Posts of an account you blocked can’t be searched in this browser');assert.equal(d.status.dataset.error,'false');assert.deepEqual({...d.sourceErrors},{});
 });
 
 

@@ -12,8 +12,9 @@ const thread=`<main><shreddit-comment-tree>
 <shreddit-comment thingid="t1_late1" postid="t3_abc12" author="[deleted]"><details><summary><div slot="commentMeta"></div></summary><div class="notice"><p>[deleted]</p></div></details></shreddit-comment>
 </shreddit-comment-tree></main>`;
 const archived=(id,body,extra={})=>({id,author:'Original'+id,body,created_utc:1700000000,link_id:'t3_abc12',parent_id:'t3_abc12',retrieved_on:1700086400,...extra});
-function setup({url='https://www.reddit.com/r/example/comments/abc12/title/',settings={postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true},archive,avatar=async()=>({avatar:'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png'})}={}){
+function setup({url='https://www.reddit.com/r/example/comments/abc12/title/',settings={postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true},archive,avatar=async()=>({avatar:'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png'}),signedOut=true}={}){
  const dom=new JSDOM(thread,{url,runScripts:'outside-only'}),W=dom.window,calls=[];
+ if(signedOut)Object.defineProperty(W.HTMLIFrameElement.prototype,'credentialless',{configurable:true,writable:true,value:false});
  W.chrome={runtime:{id:'own',onMessage:{addListener(){},removeListener(){}},sendMessage:async()=>({ok:true})}};W.RTThreadRestoreDisabled=true;
  for(const file of ['post-model.js','post-discovery.js','thread-restore.js']){W.chrome.runtime.id=file==='post-discovery.js'?'':'own';W.eval(fs.readFileSync('extension/'+file,'utf8'));}W.chrome.runtime.id='own';
  const avatarCalls=[];const r=new W.RTThreadRestore.ThreadRestore({observe:false,retryMs:5,reddit:async message=>{avatarCalls.push(message);return avatar(message);},settings:async()=>settings,archive:async message=>{calls.push(message);return archive?archive(message):{ok:true,posts:message.ids.map(id=>archived(id.slice(3),id==='t1_late1'?'[deleted]':'Original words of '+id+'\n\nSecond paragraph'))}}});
@@ -206,6 +207,13 @@ test('blocked content is filled from the signed-out view without the archive, an
  await out.r.ready;await settle();assert.equal(out.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);
  const optOut=setup({settings:{...off,blockedProfiles:false},avatar:blockedReply()});signedInPage(optOut.doc);
  await optOut.r.ready;await settle();assert.equal(optOut.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);
+});
+test('without signed-out frames nothing is asked signed out, nothing waits for it, and the archive answers as for any deletion',async()=>{
+ const e=setup({signedOut:false,avatar:blockedReply({comments:{t1_gone1:{author:'Blocker',body:'Real words'}}})});signedInPage(e.doc);await e.r.ready;await settle();await settle();
+ assert.equal(e.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);assert.ok(e.calls.filter(c=>c.action==='archive-comments').flatMap(c=>c.ids).includes('t1_gone1'));
+ assert.equal(e.doc.querySelector('[data-state="blocked"]'),null);
+ const off=setup({signedOut:false,settings:{postDiscovery:true,archiveDiscovery:false,restoreDeletedContent:true},avatar:blockedReply()});signedInPage(off.doc);await off.r.ready;await settle();
+ assert.equal(off.avatarCalls.length,0);assert.equal(off.doc.querySelector('[data-rt-pending]'),null,'no skeleton without anything to wait for');
 });
 test('posts and comments by people who blocked you have their own switch, apart from the profiles',async()=>{
  const off={postDiscovery:true,archiveDiscovery:false,restoreDeletedContent:true},reply=()=>blockedReply({comments:{t1_kid1:{author:'Blocker',body:'Reply words'}}}),asked=e=>e.avatarCalls.some(c=>c.action==='blocked-thread-items');
