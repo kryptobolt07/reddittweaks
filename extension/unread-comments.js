@@ -364,14 +364,26 @@
 
     onNodesAdded(added) {
       if (this.dead || !this.settings.unreadComments) return;
+      let hasComments = false;
+      for (const root of added) {
+        if (root.matches?.('shreddit-comment, shreddit-comment-tree') || root.querySelector?.('shreddit-comment, shreddit-comment-tree')) {
+          hasComments = true;
+          break;
+        }
+      }
       // Check for newly submitted own comments immediately while window is open
-      if (this.activePostId && this.pendingSelfSubmitUntil > Date.now()) {
+      if (this.activePostId && this.pendingSelfSubmitUntil > Date.now() && hasComments) {
         for (const root of added) {
           const comments = [];
           if (root.matches?.('shreddit-comment')) comments.push(root);
           for (const c of root.querySelectorAll?.('shreddit-comment') || []) comments.push(c);
           for (const c of comments) this.maybeCreditSelfComment(c);
         }
+      }
+      // Zero-flash synchronous filter pass when returning to a thread with saved active highlight / "New only"
+      if (this.activePostId && hasComments && this.session && (this.session.onlyNew || (this.session.mode !== 'off' && this.session.cutoffMs > 0))) {
+        this.mountOrUpdateBar();
+        this.applyThreadHighlights();
       }
       this.scheduleScan();
     }
@@ -603,10 +615,58 @@
       }
     }
 
+    hydrateSavedSessionSync(owner, postId) {
+      if (this.session && this.session.postId === postId && this.session.owner === owner) return;
+      const saved = this.loadThreadUiState(owner, postId);
+      if (!saved) return;
+      let mode = 'off';
+      let presetId = '';
+      let cutoffMs = 0;
+      let onlyNew = false;
+      if (saved.mode === 'preset' && saved.presetId) {
+        const preset = Model.RELATIVE_PRESETS.find(p => p.id === saved.presetId);
+        if (preset) {
+          mode = 'preset';
+          presetId = preset.id;
+          cutoffMs = saved.cutoffMs > 0 ? saved.cutoffMs : (Date.now() - preset.ms);
+          onlyNew = saved.onlyNew;
+        }
+      } else if (saved.mode === 'visit' && saved.cutoffMs > 0) {
+        mode = 'visit';
+        cutoffMs = saved.cutoffMs;
+        onlyNew = saved.onlyNew;
+      } else if (saved.mode === 'off') {
+        mode = 'off';
+      } else {
+        return;
+      }
+      const cached = this.entryCache.get(postId) || null;
+      const cachedVisits = Array.isArray(cached?.visits) ? [...cached.visits] : [];
+      if (mode === 'visit' && cutoffMs > 0 && !cachedVisits.includes(cutoffMs)) {
+        cachedVisits.unshift(cutoffMs);
+      }
+      this.session = {
+        postId,
+        owner,
+        previousVisit: mode === 'visit' ? cutoffMs : (cached?.lastVisit || 0),
+        previousCount: cached ? cached.count : null,
+        previousVisits: cachedVisits,
+        entry: cached,
+        incognitoSkipped: false,
+        mode,
+        presetId,
+        cutoffMs,
+        onlyNew
+      };
+    }
+
     ensureThreadSession() {
       const postId = this.activePostId;
       if (!postId || this.dead || !this.settings.unreadComments) return;
       const owner = this.owner;
+      // Restore saved cutoff + "New only" synchronously (0ms, before IPC) to prevent any unfiltered flash!
+      this.hydrateSavedSessionSync(owner, postId);
+
       const visitKey = `${owner}|${postId}`;
       if (this.visitRequestedFor === visitKey) return;
 
@@ -638,33 +698,28 @@
         const previousCount = res.previousCount != null ? Number(res.previousCount) : null;
         const previousVisits = Array.isArray(res.previousVisits) ? res.previousVisits.filter(v => Number.isFinite(v) && v > 0) : [];
 
-        const saved = this.loadThreadUiState(owner, postId);
+        if (this.session && this.session.postId === postId && this.session.owner === owner) {
+          // Preserve synchronously restored / active UI state and merge ledger metadata cleanly
+          if (this.session.mode === 'visit' && this.session.cutoffMs > 0 && !previousVisits.includes(this.session.cutoffMs)) {
+            previousVisits.unshift(this.session.cutoffMs);
+          }
+          this.session.previousVisit = previousVisit;
+          this.session.previousCount = previousCount;
+          this.session.previousVisits = previousVisits;
+          this.session.entry = res.entry || null;
+          this.session.incognitoSkipped = res.incognitoSkipped === true;
+          this.mountOrUpdateBar();
+          this.applyThreadHighlights();
+          this.scheduleHydrationRetries();
+          return;
+        }
+
         const defaultMode = this.settings.unreadDefaultMode || 'lastVisit';
         let mode = 'off';
         let presetId = '';
         let cutoffMs = 0;
-        let onlyNew = false;
 
-        if (saved) {
-          if (saved.mode === 'preset' && saved.presetId) {
-            const preset = Model.RELATIVE_PRESETS.find(p => p.id === saved.presetId);
-            if (preset) {
-              mode = 'preset';
-              presetId = preset.id;
-              cutoffMs = saved.cutoffMs > 0 ? saved.cutoffMs : (Date.now() - preset.ms);
-              onlyNew = saved.onlyNew;
-            }
-          } else if (saved.mode === 'visit' && saved.cutoffMs > 0) {
-            mode = 'visit';
-            cutoffMs = saved.cutoffMs;
-            onlyNew = saved.onlyNew;
-            if (!previousVisits.includes(saved.cutoffMs)) previousVisits.unshift(saved.cutoffMs);
-          } else if (saved.mode === 'off') {
-            mode = 'off';
-            cutoffMs = 0;
-            onlyNew = false;
-          }
-        } else if (defaultMode === 'off') {
+        if (defaultMode === 'off') {
           mode = 'off';
         } else if (previousVisit > 0) {
           mode = 'visit';
@@ -689,7 +744,7 @@
           mode,
           presetId,
           cutoffMs,
-          onlyNew
+          onlyNew: false
         };
         this.mountOrUpdateBar();
         this.applyThreadHighlights();

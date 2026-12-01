@@ -269,5 +269,12 @@ test('RTCore shows native-style top orange loading bar on Back/Forward traverse 
   assert.equal(bar.classList.contains('is-finishing'), true);
   assert.ok(seen.includes('settled'));
 
+  // Turning backForwardLoadingBar off suppresses the traverse bar completely
+  bar.remove();
+  W.localStorage.setItem(W.RTCore.BOOT_KEY, JSON.stringify({ backForwardLoadingBar: false }));
+  W.history.pushState({}, '', '/r/pics/comments/def34/post2/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), null);
+
   off();
 });

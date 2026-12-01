@@ -11,7 +11,7 @@
     'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw',
     'cleanShareLinks', 'stopAutoTranslation',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
-    'backToTop', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
+    'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
     'unreadComments', 'unreadFeedBadge', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
     'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
@@ -87,6 +87,7 @@
     settingsRevision++;
     currentSettings = next;
     writeSync(next);
+    if (next.backForwardLoadingBar === false) finishTraverseBar();
     for (const listener of [...settingsListeners]) {
       try { listener(next, meta); } catch {}
     }
@@ -313,7 +314,19 @@
     }
   }
 
+  function isTraverseBarEnabled() {
+    if (currentSettings && typeof currentSettings.backForwardLoadingBar === 'boolean') {
+      return currentSettings.backForwardLoadingBar;
+    }
+    const sync = readSync();
+    if (sync && typeof sync.backForwardLoadingBar === 'boolean') {
+      return sync.backForwardLoadingBar;
+    }
+    return true;
+  }
+
   function startTraverseBar() {
+    if (!isTraverseBarEnabled()) return;
     if (typeof document === 'undefined' || !document.documentElement) return;
     if (document.querySelector('[data-rt-ui="visual-progress"]')) return;
     clearTimeout(navBarTimer);

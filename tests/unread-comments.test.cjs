@@ -567,14 +567,16 @@ test('RTUnreadComments: active highlight cutoff and New only filter persist acro
   ctrl.onRoute();
   assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
 
-  // Navigate Forward back to Post -> BOTH Last 1 hour highlight AND New only filter stay intact!
+  // Navigate Forward back to Post -> BOTH Last 1 hour highlight AND New only filter apply SYNCHRONOUSLY (0ms, zero flash!)
   window.history.pushState({}, '', '/r/test/comments/nav1/slug/');
   const secondMount = mountPostDom();
   ctrl.onRoute();
+  assert.equal(secondMount.cFresh.comment.getAttribute('data-rt-unread-comment'), 'true', 'highlight applies synchronously before visit IPC');
+  assert.equal(secondMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true', 'New only filter applies synchronously with zero unfiltered flash');
+  assert.equal(document.querySelector('[data-rt-unread-action="only-new"]').getAttribute('aria-pressed'), 'true');
   await new Promise(r => setTimeout(r, 30));
   assert.equal(secondMount.cFresh.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(secondMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
-  assert.equal(document.querySelector('[data-rt-unread-action="only-new"]').getAttribute('aria-pressed'), 'true');
 
   ctrl.destroy();
 });

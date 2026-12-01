@@ -8,7 +8,7 @@ test('automatic deleted-content restoration defaults on independently of archive
  assert.deepEqual(JSON.parse(JSON.stringify(m.normalizeSettings())),{
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,subredditArchive:false,subredditArchiveAutomatic:false,
   cleanShareLinks:false,stopAutoTranslation:false,commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',
-  backToTop:false,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
+  backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
   unreadComments:false,unreadFeedBadge:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,ownRemoval:false,removalNotifications:false,
