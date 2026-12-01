@@ -296,12 +296,14 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   assert.equal(calls.filter(c => c.action === 'visit').length, 1);
   assert.equal(cNewRoot.comment.getAttribute('data-rt-unread-comment'), 'true');
 
-  // SPA Back Transition (Post -> Feed): bar removed immediately and visited post1 now has 0 new (no badge!)
+  // SPA Back Transition (Post -> Feed): while outgoing post is STILL in DOM, highlights stay frozen (zero unfiltered flash);
+  // the instant the outgoing post detaches and Feed mounts, bar is removed cleanly and visited post1 has 0 new (no badge!)
   window.history.pushState({}, '', '/r/explainlikeimfive/');
   ctrl.onRoute();
-  assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
+  assert.ok(document.querySelector('[data-rt-ui="unread-bar"]'), 'keeps outgoing post frozen while still in DOM');
   main.replaceChildren(feed);
-  ctrl.scanFeedCards();
+  ctrl.onMutations([feed], [postPageCard.post]);
+  assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
   await new Promise(r => setTimeout(r, 40));
   assert.equal(p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
 

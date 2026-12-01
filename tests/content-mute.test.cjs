@@ -448,5 +448,20 @@ test('RTContentMute UI: native rpl-modal-card Mute Manager uses styled popovers 
   assert.ok(suggestionRes.items.some(it => it.name === 'AskReddit' && it.icon.includes('redditmedia.com') && it.matched === true));
   assert.ok(suggestionRes.entries.some(it => it.key === 'AskReddit'));
 
+  // Navigating to a user's profile (/user/alice/) also mutes matching <shreddit-profile-comment> items!
+  window.history.pushState({}, '', '/user/alice/');
+  const main = document.querySelector('main');
+  const art = document.createElement('article');
+  const pc = document.createElement('shreddit-profile-comment');
+  pc.setAttribute('subreddit-name', 'movies');
+  const body = document.createElement('div');
+  body.setAttribute('slot', 'comment');
+  body.textContent = 'Here is a spoiler on profile page';
+  pc.append(body);
+  art.append(pc);
+  main.append(art);
+  ctrl.setStore({ schema: 1, rules: [{ id: 'r_prof', kind: 'keyword', pattern: 'spoiler', matchMode: 'word', targets: ['comment'], scope: 'everywhere', subreddits: [], enabled: true }], allowlistSubreddits: [] }, { scan: true });
+  assert.equal(art.getAttribute('data-rt-muted'), 'true');
+
   ctrl.destroy();
 });

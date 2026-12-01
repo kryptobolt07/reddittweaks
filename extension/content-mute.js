@@ -30,6 +30,11 @@
     return sub && sub !== 'all' && sub !== 'popular' ? sub : '';
   }
 
+  function profileUserFromPath(pathname) {
+    const m = /^\/(?:u|user)\/([a-z0-9_-]{3,20})(?:\/|$)/i.exec(String(pathname || ''));
+    return m ? m[1] : '';
+  }
+
   function postIdFromPath(pathname) {
     const m = /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(String(pathname || ''));
     return m ? 't3_' + m[1].toLowerCase() : '';
@@ -72,11 +77,12 @@
     return null;
   }
 
-  function extractPostMeta(card, includeBody) {
+  function extractPostMeta(card, includeBody, fallbackAuthor = '') {
     const title = card.getAttribute('post-title') ||
       card.querySelector('[slot="title"], a[data-testid="post-title-text"], [id^="post-title-"]')?.textContent || '';
     const author = card.getAttribute('author') ||
-      card.querySelector('a[href^="/user/"]')?.getAttribute('href')?.match(/^\/user\/([^/?#]+)/i)?.[1] || '';
+      card.querySelector('a[href^="/user/"]')?.getAttribute('href')?.match(/^\/user\/([^/?#]+)/i)?.[1] ||
+      fallbackAuthor || '';
     const subAttr = card.getAttribute('subreddit-name') || card.getAttribute('subreddit-prefixed-name') || '';
     const subLink = !subAttr ? (card.querySelector('a[href^="/r/"]')?.getAttribute('href') || '').match(/^\/r\/([^/?#]+)/i)?.[1] || '' : '';
     const subreddit = Model.normalizeSubreddit(subAttr || subLink);
@@ -106,6 +112,19 @@
       body,
       subreddit: permSub || contextSubreddit
     };
+  }
+
+  function extractProfileCommentMeta(el, profileUser, contextSubreddit) {
+    const author = el.getAttribute('author') ||
+      el.querySelector('a[href^="/user/"]')?.getAttribute('href')?.match(/^\/user\/([^/?#]+)/i)?.[1] ||
+      profileUser || '';
+    const subAttr = el.getAttribute('subreddit-name') || el.getAttribute('subreddit-prefixed-name') || '';
+    const subLink = !subAttr ? (el.querySelector('a[href^="/r/"]')?.getAttribute('href') || '').match(/^\/r\/([^/?#]+)/i)?.[1] || '' : '';
+    const subreddit = Model.normalizeSubreddit(subAttr || subLink) || contextSubreddit;
+    const bodyEl = el.querySelector('[id$="-comment-rtjson-content"], [slot="comment"], [slot="comment-body"], .md');
+    const body = bodyEl?.textContent || el.textContent || '';
+    const thingId = (el.getAttribute('thingid') || el.getAttribute('comment-id') || el.id || '').toLowerCase().replace(/^t1_/, '');
+    return { thingId, author, body, subreddit };
   }
 
   function muteIconSvg(doc, size = 20) {
@@ -191,6 +210,7 @@
       this.openPostBanner = null;
       this.toast = null;
       this.toastTimer = 0;
+      this.routeTimers = new Set();
       this.manager = null;
       this.lastRouteKey = (win.location?.pathname || '') + (win.location?.search || '');
       this.scanFrame = 0;
@@ -277,6 +297,17 @@
         this.openPostBanner = null;
         this.peekBar?.remove();
         this.peekBar = null;
+        for (const t of this.routeTimers) clearTimeout(t);
+        this.routeTimers.clear();
+        if (this.settings.contentMuting) {
+          for (const delay of [200, 700, 1600]) {
+            const t = this.win.setTimeout(() => {
+              this.routeTimers.delete(t);
+              if (!this.dead && this.settings.contentMuting) this.applyAll();
+            }, delay);
+            this.routeTimers.add(t);
+          }
+        }
       }
       if (this.settings.contentMuting) this.scheduleScan();
     }
@@ -300,6 +331,7 @@
 
       const pathname = this.win.location?.pathname || '';
       const ctxSub = contextSubredditFromPath(pathname);
+      const profileUser = profileUserFromPath(pathname);
       const openPostId = postIdFromPath(pathname);
       const permCid = permalinkCommentId(pathname);
 
@@ -314,7 +346,7 @@
 
       for (const card of cards) {
         if (!card.isConnected) continue;
-        const meta = extractPostMeta(card, this.settings.muteHidePostBody);
+        const meta = extractPostMeta(card, this.settings.muteHidePostBody, profileUser);
         const isOpenPost = Boolean(openPostId && meta.id === openPostId && !card.closest('shreddit-feed'));
 
         const hit = Model.matchPost(this.compiled, meta, {
@@ -356,7 +388,30 @@
 
       this.syncOpenPostBanner(openPostEl, openPostId, openPostMatched);
 
-      // 2. Evaluate comments (post pages & profile comments)
+      // 2. Evaluate profile comments (<shreddit-profile-comment> on /user/<name>/ feeds)
+      const profileComments = this.doc.querySelectorAll('shreddit-profile-comment');
+      for (const pComment of profileComments) {
+        if (!pComment.isConnected) continue;
+        const meta = extractProfileCommentMeta(pComment, profileUser, ctxSub);
+        const hit = Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
+        const unit = pComment.closest('article') || pComment;
+        if (hit) {
+          mutedPostCount++;
+          if (unit.getAttribute('data-rt-muted') !== 'true') {
+            unit.setAttribute('data-rt-muted', 'true');
+            unit.setAttribute('data-rt-muted-reason', hit.reason);
+            changed = true;
+          }
+          if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
+        } else if (unit.hasAttribute('data-rt-muted')) {
+          unit.removeAttribute('data-rt-muted');
+          unit.removeAttribute('data-rt-muted-reason');
+          globalThis.RTSmoothScroll?.reveal?.(unit);
+          changed = true;
+        }
+      }
+
+      // 3. Evaluate thread comments (<shreddit-comment> on post pages)
       const comments = this.doc.querySelectorAll('shreddit-comment');
       for (const comment of comments) {
         if (!comment.isConnected) continue;
@@ -723,6 +778,8 @@
     showUndoToast(rule) {
       this.toast?.remove();
       clearTimeout(this.toastTimer);
+      for (const t of this.routeTimers) clearTimeout(t);
+      this.routeTimers.clear();
       const toast = this.doc.createElement('div');
       toast.className = 'rt-mute-toast';
       toast.setAttribute('data-rt-ui', 'mute-toast');
@@ -737,6 +794,8 @@
       undo.textContent = 'Undo';
       undo.addEventListener('click', async () => {
         clearTimeout(this.toastTimer);
+      for (const t of this.routeTimers) clearTimeout(t);
+      this.routeTimers.clear();
         toast.remove();
         this.toast = null;
         const res = await this.send({ action: 'remove-rule', id: rule.id });
@@ -1532,6 +1591,8 @@
       this.toast?.remove();
       this.toast = null;
       clearTimeout(this.toastTimer);
+      for (const t of this.routeTimers) clearTimeout(t);
+      this.routeTimers.clear();
 
       for (const el of this.doc.querySelectorAll('[data-rt-muted="true"]')) {
         el.removeAttribute('data-rt-muted');

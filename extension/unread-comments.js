@@ -211,6 +211,7 @@
       // Active post thread session state
       this.routeGen = 0;
       this.activePostId = '';
+      this.pendingTeardownTimer = 0;
       this.session = null; // { postId, owner, previousVisit, previousCount, previousVisits, entry, incognitoSkipped, mode, presetId, cutoffMs, onlyNew }
       this.threadUiState = new Map(); // `${owner}|${postId}` -> { mode, presetId, cutoffMs, onlyNew, updatedAt }
       this.hydrationTimers = new Set();
@@ -331,14 +332,36 @@
       const postId = Model.postIdFromPath(this.win.location?.pathname || '');
 
       if (!postId) {
-        // Left a post page (e.g. Post -> Feed back navigation): tear down thread UI immediately!
+        // Left a post page (e.g. Post -> Profile or Post -> Feed): if Reddit hasn't swapped out
+        // the outgoing post yet, keep its highlights & "New only" filter frozen until it detaches
+        // so hidden old comments never flash back onto the screen during the SPA fetch!
         if (this.activePostId || this.bar || this.session) {
+          if (this.session && (this.session.mode !== 'off' || this.session.onlyNew)) {
+            this.saveThreadUiState(this.session);
+          }
+          const outgoingPost = this.activePostId ? this.findActivePostElement(this.activePostId) : null;
+          if (outgoingPost) {
+            this.routeGen++;
+            this.closeCutoffMenu(false);
+            clearTimeout(this.pendingTeardownTimer);
+            this.pendingTeardownTimer = this.win.setTimeout(() => {
+              this.pendingTeardownTimer = 0;
+              if (this.dead) return;
+              if (!Model.postIdFromPath(this.win.location?.pathname || '')) {
+                this.teardownThread();
+              }
+            }, 2500);
+            return;
+          }
           this.routeGen++;
           this.teardownThread();
         }
         this.scanFeedCards();
         return;
       }
+
+      clearTimeout(this.pendingTeardownTimer);
+      this.pendingTeardownTimer = 0;
 
       if (postId !== this.activePostId) {
         // Navigating Feed -> Post or Post A -> Post B
@@ -356,6 +379,14 @@
 
     onMutations(added, removed) {
       if (this.dead || !this.settings.unreadComments) return;
+      // If we deferred teardown while an outgoing post was still on screen, complete teardown the instant it detaches!
+      if (this.activePostId && !Model.postIdFromPath(this.win.location?.pathname || '')) {
+        if (!this.findActivePostElement(this.activePostId)) {
+          this.teardownThread();
+          this.scanFeedCards();
+        }
+        return;
+      }
       if (added?.length) this.onNodesAdded(added);
       else if (removed?.length && this.activePostId && (!this.bar || !this.bar.isConnected)) {
         this.scheduleScan();
@@ -1685,6 +1716,8 @@
     }
 
     teardownThread() {
+      clearTimeout(this.pendingTeardownTimer);
+      this.pendingTeardownTimer = 0;
       if (this.session && (this.session.mode !== 'off' || this.session.onlyNew)) {
         this.saveThreadUiState(this.session);
       }
