@@ -202,9 +202,10 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   const feed = document.createElement('shreddit-feed');
   const p1 = makeShredditPost(document, { id: 't3_post1', count: 34 });
   const p2 = makeShredditPost(document, { id: 't3_post2', count: 10 });
+  const pUnvisited = makeShredditPost(document, { id: 't3_unseen1', count: 8 });
   const pMuted = makeShredditPost(document, { id: 't3_muted1', count: 40 });
   pMuted.article.setAttribute('data-rt-muted', 'true');
-  feed.append(p1.article, p2.article, pMuted.article);
+  feed.append(p1.article, p2.article, pUnvisited.article, pMuted.article);
   main.append(feed);
 
   const tOld = Date.now() - 3 * 60 * 60 * 1000;
@@ -308,6 +309,11 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   assert.equal(p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
 
   // Opt-out cleanly removes everything
+  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: true });
+  assert.equal(p1.post.getAttribute('data-rt-visited-post'), 'true', 'visited post gets dimmed when unreadDimVisited is on');
+  assert.equal(pUnvisited.post.getAttribute('data-rt-visited-post'), null, 'unvisited post stays bright');
+  ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadDimVisited: false });
+  assert.equal(p1.post.getAttribute('data-rt-visited-post'), null, 'turning unreadDimVisited off clears dimmed state immediately');
   ctrl.configure({ unreadComments: false });
   assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
   assert.equal(p1.post.shadowRoot.querySelector('style[data-rt-unread-shadow]'), null);

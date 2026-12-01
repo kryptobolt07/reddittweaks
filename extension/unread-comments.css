@@ -56,6 +56,35 @@ html[data-theme="dark"] .rt-unread-feed-badge {
   color: #ff6b35;
 }
 
+/* Optional "Dim visited posts on feeds": softly dims visited titles & preview bodies while keeping
+   the action bar and any bright "(N new)" comment count badge crisp and readable. */
+shreddit-post[data-rt-visited-post="true"] [slot="title"],
+shreddit-post[data-rt-visited-post="true"] a[slot="title"],
+shreddit-post[data-rt-visited-post="true"] [id^="post-title-"],
+[data-testid="search-sdui-post"][data-rt-visited-post="true"] [data-testid="post-title-text"],
+[data-rt-ui="activity-item"][data-rt-visited-post="true"] a,
+.rt-native-card[data-rt-visited-post="true"] [slot="title"] {
+  color: var(--color-neutral-content-weak, #576f76) !important;
+  opacity: 0.62;
+  transition: opacity 140ms ease;
+}
+
+shreddit-post[data-rt-visited-post="true"] [slot="text-body"],
+shreddit-post[data-rt-visited-post="true"] [slot="post-media-container"],
+shreddit-post[data-rt-visited-post="true"] [slot="thumbnail"] {
+  opacity: 0.76;
+  transition: opacity 140ms ease;
+}
+
+shreddit-post[data-rt-visited-post="true"]:hover [slot="title"],
+shreddit-post[data-rt-visited-post="true"]:hover a[slot="title"],
+shreddit-post[data-rt-visited-post="true"]:hover [id^="post-title-"],
+shreddit-post[data-rt-visited-post="true"]:hover [slot="text-body"],
+shreddit-post[data-rt-visited-post="true"]:hover [slot="post-media-container"],
+shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
+  opacity: 0.92;
+}
+
 /* Native Reddit inline control row directly above <shreddit-comment-tree>:
    transparent surface, flush-left with Sort by / Search Comments, zero garish box. */
 .rt-unread-bar {

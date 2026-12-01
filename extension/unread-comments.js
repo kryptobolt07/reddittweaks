@@ -47,6 +47,7 @@
     return {
       unreadComments: raw?.unreadComments === true,
       unreadFeedBadge: raw?.unreadFeedBadge !== false,
+      unreadDimVisited: raw?.unreadDimVisited === true,
       unreadDefaultMode: ['lastVisit', '15m', '1h', '6h', '24h', 'off'].includes(raw?.unreadDefaultMode) ? raw.unreadDefaultMode : 'lastVisit',
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
@@ -291,7 +292,10 @@
 
       this.applyThemeCss();
       if (!next.unreadFeedBadge && prev.unreadFeedBadge) {
-        this.clearAllFeedBadges();
+        this.clearAllFeedBadges({ keepVisited: next.unreadDimVisited });
+      }
+      if (!next.unreadDimVisited && prev.unreadDimVisited) {
+        this.clearVisitedDimming();
       }
 
       if (prev.unreadSkipOwn !== next.unreadSkipOwn) {
@@ -438,7 +442,7 @@
     // --- Feed "(N new)" Badge Engine ---
 
     scanFeedCards() {
-      if (this.dead || !this.settings.unreadComments || !this.settings.unreadFeedBadge) return;
+      if (this.dead || !this.settings.unreadComments || (!this.settings.unreadFeedBadge && !this.settings.unreadDimVisited)) return;
       const activeId = Model.postIdFromPath(this.win.location?.pathname || '');
       const cards = this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card');
       let needLookup = false;
@@ -448,14 +452,16 @@
         const postId = readCardPostId(card);
         if (!postId) continue;
 
-        // Skip the open post's own primary card on its post page (never put "(N new)" on the post you're currently reading)
+        // Skip the open post's own primary card on its post page (never put "(N new)" or dim the post you're currently reading)
         if (activeId && postId === activeId && !card.closest('shreddit-feed')) {
           this.removeFeedBadge(card);
+          card.removeAttribute('data-rt-visited-post');
           continue;
         }
 
         if (isMutedNode(card)) {
           this.removeFeedBadge(card);
+          card.removeAttribute('data-rt-visited-post');
           continue;
         }
 
@@ -496,6 +502,18 @@
     }
 
     renderFeedBadge(card, postId, entry) {
+      const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
+      if (this.settings.unreadDimVisited && visited) {
+        if (card.getAttribute('data-rt-visited-post') !== 'true') card.setAttribute('data-rt-visited-post', 'true');
+      } else if (card.hasAttribute('data-rt-visited-post')) {
+        card.removeAttribute('data-rt-visited-post');
+      }
+
+      if (!this.settings.unreadFeedBadge) {
+        this.removeFeedBadge(card);
+        return;
+      }
+
       const currentCount = readCardCommentCount(card);
       const delta = Model.computeNewCount(entry, currentCount);
       if (delta <= 0) {
@@ -543,10 +561,17 @@
       card.querySelectorAll('[data-rt-unread-badge="true"]').forEach(el => el.remove());
     }
 
-    clearAllFeedBadges() {
+    clearVisitedDimming() {
+      for (const card of this.doc.querySelectorAll('[data-rt-visited-post]')) {
+        card.removeAttribute('data-rt-visited-post');
+      }
+    }
+
+    clearAllFeedBadges({ keepVisited = false } = {}) {
       for (const card of this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card')) {
         this.removeFeedBadge(card);
         card.shadowRoot?.querySelectorAll(`style[${SHADOW_STYLE_ATTR}]`).forEach(el => el.remove());
+        if (!keepVisited) card.removeAttribute('data-rt-visited-post');
       }
     }
 
@@ -1709,7 +1734,7 @@
 
       if (message.action === 'updated' && message.owner === this.owner && message.postId && message.entry) {
         this.entryCache.set(message.postId, message.entry);
-        if (this.settings.unreadComments && this.settings.unreadFeedBadge) {
+        if (this.settings.unreadComments && (this.settings.unreadFeedBadge || this.settings.unreadDimVisited)) {
           this.scanFeedCards();
         }
       }
