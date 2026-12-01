@@ -13,6 +13,12 @@
   const SHADOW_STYLE_ATTR = 'data-rt-unread-shadow';
   const THREAD_UI_KEY = 'rt-unread-ui-v1';
   const MAX_THREAD_UI_ENTRIES = 80;
+  const MAX_ENTRY_CACHE = 2000;
+  const CARDS = 'shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card';
+  // How long a thread's own highlight choice outlives leaving it. Later it is a new visit, and starts like one: kept
+  // for good, it showed comments already read as new again on every return.
+  const RESUME_MS = 5 * 60 * 1000, RESUME_BACK_MS = 30 * 60 * 1000;
+  const RETRY_MS = 15000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = Object.freeze({
     caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
@@ -136,10 +142,7 @@
 
   function isMutedNode(el) {
     if (!el) return false;
-    return Boolean(
-      el.getAttribute('data-rt-muted') === 'true' ||
-      el.closest?.('[data-rt-muted="true"]')
-    );
+    return el.hasAttribute('data-rt-muted-comment') || Boolean(el.closest?.('[data-rt-muted="true"]'));
   }
 
   function findFeedCommentAnchor(card) {
@@ -174,7 +177,9 @@
       if (Number.isFinite(n) && n >= 0) return Math.floor(n);
     }
     const numEl = card.shadowRoot?.querySelector('a[name="comments-action-button"] faceplate-number[number]') ||
-      card.querySelector('faceplate-number[number]');
+      // Search results list votes and comments side by side: only the number that says it counts comments.
+      [...card.querySelectorAll('faceplate-number[number]')].find(el => /comment/i.test((el.nextSibling?.textContent || '') + (el.closest('a[href]')?.textContent || '')) ||
+        (/comment/i.test(el.parentElement?.textContent || '') && el.parentElement.querySelectorAll('faceplate-number').length === 1));
     if (numEl) {
       const n = Number(numEl.getAttribute('number'));
       if (Number.isFinite(n) && n >= 0) return Math.floor(n);
@@ -191,8 +196,10 @@
   }
 
   function defaultSend(message) {
-    if (!globalThis.chrome?.runtime?.sendMessage) return Promise.resolve({ ok: false });
-    return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-thread-visits', ...message })).catch(() => ({ ok: false }));
+    // After an extension update the page keeps this script without its runtime, and sending throws.
+    if (!globalThis.chrome?.runtime?.id) return Promise.resolve({ ok: false });
+    try { return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-thread-visits', ...message })).catch(() => ({ ok: false })); }
+    catch { return Promise.resolve({ ok: false }); }
   }
 
   class Controller {
@@ -204,7 +211,19 @@
       this.settings = normalizeSettings({});
 
       this.owner = detectOwner(doc);
-      this.entryCache = new Map(); // postId -> entry | null (for current owner)
+      this.entryCache = new Map(); // postId -> entry | null (for current owner), newest last, capped
+      this.badges = new WeakMap(); // feed card -> its badge
+      this.created = new WeakMap(); // comment -> when it was written
+      this.openedForFilter = new WeakSet(); // parents "New only" has opened once; collapsing one again is the reader's choice
+      this.selfUsername = null;
+      this.postEl = null;
+      this.retryAt = 0;
+      this.noHistory = false; // a private tab with tracking off: nothing is known, so nothing is "unvisited"
+      this.routeKey = '';
+      this.traversed = false;
+      this.fullPending = false;
+      this.pillsPending = false;
+      this.highlighted = false;
       this.pendingLookupIds = new Set();
       this.lookupTimer = 0;
       this.shadowRetryCounts = new WeakMap();
@@ -232,8 +251,16 @@
       this.unsubs = [];
       this.scanFrame = 0;
 
-      this.onRouteChange = () => this.onRoute();
-      this.onPageShow = () => this.onRoute();
+      this.onRouteChange = detail => this.onRoute(detail);
+      this.onPageShow = event => {
+        // A page kept for Back missed every update while it was away.
+        if (event?.persisted) { this.entryCache.clear(); this.visitRequestedFor = ''; this.routeKey = ''; this.traversed = true; }
+        this.onRoute();
+      };
+      this.onVisible = () => {
+        if (this.doc.hidden || this.dead || !this.settings.unreadComments) return;
+        this.scheduleScan();
+      };
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
       this.onComposerSubmit = event => this.handlePossibleSubmit(event);
       this.onMutesApplied = () => this.scheduleScan();
@@ -243,6 +270,7 @@
       doc.addEventListener('submit', this.onComposerSubmit, true);
       doc.addEventListener('click', this.onComposerSubmit, true);
       doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
+      doc.addEventListener('visibilitychange', this.onVisible);
       win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
@@ -287,9 +315,10 @@
       this.settings = next;
 
       if (!next.unreadComments) {
-        this.teardownAll();
+        if (prev.unreadComments) this.teardownAll();
         return next;
       }
+      if (prev.unreadTrackPrivate !== next.unreadTrackPrivate || prev.unreadRetentionDays !== next.unreadRetentionDays) { this.entryCache.clear(); this.noHistory = false; }
 
       this.applyThemeCss();
       const feedStyle = next.unreadDimVisited || 'off';
@@ -301,9 +330,6 @@
         if (feedStyle === 'off' || feedStyle === 'dim') this.clearUnvisitedAccents();
       }
 
-      if (prev.unreadSkipOwn !== next.unreadSkipOwn) {
-        this.applyThreadHighlights();
-      }
       this.syncRouteAndScan();
       return next;
     }
@@ -322,6 +348,7 @@
         this.entryCache.clear();
         this.pendingLookupIds.clear();
         this.visitRequestedFor = '';
+        this.selfUsername = null;
         if (this.session && this.session.owner !== nextOwner) {
           this.teardownThread();
         }
@@ -330,8 +357,14 @@
       return false;
     }
 
-    onRoute() {
+    // The route bus reports one navigation several times (entry change, popstate, Reddit's own event, settled). Only the
+    // first runs at once; the rest are one more pass in the next frame.
+    onRoute(detail) {
       if (this.dead || !this.settings.unreadComments) return;
+      const key = (this.win.location?.pathname || '') + (this.win.location?.search || '');
+      if (key === this.routeKey) { this.scheduleScan(); return; }
+      this.routeKey = key;
+      this.traversed = detail?.navType === 'traverse' || detail?.type === 'popstate' || (this.traversed && detail === undefined);
       this.syncRouteAndScan();
     }
 
@@ -358,6 +391,7 @@
               if (this.dead) return;
               if (!Model.postIdFromPath(this.win.location?.pathname || '')) {
                 this.teardownThread();
+                this.scanFeedCards();
               }
             }, 2500);
             return;
@@ -372,7 +406,8 @@
       clearTimeout(this.pendingTeardownTimer);
       this.pendingTeardownTimer = 0;
 
-      if (postId !== this.activePostId) {
+      const opened = postId !== this.activePostId;
+      if (opened) {
         // Navigating Feed -> Post or Post A -> Post B
         this.routeGen++;
         this.teardownThread();
@@ -382,7 +417,7 @@
       this.ensureThreadSession();
       this.mountOrUpdateBar();
       this.applyThreadHighlights();
-      this.scheduleHydrationRetries();
+      if (opened) this.scheduleHydrationRetries();
       this.scanFeedCards();
     }
 
@@ -402,40 +437,49 @@
       }
     }
 
+    // Looks only at what was added. A full pass over the page is for route, settings and account changes.
     onNodesAdded(added) {
       if (this.dead || !this.settings.unreadComments) return;
-      let hasComments = false;
+      this.refreshOwner();
+      // Nothing is drawn in a hidden tab: one full pass when it is shown again, and no nodes kept for it until then.
+      if (this.doc.hidden) { this.fullPending = true; return; }
+      const cards = new Set(), comments = new Set(), changed = new Set();
       for (const root of added) {
-        if (root.matches?.('shreddit-comment, shreddit-comment-tree') || root.querySelector?.('shreddit-comment, shreddit-comment-tree')) {
-          hasComments = true;
-          break;
+        if (root.closest?.('[data-rt-ui="unread-bar"], [data-rt-ui="unread-menu"], .rt-unread-collapsed-pill, .rt-unread-feed-badge')) continue;
+        if (root.matches?.(CARDS)) cards.add(root);
+        if (root.matches?.('shreddit-comment')) comments.add(root);
+        else if (this.activePostId) { const host = root.closest?.('shreddit-comment'); if (host) changed.add(host); }
+        if (!root.firstElementChild) continue;
+        for (const card of root.querySelectorAll(CARDS)) cards.add(card);
+        if (this.activePostId) for (const comment of root.querySelectorAll('shreddit-comment')) comments.add(comment);
+      }
+      if (this.activePostId) {
+        if (this.pendingSelfSubmitUntil > Date.now()) for (const comment of comments) this.maybeCreditSelfComment(comment);
+        if (!this.session || this.visitRequestedFor !== `${this.owner}|${this.activePostId}`) this.ensureThreadSession();
+        if (!this.bar?.isConnected || comments.size) this.mountOrUpdateBar();
+        if (comments.size) this.applyThreadHighlights(comments);
+        else if (this.highlighted) {
+          // A comment's own parts arriving after it: its body, or the header a "+N new" pill sits in.
+          for (const comment of changed) {
+            if (comment.getAttribute('data-rt-unread-comment') === 'true') ownCommentSlot(comment)?.setAttribute('data-rt-unread-body', 'true');
+          }
+          if (changed.size) this.schedulePills();
         }
       }
-      // Check for newly submitted own comments immediately while window is open
-      if (this.activePostId && this.pendingSelfSubmitUntil > Date.now() && hasComments) {
-        for (const root of added) {
-          const comments = [];
-          if (root.matches?.('shreddit-comment')) comments.push(root);
-          for (const c of root.querySelectorAll?.('shreddit-comment') || []) comments.push(c);
-          for (const c of comments) this.maybeCreditSelfComment(c);
-        }
-      }
-      // Zero-flash synchronous filter pass when returning to a thread with saved active highlight / "New only"
-      if (this.activePostId && hasComments && this.session && (this.session.onlyNew || (this.session.mode !== 'off' && this.session.cutoffMs > 0))) {
-        this.mountOrUpdateBar();
-        this.applyThreadHighlights();
-      }
-      this.scheduleScan();
+      if (cards.size) this.scanFeedCards(cards);
     }
 
     scheduleScan() {
-      if (this.scanFrame || this.dead || !this.settings.unreadComments) return;
+      if (this.dead || !this.settings.unreadComments) return;
+      if (this.doc.hidden) { this.fullPending = true; return; }
+      if (this.scanFrame) return;
       const raf = this.win.requestAnimationFrame || (fn => this.win.setTimeout(fn, 16));
       this.scanFrame = raf(() => {
         this.scanFrame = 0;
+        this.fullPending = false;
         if (this.dead || !this.settings.unreadComments) return;
         this.refreshOwner();
-        if (this.activePostId) {
+        if (this.activePostId && Model.postIdFromPath(this.win.location?.pathname || '')) {
           this.ensureThreadSession();
           this.mountOrUpdateBar();
           this.applyThreadHighlights();
@@ -444,13 +488,19 @@
       });
     }
 
+    rememberEntry(postId, entry) {
+      this.entryCache.delete(postId);
+      this.entryCache.set(postId, entry);
+      if (this.entryCache.size > MAX_ENTRY_CACHE) this.entryCache.delete(this.entryCache.keys().next().value);
+    }
+
     // --- Feed "(N new)" Badge Engine ---
 
-    scanFeedCards() {
+    scanFeedCards(only) {
       const feedStyle = this.settings.unreadDimVisited || 'off';
       if (this.dead || !this.settings.unreadComments || (!this.settings.unreadFeedBadge && feedStyle === 'off')) return;
       const activeId = Model.postIdFromPath(this.win.location?.pathname || '');
-      const cards = this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card');
+      const cards = only || this.doc.querySelectorAll(CARDS);
       let needLookup = false;
 
       for (const card of cards) {
@@ -461,15 +511,13 @@
         // Skip the open post's own primary card on its post page (never put "(N new)", dim, or accent the post you're currently reading)
         if (activeId && postId === activeId && !card.closest('shreddit-feed')) {
           this.removeFeedBadge(card);
-          card.removeAttribute('data-rt-visited-post');
-          card.removeAttribute('data-rt-unvisited-post');
+          this.unmarkCard(card);
           continue;
         }
 
         if (isMutedNode(card)) {
           this.removeFeedBadge(card);
-          card.removeAttribute('data-rt-visited-post');
-          card.removeAttribute('data-rt-unvisited-post');
+          this.unmarkCard(card);
           continue;
         }
 
@@ -486,10 +534,11 @@
 
     scheduleLookupFlush() {
       if (this.lookupTimer || this.dead) return;
+      const wait = Math.max(35, this.retryAt - Date.now());
       this.lookupTimer = this.win.setTimeout(() => {
         this.lookupTimer = 0;
         this.flushLookups();
-      }, 35);
+      }, wait);
     }
 
     async flushLookups() {
@@ -500,12 +549,13 @@
       if (this.pendingLookupIds.size) this.scheduleLookupFlush();
 
       const res = await this.send({ action: 'lookup-batch', owner, postIds: batch });
-      if (this.dead || !this.settings.unreadComments || owner !== this.owner || !res?.ok) return;
+      if (this.dead || !this.settings.unreadComments || owner !== this.owner) return;
+      // Refused or unavailable: asked again later, not on every change to the page.
+      if (!res?.ok) { this.retryAt = Date.now() + RETRY_MS; return; }
 
+      this.noHistory = res.incognitoSkipped === true;
       const entries = res.entries || {};
-      for (const id of batch) {
-        this.entryCache.set(id, entries[id] || null);
-      }
+      for (const id of batch) this.rememberEntry(id, entries[id] || null);
       this.scanFeedCards();
     }
 
@@ -513,7 +563,7 @@
       const feedStyle = this.settings.unreadDimVisited || 'off';
       const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
       const dimVisited = (feedStyle === 'dim' || feedStyle === 'both') && visited;
-      const accentUnvisited = (feedStyle === 'accent' || feedStyle === 'both') && !visited;
+      const accentUnvisited = (feedStyle === 'accent' || feedStyle === 'both') && !visited && !this.noHistory;
 
       if (dimVisited) {
         if (card.getAttribute('data-rt-visited-post') !== 'true') card.setAttribute('data-rt-visited-post', 'true');
@@ -562,21 +612,32 @@
       if (anchor.shadow) ensureShadowStyle(anchor.root, this.doc);
       const compact = (this.win.innerWidth || 1024) <= 520;
       const label = compact ? `(+${delta})` : `(${delta} new)`;
-      let badge = anchor.container.querySelector('[data-rt-unread-badge="true"]');
+      let badge = this.badges.get(card);
+      if (badge && badge.parentNode !== anchor.container) { badge.remove(); badge = null; }
       if (!badge) {
         badge = this.doc.createElement('span');
         badge.className = 'rt-unread-feed-badge';
         badge.setAttribute('data-rt-unread-badge', 'true');
         anchor.container.append(badge);
+        this.badges.set(card, badge);
       }
-      badge.dataset.compact = compact ? 'true' : 'false';
-      badge.setAttribute('aria-label', `${delta} new comment${delta === 1 ? '' : 's'} since your last visit`);
-      if (badge.textContent !== label) badge.textContent = label;
+      if (badge.textContent !== label) {
+        badge.dataset.compact = compact ? 'true' : 'false';
+        badge.setAttribute('aria-label', `${delta} new comment${delta === 1 ? '' : 's'} since your last visit`);
+        badge.textContent = label;
+      }
     }
 
     removeFeedBadge(card) {
-      card.shadowRoot?.querySelectorAll('[data-rt-unread-badge="true"]').forEach(el => el.remove());
-      card.querySelectorAll('[data-rt-unread-badge="true"]').forEach(el => el.remove());
+      const badge = this.badges.get(card);
+      if (!badge) return;
+      badge.remove();
+      this.badges.delete(card);
+    }
+
+    unmarkCard(card) {
+      if (card.hasAttribute('data-rt-visited-post')) card.removeAttribute('data-rt-visited-post');
+      if (card.hasAttribute('data-rt-unvisited-post')) card.removeAttribute('data-rt-unvisited-post');
     }
 
     clearVisitedDimming() {
@@ -592,7 +653,7 @@
     }
 
     clearAllFeedBadges({ keepVisited = false } = {}) {
-      for (const card of this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card')) {
+      for (const card of this.doc.querySelectorAll(CARDS)) {
         this.removeFeedBadge(card);
         card.shadowRoot?.querySelectorAll(`style[${SHADOW_STYLE_ATTR}]`).forEach(el => el.remove());
         if (!keepVisited) {
@@ -606,12 +667,13 @@
 
     findActivePostElement(postId) {
       if (!postId) return null;
+      const usable = el => el?.isConnected && Model.normalizePostId(el.id) === postId && !el.closest('shreddit-feed');
+      if (usable(this.postEl)) return this.postEl;
       // Crucial transition guard: ignore stale feed cards inside <shreddit-feed> during the ~636ms Feed->Post SPA swap!
-      for (const el of this.doc.querySelectorAll('shreddit-post[id]')) {
-        if (Model.normalizePostId(el.id) !== postId) continue;
-        if (el.closest('shreddit-feed')) continue;
-        return el;
+      for (const el of this.doc.querySelectorAll(`shreddit-post[id="${postId}" i]`)) {
+        if (usable(el)) return this.postEl = el;
       }
+      this.postEl = null;
       return null;
     }
 
@@ -673,9 +735,14 @@
       } catch {}
     }
 
-    clearThreadUiStates() {
-      this.threadUiState.clear();
-      try { this.win.sessionStorage?.removeItem?.(THREAD_UI_KEY); } catch {}
+    clearThreadUiStates(owner) {
+      for (const key of [...this.threadUiState.keys()]) if (!owner || key.startsWith(owner + '|')) this.threadUiState.delete(key);
+      try {
+        if (!owner) { this.win.sessionStorage?.removeItem?.(THREAD_UI_KEY); return; }
+        const all = this.readStoredUiMap();
+        for (const key of Object.keys(all)) if (key.startsWith(owner + '|')) delete all[key];
+        this.win.sessionStorage?.setItem?.(THREAD_UI_KEY, JSON.stringify(all));
+      } catch {}
     }
 
     clearHydrationRetries() {
@@ -702,6 +769,8 @@
       if (this.session && this.session.postId === postId && this.session.owner === owner) return;
       const saved = this.loadThreadUiState(owner, postId);
       if (!saved) return;
+      const age = Date.now() - saved.updatedAt;
+      if (age > (this.traversed ? RESUME_BACK_MS : RESUME_MS)) return;
       let mode = 'off';
       let presetId = '';
       let cutoffMs = 0;
@@ -711,7 +780,8 @@
         if (preset) {
           mode = 'preset';
           presetId = preset.id;
-          cutoffMs = saved.cutoffMs > 0 ? saved.cutoffMs : (Date.now() - preset.ms);
+          // A window that ends now: an old one is measured again, a reload or Back keeps exactly what was shown.
+          cutoffMs = saved.cutoffMs > 0 && age <= RESUME_MS ? saved.cutoffMs : Date.now() - preset.ms;
           onlyNew = saved.onlyNew;
         }
       } else if (saved.mode === 'visit' && saved.cutoffMs > 0) {
@@ -754,7 +824,9 @@
       this.hydrateSavedSessionSync(owner, postId);
 
       const visitKey = `${owner}|${postId}`;
-      if (this.visitRequestedFor === visitKey) return;
+      if (this.visitRequestedFor === visitKey || Date.now() < this.retryAt) return;
+      // A tab opened in the background, or a page loaded ahead of time, has not been visited until it is seen.
+      if (this.doc.hidden || this.doc.prerendering) return;
 
       const postEl = this.findActivePostElement(postId);
       // Wait until the actual post page's <shreddit-post> (not a stale feed card) is mounted!
@@ -773,16 +845,24 @@
         isPermalink: permalink
       }).then(res => {
         // Stale transition guard: if user already navigated away or disabled feature, discard!
-        if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || this.activePostId !== postId) return;
+        if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || this.activePostId !== postId) {
+          // Back on the same post before this answer: it must be asked for again, or the bar never comes.
+          if (this.visitRequestedFor === visitKey && this.activePostId === postId) { this.visitRequestedFor = ''; this.scheduleScan(); }
+          return;
+        }
         if (!res?.ok) {
           if (this.visitRequestedFor === visitKey) this.visitRequestedFor = '';
+          this.retryAt = Date.now() + RETRY_MS;
           return;
         }
 
-        if (res.entry) this.entryCache.set(postId, res.entry);
+        if (res.entry) this.rememberEntry(postId, res.entry);
         const previousVisit = Number(res.previousVisit || 0);
         const previousCount = res.previousCount != null ? Number(res.previousCount) : null;
         const previousVisits = Array.isArray(res.previousVisits) ? res.previousVisits.filter(v => Number.isFinite(v) && v > 0) : [];
+
+        // Deleted meanwhile (popup, Data): what this tab still remembered is no longer a visit.
+        if (this.session?.mode === 'visit' && !previousVisits.length && !res.incognitoSkipped) this.session = null;
 
         if (this.session && this.session.postId === postId && this.session.owner === owner) {
           // Preserve synchronously restored / active UI state and merge ledger metadata cleanly
@@ -796,7 +876,6 @@
           this.session.incognitoSkipped = res.incognitoSkipped === true;
           this.mountOrUpdateBar();
           this.applyThreadHighlights();
-          this.scheduleHydrationRetries();
           return;
         }
 
@@ -834,7 +913,6 @@
         };
         this.mountOrUpdateBar();
         this.applyThreadHighlights();
-        this.scheduleHydrationRetries();
       });
     }
 
@@ -1363,7 +1441,8 @@
       }
 
       const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
-      this.bar.dataset.compact = active ? 'false' : 'true';
+      const compact = active ? 'false' : 'true';
+      if (this.bar.dataset.compact !== compact) this.bar.dataset.compact = compact;
       this.syncTriggerLabel();
       this.updateBarStats();
     }
@@ -1419,9 +1498,9 @@
       this.barParts.markBtn.disabled = true;
       try {
         const res = await this.send({ action: 'mark-read', owner, postId, count });
-        if (this.dead || this.routeGen !== myGen || !this.session) return;
-        if (res?.ok && res.entry) {
-          this.entryCache.set(postId, res.entry);
+        if (this.dead || this.routeGen !== myGen || !this.session || !res?.ok) return;
+        if (res.entry) {
+          this.rememberEntry(postId, res.entry);
           this.session.entry = res.entry;
           this.session.previousVisit = res.entry.lastVisit;
           this.session.previousCount = res.entry.count;
@@ -1440,124 +1519,159 @@
       }
     }
 
-    applyThreadHighlights() {
+    ownName() {
+      if (!this.selfUsername) this.selfUsername = detectSelfUsername(this.doc);
+      return this.selfUsername;
+    }
+
+    writtenAt(comment) {
+      const known = this.created.get(comment);
+      if (known) return known;
+      let ms = Model.parseCreatedMs(comment.getAttribute('created') || '');
+      if (!ms) {
+        const own = el => el?.closest('shreddit-comment') === comment ? el : null;
+        ms = Model.parseCreatedMs(own(comment.querySelector('faceplate-timeago[ts]'))?.getAttribute('ts') || own(comment.querySelector('time[datetime]'))?.getAttribute('datetime') || '');
+      }
+      if (ms) this.created.set(comment, ms);
+      return ms;
+    }
+
+    // `only`: the comments that were just added. Without it, every loaded comment (a new cutoff, setting or page).
+    applyThreadHighlights(only) {
+      const root = this.doc.documentElement;
       const cutoffMs = this.session?.cutoffMs || 0;
       const active = Boolean(this.settings.unreadComments && this.session && this.session.mode !== 'off' && cutoffMs > 0);
-      const selfUser = this.settings.unreadSkipOwn ? detectSelfUsername(this.doc) : '';
-
-      const comments = [...this.doc.querySelectorAll('shreddit-comment')];
-      const unreadSet = new Set();
+      if (!active) {
+        // Off costs nothing on later changes to the page: everything is taken off once.
+        if (this.highlighted) this.clearThreadMarks();
+        this.updateBarStats();
+        return;
+      }
+      this.highlighted = true;
+      const selfUser = this.settings.unreadSkipOwn ? this.ownName() : '';
+      const filterOnlyNew = Boolean(this.session.onlyNew);
+      const set = (el, name, value) => { if (el.getAttribute(name) !== value) el.setAttribute(name, value); };
+      const unset = (el, name) => { if (el.hasAttribute(name)) el.removeAttribute(name); };
+      const comments = only || this.doc.querySelectorAll('shreddit-comment');
+      const unreadList = [];
       for (const comment of comments) {
-        const createdMs = Model.parseCreatedMs(
-          comment.getAttribute('created') ||
-          comment.querySelector('faceplate-timeago[ts]')?.getAttribute('ts') ||
-          comment.querySelector('time[datetime]')?.getAttribute('datetime') || ''
-        );
-        const author = comment.getAttribute('author') || '';
         const selfSubmitted = this.settings.unreadSkipOwn && comment.getAttribute('data-rt-self-submitted') === 'true';
-        const muted = isMutedNode(comment);
-        const unread = active && !muted && !selfSubmitted && Model.isCommentUnread(createdMs, cutoffMs, {
-          author,
+        const unread = !selfSubmitted && Model.isCommentUnread(this.writtenAt(comment), cutoffMs, {
+          author: comment.getAttribute('author') || '',
           selfUsername: selfUser,
           skipOwn: this.settings.unreadSkipOwn
-        });
-
-        const bodySlot = ownCommentSlot(comment);
+        }) && !isMutedNode(comment);
         if (unread) {
-          unreadSet.add(comment);
-          comment.setAttribute('data-rt-unread-comment', 'true');
-          bodySlot?.setAttribute('data-rt-unread-body', 'true');
-        } else {
-          comment.removeAttribute('data-rt-unread-comment');
-          comment.removeAttribute('data-rt-unread-focus');
-          bodySlot?.removeAttribute('data-rt-unread-body');
+          unreadList.push(comment);
+          set(comment, 'data-rt-unread-comment', 'true');
+          const slot = ownCommentSlot(comment);
+          if (slot) set(slot, 'data-rt-unread-body', 'true');
+        } else if (comment.hasAttribute('data-rt-unread-comment')) {
+          unset(comment, 'data-rt-unread-comment');
+          unset(comment, 'data-rt-unread-focus');
+          const slot = ownCommentSlot(comment);
+          if (slot) unset(slot, 'data-rt-unread-body');
         }
       }
 
       // Tree-aware "New only" filter: default-hide unverified comments via html[data-rt-unread-only-new="true"]
       // so streaming "View more comments" batches never flash old comments; reveal only unread + ancestor chain.
-      const filterOnlyNew = Boolean(active && this.session?.onlyNew);
       if (filterOnlyNew) {
-        this.doc.documentElement?.setAttribute('data-rt-unread-only-new', 'true');
-        const keepSet = new Set(unreadSet);
-        const ancestorSet = new Set();
-        for (const c of unreadSet) {
-          let anc = c.parentElement?.closest?.('shreddit-comment');
-          while (anc) {
-            keepSet.add(anc);
-            if (!unreadSet.has(anc)) ancestorSet.add(anc);
-            anc = anc.parentElement?.closest?.('shreddit-comment');
+        set(root, 'data-rt-unread-only-new', 'true');
+        const keep = new Set(unreadList), ancestors = new Set();
+        for (const c of unreadList) {
+          for (let anc = c.parentElement?.closest('shreddit-comment'); anc && !ancestors.has(anc); anc = anc.parentElement?.closest('shreddit-comment')) {
+            keep.add(anc);
+            if (anc.getAttribute('data-rt-unread-comment') !== 'true') ancestors.add(anc);
           }
         }
-        for (const comment of comments) {
-          if (keepSet.has(comment)) {
-            comment.setAttribute('data-rt-unread-keep', 'true');
-            comment.removeAttribute('data-rt-unread-filter-hidden');
-            if (ancestorSet.has(comment)) {
-              comment.setAttribute('data-rt-unread-ancestor', 'true');
+        // Parents already on the page join the batch when something new arrives under them.
+        for (const comment of only ? new Set([...only, ...ancestors]) : comments) {
+          if (keep.has(comment)) {
+            set(comment, 'data-rt-unread-keep', 'true');
+            unset(comment, 'data-rt-unread-filter-hidden');
+            if (ancestors.has(comment)) {
+              set(comment, 'data-rt-unread-ancestor', 'true');
               const det = directDetails(comment);
-              if (det && !det.open) {
+              if (det && !det.open && !this.openedForFilter.has(comment) && !comment.hasAttribute('data-rt-muted-comment')) {
                 det.open = true;
                 det.setAttribute('open', '');
               }
+              this.openedForFilter.add(comment);
             } else {
-              comment.removeAttribute('data-rt-unread-ancestor');
+              unset(comment, 'data-rt-unread-ancestor');
               globalThis.RTSmoothScroll?.reveal?.(comment);
             }
-          } else {
-            comment.removeAttribute('data-rt-unread-keep');
-            comment.setAttribute('data-rt-unread-filter-hidden', 'true');
-            comment.removeAttribute('data-rt-unread-ancestor');
+          } else if (!only || !comment.hasAttribute('data-rt-unread-keep')) {
+            unset(comment, 'data-rt-unread-keep');
+            set(comment, 'data-rt-unread-filter-hidden', 'true');
+            unset(comment, 'data-rt-unread-ancestor');
           }
         }
-      } else {
-        this.doc.documentElement?.removeAttribute('data-rt-unread-only-new');
-        for (const comment of comments) {
-          comment.removeAttribute('data-rt-unread-keep');
-          comment.removeAttribute('data-rt-unread-filter-hidden');
-          comment.removeAttribute('data-rt-unread-ancestor');
+      } else if (root.hasAttribute('data-rt-unread-only-new')) {
+        root.removeAttribute('data-rt-unread-only-new');
+        this.openedForFilter = new WeakSet();
+        for (const comment of this.doc.querySelectorAll('shreddit-comment')) {
+          unset(comment, 'data-rt-unread-keep');
+          unset(comment, 'data-rt-unread-filter-hidden');
+          unset(comment, 'data-rt-unread-ancestor');
         }
       }
 
-      this.refreshCollapsedPills();
+      if (only) this.schedulePills(); else this.refreshCollapsedPills();
       this.updateBarStats();
     }
 
+    // Every comment Reddit inserts or collapses reports a toggle: however many arrive, the pills are redone once.
+    schedulePills() {
+      if (this.pillsPending || this.dead) return;
+      this.pillsPending = true;
+      const raf = this.win.requestAnimationFrame || (fn => this.win.setTimeout(fn, 16));
+      raf(() => {
+        this.pillsPending = false;
+        if (!this.dead && this.settings.unreadComments) this.refreshCollapsedPills();
+      });
+    }
+
     refreshCollapsedPills() {
-      const comments = this.doc.querySelectorAll('shreddit-comment');
-      for (const comment of comments) {
-        const details = directDetails(comment);
-        const meta = commentMetaSlot(comment);
-        if (!meta) continue;
-        const existing = meta.querySelector('[data-rt-unread-collapsed="true"]');
-
-        if (!details || details.open || !this.settings.unreadComments || !this.session?.cutoffMs) {
-          existing?.remove();
-          continue;
-        }
-
-        // Count unread non-muted descendant comments inside this collapsed branch (excluding self)
-        let unreadDescendants = 0;
-        for (const desc of comment.querySelectorAll('shreddit-comment[data-rt-unread-comment="true"]')) {
-          if (desc !== comment && !isMutedNode(desc)) unreadDescendants++;
-        }
-
-        if (unreadDescendants > 0) {
-          const text = `+${unreadDescendants} new`;
-          if (existing) {
-            if (existing.textContent !== text) existing.textContent = text;
-          } else {
-            const pill = this.doc.createElement('span');
-            pill.className = 'rt-unread-collapsed-pill';
-            pill.setAttribute('data-rt-unread-collapsed', 'true');
-            pill.title = `${unreadDescendants} unread repl${unreadDescendants === 1 ? 'y' : 'ies'} inside collapsed thread`;
-            pill.textContent = text;
-            meta.append(pill);
+      const wanted = new Map();
+      if (this.settings.unreadComments && this.session?.cutoffMs && this.session.mode !== 'off') {
+        // From each new comment up to the collapsed parents that hide it.
+        for (const unread of this.getUnreadComments()) {
+          for (let parent = unread.parentElement?.closest('shreddit-comment'); parent; parent = parent.parentElement?.closest('shreddit-comment')) {
+            const details = directDetails(parent);
+            if (details && !details.open) wanted.set(parent, (wanted.get(parent) || 0) + 1);
           }
-        } else {
-          existing?.remove();
         }
       }
+      for (const pill of this.doc.querySelectorAll('[data-rt-unread-collapsed="true"]')) {
+        if (!wanted.has(pill.closest('shreddit-comment'))) pill.remove();
+      }
+      for (const [comment, count] of wanted) {
+        const meta = commentMetaSlot(comment);
+        if (!meta) continue;
+        const text = `+${count} new`;
+        let pill = meta.querySelector('[data-rt-unread-collapsed="true"]');
+        if (!pill) {
+          pill = this.doc.createElement('span');
+          pill.className = 'rt-unread-collapsed-pill';
+          pill.setAttribute('data-rt-unread-collapsed', 'true');
+          meta.append(pill);
+        }
+        if (pill.textContent !== text) {
+          pill.textContent = text;
+          pill.title = `${count} unread repl${count === 1 ? 'y' : 'ies'} inside collapsed thread`;
+        }
+      }
+    }
+
+    clearThreadMarks() {
+      this.highlighted = false;
+      this.openedForFilter = new WeakSet();
+      const names = ['data-rt-unread-comment', 'data-rt-unread-focus', 'data-rt-unread-keep', 'data-rt-unread-filter-hidden', 'data-rt-unread-ancestor', 'data-rt-unread-body'];
+      this.doc.documentElement?.removeAttribute('data-rt-unread-only-new');
+      for (const el of this.doc.querySelectorAll(names.map(name => `[${name}]`).join(','))) for (const name of names) el.removeAttribute(name);
+      for (const pill of this.doc.querySelectorAll('[data-rt-unread-collapsed="true"]')) pill.remove();
     }
 
     getUnreadComments() {
@@ -1607,7 +1721,7 @@
       }
 
       countPill.hidden = false;
-      countPill.textContent = summary;
+      if (countPill.textContent !== summary) countPill.textContent = summary;
       if (onlyNewBtn) {
         onlyNewBtn.hidden = false;
         onlyNewBtn.setAttribute('aria-pressed', String(Boolean(this.session.onlyNew)));
@@ -1696,7 +1810,7 @@
       const details = event?.target;
       if (!details || details.tagName !== 'DETAILS') return;
       if (details.parentElement?.tagName === 'SHREDDIT-COMMENT') {
-        this.refreshCollapsedPills();
+        this.schedulePills();
       }
     }
 
@@ -1720,7 +1834,9 @@
       const author = (comment.getAttribute('author') || '').trim();
       const createdMs = Model.parseCreatedMs(comment.getAttribute('created') || '');
       const isFresh = createdMs > 0 && Math.abs(Date.now() - createdMs) < 30000;
+      // Without a known name, only one fresh comment per reply sent can be ours.
       const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() : isFresh;
+      if (matchesSelf && !selfUser) this.pendingSelfSubmitUntil = 0;
       if (!matchesSelf) return;
 
       this.creditedSelfIds.add(thingId);
@@ -1732,7 +1848,7 @@
 
       this.send({ action: 'self-reply', owner, postId, delta: 1, currentCount }).then(res => {
         if (!this.dead && res?.ok && res.entry && owner === this.owner) {
-          this.entryCache.set(postId, res.entry);
+          this.rememberEntry(postId, res.entry);
         }
       });
     }
@@ -1743,8 +1859,10 @@
       if (sender?.id && ownId && sender.id !== ownId) return;
 
       if (message.action === 'cleared') {
+        // One account's visits, or everyone's: this tab's own notes about its threads go too.
+        this.clearThreadUiStates(message.owner);
+        if (message.owner && message.owner !== this.owner) return;
         this.entryCache.clear();
-        this.clearThreadUiStates();
         this.clearAllFeedBadges();
         if (this.session) {
           this.session.previousVisit = 0;
@@ -1756,13 +1874,14 @@
           this.mountOrUpdateBar();
           this.applyThreadHighlights();
         }
+        this.scheduleScan();
         return;
       }
 
       if (message.action === 'updated' && message.owner === this.owner && message.postId && message.entry) {
-        this.entryCache.set(message.postId, message.entry);
+        this.rememberEntry(message.postId, message.entry);
         if (this.settings.unreadComments && (this.settings.unreadFeedBadge || (this.settings.unreadDimVisited && this.settings.unreadDimVisited !== 'off'))) {
-          this.scanFeedCards();
+          this.scheduleScan();
         }
       }
     }
@@ -1787,20 +1906,8 @@
       this.emptyNotice?.remove();
       this.emptyNotice = null;
 
-      this.doc.documentElement?.removeAttribute('data-rt-unread-only-new');
-      for (const c of this.doc.querySelectorAll('shreddit-comment[data-rt-unread-comment], shreddit-comment[data-rt-unread-focus], shreddit-comment[data-rt-unread-keep], shreddit-comment[data-rt-unread-filter-hidden], shreddit-comment[data-rt-unread-ancestor]')) {
-        c.removeAttribute('data-rt-unread-comment');
-        c.removeAttribute('data-rt-unread-focus');
-        c.removeAttribute('data-rt-unread-keep');
-        c.removeAttribute('data-rt-unread-filter-hidden');
-        c.removeAttribute('data-rt-unread-ancestor');
-      }
-      for (const b of this.doc.querySelectorAll('[data-rt-unread-body]')) {
-        b.removeAttribute('data-rt-unread-body');
-      }
-      for (const pill of this.doc.querySelectorAll('[data-rt-unread-pill="true"], [data-rt-unread-collapsed="true"]')) {
-        pill.remove();
-      }
+      this.postEl = null;
+      this.clearThreadMarks();
     }
 
     teardownAll() {
@@ -1811,6 +1918,7 @@
       for (const t of this.retryTimers) clearTimeout(t);
       this.retryTimers.clear();
       this.teardownThread();
+      this.routeKey = '';
       this.clearAllFeedBadges();
       adoptCss(this.doc, 'rt-unread-theme', '');
     }
@@ -1824,6 +1932,7 @@
       this.doc.removeEventListener('submit', this.onComposerSubmit, true);
       this.doc.removeEventListener('click', this.onComposerSubmit, true);
       this.doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
+      this.doc.removeEventListener('visibilitychange', this.onVisible);
       this.win.removeEventListener('pageshow', this.onPageShow);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);

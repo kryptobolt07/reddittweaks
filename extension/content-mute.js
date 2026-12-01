@@ -11,6 +11,8 @@
   if (!Model) return;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const CARDS = 'shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card';
+  const UNITS = CARDS + ', shreddit-profile-comment, shreddit-comment';
   const MENU_ROW_CLS = 'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
   function normalizeSettings(raw) {
@@ -187,8 +189,10 @@
   }
 
   function defaultSend(message) {
-    if (!globalThis.chrome?.runtime?.sendMessage) return Promise.resolve({ ok: false });
-    return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-mutes', ...message })).catch(() => ({ ok: false }));
+    // After an extension update the page keeps this script without its runtime, and sending throws.
+    if (!globalThis.chrome?.runtime?.id) return Promise.resolve({ ok: false });
+    try { return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-mutes', ...message })).catch(() => ({ ok: false })); }
+    catch { return Promise.resolve({ ok: false }); }
   }
 
   class Controller {
@@ -201,6 +205,14 @@
       this.settings = normalizeSettings({});
       this.store = Model.normalizeStore(null);
       this.compiled = Model.compileRules(this.store);
+
+      this.storeLoaded = false;
+      this.storePromise = null;
+      this.nextExpiry = 0;
+      this.applied = new WeakSet(); // comments carrying anything of ours
+      this.openPost = null;
+      this.hiddenPending = false;
+      this.peekSync = 0;
 
       this.peekActive = false;
       this.revealedComments = new WeakSet();
@@ -225,6 +237,11 @@
       doc.addEventListener('toggle', this.onDetailsToggle, true);
       doc.addEventListener('pointerdown', this.onPointerDownMenu, true);
       win.addEventListener('hashchange', this.onHashChange);
+      this.onVisible = () => { if (!this.doc.hidden && this.hiddenPending) { this.hiddenPending = false; this.scheduleScan(); } };
+      // A page kept for Back missed every change to the rules while it was away.
+      this.onPageShow = event => { if (event?.persisted && this.settings.contentMuting) this.loadStore(true).then(() => this.scheduleScan()); };
+      doc.addEventListener('visibilitychange', this.onVisible);
+      win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
@@ -239,30 +256,54 @@
 
       if (observe) {
         if (globalThis.RTCore?.observer && doc === document) {
-          this.unsubs.push(globalThis.RTCore.observer.subscribe(() => this.scheduleScan()));
+          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => this.onMutations(added, removed)));
         } else if (typeof win.MutationObserver === 'function') {
-          this.mo = new win.MutationObserver(() => this.scheduleScan());
+          this.mo = new win.MutationObserver(records => {
+            const added = [], removed = [];
+            for (const r of records) {
+              for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) added.push(n);
+              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
+            }
+            if (added.length || removed.length) this.onMutations(added, removed);
+          });
           this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
         }
       }
 
       const loadSettings = readSettings ? Promise.resolve(readSettings()).catch(() => ({})) : Promise.resolve({});
-      const loadStore = Promise.resolve(this.readStoreFn()).catch(() => null);
-      this.ready = Promise.all([loadSettings, loadStore]).then(([s, store]) => {
-        if (store) this.setStore(store, { scan: false });
+      this.ready = loadSettings.then(async s => {
         const configured = this.configure(s || {});
+        if (this.settings.contentMuting) await this.loadStore();
         this.checkManagerFragment();
         return configured;
+      });
+    }
+
+    // The rules are read once, when muting is on or the manager opens; a page with muting off never asks for them.
+    loadStore(fresh = false) {
+      if (this.storeLoaded && !fresh) return Promise.resolve(true);
+      if (fresh) this.storePromise = null;
+      return this.storePromise ||= Promise.resolve().then(() => this.readStoreFn()).catch(() => null).then(store => {
+        this.storePromise = null;
+        if (this.dead || !store) return false;
+        this.setStore(store, { scan: true });
+        return true;
       });
     }
 
     setStore(rawStore, { scan = true } = {}) {
       if (this.dead) return;
       this.store = Model.normalizeStore(rawStore, { pruneExpired: true, now: Date.now() });
-      this.compiled = Model.compileRules(this.store, Date.now());
+      this.storeLoaded = true;
+      this.compileStore();
       if (scan && this.settings.contentMuting) {
         this.applyAll();
       }
+    }
+
+    compileStore() {
+      this.compiled = Model.compileRules(this.store, Date.now());
+      this.nextExpiry = this.store.rules.reduce((soonest, r) => r.expiresAt > 0 && (!soonest || r.expiresAt < soonest) ? r.expiresAt : soonest, 0);
     }
 
     configure(raw) {
@@ -272,17 +313,11 @@
       this.settings = next;
 
       if (!next.contentMuting) {
-        this.teardownAll();
+        if (prev.contentMuting) this.teardownAll();
         return next;
       }
 
-      // Reload rules from worker when toggled from off -> on
-      if (!prev.contentMuting && next.contentMuting && !this.store.rules.length) {
-        Promise.resolve(this.readStoreFn()).then(store => {
-          if (!this.dead && store) this.setStore(store, { scan: true });
-        }, () => {});
-      }
-
+      if (!this.storeLoaded) this.loadStore();
       this.applyAll();
       return next;
     }
@@ -292,7 +327,11 @@
       const nextKey = (this.win.location?.pathname || '') + (this.win.location?.search || '');
       if (nextKey !== this.lastRouteKey) {
         this.lastRouteKey = nextKey;
-        this.setPeek(false, { rescan: false });
+        // Muted posts being shown stay on screen with the outgoing feed until Reddit replaces it.
+        const outgoing = this.peekActive && this.peekBar?.isConnected ? this.peekBar : null;
+        if (outgoing && this.doc.querySelector('shreddit-feed [data-rt-muted="true"]') && postIdFromPath(this.win.location?.pathname || '')) this.peekLeaving = this.doc.querySelector('shreddit-feed');
+        else this.setPeek(false, { rescan: false });
+        this.openPost = null;
         this.openPostBanner?.remove();
         this.openPostBanner = null;
         this.peekBar?.remove();
@@ -312,8 +351,30 @@
       if (this.settings.contentMuting) this.scheduleScan();
     }
 
+    onMutations(added, removed) {
+      if (this.dead || !this.settings.contentMuting) return;
+      if (this.peekLeaving && !this.peekLeaving.isConnected) { this.peekLeaving = null; this.setPeek(false, { rescan: false }); }
+      if (this.doc.hidden) { this.hiddenPending = true; return; }
+      if (this.nextExpiry && Date.now() >= this.nextExpiry) { this.applyAll(); return; }
+      if (!this.compiled.active.length) return;
+      const found = new Set();
+      let gone = false;
+      for (const root of added || []) {
+        // A post or comment, what is inside one that was already here (its text arriving later), or a batch of them.
+        const host = root.closest?.(UNITS);
+        if (host && !root.closest('[data-rt-ui="mute-placeholder"], .rt-mute-meta-chip')) found.add(host);
+        if (root.firstElementChild) for (const unit of root.querySelectorAll(UNITS)) found.add(unit);
+        if (root.matches?.('shreddit-comment-tree, shreddit-feed, .rt-community-controls, [data-rt-ui="unread-bar"]') || root.querySelector?.('shreddit-comment-tree, shreddit-feed, .rt-community-controls')) gone = true;
+      }
+      if (this.peekBar && !gone) for (const node of removed || []) if (node.matches?.('[data-rt-muted], [data-rt-muted-comment], .rt-mute-peek-bar') || node.querySelector?.('[data-rt-muted], [data-rt-muted-comment], .rt-mute-peek-bar')) { gone = true; break; }
+      if (found.size) this.applyTo(found);
+      else if (gone) this.refreshPeekBar();
+    }
+
     scheduleScan() {
-      if (this.scanFrame || this.dead || !this.settings.contentMuting) return;
+      if (this.dead || !this.settings.contentMuting) return;
+      if (this.doc.hidden) { this.hiddenPending = true; return; }
+      if (this.scanFrame) return;
       const raf = this.win.requestAnimationFrame || (fn => this.win.setTimeout(fn, 16));
       this.scanFrame = raf(() => {
         this.scanFrame = 0;
@@ -321,119 +382,94 @@
       });
     }
 
+    // Every post and comment on the page: a new page, rule or setting. Changes to the page go through applyTo().
     applyAll() {
       if (this.dead || !this.settings.contentMuting) return;
-      // Recompile if any rule has an expiry timestamp that may have passed
-      const now = Date.now();
-      if (this.store.rules.some(r => r.expiresAt > 0 && r.expiresAt <= now)) {
-        this.compiled = Model.compileRules(this.store, now);
+      if (this.nextExpiry && Date.now() >= this.nextExpiry) {
+        this.store = Model.normalizeStore(this.store, { pruneExpired: true, now: Date.now() });
+        this.compileStore();
       }
+      const any = this.compiled.active.length || this.peekBar || this.openPostBanner || this.doc.querySelector('[data-rt-muted], [data-rt-muted-comment]');
+      if (!any) return;
+      this.openPost = null;
+      this.applyTo(this.doc.querySelectorAll(UNITS));
+    }
 
+    applyTo(units) {
       const pathname = this.win.location?.pathname || '';
-      const ctxSub = contextSubredditFromPath(pathname);
-      const profileUser = profileUserFromPath(pathname);
-      const openPostId = postIdFromPath(pathname);
-      const permCid = permalinkCommentId(pathname);
-
-      let mutedPostCount = 0;
-      let mutedCommentCount = 0;
+      const where = {
+        ctxSub: contextSubredditFromPath(pathname),
+        profileUser: profileUserFromPath(pathname),
+        openPostId: postIdFromPath(pathname),
+        permCid: permalinkCommentId(pathname)
+      };
       let changed = false;
-
-      // 1. Evaluate posts (feeds, search results, profile/archive cards)
-      const cards = this.doc.querySelectorAll('shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card');
-      let openPostMatched = null;
-      let openPostEl = null;
-
-      for (const card of cards) {
-        if (!card.isConnected) continue;
-        const meta = extractPostMeta(card, this.settings.muteHidePostBody, profileUser);
-        const isOpenPost = Boolean(openPostId && meta.id === openPostId && !card.closest('shreddit-feed'));
-
-        const hit = Model.matchPost(this.compiled, meta, {
-          includeBody: this.settings.muteHidePostBody,
-          contextSubreddit: ctxSub
-        });
-
-        if (isOpenPost) {
-          // NEVER hide the currently open post page! Show a non-destructive notice instead.
-          const unit = card.closest('article') || card;
-          if (unit.hasAttribute('data-rt-muted')) {
-            unit.removeAttribute('data-rt-muted');
-            unit.removeAttribute('data-rt-muted-reason');
-            changed = true;
-          }
-          if (hit && !this.dismissedBanners.has(openPostId)) {
-            openPostMatched = hit;
-            openPostEl = card;
-          }
-          continue;
-        }
-
-        const unit = (card.tagName === 'SHREDDIT-POST' && card.closest('article')) || card;
-        if (hit) {
-          mutedPostCount++;
-          if (unit.getAttribute('data-rt-muted') !== 'true') {
-            unit.setAttribute('data-rt-muted', 'true');
-            unit.setAttribute('data-rt-muted-reason', hit.reason);
-            changed = true;
-          }
-          if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
-        } else if (unit.hasAttribute('data-rt-muted')) {
-          unit.removeAttribute('data-rt-muted');
-          unit.removeAttribute('data-rt-muted-reason');
-          globalThis.RTSmoothScroll?.reveal?.(unit);
-          changed = true;
-        }
+      for (const unit of units) {
+        if (!unit.isConnected) continue;
+        const did = unit.localName === 'shreddit-comment' ? this.applyComment(unit, where)
+          : unit.localName === 'shreddit-profile-comment' ? this.applyProfileComment(unit, where)
+          : this.applyPost(unit, where);
+        if (did) changed = true;
       }
+      this.syncOpenPostBanner(this.openPost?.card, where.openPostId, this.openPost?.hit);
+      const counts = this.refreshPeekBar();
+      if (changed) this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied', { detail: counts }));
+    }
 
-      this.syncOpenPostBanner(openPostEl, openPostId, openPostMatched);
-
-      // 2. Evaluate profile comments (<shreddit-profile-comment> on /user/<name>/ feeds)
-      const profileComments = this.doc.querySelectorAll('shreddit-profile-comment');
-      for (const pComment of profileComments) {
-        if (!pComment.isConnected) continue;
-        const meta = extractProfileCommentMeta(pComment, profileUser, ctxSub);
-        const hit = Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
-        const unit = pComment.closest('article') || pComment;
-        if (hit) {
-          mutedPostCount++;
-          if (unit.getAttribute('data-rt-muted') !== 'true') {
-            unit.setAttribute('data-rt-muted', 'true');
-            unit.setAttribute('data-rt-muted-reason', hit.reason);
-            changed = true;
-          }
-          if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
-        } else if (unit.hasAttribute('data-rt-muted')) {
-          unit.removeAttribute('data-rt-muted');
-          unit.removeAttribute('data-rt-muted-reason');
-          globalThis.RTSmoothScroll?.reveal?.(unit);
-          changed = true;
-        }
+    setHidden(unit, hit) {
+      if (hit) {
+        if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
+        if (unit.getAttribute('data-rt-muted') === 'true' && unit.getAttribute('data-rt-muted-reason') === hit.reason) return false;
+        unit.setAttribute('data-rt-muted', 'true');
+        unit.setAttribute('data-rt-muted-reason', hit.reason);
+        return true;
       }
+      if (!unit.hasAttribute('data-rt-muted')) return false;
+      unit.removeAttribute('data-rt-muted');
+      unit.removeAttribute('data-rt-muted-reason');
+      globalThis.RTSmoothScroll?.reveal?.(unit);
+      return true;
+    }
 
-      // 3. Evaluate thread comments (<shreddit-comment> on post pages)
-      const comments = this.doc.querySelectorAll('shreddit-comment');
-      for (const comment of comments) {
-        if (!comment.isConnected) continue;
-        const meta = extractCommentMeta(comment, ctxSub);
-        const hit = Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
-
-        if (!hit || this.revealedComments.has(comment)) {
-          if (this.restoreComment(comment)) changed = true;
-          continue;
-        }
-
-        mutedCommentCount++;
-        const isTargetPermalink = Boolean(permCid && meta.thingId === permCid);
-        if (this.applyCommentMute(comment, hit, { isTargetPermalink })) changed = true;
+    applyPost(card, { ctxSub, profileUser, openPostId }) {
+      const meta = extractPostMeta(card, this.settings.muteHidePostBody, profileUser);
+      const hit = Model.matchPost(this.compiled, meta, {
+        includeBody: this.settings.muteHidePostBody,
+        contextSubreddit: ctxSub,
+        contextUser: profileUser
+      });
+      if (openPostId && meta.id === openPostId && !card.closest('shreddit-feed')) {
+        // NEVER hide the currently open post page! Show a non-destructive notice instead.
+        this.openPost = hit && !this.dismissedBanners.has(openPostId) ? { card, hit } : null;
+        return this.setHidden(card.closest('article') || card, null);
       }
+      return this.setHidden((card.tagName === 'SHREDDIT-POST' && card.closest('article')) || card, hit);
+    }
 
-      this.syncPeekBar(openPostId ? mutedCommentCount : mutedPostCount, Boolean(openPostId));
-      if (changed) {
-        this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied', {
-          detail: { mutedPostCount, mutedCommentCount }
-        }));
+    applyProfileComment(el, { ctxSub, profileUser }) {
+      const hit = Model.matchComment(this.compiled, extractProfileCommentMeta(el, profileUser, ctxSub), { contextSubreddit: ctxSub, contextUser: profileUser });
+      return this.setHidden(el.closest('article') || el, hit);
+    }
+
+    applyComment(comment, { ctxSub, permCid }) {
+      const meta = extractCommentMeta(comment, ctxSub);
+      const hit = Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
+      if (!hit || this.revealedComments.has(comment)) {
+        // Most comments match nothing and carry nothing of ours: there is nothing to look for in them.
+        return this.applied.has(comment) ? this.restoreComment(comment) : false;
       }
+      this.applied.add(comment);
+      return this.applyCommentMute(comment, hit, { isTargetPermalink: Boolean(permCid && meta.thingId === permCid) });
+    }
+
+    refreshPeekBar() {
+      const onPost = Boolean(postIdFromPath(this.win.location?.pathname || ''));
+      let mutedPostCount = 0, mutedCommentCount = 0;
+      for (const el of this.doc.querySelectorAll('[data-rt-muted="true"], [data-rt-muted-comment]')) {
+        if (el.localName === 'shreddit-comment') mutedCommentCount++; else mutedPostCount++;
+      }
+      this.syncPeekBar(onPost ? mutedCommentCount : mutedPostCount, onPost);
+      return { mutedPostCount, mutedCommentCount };
     }
 
     applyCommentMute(comment, hit, { isTargetPermalink = false } = {}) {
@@ -443,18 +479,19 @@
       if (isTargetPermalink && action === 'hide') action = 'placeholder';
 
       const details = directDetails(comment);
+      const mark = kind => {
+        if (comment.getAttribute('data-rt-muted-comment') === kind && comment.getAttribute('data-rt-muted-reason') === hit.reason) return false;
+        comment.setAttribute('data-rt-muted-comment', kind);
+        comment.setAttribute('data-rt-muted-reason', hit.reason);
+        return true;
+      };
       let changed = false;
 
-      if (action === 'hide' && replies !== 'keep') {
+      if ((action === 'hide' && replies !== 'keep') || (action === 'placeholder' && replies === 'hide' && !isTargetPermalink)) {
         this.removeCommentPlaceholder(comment);
         this.removeCommentMetaChip(comment);
         comment.removeAttribute('data-rt-muted-comment');
-        if (comment.getAttribute('data-rt-muted') !== 'true') {
-          comment.setAttribute('data-rt-muted', 'true');
-          comment.setAttribute('data-rt-muted-reason', hit.reason);
-          changed = true;
-        }
-        return changed;
+        return this.setHidden(comment, hit);
       }
 
       if (comment.hasAttribute('data-rt-muted')) {
@@ -465,37 +502,20 @@
 
       if (action === 'collapse' || (action === 'placeholder' && replies === 'collapse')) {
         this.removeCommentPlaceholder(comment);
-        comment.removeAttribute('data-rt-muted-comment');
         if (details && details.open) {
           details.open = false;
           details.removeAttribute('open');
           this.autoCollapsedComments.add(comment);
           changed = true;
         }
+        if (mark('collapsed')) changed = true;
         this.ensureCommentMetaChip(comment, `Muted (${hit.reason})`);
-        return changed;
-      }
-
-      // Placeholder mode (or hide + keep replies)
-      if (action === 'placeholder' && replies === 'hide' && !isTargetPermalink) {
-        this.removeCommentPlaceholder(comment);
-        this.removeCommentMetaChip(comment);
-        comment.removeAttribute('data-rt-muted-comment');
-        if (comment.getAttribute('data-rt-muted') !== 'true') {
-          comment.setAttribute('data-rt-muted', 'true');
-          comment.setAttribute('data-rt-muted-reason', hit.reason);
-          changed = true;
-        }
         return changed;
       }
 
       // Hide only this comment's body/actionRow via placeholder while keeping #comment-children intact!
       this.removeCommentMetaChip(comment);
-      if (comment.getAttribute('data-rt-muted-comment') !== 'placeholder') {
-        comment.setAttribute('data-rt-muted-comment', 'placeholder');
-        comment.setAttribute('data-rt-muted-reason', hit.reason);
-        changed = true;
-      }
+      if (mark('placeholder')) changed = true;
       this.ensureCommentPlaceholder(comment, hit.reason);
       return changed;
     }
@@ -520,6 +540,7 @@
           event.stopPropagation();
           this.revealedComments.add(comment);
           this.restoreComment(comment);
+          this.refreshPeekBar();
           this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied'));
         });
         bar.append(muteIconSvg(this.doc, 15), label, btn);
@@ -555,6 +576,7 @@
 
     restoreComment(comment) {
       let changed = false;
+      this.applied.delete(comment);
       if (comment.hasAttribute('data-rt-muted')) {
         comment.removeAttribute('data-rt-muted');
         comment.removeAttribute('data-rt-muted-reason');
@@ -588,7 +610,8 @@
         // User manually expanded a mute-collapsed comment; respect their choice for this view!
         this.autoCollapsedComments.delete(comment);
         this.revealedComments.add(comment);
-        this.removeCommentMetaChip(comment);
+        this.restoreComment(comment);
+        this.refreshPeekBar();
       }
     }
 
@@ -628,7 +651,7 @@
       if (!this.settings.muteShowPeek || count <= 0) {
         this.peekBar?.remove();
         this.peekBar = null;
-        if (count <= 0 && this.peekActive) this.setPeek(false, { rescan: false });
+        if (count <= 0 && this.peekActive && !this.peekLeaving) this.setPeek(false, { rescan: false });
         return;
       }
 
@@ -666,11 +689,11 @@
       const showBtn = this.peekBar.querySelector('[data-rt-mute-peek-toggle]');
       this.peekBar.dataset.active = this.peekActive ? 'true' : 'false';
       if (label) {
-        label.textContent = this.peekActive
-          ? `Showing ${count} muted ${noun}`
-          : `${count} muted ${noun}`;
+        const text = this.peekActive ? `Showing ${count} muted ${noun}` : `${count} muted ${noun}`;
+        if (label.textContent !== text) label.textContent = text;
       }
-      if (showBtn) showBtn.textContent = this.peekActive ? 'Hide' : 'Show';
+      const action = this.peekActive ? 'Hide' : 'Show';
+      if (showBtn && showBtn.textContent !== action) showBtn.textContent = action;
 
       if (controlsRow) {
         if (this.peekBar.parentElement !== controlsRow) controlsRow.append(this.peekBar);
@@ -681,6 +704,7 @@
 
     setPeek(active, { rescan = true } = {}) {
       this.peekActive = Boolean(active);
+      this.peekLeaving = null;
       if (this.peekActive) {
         this.doc.documentElement.setAttribute('data-rt-mute-peek', 'true');
         for (const el of this.doc.querySelectorAll('[data-rt-muted="true"]')) {
@@ -708,6 +732,8 @@
         const portal = this.doc.querySelector('#post-overflow-menu-bottom-sheet') || menu;
         const slot = portal.querySelector('[slot="devvit-context-actions"]');
         if (!slot) return;
+        // On phones every post shares one sheet: a row left from another post would mute that post's author.
+        for (const item of slot.querySelectorAll('[data-rt-ui="mute-menu-action"]')) if (item.dataset.rtMutePost !== meta.id) item.remove();
         const author = Model.normalizeUsername(meta.author);
         if (author && !slot.querySelector('[data-rt-menu-action="mute-author"]')) {
           const item = this.buildMenuAction('mute-author', `Mute u/${author}`, () => this.quickMute({
@@ -715,6 +741,7 @@
             pattern: author,
             targets: ['title', 'comment']
           }));
+          item.dataset.rtMutePost = meta.id;
           slot.append(item);
         }
         const ctxSub = contextSubredditFromPath(this.win.location?.pathname || '');
@@ -724,6 +751,7 @@
             pattern: meta.subreddit,
             targets: ['title']
           }));
+          item.dataset.rtMutePost = meta.id;
           slot.append(item);
         }
         globalThis.RTPostMenuDOM?.reconcile?.(slot);
@@ -778,8 +806,6 @@
     showUndoToast(rule) {
       this.toast?.remove();
       clearTimeout(this.toastTimer);
-      for (const t of this.routeTimers) clearTimeout(t);
-      this.routeTimers.clear();
       const toast = this.doc.createElement('div');
       toast.className = 'rt-mute-toast';
       toast.setAttribute('data-rt-ui', 'mute-toast');
@@ -794,8 +820,6 @@
       undo.textContent = 'Undo';
       undo.addEventListener('click', async () => {
         clearTimeout(this.toastTimer);
-      for (const t of this.routeTimers) clearTimeout(t);
-      this.routeTimers.clear();
         toast.remove();
         this.toast = null;
         const res = await this.send({ action: 'remove-rule', id: rule.id });
@@ -929,6 +953,7 @@
         matchMode: 'word',
         scope: 'everywhere',
         expiry: 'never',
+        expiresAt: 0,
         targets: new Set(['title', 'comment']),
         subreddits: [],
         allowlist: [...(this.store.allowlistSubreddits || [])]
@@ -937,7 +962,7 @@
       const KIND_LABELS = { keyword: 'Keyword', user: 'User (u/)', subreddit: 'Community (r/)', domain: 'Domain', flair: 'Post flair' };
       const MODE_LABELS = { word: 'Whole word', contains: 'Contains', regex: 'Safe regex' };
       const SCOPE_LABELS = { everywhere: 'Everywhere', onlyOn: 'Only in communities', everywhereBut: 'Except in communities' };
-      const EXPIRY_LABELS = { never: 'Permanent', '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
+      const EXPIRY_LABELS = { keep: 'Keep its end date', never: 'Permanent', '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
 
       const controls = {};
       const makeChoiceField = (name, labelText, iconName, initialLabel) => {
@@ -1058,6 +1083,8 @@
 
       const controller = new AbortController();
       const mState = { dialog, card, media, onMedia, controller, patternInput, popup: null, controls, historyEntries: null };
+      // Rules are not read while muting is off: the list fills in when they arrive.
+      mState.sync = () => { if (this.manager !== mState) return; draft.allowlist = [...(this.store.allowlistSubreddits || [])]; syncDraftUI(); renderRuleList(); };
       this.manager = mState;
 
       const setMsg = (msg, isError = false) => {
@@ -1116,7 +1143,7 @@
         renderChips(allowChips, draft.allowlist, async sub => {
           draft.allowlist = draft.allowlist.filter(s => s !== sub);
           syncDraftUI();
-          const res = await this.send({ action: 'save-store', store: { ...this.store, allowlistSubreddits: draft.allowlist } });
+          const res = await this.send({ action: 'set-allowlist', subreddits: draft.allowlist });
           if (res?.ok && res.store) this.setStore(res.store, { scan: true });
         });
 
@@ -1131,6 +1158,7 @@
         draft.matchMode = 'word';
         draft.scope = 'everywhere';
         draft.expiry = 'never';
+        draft.expiresAt = 0;
         draft.targets = new Set(['title', 'comment']);
         draft.subreddits = [];
         patternInput.value = '';
@@ -1155,9 +1183,9 @@
           chk.checked = rule.enabled;
           chk.setAttribute('aria-label', `Enable ${Model.reasonLabel(rule)}`);
           chk.addEventListener('change', async () => {
-            const nextRules = this.store.rules.map(r => r.id === rule.id ? { ...r, enabled: chk.checked } : r);
-            const res = await this.send({ action: 'save-store', store: { ...this.store, rules: nextRules } });
+            const res = await this.send({ action: 'toggle-rule', id: rule.id, enabled: chk.checked });
             if (res?.ok && res.store) { this.setStore(res.store, { scan: true }); renderRuleList(); }
+            else { chk.checked = !chk.checked; setMsg(res?.error || 'Could not update the rule.', true); }
           });
 
           const copy = make('div', 'rt-mute-list-copy');
@@ -1179,7 +1207,8 @@
             draft.kind = rule.kind;
             draft.matchMode = rule.matchMode || 'word';
             draft.scope = rule.scope || 'everywhere';
-            draft.expiry = 'never';
+            draft.expiresAt = rule.expiresAt > 0 ? rule.expiresAt : 0;
+            draft.expiry = draft.expiresAt ? 'keep' : 'never';
             draft.targets = new Set(rule.targets?.length ? rule.targets : ['title', 'comment']);
             draft.subreddits = rule.kind === 'subreddit' ? [rule.pattern] : [...(rule.subreddits || [])];
             patternInput.value = rule.kind === 'subreddit' ? '' : rule.pattern;
@@ -1220,7 +1249,7 @@
         if (!isCommunityPicker) {
           const map = name === 'kind' ? KIND_LABELS : name === 'matchMode' ? MODE_LABELS : name === 'scope' ? SCOPE_LABELS : EXPIRY_LABELS;
           const current = draft[name];
-          const entries = Object.entries(map);
+          const entries = Object.entries(map).filter(([val]) => val !== 'keep' || draft.expiresAt > 0);
           const pickValue = val => {
             draft[name] = val;
             syncDraftUI();
@@ -1274,7 +1303,7 @@
           if (isAllowlist) {
             draft.allowlist = next;
             syncDraftUI();
-            const res = await this.send({ action: 'save-store', store: { ...this.store, allowlistSubreddits: next } });
+            const res = await this.send({ action: 'set-allowlist', subreddits: next });
             if (res?.ok && res.store) this.setStore(res.store, { scan: true });
           } else {
             draft.subreddits = next;
@@ -1458,18 +1487,25 @@
 
       const handleSaveRule = async () => {
         const exp = Model.EXPIRY_PRESETS.find(p => p.id === draft.expiry);
-        const expiresAt = exp && exp.ms > 0 ? Date.now() + exp.ms : 0;
+        const expiresAt = draft.expiry === 'keep' ? draft.expiresAt : exp && exp.ms > 0 ? Date.now() + exp.ms : 0;
 
         if (draft.kind === 'subreddit') {
           if (!draft.subreddits.length) { setMsg('Select at least one community to mute.', true); return; }
           let added = 0;
-          for (const sub of draft.subreddits) {
+          const editing = draft.editId;
+          const [first, ...more] = draft.subreddits;
+          if (editing) {
+            const res = await this.send({ action: 'update-rule', id: editing, patch: { kind: 'subreddit', pattern: first, scope: 'everywhere', subreddits: [], unless: '', expiresAt } });
+            if (!res?.ok) { setMsg(res?.error || 'Could not save rule.', true); return; }
+            if (res.store) this.setStore(res.store, { scan: true });
+          }
+          for (const sub of editing ? more : draft.subreddits) {
             const res = await this.send({ action: 'add-rule', rule: { kind: 'subreddit', pattern: sub, targets: ['title'], expiresAt } });
             if (res?.ok && res.store) { this.setStore(res.store, { scan: true }); added++; }
           }
           resetDraft();
           renderRuleList();
-          setMsg(`Added ${added} community mute rule${added === 1 ? '' : 's'}.`);
+          setMsg(editing ? 'Rule updated.' : `Added ${added} community mute rule${added === 1 ? '' : 's'}.`);
           return;
         }
 
@@ -1496,7 +1532,7 @@
           expiresAt
         };
         const res = draft.editId
-          ? await this.send({ action: 'save-store', store: { ...this.store, rules: this.store.rules.map(r => r.id === draft.editId ? Model.normalizeRule({ ...r, ...rulePayload }) || r : r) } })
+          ? await this.send({ action: 'update-rule', id: draft.editId, patch: rulePayload })
           : await this.send({ action: 'add-rule', rule: rulePayload });
 
         if (!res?.ok) { setMsg(res?.error || 'Could not save rule.', true); return; }
@@ -1516,15 +1552,13 @@
         const f = importFile.files?.[0];
         if (!f) return;
         const text = await f.text().catch(() => '');
-        const parsed = Model.importResFilteReddit(text);
-        if (!parsed.ok) { setMsg(parsed.error, true); return; }
-        const merged = Model.mergeImportedRules(this.store, parsed.rules);
-        const res = await this.send({ action: 'save-store', store: merged.store });
-        if (res?.ok && res.store) {
+        const res = await this.send({ action: 'import-res', text });
+        if (!res?.ok) { setMsg(res?.error || 'Could not import these rules.', true); return; }
+        if (res.store) {
           this.setStore(res.store, { scan: true });
           renderRuleList();
-          const skipNote = parsed.skipped ? ` (${parsed.skipped} unsupported/unsafe skipped)` : '';
-          setMsg(`Imported ${merged.added} RES rule${merged.added === 1 ? '' : 's'}${skipNote}.`);
+          const skipNote = res.skipped ? ` (${res.skipped} unsupported/unsafe skipped)` : '';
+          setMsg(`Imported ${res.added} RES rule${res.added === 1 ? '' : 's'}${skipNote}.`);
         }
       });
 
@@ -1539,6 +1573,7 @@
 
       syncDraftUI();
       renderRuleList();
+      if (!this.storeLoaded) this.loadStore().then(ok => { if (!ok) setMsg('Your rules could not be loaded. Close this and try again.', true); mState.sync(); });
       try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
       patternInput.focus({ preventScroll: true });
       return mState;
@@ -1550,7 +1585,10 @@
       if (sender?.id && ownId && sender.id !== ownId) return;
 
       if (message?.scope === 'rt-mutes' && message.action === 'rules-changed' && message.store) {
+        // Off and never read: nothing to keep up to date.
+        if (!this.settings.contentMuting && !this.storeLoaded) return;
         this.setStore(message.store, { scan: true });
+        this.manager?.sync?.();
         return;
       }
 
@@ -1599,9 +1637,9 @@
         el.removeAttribute('data-rt-muted-reason');
         globalThis.RTSmoothScroll?.reveal?.(el);
       }
-      for (const comment of this.doc.querySelectorAll('shreddit-comment')) {
-        this.restoreComment(comment);
-      }
+      for (const comment of this.doc.querySelectorAll('shreddit-comment')) if (this.applied.has(comment)) this.restoreComment(comment);
+      this.openPost = null;
+      this.peekLeaving = null;
       for (const item of this.doc.querySelectorAll('[data-rt-ui="mute-menu-action"]')) {
         item.remove();
       }
@@ -1618,6 +1656,8 @@
       this.doc.removeEventListener('toggle', this.onDetailsToggle, true);
       this.doc.removeEventListener('pointerdown', this.onPointerDownMenu, true);
       this.win.removeEventListener('hashchange', this.onHashChange);
+      this.doc.removeEventListener('visibilitychange', this.onVisible);
+      this.win.removeEventListener('pageshow', this.onPageShow);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
       }

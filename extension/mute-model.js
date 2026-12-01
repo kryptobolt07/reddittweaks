@@ -11,6 +11,8 @@
   const MAX_SUBS_PER_RULE = 50;
   const MAX_ALLOWLIST_SUBS = 100;
   const MAX_SCAN_CHARS = 12000;
+  const MAX_REGEX_CHARS = 2000;
+  const SLOW_REGEX_MS = 50;
 
   const KINDS = Object.freeze(['keyword', 'user', 'subreddit', 'domain', 'flair']);
   const MATCH_MODES = Object.freeze(['word', 'contains', 'regex']);
@@ -74,8 +76,11 @@
     return DOMAIN_RE.test(clean) ? clean : '';
   }
 
-  // Static ReDoS safety validator: rejects nested quantifiers, backreferences, lookarounds,
-  // and repeated unbounded wildcards before constructing a RegExp.
+  // Static ReDoS safety validator. A pattern runs on the page's own thread, on every post and comment, and cannot be
+  // interrupted, so it must be unable to backtrack for long: no backreferences or lookarounds, no repeated group that
+  // itself repeats or branches, one open-ended repeat (plus runs of spaces between words), and a bounded number of ways
+  // to match the rest. Anything else is refused with the reason.
+  const MAX_CHOICES = 1000, MAX_CHOICES_WITH_REPEAT = 64;
   function validateSafeRegex(rawPattern) {
     if (typeof rawPattern !== 'string') return { ok: false, error: 'Regex pattern must be text.' };
     let source = rawPattern.trim();
@@ -93,92 +98,87 @@
     }
     if (!source) return { ok: false, error: 'Pattern cannot be empty.' };
 
-    // Reject backreferences (\1..\9, \k<name>) and lookarounds ((?<=, (?<!, (?=, (?!)
-    if (/\\[1-9]|\\k</.test(source)) {
-      return { ok: false, error: 'Backreferences are not allowed in mute regexes.' };
-    }
-    if (/\(\?(?:<=|<!|=|!)/.test(source)) {
-      return { ok: false, error: 'Lookahead and lookbehind assertions are not allowed in mute regexes.' };
-    }
+    const fail = error => ({ ok: false, error });
+    const root = { group: false, quantified: false, alternatives: 1 };
+    const stack = [root];
+    const top = () => stack[stack.length - 1];
+    let atom = null; // what a quantifier would apply to: {text, frame?}
+    let choices = 1, openRepeats = 0, spaceRun = false, i = 0;
 
-    // Track parentheses depth and whether each group contains an unbounded quantifier or alternation.
-    const stack = [];
-    let inCharClass = false;
-    let escaped = false;
-    let unboundedWildcards = 0;
-
-    for (let i = 0; i < source.length; i++) {
+    while (i < source.length) {
       const ch = source[i];
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
+      const startsAtom = !'|)*+?{'.includes(ch) || (ch === '{' && !/^\{\d+(?:,\d*)?\}/.test(source.slice(i)));
+      let text = '';
       if (ch === '\\') {
-        escaped = true;
-        continue;
-      }
-      if (inCharClass) {
-        if (ch === ']') inCharClass = false;
-        continue;
-      }
-      if (ch === '[') {
-        inCharClass = true;
-        continue;
-      }
+        const next = source[i + 1];
+        if (next === undefined) return fail('Regex ends with an unfinished escape.');
+        if (/[1-9]/.test(next) || (next === 'k' && source[i + 2] === '<')) return fail('Backreferences are not allowed in mute regexes.');
+        text = ch + next;
+      } else if (ch === '[') {
+        let j = i + 1;
+        if (source[j] === '^') j++;
+        while (j < source.length && source[j] !== ']') j += source[j] === '\\' ? 2 : 1;
+        if (j >= source.length) return fail('Unclosed group or character class in regex.');
+        text = source.slice(i, j + 1);
+      } else if (startsAtom) text = ch;
+
       if (ch === '(') {
-        stack.push({ hasQuantifier: false, hasAlternation: false });
-        continue;
-      }
-      if (ch === '|') {
-        if (stack.length) stack[stack.length - 1].hasAlternation = true;
+        const head = /^\((?:\?(?::|<[A-Za-z_]\w*>|<=|<!|=|!|))?/.exec(source.slice(i))[0];
+        if (/^\(\?(?:<=|<!|=|!)$/.test(head)) return fail('Lookahead and lookbehind assertions are not allowed in mute regexes.');
+        if (head === '(?') return fail('Unsupported group in regex.');
+        stack.push({ group: true, quantified: false, alternatives: 1 });
+        atom = null; spaceRun = false;
+        i += head.length;
         continue;
       }
       if (ch === ')') {
+        if (stack.length === 1) return fail('Unbalanced parentheses in regex.');
         const frame = stack.pop();
-        if (!frame) return { ok: false, error: 'Unbalanced parentheses in regex.' };
-        // Check if this closing group is immediately quantified: )+, )*, ){m,n}
-        const next = source[i + 1];
-        const quantified = next === '+' || next === '*' || next === '{';
-        if (quantified) {
-          if (frame.hasQuantifier) {
-            return { ok: false, error: 'Nested quantifiers are blocked to prevent slow matching (ReDoS).' };
-          }
-          if (frame.hasAlternation && (next === '+' || next === '*' || /^\{\d*,\d*\}/.test(source.slice(i + 1)))) {
-            return { ok: false, error: 'Repeated alternation groups are blocked to prevent slow matching (ReDoS).' };
-          }
-        }
-        // Propagate inner quantifier flag outward to parent groups.
-        if (stack.length && (frame.hasQuantifier || quantified)) {
-          stack[stack.length - 1].hasQuantifier = true;
-        }
+        choices *= frame.alternatives;
+        if (frame.quantified) top().quantified = true;
+        atom = { text: ')', frame };
+        spaceRun = false;
+        i++;
         continue;
       }
-      if (ch === '+' || ch === '*' || ch === '{') {
-        // Check double quantifiers like a++ or a+*
-        if (ch === '+' || ch === '*') {
-          if (i > 0 && source[i - 1] === '.' && (source[i - 2] !== '\\')) {
-            unboundedWildcards++;
-            if (unboundedWildcards >= 2) {
-              return { ok: false, error: 'Multiple unbounded wildcards (.* / .+) are blocked to prevent slow matching.' };
-            }
-          }
-        }
-        if (ch === '{') {
-          const brace = /^\{(\d+)(?:,(\d*))?\}/.exec(source.slice(i));
-          if (brace) {
-            const min = Number(brace[1]);
-            const max = brace[2] === '' ? Infinity : brace[2] != null ? Number(brace[2]) : min;
-            if (min > 100 || (Number.isFinite(max) && max > 100)) {
-              return { ok: false, error: 'Quantifier repetition bounds cannot exceed 100.' };
-            }
-          }
-        }
-        if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+      if (ch === '|') {
+        top().alternatives++;
+        atom = null; spaceRun = false;
+        i++;
+        continue;
       }
+      if (text) {
+        // Two runs of spaces next to each other can share one stretch of text in many ways.
+        if (spaceRun && (/^\\[sWD]$/.test(text) || text === '.' || /^\[(?:\^|.*(?: |\\[sWD]))/.test(text) || text === ' ')) openRepeats += 2;
+        atom = { text };
+        spaceRun = false;
+        i += text.length;
+        continue;
+      }
+
+      // A quantifier.
+      const raw = ch === '{' ? /^\{(\d+)(?:,(\d*))?\}/.exec(source.slice(i)) : null;
+      const min = raw ? Number(raw[1]) : ch === '+' ? 1 : 0;
+      const max = raw ? (raw[2] === undefined ? min : raw[2] === '' ? Infinity : Number(raw[2])) : ch === '?' ? 1 : Infinity;
+      if (!atom) return fail('Nothing to repeat in regex.');
+      if (min > 100 || (Number.isFinite(max) && max > 100)) return fail('Quantifier repetition bounds cannot exceed 100.');
+      i += raw ? raw[0].length : 1;
+      if (source[i] === '?') i++;
+      const repeats = max > 1;
+      if (atom.frame && repeats) {
+        if (atom.frame.quantified) return fail('Nested quantifiers are blocked to prevent slow matching (ReDoS).');
+        if (atom.frame.alternatives > 1) return fail('Repeated alternation groups are blocked to prevent slow matching (ReDoS).');
+      }
+      top().quantified = true;
+      if (max === Infinity) {
+        if (atom.text === '\\s' || atom.text === ' ') spaceRun = true;
+        else openRepeats++;
+      } else choices *= max - min + 1;
+      atom = null;
     }
-    if (inCharClass || stack.length) {
-      return { ok: false, error: 'Unclosed group or character class in regex.' };
-    }
+    if (stack.length > 1) return fail('Unclosed group or character class in regex.');
+    if (openRepeats > 1) return fail('More than one unbounded wildcard (like .* or \\w+) is blocked to prevent slow matching.');
+    if (choices > (openRepeats ? MAX_CHOICES_WITH_REPEAT : MAX_CHOICES)) return fail('This regex has too many optional or alternative parts to match quickly.');
 
     try {
       new RegExp(source, 'i');
@@ -298,7 +298,8 @@
         const check = validateSafeRegex(part);
         if (check.ok) {
           const flags = check.inlineCaseInsensitive || !caseSensitive ? 'i' : '';
-          matchers.push(text => new RegExp(check.source, flags).test(text));
+          const rx = new RegExp(check.source, flags);
+          matchers.push(text => rx.test(text.slice(0, MAX_REGEX_CHARS)));
           continue;
         }
       }
@@ -313,7 +314,15 @@
       const check = validateSafeRegex(rule.pattern);
       if (!check.ok) return null;
       const rx = new RegExp(check.source, rule.caseSensitive ? '' : 'i');
-      return text => rx.test(text);
+      // A last guard: a rule that was slow once is left out on this page from then on.
+      let slow = false;
+      return text => {
+        if (slow) return false;
+        const started = Date.now();
+        const hit = rx.test(text.slice(0, MAX_REGEX_CHARS));
+        if (Date.now() - started > SLOW_REGEX_MS) slow = true;
+        return hit;
+      };
     }
     if (rule.matchMode === 'contains') {
       const needle = rule.caseSensitive ? rule.pattern : rule.pattern.toLowerCase();
@@ -365,7 +374,7 @@
     return rule.matchMode === 'regex' ? `/${rule.pattern}/` : `"${rule.pattern}"`;
   }
 
-  function matchPost(compiled, meta, { includeBody = false, contextSubreddit = '' } = {}) {
+  function matchPost(compiled, meta, { includeBody = false, contextSubreddit = '', contextUser = '' } = {}) {
     if (!compiled?.active?.length || !meta) return null;
     const postSub = normalizeSubreddit(meta.subreddit || contextSubreddit);
     const ctxSub = normalizeSubreddit(contextSubreddit);
@@ -384,13 +393,14 @@
       if (!scopeAllows(item, postSub || ctxSub)) continue;
 
       if (rule.kind === 'user') {
-        if (item.targets.has('title') && author && author === rule.pattern) {
+        // Their own profile is opened on purpose; hiding all of it would also keep its feed loading forever.
+        if (item.targets.has('title') && author && author === rule.pattern && author !== normalizeUsername(contextUser)) {
           return { rule, reason: reasonLabel(rule) };
         }
         continue;
       }
       if (rule.kind === 'subreddit') {
-        if (item.targets.has('title') && postSub && postSub === rule.pattern) {
+        if (item.targets.has('title') && postSub && postSub === rule.pattern && postSub !== ctxSub) {
           return { rule, reason: reasonLabel(rule) };
         }
         continue;
@@ -423,7 +433,7 @@
     return null;
   }
 
-  function matchComment(compiled, meta, { contextSubreddit = '' } = {}) {
+  function matchComment(compiled, meta, { contextSubreddit = '', contextUser = '' } = {}) {
     if (!compiled?.active?.length || !meta) return null;
     const sub = normalizeSubreddit(meta.subreddit || contextSubreddit);
     if (sub && compiled.allowlist.has(sub)) return null;
@@ -437,11 +447,11 @@
       if (!scopeAllows(item, sub)) continue;
 
       if (rule.kind === 'user') {
-        if (author && author === rule.pattern) return { rule, reason: reasonLabel(rule) };
+        if (author && author === rule.pattern && author !== normalizeUsername(contextUser)) return { rule, reason: reasonLabel(rule) };
         continue;
       }
       if (rule.kind === 'subreddit') {
-        if (sub && sub === rule.pattern) return { rule, reason: reasonLabel(rule) };
+        if (sub && sub === rule.pattern && sub !== normalizeSubreddit(contextSubreddit)) return { rule, reason: reasonLabel(rule) };
         continue;
       }
       if (rule.kind === 'keyword') {
@@ -567,6 +577,7 @@
     MAX_PATTERN_LEN,
     MAX_UNLESS_LEN,
     MAX_SCAN_CHARS,
+    MAX_ALLOWLIST_SUBS,
     KINDS,
     MATCH_MODES,
     TARGETS,

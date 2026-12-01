@@ -31,14 +31,12 @@
   async function saveStore(store) {
     const clean = Model.normalizeStore(store, { pruneExpired: true, now: Date.now() });
     await chrome.storage.local.set({ [Model.STORAGE_KEY]: clean });
-    try {
-      const tabs = await chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] });
-      await Promise.all(tabs.map(tab =>
-        Number.isInteger(tab?.id)
-          ? chrome.tabs.sendMessage(tab.id, { scope: 'rt-mutes', action: 'rules-changed', store: clean }).catch(() => {})
-          : Promise.resolve()
-      ));
-    } catch {}
+    // Not awaited: a frozen or busy tab must never hold up the answer, or the changes queued behind it.
+    Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })).then(tabs => {
+      for (const tab of tabs) {
+        if (Number.isInteger(tab?.id)) Promise.resolve(chrome.tabs.sendMessage(tab.id, { scope: 'rt-mutes', action: 'rules-changed', store: clean }, { frameId: 0 })).catch(() => {});
+      }
+    }).catch(() => {});
     return clean;
   }
 
@@ -130,13 +128,21 @@
       return { ok: true, rule: next, store: saved };
     }
 
+    if (action === 'set-allowlist') {
+      const current = await readStore();
+      current.allowlistSubreddits = Model.normalizeSubList(message.subreddits, Model.MAX_ALLOWLIST_SUBS);
+      return { ok: true, store: await saveStore(current) };
+    }
+
+    // Replaces everything, so only the popup's backup import may: a page's copy can be out of date, or empty after a
+    // failed read, and would wipe the rules.
     if (action === 'save-store') {
+      if (!popup) throw Error('Open the popup to replace mute rules.');
       const saved = await saveStore(message.store);
       return { ok: true, store: saved };
     }
 
     if (action === 'import-res') {
-      if (!popup) throw Error('Open the popup to import RES rules.');
       const parsed = Model.importResFilteReddit(message.text);
       if (!parsed.ok) throw Error(parsed.error);
       const current = await readStore({ pruneExpired: true });

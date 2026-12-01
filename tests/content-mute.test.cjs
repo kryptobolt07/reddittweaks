@@ -465,3 +465,100 @@ test('RTContentMute UI: native rpl-modal-card Mute Manager uses styled popovers 
 
   ctrl.destroy();
 });
+
+// ---- Cost and safety (review of 2026-12-02) ----
+const pause = (ms = 30) => new Promise(r => setTimeout(r, ms));
+function live({ rules, url = 'https://www.reddit.com/r/movies/comments/m1/slug/', settings = {}, send, html } = {}) {
+  const { window, document } = createEnv({ url });
+  const sent = [], store = { schema: 1, rules: rules || [{ id: 'r1', kind: 'keyword', pattern: 'badword', matchMode: 'word', targets: ['title', 'comment'] }], allowlistSubreddits: [] };
+  const tree = document.createElement(html || 'shreddit-comment-tree'); document.querySelector('main').append(tree);
+  Object.defineProperty(document, 'hidden', { configurable: true, writable: true, value: false });
+  const ctrl = new window.RTContentMute.Controller({ win: window, doc: document, observe: true, readSettings: async () => ({ contentMuting: true, muteCommentAction: 'placeholder', muteCommentReplies: 'keep', muteShowPeek: true, ...settings }),
+    send: async m => { sent.push(m); return send?.(m) ?? (m.action === 'get' ? { ok: true, store } : { ok: true, store }); } });
+  const add = (id, body, extra = {}) => { const c = makeComment(document, { thingid: 't1_' + id, body, sub: 'movies', ...extra }); tree.append(c.comment); return c; };
+  return { window, document, tree, ctrl, sent, add, store };
+}
+
+test('muting looks only at what arrives: no pass over the thread, nothing written to comments that match nothing', async () => {
+  const s = live(); await s.ctrl.ready;
+  for (let i = 0; i < 150; i++) s.add('c' + i, 'plain text ' + i);
+  await pause();
+  const read = []; const matchOf = s.ctrl.applyComment.bind(s.ctrl); s.ctrl.applyComment = (c, w) => { read.push(c.getAttribute('thingid')); return matchOf(c, w); };
+  let restores = 0; const restore = s.ctrl.restoreComment.bind(s.ctrl); s.ctrl.restoreComment = c => { restores++; return restore(c); };
+  s.add('new1', 'plain'); const bad = s.add('new2', 'a badword here'); await pause();
+  assert.deepEqual([...new Set(read)].sort(), ['t1_new1', 't1_new2']);
+  assert.equal(restores, 0);
+  assert.equal(bad.comment.getAttribute('data-rt-muted-comment'), 'placeholder');
+  assert.match(s.document.querySelector('.rt-mute-peek-label').textContent, /^1 muted comment$/);
+  // A comment's text arriving after it is read then.
+  const late = s.add('late', ''); await pause(); const p = s.document.createElement('p'); p.textContent = 'late badword'; late.comment.querySelector('[slot="comment"]').append(p); await pause();
+  assert.equal(late.comment.getAttribute('data-rt-muted-comment'), 'placeholder');
+  bad.comment.remove(); await pause(); assert.match(s.document.querySelector('.rt-mute-peek-label').textContent, /^1 muted comment$/, 'the count follows what is on the page');
+  s.ctrl.destroy();
+});
+
+test('with muting off nothing is read, and with no rules nothing is scanned', async () => {
+  const off = live({ settings: { contentMuting: false } }); await off.ctrl.ready; off.add('c', 'badword'); await pause();
+  assert.deepEqual(off.sent, []);
+  off.ctrl.handleBrokerMessage({ scope: 'rt-mutes', action: 'rules-changed', store: off.store }, {}); assert.equal(off.ctrl.store.rules.length, 0, 'not even kept up to date');
+  off.ctrl.destroy();
+  const none = live({ rules: [] }); await none.ctrl.ready; let reads = 0; none.ctrl.applyTo = () => { reads++; }; none.add('c', 'badword'); await pause(); assert.equal(reads, 0); none.ctrl.destroy();
+  const on = live(); await on.ctrl.ready; await pause(); assert.equal(on.sent.filter(m => m.action === 'get').length, 1, 'the rules are read once'); on.ctrl.destroy();
+});
+
+test('an expired rule is dropped once, not compiled again on every change', async () => {
+  const s = live({ rules: [{ id: 'r1', kind: 'keyword', pattern: 'badword', targets: ['comment'], expiresAt: Date.now() + 250 }, { id: 'r2', kind: 'keyword', pattern: 'other', targets: ['comment'] }] }); await s.ctrl.ready;
+  const c = s.add('c', 'badword'); await pause(); assert.equal(c.comment.getAttribute('data-rt-muted-comment'), 'placeholder');
+  await pause(300); let compiled = 0; const compile = s.ctrl.compileStore.bind(s.ctrl); s.ctrl.compileStore = () => { compiled++; compile(); };
+  for (let i = 0; i < 5; i++) { s.add('x' + i, 'plain'); await pause(5); }
+  assert.equal(compiled, 1); assert.equal(s.ctrl.store.rules.length, 1); assert.equal(c.comment.hasAttribute('data-rt-muted-comment'), false);
+  s.ctrl.destroy();
+});
+
+test('muting a community or a person never empties their own page, whose feed would then load forever', async () => {
+  const M = loadMuteModel(), C = rule => M.compileRules({ rules: [rule] });
+  const sub = C({ kind: 'subreddit', pattern: 'movies' }), user = C({ kind: 'user', pattern: 'troll99' }), meta = { subreddit: 'movies', author: 'troll99', body: 'x' };
+  assert.ok(M.matchPost(sub, meta, {})); assert.equal(M.matchPost(sub, meta, { contextSubreddit: 'movies' }), null);
+  assert.ok(M.matchPost(user, meta, { contextUser: 'other' })); assert.equal(M.matchPost(user, meta, { contextUser: 'Troll99' }), null);
+  assert.ok(M.matchComment(user, meta, {})); assert.equal(M.matchComment(user, meta, { contextUser: 'troll99' }), null);
+});
+
+test('the slow-regex check refuses every known way to make one rule freeze the page', () => {
+  const M = loadMuteModel();
+  for (const bad of ['a*a*a*a*b', '\\w*\\w*\\w*!', '(?:a|aa){30}b', '[^x]*[^x]*[^x]*~', '(?:a?){30}b', '(a?)+', '\\s+\\s+\\s+x', '\\s+ +x', 'a?'.repeat(20) + 'b', '(a|aa)'.repeat(20), '.*foo.*', 'a**', '\\', '(x', 'x)', '[x', '\\k<n>']) assert.equal(M.validateSafeRegex(bad).ok, false, bad);
+  for (const good of ['foo\\s+bar\\s+baz', '(?:buy|sell).*crypto', '\\$\\d{1,5}', 'colou?r', '(?:foo)?bar', '[a-z]+', '(trump|biden|election)', 'a{2}', 'x{', '\\d{3}-\\d{4}']) assert.equal(M.validateSafeRegex(good).ok, true, good + ': ' + M.validateSafeRegex(good).error);
+  const text = 'a'.repeat(12000), started = Date.now();
+  M.matchComment(M.compileRules({ rules: [{ kind: 'keyword', matchMode: 'regex', pattern: 'a*b', targets: ['comment'] }] }), { body: text }, {});
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('a page changes one rule at a time; only the popup may replace them all', async () => {
+  const store = { 'rt-mute-rules-v1': { schema: 1, rules: [{ id: 'keep1', kind: 'keyword', pattern: 'kept' }], allowlistSubreddits: [] } };
+  const chrome = { runtime: { id: 'ext-1', getURL: p => 'chrome-extension://ext-1/' + p, onMessage: { addListener() {} } }, storage: { local: { get: async k => ({ [k]: store[k] }), set: async patch => Object.assign(store, patch) } }, tabs: { query: async () => [], sendMessage: async () => {} } };
+  const ctx = vm.createContext({ chrome, URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error }); ctx.globalThis = ctx;
+  vm.runInContext(muteModelSrc, ctx); vm.runInContext(muteBrokerSrc, ctx);
+  const page = { id: 'ext-1', frameId: 0, url: 'https://www.reddit.com/' }, popup = { id: 'ext-1', frameId: 0, url: 'chrome-extension://ext-1/popup.html' };
+  await assert.rejects(() => ctx.RTMuteBroker.handle({ action: 'save-store', store: { rules: [] } }, page));
+  const allowed = await ctx.RTMuteBroker.handle({ action: 'set-allowlist', subreddits: ['Cars', 'cars', 'not a name!'] }, page);
+  assert.deepEqual([...allowed.store.allowlistSubreddits], ['cars']); assert.equal(allowed.store.rules.length, 1);
+  const imported = await ctx.RTMuteBroker.handle({ action: 'import-res', text: JSON.stringify({ keywords: { value: [['more', 'everywhere', '', '', '']] } }) }, page);
+  assert.deepEqual([imported.added, imported.store.rules.length], [1, 2]);
+  assert.equal((await ctx.RTMuteBroker.handle({ action: 'save-store', store: { rules: [] } }, popup)).store.rules.length, 0);
+});
+
+test('changing a rule never waits for other tabs: a frozen one cannot hold up the rest', async () => {
+  const chrome = { runtime: { id: 'ext-1', getURL: p => 'chrome-extension://ext-1/' + p, onMessage: { addListener() {} } }, storage: { local: { get: async () => ({}), set: async () => {} } }, tabs: { query: async () => [{ id: 1 }], sendMessage: () => new Promise(() => {}) } };
+  const ctx = vm.createContext({ chrome, URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error }); ctx.globalThis = ctx;
+  vm.runInContext(muteModelSrc, ctx); vm.runInContext(muteBrokerSrc, ctx);
+  const answer = await Promise.race([ctx.RTMuteBroker.handle({ action: 'add-rule', rule: { kind: 'user', pattern: 'x1' } }, { id: 'ext-1', frameId: 0, url: 'https://www.reddit.com/' }), pause(500)]);
+  assert.equal(answer?.ok, true);
+});
+
+test('muted posts being shown stay shown while a post opens from the feed', async () => {
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' }); await s.ctrl.ready;
+  const p = makePost(s.document, { id: 't3_m1', title: 'badword', sub: 'movies' }); s.tree.append(p.article); await pause();
+  s.ctrl.setPeek(true); s.window.history.pushState({}, '', '/r/movies/comments/zzz/slug/'); s.ctrl.onRoute(); await pause();
+  assert.equal(s.document.documentElement.getAttribute('data-rt-mute-peek'), 'true', 'nothing blanks in the outgoing feed');
+  s.tree.remove(); await pause(); assert.equal(s.document.documentElement.hasAttribute('data-rt-mute-peek'), false);
+  s.ctrl.destroy();
+});

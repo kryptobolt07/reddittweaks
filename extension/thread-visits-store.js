@@ -1,0 +1,120 @@
+/* Thread visits: one IndexedDB record per account and post, so opening a post reads and writes that post only. The whole
+   ledger used to be one storage value (up to 350 KB per account), rewritten on every visit, read and checked again for
+   every page of a feed, and in Firefox sent to every Reddit tab's storage listeners each time. */
+(() => {
+  'use strict';
+  if (globalThis.RTThreadVisitsStore) return;
+  const DB = 'rt-thread-visits', STORE = 'visits', INDEX = 'owner_time', DAY_MS = 86400000;
+  const Model = globalThis.RTThreadVisitsModel;
+
+  function create({ indexedDB = globalThis.indexedDB, now = () => Date.now(), legacy = null } = {}) {
+    let opening = null, migrating = null;
+    const connect = () => opening ||= new Promise((resolve, reject) => {
+      const request = indexedDB.open(DB, 1);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore(STORE, { keyPath: ['owner', 'post'] });
+        store.createIndex(INDEX, ['owner', 'lastVisit']);
+      };
+      request.onsuccess = () => { const db = request.result; db.onversionchange = db.onclose = () => { opening = null; try { db.close(); } catch {} }; resolve(db); };
+      request.onerror = () => { opening = null; reject(request.error); };
+    });
+    const done = tx => new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error); });
+    const answer = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    const range = owner => globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, Infinity]);
+    const row = (owner, post, entry) => ({ owner, post, count: entry.count, visits: [...entry.visits], lastVisit: entry.lastVisit });
+
+    // Ledgers kept as one value each, by earlier builds, move here once. A failed move is tried again later.
+    async function migrate(db) {
+      const keys = await legacy.keys();
+      if (!keys.length) return;
+      const stored = await legacy.get(keys);
+      const tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      for (const key of keys) {
+        const owner = Model.normalizeOwner(key.slice(Model.STORAGE_PREFIX.length));
+        const { posts } = Model.normalizeLedger(stored?.[key], { now: now(), retentionDays: 90 });
+        for (const post of Object.keys(posts)) store.put(row(owner, post, posts[post]));
+      }
+      await finished;
+      await legacy.remove(keys);
+    }
+    async function open() {
+      const db = await connect();
+      if (legacy) await (migrating ||= migrate(db).catch(error => { migrating = null; throw error; }));
+      return db;
+    }
+
+    async function read(owner, posts, { retentionDays = 30 } = {}) {
+      const db = await open(), store = db.transaction(STORE, 'readonly').objectStore(STORE), cutoff = now() - retentionDays * DAY_MS;
+      const found = await Promise.all(posts.map(post => answer(store.get([owner, post]))));
+      const entries = {};
+      found.forEach((value, i) => {
+        const entry = value && Model.normalizeEntry(value);
+        if (entry && entry.lastVisit >= cutoff) entries[posts[i]] = entry;
+      });
+      return entries;
+    }
+    // Reads, changes and writes one post inside one transaction.
+    async function update(owner, post, change, { retentionDays = 30, max = Model.MAX_ENTRIES_PER_OWNER } = {}) {
+      const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      const value = Model.normalizeEntry(await answer(store.get([owner, post])));
+      const cutoff = now() - retentionDays * DAY_MS, known = value && value.lastVisit >= cutoff ? value : null;
+      const result = change({ schema: 1, posts: known ? { [post]: known } : {} });
+      if (result?.changed && result.entry) {
+        store.put(row(owner, post, result.entry));
+        if (!known) {
+          const index = store.index(INDEX), over = await answer(index.count(range(owner))) - max;
+          let left = over;
+          if (left > 0) index.openKeyCursor(range(owner)).onsuccess = event => {
+            const cursor = event.target.result;
+            if (!cursor || left-- <= 0) return;
+            store.delete(cursor.primaryKey);
+            cursor.continue();
+          };
+        }
+      }
+      await finished;
+      return result;
+    }
+    // Drops every account's posts not opened for the chosen number of days, accounts not signed in to included.
+    async function prune(retentionDays = 30) {
+      const db = await open(), cutoff = now() - retentionDays * DAY_MS;
+      const owners = await listOwners(db), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      for (const owner of owners) {
+        store.index(INDEX).openKeyCursor(globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, cutoff], false, true)).onsuccess = event => {
+          const cursor = event.target.result;
+          if (!cursor) return;
+          store.delete(cursor.primaryKey);
+          cursor.continue();
+        };
+      }
+      await finished;
+    }
+    async function listOwners(db) {
+      const index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX), owners = [];
+      await new Promise((resolve, reject) => {
+        const request = index.openKeyCursor();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return resolve();
+          owners.push(cursor.key[0]);
+          cursor.continue([cursor.key[0], []]);
+        };
+      });
+      return owners;
+    }
+    async function counts() {
+      const db = await open(), owners = await listOwners(db), index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX);
+      const found = await Promise.all(owners.map(owner => answer(index.count(range(owner)))));
+      return Object.fromEntries(owners.map((owner, i) => [owner, found[i]]));
+    }
+    async function clear(owner) {
+      const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      if (!owner) store.clear();
+      else store.delete(globalThis.IDBKeyRange.bound([owner, ''], [owner, '￿']));
+      await finished;
+    }
+    return Object.freeze({ read, update, prune, counts, clear });
+  }
+  globalThis.RTThreadVisitsStore = Object.freeze({ create });
+})();

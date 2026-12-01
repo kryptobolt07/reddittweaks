@@ -6,7 +6,7 @@
   if (globalThis.RTThreadVisitsBroker) return;
   const Model = globalThis.RTThreadVisitsModel;
   const SETTINGS_KEY = 'rt-settings-v1';
-  if (!Model) return;
+  if (!Model || !globalThis.RTThreadVisitsStore) return;
 
   let writeQueue = Promise.resolve();
 
@@ -33,26 +33,36 @@
     }
   }
 
-  async function readLedger(owner, settings) {
-    const key = Model.storageKeyForOwner(owner);
-    const stored = await chrome.storage.local.get(key);
-    return Model.normalizeLedger(stored?.[key], { retentionDays: settings.unreadRetentionDays });
+  const store = globalThis.RTThreadVisitsStore.create({
+    legacy: {
+      // Only the key names: everything else in storage (directories, checks) can be large.
+      async keys() {
+        const all = typeof chrome.storage.local.getKeys === 'function'
+          ? await chrome.storage.local.getKeys()
+          : Object.keys(await chrome.storage.local.get(null) || {});
+        return all.filter(key => key.startsWith(Model.STORAGE_PREFIX));
+      },
+      get: keys => chrome.storage.local.get(keys),
+      remove: keys => chrome.storage.local.remove(keys)
+    }
+  });
+  const PRUNE_EVERY_MS = 60 * 60 * 1000;
+  let prunedAt = 0;
+  function pruneSometimes(settings) {
+    if (Date.now() - prunedAt < PRUNE_EVERY_MS) return;
+    prunedAt = Date.now();
+    store.prune(settings.unreadRetentionDays).catch(() => { prunedAt = 0; });
   }
 
-  async function writeLedger(owner, ledger) {
-    const key = Model.storageKeyForOwner(owner);
-    await chrome.storage.local.set({ [key]: ledger });
-  }
-
-  async function broadcastUpdate(payload, { includeIncognito = false } = {}) {
-    try {
-      const tabs = await chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] });
-      await Promise.all(tabs.map(tab => {
-        if (!Number.isInteger(tab?.id)) return;
-        if (tab.incognito && !includeIncognito) return;
-        return chrome.tabs.sendMessage(tab.id, { scope: 'rt-thread-visits', ...payload }).catch(() => {});
-      }));
-    } catch {}
+  // Not awaited: a frozen or busy tab must never hold up the answer, or the visits queued behind it.
+  function broadcastUpdate(payload, { includeIncognito = false } = {}) {
+    return Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })).then(tabs => {
+      for (const tab of tabs) {
+        if (!Number.isInteger(tab?.id)) continue;
+        if (tab.incognito && !includeIncognito) continue;
+        Promise.resolve(chrome.tabs.sendMessage(tab.id, { scope: 'rt-thread-visits', ...payload }, { frameId: 0 })).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   async function handle(message, sender) {
@@ -64,27 +74,22 @@
     const action = message?.action;
     if (action === 'stats') {
       if (!popup) throw Error('Open the popup to view visit history stats.');
-      const all = await chrome.storage.local.get(null);
-      let posts = 0;
-      let accounts = 0;
-      for (const [k, v] of Object.entries(all || {})) {
-        if (!k.startsWith(Model.STORAGE_PREFIX)) continue;
-        const n = Object.keys(v?.posts || {}).length;
-        if (n > 0) {
-          accounts++;
-          posts += n;
-        }
-      }
-      return { ok: true, posts, accounts };
+      // Expired visits are dropped first, so none is shown as kept.
+      const settings = await readSettings();
+      await store.prune(settings.unreadRetentionDays);
+      const byOwner = await store.counts();
+      const posts = Object.values(byOwner).reduce((sum, n) => sum + n, 0);
+      return { ok: true, posts, accounts: Object.keys(byOwner).length, byOwner, retentionDays: settings.unreadRetentionDays };
     }
 
     if (action === 'clear') {
       if (!popup) throw Error('Open the popup to clear thread visit history.');
-      const all = await chrome.storage.local.get(null);
-      const keys = Object.keys(all || {}).filter(k => k.startsWith(Model.STORAGE_PREFIX));
-      if (keys.length) await chrome.storage.local.remove(keys);
-      await broadcastUpdate({ action: 'cleared' }, { includeIncognito: true });
-      return { ok: true, cleared: true, count: keys.length };
+      // One account's visits ('anon' is signed out), or everyone's.
+      const only = message.owner === undefined ? '' : Model.normalizeOwner(message.owner);
+      if (only && only !== String(message.owner).toLowerCase()) throw Error('Invalid account.');
+      await store.clear(only);
+      broadcastUpdate({ action: 'cleared', ...(only ? { owner: only } : {}) }, { includeIncognito: true });
+      return { ok: true, cleared: true };
     }
 
     const settings = await readSettings();
@@ -106,20 +111,15 @@
 
     if (action === 'lookup-batch') {
       if (!Array.isArray(message.postIds)) throw Error('Invalid post IDs.');
-      const ledger = await readLedger(owner, settings);
-      const entries = {};
-      for (const rawId of message.postIds.slice(0, 200)) {
-        const id = Model.normalizePostId(rawId);
-        if (id && ledger.posts[id]) entries[id] = ledger.posts[id];
-      }
-      return { ok: true, owner, entries };
+      const ids = [...new Set(message.postIds.slice(0, 200).map(Model.normalizePostId).filter(Boolean))];
+      return { ok: true, owner, entries: await store.read(owner, ids, { retentionDays: settings.unreadRetentionDays }) };
     }
 
     if (action === 'read-post') {
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const ledger = await readLedger(owner, settings);
-      return { ok: true, owner, postId: id, entry: ledger.posts[id] || null };
+      const entries = await store.read(owner, [id], { retentionDays: settings.unreadRetentionDays });
+      return { ok: true, owner, postId: id, entry: entries[id] || null };
     }
 
     if (action === 'visit') {
@@ -128,16 +128,15 @@
       }
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const ledger = await readLedger(owner, settings);
-      const res = Model.recordVisit(ledger, id, {
+      const res = await store.update(owner, id, ledger => Model.recordVisit(ledger, id, {
         count: message.count,
         now: Date.now(),
         retentionDays: settings.unreadRetentionDays,
         isPermalink: message.isPermalink === true
-      });
+      }), { retentionDays: settings.unreadRetentionDays });
       if (res.changed) {
-        await writeLedger(owner, res.ledger);
-        await broadcastUpdate(
+        pruneSometimes(settings);
+        broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
         );
@@ -158,15 +157,14 @@
       if (!settings.unreadComments) return { ok: true, recorded: false, disabled: true };
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const ledger = await readLedger(owner, settings);
-      const res = Model.markReadNow(ledger, id, {
+      const res = await store.update(owner, id, ledger => Model.markReadNow(ledger, id, {
         count: message.count,
         now: Date.now(),
         retentionDays: settings.unreadRetentionDays
-      });
+      }), { retentionDays: settings.unreadRetentionDays });
       if (res.changed) {
-        await writeLedger(owner, res.ledger);
-        await broadcastUpdate(
+        pruneSometimes(settings);
+        broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
         );
@@ -178,16 +176,15 @@
       if (!settings.unreadComments) return { ok: true, recorded: false, disabled: true };
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const ledger = await readLedger(owner, settings);
-      const res = Model.creditSelfReply(ledger, id, {
+      const res = await store.update(owner, id, ledger => Model.creditSelfReply(ledger, id, {
         delta: message.delta,
         currentCount: message.currentCount,
         now: Date.now(),
         retentionDays: settings.unreadRetentionDays
-      });
+      }), { retentionDays: settings.unreadRetentionDays });
       if (res.changed) {
-        await writeLedger(owner, res.ledger);
-        await broadcastUpdate(
+        pruneSometimes(settings);
+        broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
         );
@@ -206,6 +203,14 @@
       : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
     work.then(respond, err => respond({ ok: false, error: err?.message || 'Thread visit history unavailable.' }));
     return true;
+  });
+
+  // A shorter retention takes effect at once, for every account.
+  chrome.storage.onChanged?.addListener?.((changes, area) => {
+    if (area !== 'local' || !changes[SETTINGS_KEY]) return;
+    const days = value => Model.normalizeRetentionDays(value?.unreadRetentionDays);
+    const next = days(changes[SETTINGS_KEY].newValue);
+    if (next < days(changes[SETTINGS_KEY].oldValue)) store.prune(next).catch(() => {});
   });
 
   globalThis.RTThreadVisitsBroker = Object.freeze({ handle });

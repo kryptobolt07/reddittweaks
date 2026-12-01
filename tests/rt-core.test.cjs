@@ -8,7 +8,7 @@ const coreSource = fs.readFileSync(path.join(__dirname, '../extension/rt-core.js
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function setupCore(t, { url = 'https://www.reddit.com/', localBoot = null, settingsResponse = { ok: true, settings: { smoothFeeds: true, commentThreadlines: 'classic' } }, sendMessageImpl } = {}) {
-  const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', { url, runScripts: 'outside-only' });
+  const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const W = dom.window;
   t.after(() => W.close());
 
@@ -277,4 +277,28 @@ test('RTCore shows native-style top orange loading bar on Back/Forward traverse 
   assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), null);
 
   off();
+});
+
+test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async t => {
+  const { W, D, core } = setupCore(t);
+  Object.defineProperty(D, 'hidden', { configurable: true, get: () => true });
+  const batches = [];
+  core.observer.subscribe(batch => batches.push(batch));
+  const el = D.createElement('p'); D.body.append(el); await settle(); el.remove();
+  await new Promise(r => setTimeout(r, 320));
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].removed.length, 1);
+});
+
+test('RTCore.routes reports one settled event for an address, however often it is written again', t => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' }), W = dom.window;
+  t.after(() => W.close());
+  W.navigation = new W.EventTarget();
+  W.eval(coreSource);
+  const seen = [], settled = () => W.navigation.dispatchEvent(new W.Event('navigatesuccess'));
+  W.RTCore.routes.subscribe(d => { if (d.navType === 'settled') seen.push(d.pathname); });
+  settled(); settled(); settled();
+  W.history.pushState({}, '', '/r/aww/'); settled(); settled();
+  W.history.pushState({}, '', '/r/pics/'); settled();
+  assert.deepEqual(seen, ['/r/pics/', '/r/aww/', '/r/pics/']);
 });

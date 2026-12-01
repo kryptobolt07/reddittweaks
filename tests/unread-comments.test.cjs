@@ -9,6 +9,8 @@ const EXT = path.join(__dirname, '..', 'extension');
 const postModelSrc = fs.readFileSync(path.join(EXT, 'post-model.js'), 'utf8');
 const ergModelSrc = fs.readFileSync(path.join(EXT, 'comment-ergonomics-model.js'), 'utf8');
 const visitsModelSrc = fs.readFileSync(path.join(EXT, 'thread-visits-model.js'), 'utf8');
+const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
+const visitsStoreSrc = fs.readFileSync(path.join(EXT, 'thread-visits-store.js'), 'utf8');
 const visitsBrokerSrc = fs.readFileSync(path.join(EXT, 'thread-visits-broker.js'), 'utf8');
 const unreadSrc = fs.readFileSync(path.join(EXT, 'unread-comments.js'), 'utf8');
 
@@ -67,7 +69,7 @@ function makeShredditComment(doc, { thingid, created, author = 'bob', depth = 0,
 function createRuntimeEnv({ url = 'https://www.reddit.com/r/explainlikeimfive/', loggedInId = 't2_user1', selfUsername = 'me_user', width = 1280 } = {}) {
   const dom = new JSDOM(
     `<!doctype html><html><head></head><body><shreddit-app user-logged-in="${loggedInId ? 'true' : 'false'}" logged-in-user-id="${loggedInId || ''}" user-name="${selfUsername}"></shreddit-app><main></main></body></html>`,
-    { url, runScripts: 'outside-only' }
+    { url, runScripts: 'outside-only', pretendToBeVisual: true }
   );
   const { window } = dom;
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
@@ -158,10 +160,11 @@ test('RTThreadVisitsBroker: per-account isolation, incognito gating, and setting
   };
   store['rt-settings-v1'] = { unreadComments: true, unreadTrackPrivate: false, unreadRetentionDays: 30 };
 
-  const ctx = vm.createContext({ chrome, URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error, WeakMap, WeakRef, FinalizationRegistry });
+  const ctx = vm.createContext({ chrome, URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error, WeakMap, WeakRef, FinalizationRegistry, indexedDB: new IDBFactory(), IDBKeyRange });
   ctx.globalThis = ctx;
   vm.runInContext(postModelSrc, ctx);
   vm.runInContext(visitsModelSrc, ctx);
+  vm.runInContext(visitsStoreSrc, ctx);
   vm.runInContext(visitsBrokerSrc, ctx);
   const broker = ctx.RTThreadVisitsBroker;
 
@@ -177,6 +180,7 @@ test('RTThreadVisitsBroker: per-account isolation, incognito gating, and setting
   // Normal tab records under t2_acct1 only (never leaks to t2_acct2)
   const v1 = await broker.handle({ action: 'visit', owner: 't2_acct1', postId: 't3_abc123', count: 15 }, redditSender(false));
   assert.equal(v1.recorded, true);
+  await new Promise(r => setTimeout(r, 0));
   assert.equal(broadcasts.some(b => b.tabId === 1 && b.msg.action === 'updated'), true);
   assert.equal(broadcasts.some(b => b.tabId === 2), false); // never broadcast to incognito tab
 
@@ -192,8 +196,56 @@ test('RTThreadVisitsBroker: per-account isolation, incognito gating, and setting
   const stats = await broker.handle({ action: 'stats' }, popupSender);
   assert.equal(stats.posts, 1);
   assert.equal(stats.accounts, 1);
+  assert.deepEqual({ ...stats.byOwner }, { t2_acct1: 1 });
+  assert.equal(Object.keys(store).some(key => key.startsWith('rt-thread-visits')), false, 'visits are not one ever-growing storage value');
+  // One account's visits can be cleared without the others.
+  await broker.handle({ action: 'visit', owner: 't2_acct2', postId: 't3_def456', count: 1 }, redditSender(false));
+  await assert.rejects(() => broker.handle({ action: 'clear', owner: 'not an account' }, popupSender));
+  await broker.handle({ action: 'clear', owner: 't2_acct1' }, popupSender);
+  assert.deepEqual({ ...(await broker.handle({ action: 'stats' }, popupSender)).byOwner }, { t2_acct2: 1 });
   await broker.handle({ action: 'clear' }, popupSender);
-  assert.equal(store['rt-thread-visits-v1:t2_acct1'], undefined);
+  assert.deepEqual({ ...(await broker.handle({ action: 'stats' }, popupSender)).byOwner }, {});
+});
+
+function visitsStore({ now = { t: 1764500000000 }, legacy = null } = {}) {
+  const ctx = vm.createContext({ URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error, indexedDB: new IDBFactory(), IDBKeyRange });
+  ctx.globalThis = ctx;
+  vm.runInContext(visitsModelSrc, ctx);
+  vm.runInContext(visitsStoreSrc, ctx);
+  const store = ctx.RTThreadVisitsStore.create({ indexedDB: ctx.indexedDB, now: () => now.t, legacy });
+  const visit = (owner, post, count = 1) => store.update(owner, post, ledger => ctx.RTThreadVisitsModel.recordVisit(ledger, post, { count, now: now.t }));
+  return { ctx, store, now, visit };
+}
+
+test('thread visits: one record per post, capped per account, expired ones dropped for every account', async () => {
+  const { store, now, visit } = visitsStore();
+  for (let i = 0; i < 6; i++) { await store.update('t2_a', 't3_p' + i, l => ({ changed: true, entry: { count: i, visits: [now.t], lastVisit: now.t } }), { max: 4 }); now.t += 1000; }
+  assert.deepEqual({ ...(await store.counts()) }, { t2_a: 4 }, 'the oldest leave first');
+  assert.deepEqual(Object.keys(await store.read('t2_a', ['t3_p0', 't3_p1', 't3_p2', 't3_p5'])), ['t3_p2', 't3_p5']);
+  await visit('anon', 't3_p5'); await visit('t2_b', 't3_x');
+  assert.deepEqual({ ...(await store.counts()) }, { anon: 1, t2_a: 4, t2_b: 1 });
+  const again = await visit('t2_b', 't3_x', 9); assert.equal(again.previousCount, 1);
+  now.t += 8 * 86400000;
+  assert.deepEqual(Object.keys(await store.read('t2_a', ['t3_p5'], { retentionDays: 7 })), [], 'expired visits are never read');
+  await visit('t2_b', 't3_new');
+  await store.prune(7);
+  assert.deepEqual({ ...(await store.counts()) }, { t2_b: 1 }, 'accounts that are not signed in are pruned too');
+  await store.clear('t2_b'); assert.deepEqual({ ...(await store.counts()) }, {});
+});
+
+test('thread visits kept as one value by an earlier build move over once, and stay put when that fails', async () => {
+  const t = 1764500000000, values = { 'rt-thread-visits-v1:t2_a': { schema: 1, posts: { t3_one: { count: 5, visits: [t - 5000], lastVisit: t - 5000 } } }, 'rt-thread-visits-v1:anon': { schema: 1, posts: { t3_two: { count: 1, visits: [t - 9000], lastVisit: t - 9000 } } } };
+  let fails = true, removed = 0;
+  const { store } = visitsStore({ now: { t }, legacy: {
+    keys: async () => Object.keys(values), get: async keys => { if (fails) throw Error('busy'); return Object.fromEntries(keys.map(k => [k, values[k]])); },
+    remove: async keys => { removed++; for (const k of keys) delete values[k]; }
+  } });
+  await assert.rejects(() => store.counts());
+  assert.equal(Object.keys(values).length, 2);
+  fails = false;
+  assert.equal((await store.read('t2_a', ['t3_one'])).t3_one.count, 5);
+  assert.deepEqual({ ...(await store.counts()) }, { anon: 1, t2_a: 1 });
+  assert.equal(removed, 1); assert.deepEqual(values, {});
 });
 
 test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post->Feed transitions, collapsed "+N new", and clean opt-out', async () => {
@@ -596,4 +648,125 @@ test('RTUnreadComments: active highlight cutoff and New only filter persist acro
   assert.equal(secondMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
 
   ctrl.destroy();
+});
+
+// ---- Cost, and what is remembered (review of 2026-12-02) ----
+const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
+function openThread({ loaded = 40, visit, ...env } = {}) {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/big1/slug/', ...env });
+  const now = Date.now(), tOld = now - 3600_000, calls = [];
+  const tree = document.createElement('shreddit-comment-tree');
+  const add = (id, minutesAgo, extra = {}) => makeShredditComment(document, { thingid: 't1_' + id, created: new Date(now - minutesAgo * 60_000).toISOString(), ...extra });
+  const comments = Array.from({ length: loaded }, (_, i) => add('c' + i, 120));
+  tree.append(...comments.map(c => c.comment));
+  document.querySelector('main').append(makeShredditPost(document, { id: 't3_big1', count: loaded }).post, tree);
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: true, send: async message => {
+    calls.push(message);
+    if (message.action === 'visit') return visit ? visit(message) : { ok: true, recorded: true, entry: { count: loaded, visits: [tOld, now], lastVisit: now }, previousVisit: tOld, previousCount: loaded, previousVisits: [tOld] };
+    return { ok: true, entries: {} };
+  } });
+  ctrl.configure({ unreadComments: true });
+  return { window, document, ctrl, tree, add, comments, calls, now, tOld };
+}
+
+test('a new comment costs that comment, not the thread: no pass over every loaded one, and unchanged ones are not rewritten', async () => {
+  const s = openThread({ loaded: 200 }); await tick(60);
+  let walks = 0, writes = 0;
+  const all = s.document.querySelectorAll.bind(s.document);
+  s.document.querySelectorAll = selector => { if (selector === 'shreddit-comment') walks++; return all(selector); };
+  const set = s.window.Element.prototype.setAttribute;
+  s.window.Element.prototype.setAttribute = function (name, value) { if (/^data-rt-unread/.test(name) && this.localName === 'shreddit-comment') writes++; return set.call(this, name, value); };
+  for (let i = 0; i < 5; i++) { s.tree.append(s.add('n' + i, 1).comment); await tick(5); }
+  assert.equal(walks, 0);
+  assert.equal(writes, 5, 'one mark for each new comment');
+  assert.match(s.document.querySelector('.rt-unread-count').textContent, /^5 new/);
+  s.ctrl.destroy();
+});
+
+test('toggles redo the collapsed pills once, however many arrive', async () => {
+  const s = openThread({ loaded: 30 }); await tick(60);
+  const child = s.add('kid', 1); s.comments[0].children.append(child.comment); await tick(20);
+  let runs = 0; const refresh = s.ctrl.refreshCollapsedPills.bind(s.ctrl); s.ctrl.refreshCollapsedPills = () => { runs++; refresh(); };
+  for (const c of s.comments) { c.details.open = false; c.details.dispatchEvent(new s.window.Event('toggle')); }
+  await tick(60);
+  assert.ok(runs <= 2, 'runs ' + runs);
+  assert.equal(s.comments[0].summary.querySelector('[data-rt-unread-collapsed]').textContent, '+1 new');
+  assert.equal(s.document.querySelectorAll('[data-rt-unread-collapsed]').length, 1);
+  s.comments[0].details.open = true; s.comments[0].details.dispatchEvent(new s.window.Event('toggle')); await tick(30);
+  assert.equal(s.document.querySelectorAll('[data-rt-unread-collapsed]').length, 0);
+  s.ctrl.destroy();
+});
+
+test('with highlighting off, changes to the page touch no comment', async () => {
+  const s = openThread(); await tick(60);
+  s.ctrl.onSelectCutoff('off');
+  assert.equal(s.document.querySelector('[data-rt-unread-comment]'), null);
+  let reads = 0; const read = s.ctrl.writtenAt.bind(s.ctrl); s.ctrl.writtenAt = c => { reads++; return read(c); };
+  for (let i = 0; i < 4; i++) { s.tree.append(s.add('x' + i, 1).comment); await tick(5); }
+  await tick(60);
+  assert.equal(reads, 0);
+  s.ctrl.destroy();
+});
+
+test('a tab opened in the background is a visit only once it is seen, and keeps nothing while hidden', async () => {
+  let hidden = true;
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/big1/slug/' });
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  const calls = [];
+  document.querySelector('main').append(makeShredditPost(document, { id: 't3_big1', count: 3 }).post, document.createElement('shreddit-comment-tree'));
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: true, send: async m => { calls.push(m.action); return { ok: true, entries: {}, entry: { count: 3, visits: [1764500000000], lastVisit: 1764500000000 }, previousVisits: [] }; } });
+  ctrl.configure({ unreadComments: true }); await tick(60);
+  assert.equal(calls.includes('visit'), false);
+  hidden = false; document.dispatchEvent(new window.Event('visibilitychange')); await tick(60);
+  assert.equal(calls.filter(a => a === 'visit').length, 1);
+  ctrl.destroy();
+});
+
+test('a thread opened again later is a new visit: the old cutoff is kept only for a reload or Back soon after', async () => {
+  const s = openThread(); await tick(60);
+  assert.equal(s.ctrl.session.cutoffMs, s.tOld);
+  const key = 't2_user1|t3_big1', leave = age => {
+    s.ctrl.saveThreadUiState(s.ctrl.session);
+    const all = s.ctrl.readStoredUiMap(); all[key].updatedAt = Date.now() - age; all[key].cutoffMs = s.tOld - 5000; all[key].mode = 'visit';
+    s.window.sessionStorage.setItem('rt-unread-ui-v1', JSON.stringify(all)); s.ctrl.threadUiState.clear(); s.ctrl.session = null;
+  };
+  for (const [age, traversed, resumed] of [[60_000, false, true], [20 * 60_000, false, false], [20 * 60_000, true, true], [2 * 3600_000, true, false]]) {
+    leave(age); s.ctrl.traversed = traversed; s.ctrl.hydrateSavedSessionSync('t2_user1', 't3_big1');
+    assert.equal(Boolean(s.ctrl.session), resumed, age + ' ' + traversed);
+    s.ctrl.session ||= { postId: 't3_big1', owner: 't2_user1', mode: 'visit', cutoffMs: s.tOld, previousVisits: [] };
+  }
+  s.ctrl.destroy();
+});
+
+test('deleting one account’s visits clears that account’s notes in open tabs and leaves the others', async () => {
+  const s = openThread(); await tick(60);
+  s.ctrl.saveThreadUiState({ ...s.ctrl.session, owner: 't2_other' });
+  s.ctrl.saveThreadUiState(s.ctrl.session);
+  const keys = () => Object.keys(s.ctrl.readStoredUiMap()).sort();
+  assert.deepEqual(keys(), ['t2_other|t3_big1', 't2_user1|t3_big1']);
+  s.ctrl.handleBrokerBroadcast({ scope: 'rt-thread-visits', action: 'cleared', owner: 't2_other' });
+  assert.deepEqual(keys(), ['t2_user1|t3_big1']); assert.equal(s.ctrl.session.mode, 'visit', 'the open account is untouched');
+  s.ctrl.handleBrokerBroadcast({ scope: 'rt-thread-visits', action: 'cleared', owner: 't2_user1' });
+  assert.deepEqual(keys(), []); assert.equal(s.ctrl.session.mode, 'off');
+  s.ctrl.destroy();
+});
+
+test('“New only” opens a collapsed parent once; muted comments are never counted as new', async () => {
+  const s = openThread({ loaded: 3 }); await tick(60);
+  s.comments[0].children.append(s.add('kid', 1).comment);
+  const muted = s.add('m', 1); muted.comment.setAttribute('data-rt-muted-comment', 'placeholder'); s.tree.append(muted.comment); await tick(30);
+  assert.match(s.document.querySelector('.rt-unread-count').textContent, /^1 new/);
+  s.comments[0].details.open = false; s.ctrl.toggleOnlyNew(true);
+  assert.equal(s.comments[0].details.open, true);
+  s.comments[0].details.open = false; s.comments[0].details.dispatchEvent(new s.window.Event('toggle')); await tick(40);
+  s.tree.append(s.add('later', 1).comment); await tick(40); s.ctrl.applyThreadHighlights();
+  assert.equal(s.comments[0].details.open, false, 'collapsing it again is the reader’s choice');
+  s.ctrl.destroy();
+});
+
+test('a refused lookup or visit is tried again later, not on every change to the page', async () => {
+  const s = openThread({ visit: () => ({ ok: false }) }); await tick(40);
+  for (let i = 0; i < 10; i++) { s.tree.append(s.add('r' + i, 1).comment); await tick(3); }
+  assert.equal(s.calls.filter(m => m.action === 'visit').length, 1);
+  s.ctrl.destroy();
 });

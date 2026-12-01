@@ -15,7 +15,7 @@
     'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadUnvisitedTheme', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
     'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
-    'historyLimit',
+    'historyLimit', 'historyNsfw',
     'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',
     'hideMatureOverlay', 'revealNsfwPostMedia', 'chatSearch', 'fasterChatSync',
     'navHome', 'navFeeds', 'navCommunity', 'navPost', 'navProfile', 'navSearch',
@@ -190,9 +190,12 @@
   const pendingRemoved = new Set();
   let rootObserver = null;
   let flushScheduled = false;
+  let hiddenFlush = 0;
 
   function flushObserver() {
     flushScheduled = false;
+    clearTimeout(hiddenFlush);
+    hiddenFlush = 0;
     const added = [];
     for (const node of pendingAdded) if (node.nodeType === 1 && node.isConnected) added.push(node);
     const removed = [];
@@ -226,10 +229,10 @@
           if (node.nodeType === 1) pendingRemoved.add(node);
         }
       }
-      if (!flushScheduled && (pendingAdded.size || pendingRemoved.size)) {
-        flushScheduled = true;
-        raf(flushObserver);
-      }
+      if (!pendingAdded.size && !pendingRemoved.size) return;
+      if (!flushScheduled) { flushScheduled = true; raf(flushObserver); }
+      // A hidden tab runs no frames: waiting for one would keep every node removed meanwhile.
+      if (document.hidden) hiddenFlush ||= setTimeout(flushObserver, 250);
     });
     rootObserver.observe(target, { childList: true, subtree: true });
   }
@@ -374,8 +377,14 @@
     }
     notifyRoute({ navType: event?.navigationType || '' });
   };
+  // Every same-document navigation ends here, replaceState and hash changes included: listeners hear about each address
+  // once, when it is final.
+  let settledFor = '';
   const onNavSuccess = () => {
     finishTraverseBar();
+    const key = pathAndSearch(location.href);
+    if (key === settledFor && location.href === lastHref) return;
+    settledFor = key;
     notifyRoute({ force: true, navType: 'settled' });
   };
   const onNavError = () => finishTraverseBar();
