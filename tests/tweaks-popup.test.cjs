@@ -1018,7 +1018,7 @@ test('every setting that covers several regions uses the same Choose surfaces li
   const p=popup(t,{openTab:'settings',touch:true,settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id);
   const drawers=[...doc.querySelectorAll('.drawer-section[data-surfaces]:not([data-sites])')];
   // The reverse search sites are the same list under another name.
-  assert.equal(doc.querySelector('[data-sites] .drawer-title').firstChild.textContent.trim(),'Choose sites');assert.equal(doc.querySelectorAll('[data-sites] .setting-row .switch').length,6);
+  assert.equal(doc.querySelector('[data-sites] .drawer-title').firstChild.textContent.trim(),'Choose sites');assert.equal(doc.querySelectorAll('[data-sites] .setting-row .switch').length,12);
   assert.deepEqual(drawers.map(d=>d.querySelector('.drawer-body').id).sort(),[...Object.keys(SURFACES),'nav'].map(n=>n+'-surfaces').sort());
   const shape=drawer=>[...drawer.querySelectorAll('.drawer-toggle,.drawer-copy,.drawer-title,.drawer-title>.badge,.drawer-subtitle,.drawer-chevron,.drawer-body>.drawer-inner')].map(n=>n.getAttribute('class')).join(' ');
   for(const drawer of drawers){

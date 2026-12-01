@@ -803,8 +803,13 @@
 
       const inject = () => {
         const portal = this.doc.querySelector('#post-overflow-menu-bottom-sheet') || menu;
-        const slot = portal.querySelector('[slot="devvit-context-actions"]');
-        if (!slot) return;
+        let slot = portal.querySelector('[slot="devvit-context-actions"]');
+        // Where Reddit puts actions of other apps; it is only there when a post has some.
+        if (!slot) {
+          slot = this.doc.createElement('div');
+          slot.setAttribute('slot', 'devvit-context-actions');
+          portal.append(slot);
+        }
         // On phones every post shares one sheet: a row left from another post would mute that post's author.
         for (const item of slot.querySelectorAll('[data-rt-ui="mute-menu-action"]')) if (item.dataset.rtMutePost !== meta.id) item.remove();
         const author = Model.normalizeUsername(meta.author);

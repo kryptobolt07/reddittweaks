@@ -17,8 +17,14 @@
     { key: 'bing', setting: 'reverseBing', name: 'Bing Visual Search', on: true, url: u => 'https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&sbisrc=UrlPaste&q=imgurl:' + enc(u) },
     { key: 'yandex', setting: 'reverseYandex', name: 'Yandex Images', on: true, url: u => 'https://yandex.com/images/search?rpt=imageview&url=' + enc(u) },
     { key: 'tineye', setting: 'reverseTineye', name: 'TinEye', on: true, url: u => 'https://tineye.com/search?url=' + enc(u) },
-    { key: 'saucenao', setting: 'reverseSaucenao', name: 'SauceNAO', note: 'Art and anime', on: false, url: u => 'https://saucenao.com/search.php?url=' + enc(u) },
-    { key: 'tracemoe', setting: 'reverseTracemoe', name: 'trace.moe', note: 'Anime scenes', on: false, url: u => 'https://trace.moe/?url=' + enc(u) }
+    { key: 'copyseeker', setting: 'reverseCopyseeker', name: 'Copyseeker', note: 'Copies elsewhere', on: false, url: u => 'https://copyseeker.net/discovery?imageUrl=' + enc(u) },
+    { key: 'saucenao', setting: 'reverseSaucenao', name: 'SauceNAO', note: 'Art and manga', on: false, url: u => 'https://saucenao.com/search.php?url=' + enc(u) },
+    { key: 'ascii2d', setting: 'reverseAscii2d', name: 'ascii2d', note: 'Japanese art', on: false, url: u => 'https://ascii2d.net/search/url/' + enc(u) },
+    { key: 'iqdb', setting: 'reverseIqdb', name: 'IQDB', note: 'Anime boards', on: false, url: u => 'https://iqdb.org/?url=' + enc(u) },
+    { key: 'tracemoe', setting: 'reverseTracemoe', name: 'trace.moe', note: 'Anime scenes', on: false, url: u => 'https://trace.moe/?url=' + enc(u) },
+    { key: 'animetrace', setting: 'reverseAnimetrace', name: 'AnimeTrace', note: 'Who is it?', on: false, url: u => 'https://www.animetrace.com/?url=' + enc(u) },
+    { key: 'imgops', setting: 'reverseImgops', name: 'ImgOps', note: 'All tools', on: false, url: u => 'https://imgops.com/' + u },
+    { key: 'fotoforensics', setting: 'reverseFotoforensics', name: 'FotoForensics', note: 'Was it edited?', on: false, url: u => 'https://fotoforensics.com/upload-url.php?url=' + enc(u) }
   ].map(Object.freeze));
   const MENU_ROW_CLS = 'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
@@ -46,6 +52,17 @@
     return url.href;
   }
   const providersFor = settings => PROVIDERS.filter(p => typeof settings?.[p.setting] === 'boolean' ? settings[p.setting] : p.on);
+
+  // The site's own icon, from the extension's copy: showing the list must not tell any site about it.
+  function siteIcon(key) {
+    const src = globalThis.RTSearchIcons?.[key];
+    if (!src) return icon('search', 20);
+    const img = make('img', 'rt-reverse-icon');
+    img.src = src;
+    img.alt = '';
+    img.width = img.height = 20;
+    return img;
+  }
 
   class ReverseSearchController {
     constructor({ observe = true, openTab = url => { window.open(url, '_blank', 'noopener,noreferrer'); } } = {}) {
@@ -115,8 +132,13 @@
       const post = menu && (menu.closest('shreddit-post') || document.querySelector(`shreddit-post[id="${menu.getAttribute('post-id') || ''}"]`));
       if (!post || !this.usable(post)) return;
       const inject = () => {
-        const slot = (document.querySelector('#post-overflow-menu-bottom-sheet') || menu).querySelector('[slot="devvit-context-actions"]');
-        if (!slot) return;
+        const portal = document.querySelector('#post-overflow-menu-bottom-sheet') || menu;
+        let slot = portal.querySelector('[slot="devvit-context-actions"]');
+        if (!slot) {
+          slot = make('div');
+          slot.setAttribute('slot', 'devvit-context-actions');
+          portal.append(slot);
+        }
         // On phones every post shares one sheet: a row left from another post would search that post's picture.
         for (const item of slot.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) if (item.dataset.rtReversePost !== post.id) item.remove();
         if (slot.querySelector('[data-rt-ui="reverse-menu-action"]')) return;
@@ -150,12 +172,22 @@
         event.stopImmediatePropagation();
         // The menu closes with this press; the choice opens where the ⋯ button is.
         MenuDOM?.closeSubmenu?.(false);
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        this.open(post, menu);
+        // After this press is over: during it, Reddit's menu would take the closing press for part of it and stay.
+        setTimeout(() => { this.closePostMenu(menu); this.open(post, menu); }, 0);
       };
       row.addEventListener('click', run, true);
       row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') run(e); }, true);
       return li;
+    }
+
+    // Reddit's own menu, closed as its button closes it; on phones, its sheet.
+    closePostMenu(menu) {
+      const button = [menu, menu.shadowRoot].map(root => root?.querySelector('button[aria-expanded="true"]')).find(Boolean);
+      const sheet = document.querySelector('#post-overflow-menu-bottom-sheet');
+      if (button) button.click();
+      else if (sheet) {
+        sheet.querySelector('button[aria-label^="Close" i]')?.click();
+      }
     }
 
     // What this post's picture can be searched with. The frame is the one on screen now, not when the row is pressed.
@@ -172,7 +204,7 @@
         list.push({ label: played ? 'Visual search: thumbnail' : 'Visual search', lens: true, run: () => instance.searchFromPost(media) });
       }
       for (const provider of providersFor(this.settings)) {
-        list.push({ label: provider.name, note: provider.note || '', run: () => {
+        list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: () => {
           const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
           // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
           if (media.fallbackImageUrl) go(media.fallbackImageUrl);
@@ -197,7 +229,7 @@
       if (this.popup?.anchor === anchor) { this.close(true); return true; }
       this.close(false);
       const { list, title, note } = this.choices(post, options);
-      const lead = item => item.lens ? Visual.lensIcon(20) : icon(item.copy ? 'collection' : 'search', 20);
+      const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20) : icon(item.copy ? 'collection' : 'search', 20);
       if (isPhone() && Sheet) {
         Sheet.open({ title, returnFocus: anchor, build: (body, ui) => {
           for (const item of list) ui.row({ label: item.label, subtitle: item.note || undefined, icon: lead(item), onSelect: item.run });

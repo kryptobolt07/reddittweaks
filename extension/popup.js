@@ -8,7 +8,7 @@ const FALLBACK_VIDEO_DEFAULTS={
 };
 const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
-  subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,reverseImageSearch:false,reverseLens:true,reverseGoogle:true,reverseBing:true,reverseYandex:true,reverseTineye:true,reverseSaucenao:false,reverseTracemoe:false,cleanShareLinks:false,stopAutoTranslation:false,
+  subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,reverseImageSearch:false,reverseLens:true,reverseGoogle:true,reverseBing:true,reverseYandex:true,reverseTineye:true,reverseSaucenao:false,reverseTracemoe:false,reverseCopyseeker:false,reverseAscii2d:false,reverseIqdb:false,reverseAnimetrace:false,reverseImgops:false,reverseFotoforensics:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,cardTextSelect:true,
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
@@ -46,6 +46,12 @@ function fallbackNormalizeSettings(raw){
     reverseTineye:raw?.reverseTineye!==false,
     reverseSaucenao:raw?.reverseSaucenao===true,
     reverseTracemoe:raw?.reverseTracemoe===true,
+    reverseCopyseeker:raw?.reverseCopyseeker===true,
+    reverseAscii2d:raw?.reverseAscii2d===true,
+    reverseIqdb:raw?.reverseIqdb===true,
+    reverseAnimetrace:raw?.reverseAnimetrace===true,
+    reverseImgops:raw?.reverseImgops===true,
+    reverseFotoforensics:raw?.reverseFotoforensics===true,
     cleanShareLinks:raw?.cleanShareLinks===true,
     stopAutoTranslation:raw?.stopAutoTranslation===true,
     commentThreadlines:pick('commentThreadlines',['off','classic','muted','autumn'],'off'),
@@ -162,6 +168,8 @@ const touchQuery=globalThis.matchMedia?.('(hover: none) and (pointer: coarse)');
 const isTouch=Boolean(touchQuery?.matches);
 const isFirefox=Boolean(globalThis.browser?.runtime?.getBrowserInfo);
 const activeDevice=isTouch?'touch':'mouse';
+// Each image search site beside its switch, with its own icon.
+for(const row of document.querySelectorAll('.setting-row[data-site]')){const src=globalThis.RTSearchIcons?.[row.dataset.site];if(!src)continue;const img=document.createElement('img');img.className='site-icon';img.alt='';img.width=img.height=24;img.src=src;row.prepend(img);}
 for(const el of document.querySelectorAll('[data-device]'))el.hidden=el.dataset.device!==activeDevice;
 // Settings that read Reddit signed out, in a browser without signed-out sessions (Firefox): what is stored stays as it
 // is, and the rows say what the archive can do instead (docs/popup-settings-spec.md, S8–S14).

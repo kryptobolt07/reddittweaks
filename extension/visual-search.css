@@ -1235,8 +1235,32 @@ dialog.rt-vs-viewer::backdrop {
 
 .rt-reverse-lead > svg {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+}
+
+/* Some of these icons are dark: they always stand on white. */
+img.rt-reverse-icon {
+  display: block;
+  margin: 0;
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 1px;
+  border-radius: 5px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.rt-reverse-lead {
+  flex: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-tail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rt-reverse-menu .rt-inline-menu-item:focus-visible {

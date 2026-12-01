@@ -10,7 +10,7 @@ function setup(html=POST,{phone=false}={}){
   const dom=new JSDOM('<!doctype html><body><main><shreddit-feed>'+html+'</shreddit-feed></main></body>',{url:'https://www.reddit.com/r/pics/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window,D=W.document;
   W.matchMedia=q=>({matches:phone && q.includes('767.98'),addEventListener(){},removeEventListener(){}});
   W.__rtVisualSearchTest=true;W.__rtReverseSearchTest=true;
-  for(const f of ['post-model.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','reverse-search.js'])W.eval(read(f));
+  for(const f of ['post-model.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','search-icons.js','reverse-search.js'])W.eval(read(f));
   const tabs=[],controller=new W.RTReverseSearch.ReverseSearchController({observe:false,openTab:url=>tabs.push(url)});
   return {W,D,R:W.RTReverseSearch,V:W.RTVisualSearch,controller,tabs,post:D.querySelector('shreddit-post'),menu:()=>D.querySelector('[data-rt-ui="reverse-menu"]'),rows:()=>[...D.querySelectorAll('[data-rt-ui="reverse-menu"] [role=menuitem]')]};
 }
@@ -26,7 +26,8 @@ test('a site gets the original picture’s address, never a signed preview of it
 });
 test('every site is https, encodes the address and is chosen by its own setting',()=>{
   const {R}=setup(),image='https://i.redd.it/a&b=c.png';
-  for(const p of R.PROVIDERS){const url=new URL(p.url(image));assert.equal(url.protocol,'https:');assert.ok([...url.searchParams.values()].some(v=>v===image || v==='imgurl:'+image),p.key);}
+  for(const p of R.PROVIDERS){const url=new URL(p.url(image));assert.equal(url.protocol,'https:');assert.ok([...url.searchParams.values()].some(v=>v===image || v==='imgurl:'+image) || p.key==='imgops' && url.pathname.endsWith('/i.redd.it/a&b=c.png') || p.key==='ascii2d' && decodeURIComponent(url.pathname).endsWith(image),p.key);}
+  assert.equal(R.PROVIDERS.length,12);
   assert.deepEqual([...R.providersFor({})].map(p=>p.key),['google','bing','yandex','tineye']);
   assert.deepEqual([...R.providersFor({reverseGoogle:false,reverseTracemoe:true})].map(p=>p.key),['bing','yandex','tineye','tracemoe']);
 });
@@ -55,7 +56,7 @@ test('the ⋯ menu gets one row, for the post it belongs to, and none on blurred
   s.controller.configure({reverseImageSearch:true});
   const press=target=>s.controller.handleMenu({type:'pointerdown',composedPath:()=>[target]});
   press(menu);press(menu);const item=menu.querySelectorAll('[data-rt-ui="reverse-menu-action"]');assert.equal(item.length,1);
-  item[0].querySelector('[role=menuitem]').click();assert.ok(s.menu());s.controller.close(false);
+  item[0].querySelector('[role=menuitem]').click();await pause();assert.ok(s.menu());s.controller.close(false);
   item[0].dataset.rtReversePost='t3_other';press(menu);assert.equal(menu.querySelector('[data-rt-ui="reverse-menu-action"]').dataset.rtReversePost,'t3_abc','a row left from another post is replaced');
   const text=s.D.querySelectorAll('shreddit-post')[1].querySelector('shreddit-post-overflow-menu');press(text);assert.equal(text.querySelector('[data-rt-ui="reverse-menu-action"]'),null);
   s.controller.configure({});assert.equal(s.D.querySelector('[data-rt-ui="reverse-menu-action"]'),null);
@@ -97,4 +98,18 @@ test('phones: the list is a sheet',()=>{
   const s=setup(POST,{phone:true}),sheets=[];s.W.eval('globalThis.RTReverseSearch=undefined');s.W.RTFeedSheet={open:o=>{const rows=[];o.build(s.D.createElement('div'),{row:r=>rows.push(r)});sheets.push({title:o.title,rows});}};s.W.eval(read('reverse-search.js'));
   const tabs=[],c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,openTab:u=>tabs.push(u)});c.configure({reverseImageSearch:true});c.open(s.post,s.post);
   assert.deepEqual(sheets[0].rows.map(r=>r.label),['Google Lens','Bing Visual Search','Yandex Images','TinEye']);sheets[0].rows[2].onSelect();assert.match(tabs[0],/^https:\/\/yandex\.com\//);assert.equal(s.D.querySelector('[data-rt-ui="reverse-menu"]'),null);
+});
+test('each site has its own icon, kept in the extension, a setting and a switch; none is asked for anything to show the list',()=>{
+  const s=setup(),html=read('popup.html');s.controller.configure({reverseImageSearch:true,...Object.fromEntries(s.R.PROVIDERS.map(p=>[p.setting,true]))});s.controller.open(s.post,s.post);
+  assert.deepEqual(s.rows().map(r=>r.querySelector('.rt-inline-menu-label').textContent),[...s.R.PROVIDERS].map(p=>p.name));
+  for(const img of s.menu().querySelectorAll('img')){assert.match(img.src,/^data:image\/png;base64,/);assert.equal(img.alt,'');}
+  assert.equal(s.menu().querySelectorAll('img').length,12);assert.equal(new Set([...s.menu().querySelectorAll('img')].map(i=>i.src)).size,12);
+  const M=s.W.RTPostModel.normalizeSettings({});
+  for(const p of s.R.PROVIDERS){assert.equal(M[p.setting],p.on,p.key);assert.match(html,new RegExp('data-site="'+p.key+'"[\\s\\S]{0,400}data-setting="'+p.setting+'"'));assert.ok(s.W.RTSearchIcons[p.key].length<6000);}
+});
+test('a post without Reddit’s slot for other apps’ actions still gets the row, and choosing it closes Reddit’s menu',async()=>{
+  const s=setup(POST.replace('<div slot="devvit-context-actions"></div>','<button aria-expanded="true"></button>')),menu=s.post.querySelector('shreddit-post-overflow-menu'),button=menu.querySelector('button');let closed=0;
+  button.addEventListener('click',()=>{closed++;button.setAttribute('aria-expanded','false');});s.controller.configure({reverseImageSearch:true});s.controller.handleMenu({type:'pointerdown',composedPath:()=>[menu]});
+  const row=menu.querySelector('[slot="devvit-context-actions"] [data-rt-ui="reverse-menu-action"] [role=menuitem]');assert.ok(row);
+  row.click();await pause();assert.equal(closed,1);assert.ok(s.menu());s.controller.close(false);
 });

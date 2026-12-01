@@ -152,6 +152,7 @@
         "video-control.js",
         "visual-search-model.js",
         "visual-search.js",
+        "search-icons.js",
         "reverse-search.js",
         "account-switcher.js"
       ]
