@@ -1007,3 +1007,97 @@ test('a failed account delete says so, and a list without accounts stays hidden'
   assert.match(doc.getElementById('cache-status').textContent,/Could not delete u\/a/);
   const empty=popup(t,{openTab:'data'});await settle();assert.equal(empty.w.document.getElementById('message-accounts').hidden,true);
 });
+
+test('popup Mute rules UI has zero raw selects, uses custom overlay menus, target chips, and community picker',async t=>{
+  const muteModelSrc=fs.readFileSync(path.join(__dirname,'../extension/mute-model.js'),'utf8');
+  const popupMutesSrc=fs.readFileSync(path.join(__dirname,'../extension/popup-mutes.js'),'utf8');
+  let muteStore={schema:1,rules:[],allowlistSubreddits:[]};
+  let nextId=1;
+  const tabMessages=[];
+  const p=popup(t,{
+    openTab:'settings',
+    settings:{'rt-settings-v1':{contentMuting:true}},
+    tabs:{
+      async query(){return [{id:9,url:'https://www.reddit.com/r/pics/'}];},
+      async sendMessage(tabId,msg){
+        tabMessages.push({tabId,msg});
+        if(msg.scope==='rt-mutes-page' && msg.action==='community-suggestions'){
+          return {ok:true,items:[{name:'explainlikeimfive',icon:'https://styles.redditmedia.com/t5_2qh1i/icon.png'},{name:'movies',icon:''}]};
+        }
+        if(msg.scope==='rt-mutes-page' && msg.action==='open-manager')return {ok:true,opened:true};
+        return {ok:false};
+      }
+    },
+    sendMessage:request=>{
+      if(request.scope==='rt-mutes'){
+        if(request.action==='get')return {ok:true,store:muteStore};
+        if(request.action==='add-rule'){
+          const rule={id:'r'+(nextId++),enabled:true,...request.rule};
+          muteStore={...muteStore,rules:[rule,...muteStore.rules]};
+          return {ok:true,rule,store:muteStore};
+        }
+        if(request.action==='update-rule'){
+          muteStore={...muteStore,rules:muteStore.rules.map(r=>r.id===request.id?{...r,...request.patch}:r)};
+          return {ok:true,store:muteStore};
+        }
+        if(request.action==='remove-rule'){
+          muteStore={...muteStore,rules:muteStore.rules.filter(r=>r.id!==request.id)};
+          return {ok:true,store:muteStore};
+        }
+      }
+      if(request.scope==='rt-thread-visits' && request.action==='stats')return {ok:true,posts:3,accounts:1};
+      return {ok:true,stats:{messages:0,rooms:0,approxBytes:0}};
+    }
+  });
+  p.w.eval(muteModelSrc);
+  p.w.eval(popupMutesSrc);
+  await settle();
+  const doc=p.w.document;
+
+  assert.equal(doc.querySelectorAll('select').length,0,'popup.html must have zero raw browser <select> elements');
+
+  // Switch Scope via custom styled menu to "Only in selected communities"
+  const scopeBtn=doc.getElementById('mute-scope');
+  scopeBtn.click();
+  const scopeMenu=doc.getElementById('mute-scope-menu');
+  assert.equal(scopeMenu.hidden,false);
+  scopeMenu.querySelector('[data-value="onlyOn"]').click();
+  assert.equal(scopeMenu.hidden,true);
+  assert.equal(doc.getElementById('mute-subs-row').hidden,false);
+
+  // Open Popup Subreddit Picker and verify live suggestions with icon + chip creation
+  const pickerBtn=doc.getElementById('mute-subs-picker');
+  pickerBtn.click();
+  await settle();
+  const subsMenu=doc.getElementById('mute-subs-menu');
+  assert.equal(subsMenu.hidden,false);
+  const eli5Opt=subsMenu.querySelector('[data-sub="explainlikeimfive"]');
+  assert.ok(eli5Opt,'live subreddit suggestion from active Reddit tab renders in picker');
+  assert.ok(eli5Opt.querySelector('img.mute-sub-icon'));
+  eli5Opt.click();
+  assert.match(doc.getElementById('mute-subs-chips').textContent,/r\/explainlikeimfive/);
+
+  // Toggle post text chip on & add keyword rule
+  doc.getElementById('mute-target-body').click();
+  assert.equal(doc.getElementById('mute-target-body').getAttribute('aria-pressed'),'true');
+  doc.getElementById('mute-pattern').value='spoilers';
+  doc.getElementById('mute-add-btn').click();
+  await settle();
+  assert.equal(muteStore.rules.length,1);
+  assert.deepEqual([...muteStore.rules[0].subreddits],['explainlikeimfive']);
+  assert.deepEqual([...muteStore.rules[0].targets],['title','comment','body']);
+
+  // Edit rule loads into form & saves cleanly
+  doc.querySelector('.mute-rule-edit').click();
+  assert.equal(doc.getElementById('mute-add-btn').textContent,'Save');
+  doc.getElementById('mute-pattern').value='leaks';
+  doc.getElementById('mute-add-btn').click();
+  await settle();
+  assert.equal(muteStore.rules[0].pattern,'leaks');
+  assert.equal(doc.getElementById('mute-add-btn').textContent,'Add');
+
+  // Open on Reddit button delegates to active Reddit tab
+  doc.getElementById('mute-open-reddit-btn').click();
+  await settle();
+  assert.ok(tabMessages.some(m=>m.msg.scope==='rt-mutes-page' && m.msg.action==='open-manager'));
+});

@@ -108,15 +108,63 @@
     };
   }
 
-  function muteIconSvg(doc) {
+  function muteIconSvg(doc, size = 20) {
     const svg = doc.createElementNS(SVG_NS, 'svg');
-    for (const [k, v] of Object.entries({ fill: 'currentColor', height: '20', width: '20', viewBox: '0 0 20 20', 'aria-hidden': 'true' })) {
+    for (const [k, v] of Object.entries({ fill: 'currentColor', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true' })) {
       svg.setAttribute(k, v);
     }
     const p = doc.createElementNS(SVG_NS, 'path');
     p.setAttribute('d', 'M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1.8a6.2 6.2 0 0 1 3.74 1.26l-8.68 8.68A6.2 6.2 0 0 1 10 3.8Zm0 12.4a6.2 6.2 0 0 1-3.74-1.26l8.68-8.68A6.2 6.2 0 0 1 10 16.2Z');
     svg.append(p);
     return svg;
+  }
+
+  function closeIconSvg(doc, size = 16) {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    for (const [k, v] of Object.entries({ fill: 'currentColor', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true' })) {
+      svg.setAttribute(k, v);
+    }
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', 'm11.273 10 5.363-5.363a.9.9 0 10-1.273-1.273L10 8.727 4.637 3.364a.9.9 0 10-1.273 1.273L8.727 10l-5.363 5.363a.9.9 0 101.274 1.273L10 11.273l5.363 5.363a.897.897 0 001.274 0 .9.9 0 000-1.273L11.275 10Z');
+    svg.append(p);
+    return svg;
+  }
+
+  function parsedCustomElement(doc, tag, cls) {
+    const parsed = new (doc.defaultView?.DOMParser || DOMParser)().parseFromString(`<${tag}></${tag}>`, 'text/html');
+    const el = doc.adoptNode(parsed.body.firstElementChild);
+    if (cls) el.className = cls;
+    return el;
+  }
+
+  // Instant local community list from current route, sidebar navigation, and visible feed cards.
+  function collectPageCommunities(doc, win) {
+    const counts = new Map();
+    const add = (raw, weight = 1) => {
+      const sub = Model.normalizeSubreddit(raw);
+      if (!sub || sub === 'all' || sub === 'popular') return;
+      const prev = counts.get(sub);
+      if (prev) prev.count = Math.max(prev.count, prev.count + weight);
+      else counts.set(sub, { key: sub, count: weight });
+    };
+    const ctx = contextSubredditFromPath(win?.location?.pathname || '');
+    if (ctx) add(ctx, 5);
+    for (const post of doc.querySelectorAll('shreddit-post[subreddit-name], shreddit-post[subreddit-prefixed-name]')) {
+      add(post.getAttribute('subreddit-name') || post.getAttribute('subreddit-prefixed-name'), 1);
+    }
+    for (const a of doc.querySelectorAll('a[href^="/r/"]')) {
+      if (counts.size >= 80) break;
+      const m = /^\/r\/([a-z0-9_]{2,21})\/?$/i.exec(a.getAttribute('href') || '');
+      if (m) add(m[1], 1);
+    }
+    const iconsApi = globalThis.RTCommunityIcons;
+    return [...counts.values()]
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+      .map(entry => ({
+        key: entry.key,
+        count: entry.count,
+        icon: iconsApi?.peek?.(entry.key) || ''
+      }));
   }
 
   function defaultSend(message) {
@@ -143,17 +191,20 @@
       this.openPostBanner = null;
       this.toast = null;
       this.toastTimer = 0;
+      this.manager = null;
       this.lastRouteKey = (win.location?.pathname || '') + (win.location?.search || '');
       this.scanFrame = 0;
       this.unsubs = [];
 
       this.onRouteChange = () => this.onRoute();
+      this.onHashChange = () => this.checkManagerFragment();
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
       this.onPointerDownMenu = event => this.handleMenuOpen(event);
-      this.onRuntimeMessage = (message, sender) => this.handleBrokerMessage(message, sender);
+      this.onRuntimeMessage = (message, sender, respond) => this.handleBrokerMessage(message, sender, respond);
 
       doc.addEventListener('toggle', this.onDetailsToggle, true);
       doc.addEventListener('pointerdown', this.onPointerDownMenu, true);
+      win.addEventListener('hashchange', this.onHashChange);
 
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
@@ -179,7 +230,9 @@
       const loadStore = Promise.resolve(this.readStoreFn()).catch(() => null);
       this.ready = Promise.all([loadSettings, loadStore]).then(([s, store]) => {
         if (store) this.setStore(store, { scan: false });
-        return this.configure(s || {});
+        const configured = this.configure(s || {});
+        this.checkManagerFragment();
+        return configured;
       });
     }
 
@@ -414,7 +467,7 @@
           this.restoreComment(comment);
           this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied'));
         });
-        bar.append(label, btn);
+        bar.append(muteIconSvg(this.doc, 15), label, btn);
         slot.before(bar);
       }
       const text = `Muted comment (${reason})`;
@@ -524,9 +577,11 @@
         return;
       }
 
+      const controlsRow = !isPostPage ? this.doc.querySelector('.rt-community-controls') : null;
+      const unreadBar = isPostPage ? this.doc.querySelector('[data-rt-ui="unread-bar"]') : null;
       const mountTarget = isPostPage
-        ? this.doc.querySelector('shreddit-comment-tree')
-        : (this.doc.querySelector('shreddit-feed') || this.doc.querySelector('[data-testid="search-sdui-post"]')?.parentElement);
+        ? (unreadBar || this.doc.querySelector('shreddit-comment-tree'))
+        : (controlsRow || this.doc.querySelector('shreddit-feed') || this.doc.querySelector('[data-testid="search-sdui-post"]')?.parentElement);
       if (!mountTarget) return;
 
       if (!this.peekBar) {
@@ -535,26 +590,36 @@
         bar.setAttribute('data-rt-ui', 'mute-peek');
         const label = this.doc.createElement('span');
         label.className = 'rt-mute-peek-label';
-        const btn = this.doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'rt-mute-inline-btn';
-        btn.addEventListener('click', () => this.setPeek(!this.peekActive));
-        bar.append(label, btn);
+        const showBtn = this.doc.createElement('button');
+        showBtn.type = 'button';
+        showBtn.className = 'rt-mute-peek-action';
+        showBtn.dataset.rtMutePeekToggle = 'true';
+        showBtn.addEventListener('click', () => this.setPeek(!this.peekActive));
+        const manageBtn = this.doc.createElement('button');
+        manageBtn.type = 'button';
+        manageBtn.className = 'rt-mute-peek-action rt-mute-peek-action-subtle';
+        manageBtn.dataset.rtMuteManage = 'true';
+        manageBtn.textContent = 'Filters';
+        manageBtn.title = 'Manage mute rules';
+        manageBtn.addEventListener('click', () => this.openMuteManager());
+        bar.append(muteIconSvg(this.doc, 15), label, showBtn, manageBtn);
         this.peekBar = bar;
       }
 
       const noun = isPostPage ? (count === 1 ? 'comment' : 'comments') : (count === 1 ? 'post' : 'posts');
       const label = this.peekBar.querySelector('.rt-mute-peek-label');
-      const btn = this.peekBar.querySelector('button');
+      const showBtn = this.peekBar.querySelector('[data-rt-mute-peek-toggle]');
       this.peekBar.dataset.active = this.peekActive ? 'true' : 'false';
       if (label) {
         label.textContent = this.peekActive
           ? `Showing ${count} muted ${noun}`
           : `${count} muted ${noun}`;
       }
-      if (btn) btn.textContent = this.peekActive ? 'Hide' : 'Show';
+      if (showBtn) showBtn.textContent = this.peekActive ? 'Hide' : 'Show';
 
-      if (!this.peekBar.isConnected || this.peekBar.parentElement !== mountTarget.parentElement) {
+      if (controlsRow) {
+        if (this.peekBar.parentElement !== controlsRow) controlsRow.append(this.peekBar);
+      } else if (!this.peekBar.isConnected || this.peekBar.nextElementSibling !== mountTarget) {
         mountTarget.before(this.peekBar);
       }
     }
@@ -686,16 +751,766 @@
       }, 5000);
     }
 
-    handleBrokerMessage(message, sender) {
-      if (this.dead || message?.scope !== 'rt-mutes') return;
+    // --- Native Reddit Mute Rules Manager (rpl-modal-card + RTFeedFilters.subredditPanel + RTFeedSheet) ---
+
+    checkManagerFragment() {
+      if (this.dead || this.win.location?.hash !== '#rt-mutes') return;
+      try { this.win.history.replaceState(this.win.history.state, '', this.win.location.pathname + this.win.location.search); } catch {}
+      this.openMuteManager();
+    }
+
+    async fetchCommunitySuggestions(query = '', signal) {
+      const base = collectPageCommunities(this.doc, this.win);
+      const map = new Map(base.map(e => [e.key.toLowerCase(), e]));
+      for (const r of this.store.rules || []) {
+        if (r.kind === 'subreddit') {
+          const k = r.pattern.toLowerCase();
+          if (!map.has(k)) map.set(k, { key: r.pattern, count: 0, icon: globalThis.RTCommunityIcons?.peek?.(r.pattern) || '' });
+        }
+        for (const sub of r.subreddits || []) {
+          const k = sub.toLowerCase();
+          if (!map.has(k)) map.set(k, { key: sub, count: 0, icon: globalThis.RTCommunityIcons?.peek?.(sub) || '' });
+        }
+      }
+      const cleanQ = String(query || '').trim().replace(/^\/?r\//i, '');
+      if (globalThis.RTRaffle?.bridgeRead && (cleanQ.length >= 2 || cleanQ === '')) {
+        try {
+          const remote = await globalThis.RTRaffle.bridgeRead({ action: 'community-suggestions', query: cleanQ }, { signal, timeout: 8000 });
+          for (const entry of remote?.entries || []) {
+            const sub = Model.normalizeSubreddit(entry?.key);
+            if (!sub) continue;
+            const prev = map.get(sub);
+            map.set(sub, {
+              key: sub,
+              count: Math.max(prev?.count || 0, Number(entry.count) || 0),
+              matched: Boolean(cleanQ),
+              icon: prev?.icon || globalThis.RTCommunityIcons?.peek?.(sub) || ''
+            });
+          }
+        } catch {}
+      }
+      return [...map.values()].sort((a, b) => Number(Boolean(b.matched)) - Number(Boolean(a.matched)) || b.count - a.count || a.key.localeCompare(b.key));
+    }
+
+    closeManagerPopup(restoreFocus = true) {
+      const m = this.manager;
+      const p = m?.popup;
+      if (!p) return;
+      m.popup = null;
+      clearTimeout(p.searchTimer);
+      if (p.outside) this.doc.removeEventListener('pointerdown', p.outside, true);
+      if (p.place) {
+        this.win.removeEventListener('resize', p.place);
+        this.win.removeEventListener('scroll', p.place, true);
+      }
+      if (p.onKey) p.el?.removeEventListener('keydown', p.onKey, true);
+      p.button?.setAttribute('aria-expanded', 'false');
+      if (p.sheet) {
+        p.sheet.close();
+        return;
+      }
+      p.el?.remove();
+      if (restoreFocus && p.button?.isConnected) p.button.focus({ preventScroll: true });
+    }
+
+    closeMuteManager() {
+      const m = this.manager;
+      if (!m) return;
+      this.closeManagerPopup(false);
+      m.media?.removeEventListener?.('change', m.onMedia);
+      m.controller?.abort?.();
+      this.manager = null;
+      try { m.dialog.close(); } catch {}
+      m.dialog.remove();
+    }
+
+    openMuteManager() {
+      if (this.dead) return null;
+      if (this.manager?.dialog?.isConnected) {
+        this.manager.patternInput?.focus();
+        return this.manager;
+      }
+
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
+      const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
+      const make = (tag, cls, text) => {
+        const el = tag.includes('-') ? parsedCustomElement(this.doc, tag, cls) : this.doc.createElement(tag);
+        if (!tag.includes('-') && cls) el.className = cls;
+        if (text != null && text !== '') el.textContent = text;
+        return el;
+      };
+
+      const dialog = make('dialog', 'rt-raffle-dialog rt-redact-dialog rt-mute-dialog');
+      dialog.setAttribute('data-rt-ui', 'mute-manager');
+      dialog.setAttribute('aria-labelledby', 'rt-mute-manager-title');
+      const card = make('rpl-modal-card', 'rt-raffle-card');
+      card.setAttribute('appearance', 'modal');
+
+      const head = make('div', 'rt-dialog-head');
+      head.slot = 'title';
+      const h2 = make('h2', 'rt-dialog-title m-0 text-neutral-content-strong', 'Mute words & filters');
+      h2.id = 'rt-mute-manager-title';
+      head.append(h2);
+
+      const closeBtn = make('button', 'rt-dialog-close button-small button-secondary icon items-center justify-center button inline-flex');
+      closeBtn.type = 'button';
+      closeBtn.slot = 'close-button';
+      closeBtn.setAttribute('aria-label', 'Close');
+      closeBtn.append(closeIconSvg(this.doc, 16));
+
+      const body = make('div', 'rt-raffle-body');
+      const form = make('form', 'rt-raffle-form');
+      form.noValidate = true;
+
+      const draft = {
+        editId: '',
+        kind: 'keyword',
+        matchMode: 'word',
+        scope: 'everywhere',
+        expiry: 'never',
+        targets: new Set(['title', 'comment']),
+        subreddits: [],
+        allowlist: [...(this.store.allowlistSubreddits || [])]
+      };
+
+      const KIND_LABELS = { keyword: 'Keyword', user: 'User (u/)', subreddit: 'Community (r/)', domain: 'Domain', flair: 'Post flair' };
+      const MODE_LABELS = { word: 'Whole word', contains: 'Contains', regex: 'Safe regex' };
+      const SCOPE_LABELS = { everywhere: 'Everywhere', onlyOn: 'Only in communities', everywhereBut: 'Except in communities' };
+      const EXPIRY_LABELS = { never: 'Permanent', '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
+
+      const controls = {};
+      const makeChoiceField = (name, labelText, iconName, initialLabel) => {
+        const button = make('button', 'rt-redact-control');
+        button.type = 'button';
+        button.dataset.rtMuteControl = name;
+        button.setAttribute('aria-label', labelText);
+        button.setAttribute('aria-haspopup', 'menu');
+        button.setAttribute('aria-expanded', 'false');
+        const caption = make('span', 'rt-redact-control-value', initialLabel);
+        const leadIcon = F?.svgIcon ? F.svgIcon(iconName, 20) : muteIconSvg(this.doc, 16);
+        const caret = F?.svgIcon ? F.svgIcon('caret-down', 16) : this.doc.createTextNode('▾');
+        button.append(leadIcon, caption, caret);
+        const wrap = make('div', 'rt-raffle-field');
+        wrap.append(make('span', 'rt-raffle-label', labelText), button);
+        controls[name] = { button, caption, wrap };
+        return wrap;
+      };
+
+      const patternInput = make('input');
+      patternInput.type = 'text';
+      patternInput.placeholder = 'Word, phrase, or /regex/';
+      patternInput.autocomplete = 'off';
+      patternInput.spellcheck = false;
+      const patternWrap = make('label', 'rt-raffle-field rt-mute-full');
+      patternWrap.append(make('span', 'rt-raffle-label', 'Filter text'), patternInput);
+
+      const unlessInput = make('input');
+      unlessInput.type = 'text';
+      unlessInput.placeholder = 'Skip muting if text also contains… (optional)';
+      unlessInput.autocomplete = 'off';
+      unlessInput.spellcheck = false;
+      const unlessWrap = make('label', 'rt-raffle-field rt-mute-full');
+      unlessWrap.append(make('span', 'rt-raffle-label', 'Unless it contains'), unlessInput);
+
+      const kindField = makeChoiceField('kind', 'Filter type', 'filter', KIND_LABELS.keyword);
+      const modeField = makeChoiceField('matchMode', 'Match style', 'search', MODE_LABELS.word);
+      const scopeField = makeChoiceField('scope', 'Where to apply', 'community', SCOPE_LABELS.everywhere);
+      const expiryField = makeChoiceField('expiry', 'Duration', 'calendar', EXPIRY_LABELS.never);
+      const subsField = makeChoiceField('subreddits', 'Communities', 'community', 'Select communities');
+      subsField.classList.add('rt-mute-full');
+      const subsChips = make('div', 'rt-mute-chip-row');
+      subsField.append(subsChips);
+
+      // Pill toggle chips for Targets
+      const targetsWrap = make('div', 'rt-raffle-field rt-mute-full');
+      targetsWrap.append(make('span', 'rt-raffle-label', 'Apply to'));
+      const targetsRow = make('div', 'rt-mute-targets-row');
+      const targetChips = new Map();
+      for (const [key, text] of [['title', 'Post titles'], ['comment', 'Comments'], ['body', 'Post text']]) {
+        const chip = make('button', 'rt-fsheet-chip', text);
+        chip.type = 'button';
+        chip.setAttribute('aria-pressed', String(draft.targets.has(key)));
+        chip.addEventListener('click', () => {
+          if (draft.targets.has(key)) draft.targets.delete(key);
+          else draft.targets.add(key);
+          if (!draft.targets.size) draft.targets.add('title');
+          syncTargetChips();
+        });
+        targetChips.set(key, chip);
+        targetsRow.append(chip);
+      }
+      targetsWrap.append(targetsRow);
+
+      const syncTargetChips = () => {
+        for (const [k, btn] of targetChips) btn.setAttribute('aria-pressed', String(draft.targets.has(k)));
+      };
+
+      const ruleGrid = make('div', 'rt-mute-grid');
+      ruleGrid.append(kindField, modeField, patternWrap, targetsWrap, unlessWrap, scopeField, expiryField, subsField);
+
+      const status = make('p', 'rt-raffle-status text-12 text-neutral-content-weak m-0');
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+
+      const toolbar = make('div', 'rt-mute-toolbar');
+      const saveRuleBtn = make('button', 'button-small button-primary button inline-flex items-center justify-center px-md', 'Add rule');
+      saveRuleBtn.type = 'button';
+      const cancelEditBtn = make('button', 'button-small button-secondary button inline-flex items-center justify-center px-md', 'Cancel edit');
+      cancelEditBtn.type = 'button';
+      cancelEditBtn.hidden = true;
+      const importBtn = make('button', 'rt-mute-inline-btn', 'Import RES filteReddit JSON');
+      importBtn.type = 'button';
+      const importFile = make('input');
+      importFile.type = 'file';
+      importFile.accept = '.json,.resbackup,application/json';
+      importFile.hidden = true;
+      const leftBtns = make('div', 'flex items-center gap-xs');
+      leftBtns.append(saveRuleBtn, cancelEditBtn);
+      toolbar.append(leftBtns, importBtn, importFile);
+
+      // Mute-free communities (allowlist) picker using the same subreddit selector
+      const allowlistField = makeChoiceField('allowlist', 'Never mute in these communities', 'community', 'None');
+      const allowChips = make('div', 'rt-mute-chip-row');
+      allowlistField.append(allowChips);
+
+      const rulesList = make('ul', 'rt-mute-list');
+      rulesList.setAttribute('aria-label', 'Saved mute rules');
+
+      form.append(ruleGrid, toolbar, status, allowlistField, rulesList);
+      body.append(form);
+
+      const doneBtn = make('button', 'button-medium button-secondary button inline-flex items-center justify-center px-md', 'Done');
+      doneBtn.type = 'button';
+      doneBtn.slot = 'primary-button';
+      card.append(head, closeBtn, body, doneBtn);
+      dialog.append(card);
+      this.doc.body.append(dialog);
+
+      const media = this.win.matchMedia?.('(max-width: 639px)');
+      const onMedia = () => {
+        const small = Boolean(media?.matches);
+        dialog.classList.toggle('rt-raffle-sheet', small);
+        card.setAttribute('appearance', small ? 'bottom-sheet' : 'modal');
+      };
+      onMedia();
+      media?.addEventListener?.('change', onMedia);
+
+      const controller = new AbortController();
+      const mState = { dialog, card, media, onMedia, controller, patternInput, popup: null, controls, historyEntries: null };
+      this.manager = mState;
+
+      const setMsg = (msg, isError = false) => {
+        status.textContent = msg;
+        if (isError) status.dataset.error = 'true';
+        else delete status.dataset.error;
+      };
+
+      const renderChips = (container, list, onRemove) => {
+        container.replaceChildren(...list.map(sub => {
+          const chip = make('span', 'rt-mute-sub-chip');
+          chip.append(this.doc.createTextNode('r/' + sub));
+          const x = make('button');
+          x.type = 'button';
+          x.setAttribute('aria-label', `Remove r/${sub}`);
+          x.append(closeIconSvg(this.doc, 12));
+          x.addEventListener('click', () => onRemove(sub));
+          chip.append(x);
+          return chip;
+        }));
+      };
+
+      const syncDraftUI = () => {
+        const isText = draft.kind === 'keyword' || draft.kind === 'flair';
+        const isSubKind = draft.kind === 'subreddit';
+        modeField.hidden = !isText;
+        targetsWrap.hidden = draft.kind !== 'keyword';
+        unlessWrap.hidden = !isText;
+        scopeField.hidden = isSubKind;
+        patternWrap.hidden = isSubKind;
+        subsField.hidden = !isSubKind && draft.scope === 'everywhere';
+
+        const subsLabel = subsField.querySelector('.rt-raffle-label');
+        if (subsLabel) subsLabel.textContent = isSubKind ? 'Communities to mute' : draft.scope === 'onlyOn' ? 'Only in these communities' : 'Except in these communities';
+
+        patternInput.placeholder = draft.kind === 'user' ? 'Username (without u/)'
+          : draft.kind === 'domain' ? 'Domain (e.g. example.com)'
+          : draft.kind === 'flair' ? 'Flair text or /regex/'
+          : 'Word, phrase, or /regex/';
+
+        controls.kind.caption.textContent = KIND_LABELS[draft.kind] || 'Keyword';
+        controls.matchMode.caption.textContent = MODE_LABELS[draft.matchMode] || 'Whole word';
+        controls.scope.caption.textContent = SCOPE_LABELS[draft.scope] || 'Everywhere';
+        controls.expiry.caption.textContent = EXPIRY_LABELS[draft.expiry] || 'Permanent';
+        controls.subreddits.caption.textContent = draft.subreddits.length
+          ? (draft.subreddits.length === 1 ? 'r/' + draft.subreddits[0] : `${draft.subreddits.length} communities`)
+          : 'Select communities';
+        controls.allowlist.caption.textContent = draft.allowlist.length
+          ? (draft.allowlist.length === 1 ? 'r/' + draft.allowlist[0] : `${draft.allowlist.length} communities`)
+          : 'None';
+
+        renderChips(subsChips, draft.subreddits, sub => {
+          draft.subreddits = draft.subreddits.filter(s => s !== sub);
+          syncDraftUI();
+        });
+        renderChips(allowChips, draft.allowlist, async sub => {
+          draft.allowlist = draft.allowlist.filter(s => s !== sub);
+          syncDraftUI();
+          const res = await this.send({ action: 'save-store', store: { ...this.store, allowlistSubreddits: draft.allowlist } });
+          if (res?.ok && res.store) this.setStore(res.store, { scan: true });
+        });
+
+        saveRuleBtn.textContent = draft.editId ? 'Save changes' : 'Add rule';
+        cancelEditBtn.hidden = !draft.editId;
+        syncTargetChips();
+      };
+
+      const resetDraft = () => {
+        draft.editId = '';
+        draft.kind = 'keyword';
+        draft.matchMode = 'word';
+        draft.scope = 'everywhere';
+        draft.expiry = 'never';
+        draft.targets = new Set(['title', 'comment']);
+        draft.subreddits = [];
+        patternInput.value = '';
+        unlessInput.value = '';
+        syncDraftUI();
+      };
+
+      const renderRuleList = () => {
+        const rules = this.store.rules || [];
+        if (!rules.length) {
+          const empty = make('li', 'text-12 text-neutral-content-weak', 'No mute rules yet. Add a word, user, community, domain, or flair above.');
+          empty.style.padding = '8px 4px';
+          rulesList.replaceChildren(empty);
+          return;
+        }
+        rulesList.replaceChildren(...rules.map(rule => {
+          const li = make('li', 'rt-mute-list-item');
+          li.dataset.enabled = String(rule.enabled);
+
+          const chk = make('input');
+          chk.type = 'checkbox';
+          chk.checked = rule.enabled;
+          chk.setAttribute('aria-label', `Enable ${Model.reasonLabel(rule)}`);
+          chk.addEventListener('change', async () => {
+            const nextRules = this.store.rules.map(r => r.id === rule.id ? { ...r, enabled: chk.checked } : r);
+            const res = await this.send({ action: 'save-store', store: { ...this.store, rules: nextRules } });
+            if (res?.ok && res.store) { this.setStore(res.store, { scan: true }); renderRuleList(); }
+          });
+
+          const copy = make('div', 'rt-mute-list-copy');
+          const title = make('span', 'rt-mute-list-title', Model.reasonLabel(rule));
+          const metaParts = [rule.kind];
+          if (rule.kind === 'keyword' || rule.kind === 'flair') metaParts.push(rule.matchMode === 'word' ? 'whole word' : rule.matchMode);
+          if (rule.targets?.length) metaParts.push(rule.targets.join(' + '));
+          if (rule.unless) metaParts.push(`unless "${rule.unless}"`);
+          if (rule.scope === 'onlyOn' && rule.subreddits?.length) metaParts.push(`only r/${rule.subreddits.join(', r/')}`);
+          if (rule.scope === 'everywhereBut' && rule.subreddits?.length) metaParts.push(`except r/${rule.subreddits.join(', r/')}`);
+          const meta = make('span', 'rt-mute-list-meta', metaParts.join(' · '));
+          copy.append(title, meta);
+
+          const actions = make('div', 'rt-mute-list-actions');
+          const editBtn = make('button', 'rt-mute-inline-btn', 'Edit');
+          editBtn.type = 'button';
+          editBtn.addEventListener('click', () => {
+            draft.editId = rule.id;
+            draft.kind = rule.kind;
+            draft.matchMode = rule.matchMode || 'word';
+            draft.scope = rule.scope || 'everywhere';
+            draft.expiry = 'never';
+            draft.targets = new Set(rule.targets?.length ? rule.targets : ['title', 'comment']);
+            draft.subreddits = rule.kind === 'subreddit' ? [rule.pattern] : [...(rule.subreddits || [])];
+            patternInput.value = rule.kind === 'subreddit' ? '' : rule.pattern;
+            unlessInput.value = rule.unless || '';
+            syncDraftUI();
+            setMsg(`Editing ${Model.reasonLabel(rule)}`);
+            patternInput.focus();
+          });
+
+          const delBtn = make('button', 'rt-mute-inline-btn');
+          delBtn.type = 'button';
+          delBtn.setAttribute('aria-label', `Delete ${Model.reasonLabel(rule)}`);
+          delBtn.append(closeIconSvg(this.doc, 14));
+          delBtn.addEventListener('click', async () => {
+            const res = await this.send({ action: 'remove-rule', id: rule.id });
+            if (res?.ok && res.store) {
+              this.setStore(res.store, { scan: true });
+              if (draft.editId === rule.id) resetDraft();
+              renderRuleList();
+              setMsg('Rule removed.');
+            }
+          });
+
+          actions.append(editBtn, delBtn);
+          li.append(chk, copy, actions);
+          return li;
+        }));
+      };
+
+      const isPhone = () => Boolean(Sheet && (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767));
+
+      const openControlMenu = (name) => {
+        if (mState.popup?.name === name) { this.closeManagerPopup(true); return; }
+        this.closeManagerPopup(false);
+        const button = controls[name].button;
+        const isCommunityPicker = name === 'subreddits' || name === 'allowlist';
+
+        if (!isCommunityPicker) {
+          const map = name === 'kind' ? KIND_LABELS : name === 'matchMode' ? MODE_LABELS : name === 'scope' ? SCOPE_LABELS : EXPIRY_LABELS;
+          const current = draft[name];
+          const entries = Object.entries(map);
+          const pickValue = val => {
+            draft[name] = val;
+            syncDraftUI();
+            this.closeManagerPopup(true);
+          };
+
+          if (isPhone()) {
+            button.setAttribute('aria-expanded', 'true');
+            const sheet = Sheet.open({
+              title: button.getAttribute('aria-label'),
+              modal: true,
+              returnFocus: button,
+              build: (_b, ui) => {
+                for (const [val, lbl] of entries) {
+                  ui.row({ label: lbl, selected: val === current, onSelect: () => pickValue(val) });
+                }
+              },
+              onClose: () => {
+                button.setAttribute('aria-expanded', 'false');
+                if (mState.popup?.sheet === sheet) mState.popup = null;
+              }
+            });
+            mState.popup = { name, button, sheet };
+            return;
+          }
+
+          const menu = make('div', 'rt-redact-popover');
+          menu.setAttribute('role', 'menu');
+          menu.setAttribute('data-rt-feed-options', '');
+          const ctx = F?.plainContext ? F.plainContext(k => F.svgIcon(k), { role: 'menuitemradio' }) : null;
+          for (const [val, lbl] of entries) {
+            if (ctx && F?.menuOption) {
+              menu.append(F.menuOption(ctx, { label: lbl, icon: false, value: val, checked: val === current, onSelect: () => pickValue(val) }));
+            } else {
+              const row = make('button', 'rt-menu-row', lbl);
+              row.type = 'button';
+              row.setAttribute('role', 'menuitemradio');
+              row.setAttribute('aria-checked', String(val === current));
+              row.addEventListener('click', () => pickValue(val));
+              menu.append(row);
+            }
+          }
+          attachDesktopPopover(name, button, menu);
+          return;
+        }
+
+        // Real Reddit Tweaks Community Selector (RTFeedFilters.subredditPanel + RTCommunityIcons + live typeahead!)
+        const isAllowlist = name === 'allowlist';
+        const getPicked = () => (isAllowlist ? draft.allowlist : draft.subreddits);
+        const setPicked = async next => {
+          if (isAllowlist) {
+            draft.allowlist = next;
+            syncDraftUI();
+            const res = await this.send({ action: 'save-store', store: { ...this.store, allowlistSubreddits: next } });
+            if (res?.ok && res.store) this.setStore(res.store, { scan: true });
+          } else {
+            draft.subreddits = next;
+            syncDraftUI();
+          }
+        };
+
+        const menu = make('div', 'rt-redact-popover');
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('data-rt-feed-options', '');
+        const ctx = F?.plainContext ? F.plainContext(k => F.svgIcon(k), { role: 'menuitemcheckbox' }) : null;
+        let remoteEntries = [];
+        let searching = false;
+        const note = make('p', 'rt-redact-suggestion-status text-12 text-neutral-content-weak');
+        note.setAttribute('role', 'status');
+
+        if (!F?.subredditPanel || !ctx) {
+          // Minimal fallback if RTFeedFilters is unavailable in an isolated unit test
+          const inp = make('input', 'rt-filter-search');
+          inp.placeholder = 'Enter r/name and press Enter';
+          inp.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const sub = Model.normalizeSubreddit(inp.value);
+              if (sub && !getPicked().includes(sub)) setPicked([...getPicked(), sub]);
+              inp.value = '';
+            }
+          });
+          menu.append(inp);
+          attachDesktopPopover(name, button, menu);
+          inp.focus();
+          return;
+        }
+
+        const panel = F.subredditPanel({
+          ctx,
+          nativeHeader: true,
+          clearLabel: isAllowlist ? 'None' : 'Clear selection',
+          onClear: () => { setPicked([]); syncPanel(); },
+          onToggle: key => {
+            const sub = Model.normalizeSubreddit(key);
+            if (!sub) return;
+            const list = [...getPicked()];
+            const idx = list.indexOf(sub);
+            if (idx >= 0) list.splice(idx, 1);
+            else list.push(sub);
+            setPicked(list);
+            syncPanel();
+            if (!isPhone()) panel.input.focus({ preventScroll: true });
+          }
+        });
+        panel.input.placeholder = 'Search or enter r/name';
+        panel.input.maxLength = 50;
+
+        const syncPanel = () => {
+          const merged = new Map();
+          for (const e of mState.historyEntries || collectPageCommunities(this.doc, this.win)) {
+            merged.set(e.key.toLowerCase(), { key: e.key, count: e.count || 0 });
+          }
+          for (const e of remoteEntries) {
+            const k = e.key.toLowerCase();
+            if (merged.has(k)) merged.get(k).matched = true;
+            else merged.set(k, { key: e.key, count: 0, matched: true });
+          }
+          const typed = Model.normalizeSubreddit(panel.input.value);
+          if (typed && !merged.has(typed)) merged.set(typed, { key: typed, count: 0, matched: true });
+          const entries = [...merged.values()].sort((a, b) => Number(Boolean(b.matched)) - Number(Boolean(a.matched)) || b.count - a.count || a.key.localeCompare(b.key));
+          panel.render({ entries, picked: getPicked(), source: 'loaded' });
+          note.textContent = searching ? 'Searching Reddit…' : '';
+          note.hidden = !note.textContent;
+        };
+
+        let gen = 0;
+        panel.input.addEventListener('input', () => {
+          const p = mState.popup;
+          if (!p) return;
+          clearTimeout(p.searchTimer);
+          const q = panel.input.value.trim().replace(/^\/?r\//i, '');
+          const myGen = ++gen;
+          remoteEntries = [];
+          searching = q.length >= 2;
+          syncPanel();
+          if (q.length < 2) return;
+          p.searchTimer = this.win.setTimeout(async () => {
+            const list = await this.fetchCommunitySuggestions(q, controller.signal);
+            if (mState.popup !== p || gen !== myGen) return;
+            remoteEntries = list.filter(e => e.matched || e.key.toLowerCase().includes(q.toLowerCase()));
+            searching = false;
+            syncPanel();
+            p.place?.();
+          }, 220);
+        });
+
+        panel.input.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            const typed = Model.normalizeSubreddit(panel.input.value);
+            if (typed) {
+              e.preventDefault();
+              e.stopPropagation();
+              const row = panel.list.querySelector(`[data-rt-sub-row="${typed}"]`);
+              if (row) row.click();
+              else if (!getPicked().includes(typed)) { setPicked([...getPicked(), typed]); syncPanel(); }
+            }
+          }
+        });
+
+        menu.append(panel.el, note);
+        syncPanel();
+
+        if (!mState.historyEntries) {
+          this.fetchCommunitySuggestions('', controller.signal).then(entries => {
+            if (this.manager !== mState) return;
+            mState.historyEntries = entries;
+            if (mState.popup?.name === name) syncPanel();
+          });
+        }
+
+        if (isPhone()) {
+          button.setAttribute('aria-expanded', 'true');
+          const sheet = Sheet.open({
+            title: button.getAttribute('aria-label'),
+            modal: true,
+            returnFocus: button,
+            className: 'rt-redact-sheet-tall',
+            build: (sheetBody, ui) => {
+              const sheetDone = make('button', 'rt-fsheet-done', 'Done');
+              sheetDone.type = 'button';
+              sheetDone.addEventListener('click', () => this.closeManagerPopup(true));
+              panel.el.setAttribute('data-rt-feed-options', '');
+              ui.lend(panel.el, () => {});
+              sheetBody.append(note, sheetDone);
+            },
+            onClose: () => {
+              button.setAttribute('aria-expanded', 'false');
+              if (mState.popup?.sheet === sheet) mState.popup = null;
+            }
+          });
+          mState.popup = { name, button, sheet, el: menu };
+          return;
+        }
+
+        attachDesktopPopover(name, button, menu);
+        panel.input.focus({ preventScroll: true });
+      };
+
+      const attachDesktopPopover = (name, button, menu) => {
+        const place = () => {
+          if (!button.isConnected) { this.closeManagerPopup(false); return; }
+          const a = button.getBoundingClientRect();
+          const vw = this.win.innerWidth || 1024;
+          const vh = this.win.innerHeight || 768;
+          const width = Math.min(280, vw - 16);
+          menu.style.width = width + 'px';
+          const h = Math.min(menu.getBoundingClientRect().height || 240, vh - 24);
+          const left = Math.max(8, Math.min(a.left, vw - width - 8));
+          const below = a.bottom + 4;
+          const top = below + h <= vh - 8 ? below : Math.max(8, a.top - h - 4);
+          menu.style.left = Math.round(left) + 'px';
+          menu.style.top = Math.round(top) + 'px';
+        };
+        const outside = event => {
+          const path = event.composedPath?.() || [event.target];
+          if (!path.includes(menu) && !path.includes(button)) this.closeManagerPopup(false);
+        };
+        const onKey = event => {
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.closeManagerPopup(true); }
+        };
+        dialog.append(menu);
+        button.setAttribute('aria-expanded', 'true');
+        place();
+        this.doc.addEventListener('pointerdown', outside, true);
+        this.win.addEventListener('resize', place);
+        this.win.addEventListener('scroll', place, true);
+        menu.addEventListener('keydown', onKey, true);
+        mState.popup = { name, button, el: menu, place, outside, onKey };
+      };
+
+      for (const key of Object.keys(controls)) {
+        controls[key].button.addEventListener('click', () => openControlMenu(key));
+      }
+
+      const handleSaveRule = async () => {
+        const exp = Model.EXPIRY_PRESETS.find(p => p.id === draft.expiry);
+        const expiresAt = exp && exp.ms > 0 ? Date.now() + exp.ms : 0;
+
+        if (draft.kind === 'subreddit') {
+          if (!draft.subreddits.length) { setMsg('Select at least one community to mute.', true); return; }
+          let added = 0;
+          for (const sub of draft.subreddits) {
+            const res = await this.send({ action: 'add-rule', rule: { kind: 'subreddit', pattern: sub, targets: ['title'], expiresAt } });
+            if (res?.ok && res.store) { this.setStore(res.store, { scan: true }); added++; }
+          }
+          resetDraft();
+          renderRuleList();
+          setMsg(`Added ${added} community mute rule${added === 1 ? '' : 's'}.`);
+          return;
+        }
+
+        const rawPattern = patternInput.value.trim();
+        if (!rawPattern) { setMsg('Enter text to filter first.', true); patternInput.focus(); return; }
+        if ((draft.kind === 'keyword' || draft.kind === 'flair') && draft.matchMode === 'regex') {
+          const check = Model.validateSafeRegex(rawPattern);
+          if (!check.ok) { setMsg(check.error, true); patternInput.focus(); return; }
+        }
+        if (draft.scope !== 'everywhere' && !draft.subreddits.length) {
+          setMsg('Select at least one community for this scope.', true);
+          return;
+        }
+
+        const rulePayload = {
+          ...(draft.editId ? { id: draft.editId } : {}),
+          kind: draft.kind,
+          pattern: rawPattern,
+          matchMode: draft.matchMode,
+          unless: unlessInput.value.trim(),
+          targets: [...draft.targets],
+          scope: draft.scope,
+          subreddits: [...draft.subreddits],
+          expiresAt
+        };
+        const res = draft.editId
+          ? await this.send({ action: 'save-store', store: { ...this.store, rules: this.store.rules.map(r => r.id === draft.editId ? Model.normalizeRule({ ...r, ...rulePayload }) || r : r) } })
+          : await this.send({ action: 'add-rule', rule: rulePayload });
+
+        if (!res?.ok) { setMsg(res?.error || 'Could not save rule.', true); return; }
+        if (res.store) this.setStore(res.store, { scan: true });
+        const wasEdit = Boolean(draft.editId);
+        resetDraft();
+        renderRuleList();
+        setMsg(wasEdit ? 'Rule updated.' : 'Mute rule added.');
+      };
+
+      saveRuleBtn.addEventListener('click', handleSaveRule);
+      cancelEditBtn.addEventListener('click', () => { resetDraft(); setMsg(''); });
+      form.addEventListener('submit', e => { e.preventDefault(); handleSaveRule(); });
+
+      importBtn.addEventListener('click', () => { importFile.value = ''; importFile.click(); });
+      importFile.addEventListener('change', async () => {
+        const f = importFile.files?.[0];
+        if (!f) return;
+        const text = await f.text().catch(() => '');
+        const parsed = Model.importResFilteReddit(text);
+        if (!parsed.ok) { setMsg(parsed.error, true); return; }
+        const merged = Model.mergeImportedRules(this.store, parsed.rules);
+        const res = await this.send({ action: 'save-store', store: merged.store });
+        if (res?.ok && res.store) {
+          this.setStore(res.store, { scan: true });
+          renderRuleList();
+          const skipNote = parsed.skipped ? ` (${parsed.skipped} unsupported/unsafe skipped)` : '';
+          setMsg(`Imported ${merged.added} RES rule${merged.added === 1 ? '' : 's'}${skipNote}.`);
+        }
+      });
+
+      closeBtn.addEventListener('click', () => this.closeMuteManager());
+      doneBtn.addEventListener('click', () => this.closeMuteManager());
+      dialog.addEventListener('cancel', e => {
+        e.preventDefault();
+        if (mState.popup) this.closeManagerPopup(true);
+        else this.closeMuteManager();
+      });
+      dialog.addEventListener('click', e => { if (e.target === dialog) this.closeMuteManager(); });
+
+      syncDraftUI();
+      renderRuleList();
+      try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+      patternInput.focus({ preventScroll: true });
+      return mState;
+    }
+
+    handleBrokerMessage(message, sender, respond) {
+      if (this.dead) return;
       const ownId = globalThis.chrome?.runtime?.id;
       if (sender?.id && ownId && sender.id !== ownId) return;
-      if (message.action === 'rules-changed' && message.store) {
+
+      if (message?.scope === 'rt-mutes' && message.action === 'rules-changed' && message.store) {
         this.setStore(message.store, { scan: true });
+        return;
+      }
+
+      if (message?.scope === 'rt-mutes-page') {
+        if (message.action === 'open-manager') {
+          this.openMuteManager();
+          respond?.({ ok: true, opened: true });
+          return;
+        }
+        if (message.action === 'community-suggestions') {
+          this.fetchCommunitySuggestions(message.query || '').then(
+            entries => respond?.({ ok: true, entries: entries.slice(0, 40) }),
+            () => respond?.({ ok: true, entries: collectPageCommunities(this.doc, this.win).slice(0, 40) })
+          );
+          return true;
+        }
       }
     }
 
     teardownAll() {
+      this.closeMuteManager();
       this.setPeek(false, { rescan: false });
       this.peekBar?.remove();
       this.peekBar = null;
@@ -728,6 +1543,7 @@
       this.mo?.disconnect();
       this.doc.removeEventListener('toggle', this.onDetailsToggle, true);
       this.doc.removeEventListener('pointerdown', this.onPointerDownMenu, true);
+      this.win.removeEventListener('hashchange', this.onHashChange);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
       }

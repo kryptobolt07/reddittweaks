@@ -18,46 +18,47 @@
     Object.freeze({ id: '24h', label: 'Last 24 hours', ms: 24 * 60 * 60 * 1000 })
   ]);
 
+  // Calibrated to Shreddit's own low-saturation highlight surfaces in light & dark themes
   const THEMES = Object.freeze({
     gold: Object.freeze({
-      lightBg: 'rgba(255, 226, 117, 0.28)',
-      lightBorder: '#d49400',
-      lightBadgeBg: 'rgba(212, 148, 0, 0.16)',
-      lightBadgeText: '#8a5a00',
-      darkBg: 'rgba(255, 200, 55, 0.12)',
-      darkBorder: '#eab308',
-      darkBadgeBg: 'rgba(234, 179, 8, 0.20)',
-      darkBadgeText: '#fde047'
+      lightBg: 'rgba(217, 155, 0, 0.08)',
+      lightBorder: 'rgba(196, 136, 0, 0.58)',
+      lightBadgeBg: 'rgba(196, 136, 0, 0.12)',
+      lightBadgeText: '#855a00',
+      darkBg: 'rgba(245, 193, 108, 0.10)',
+      darkBorder: 'rgba(245, 193, 108, 0.62)',
+      darkBadgeBg: 'rgba(245, 193, 108, 0.16)',
+      darkBadgeText: '#f5cf84'
     }),
     amber: Object.freeze({
-      lightBg: 'rgba(255, 138, 61, 0.16)',
-      lightBorder: '#d9480f',
-      lightBadgeBg: 'rgba(217, 72, 15, 0.14)',
-      lightBadgeText: '#a63206',
-      darkBg: 'rgba(255, 118, 56, 0.13)',
-      darkBorder: '#ff6b2b',
-      darkBadgeBg: 'rgba(255, 107, 43, 0.22)',
-      darkBadgeText: '#ffad85'
-    }),
-    teal: Object.freeze({
-      lightBg: 'rgba(20, 184, 166, 0.14)',
-      lightBorder: '#0d9488',
-      lightBadgeBg: 'rgba(13, 148, 136, 0.14)',
-      lightBadgeText: '#0f766e',
-      darkBg: 'rgba(45, 212, 191, 0.12)',
-      darkBorder: '#2dd4bf',
-      darkBadgeBg: 'rgba(45, 212, 191, 0.20)',
-      darkBadgeText: '#99f6e4'
+      lightBg: 'rgba(255, 69, 0, 0.06)',
+      lightBorder: 'rgba(217, 57, 0, 0.58)',
+      lightBadgeBg: 'rgba(217, 57, 0, 0.11)',
+      lightBadgeText: '#b83200',
+      darkBg: 'rgba(255, 107, 53, 0.10)',
+      darkBorder: 'rgba(255, 107, 53, 0.65)',
+      darkBadgeBg: 'rgba(255, 107, 53, 0.17)',
+      darkBadgeText: '#ff9a73'
     }),
     blue: Object.freeze({
-      lightBg: 'rgba(59, 130, 246, 0.13)',
-      lightBorder: '#2563eb',
-      lightBadgeBg: 'rgba(37, 99, 235, 0.14)',
-      lightBadgeText: '#1d4ed8',
-      darkBg: 'rgba(96, 165, 250, 0.13)',
-      darkBorder: '#60a5fa',
-      darkBadgeBg: 'rgba(96, 165, 250, 0.20)',
-      darkBadgeText: '#bfdbfe'
+      lightBg: 'rgba(0, 121, 211, 0.065)',
+      lightBorder: 'rgba(0, 121, 211, 0.58)',
+      lightBadgeBg: 'rgba(0, 121, 211, 0.11)',
+      lightBadgeText: '#005fa3',
+      darkBg: 'rgba(79, 188, 255, 0.10)',
+      darkBorder: 'rgba(79, 188, 255, 0.62)',
+      darkBadgeBg: 'rgba(79, 188, 255, 0.16)',
+      darkBadgeText: '#8fd3ff'
+    }),
+    teal: Object.freeze({
+      lightBg: 'rgba(13, 148, 136, 0.065)',
+      lightBorder: 'rgba(13, 148, 136, 0.58)',
+      lightBadgeBg: 'rgba(13, 148, 136, 0.11)',
+      lightBadgeText: '#0f766e',
+      darkBg: 'rgba(45, 212, 191, 0.10)',
+      darkBorder: 'rgba(45, 212, 191, 0.62)',
+      darkBadgeBg: 'rgba(45, 212, 191, 0.16)',
+      darkBadgeText: '#81e6d9'
     })
   });
 
@@ -303,6 +304,19 @@
     return months === 1 ? '1 month ago' : `${months} months ago`;
   }
 
+  function formatShortDuration(targetMs, now = Date.now()) {
+    const diff = Math.max(0, Math.floor((now - Number(targetMs || 0)) / 1000));
+    if (diff < 60) return 'just now';
+    const mins = Math.floor(diff / 60);
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `${days}d ago`;
+    const months = Math.floor(days / 30);
+    return `${months}mo ago`;
+  }
+
   function buildHighlightCss(themeName = 'gold') {
     const t = Object.hasOwn(THEMES, themeName) ? THEMES[themeName] : THEMES.gold;
     return [
@@ -334,6 +348,7 @@
     parseCreatedMs,
     isCommentUnread,
     formatRelativeDuration,
+    formatShortDuration,
     buildHighlightCss
   });
 })();

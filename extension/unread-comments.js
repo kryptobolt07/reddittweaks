@@ -11,6 +11,26 @@
   if (!Model) return;
 
   const SHADOW_STYLE_ATTR = 'data-rt-unread-shadow';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICONS = Object.freeze({
+    caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
+    prev: 'M10 6.3a.9.9 0 0 1 .64.26l4.5 4.5a.9.9 0 0 1-1.28 1.28L10 8.47l-3.86 3.87a.9.9 0 0 1-1.28-1.28l4.5-4.5a.9.9 0 0 1 .64-.26Z',
+    next: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
+    check: 'M7.09 15.84c-.23 0-.46-.09-.64-.26L1.3 10.42a.9.9 0 0 1 0-1.27.9.9 0 0 1 1.27 0l4.52 4.52L17.5 3.26a.9.9 0 0 1 1.27 0 .9.9 0 0 1 0 1.27L7.73 15.58c-.18.18-.41.26-.64.26Z',
+    clock: 'M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1.8a6.2 6.2 0 1 1 0 12.4 6.2 6.2 0 0 1 0-12.4Zm-.9 2.2v4.37l2.9 1.74.93-1.54-2.03-1.22V6h-1.8Z',
+    filter: 'M3 4.8A.8.8 0 0 1 3.8 4h12.4a.8.8 0 0 1 .62 1.3l-4.62 5.66v4.64a.8.8 0 0 1-1.2.69l-2.4-1.4a.8.8 0 0 1-.4-.69v-3.24L3.18 5.3A.8.8 0 0 1 3 4.8Z'
+  });
+
+  function svgGlyph(doc, name, size = 16) {
+    const svg = (doc || document).createElementNS(SVG_NS, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 20 20', width: String(size), height: String(size), fill: 'currentColor', 'aria-hidden': 'true' })) {
+      svg.setAttribute(k, v);
+    }
+    const p = (doc || document).createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', ICONS[name] || ICONS.caretDown);
+    svg.append(p);
+    return svg;
+  }
   const SHADOW_STYLE_CSS = [
     '.rt-unread-feed-badge{display:inline-flex;align-items:center;margin-inline-start:4px;',
     'font-size:12px;font-weight:700;line-height:1;color:var(--color-brand-background,#d93900);white-space:nowrap;}',
@@ -23,6 +43,7 @@
     return {
       unreadComments: raw?.unreadComments === true,
       unreadFeedBadge: raw?.unreadFeedBadge !== false,
+      unreadDefaultMode: ['lastVisit', '15m', '1h', '6h', '24h', 'off'].includes(raw?.unreadDefaultMode) ? raw.unreadDefaultMode : 'lastVisit',
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
       unreadTrackPrivate: raw?.unreadTrackPrivate === true,
@@ -190,6 +211,8 @@
       this.visitRequestedFor = ''; // `${owner}|${postId}`
       this.bar = null;
       this.barParts = null;
+      this.emptyNotice = null;
+      this.menuPopup = null;
       this.focusTimer = 0;
       this.lastFocusedComment = null;
 
@@ -508,6 +531,24 @@
         const previousCount = res.previousCount != null ? Number(res.previousCount) : null;
         const previousVisits = Array.isArray(res.previousVisits) ? res.previousVisits.filter(v => Number.isFinite(v) && v > 0) : [];
 
+        const defaultMode = this.settings.unreadDefaultMode || 'lastVisit';
+        let mode = 'off';
+        let presetId = '';
+        let cutoffMs = 0;
+        if (defaultMode === 'off') {
+          mode = 'off';
+        } else if (previousVisit > 0) {
+          mode = 'visit';
+          cutoffMs = previousVisit;
+        } else if (defaultMode !== 'lastVisit') {
+          const preset = Model.RELATIVE_PRESETS.find(p => p.id === defaultMode);
+          if (preset) {
+            mode = 'preset';
+            presetId = preset.id;
+            cutoffMs = Date.now() - preset.ms;
+          }
+        }
+
         this.session = {
           postId,
           owner,
@@ -516,9 +557,10 @@
           previousVisits,
           entry: res.entry || null,
           incognitoSkipped: res.incognitoSkipped === true,
-          mode: previousVisit > 0 ? 'visit' : 'off',
-          presetId: '',
-          cutoffMs: previousVisit > 0 ? previousVisit : 0
+          mode,
+          presetId,
+          cutoffMs,
+          onlyNew: false
         };
         this.mountOrUpdateBar();
         this.applyThreadHighlights();
@@ -530,22 +572,35 @@
       bar.className = 'rt-unread-bar';
       bar.setAttribute('data-rt-ui', 'unread-bar');
       bar.setAttribute('role', 'region');
-      bar.setAttribute('aria-label', 'Unread comment highlights');
+      bar.setAttribute('aria-label', 'New comments');
 
-      const labelWrap = this.doc.createElement('span');
-      labelWrap.className = 'rt-unread-bar-label';
+      const trigger = this.doc.createElement('button');
+      trigger.type = 'button';
+      trigger.id = 'rt-unread-cutoff-trigger';
+      trigger.className = 'rt-unread-trigger';
+      trigger.setAttribute('aria-haspopup', 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.setAttribute('aria-label', 'Highlight new comments');
       const dot = this.doc.createElement('span');
       dot.className = 'rt-unread-bar-dot';
       dot.setAttribute('aria-hidden', 'true');
-      const labelText = this.doc.createElement('label');
-      labelText.htmlFor = 'rt-unread-cutoff-select';
-      labelText.textContent = 'Highlight comments since:';
-      labelWrap.append(dot, labelText);
-
-      const select = this.doc.createElement('select');
-      select.id = 'rt-unread-cutoff-select';
-      select.className = 'rt-unread-select';
-      select.addEventListener('change', () => this.onSelectCutoff(select.value));
+      const triggerText = this.doc.createElement('span');
+      triggerText.id = 'rt-unread-cutoff-value';
+      triggerText.className = 'rt-unread-trigger-text';
+      triggerText.textContent = 'Highlight new';
+      trigger.append(dot, triggerText, svgGlyph(this.doc, 'caretDown', 16));
+      trigger.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.menuPopup) this.closeCutoffMenu();
+        else this.openCutoffMenu();
+      });
+      trigger.addEventListener('keydown', event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (!this.menuPopup) this.openCutoffMenu();
+        }
+      });
 
       const countPill = this.doc.createElement('span');
       countPill.className = 'rt-unread-count';
@@ -554,13 +609,18 @@
       const actions = this.doc.createElement('div');
       actions.className = 'rt-unread-actions';
 
+      const stepper = this.doc.createElement('div');
+      stepper.className = 'rt-unread-stepper';
+      stepper.setAttribute('role', 'group');
+      stepper.setAttribute('aria-label', 'Jump between new comments');
+
       const prevBtn = this.doc.createElement('button');
       prevBtn.type = 'button';
       prevBtn.className = 'rt-unread-btn';
       prevBtn.setAttribute('data-rt-unread-action', 'prev');
       prevBtn.setAttribute('aria-label', 'Previous new comment');
       prevBtn.title = 'Previous new comment';
-      prevBtn.textContent = '▲';
+      prevBtn.append(svgGlyph(this.doc, 'prev', 16));
       prevBtn.addEventListener('click', () => this.stepNewComment(-1));
 
       const nextBtn = this.doc.createElement('button');
@@ -569,28 +629,53 @@
       nextBtn.setAttribute('data-rt-unread-action', 'next');
       nextBtn.setAttribute('aria-label', 'Next new comment');
       nextBtn.title = 'Next new comment';
-      nextBtn.textContent = '▼';
+      nextBtn.append(svgGlyph(this.doc, 'next', 16));
       nextBtn.addEventListener('click', () => this.stepNewComment(1));
+
+      stepper.append(prevBtn, nextBtn);
+
+      const onlyNewBtn = this.doc.createElement('button');
+      onlyNewBtn.type = 'button';
+      onlyNewBtn.className = 'rt-unread-btn rt-unread-filter-btn';
+      onlyNewBtn.setAttribute('data-rt-unread-action', 'only-new');
+      onlyNewBtn.setAttribute('aria-pressed', 'false');
+      onlyNewBtn.title = 'Show only new comments and their parent context';
+      onlyNewBtn.append(svgGlyph(this.doc, 'filter', 14), this.doc.createTextNode('New only'));
+      onlyNewBtn.addEventListener('click', () => this.toggleOnlyNew());
 
       const markBtn = this.doc.createElement('button');
       markBtn.type = 'button';
       markBtn.className = 'rt-unread-btn';
       markBtn.setAttribute('data-rt-unread-action', 'mark-read');
-      markBtn.title = 'Mark all current comments read now';
-      markBtn.textContent = 'Mark read';
+      markBtn.title = 'Mark all current comments as read';
+      markBtn.append(svgGlyph(this.doc, 'check', 14), this.doc.createTextNode('Mark read'));
       markBtn.addEventListener('click', () => this.handleMarkRead());
 
-      actions.append(prevBtn, nextBtn, markBtn);
-      bar.append(labelWrap, select, countPill, actions);
+      actions.append(onlyNewBtn, stepper, markBtn);
+      bar.append(trigger, countPill, actions);
+
+      const emptyNotice = this.doc.createElement('div');
+      emptyNotice.className = 'rt-unread-empty';
+      emptyNotice.setAttribute('data-rt-ui', 'unread-empty');
+      emptyNotice.setAttribute('role', 'status');
+      emptyNotice.hidden = true;
+      const emptyText = this.doc.createElement('span');
+      emptyText.textContent = 'No new comments in the loaded replies yet.';
+      const showAllBtn = this.doc.createElement('button');
+      showAllBtn.type = 'button';
+      showAllBtn.className = 'rt-unread-empty-btn';
+      showAllBtn.textContent = 'Show all';
+      showAllBtn.addEventListener('click', () => this.toggleOnlyNew(false));
+      emptyNotice.append(emptyText, showAllBtn);
+      this.emptyNotice = emptyNotice;
 
       this.bar = bar;
-      this.barParts = { labelText, select, countPill, actions, prevBtn, nextBtn, markBtn };
+      this.barParts = { trigger, triggerText, countPill, actions, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn };
       return bar;
     }
 
-    populateSelectOptions() {
-      if (!this.barParts || !this.session) return;
-      const { select } = this.barParts;
+    buildCutoffOptions() {
+      if (!this.session) return { sections: [], currentVal: 'off', currentLabel: 'Highlight new' };
       const s = this.session;
       const now = Date.now();
       const currentVal = s.mode === 'visit'
@@ -599,44 +684,268 @@
           ? 'preset:' + s.presetId
           : 'off';
 
-      const options = [];
+      const sections = [];
       const uniqueVisits = [...new Set(s.previousVisits)].sort((a, b) => b - a);
       if (s.previousVisit > 0 && !uniqueVisits.includes(s.previousVisit)) {
         uniqueVisits.unshift(s.previousVisit);
       }
 
       if (uniqueVisits.length) {
-        uniqueVisits.forEach((ts, idx) => {
-          const opt = this.doc.createElement('option');
-          opt.value = 'visit:' + ts;
-          const rel = Model.formatRelativeDuration(ts, now);
-          opt.textContent = idx === 0 ? `Previous visit (${rel})` : `Earlier visit (${rel})`;
-          options.push(opt);
+        sections.push({
+          title: 'Previous visits',
+          items: uniqueVisits.map((ts, idx) => {
+            const rel = Model.formatRelativeDuration(ts, now);
+            const shortRel = Model.formatShortDuration ? Model.formatShortDuration(ts, now) : rel;
+            return {
+              value: 'visit:' + ts,
+              label: idx === 0 ? `Last visit (${rel})` : `Earlier visit (${rel})`,
+              shortLabel: idx === 0 ? `New since last visit (${shortRel})` : `New since ${shortRel}`
+            };
+          })
+        });
+      } else {
+        sections.push({
+          title: 'Previous visits',
+          items: [{
+            value: 'visit:none',
+            disabled: true,
+            label: 'Since last visit',
+            hint: s.incognitoSkipped ? 'Paused in private tabs' : 'First visit — saved for next time',
+            shortLabel: 'Highlight new'
+          }]
         });
       }
 
-      for (const preset of Model.RELATIVE_PRESETS) {
-        const opt = this.doc.createElement('option');
-        opt.value = 'preset:' + preset.id;
-        opt.textContent = preset.label;
-        options.push(opt);
+      sections.push({
+        title: 'Recent window',
+        items: Model.RELATIVE_PRESETS.map(preset => ({
+          value: 'preset:' + preset.id,
+          label: preset.label,
+          shortLabel: `New in ${preset.label.toLowerCase()}`
+        }))
+      });
+
+      sections.push({
+        title: '',
+        items: [{
+          value: 'off',
+          label: s.incognitoSkipped ? 'Off (private tab)' : 'Off',
+          shortLabel: s.incognitoSkipped ? 'Highlight new (private)' : 'Highlight new'
+        }]
+      });
+
+      let currentLabel = s.incognitoSkipped ? 'Highlight new (private)' : 'Highlight new';
+      for (const sec of sections) {
+        const hit = sec.items.find(it => it.value === currentVal);
+        if (hit) { currentLabel = hit.shortLabel; break; }
+      }
+      return { sections, currentVal, currentLabel };
+    }
+
+    closeCutoffMenu(restoreFocus = false) {
+      const popup = this.menuPopup;
+      if (!popup) return;
+      this.menuPopup = null;
+      if (this.barParts?.trigger) this.barParts.trigger.setAttribute('aria-expanded', 'false');
+      if (popup.sheet) {
+        popup.sheet.close();
+        return;
+      }
+      if (popup.outside) this.doc.removeEventListener('pointerdown', popup.outside, true);
+      if (popup.onKey) this.doc.removeEventListener('keydown', popup.onKey, true);
+      if (popup.place) {
+        this.win.removeEventListener('resize', popup.place);
+        this.win.removeEventListener('scroll', popup.place, true);
+      }
+      popup.el?.remove();
+      if (restoreFocus && this.barParts?.trigger?.isConnected) {
+        this.barParts.trigger.focus({ preventScroll: true });
+      }
+    }
+
+    openCutoffMenu() {
+      if (!this.barParts?.trigger || !this.session) return;
+      this.closeCutoffMenu(false);
+      const { trigger } = this.barParts;
+      const { sections, currentVal } = this.buildCutoffOptions();
+      const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
+      const isPhone = Boolean(Sheet && (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767));
+
+      if (isPhone && Sheet) {
+        trigger.setAttribute('aria-expanded', 'true');
+        const sheet = Sheet.open({
+          title: 'Highlight comments since',
+          returnFocus: trigger,
+          build: (sheetBody, ui) => {
+            sections.forEach((sec, idx) => {
+              if (idx > 0) ui.divider();
+              if (sec.title) ui.title(sec.title);
+              for (const item of sec.items) {
+                if (item.disabled) {
+                  const info = this.doc.createElement('div');
+                  info.className = 'rt-unread-menu-info';
+                  info.setAttribute('aria-disabled', 'true');
+                  const copy = this.doc.createElement('span');
+                  copy.className = 'rt-unread-menu-info-copy';
+                  const t = this.doc.createElement('span');
+                  t.className = 'rt-unread-menu-info-title';
+                  t.textContent = item.label;
+                  const h = this.doc.createElement('span');
+                  h.className = 'rt-unread-menu-info-hint';
+                  h.textContent = item.hint || '';
+                  copy.append(t, h);
+                  info.append(svgGlyph(this.doc, 'clock', 20), copy);
+                  sheetBody.append(info);
+                  continue;
+                }
+                ui.row({
+                  label: item.label,
+                  icon: item.value === 'off' ? null : svgGlyph(this.doc, 'clock', 20),
+                  selected: item.value === currentVal,
+                  onSelect: () => this.onSelectCutoff(item.value)
+                });
+              }
+            });
+          },
+          onClose: () => {
+            trigger.setAttribute('aria-expanded', 'false');
+            if (this.menuPopup?.sheet === sheet) this.menuPopup = null;
+          }
+        });
+        this.menuPopup = { sheet };
+        return;
       }
 
-      const offOpt = this.doc.createElement('option');
-      offOpt.value = 'off';
-      offOpt.textContent = s.incognitoSkipped ? 'Off (private tab)' : 'Off';
-      options.push(offOpt);
+      // Desktop native-styled floating menu popover (matches .rt-redact-popover / Sort & filter)
+      const menu = this.doc.createElement('div');
+      menu.className = 'rt-redact-popover rt-unread-popover';
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('data-rt-ui', 'unread-menu');
+      menu.setAttribute('aria-label', 'Highlight comments since');
 
-      // Avoid rewriting DOM if option values & selected match
-      const sig = options.map(o => o.value + '|' + o.textContent).join('||');
-      if (select.dataset.rtOptSig !== sig) {
-        select.dataset.rtOptSig = sig;
-        select.replaceChildren(...options);
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
+      const ctx = F?.plainContext ? F.plainContext(name => svgGlyph(this.doc, name === 'checkmark' ? 'check' : 'clock', 18), { role: 'menuitemradio' }) : null;
+
+      for (const sec of sections) {
+        if (sec.title) {
+          const heading = F?.sectionLabel ? F.sectionLabel(sec.title) : (() => {
+            const h = this.doc.createElement('div');
+            h.className = 'rt-menu-section';
+            h.setAttribute('role', 'presentation');
+            h.textContent = sec.title;
+            return h;
+          })();
+          menu.append(heading);
+        }
+        for (const item of sec.items) {
+          if (item.disabled) {
+            const info = this.doc.createElement('div');
+            info.className = 'rt-unread-menu-info';
+            info.setAttribute('role', 'presentation');
+            info.setAttribute('aria-disabled', 'true');
+            const copy = this.doc.createElement('span');
+            copy.className = 'rt-unread-menu-info-copy';
+            const t = this.doc.createElement('span');
+            t.className = 'rt-unread-menu-info-title';
+            t.textContent = item.label;
+            const h = this.doc.createElement('span');
+            h.className = 'rt-unread-menu-info-hint';
+            h.textContent = item.hint || '';
+            copy.append(t, h);
+            info.append(svgGlyph(this.doc, 'clock', 16), copy);
+            menu.append(info);
+            continue;
+          }
+          const checked = item.value === currentVal;
+          const choose = () => {
+            this.closeCutoffMenu(true);
+            this.onSelectCutoff(item.value);
+          };
+          if (ctx && F?.menuOption) {
+            const row = F.menuOption(ctx, {
+              label: item.label,
+              icon: item.value === 'off' ? false : svgGlyph(this.doc, 'clock', 16),
+              checked,
+              value: item.value,
+              onSelect: choose
+            });
+            menu.append(row);
+          } else {
+            const row = this.doc.createElement('button');
+            row.type = 'button';
+            row.className = 'rt-menu-row';
+            row.setAttribute('role', 'menuitemradio');
+            row.setAttribute('aria-checked', String(checked));
+            row.dataset.rtOption = item.value;
+            row.tabIndex = -1;
+            row.textContent = item.label;
+            row.addEventListener('click', choose);
+            menu.append(row);
+          }
+        }
       }
-      if ([...select.options].some(o => o.value === currentVal)) {
-        select.value = currentVal;
-      } else {
-        select.value = 'off';
+
+      const place = () => {
+        if (!trigger.isConnected) { this.closeCutoffMenu(false); return; }
+        const a = trigger.getBoundingClientRect();
+        const vw = this.win.innerWidth || 1024;
+        const vh = this.win.innerHeight || 768;
+        const width = Math.min(280, vw - 16);
+        menu.style.width = width + 'px';
+        const h = Math.min(menu.getBoundingClientRect().height || 240, vh - 24);
+        const left = Math.max(8, Math.min(a.left, vw - width - 8));
+        const below = a.bottom + 4;
+        const top = below + h <= vh - 8 ? below : Math.max(8, a.top - h - 4);
+        menu.style.left = Math.round(left) + 'px';
+        menu.style.top = Math.round(top) + 'px';
+      };
+
+      const outside = event => {
+        const path = event.composedPath?.() || [event.target];
+        if (!path.includes(menu) && !path.includes(trigger)) this.closeCutoffMenu(false);
+      };
+      const onKey = event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.closeCutoffMenu(true);
+          return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const rows = [...menu.querySelectorAll('[role="menuitemradio"]')];
+        if (!rows.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const at = rows.indexOf(this.doc.activeElement);
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? rows.length - 1
+          : at < 0 ? 0 : (at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+        rows.forEach(r => { r.tabIndex = -1; });
+        rows[next].tabIndex = 0;
+        rows[next].focus({ preventScroll: true });
+      };
+
+      this.doc.body.append(menu);
+      trigger.setAttribute('aria-expanded', 'true');
+      place();
+      this.doc.addEventListener('pointerdown', outside, true);
+      this.doc.addEventListener('keydown', onKey, true);
+      this.win.addEventListener('resize', place);
+      this.win.addEventListener('scroll', place, true);
+      this.menuPopup = { el: menu, place, outside, onKey };
+
+      const activeRow = menu.querySelector('[aria-checked="true"]') || menu.querySelector('[role="menuitemradio"]');
+      if (activeRow) {
+        activeRow.tabIndex = 0;
+        activeRow.focus({ preventScroll: true });
+      }
+    }
+
+    syncTriggerLabel() {
+      if (!this.barParts || !this.session) return;
+      const { currentLabel } = this.buildCutoffOptions();
+      if (this.barParts.triggerText.textContent !== currentLabel) {
+        this.barParts.triggerText.textContent = currentLabel;
       }
     }
 
@@ -646,15 +955,25 @@
       if (!tree) return;
 
       if (!this.bar) this.buildBar();
-      if (this.bar.nextElementSibling !== tree) {
+      if (this.bar.nextElementSibling !== tree && this.bar.nextElementSibling !== this.emptyNotice) {
         tree.before(this.bar);
       }
 
       const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
       this.bar.dataset.compact = active ? 'false' : 'true';
-      this.barParts.labelText.textContent = active ? 'Highlight comments since:' : 'Highlight new comments:';
-      this.populateSelectOptions();
+      this.syncTriggerLabel();
       this.updateBarStats();
+    }
+
+    toggleOnlyNew(force) {
+      if (!this.session) return;
+      const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
+      if (!active) {
+        this.session.onlyNew = false;
+      } else {
+        this.session.onlyNew = typeof force === 'boolean' ? force : !this.session.onlyNew;
+      }
+      this.applyThreadHighlights();
     }
 
     onSelectCutoff(rawValue) {
@@ -663,6 +982,7 @@
         this.session.mode = 'off';
         this.session.presetId = '';
         this.session.cutoffMs = 0;
+        this.session.onlyNew = false;
       } else if (rawValue.startsWith('visit:')) {
         const ts = Number(rawValue.slice(6));
         if (Number.isFinite(ts) && ts > 0) {
@@ -706,6 +1026,7 @@
         this.session.mode = 'visit';
         this.session.presetId = '';
         this.session.cutoffMs = now;
+        this.session.onlyNew = false;
         this.mountOrUpdateBar();
         this.applyThreadHighlights();
       } finally {
@@ -718,7 +1039,8 @@
       const active = Boolean(this.settings.unreadComments && this.session && this.session.mode !== 'off' && cutoffMs > 0);
       const selfUser = this.settings.unreadSkipOwn ? detectSelfUsername(this.doc) : '';
 
-      const comments = this.doc.querySelectorAll('shreddit-comment');
+      const comments = [...this.doc.querySelectorAll('shreddit-comment')];
+      const unreadSet = new Set();
       for (const comment of comments) {
         const createdMs = Model.parseCreatedMs(
           comment.getAttribute('created') ||
@@ -736,22 +1058,52 @@
 
         const bodySlot = ownCommentSlot(comment);
         if (unread) {
+          unreadSet.add(comment);
           comment.setAttribute('data-rt-unread-comment', 'true');
           bodySlot?.setAttribute('data-rt-unread-body', 'true');
-          const meta = commentMetaSlot(comment);
-          if (meta && !meta.querySelector('[data-rt-unread-pill="true"]')) {
-            const pill = this.doc.createElement('span');
-            pill.className = 'rt-unread-comment-pill';
-            pill.setAttribute('data-rt-unread-pill', 'true');
-            pill.textContent = 'New';
-            meta.append(pill);
-          }
         } else {
           comment.removeAttribute('data-rt-unread-comment');
           comment.removeAttribute('data-rt-unread-focus');
           bodySlot?.removeAttribute('data-rt-unread-body');
-          const meta = commentMetaSlot(comment);
-          meta?.querySelector('[data-rt-unread-pill="true"]')?.remove();
+        }
+      }
+
+      // Tree-aware "New only" filter: keep unread comments + their ancestor context chain, hide unrelated old branches
+      const filterOnlyNew = Boolean(active && this.session?.onlyNew);
+      if (filterOnlyNew) {
+        const keepSet = new Set(unreadSet);
+        const ancestorSet = new Set();
+        for (const c of unreadSet) {
+          let anc = c.parentElement?.closest?.('shreddit-comment');
+          while (anc) {
+            keepSet.add(anc);
+            if (!unreadSet.has(anc)) ancestorSet.add(anc);
+            anc = anc.parentElement?.closest?.('shreddit-comment');
+          }
+        }
+        for (const comment of comments) {
+          if (keepSet.has(comment)) {
+            comment.removeAttribute('data-rt-unread-filter-hidden');
+            if (ancestorSet.has(comment)) {
+              comment.setAttribute('data-rt-unread-ancestor', 'true');
+              const det = directDetails(comment);
+              if (det && !det.open) {
+                det.open = true;
+                det.setAttribute('open', '');
+              }
+            } else {
+              comment.removeAttribute('data-rt-unread-ancestor');
+              globalThis.RTSmoothScroll?.reveal?.(comment);
+            }
+          } else {
+            comment.setAttribute('data-rt-unread-filter-hidden', 'true');
+            comment.removeAttribute('data-rt-unread-ancestor');
+          }
+        }
+      } else {
+        for (const comment of comments) {
+          comment.removeAttribute('data-rt-unread-filter-hidden');
+          comment.removeAttribute('data-rt-unread-ancestor');
         }
       }
 
@@ -804,14 +1156,21 @@
 
     updateBarStats() {
       if (!this.barParts || !this.session) return;
-      const { countPill, prevBtn, nextBtn, markBtn } = this.barParts;
+      const { countPill, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn } = this.barParts;
       const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
 
       if (!active) {
         countPill.hidden = true;
-        prevBtn.hidden = true;
-        nextBtn.hidden = true;
+        if (onlyNewBtn) {
+          onlyNewBtn.hidden = true;
+          onlyNewBtn.setAttribute('aria-pressed', 'false');
+        }
+        stepper.hidden = true;
         markBtn.hidden = true;
+        if (this.emptyNotice) {
+          this.emptyNotice.hidden = true;
+          this.emptyNotice.remove();
+        }
         return;
       }
 
@@ -826,22 +1185,34 @@
 
       let summary;
       if (permalink) {
-        summary = `Permalink · ${shownNew} new shown`;
+        summary = `${shownNew} new (single thread)`;
       } else if (totalDelta > shownNew) {
-        summary = `${shownNew} new shown · ${totalDelta} new total`;
+        summary = `${shownNew} of ${totalDelta} new`;
       } else if (shownNew > 0) {
-        summary = `${shownNew} new shown`;
+        summary = `${shownNew} new`;
       } else {
-        summary = 'No new comments shown';
+        summary = 'No new comments';
       }
 
       countPill.hidden = false;
       countPill.textContent = summary;
-      prevBtn.hidden = false;
-      nextBtn.hidden = false;
+      if (onlyNewBtn) {
+        onlyNewBtn.hidden = false;
+        onlyNewBtn.setAttribute('aria-pressed', String(Boolean(this.session.onlyNew)));
+      }
+      stepper.hidden = false;
       markBtn.hidden = this.session.incognitoSkipped === true;
       prevBtn.disabled = shownNew === 0;
       nextBtn.disabled = shownNew === 0;
+      if (this.emptyNotice) {
+        const showEmpty = Boolean(this.session.onlyNew && shownNew === 0);
+        this.emptyNotice.hidden = !showEmpty;
+        if (showEmpty && this.bar?.isConnected) {
+          if (this.emptyNotice.previousElementSibling !== this.bar) this.bar.after(this.emptyNotice);
+        } else {
+          this.emptyNotice.remove();
+        }
+      }
     }
 
     headerOffset() {
@@ -983,6 +1354,7 @@
     }
 
     teardownThread() {
+      this.closeCutoffMenu(false);
       this.activePostId = '';
       this.session = null;
       this.visitRequestedFor = '';
@@ -992,10 +1364,14 @@
       this.bar?.remove();
       this.bar = null;
       this.barParts = null;
+      this.emptyNotice?.remove();
+      this.emptyNotice = null;
 
-      for (const c of this.doc.querySelectorAll('shreddit-comment[data-rt-unread-comment], shreddit-comment[data-rt-unread-focus]')) {
+      for (const c of this.doc.querySelectorAll('shreddit-comment[data-rt-unread-comment], shreddit-comment[data-rt-unread-focus], shreddit-comment[data-rt-unread-filter-hidden], shreddit-comment[data-rt-unread-ancestor]')) {
         c.removeAttribute('data-rt-unread-comment');
         c.removeAttribute('data-rt-unread-focus');
+        c.removeAttribute('data-rt-unread-filter-hidden');
+        c.removeAttribute('data-rt-unread-ancestor');
       }
       for (const b of this.doc.querySelectorAll('[data-rt-unread-body]')) {
         b.removeAttribute('data-rt-unread-body');

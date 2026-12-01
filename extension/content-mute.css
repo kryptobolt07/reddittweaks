@@ -1,5 +1,6 @@
 /* Local Keyword & Content Muting styles (Desktop + Phone Web).
-   Zero scroll gaps: hides muted feed articles AND their immediately following <hr> dividers. */
+   Aligned with Reddit Tweaks' native design system (post-discovery.css: .rt-filter-summary,
+   .rt-raffle-dialog, .rt-redact-control, .rt-redact-popover, .rt-fsheet). */
 
 [data-rt-muted="true"] {
   display: none !important;
@@ -13,10 +14,10 @@ article[data-rt-muted="true"] + hr,
 /* Peek mode: temporarily reveal muted posts & comments with clear visual framing */
 html[data-rt-mute-peek="true"] [data-rt-muted="true"] {
   display: block !important;
-  opacity: 0.68;
+  opacity: 0.72;
   outline: 1.5px dashed var(--color-neutral-border-strong, rgba(128, 128, 128, 0.55));
   outline-offset: -2px;
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 html[data-rt-mute-peek="true"] article[data-rt-muted="true"] + hr {
@@ -38,64 +39,128 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   flex-wrap: wrap;
   gap: 8px;
   margin: 4px 0 6px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px dashed var(--color-neutral-border, rgba(128, 128, 128, 0.35));
-  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.08));
-  color: var(--color-neutral-content-weak, #5c6c74);
-  font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  background: var(--color-neutral-background-weak, #f6f8f9);
+  color: var(--color-neutral-content-weak, #576f76);
+  font: 500 12.5px/1.35 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+}
+
+.rt-mute-comment-placeholder svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  opacity: 0.8;
 }
 
 .rt-mute-inline-btn {
   appearance: none;
-  padding: 2px 9px;
-  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--color-neutral-border, rgba(128, 128, 128, 0.35));
-  background: var(--color-neutral-background, transparent);
-  color: var(--color-neutral-content-strong, var(--color-neutral-content, inherit));
-  font: 600 12px/1.2 inherit;
+  border: 0;
+  background: var(--color-secondary-background, #e5ebee);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: 600 12px/1 var(--font-sans, inherit);
   cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease;
 }
 
 .rt-mute-inline-btn:hover {
-  background: var(--color-neutral-background-hover, rgba(128, 128, 128, 0.16));
+  background: var(--color-secondary-background-hover, #d9e1e5);
+}
+
+.rt-mute-inline-btn:focus-visible {
+  outline: 2px solid var(--color-global-focus, #0079d3);
+  outline-offset: 1px;
 }
 
 .rt-mute-meta-chip {
   display: inline-flex;
   align-items: center;
   margin-inline-start: 6px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
-  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.14));
-  color: var(--color-neutral-content-weak, #5c6c74);
-  border: 1px solid var(--color-neutral-border-weak, rgba(128, 128, 128, 0.25));
+  background: var(--color-secondary-background, #e5ebee);
+  color: var(--color-neutral-content-weak, #576f76);
   white-space: nowrap;
 }
 
-/* "N muted · Show" peek bar on feeds and comment threads */
+/* Native-styled "N muted · Show · Manage" pill (matches .rt-filter-summary in post-discovery.css) */
 .rt-mute-peek-bar {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-height: 32px;
   margin: 6px 0 8px;
-  padding: 5px 10px;
+  padding: 0 4px 0 12px;
   border-radius: 999px;
-  border: 1px solid var(--color-neutral-border-weak, rgba(128, 128, 128, 0.28));
-  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.08));
-  color: var(--color-neutral-content-weak, #5c6c74);
-  font: 500 12.5px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  border: 1px solid var(--color-neutral-border-weak, transparent);
+  background: var(--color-secondary-background, #e5ebee);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: 600 12px/16px var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   max-width: 100%;
   box-sizing: border-box;
 }
 
+.rt-community-controls > .rt-mute-peek-bar {
+  margin: 0;
+}
+
+.rt-mute-peek-bar > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--color-neutral-content-weak, #576f76);
+}
+
 .rt-mute-peek-bar[data-active="true"] {
   border-color: var(--color-brand-background, #d93900);
-  color: var(--color-neutral-content-strong, var(--color-neutral-content, inherit));
+  background: color-mix(in srgb, var(--color-brand-background, #d93900) 12%, var(--color-neutral-background, #fff));
+}
+
+.rt-mute-peek-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-neutral-background, #fff);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: 600 12px/1 var(--font-sans, inherit);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rt-mute-peek-action:hover {
+  background: var(--color-neutral-background-hover, #e8edef);
+}
+
+.rt-mute-peek-action-subtle {
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+}
+
+.rt-mute-peek-action-subtle:hover {
+  background: var(--color-secondary-background-hover, #d9e1e5);
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-peek-action:focus-visible {
+  outline: 2px solid var(--color-global-focus, #0079d3);
+  outline-offset: 1px;
 }
 
 /* Non-destructive banner when opening a direct link to a post matching a mute rule */
@@ -107,11 +172,11 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   gap: 8px;
   margin: 8px 0;
   padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--color-neutral-border, rgba(128, 128, 128, 0.35));
-  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.1));
-  color: var(--color-neutral-content, inherit);
-  font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  border-radius: 12px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  background: var(--color-neutral-background-weak, #f6f8f9);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: 500 13px/1.35 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
 
 /* Quick-mute undo toast */
@@ -130,25 +195,162 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   background: var(--color-neutral-content-strong, #181c1f);
   color: var(--color-neutral-background, #fff);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
-  font: 500 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 500 13px/1.3 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
 
 .rt-mute-toast-undo {
   appearance: none;
   border: 0;
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   background: var(--color-brand-background, #d93900);
   color: #fff;
   font: 700 12px/1.2 inherit;
   cursor: pointer;
 }
 
-@media (max-width: 600px) {
+/* Native Mute Rules Manager dialog (reuses .rt-raffle-dialog / .rt-redact-control / .rt-redact-popover / .rt-fsheet) */
+.rt-mute-dialog .rt-mute-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.rt-mute-dialog .rt-mute-full {
+  grid-column: 1 / -1;
+}
+
+.rt-mute-dialog .rt-mute-targets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rt-mute-dialog .rt-mute-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.rt-mute-dialog .rt-mute-chip-row:empty {
+  display: none;
+}
+
+.rt-mute-dialog .rt-mute-sub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  border-radius: 999px;
+  background: var(--color-secondary-background, #e5ebee);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rt-mute-dialog .rt-mute-sub-chip button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+  cursor: pointer;
+}
+
+.rt-mute-dialog .rt-mute-sub-chip button:hover {
+  background: var(--color-secondary-background-hover, #d9e1e5);
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-dialog .rt-mute-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(34vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.rt-mute-dialog .rt-mute-list-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  background: var(--color-neutral-background-weak, #f6f8f9);
+}
+
+.rt-mute-dialog .rt-mute-list-item[data-enabled="false"] {
+  opacity: 0.58;
+}
+
+.rt-mute-dialog .rt-mute-list-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.rt-mute-dialog .rt-mute-list-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-neutral-content-strong, #181c1f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-mute-dialog .rt-mute-list-meta {
+  font-size: 12px;
+  color: var(--color-neutral-content-weak, #576f76);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-mute-dialog .rt-mute-list-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.rt-mute-dialog .rt-mute-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 767.98px) {
   .rt-mute-peek-bar {
-    margin: 6px 12px 8px;
+    min-height: 36px;
+    margin: 6px 12px 6px;
+  }
+  .rt-community-controls > .rt-mute-peek-bar {
+    margin: 0;
+  }
+  .rt-mute-peek-action {
+    height: 28px;
+    padding: 0 12px;
   }
   .rt-mute-open-post-banner {
     margin: 8px 12px;
+  }
+  .rt-mute-dialog .rt-mute-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

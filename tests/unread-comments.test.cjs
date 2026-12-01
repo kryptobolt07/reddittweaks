@@ -278,8 +278,8 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   assert.equal(cNewChild.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(cNewRoot.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(cOwnNew.comment.getAttribute('data-rt-unread-comment'), null);
-  // Honest completeness counter: 2 shown vs 17 total delta
-  assert.equal(bar.querySelector('.rt-unread-count').textContent, '2 new shown · 17 new total');
+  // Honest completeness counter: 2 shown of 17 total delta
+  assert.equal(bar.querySelector('.rt-unread-count').textContent, '2 of 17 new');
   // Collapsed parent cOld shows "+1 new" pill inside its <summary> meta slot!
   const collapsedPill = cOld.summary.querySelector('[data-rt-unread-collapsed="true"]');
   assert.ok(collapsedPill);
@@ -309,6 +309,63 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   ctrl.configure({ unreadComments: false });
   assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
   assert.equal(p1.post.shadowRoot.querySelector('style[data-rt-unread-shadow]'), null);
+  ctrl.destroy();
+});
+
+test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace raw select', async () => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/pop1/slug/', width: 1280 });
+  const main = document.querySelector('main');
+  const now = Date.now();
+  const tOld = now - 3600_000;
+  const postCard = makeShredditPost(document, { id: 't3_pop1', count: 5 });
+  const tree = document.createElement('shreddit-comment-tree');
+  const c1 = makeShredditComment(document, { thingid: 't1_p1', created: new Date(now - 600_000).toISOString(), author: 'alice' });
+  tree.append(c1.comment);
+  main.append(postCard.post, tree);
+
+  const send = async msg => {
+    if (msg.action === 'visit') {
+      return { ok: true, recorded: true, entry: { count: 5, visits: [tOld, now], lastVisit: now }, previousVisit: tOld, previousCount: 4, previousVisits: [tOld] };
+    }
+    return { ok: true };
+  };
+
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
+  ctrl.configure({ unreadComments: true, unreadTheme: 'gold' });
+  await new Promise(r => setTimeout(r, 30));
+
+  const bar = document.querySelector('[data-rt-ui="unread-bar"]');
+  assert.ok(bar);
+  assert.equal(bar.querySelector('select'), null, 'no raw browser <select> inside unread bar');
+  const trigger = bar.querySelector('.rt-unread-trigger');
+  assert.ok(trigger);
+  assert.equal(c1.comment.getAttribute('data-rt-unread-comment'), 'true');
+  assert.equal(c1.comment.querySelector('[slot="comment"]').getAttribute('data-rt-unread-body'), 'true');
+
+  // Open desktop popover and select "Off"
+  trigger.click();
+  const pop = document.querySelector('[data-rt-ui="unread-menu"]');
+  assert.ok(pop);
+  const offBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.includes('Off'));
+  assert.ok(offBtn);
+  offBtn.click();
+  assert.equal(document.querySelector('[data-rt-ui="unread-menu"]'), null);
+  assert.equal(c1.comment.getAttribute('data-rt-unread-comment'), null);
+  assert.equal(c1.comment.querySelector('[slot="comment"]').getAttribute('data-rt-unread-body'), null);
+
+  // Phone viewport delegates to RTFeedSheet.open
+  let sheetOpened = false;
+  window.innerWidth = 412;
+  window.RTFeedSheet = {
+    open(opts) {
+      sheetOpened = true;
+      assert.equal(opts.title, 'Highlight comments since');
+      assert.equal(typeof opts.build, 'function');
+      return { close() {} };
+    }
+  };
+  trigger.click();
+  assert.equal(sheetOpened, true);
   ctrl.destroy();
 });
 
@@ -380,7 +437,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   ctrl.onNodesAdded([cStreamed.comment]);
   await new Promise(r => setTimeout(r, 20));
   assert.equal(cStreamed.comment.getAttribute('data-rt-unread-comment'), 'true');
-  assert.match(document.querySelector('.rt-unread-count').textContent, /2 new shown/);
+  assert.equal(document.querySelector('.rt-unread-count').textContent, '2 new');
 
   // Self-reply submission credits count and is NOT highlighted
   const comp = document.createElement('shreddit-composer');
@@ -396,6 +453,67 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   assert.equal(selfCredits.length, 1);
   assert.equal(selfCredits[0].postId, 't3_postb');
   assert.equal(ownReply.comment.getAttribute('data-rt-unread-comment'), null);
+
+  ctrl.destroy();
+});
+
+test('RTUnreadComments: first-visit menu shows Since last visit info, unreadDefaultMode presets, New only tree filter, and zero per-comment New pills', async () => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/first1/slug/', width: 1280 });
+  const main = document.querySelector('main');
+  const now = Date.now();
+  const postCard = makeShredditPost(document, { id: 't3_first1', count: 6 });
+  const tree = document.createElement('shreddit-comment-tree');
+  const cOldSolo = makeShredditComment(document, { thingid: 't1_oldsolo', created: new Date(now - 5 * 3600_000).toISOString(), author: 'alice', depth: 0 });
+  const cOldParent = makeShredditComment(document, { thingid: 't1_oldparent', created: new Date(now - 5 * 3600_000).toISOString(), author: 'bob', depth: 0, open: false });
+  const cFreshChild = makeShredditComment(document, { thingid: 't1_freshchild', created: new Date(now - 10 * 60_000).toISOString(), author: 'charlie', depth: 1 });
+  cOldParent.children.append(cFreshChild.comment);
+  tree.append(cOldSolo.comment, cOldParent.comment);
+  main.append(postCard.post, tree);
+
+  // First visit: previousVisit=0, previousVisits=[]
+  const send = async msg => {
+    if (msg.action === 'visit') {
+      return { ok: true, recorded: true, entry: { count: 6, visits: [now], lastVisit: now }, previousVisit: 0, previousCount: null, previousVisits: [] };
+    }
+    return { ok: true };
+  };
+
+  // With unreadDefaultMode: '1h', first visit automatically highlights comments from the last hour!
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
+  ctrl.configure({ unreadComments: true, unreadDefaultMode: '1h', unreadTheme: 'gold' });
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.equal(cFreshChild.comment.getAttribute('data-rt-unread-comment'), 'true');
+  assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-comment'), null);
+  // Zero per-comment "New" pills — highlight alone marks unread comments
+  assert.equal(document.querySelectorAll('[data-rt-unread-pill="true"]').length, 0);
+
+  // Opening dropdown on first visit STILL displays "Since last visit" informational row!
+  document.querySelector('.rt-unread-trigger').click();
+  const menu = document.querySelector('[data-rt-ui="unread-menu"]');
+  assert.ok(menu);
+  const infoRow = menu.querySelector('.rt-unread-menu-info');
+  assert.ok(infoRow);
+  assert.match(infoRow.textContent, /Since last visit/);
+  assert.match(infoRow.textContent, /First visit/);
+  ctrl.closeCutoffMenu(false);
+
+  // Toggling "New only" hides unrelated old branch, keeps ancestor context & expands collapsed parent!
+  const onlyNewBtn = document.querySelector('[data-rt-unread-action="only-new"]');
+  assert.ok(onlyNewBtn);
+  onlyNewBtn.click();
+  assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
+  assert.equal(cOldParent.comment.getAttribute('data-rt-unread-filter-hidden'), null);
+  assert.equal(cOldParent.comment.getAttribute('data-rt-unread-ancestor'), 'true');
+  assert.equal(cOldParent.details.open, true, 'collapsed ancestor containing new reply auto-expands');
+  assert.equal(cFreshChild.comment.getAttribute('data-rt-unread-filter-hidden'), null);
+
+  // Clicking Mark read resets New only and un-hides all comments
+  document.querySelector('[data-rt-unread-action="mark-read"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), null);
 
   ctrl.destroy();
 });

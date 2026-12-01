@@ -72,14 +72,14 @@
         </div>
         <div class="setting-row" data-keywords="mute filter words keywords regex filteReddit block hide titles comments spoilers">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1.8a6.2 6.2 0 0 1 3.74 1.26l-8.68 8.68A6.2 6.2 0 0 1 10 3.8Zm0 12.4a6.2 6.2 0 0 1-3.74-1.26l8.68-8.68A6.2 6.2 0 0 1 10 16.2Z"/></svg></span>
-          <div class="setting-copy"><label for="content-muting">Mute words &amp; content filters</label><p id="content-muting-desc">Hide posts and comments locally by keyword, safe regex, user, subreddit, domain, or flair.</p></div>
+          <div class="setting-copy"><label for="content-muting">Mute words &amp; filters</label><p id="content-muting-desc">Hide matching posts and comments on this device by word, safe regex, user, community, domain, or flair.</p></div>
           <input class="switch" type="checkbox" id="content-muting" data-setting="contentMuting" aria-describedby="content-muting-desc">
         </div>
         <div class="drawer-section" data-requires="content-muting">
           <button id="mute-rules-toggle" class="drawer-toggle" type="button" aria-expanded="false" aria-controls="mute-rules-drawer">
             <span class="drawer-copy">
-              <span class="drawer-title">Manage mute rules <span id="mute-rules-badge" class="badge badge-accent" hidden></span></span>
-              <span class="drawer-subtitle">Keywords, exceptions (unless), subreddit scope &amp; RES import</span>
+              <span class="drawer-title">Mute rules <span id="mute-rules-badge" class="badge badge-accent" hidden></span></span>
+              <span class="drawer-subtitle">Words, exceptions, communities &amp; RES import</span>
             </span>
             <svg class="drawer-chevron" aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg>
           </button>
@@ -87,49 +87,57 @@
             <div class="drawer-inner" inert>
               <div class="mute-form">
                 <div class="mute-form-row">
-                  <select id="mute-kind" class="mute-select" aria-label="Filter type">
-                    <option value="keyword">Keyword</option>
-                    <option value="user">User (u/)</option>
-                    <option value="subreddit">Subreddit (r/)</option>
-                    <option value="domain">Domain</option>
-                    <option value="flair">Post flair</option>
-                  </select>
-                  <input id="mute-pattern" class="mute-input" type="text" placeholder="word, phrase, or /regex/" aria-label="Word or pattern to mute" autocomplete="off" spellcheck="false">
+                  <button id="mute-kind" class="setting-choice mute-choice" type="button" data-mute-choice="kind" data-value="keyword" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-kind-menu" aria-label="Filter type"><span data-choice-value>Keyword</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+                  <div id="mute-kind-menu" class="setting-menu" role="menu" aria-label="Filter type" hidden>
+                    <button type="button" role="menuitemradio" data-value="keyword" data-short="Keyword" aria-checked="true">Keyword or phrase</button>
+                    <button type="button" role="menuitemradio" data-value="user" data-short="User" aria-checked="false">User (u/)</button>
+                    <button type="button" role="menuitemradio" data-value="subreddit" data-short="Community" aria-checked="false">Community (r/)</button>
+                    <button type="button" role="menuitemradio" data-value="domain" data-short="Domain" aria-checked="false">Domain</button>
+                    <button type="button" role="menuitemradio" data-value="flair" data-short="Flair" aria-checked="false">Post flair</button>
+                  </div>
+                  <input id="mute-pattern" class="mute-input" type="text" placeholder="Word, phrase, or /regex/" aria-label="Word or pattern to mute" autocomplete="off" spellcheck="false">
                 </div>
                 <div id="mute-keyword-fields" class="mute-keyword-fields">
                   <div class="mute-form-row">
-                    <select id="mute-match-mode" class="mute-select" aria-label="Match mode">
-                      <option value="word">Whole word</option>
-                      <option value="contains">Contains</option>
-                      <option value="regex">Safe regex</option>
-                    </select>
+                    <button id="mute-match-mode" class="setting-choice mute-choice" type="button" data-mute-choice="matchMode" data-value="word" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-match-mode-menu" aria-label="Match style"><span data-choice-value>Whole word</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+                    <div id="mute-match-mode-menu" class="setting-menu" role="menu" aria-label="Match style" hidden>
+                      <button type="button" role="menuitemradio" data-value="word" data-short="Whole word" aria-checked="true">Whole word</button>
+                      <button type="button" role="menuitemradio" data-value="contains" data-short="Contains" aria-checked="false">Contains anywhere</button>
+                      <button type="button" role="menuitemradio" data-value="regex" data-short="Safe regex" aria-checked="false">Safe regular expression</button>
+                    </div>
                     <input id="mute-unless" class="mute-input" type="text" placeholder="Unless contains… (optional)" aria-label="Exception keywords" autocomplete="off" spellcheck="false">
                   </div>
-                  <div class="mute-targets" role="group" aria-label="Apply to">
-                    <label class="mute-check-label"><input type="checkbox" id="mute-target-title" checked> Post titles</label>
-                    <label class="mute-check-label"><input type="checkbox" id="mute-target-comment" checked> Comments</label>
-                    <label class="mute-check-label"><input type="checkbox" id="mute-target-body"> Post body</label>
+                  <div id="mute-targets-group" class="mute-targets" role="group" aria-label="Apply to">
+                    <button type="button" id="mute-target-title" class="mute-target-chip" data-mute-target="title" aria-pressed="true">Post titles</button>
+                    <button type="button" id="mute-target-comment" class="mute-target-chip" data-mute-target="comment" aria-pressed="true">Comments</button>
+                    <button type="button" id="mute-target-body" class="mute-target-chip" data-mute-target="body" aria-pressed="false">Post text</button>
                   </div>
                 </div>
                 <div class="mute-form-row">
-                  <select id="mute-scope" class="mute-select" aria-label="Subreddit scope">
-                    <option value="everywhere">Everywhere</option>
-                    <option value="onlyOn">Only on…</option>
-                    <option value="everywhereBut">Except on…</option>
-                  </select>
-                  <select id="mute-expiry" class="mute-select" aria-label="Mute duration">
-                    <option value="never">Permanent</option>
-                    <option value="24h">24 hours</option>
-                    <option value="7d">7 days</option>
-                    <option value="30d">30 days</option>
-                  </select>
+                  <button id="mute-scope" class="setting-choice mute-choice" type="button" data-mute-choice="scope" data-value="everywhere" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-scope-menu" aria-label="Where to apply"><span data-choice-value>Everywhere</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+                  <div id="mute-scope-menu" class="setting-menu" role="menu" aria-label="Where to apply" hidden>
+                    <button type="button" role="menuitemradio" data-value="everywhere" data-short="Everywhere" aria-checked="true">Everywhere on Reddit</button>
+                    <button type="button" role="menuitemradio" data-value="onlyOn" data-short="Only in…" aria-checked="false">Only in selected communities</button>
+                    <button type="button" role="menuitemradio" data-value="everywhereBut" data-short="Except in…" aria-checked="false">Everywhere except selected</button>
+                  </div>
+                  <button id="mute-expiry" class="setting-choice mute-choice" type="button" data-mute-choice="expiry" data-value="never" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-expiry-menu" aria-label="Duration"><span data-choice-value>Permanent</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+                  <div id="mute-expiry-menu" class="setting-menu" role="menu" aria-label="Duration" hidden>
+                    <button type="button" role="menuitemradio" data-value="never" data-short="Permanent" aria-checked="true">Permanent</button>
+                    <button type="button" role="menuitemradio" data-value="24h" data-short="24 hours" aria-checked="false">24 hours</button>
+                    <button type="button" role="menuitemradio" data-value="7d" data-short="7 days" aria-checked="false">7 days</button>
+                    <button type="button" role="menuitemradio" data-value="30d" data-short="30 days" aria-checked="false">30 days</button>
+                  </div>
+                  <button id="mute-cancel-btn" class="mute-cancel-btn" type="button" hidden>Cancel</button>
                   <button id="mute-add-btn" class="mute-add-btn" type="button">Add</button>
                 </div>
-                <div id="mute-subs-row" class="mute-form-row" hidden>
-                  <input id="mute-subreddits" class="mute-input" type="text" placeholder="Subreddits (comma-separated, e.g. movies, gaming)" aria-label="Subreddits for rule scope" autocomplete="off" spellcheck="false">
+                <div id="mute-subs-row" class="mute-subs-wrap" hidden>
+                  <button id="mute-subs-picker" class="setting-choice mute-choice mute-choice-wide" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-subs-menu" aria-label="Select communities"><span data-choice-value>Select communities…</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+                  <div id="mute-subs-menu" class="setting-menu mute-sub-menu" role="menu" aria-label="Communities" hidden></div>
+                  <div id="mute-subs-chips" class="mute-sub-chips"></div>
                 </div>
                 <div class="mute-toolbar">
-                  <button id="mute-import-res-btn" class="link-action" type="button">Import RES filteReddit JSON</button>
+                  <button id="mute-import-res-btn" class="link-action" type="button">Import RES rules</button>
+                  <button id="mute-open-reddit-btn" class="link-action" type="button">Open on Reddit <span aria-hidden="true">↗</span></button>
                   <input id="mute-import-res-file" type="file" accept=".json,.resbackup,application/json" hidden>
                 </div>
                 <p id="mute-rules-status" class="settings-status inline-status" role="status" aria-live="polite"></p>
@@ -139,10 +147,10 @@
           </div>
         </div>
         <div class="setting-row" data-requires="content-muting" data-level="2" data-keywords="muted comments placeholder collapse hide">
-          <div class="setting-copy"><label for="mute-comment-action">Muted comments display</label><p id="mute-comment-action-desc">How matched comments appear inside threads.</p></div>
-          <button id="mute-comment-action" class="setting-choice" type="button" data-choice="muteCommentAction" data-default="placeholder" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-comment-action-menu" aria-describedby="mute-comment-action-desc" disabled><span data-choice-value>Placeholder</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="mute-comment-action-menu" class="setting-menu" role="menu" aria-label="Muted comments display" hidden>
-            <button type="button" role="menuitemradio" data-value="placeholder" data-short="Placeholder" aria-checked="true">Show “Muted · Show” bar</button>
+          <div class="setting-copy"><label for="mute-comment-action">Muted comments</label><p id="mute-comment-action-desc">How matched comments appear inside threads.</p></div>
+          <button id="mute-comment-action" class="setting-choice" type="button" data-choice="muteCommentAction" data-default="placeholder" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="mute-comment-action-menu" aria-describedby="mute-comment-action-desc" disabled><span data-choice-value>Muted bar</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="mute-comment-action-menu" class="setting-menu" role="menu" aria-label="Muted comments" hidden>
+            <button type="button" role="menuitemradio" data-value="placeholder" data-short="Muted bar" aria-checked="true">Show “Muted” bar with Show</button>
             <button type="button" role="menuitemradio" data-value="collapse" data-short="Collapse" aria-checked="false">Collapse comment</button>
             <button type="button" role="menuitemradio" data-value="hide" data-short="Hide" aria-checked="false">Hide completely</button>
           </div>
@@ -157,11 +165,11 @@
           </div>
         </div>
         <div class="setting-row" data-requires="content-muting" data-level="2" data-keywords="selftext post body text keywords">
-          <div class="setting-copy"><label for="mute-hide-post-body">Also match post body text</label><p id="mute-hide-post-body-desc">Scan visible post self-text in addition to titles for rules targeting post bodies.</p></div>
+          <div class="setting-copy"><label for="mute-hide-post-body">Also check post text</label><p id="mute-hide-post-body-desc">Match keyword rules against a post’s body text, not just its title.</p></div>
           <input class="switch" type="checkbox" id="mute-hide-post-body" data-setting="muteHidePostBody" data-count="exclude" aria-describedby="mute-hide-post-body-desc">
         </div>
         <div class="setting-row" data-requires="content-muting" data-level="2" data-keywords="peek reveal muted count chip">
-          <div class="setting-copy"><label for="mute-show-peek">Show “N muted” peek button</label><p id="mute-show-peek-desc">Display a compact counter to temporarily reveal muted posts or comments.</p></div>
+          <div class="setting-copy"><label for="mute-show-peek">Show “N muted” toggle</label><p id="mute-show-peek-desc">Add a quick pill on feeds and threads to peek at muted items or edit filters.</p></div>
           <input class="switch" type="checkbox" id="mute-show-peek" data-setting="muteShowPeek" data-count="exclude" aria-describedby="mute-show-peek-desc">
         </div>
         <div class="setting-row">
@@ -229,37 +237,49 @@
           <input class="switch" type="checkbox" id="raffles" data-setting="raffles" aria-describedby="raffles-desc">
         </div>
         <div class="sub-heading">Comments</div>
-        <div class="setting-row" data-keywords="new comment count highlight unread res gold au since last visit" data-conflicts="collapse-child-comments:scoped:Shows +N new pills on collapsed headers while paired with;smooth-comments:scoped:Reveals skipped comments automatically when paired with">
+        <div class="setting-row" data-keywords="new comment count highlight unread res gold au since last visit" data-conflicts="collapse-child-comments:scoped:Shows +N new on collapsed reply headers while paired with">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 4.2A2.2 2.2 0 0 1 5.2 2h9.6A2.2 2.2 0 0 1 17 4.2v7.6a2.2 2.2 0 0 1-2.2 2.2H8.4L4.2 17.6A.7.7 0 0 1 3 17.07V4.2Zm6.1 1.6v2.3H6.8v1.8h2.3v2.3h1.8V9.9h2.3V8.1h-2.3V5.8H9.1Z"/></svg></span>
-          <div class="setting-copy"><label for="unread-comments">New comment counter &amp; highlights</label><p id="unread-comments-desc">Show “(N new)” counts on visited threads and highlight comments posted since your last visit. Stored locally per account.</p></div>
+          <div class="setting-copy"><label for="unread-comments">New comments since last visit</label><p id="unread-comments-desc">Show new comment counts on visited posts and highlight unread comments inside threads. Saved locally per account.</p></div>
           <input class="switch" type="checkbox" id="unread-comments" data-setting="unreadComments" aria-describedby="unread-comments-desc">
         </div>
         <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="feed counter badge new comments">
-          <div class="setting-copy"><label for="unread-feed-badge">Feed “(N new)” counter</label><p id="unread-feed-badge-desc">Show how many new comments were posted since you last opened a thread.</p></div>
+          <div class="setting-copy"><label for="unread-feed-badge">Show “(N new)” on feeds</label><p id="unread-feed-badge-desc">Display how many new comments were added since you last opened a post.</p></div>
           <input class="switch" type="checkbox" id="unread-feed-badge" data-setting="unreadFeedBadge" data-count="exclude" aria-describedby="unread-feed-badge-desc">
         </div>
-        <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="highlight color gold au amber teal blue">
-          <div class="setting-copy"><label for="unread-theme">Highlight color</label><p id="unread-theme-desc">Accent shading for unread comments in light and dark mode.</p></div>
-          <button id="unread-theme" class="setting-choice" type="button" data-choice="unreadTheme" data-default="gold" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="unread-theme-menu" aria-describedby="unread-theme-desc" disabled><span data-choice-value>Gold (Au)</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="unread-theme-menu" class="setting-menu" role="menu" aria-label="Highlight color" hidden>
-            <button type="button" role="menuitemradio" data-value="gold" data-short="Gold (Au)" aria-checked="true">Gold (Au classic)</button>
-            <button type="button" role="menuitemradio" data-value="amber" data-short="Amber" aria-checked="false">Amber (Orange-red)</button>
+        <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="default highlight window last visit auto first visit 15m 1h 6h 24h manual">
+          <div class="setting-copy"><label for="unread-default-mode">Default highlight</label><p id="unread-default-mode-desc">Which comments start highlighted when you open a thread.</p></div>
+          <button id="unread-default-mode" class="setting-choice" type="button" data-choice="unreadDefaultMode" data-default="lastVisit" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="unread-default-mode-menu" aria-describedby="unread-default-mode-desc" disabled><span data-choice-value>Last visit</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="unread-default-mode-menu" class="setting-menu" role="menu" aria-label="Default highlight" hidden>
+            <button type="button" role="menuitemradio" data-value="lastVisit" data-short="Last visit" aria-checked="true">Since last visit (auto on return)</button>
+            <button type="button" role="menuitemradio" data-value="15m" data-short="Last 15m" aria-checked="false">Last 15 minutes on first visit</button>
+            <button type="button" role="menuitemradio" data-value="1h" data-short="Last 1h" aria-checked="false">Last 1 hour on first visit</button>
+            <button type="button" role="menuitemradio" data-value="6h" data-short="Last 6h" aria-checked="false">Last 6 hours on first visit</button>
+            <button type="button" role="menuitemradio" data-value="24h" data-short="Last 24h" aria-checked="false">Last 24 hours on first visit</button>
+            <button type="button" role="menuitemradio" data-value="off" data-short="Manual" aria-checked="false">Off until I pick one</button>
+          </div>
+        </div>
+        <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="highlight color gold au amber orange teal blue">
+          <div class="setting-copy"><label for="unread-theme">Highlight style</label><p id="unread-theme-desc">Subtle accent tint used on unread comments in light and dark themes.</p></div>
+          <button id="unread-theme" class="setting-choice" type="button" data-choice="unreadTheme" data-default="gold" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="unread-theme-menu" aria-describedby="unread-theme-desc" disabled><span data-choice-value>Soft gold</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="unread-theme-menu" class="setting-menu" role="menu" aria-label="Highlight style" hidden>
+            <button type="button" role="menuitemradio" data-value="gold" data-short="Soft gold" aria-checked="true">Soft gold</button>
+            <button type="button" role="menuitemradio" data-value="amber" data-short="Reddit orange" aria-checked="false">Reddit orange</button>
+            <button type="button" role="menuitemradio" data-value="blue" data-short="Reddit blue" aria-checked="false">Reddit blue</button>
             <button type="button" role="menuitemradio" data-value="teal" data-short="Teal" aria-checked="false">Teal</button>
-            <button type="button" role="menuitemradio" data-value="blue" data-short="Blue" aria-checked="false">Blue</button>
           </div>
         </div>
         <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="own comments self reply">
-          <div class="setting-copy"><label for="unread-skip-own">Skip my own comments</label><p id="unread-skip-own-desc">Don’t highlight your own new replies or count them as unread on return.</p></div>
+          <div class="setting-copy"><label for="unread-skip-own">Ignore my own comments</label><p id="unread-skip-own-desc">Don’t highlight your own replies or count them as unread on return.</p></div>
           <input class="switch" type="checkbox" id="unread-skip-own" data-setting="unreadSkipOwn" data-count="exclude" aria-describedby="unread-skip-own-desc">
         </div>
         <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="incognito private window browsing">
-          <div class="setting-copy"><label for="unread-track-private">Track private tabs</label><p id="unread-track-private-desc">Also record thread visits in private/incognito windows. Off by default.</p></div>
+          <div class="setting-copy"><label for="unread-track-private">Remember private windows</label><p id="unread-track-private-desc">Also track visits in private or incognito tabs. Off by default.</p></div>
           <input class="switch" type="checkbox" id="unread-track-private" data-setting="unreadTrackPrivate" data-count="exclude" aria-describedby="unread-track-private-desc">
         </div>
         <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="retention days ttl expire prune">
-          <div class="setting-copy"><label for="unread-retention-days">Keep visit history</label><p id="unread-retention-days-desc">Older thread visits are pruned automatically.</p></div>
+          <div class="setting-copy"><label for="unread-retention-days">Keep history for</label><p id="unread-retention-days-desc">Older thread visits are cleared automatically.</p></div>
           <button id="unread-retention-days" class="setting-choice" type="button" data-choice="unreadRetentionDays" data-default="30" data-value-type="number" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="unread-retention-days-menu" aria-describedby="unread-retention-days-desc" disabled><span data-choice-value>30 days</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="unread-retention-days-menu" class="setting-menu" role="menu" aria-label="Keep visit history" hidden>
+          <div id="unread-retention-days-menu" class="setting-menu" role="menu" aria-label="Keep history for" hidden>
             <button type="button" role="menuitemradio" data-value="7" data-short="7 days" aria-checked="false">7 days</button>
             <button type="button" role="menuitemradio" data-value="30" data-short="30 days" aria-checked="true">30 days</button>
             <button type="button" role="menuitemradio" data-value="90" data-short="90 days" aria-checked="false">90 days</button>
@@ -280,7 +300,7 @@
           <div class="setting-copy"><label for="comment-threadlines-cvd">Color-vision-safe palette</label><p id="comment-threadlines-cvd-desc">Use the Okabe-Ito high-distinctiveness palette for nested threadlines.</p></div>
           <input class="switch" type="checkbox" id="comment-threadlines-cvd" data-setting="commentThreadlinesCvd" data-count="exclude" aria-describedby="comment-threadlines-cvd-desc">
         </div>
-        <div class="setting-row" data-keywords="next previous navigator root sibling thread" data-conflicts="smooth-comments:scoped:Reveals skipped comments automatically when paired with">
+        <div class="setting-row" data-keywords="next previous navigator root sibling thread" data-conflicts="smooth-comments:scoped:Wakes off-screen comments before jumping when paired with">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m10 3.2 4.8 4.8-1.3 1.3-2.6-2.6v6.6l2.6-2.6 1.3 1.3L10 16.8 5.2 12l1.3-1.3 2.6 2.6V6.7L6.5 9.3 5.2 8 10 3.2Z"/></svg></span>
           <div class="setting-copy"><label for="comment-jump">Comment jump buttons</label><p id="comment-jump-desc">Show a floating pill on post pages to jump between top-level comments and sibling branches.</p></div>
           <button id="comment-jump" class="setting-choice" type="button" data-choice="commentJump" data-default="off" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-jump-menu" aria-describedby="comment-jump-desc" disabled><span data-choice-value>Off</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>

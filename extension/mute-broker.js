@@ -99,7 +99,6 @@
     }
 
     if (action === 'toggle-rule') {
-      if (!popup) throw Error('Open the popup to toggle mute rules.');
       const id = typeof message.id === 'string' ? message.id.trim() : '';
       const current = await readStore();
       const target = current.rules.find(r => r.id === id);
@@ -110,25 +109,28 @@
     }
 
     if (action === 'update-rule') {
-      if (!popup) throw Error('Open the popup to edit mute rules.');
-      const raw = message.rule;
-      if (!raw?.id) throw Error('Missing rule ID.');
+      const current = await readStore();
+      const targetId = typeof message.id === 'string' && message.id.trim()
+        ? message.id.trim()
+        : (typeof message.rule?.id === 'string' ? message.rule.id.trim() : '');
+      if (!targetId) throw Error('Missing rule ID.');
+      const idx = current.rules.findIndex(r => r.id === targetId);
+      if (idx < 0) throw Error('Rule not found.');
+      const raw = message.rule && typeof message.rule === 'object'
+        ? { ...current.rules[idx], ...message.rule, id: targetId }
+        : { ...current.rules[idx], ...(message.patch && typeof message.patch === 'object' ? message.patch : {}), id: targetId };
       if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
         const check = Model.validateSafeRegex(raw.pattern);
         if (!check.ok) throw Error(check.error);
       }
       const next = Model.normalizeRule(raw);
       if (!next) throw Error('Invalid mute rule.');
-      const current = await readStore();
-      const idx = current.rules.findIndex(r => r.id === next.id);
-      if (idx < 0) throw Error('Rule not found.');
       current.rules[idx] = next;
       const saved = await saveStore(current);
       return { ok: true, rule: next, store: saved };
     }
 
     if (action === 'save-store') {
-      if (!popup) throw Error('Open the popup to replace mute rules.');
       const saved = await saveStore(message.store);
       return { ok: true, store: saved };
     }

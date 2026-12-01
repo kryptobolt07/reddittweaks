@@ -162,6 +162,7 @@
     betterComposer:false,
     unreadComments:false,
     unreadFeedBadge:true,
+    unreadDefaultMode:'lastVisit',
     unreadTheme:'gold',
     unreadSkipOwn:true,
     unreadTrackPrivate:false,
@@ -228,6 +229,7 @@
       betterComposer:raw?.betterComposer===true,
       unreadComments:raw?.unreadComments===true,
       unreadFeedBadge:raw?.unreadFeedBadge!==false,
+      unreadDefaultMode:['lastVisit','15m','1h','6h','24h','off'].includes(raw?.unreadDefaultMode)?raw.unreadDefaultMode:'lastVisit',
       unreadTheme:['gold','amber','teal','blue'].includes(raw?.unreadTheme)?raw.unreadTheme:'gold',
       unreadSkipOwn:raw?.unreadSkipOwn!==false,
       unreadTrackPrivate:raw?.unreadTrackPrivate===true,
@@ -351,14 +353,7 @@
       by:'collapseChildComments',
       kind:'scoped',
       when:s=>s.collapseChildComments===true && s.unreadComments===true,
-      message:'Shows +N new pills on collapsed reply headers while Collapse child comments is on.'
-    }),
-    Object.freeze({
-      target:'unreadComments',
-      by:'smoothComments',
-      kind:'scoped',
-      when:s=>s.smoothComments===true && s.unreadComments===true,
-      message:'Automatically reveals off-screen comments when stepping to the next new comment.'
+      message:'Shows +N new on collapsed reply headers while paired with Collapse child comments.'
     })
   ]);
   function resolveSettingsConflicts(raw,rules=SETTINGS_CONFLICTS){

@@ -340,7 +340,98 @@ test('RTMuteBroker: validates ReDoS on add-rule, deduplicates quick-mute, and br
   assert.equal(dup.duplicate, true);
   assert.equal(dup.store.rules.length, 1);
 
+  const toggled = await broker.handle({ action: 'toggle-rule', id: added.rule.id, enabled: false }, sender);
+  assert.equal(toggled.ok, true);
+  assert.equal(toggled.store.rules[0].enabled, false);
+
+  const updated = await broker.handle({ action: 'update-rule', id: added.rule.id, patch: { pattern: 'spambot2' } }, sender);
+  assert.equal(updated.ok, true);
+  assert.equal(updated.store.rules[0].pattern, 'spambot2');
+
   const removed = await broker.handle({ action: 'remove-rule', id: added.rule.id }, sender);
   assert.equal(removed.removed, true);
   assert.equal(removed.store.rules.length, 0);
+});
+
+test('RTContentMute UI: native rpl-modal-card Mute Manager uses styled popovers and RTFeedFilters.subredditPanel', async () => {
+  const { window, document } = createEnv({ url: 'https://www.reddit.com/r/movies/' });
+  let subPanelCalls = 0;
+  window.RTFeedFilters = {
+    svgIcon() { return document.createElement('span'); },
+    plainContext(_icon, opts) { return { opts }; },
+    menuOption(_ctx, opts) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = opts.label;
+      b.addEventListener('click', opts.onSelect);
+      return b;
+    },
+    subredditPanel(opts) {
+      subPanelCalls++;
+      const el = document.createElement('div');
+      el.className = 'rt-sub-panel';
+      const input = document.createElement('input');
+      const list = document.createElement('div');
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.textContent = 'r/television';
+      pick.addEventListener('click', () => opts.onToggle('television'));
+      list.append(pick);
+      el.append(input, list);
+      return { el, input, list, render() {} };
+    }
+  };
+
+  let store = {
+    schema: 1,
+    rules: [{ id: 'r1', kind: 'keyword', pattern: 'spoiler', matchMode: 'word', targets: ['title'], scope: 'everywhere', subreddits: [], enabled: true }],
+    allowlistSubreddits: ['askscience']
+  };
+  const send = async msg => {
+    if (msg.action === 'get') return { ok: true, store };
+    if (msg.action === 'save-store') { store = msg.store; return { ok: true, store }; }
+    if (msg.action === 'add-rule') {
+      const rule = { id: 'r2', enabled: true, ...msg.rule };
+      store = { ...store, rules: [rule, ...store.rules] };
+      return { ok: true, rule, store };
+    }
+    return { ok: true, store };
+  };
+
+  const ctrl = new window.RTContentMute.Controller({
+    win: window,
+    doc: document,
+    send,
+    readSettings: async () => ({ contentMuting: true, muteShowPeek: true }),
+    observe: false
+  });
+  await ctrl.ready;
+
+  ctrl.openMuteManager();
+  const dlg = document.querySelector('dialog[data-rt-ui="mute-manager"]');
+  assert.ok(dlg);
+  assert.equal(dlg.querySelector('select'), null, 'no raw browser <select> inside mute manager');
+  assert.ok(dlg.querySelector('rpl-modal-card'));
+
+  // Open Scope styled popover and choose "Only in selected communities"
+  const scopeBtn = [...dlg.querySelectorAll('.rt-redact-control')].find(b => b.textContent.includes('Everywhere'));
+  assert.ok(scopeBtn);
+  scopeBtn.click();
+  const pop = document.querySelector('.rt-redact-popover[data-rt-feed-options]');
+  assert.ok(pop);
+  const onlyIn = [...pop.querySelectorAll('button')].find(b => b.textContent.includes('Only in communities'));
+  assert.ok(onlyIn);
+  onlyIn.click();
+
+  // Open community picker -> uses RTFeedFilters.subredditPanel!
+  const pickSubsBtn = [...dlg.querySelectorAll('.rt-redact-control')].find(b => b.textContent.includes('Select communities'));
+  assert.ok(pickSubsBtn);
+  pickSubsBtn.click();
+  assert.equal(subPanelCalls, 1);
+  document.querySelector('.rt-sub-panel button').click();
+  assert.match(dlg.textContent, /r\/television/);
+
+  ctrl.closeMuteManager();
+  assert.equal(document.querySelector('dialog[data-rt-ui="mute-manager"]'), null);
+  ctrl.destroy();
 });

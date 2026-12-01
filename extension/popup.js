@@ -221,7 +221,9 @@ function closeAllMenus(except=null){
     if(view!==except && !view.menu.hidden)view.close();
   }
   if(aboutPanel && !aboutPanel.hidden)setAbout(false);
+  if(except!=='mute')globalThis.RTPopupMutes?.closeMenus?.();
 }
+globalThis.RTPopupCloseMenus=closeAllMenus;
 
 // Unified custom overlay menu controller for History length and all Videos & Embeds selectors.
 function initChoices(){
