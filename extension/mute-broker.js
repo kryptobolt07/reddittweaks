@@ -1,0 +1,160 @@
+/* Worker broker for Local Keyword & Content Muting rules (rt-mute-rules-v1).
+   Validates every rule via RTMuteModel (including ReDoS safety) and broadcasts
+   live updates across open Reddit tabs. */
+(() => {
+  'use strict';
+  if (globalThis.RTMuteBroker) return;
+  const Model = globalThis.RTMuteModel;
+  if (!Model) return;
+
+  let writeQueue = Promise.resolve();
+
+  const isPopup = sender => (sender?.frameId ?? 0) === 0 &&
+    sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
+
+  const isRedditTop = sender => {
+    try {
+      const u = new URL(sender?.url || sender?.tab?.url || '');
+      return (sender?.frameId == null || sender.frameId === 0) &&
+        u.protocol === 'https:' && !u.port &&
+        ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(u.hostname);
+    } catch {
+      return false;
+    }
+  };
+
+  async function readStore({ pruneExpired = false } = {}) {
+    const stored = await chrome.storage.local.get(Model.STORAGE_KEY);
+    return Model.normalizeStore(stored?.[Model.STORAGE_KEY], { pruneExpired, now: Date.now() });
+  }
+
+  async function saveStore(store) {
+    const clean = Model.normalizeStore(store, { pruneExpired: true, now: Date.now() });
+    await chrome.storage.local.set({ [Model.STORAGE_KEY]: clean });
+    try {
+      const tabs = await chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] });
+      await Promise.all(tabs.map(tab =>
+        Number.isInteger(tab?.id)
+          ? chrome.tabs.sendMessage(tab.id, { scope: 'rt-mutes', action: 'rules-changed', store: clean }).catch(() => {})
+          : Promise.resolve()
+      ));
+    } catch {}
+    return clean;
+  }
+
+  async function handle(message, sender) {
+    if (sender?.id !== chrome.runtime.id) throw Error('Invalid extension sender.');
+    const popup = isPopup(sender);
+    const reddit = isRedditTop(sender);
+    if (!popup && !reddit) throw Error('Mute rules are only available on Reddit.');
+
+    const action = message?.action;
+    if (action === 'get') {
+      return { ok: true, store: await readStore({ pruneExpired: true }) };
+    }
+
+    if (action === 'add-rule') {
+      const raw = message.rule;
+      if (!raw || typeof raw !== 'object') throw Error('Invalid mute rule.');
+      if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
+        const check = Model.validateSafeRegex(raw.pattern);
+        if (!check.ok) throw Error(check.error);
+      }
+      const rule = Model.normalizeRule({ ...raw, createdAt: Date.now() });
+      if (!rule) throw Error('Invalid mute rule pattern.');
+      const current = await readStore({ pruneExpired: true });
+      if (current.rules.length >= Model.MAX_RULES) {
+        throw Error(`Maximum of ${Model.MAX_RULES} mute rules reached.`);
+      }
+      // Avoid exact duplicates on quick-mute
+      const dup = current.rules.find(r =>
+        r.kind === rule.kind &&
+        r.matchMode === rule.matchMode &&
+        r.scope === rule.scope &&
+        (r.caseSensitive ? r.pattern === rule.pattern : r.pattern.toLowerCase() === rule.pattern.toLowerCase()) &&
+        r.subreddits.join(',') === rule.subreddits.join(',')
+      );
+      if (dup) {
+        if (!dup.enabled) {
+          dup.enabled = true;
+          const saved = await saveStore(current);
+          return { ok: true, rule: dup, store: saved, duplicate: true };
+        }
+        return { ok: true, rule: dup, store: current, duplicate: true };
+      }
+      current.rules.unshift(rule);
+      const saved = await saveStore(current);
+      return { ok: true, rule, store: saved };
+    }
+
+    if (action === 'remove-rule') {
+      const id = typeof message.id === 'string' ? message.id.trim() : '';
+      if (!id) throw Error('Missing rule ID.');
+      const current = await readStore();
+      const before = current.rules.length;
+      current.rules = current.rules.filter(r => r.id !== id);
+      if (current.rules.length === before) return { ok: true, removed: false, store: current };
+      const saved = await saveStore(current);
+      return { ok: true, removed: true, store: saved };
+    }
+
+    if (action === 'toggle-rule') {
+      if (!popup) throw Error('Open the popup to toggle mute rules.');
+      const id = typeof message.id === 'string' ? message.id.trim() : '';
+      const current = await readStore();
+      const target = current.rules.find(r => r.id === id);
+      if (!target) throw Error('Rule not found.');
+      target.enabled = typeof message.enabled === 'boolean' ? message.enabled : !target.enabled;
+      const saved = await saveStore(current);
+      return { ok: true, rule: target, store: saved };
+    }
+
+    if (action === 'update-rule') {
+      if (!popup) throw Error('Open the popup to edit mute rules.');
+      const raw = message.rule;
+      if (!raw?.id) throw Error('Missing rule ID.');
+      if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
+        const check = Model.validateSafeRegex(raw.pattern);
+        if (!check.ok) throw Error(check.error);
+      }
+      const next = Model.normalizeRule(raw);
+      if (!next) throw Error('Invalid mute rule.');
+      const current = await readStore();
+      const idx = current.rules.findIndex(r => r.id === next.id);
+      if (idx < 0) throw Error('Rule not found.');
+      current.rules[idx] = next;
+      const saved = await saveStore(current);
+      return { ok: true, rule: next, store: saved };
+    }
+
+    if (action === 'save-store') {
+      if (!popup) throw Error('Open the popup to replace mute rules.');
+      const saved = await saveStore(message.store);
+      return { ok: true, store: saved };
+    }
+
+    if (action === 'import-res') {
+      if (!popup) throw Error('Open the popup to import RES rules.');
+      const parsed = Model.importResFilteReddit(message.text);
+      if (!parsed.ok) throw Error(parsed.error);
+      const current = await readStore({ pruneExpired: true });
+      const merged = Model.mergeImportedRules(current, parsed.rules);
+      const saved = await saveStore(merged.store);
+      return { ok: true, added: merged.added, skipped: parsed.skipped, store: saved };
+    }
+
+    throw Error('Unknown mute action.');
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.scope !== 'rt-mutes') return;
+    const isRead = message.action === 'get';
+    const work = isRead
+      ? handle(message, sender)
+      : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
+    work.then(respond, err => respond({ ok: false, error: err?.message || 'Mute rules unavailable.' }));
+    return true;
+  });
+
+  globalThis.RTMuteBroker = Object.freeze({ handle });
+})();

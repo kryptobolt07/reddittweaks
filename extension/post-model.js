@@ -160,6 +160,17 @@
     collapseChildComments:false,
     autoLoadMoreComments:false,
     betterComposer:false,
+    unreadComments:false,
+    unreadFeedBadge:true,
+    unreadTheme:'gold',
+    unreadSkipOwn:true,
+    unreadTrackPrivate:false,
+    unreadRetentionDays:30,
+    contentMuting:false,
+    muteCommentAction:'placeholder',
+    muteCommentReplies:'keep',
+    muteShowPeek:true,
+    muteHidePostBody:false,
     modUnapprovedFilter:true,
     raffles:false,
     downloadMedia:true,
@@ -215,6 +226,17 @@
       collapseChildComments:raw?.collapseChildComments===true,
       autoLoadMoreComments:raw?.autoLoadMoreComments===true,
       betterComposer:raw?.betterComposer===true,
+      unreadComments:raw?.unreadComments===true,
+      unreadFeedBadge:raw?.unreadFeedBadge!==false,
+      unreadTheme:['gold','amber','teal','blue'].includes(raw?.unreadTheme)?raw.unreadTheme:'gold',
+      unreadSkipOwn:raw?.unreadSkipOwn!==false,
+      unreadTrackPrivate:raw?.unreadTrackPrivate===true,
+      unreadRetentionDays:[7,30,90].includes(Number(raw?.unreadRetentionDays))?Number(raw.unreadRetentionDays):30,
+      contentMuting:raw?.contentMuting===true,
+      muteCommentAction:['placeholder','collapse','hide'].includes(raw?.muteCommentAction)?raw.muteCommentAction:'placeholder',
+      muteCommentReplies:['keep','collapse','hide'].includes(raw?.muteCommentReplies)?raw.muteCommentReplies:'keep',
+      muteShowPeek:raw?.muteShowPeek!==false,
+      muteHidePostBody:raw?.muteHidePostBody===true,
       modUnapprovedFilter:raw?.modUnapprovedFilter!==false,
       raffles:raw?.raffles===true,
       downloadMedia:raw?.downloadMedia!==false,
@@ -323,6 +345,20 @@
       kind:'scoped',
       when:s=>s.smoothComments===true && s.commentJump!=='off',
       message:'Automatically reveals virtualized comments before scrolling.'
+    }),
+    Object.freeze({
+      target:'unreadComments',
+      by:'collapseChildComments',
+      kind:'scoped',
+      when:s=>s.collapseChildComments===true && s.unreadComments===true,
+      message:'Shows +N new pills on collapsed reply headers while Collapse child comments is on.'
+    }),
+    Object.freeze({
+      target:'unreadComments',
+      by:'smoothComments',
+      kind:'scoped',
+      when:s=>s.smoothComments===true && s.unreadComments===true,
+      message:'Automatically reveals off-screen comments when stepping to the next new comment.'
     })
   ]);
   function resolveSettingsConflicts(raw,rules=SETTINGS_CONFLICTS){
@@ -350,17 +386,22 @@
     }
     return normalized;
   }
-  function exportSettingsPayload(raw,version=''){
-    return {
+  function exportSettingsPayload(raw,version='',{muteRules=null}={}){
+    const payload={
       app:'Reddit Tweaks',
       schema:1,
       version:str(version,40),
       exportedAt:new Date().toISOString(),
       settings:normalizeSettings(raw)
     };
+    if(muteRules && typeof muteRules==='object'){
+      const normalized=globalThis.RTMuteModel?.normalizeStore?globalThis.RTMuteModel.normalizeStore(muteRules):null;
+      if(normalized && (normalized.rules.length || normalized.allowlistSubreddits.length))payload.muteRules=normalized;
+    }
+    return payload;
   }
   function parseSettingsBackup(text){
-    if(typeof text!=='string' || !text.trim() || text.length>131072)return {ok:false,error:'Settings backup file is empty or too large.'};
+    if(typeof text!=='string' || !text.trim() || text.length>524288)return {ok:false,error:'Settings backup file is empty or too large.'};
     let parsed;try{parsed=JSON.parse(text);}catch{return {ok:false,error:'Selected file is not valid JSON.'};}
     if(!parsed || typeof parsed!=='object' || Array.isArray(parsed))return {ok:false,error:'Unexpected settings backup format.'};
     if(parsed.app!=null && parsed.app!=='Reddit Tweaks')return {ok:false,error:'Backup belongs to another application.'};
@@ -370,7 +411,10 @@
       if(Object.hasOwn(parsed.settings,key)){filtered[key]=parsed.settings[key];recognized++;}
     }
     if(!recognized)return {ok:false,error:'No recognizable Reddit Tweaks settings found in backup.'};
-    return {ok:true,settings:normalizeSettings(filtered),keyCount:recognized};
+    const muteRules=parsed.muteRules && typeof parsed.muteRules==='object' && globalThis.RTMuteModel?.normalizeStore
+      ? globalThis.RTMuteModel.normalizeStore(parsed.muteRules)
+      : null;
+    return {ok:true,settings:normalizeSettings(filtered),keyCount:recognized,...(muteRules?{muteRules}:{})};
   }
   function snapshotStatus(raw,body){
     if(body==='[deleted]' || raw.removed_by_category==='deleted' || raw.status==='deleted')return 'deleted';

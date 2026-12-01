@@ -12,6 +12,8 @@
     'cleanShareLinks', 'stopAutoTranslation',
     'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
     'backToTop', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
+    'unreadComments', 'unreadFeedBadge', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
+    'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
     'historyLimit',
     'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',
