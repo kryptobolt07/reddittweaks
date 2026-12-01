@@ -341,6 +341,9 @@ test('popup colors meet WCAG AA contrast minimums in both light and dark modes, 
   assert.ok(contrast(darkLink[5],darkLink[4])>=4.5,'dark mobile badge contrast');
   assert.ok(contrast(darkTrack[1],'#151a1c')>=3,'dark switch track vs card');
   assert.ok(contrast(darkTrack[1],'#ffffff')>=3,'dark switch track vs thumb');
+  const [lightPartial,darkPartial]=[...css.matchAll(/--partial:(#\w{6})/g)].map(m=>m[1]),beta=css.match(/--beta-bg:(#\w{6});--beta-fg:(#\w{6})/);
+  assert.ok(contrast(lightPartial,'#ffffff')>=3,'light partial switch vs card and thumb');assert.ok(contrast(darkPartial,'#151a1c')>=3,'dark partial switch vs card');assert.ok(contrast(darkPartial,'#ffffff')>=3,'dark partial switch vs thumb');
+  assert.ok(contrast(beta[2],beta[1])>=4.5,'light Partly chip contrast');
   assert.match(css,/@media\(forced-colors:active\)\{[^@]*\.switch\{[^}]*ButtonText/);
 });
 
@@ -889,13 +892,15 @@ test('Data tab exports normalized preferences JSON without sensitive data and im
 async function partly(t,stored={},options={}){
   const p=popup(t,{openTab:'settings',firefox:true,settings:{'rt-settings-v1':{...stored}},...options});await settle();
   const doc=p.w.document,el=id=>doc.getElementById(id),row=id=>el(id).closest('.setting-row');
-  const state=id=>{const c=el(id),r=row(id),notes=r.querySelectorAll('.unsupported-note');assert.equal(notes.length,1,id);assert.equal(r.querySelector('.requires-note'),null);assert.ok(c.getAttribute('aria-describedby').split(' ').includes(notes[0].id));
-    return [r.hidden?'hidden':r.classList.contains('is-inactive')?'greyed':'shown',c.indeterminate?'half':c.checked?'on':'off',c.disabled?'fixed':'switch',notes[0].textContent,notes[0].querySelector('button').dataset.jumpTarget];};
+  // [row, what stands at its end, the line under its name, where that line's link goes]
+  const state=id=>{const c=el(id),r=row(id),notes=r.querySelectorAll('.unsupported-note'),chip=r.querySelector('.partly-chip:not([hidden])');assert.equal(notes.length,1,id);assert.equal(r.querySelector('.requires-note'),null);
+    assert.equal(c.getAttribute('aria-describedby'),notes[0].id,'the long description is not read out either');assert.deepEqual([...r.querySelectorAll('.setting-copy>p:not([hidden])')],[...notes],'one line only');assert.equal(Boolean(chip),c.hidden,'a chip or a switch, never both');assert.equal(c.indeterminate,false);
+    return [r.hidden?'hidden':r.classList.contains('is-inactive')?'greyed':'shown',chip?chip.textContent:(c.checked?'on':'off')+(c.disabled?' fixed':'')+(c.classList.contains('is-partial')?' amber':''),notes[0].textContent,notes[0].querySelector('button')?.dataset.jumpTarget];};
   return {p,doc,el,row,state,kept:()=>p.state['rt-settings-v1'],count:()=>doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,click:async id=>{el(id).click();await settle();}};
 }
-const NEEDS=(what,id)=>['greyed','off','fixed','In Firefox this needs '+what+'.',id];
+const NEEDS=(what,id)=>['greyed','off fixed','Needs '+what+'.',id];
 const ROWS=['blocked-profiles','blocked-authors','signed-out-search'],STORED={blockedProfiles:true,blockedAuthors:true,signedOutSearch:true,signedOutOverview:false};
-test('Firefox, archive off: the signed-out rows are greyed and say what they need, with a link; nothing stored changes',async t=>{
+test('Firefox, archive off: the signed-out rows are greyed and say what they need in one line, with a link; nothing stored changes',async t=>{
   for(const mirror of [null,STORED]){
     const s=await partly(t,STORED,mirror?{mirror}:{});
     for(const id of ROWS)assert.deepEqual(s.state(id),NEEDS('Use the archive','archive-discovery'));
@@ -906,38 +911,40 @@ test('Firefox, archive off: the signed-out rows are greyed and say what they nee
     s.row('blocked-profiles').querySelector('.unsupported-note button').click();assert.equal(s.doc.activeElement.id,'archive-discovery');
   }
 });
-test('Firefox, archive on: profiles that blocked you is a real switch, the others are half-on through the archive and not switchable',async t=>{
+test('Firefox, archive on: profiles that blocked you is an amber switch, the others carry a Partly chip and nothing to switch',async t=>{
   const s=await partly(t,{...STORED,archiveDiscovery:true});
-  assert.deepEqual(s.state('blocked-profiles'),['shown','on','switch','In Firefox, archived activity only, through Use the archive. It can’t tell a block from a missing account.','archive-discovery']);
-  assert.deepEqual(s.state('blocked-authors'),['shown','half','fixed','Partly on in Firefox, through Restore deleted content. It can’t tell a block from a deletion.','restore-deleted-content']);
-  assert.deepEqual(s.state('signed-out-search'),['shown','half','fixed','Partly on in Firefox, through Use the archive: archived comments are added to profiles sorted by New.','archive-discovery']);
+  assert.deepEqual(s.state('blocked-profiles'),['shown','on amber','Opens their archived profile.',undefined]);
+  assert.deepEqual(s.state('blocked-authors'),['shown','Partly','Through Restore deleted content.','restore-deleted-content']);
+  assert.deepEqual(s.state('signed-out-search'),['shown','Partly','Archived comments, sorted by New.',undefined]);
+  for(const id of ['blocked-authors','signed-out-search'])assert.match(s.row(id).querySelector('.partly-chip').title,/^In Firefox/);assert.match(s.el('blocked-profiles').title,/^In Firefox/);
   for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true);
   assert.equal(s.count(),'2 of 4 on','the real switch counts');
-  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,false);assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);assert.equal(s.count(),'1 of 4 on');
-  for(const id of ['blocked-authors','signed-out-search'])await s.click(id);
+  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,false);assert.deepEqual(s.state('blocked-profiles').slice(0,2),['shown','off amber']);assert.equal(s.count(),'1 of 4 on');
+  for(const id of ['blocked-authors','signed-out-search']){s.row(id).querySelector('.partly-chip').click();await s.click(id);}
   assert.deepEqual([s.kept().blockedAuthors,s.kept().signedOutSearch,s.kept().signedOutOverview],[true,true,false]);
   await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,true);
+  s.row('blocked-authors').querySelector('.unsupported-note button').click();assert.equal(s.doc.activeElement.id,'restore-deleted-content');
 });
 test('Firefox: the rows follow the archive’s switches at once, and a stored “off” stays off',async t=>{
   const s=await partly(t,{...STORED,blockedProfiles:false,restoreDeletedContent:false});
-  await s.click('archive-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);assert.deepEqual(s.state('blocked-authors'),NEEDS('Restore deleted content','restore-deleted-content'));
-  await s.click('restore-deleted-content');assert.equal(s.state('blocked-authors')[1],'half');
+  await s.click('archive-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,2),['shown','off amber']);assert.deepEqual(s.state('blocked-authors'),NEEDS('Restore deleted content','restore-deleted-content'));
+  await s.click('restore-deleted-content');assert.equal(s.state('blocked-authors')[1],'Partly');
   await s.click('archive-discovery');for(const id of ROWS)assert.deepEqual(s.state(id),NEEDS('Use the archive','archive-discovery'));
   await s.click('archive-discovery');await s.click('post-discovery');for(const id of ROWS)assert.equal(s.row(id).hidden,true,'hidden with profile search off, as elsewhere');
-  await s.click('post-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,3),['shown','off','switch']);
+  await s.click('post-discovery');assert.deepEqual(s.state('blocked-profiles').slice(0,2),['shown','off amber']);for(const id of ROWS)assert.ok(s.row(id).querySelectorAll('.partly-chip').length<=1);
   const search=s.el('settings-search'),type=value=>{search.value=value;search.dispatchEvent(new s.p.w.Event('input',{bubbles:true}));};
-  type('anonymous');for(const id of ROWS)assert.equal(s.row(id).hidden,false,id);for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true,id+' stays hidden in search');type('');
+  for(const words of ['anonymous','signed-out visitor'].slice(0,1)){type(words);for(const id of ROWS)assert.equal(s.row(id).hidden,false,id);for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true,id+' stays hidden in search');}type('');
 });
 test('a save that fails puts Firefox’s switch back, and settings that cannot be read leave it unavailable',async t=>{
   const s=await partly(t,{...STORED,archiveDiscovery:true});s.p.w.chrome.storage.local.set=async()=>{throw Error('x');};
-  await s.click('blocked-profiles');assert.deepEqual(s.state('blocked-profiles').slice(1,3),['on','switch']);
-  const broken=popup(t,{openTab:'settings',firefox:true,storageFailure:true});await settle();for(const id of ROWS){const c=broken.w.document.getElementById(id);assert.deepEqual([c.disabled,c.classList.contains('is-unavailable')],[true,true]);}
+  await s.click('blocked-profiles');assert.equal(s.state('blocked-profiles')[1],'on amber');
+  const broken=popup(t,{openTab:'settings',firefox:true,storageFailure:true});await settle();for(const id of ROWS){const c=broken.w.document.getElementById(id);assert.deepEqual([c.disabled,c.classList.contains('is-unavailable'),c.hidden],[true,true,false]);}
 });
 test('another browser without signed-out frames is not called Firefox, and Chrome shows none of this',async t=>{
-  const other=popup(t,{openTab:'settings',signedOut:false,settings:{'rt-settings-v1':{}}});await settle();assert.equal(other.w.document.getElementById('blocked-profiles').closest('.setting-row').querySelector('.unsupported-note').textContent,'In this browser this needs Use the archive.');
-  const chrome=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{archiveDiscovery:true}}});await settle();assert.equal(chrome.w.document.querySelector('.unsupported-note'),null);for(const id of ROWS)assert.deepEqual([chrome.w.document.getElementById(id).disabled,chrome.w.document.getElementById(id).indeterminate],[false,false]);
+  const other=popup(t,{openTab:'settings',signedOut:false,settings:{'rt-settings-v1':{archiveDiscovery:true}}});await settle();assert.match(other.w.document.getElementById('signed-out-search').closest('.setting-row').querySelector('.partly-chip').title,/^In this browser/);
+  const chrome=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{archiveDiscovery:true}}});await settle();assert.equal(chrome.w.document.querySelector('.unsupported-note,.partly-chip,.is-partial'),null);
+  for(const id of ROWS){const c=chrome.w.document.getElementById(id);assert.deepEqual([c.disabled,c.hidden,c.closest('.setting-row').querySelector('.setting-copy>p').hidden],[false,false,false]);}
 });
-
 test('signed-out comment search is off by default, and each profile tab has its own choice',async t=>{
   const p=popup(t,{openTab:'settings',tabs:redditTab});await settle();
   const doc=p.w.document,el=id=>doc.getElementById(id),row=id=>el(id).closest('.setting-row'),tabs=['signed-out-overview','signed-out-comments'];

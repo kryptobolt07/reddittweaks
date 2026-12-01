@@ -1,4 +1,4 @@
-:root{color-scheme:light dark;--accent:#ff4500;--accent-soft:#fff0e9;--text:#0f1a1c;--muted:#576f76;--surface:#f6f8f9;--card:#fff;--line:#e3e8ea;--page:#eef2f3;--tile:#fff0e9;--danger:#b42318;--link-bg:#c23600;--link-text:#c23600;--track:#7b8a91;--beta-bg:#fff3db;--beta-fg:#8a4b00;--mobile-bg:#e8f1fb;--mobile-fg:#174e8c}
+:root{color-scheme:light dark;--accent:#ff4500;--accent-soft:#fff0e9;--text:#0f1a1c;--muted:#576f76;--surface:#f6f8f9;--card:#fff;--line:#e3e8ea;--page:#eef2f3;--tile:#fff0e9;--danger:#b42318;--link-bg:#c23600;--link-text:#c23600;--track:#7b8a91;--beta-bg:#fff3db;--beta-fg:#8a4b00;--mobile-bg:#e8f1fb;--mobile-fg:#174e8c;--partial:#b96a00}
 *{box-sizing:border-box}
 html{width:384px;min-width:384px;margin:0;padding:0;overflow:hidden}
 body{width:384px;min-width:384px;margin:0;padding:8px 12px 6px;background:var(--page);color:var(--text);font:13px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
@@ -117,7 +117,11 @@ main{display:flex;flex-direction:column;gap:8px}
 .settings-search-empty p{margin:0;color:var(--muted);font-size:12px;font-weight:600}
 .backup-desc{margin:0 2px 2px;color:var(--muted);font-size:11px;line-height:1.45}
 #backup-status:empty{display:none}
-.unsupported-note{margin:2px 0 0;color:var(--muted);font-size:11px;font-weight:650}
+.setting-copy>.unsupported-note{margin:2px 0 0;color:var(--muted);font-size:11px;line-height:1.4}
+/* Limited in this browser: amber instead of the accent, as a switch or, with nothing to switch, as a chip. */
+.partly-chip{display:inline-flex;align-items:center;gap:4px;flex:none;align-self:center;padding:3px 9px 3px 7px;border-radius:999px;background:var(--beta-bg);color:var(--beta-fg);font-size:10.5px;font-weight:750;line-height:16px;cursor:default}.partly-chip[hidden]{display:none}
+.partly-chip svg{width:12px;height:12px;fill:currentColor}
+.switch[hidden]{display:none}.switch.is-partial:checked{background:var(--partial)}
 .switch.is-unavailable{opacity:.45;cursor:not-allowed}
 .tile{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:10px;background:var(--tile);color:var(--accent)}
 .tile svg{width:16px;height:16px;fill:currentColor}.tile.small{width:26px;height:26px;border-radius:8px}.tile.small svg{width:14px;height:14px}
@@ -209,7 +213,7 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
 }
 
 @media(prefers-color-scheme:dark){
-  :root{--text:#eef1f3;--muted:#9fadb3;--surface:#1c2124;--card:#151a1c;--line:#2b3236;--page:#0e1113;--tile:#3a1d10;--accent-soft:#3a1d10;--danger:#ff8a75;--link-text:#ff6b35;--beta-bg:#382810;--beta-fg:#f5c16c;--mobile-bg:#18293d;--mobile-fg:#8fc1ff}
+  :root{--text:#eef1f3;--muted:#9fadb3;--surface:#1c2124;--card:#151a1c;--line:#2b3236;--page:#0e1113;--tile:#3a1d10;--accent-soft:#3a1d10;--danger:#ff8a75;--link-text:#ff6b35;--beta-bg:#382810;--beta-fg:#f5c16c;--mobile-bg:#18293d;--mobile-fg:#8fc1ff;--partial:#c27a12}
   .switch{--track:#6b7a80}.cache-actions button:hover{border-color:#46525a}
   .cache-popover,.setting-menu{box-shadow:0 10px 28px rgba(0,0,0,.5)}
   .tab[aria-selected="true"]{box-shadow:none}
@@ -231,6 +235,7 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   [aria-labelledby="videos-heading"] .setting-row .setting-choice{min-height:44px}
   .drawer-toggle{min-height:44px}
   .info-trigger{width:40px;height:40px;margin:-10px -10px -10px 0}
+  .partly-chip{padding:6px 12px 6px 10px;font-size:12px}
   .link-action,.chat-link{min-height:40px;padding-inline:12px}
   .account-switch,.account-remove{min-height:40px}.account-save{min-height:40px}
   .settings-search-input{min-height:44px;height:44px;padding:0 44px 0 38px;font-size:14px}
@@ -249,7 +254,7 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .switch.is-unavailable,.setting-row.is-inactive .switch{border-style:dashed}
   .chat-link,.link-action,.reset-action{border:1px solid LinkText;background:Canvas;color:LinkText}
   .tab[aria-selected="true"],.primary-action{border:2px solid Highlight;background:Highlight;color:HighlightText;forced-color-adjust:none}
-  .setting-menu,.setting-choice,.badge{border:1px solid ButtonText;background:Canvas;color:CanvasText}
+  .setting-menu,.setting-choice,.badge,.partly-chip{border:1px solid ButtonText;background:Canvas;color:CanvasText}
   .setting-menu button[aria-checked="true"],.setting-choice[data-modified="true"]{outline:1px solid Highlight}
   .settings-search-input,.settings-search-clear{border:1px solid ButtonText;background:Canvas;color:CanvasText}
   .settings-search-input:focus{outline:2px solid Highlight}

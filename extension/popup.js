@@ -126,22 +126,36 @@ const signedOutReads=Boolean(globalThis.HTMLIFrameElement && 'credentialless' in
 const isUnsupported=el=>!signedOutReads && Boolean(el?.closest?.('[data-chromium-only]'));
 const storedSignedOut={};
 const here=isFirefox?'Firefox':'this browser';
-// The archive's part of each row: what it needs, and what to say once that is on.
+// The archive's part of each row: what it needs, one short line for what it then does, and its limit (a tooltip).
 const ARCHIVE_PART={
-  'blocked-profiles':{needs:['archive-discovery'],usable:true,before:'In '+here+', archived activity only, through ',after:'. It can’t tell a block from a missing account.'},
-  'blocked-authors':{needs:['archive-discovery','restore-deleted-content'],before:'Partly on in '+here+', through ',after:'. It can’t tell a block from a deletion.'},
-  'signed-out-search':{needs:['archive-discovery'],before:'Partly on in '+here+', through ',after:': archived comments are added to profiles sorted by New.'}
+  'blocked-profiles':{needs:['archive-discovery'],usable:true,say:['Opens their archived profile.'],limit:'In '+here+' this can’t tell a block from an account that no longer exists.'},
+  'blocked-authors':{needs:['archive-discovery','restore-deleted-content'],say:['Through ','restore-deleted-content','.'],limit:'In '+here+' the archive can’t tell a block from a deletion.'},
+  'signed-out-search':{needs:['archive-discovery'],say:['Archived comments, sorted by New.'],limit:'In '+here+' only comments the archive has, on profiles sorted by New.'}
 };
-function unsupportedNote(row,control,before,target,after){
+// One line in place of the row's description, with the setting it names as a link.
+function unsupportedNote(row,control,[before,target,after='']){
   let note=row.querySelector('.unsupported-note');
   if(!note){
     note=document.createElement('p');note.className='unsupported-note';note.id=control.id+'-unsupported';
-    const link=document.createElement('button');link.type='button';link.className='permission-link conflict-link';
-    note.append('',link,'');row.querySelector('.setting-copy').append(note);
-    control.setAttribute('aria-describedby',control.getAttribute('aria-describedby')+' '+note.id);
+    for(const p of row.querySelectorAll('.setting-copy>p'))p.hidden=true;
+    row.querySelector('.setting-copy').append(note);control.setAttribute('aria-describedby',note.id);
   }
-  note.firstChild.textContent=before;note.lastChild.textContent=after;
-  const link=note.querySelector('.conflict-link');link.dataset.jumpTarget=target;link.textContent=controlLabel(document.getElementById(target));
+  const text=before+(target?controlLabel(document.getElementById(target)):'')+after;
+  if(note.textContent===text)return;
+  note.replaceChildren(before);
+  if(target){const link=document.createElement('button');link.type='button';link.className='permission-link conflict-link';link.dataset.jumpTarget=target;link.textContent=controlLabel(document.getElementById(target));note.append(link,after);}
+}
+// Covered by the archive in part, with nothing to switch: a chip stands in the switch's place.
+function partlyChip(row,control,limit,shown){
+  let chip=row.querySelector('.partly-chip');
+  if(shown && !chip){
+    chip=document.createElement('span');chip.className='partly-chip';
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    svg.setAttribute('viewBox','0 0 20 20');svg.setAttribute('aria-hidden','true');path.setAttribute('d','M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 2v12a6 6 0 0 0 0-12Z');svg.append(path);
+    chip.append(svg,'Partly');control.after(chip);
+  }
+  if(chip){chip.hidden=!shown;chip.title=limit;}
+  control.hidden=shown;
 }
 function syncUnsupported(){
   if(signedOutReads)return;
@@ -149,10 +163,10 @@ function syncUnsupported(){
     const control=document.getElementById(id),row=control?.closest('.setting-row');if(!row || control.classList.contains('is-unavailable'))continue;
     const parent=document.getElementById(row.dataset.requires),missing=part.needs.find(need=>!document.getElementById(need)?.checked);
     const usable=Boolean(part.usable && !missing && parent?.checked);
-    if(missing)unsupportedNote(row,control,'In '+here+' this needs ',missing,'.');
-    else unsupportedNote(row,control,part.before,part.needs.at(-1),part.after);
+    unsupportedNote(row,control,missing?['Needs ',missing,'.']:part.say);
+    partlyChip(row,control,part.limit,!missing && !part.usable);
     row.classList.toggle('is-inactive',Boolean(missing) || !parent?.checked);
-    control.indeterminate=!missing && !part.usable;
+    control.classList.toggle('is-partial',usable);control.title=usable?part.limit:'';
     control.checked=usable && Boolean(storedSignedOut[control.dataset.setting]);
     if(usable && control.dataset.ready==='1')control.disabled=false;else control.disabled=true;
     if(usable)control.removeAttribute('aria-disabled');else control.setAttribute('aria-disabled','true');
