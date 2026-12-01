@@ -770,3 +770,53 @@ test('a refused lookup or visit is tried again later, not on every change to the
   assert.equal(s.calls.filter(m => m.action === 'visit').length, 1);
   s.ctrl.destroy();
 });
+
+// ---- "New only" with nothing to show loads more by itself ----
+function withMore(s, { pages = [], nested = 0 } = {}) {
+  const clicks = [];
+  const add = (host, label, load) => {
+    const partial = s.document.createElement('faceplate-partial'); partial.setAttribute('src', '/svc/shreddit/more-comments/x' + (host === s.tree ? '?top-level=1' : ''));
+    const btn = s.document.createElement('button'); btn.textContent = label; btn.addEventListener('click', () => { clicks.push(label); s.window.setTimeout(() => { partial.remove(); load?.(); }, 10); });
+    partial.append(btn); host.append(partial); return partial;
+  };
+  const top = i => { if (i < pages.length) add(s.tree, 'page ' + i, () => { for (const minutes of pages[i]) s.tree.append(s.add('p' + i + '_' + Math.random().toString(36).slice(2, 7), minutes).comment); top(i + 1); }); };
+  for (let i = 0; i < nested; i++) add(s.comments[i].children, 'replies ' + i);
+  top(0);
+  return clicks;
+}
+const notice = s => s.document.querySelector('[data-rt-ui="unread-empty"]');
+const shownButtons = s => [...notice(s).querySelectorAll('button:not([hidden])')].map(b => b.textContent);
+const fast = s => { const real = s.window.setTimeout.bind(s.window); s.window.setTimeout = (fn, ms) => real(fn, ms >= 300 ? ms / 40 : ms); };
+
+test('“New only” with no new comment loaded keeps loading until one appears, the thread’s own pages first', async () => {
+  const s = openThread({ loaded: 4, visit: () => ({ ok: true, entry: { count: 4, visits: [1764500000000], lastVisit: 1764500000000 }, previousVisit: Date.now() - 3600_000, previousCount: 2, previousVisits: [Date.now() - 3600_000] }) });
+  fast(s); const clicks = withMore(s, { pages: [[120], [200, 300], [5], [1]], nested: 1 }); await tick(40);
+  s.ctrl.toggleOnlyNew(true);
+  assert.match(notice(s).textContent, /Looking for new comments/); assert.deepEqual(shownButtons(s), ['Stop', 'Show all']);
+  await tick(500);
+  assert.deepEqual(clicks, ['page 0', 'page 1', 'page 2'], 'stops at the first new comment');
+  assert.equal(notice(s), null); assert.equal(s.ctrl.search, null);
+  s.ctrl.destroy();
+});
+
+test('it stops after a few loads and offers more; Stop, Show all and leaving end it at once', async () => {
+  const s = openThread({ loaded: 4, visit: () => ({ ok: true, entry: null, previousVisit: 0, previousVisits: [] }) });
+  fast(s); const clicks = withMore(s, { pages: Array.from({ length: 9 }, () => [600]), nested: 1 }); await tick(40);
+  s.ctrl.onSelectCutoff('preset:15m'); s.ctrl.toggleOnlyNew(true); await tick(700);
+  assert.equal(clicks.length, 5); assert.match(notice(s).textContent, /in the replies loaded so far/); assert.deepEqual(shownButtons(s), ['Load more', 'Show all']);
+  notice(s).querySelector('button').click(); await tick(700);
+  assert.deepEqual(clicks.slice(5), ['page 5', 'page 6', 'page 7', 'page 8', 'replies 0'], 'replies once the pages are used up');
+  assert.match(notice(s).textContent, /No new comments in this thread/); assert.deepEqual(shownButtons(s), ['Show all']);
+  s.ctrl.onSelectCutoff('preset:1h'); withMore(s, { pages: [[600], [600], [600]] }); await tick(5);
+  [...notice(s).querySelectorAll('button')].find(b => b.textContent === 'Stop')?.click(); const after = clicks.length; await tick(300); assert.equal(clicks.length, after);
+  s.ctrl.toggleOnlyNew(false); assert.equal(s.ctrl.search, null);
+  s.ctrl.toggleOnlyNew(true); s.window.history.pushState({}, '', '/r/test/'); s.document.querySelector('main').replaceChildren(); s.ctrl.onRoute(); assert.equal(s.ctrl.search, null);
+  s.ctrl.destroy();
+});
+
+test('nothing is loaded when Reddit’s own count says nothing is new, in a hidden tab, or on a single-comment page', async () => {
+  const same = openThread({ loaded: 4 }); fast(same); const a = withMore(same, { pages: [[600]] }); await tick(40);
+  same.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(a, []); assert.match(notice(same).textContent, /No new comments since your last visit/); assert.deepEqual(shownButtons(same), ['Load more', 'Show all']); same.ctrl.destroy();
+  const away = openThread({ loaded: 4, visit: () => ({ ok: true, entry: null, previousVisit: 0, previousVisits: [] }) }); fast(away); const b = withMore(away, { pages: [[600]] }); await tick(40);
+  away.ctrl.onSelectCutoff('preset:15m'); Object.defineProperty(away.document, 'hidden', { configurable: true, get: () => true }); away.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(b, []); away.ctrl.destroy();
+});

@@ -19,6 +19,9 @@
   // for good, it showed comments already read as new again on every return.
   const RESUME_MS = 5 * 60 * 1000, RESUME_BACK_MS = 30 * 60 * 1000;
   const RETRY_MS = 15000;
+  // "New only" with nothing to show looks further by itself: one of Reddit's own "more comments" buttons at a time, a
+  // few per request, never faster than a reader would press them.
+  const MORE_BATCH = 5, MORE_START_MS = 700, MORE_STEP_MS = 900, MORE_WAIT_MS = 7000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = Object.freeze({
     caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
@@ -240,6 +243,7 @@
       this.bar = null;
       this.barParts = null;
       this.emptyNotice = null;
+      this.search = null; // looking for new comments: { gen, left, loaded, clicked, waiting, since, timer, done }
       this.menuPopup = null;
       this.focusTimer = 0;
       this.lastFocusedComment = null;
@@ -1008,14 +1012,28 @@
       emptyNotice.setAttribute('data-rt-ui', 'unread-empty');
       emptyNotice.setAttribute('role', 'status');
       emptyNotice.hidden = true;
+      const spinner = this.doc.createElement('span');
+      spinner.className = 'rt-unread-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      spinner.hidden = true;
       const emptyText = this.doc.createElement('span');
-      emptyText.textContent = 'No new comments in the loaded replies yet.';
-      const showAllBtn = this.doc.createElement('button');
-      showAllBtn.type = 'button';
-      showAllBtn.className = 'rt-unread-empty-btn';
-      showAllBtn.textContent = 'Show all';
-      showAllBtn.addEventListener('click', () => this.toggleOnlyNew(false));
-      emptyNotice.append(emptyText, showAllBtn);
+      emptyText.className = 'rt-unread-empty-text';
+      const emptyActions = this.doc.createElement('span');
+      emptyActions.className = 'rt-unread-empty-actions';
+      const emptyBtn = (text, run) => {
+        const btn = this.doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rt-unread-empty-btn';
+        btn.textContent = text;
+        btn.addEventListener('click', run);
+        emptyActions.append(btn);
+        return btn;
+      };
+      const moreBtn = emptyBtn('Load more', () => this.startSearch());
+      const stopBtn = emptyBtn('Stop', () => this.endSearch());
+      emptyBtn('Show all', () => this.toggleOnlyNew(false));
+      emptyNotice.append(spinner, emptyText, emptyActions);
+      this.emptyParts = { spinner, emptyText, moreBtn, stopBtn };
       this.emptyNotice = emptyNotice;
 
       this.bar = bar;
@@ -1686,6 +1704,7 @@
       const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
 
       if (!active) {
+        this.endSearch(true);
         countPill.hidden = true;
         if (onlyNewBtn) {
           onlyNewBtn.hidden = true;
@@ -1732,6 +1751,7 @@
       nextBtn.disabled = shownNew === 0;
       if (this.emptyNotice) {
         const showEmpty = Boolean(this.session.onlyNew && shownNew === 0);
+        this.syncSearch(showEmpty && !permalink, this.session.mode === 'visit' && this.session.previousCount != null && liveTotal != null ? totalDelta : null);
         this.emptyNotice.hidden = !showEmpty;
         if (showEmpty && this.bar?.isConnected) {
           if (this.emptyNotice.previousElementSibling !== this.bar) this.bar.after(this.emptyNotice);
@@ -1739,6 +1759,91 @@
           this.emptyNotice.remove();
         }
       }
+    }
+
+    // The next of Reddit's own "more comments" buttons: the ones that continue the thread first, then replies.
+    nextMoreButton() {
+      const clicked = this.search?.clicked;
+      let reply = null;
+      for (const partial of this.doc.querySelectorAll('shreddit-comment-tree faceplate-partial[src*="more-comments"]')) {
+        if (clicked?.has(partial)) continue;
+        const btn = [...partial.querySelectorAll('button')].find(el => !el.disabled && !el.closest('[slot="loading"], [slot="error"], [data-rt-ui]'));
+        if (!btn) continue;
+        if (!partial.closest('shreddit-comment')) return { partial, btn };
+        reply ||= { partial, btn };
+      }
+      return reply;
+    }
+
+    // `expected`: how many comments are new by Reddit's own count, or null when that can't be known.
+    syncSearch(empty, expected) {
+      if (!empty) { this.endSearch(true); return; }
+      // A new cutoff or a fresh "New only" starts looking by itself; nothing new by count asks nothing of Reddit.
+      const key = `${this.session.mode}|${this.session.presetId || this.session.cutoffMs}`;
+      if (!this.search || this.search.key !== key) {
+        this.endSearch(true);
+        this.search = { key, left: expected === 0 ? 0 : MORE_BATCH, loaded: 0, clicked: new WeakSet(), waiting: null, since: 0, timer: 0, expected };
+        if (this.search.left) this.stepSearch(MORE_START_MS);
+      }
+      this.search.expected = expected;
+      this.paintSearch();
+    }
+
+    startSearch() {
+      if (!this.search) return;
+      this.search.left = MORE_BATCH;
+      this.stepSearch(0);
+      this.paintSearch();
+    }
+
+    endSearch(forget = false) {
+      if (!this.search) return;
+      clearTimeout(this.search.timer);
+      this.search.timer = 0;
+      this.search.waiting = null;
+      this.search.left = 0;
+      if (forget) this.search = null;
+      else this.paintSearch();
+    }
+
+    stepSearch(delay) {
+      const search = this.search, gen = this.routeGen;
+      if (!search) return;
+      clearTimeout(search.timer);
+      search.timer = this.win.setTimeout(() => {
+        search.timer = 0;
+        if (this.dead || this.search !== search || this.routeGen !== gen || !this.session?.onlyNew) return;
+        if (this.getUnreadComments().length) { this.updateBarStats(); return; }
+        // Not while nobody looks, nor before the thread's own comments are there.
+        if (this.doc.hidden || !this.doc.querySelector('shreddit-comment-tree shreddit-comment')) { this.stepSearch(MORE_STEP_MS); return; }
+        if (search.waiting?.isConnected && Date.now() - search.since < MORE_WAIT_MS) { this.stepSearch(MORE_STEP_MS / 3); return; }
+        search.waiting = null;
+        const next = search.left > 0 ? this.nextMoreButton() : null;
+        if (!next) { search.left = 0; this.paintSearch(); return; }
+        search.left--;
+        search.loaded++;
+        search.clicked.add(next.partial);
+        search.waiting = next.partial;
+        search.since = Date.now();
+        next.btn.click();
+        this.paintSearch();
+        this.stepSearch(MORE_STEP_MS);
+      }, delay);
+    }
+
+    paintSearch() {
+      const search = this.search;
+      if (!search || !this.emptyParts) return;
+      const { spinner, emptyText, moreBtn, stopBtn } = this.emptyParts;
+      const busy = Boolean(search.timer), more = !busy && Boolean(this.nextMoreButton());
+      const text = busy ? 'Looking for new comments in the rest of the thread…'
+        : search.expected === 0 ? 'No new comments since your last visit.'
+        : search.loaded || more ? (more ? 'No new comments in the replies loaded so far.' : 'No new comments in this thread.')
+        : 'No new comments in this thread.';
+      if (emptyText.textContent !== text) emptyText.textContent = text;
+      spinner.hidden = !busy;
+      stopBtn.hidden = !busy;
+      moreBtn.hidden = !more;
     }
 
     headerOffset() {
@@ -1893,6 +1998,7 @@
         this.saveThreadUiState(this.session);
       }
       this.clearHydrationRetries();
+      this.endSearch(true);
       this.closeCutoffMenu(false);
       this.activePostId = '';
       this.session = null;

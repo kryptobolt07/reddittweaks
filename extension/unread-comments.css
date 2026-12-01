@@ -300,9 +300,43 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   display: none;
 }
 
+.rt-unread-empty-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.rt-unread-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rt-unread-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 2px solid var(--color-neutral-border, #ccd5d9);
+  border-top-color: var(--color-brand-background, #d93900);
+  border-radius: 50%;
+  animation: rt-unread-spin 900ms linear infinite;
+}
+
+@keyframes rt-unread-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-unread-spinner { animation-duration: 3s; }
+}
+
+.rt-unread-spinner[hidden],
+.rt-unread-empty-btn[hidden] {
+  display: none;
+}
+
 .rt-unread-empty-btn {
   appearance: none;
-  margin-inline-start: auto;
   height: 28px;
   padding: 0 12px;
   border: 0;
