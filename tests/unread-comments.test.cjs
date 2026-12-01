@@ -852,3 +852,41 @@ test('both accents share one look that never changes a post’s size', () => {
   const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), rules = css.match(/[^{}]*data-rt-visited-accent[^{}]*\{[^}]*\}/g);
   assert.equal(rules.length, 2); for (const rule of rules) { assert.match(rule, /data-rt-unvisited-post/); assert.match(rule, /box-shadow: inset/); assert.doesNotMatch(rule, /padding|border-inline|margin/); }
 });
+
+// ---- Surfaces ----
+test('which surface an address is: the same everywhere a choice is offered', () => {
+  const { PostModel } = loadModels(), at = p => PostModel.surfaceOf(p);
+  for (const p of ['/', '/best/', '/r/popular/', '/r/all/top/', '/user/x/m/multi/']) assert.equal(at(p), 'home', p);
+  for (const p of ['/r/pics/', '/r/pics/new/', '/r/pics/about/']) assert.equal(at(p), 'subreddits', p);
+  for (const p of ['/user/x/', '/user/x/comments/', '/user/x/saved/', '/user/x/history/']) assert.equal(at(p), 'profiles', p);
+  for (const p of ['/search/', '/r/pics/search/', '/user/x/search/']) assert.equal(at(p), 'search', p);
+  for (const p of ['/r/pics/comments/abc/x/', '/user/x/comments/abc/y/']) assert.equal(at(p), 'comments', p);
+  const on = (settings, prefix, where) => PostModel.surfaceOn(PostModel.normalizeSettings(settings), prefix, where);
+  assert.deepEqual(['home', 'subreddits', 'profiles', 'search'].map(w => on({}, 'unreadMark', w)), [true, true, false, true], 'profiles are not marked unless asked for');
+  assert.deepEqual(['home', 'subreddits', 'profiles', 'search'].map(w => on({}, 'unreadBadge', w)), [true, true, true, true]);
+  assert.equal(on({ unreadMarkProfiles: true }, 'unreadMark', 'profiles'), true);
+  assert.equal(on({ unreadMarkHome: false, unreadMarkSubreddits: false, unreadMarkSearch: false }, 'unreadMark', 'comments'), false, 'a post page follows the rest');
+});
+test('marks and counts each follow their own surfaces, and a page being left keeps what it had', async () => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/' });
+  let leaving = false; window.RTPageArrival = { leaving: () => leaving, note() {} };
+  const feed = document.createElement('shreddit-feed'), p = makeShredditPost(document, { id: 't3_a', count: 9 }); feed.append(p.article); document.querySelector('main').append(feed);
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async () => ({ ok: true, entries: { t3_a: { count: 4, visits: [1764500000000], lastVisit: 1764500000000 } } }) });
+  const badge = () => Boolean(p.post.shadowRoot.querySelector('[data-rt-unread-badge]')), accent = () => p.post.hasAttribute('data-rt-visited-accent');
+  const go = async path => { window.history.pushState({}, '', path); ctrl.onRoute({ navType: 'push' }); await tick(80); };
+  ctrl.configure({ unreadComments: true }); await tick(80);
+  assert.deepEqual([badge(), accent()], [true, true]);
+  leaving = true; await go('/user/someone/'); assert.deepEqual([badge(), accent()], [true, true], 'the home feed is still on screen');
+  leaving = false; ctrl.scheduleScan(); await tick(40); assert.deepEqual([badge(), accent()], [true, false], 'a profile: counts, no accent');
+  ctrl.configure({ unreadComments: true, unreadMarkProfiles: true, unreadBadgeProfiles: false }); await tick(40); assert.deepEqual([badge(), accent()], [false, true]);
+  ctrl.configure({ unreadComments: true, unreadMarkProfiles: false, unreadBadgeProfiles: false }); await tick(40); assert.deepEqual([badge(), accent()], [false, false]);
+  await go('/r/pics/'); assert.deepEqual([badge(), accent()], [true, true]);
+  ctrl.destroy();
+});
+test('a surface with neither counts nor marks asks for no visits', async () => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/user/someone/' }); const calls = [];
+  const feed = document.createElement('shreddit-feed'); feed.append(makeShredditPost(document, { id: 't3_a', count: 9 }).article); document.querySelector('main').append(feed);
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async m => { calls.push(m.action); return { ok: true, entries: {} }; } });
+  ctrl.configure({ unreadComments: true, unreadBadgeProfiles: false }); await tick(80); assert.deepEqual(calls, []);
+  ctrl.configure({ unreadComments: true }); await tick(80); assert.deepEqual(calls, ['lookup-batch']); ctrl.destroy();
+});

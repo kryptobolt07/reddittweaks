@@ -165,6 +165,14 @@
     unreadFeedBadge:true,
     unreadDimVisited:'visited',
     unreadUnvisitedTheme:'match',
+    unreadBadgeHome:true,
+    unreadBadgeSubreddits:true,
+    unreadBadgeProfiles:true,
+    unreadBadgeSearch:true,
+    unreadMarkHome:true,
+    unreadMarkSubreddits:true,
+    unreadMarkProfiles:false,
+    unreadMarkSearch:true,
     unreadDefaultMode:'lastVisit',
     unreadTheme:'gold',
     unreadSkipOwn:true,
@@ -175,6 +183,11 @@
     muteCommentReplies:'keep',
     muteShowPeek:true,
     muteHidePostBody:false,
+    muteHome:true,
+    muteSubreddits:true,
+    muteProfiles:true,
+    muteSearch:true,
+    muteComments:true,
     modUnapprovedFilter:true,
     raffles:false,
     downloadMedia:true,
@@ -236,6 +249,14 @@
       unreadFeedBadge:raw?.unreadFeedBadge!==false,
       unreadDimVisited:['visited','accent','dim','both','off'].includes(raw?.unreadDimVisited)?raw.unreadDimVisited:raw?.unreadDimVisited===true?'dim':raw?.unreadDimVisited===false?'off':'visited',
       unreadUnvisitedTheme:['match','gold','amber','teal','blue'].includes(raw?.unreadUnvisitedTheme)?raw.unreadUnvisitedTheme:'match',
+      unreadBadgeHome:raw?.unreadBadgeHome!==false,
+      unreadBadgeSubreddits:raw?.unreadBadgeSubreddits!==false,
+      unreadBadgeProfiles:raw?.unreadBadgeProfiles!==false,
+      unreadBadgeSearch:raw?.unreadBadgeSearch!==false,
+      unreadMarkHome:raw?.unreadMarkHome!==false,
+      unreadMarkSubreddits:raw?.unreadMarkSubreddits!==false,
+      unreadMarkProfiles:raw?.unreadMarkProfiles===true,
+      unreadMarkSearch:raw?.unreadMarkSearch!==false,
       unreadDefaultMode:['lastVisit','15m','1h','6h','24h','off'].includes(raw?.unreadDefaultMode)?raw.unreadDefaultMode:'lastVisit',
       unreadTheme:['gold','amber','teal','blue'].includes(raw?.unreadTheme)?raw.unreadTheme:'gold',
       unreadSkipOwn:raw?.unreadSkipOwn!==false,
@@ -246,6 +267,11 @@
       muteCommentReplies:['keep','collapse','hide'].includes(raw?.muteCommentReplies)?raw.muteCommentReplies:'keep',
       muteShowPeek:raw?.muteShowPeek!==false,
       muteHidePostBody:raw?.muteHidePostBody===true,
+      muteHome:raw?.muteHome!==false,
+      muteSubreddits:raw?.muteSubreddits!==false,
+      muteProfiles:raw?.muteProfiles!==false,
+      muteSearch:raw?.muteSearch!==false,
+      muteComments:raw?.muteComments!==false,
       modUnapprovedFilter:raw?.modUnapprovedFilter!==false,
       raffles:raw?.raffles===true,
       downloadMedia:raw?.downloadMedia!==false,
@@ -648,5 +674,21 @@
       }
     }
   }
-  globalThis.RTPostModel=Object.freeze({WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
+  // The surfaces every "Choose surfaces" list in the popup offers, and which one an address is.
+  function surfaceOf(path=globalThis.location?.pathname || '/'){
+    // Post pages carry the post ID after /comments/; a profile's Comments tab (/user/x/comments/) does not.
+    if(/\/comments\/[a-z0-9]+(\/|$)/i.test(path))return 'comments';
+    if(/(^|\/)search\/?$/.test(path))return 'search';
+    if(/^\/user\/[^/]+(\/(submitted|comments|overview|saved|hidden|upvoted|downvoted|history|gilded))?\/?$/i.test(path))return 'profiles';
+    if(/^\/r\/(popular|all)(\/|$)/i.test(path))return 'home';
+    if(/^\/r\/[^/]+/i.test(path))return 'subreddits';
+    return 'home';
+  }
+  // Whether a feature is on there. A surface it has no choice for (a post's own page) follows the rest of them.
+  function surfaceOn(settings,prefix,surface){
+    const key=prefix+surface[0].toUpperCase()+surface.slice(1);
+    if(Object.hasOwn(SETTINGS_DEFAULTS,key))return settings?.[key] ?? SETTINGS_DEFAULTS[key];
+    return Object.keys(SETTINGS_DEFAULTS).some(name=>new RegExp('^'+prefix+'(?:Home|Subreddits|Profiles|Search)$').test(name) && (settings?.[name] ?? SETTINGS_DEFAULTS[name]));
+  }
+  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
 })();

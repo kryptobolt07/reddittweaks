@@ -8,7 +8,7 @@ function page(t,{path='/',html}={}){
  const feed='<shreddit-feed><article id="a1"><shreddit-post></shreddit-post><button id="b1">menu</button></article><hr><shreddit-ad-post id="ad"></shreddit-ad-post><article id="a2"></article></shreddit-feed>';
  const dom=new JSDOM('<!doctype html><body>'+(html ?? feed)+'</body>',{url:'https://www.reddit.com'+path,runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;t.after(()=>W.close());
  const io={observed:new Set(),callback:null};W.IntersectionObserver=class{constructor(cb,options){io.callback=cb;io.options=options;}observe(el){io.observed.add(el);}unobserve(el){io.observed.delete(el);}disconnect(){io.observed.clear();}};
- W.__rtSmoothScrollTest=true;W.eval(fs.readFileSync('extension/smooth-scroll.js','utf8'));
+ W.__rtSmoothScrollTest=true;W.eval(fs.readFileSync('extension/post-model.js','utf8'));W.eval(fs.readFileSync('extension/smooth-scroll.js','utf8'));
  const fire=(el,{intersecting=false,height=500}={})=>io.callback([{target:el,isIntersecting:intersecting,boundingClientRect:{height}}]);
  return {W,d:W.document,io,fire};
 }

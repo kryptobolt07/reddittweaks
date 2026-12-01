@@ -10,8 +10,8 @@ const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
-  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
-  contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,
+  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
+  contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
   ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
@@ -54,6 +54,19 @@ function fallbackNormalizeSettings(raw){
     unreadFeedBadge:raw?.unreadFeedBadge!==false,
     unreadDimVisited:['visited','accent','dim','both','off'].includes(raw?.unreadDimVisited)?raw.unreadDimVisited:raw?.unreadDimVisited===true?'dim':raw?.unreadDimVisited===false?'off':'visited',
     unreadUnvisitedTheme:pick('unreadUnvisitedTheme',['match','gold','amber','teal','blue'],'match'),
+    unreadBadgeHome:raw?.unreadBadgeHome!==false,
+    unreadBadgeSubreddits:raw?.unreadBadgeSubreddits!==false,
+    unreadBadgeProfiles:raw?.unreadBadgeProfiles!==false,
+    unreadBadgeSearch:raw?.unreadBadgeSearch!==false,
+    unreadMarkHome:raw?.unreadMarkHome!==false,
+    unreadMarkSubreddits:raw?.unreadMarkSubreddits!==false,
+    unreadMarkProfiles:raw?.unreadMarkProfiles===true,
+    unreadMarkSearch:raw?.unreadMarkSearch!==false,
+    muteHome:raw?.muteHome!==false,
+    muteSubreddits:raw?.muteSubreddits!==false,
+    muteProfiles:raw?.muteProfiles!==false,
+    muteSearch:raw?.muteSearch!==false,
+    muteComments:raw?.muteComments!==false,
     unreadDefaultMode:pick('unreadDefaultMode',['lastVisit','15m','1h','6h','24h','off'],'lastVisit'),
     unreadTheme:pick('unreadTheme',['gold','amber','teal','blue'],'gold'),
     unreadSkipOwn:raw?.unreadSkipOwn!==false,
@@ -431,7 +444,6 @@ document.getElementById('reset-video-defaults')?.addEventListener('click',async 
 
 // Collapsible drawers (Smooth scrolling surfaces & Videos Enhancements)
 const enhancementsBody=document.getElementById('video-enhancements');
-const smoothSurfacesBody=document.getElementById('smooth-surfaces');
 const drawerControllers=new Map();
 for(const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]')){
   const body=document.getElementById(toggle.getAttribute('aria-controls'));
@@ -831,8 +843,9 @@ function syncDependencies({skipSearch=false}={}){
   const prereqInactive=new WeakSet();
   for(const drawer of document.querySelectorAll('.drawer-section[data-requires]')){
     if(isDeviceHidden(drawer))continue;
-    const parent=document.getElementById(drawer.dataset.requires);
-    drawer.hidden=!Boolean(parent?.checked);
+    const parent=document.getElementById(drawer.dataset.requires),up=parent?.closest('.setting-row[data-requires]'),above=up && document.getElementById(up.dataset.requires);
+    const choice=choiceViews.get(document.getElementById(drawer.dataset.requiresChoice || '')?.dataset.choice);
+    drawer.hidden=!parent?.checked || Boolean(above && !above.checked) || isUnsupported(drawer) || Boolean(choice && String(drawer.dataset.requiresNot || '').split(',').includes(String(choice.value)));
   }
   for(const row of document.querySelectorAll('.setting-row[data-requires]')){
     if(isDeviceHidden(row))continue;
@@ -1125,8 +1138,8 @@ function applySearchFilter({fromSync=false}={}){
     }
     for(const sub of card.querySelectorAll('.sub-heading')){
       let hasVisible=false;
-      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !el.classList.contains('drawer-section');el=el.nextElementSibling){
-        if(el.classList.contains('setting-row') && !el.hidden){hasVisible=true;break;}
+      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !(el.classList.contains('drawer-section') && !el.dataset.surfaces);el=el.nextElementSibling){
+        if((el.classList.contains('setting-row') || el.dataset.surfaces) && !el.hidden){hasVisible=true;break;}
       }
       sub.hidden=!hasVisible;
     }
@@ -1226,13 +1239,12 @@ function syncSummary(){
     }
   }
 
-  // Smooth scrolling surfaces drawer live badge.
-  const smoothBadge=document.getElementById('smooth-surfaces-badge');
-  if(smoothBadge && smoothSurfacesBody){
-    const surfaceControls=[...smoothSurfacesBody.querySelectorAll('[data-setting]')];
-    const surfaceActive=surfaceControls.filter(c=>c.checked && !c.closest('.setting-row')?.classList.contains('is-inactive')).length;
-    smoothBadge.hidden=surfaceControls.length===0;
-    smoothBadge.textContent=surfaceActive+' of '+surfaceControls.length+' on';
+  // Every Choose surfaces drawer: how many of its surfaces are on, or (choices) differ from the default.
+  for(const drawer of document.querySelectorAll('.drawer-section[data-surfaces]')){
+    const badge=drawer.querySelector('.drawer-title .badge'),own=[...drawer.querySelectorAll('.drawer-body [data-setting], .drawer-body .setting-choice[data-choice]')];
+    const active=own.filter(isControlActive).length;
+    badge.hidden=!own.length;
+    badge.textContent=drawer.dataset.surfaces==='choices'?(active?active+' changed':'Default'):active+' of '+own.length+' on';
   }
   // Enhancements drawer live badge & Videos & Embeds Reset button visibility.
   const enhBadge=document.getElementById('enhancements-badge');

@@ -1011,6 +1011,47 @@ test('Accent visited posts is the first choice and the default, with its colour 
   button.click();menu.querySelector('[data-value="dim"]').click();await settle();assert.equal(p.state['rt-settings-v1'].unreadDimVisited,'dim');assert.ok(colour.hidden || colour.classList.contains('is-inactive'));
   const kept=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{unreadComments:true,unreadDimVisited:'off'}}});await settle();assert.equal(kept.w.document.getElementById('unread-dim-visited').textContent.trim(),'Off');
 });
+// ---- Choose surfaces: one list for every setting that covers several regions (docs/popup-settings-spec.md, 9). ----
+const SURFACES={'smooth':['smooth-feeds','4 of 5 on'],'unread-badge':['unread-feed-badge','4 of 4 on'],'unread-mark':['unread-comments','3 of 4 on'],'mute':['content-muting','5 of 5 on'],'signed-out':['signed-out-search','2 of 2 on']};
+const everything={unreadComments:true,contentMuting:true,signedOutSearch:true};
+test('every setting that covers several regions uses the same Choose surfaces list, closed, under its setting',async t=>{
+  const p=popup(t,{openTab:'settings',touch:true,settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id);
+  const drawers=[...doc.querySelectorAll('.drawer-section[data-surfaces]')];
+  assert.deepEqual(drawers.map(d=>d.querySelector('.drawer-body').id).sort(),[...Object.keys(SURFACES),'nav'].map(n=>n+'-surfaces').sort());
+  const shape=drawer=>[...drawer.querySelectorAll('.drawer-toggle,.drawer-copy,.drawer-title,.drawer-title>.badge,.drawer-subtitle,.drawer-chevron,.drawer-body>.drawer-inner')].map(n=>n.getAttribute('class')).join(' ');
+  for(const drawer of drawers){
+    const body=drawer.querySelector('.drawer-body'),name=body.id.replace('-surfaces','');
+    assert.equal(shape(drawer),shape(drawers[0]),name);assert.equal(drawer.querySelector('.drawer-title').firstChild.textContent.trim(),'Choose surfaces');assert.equal(drawer.hidden,false,name);
+    assert.equal(el(name+'-surfaces-toggle').getAttribute('aria-expanded'),'false');assert.ok(body.querySelector('.drawer-inner').hasAttribute('inert'));
+    assert.equal(el(name+'-surfaces-badge').textContent,name==='nav'?'Default':SURFACES[name][1],name);
+    for(const row of body.querySelectorAll('.setting-row')){assert.equal(row.querySelector('.tile'),null);assert.ok(row.querySelector('label') && row.querySelector('.setting-copy>p').textContent,name);}
+    el(name+'-surfaces-toggle').click();assert.equal(body.dataset.open,'true');assert.equal(body.querySelector('.drawer-inner').hasAttribute('inert'),false);
+  }
+  // The same words for the same place, whatever the setting.
+  const words=name=>[...el(name+'-surfaces').querySelectorAll('label')].map(l=>l.firstChild.textContent.trim());
+  assert.deepEqual(words('unread-badge'),['Home, Popular & All','Subreddits','Profiles','Search results']);assert.deepEqual(words('unread-mark'),words('unread-badge'));assert.deepEqual(words('smooth').slice(0,4),words('unread-badge'));assert.deepEqual(words('mute'),[...words('unread-badge'),'Comment threads']);
+  // No setting offers its regions any other way.
+  for(const row of doc.querySelectorAll('#panel-settings [data-setting],#panel-settings [data-choice]'))if(/(Home|Subreddits|Profiles|Search|Community|Overview)$/.test(row.dataset.setting || row.dataset.choice) && !/^(visual|chat|signedOutSearch|blockedProfiles|collapse)/.test(row.dataset.setting || row.dataset.choice))assert.ok(row.closest('.drawer-section[data-surfaces]'),row.id);
+});
+test('Choose surfaces: a choice is saved and counted, and the list goes with its setting',async t=>{
+  const p=popup(t,{openTab:'settings',settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id),drawer=name=>el(name+'-surfaces').closest('.drawer-section'),kept=()=>p.state['rt-settings-v1'];
+  el('unread-mark-profiles').click();await settle();assert.equal(kept().unreadMarkProfiles,true);assert.equal(el('unread-mark-surfaces-badge').textContent,'4 of 4 on');
+  el('mute-profiles').click();await settle();assert.equal(kept().muteProfiles,false);assert.equal(el('mute-surfaces-badge').textContent,'4 of 5 on');
+  el('signed-out-overview').click();await settle();assert.equal(kept().signedOutOverview,false);assert.equal(el('signed-out-surfaces-badge').textContent,'1 of 2 on');
+  el('unread-dim-visited-menu').querySelector('[data-value="off"]').click();await settle();assert.equal(drawer('unread-mark').hidden,true,'nothing is marked anywhere');assert.equal(drawer('unread-badge').hidden,false);
+  el('unread-feed-badge').click();await settle();assert.equal(drawer('unread-badge').hidden,true);
+  el('unread-dim-visited-menu').querySelector('[data-value="visited"]').click();await settle();assert.equal(drawer('unread-mark').hidden,false);assert.equal(el('unread-mark-profiles').checked,true,'choices are kept');
+  for(const [name,[parent]] of Object.entries(SURFACES)){if(!el(parent).checked)continue;el(parent).click();await settle();assert.equal(drawer(name).hidden,true,name);assert.equal([...el(name+'-surfaces').querySelectorAll('.setting-row')].every(r=>r.hidden),true,name);}
+  const off=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{unreadComments:false}}});await settle();for(const name of ['unread-badge','unread-mark'])assert.equal(off.w.document.getElementById(name+'-surfaces').closest('.drawer-section').hidden,true);
+  const firefox=popup(t,{openTab:'settings',firefox:true,settings:{'rt-settings-v1':everything}});await settle();assert.equal(firefox.w.document.getElementById('signed-out-surfaces').closest('.drawer-section').hidden,true);
+});
+test('Choose surfaces: the phone navigation bar counts what differs, and search finds and opens any of them',async t=>{
+  const p=popup(t,{openTab:'settings',touch:true,settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id),search=el('settings-search'),type=v=>{search.value=v;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));};
+  el('nav-profile-menu').querySelector('[data-value="hidden"]').click();await settle();assert.equal(p.state['rt-settings-v1'].navProfile,'hidden');assert.equal(el('nav-surfaces-badge').textContent,'1 changed');
+  type('profiles');for(const name of ['unread-mark','unread-badge','mute','smooth','nav']){assert.equal(el(name+'-surfaces').closest('.drawer-section').hidden,false,name);assert.equal(el(name+'-surfaces-toggle').getAttribute('aria-expanded'),'true',name);}
+  const heading=[...doc.querySelectorAll('.sub-heading')].find(s=>s.textContent==='Navigation bar');assert.equal(heading.hidden,false);
+  type('threadlines');assert.equal(heading.hidden,true);type('');for(const name of ['unread-mark','nav'])assert.equal(el(name+'-surfaces-toggle').getAttribute('aria-expanded'),'false',name);
+});
 test('Data tab groups everything that is kept by account: chats, thread visits, viewed posts and removal checks',async t=>{
   const p=popup(t,{openTab:'data',sendMessage:dataReplies({
     chats:()=>({stats:{messages:1200,rooms:12,approxBytes:2097152},list:[{owner:CHAT_A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}}]}),

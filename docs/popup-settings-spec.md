@@ -9,7 +9,7 @@ Measured before the change (Firefox 161, real popup and prompt on a private disp
 | Place | Contents | Why |
 |---|---|---|
 | Home | Accounts, Redaction, feature count | Things you do. Raffles is a setting, so it leaves Home |
-| Settings → Feeds | Sort & filter, Awaiting approval filter, Back to top button, Smooth scrolling (with its surfaces) | What changes a list of posts |
+| Settings → Feeds | Sort & filter, Awaiting approval filter, Back to top button, Muting, Smooth scrolling (each with its surfaces, section 9) | What changes a list of posts |
 | Settings → Posts & Comments | Posts: Download media, Clean shared links, Stop auto-translation, Raffles. Comments: threadlines, jump buttons, collapsing, auto-load, composer | What changes an open post or its menu |
 | Settings → Videos & Embeds | Unchanged order | |
 | Settings → Mobile Web | Unchanged, touch only | |
@@ -110,6 +110,26 @@ Stored by the features above: `rt-thread-visits` (IndexedDB, one record per acco
 ## 8. Settings search (2026-12-02)
 
 A result's name, description or row goes to it: the search ends, its drawer opens, it is scrolled to, outlined and focused. Hidden there by the setting it depends on: that setting. Its own switch, menu and links only do what they do. Enter takes the first result. A drawer that holds a form (Mute rules) is found by its own words and opens.
+
+## 9. Choose surfaces (2026-12-02)
+
+User request: a per-surface choice for visited marks and the like (many won't want them on profiles), and one UI wherever a setting covers several regions.
+
+Every such setting has the same list, closed, under it: *Choose surfaces*, how many are on (or, for choices, how many differ from the default), and one row per surface with the same words. No setting offers its regions any other way.
+
+| Setting | Surfaces | Off unless chosen |
+|---|---|---|
+| Smooth scrolling | Home, Popular & All · Subreddits · Profiles · Search results · Long comment threads | Comment threads |
+| Show “(N new)” on feeds | the first four | none |
+| Visited & unvisited posts | the first four | **Profiles** |
+| Mute words & filters | the first four · Comment threads | none |
+| Signed-out comment search | a profile's Overview and Comments tabs | none |
+| Navigation bar (phones) | Home · Popular, All & custom feeds · Subreddits · Posts · Profiles · Search results (a choice each) | |
+
+- `RTPostModel.surfaceOf(path)` says which surface an address is, for all of them. Custom feeds count as Home. A post's own page has no choice of its own for marks and counts, and follows the rest.
+- The list goes with its setting (off, unsupported, or a parent off), and its choices are kept.
+- A choice applies at once in open tabs. A surface that is off asks for nothing: no visits, no matching.
+- While Reddit still shows the old page for a new address, its posts keep what the old surface gave them.
 
 ## Evidence (2026-11-30)
 

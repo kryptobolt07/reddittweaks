@@ -562,3 +562,24 @@ test('muted posts being shown stay shown while a post opens from the feed', asyn
   s.tree.remove(); await pause(); assert.equal(s.document.documentElement.hasAttribute('data-rt-mute-peek'), false);
   s.ctrl.destroy();
 });
+
+test('muting follows its surfaces: posts, profile comments and thread comments, at once when a choice changes', async () => {
+  const feed = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' }); await feed.ctrl.ready;
+  const p = makePost(feed.document, { id: 't3_m1', title: 'badword', sub: 'movies' }); feed.tree.append(p.article); await pause();
+  const base = { contentMuting: true, muteShowPeek: true }, hidden = () => p.article.hasAttribute('data-rt-muted'), bar = () => Boolean(feed.document.querySelector('[data-rt-ui="mute-peek"]'));
+  assert.deepEqual([hidden(), bar()], [true, true]);
+  feed.ctrl.configure({ ...base, muteHome: false }); assert.deepEqual([hidden(), bar()], [false, false]);
+  const q = makePost(feed.document, { id: 't3_m2', title: 'badword again', sub: 'movies' }); feed.tree.append(q.article); await pause(); assert.equal(q.article.hasAttribute('data-rt-muted'), false);
+  feed.ctrl.configure({ ...base, muteHome: true }); assert.deepEqual([hidden(), q.article.hasAttribute('data-rt-muted'), bar()], [true, true, true]);
+  feed.ctrl.destroy();
+  const profile = live({ url: 'https://www.reddit.com/user/someone/', html: 'shreddit-feed', settings: { muteProfiles: false } }); await profile.ctrl.ready;
+  const pp = makePost(profile.document, { id: 't3_m1', title: 'badword', sub: 'movies' }); profile.tree.append(pp.article); await pause(); assert.equal(pp.article.hasAttribute('data-rt-muted'), false); profile.ctrl.destroy();
+  const thread = live({ settings: { muteComments: false } }); await thread.ctrl.ready; const c = thread.add('c', 'badword'); await pause(); assert.equal(c.comment.hasAttribute('data-rt-muted-comment'), false);
+  thread.ctrl.configure({ ...base, muteComments: true }); assert.equal(c.comment.getAttribute('data-rt-muted-comment'), 'placeholder'); thread.ctrl.destroy();
+});
+test('muted posts stay muted in a feed being left for a surface where muting is off', async () => {
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed', settings: { muteProfiles: false } }); let leaving = false; s.window.RTPageArrival = { leaving: () => leaving }; await s.ctrl.ready;
+  const p = makePost(s.document, { id: 't3_m1', title: 'badword', sub: 'movies' }); s.tree.append(p.article); await pause();
+  leaving = true; s.window.history.pushState({}, '', '/user/someone/'); s.ctrl.onRoute(); s.ctrl.applyAll(); assert.equal(p.article.hasAttribute('data-rt-muted'), true, 'no flash of what was hidden');
+  leaving = false; s.ctrl.applyAll(); assert.equal(p.article.hasAttribute('data-rt-muted'), false); s.ctrl.destroy();
+});

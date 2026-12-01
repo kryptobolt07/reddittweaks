@@ -14,15 +14,7 @@
  // search results on a 6,735 px page were never smoothed). The bridge keeps the profile feeds it owns.
  const OWN='[data-rt-ui="activity-item"], [data-rt-ui="archive-item"], [data-rt-ui="posts"] .rt-native-card, [data-rt-ui="archive-subreddit"] .rt-native-card';
  // Which page kind determines the selectors and comment-thread opt-in.
- function area(path=location.pathname){
-  // Post pages carry the post ID after /comments/; a profile's Comments tab (/user/x/comments/) does not.
-  if(/\/comments\/[a-z0-9]+(\/|$)/i.test(path))return 'comments';
-  if(/(^|\/)search\/?$/.test(path))return 'search';
-  if(/^\/user\/[^/]+(\/(submitted|comments|overview|saved|hidden|upvoted|downvoted|history|gilded))?\/?$/i.test(path))return 'profiles';
-  if(/^\/r\/(popular|all)(\/|$)/i.test(path))return 'home';
-  if(/^\/r\/[^/]+/i.test(path))return 'subreddits';
-  return 'home';
- }
+ const area=path=>globalThis.RTPostModel.surfaceOf(path);
  const KEYS={home:'smoothHome',subreddits:'smoothSubreddits',profiles:'smoothProfiles',search:'smoothSearch',comments:'smoothComments'};
  const enabled=(settings,name)=>settings?.smoothFeeds!==false && (name==='comments'?settings?.[KEYS[name]]===true:settings?.[KEYS[name]]!==false);
  const selectorFor=name=>(name==='comments'?UNITS.comments:name==='search'?UNITS.search:UNITS.feed)+', '+OWN;

@@ -59,6 +59,7 @@
       unreadFeedBadge: raw?.unreadFeedBadge !== false,
       unreadDimVisited: ['visited', 'accent', 'dim', 'both', 'off'].includes(raw?.unreadDimVisited) ? raw.unreadDimVisited : raw?.unreadDimVisited === true ? 'dim' : raw?.unreadDimVisited === false ? 'off' : 'visited',
       unreadUnvisitedTheme: ['match', 'gold', 'amber', 'teal', 'blue'].includes(raw?.unreadUnvisitedTheme) ? raw.unreadUnvisitedTheme : 'match',
+      ...Object.fromEntries(['unreadBadge', 'unreadMark'].flatMap(p => ['Home', 'Subreddits', 'Profiles', 'Search'].map(s => [p + s, raw?.[p + s] ?? (p + s !== 'unreadMarkProfiles')]))),
       unreadDefaultMode: ['lastVisit', '15m', '1h', '6h', '24h', 'off'].includes(raw?.unreadDefaultMode) ? raw.unreadDefaultMode : 'lastVisit',
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
@@ -500,9 +501,35 @@
 
     // --- Feed "(N new)" Badge Engine ---
 
+    // Where the cards on screen are. While Reddit still shows the old page for a new address, they are where they were.
+    surface() {
+      if (!this.shownSurface || !globalThis.RTPageArrival?.leaving(this.arrivalAgain ||= () => this.scheduleScan())) {
+        this.shownSurface = PostModel?.surfaceOf ? PostModel.surfaceOf(this.win.location?.pathname || '/') : 'home';
+      }
+      return this.shownSurface;
+    }
+
+    surfaceOn(prefix) {
+      return PostModel?.surfaceOn ? PostModel.surfaceOn(this.settings, prefix, this.surface()) : true;
+    }
+
+    feedStyle() {
+      const style = this.settings.unreadDimVisited || 'off';
+      return style !== 'off' && this.surfaceOn('unreadMark') ? style : 'off';
+    }
+
+    badgesOn() {
+      return this.settings.unreadFeedBadge && this.surfaceOn('unreadBadge');
+    }
+
     scanFeedCards(only) {
-      const feedStyle = this.settings.unreadDimVisited || 'off';
-      if (this.dead || !this.settings.unreadComments || (!this.settings.unreadFeedBadge && feedStyle === 'off')) return;
+      if (this.dead || !this.settings.unreadComments) return;
+      const feedStyle = this.feedStyle(), badges = this.badgesOn();
+      if (!badges && feedStyle === 'off') {
+        // Off here. A container Reddit reuses, or a choice just changed, may still carry marks.
+        for (const card of only || this.doc.querySelectorAll(CARDS)) { this.removeFeedBadge(card); this.unmarkCard(card); }
+        return;
+      }
       const activeId = Model.postIdFromPath(this.win.location?.pathname || '');
       const cards = only || this.doc.querySelectorAll(CARDS);
       let needLookup = false;
@@ -564,7 +591,7 @@
     }
 
     renderFeedBadge(card, postId, entry) {
-      const feedStyle = this.settings.unreadDimVisited || 'off';
+      const feedStyle = this.feedStyle();
       const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
       const accentVisited = feedStyle === 'visited' && visited;
       const dimVisited = (feedStyle === 'dim' || feedStyle === 'both') && visited;
@@ -588,7 +615,7 @@
         card.removeAttribute('data-rt-unvisited-post');
       }
 
-      if (!this.settings.unreadFeedBadge) {
+      if (!this.badgesOn()) {
         this.removeFeedBadge(card);
         return;
       }

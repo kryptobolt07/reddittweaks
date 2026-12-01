@@ -22,7 +22,8 @@
       muteCommentAction: ['placeholder', 'collapse', 'hide'].includes(raw?.muteCommentAction) ? raw.muteCommentAction : 'placeholder',
       muteCommentReplies: ['keep', 'collapse', 'hide'].includes(raw?.muteCommentReplies) ? raw.muteCommentReplies : 'keep',
       muteShowPeek: raw?.muteShowPeek !== false,
-      muteHidePostBody: raw?.muteHidePostBody === true
+      muteHidePostBody: raw?.muteHidePostBody === true,
+      ...Object.fromEntries(['Home', 'Subreddits', 'Profiles', 'Search', 'Comments'].map(s => ['mute' + s, raw?.['mute' + s] !== false]))
     };
   }
 
@@ -358,7 +359,7 @@
       if (this.peekLeaving && !this.peekLeaving.isConnected) { this.peekLeaving = null; this.setPeek(false, { rescan: false }); }
       if (this.doc.hidden) { this.hiddenPending = true; return; }
       if (this.nextExpiry && Date.now() >= this.nextExpiry) { this.applyAll(); return; }
-      if (!this.compiled.active.length) return;
+      if (!this.compiled.active.length || !this.surfaceOn() && !this.peekBar) return;
       const found = new Set();
       let gone = false;
       for (const root of added || []) {
@@ -397,7 +398,16 @@
       this.applyTo(this.doc.querySelectorAll(UNITS));
     }
 
+    // Where the posts on screen are. While Reddit still shows the old page for a new address, they are where they were.
+    surfaceOn() {
+      if (!this.shownSurface || !globalThis.RTPageArrival?.leaving(this.arrivalAgain ||= () => this.scheduleScan())) {
+        this.shownSurface = PostModel?.surfaceOf ? PostModel.surfaceOf(this.win.location?.pathname || '/') : 'home';
+      }
+      return PostModel?.surfaceOn ? PostModel.surfaceOn(this.settings, 'mute', this.shownSurface) : true;
+    }
+
     applyTo(units) {
+      this.here = this.surfaceOn();
       const pathname = this.win.location?.pathname || '';
       const where = {
         ctxSub: contextSubredditFromPath(pathname),
@@ -435,7 +445,7 @@
 
     applyPost(card, { ctxSub, profileUser, openPostId }) {
       const meta = extractPostMeta(card, this.settings.muteHidePostBody, profileUser);
-      const hit = Model.matchPost(this.compiled, meta, {
+      const hit = this.here && Model.matchPost(this.compiled, meta, {
         includeBody: this.settings.muteHidePostBody,
         contextSubreddit: ctxSub,
         contextUser: profileUser
@@ -449,13 +459,13 @@
     }
 
     applyProfileComment(el, { ctxSub, profileUser }) {
-      const hit = Model.matchComment(this.compiled, extractProfileCommentMeta(el, profileUser, ctxSub), { contextSubreddit: ctxSub, contextUser: profileUser });
+      const hit = this.here && Model.matchComment(this.compiled, extractProfileCommentMeta(el, profileUser, ctxSub), { contextSubreddit: ctxSub, contextUser: profileUser });
       return this.setHidden(el.closest('article') || el, hit);
     }
 
     applyComment(comment, { ctxSub, permCid }) {
       const meta = extractCommentMeta(comment, ctxSub);
-      const hit = Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
+      const hit = this.here && Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
       if (!hit || this.revealedComments.has(comment)) {
         // Most comments match nothing and carry nothing of ours: there is nothing to look for in them.
         return this.applied.has(comment) ? this.restoreComment(comment) : false;
