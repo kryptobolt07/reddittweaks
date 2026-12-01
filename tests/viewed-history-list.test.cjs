@@ -5,12 +5,12 @@ const tabs=['','submitted/','comments/','saved/','history/','hidden/','upvoted/'
 const shell=()=>'<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><div id="user-drawer-content"><faceplate-partial src="/svc/shreddit/partial/X/user-drawer-menu?params=username%3DExample"></faceplate-partial></div><reddit-page-data data="{&quot;profile&quot;:{&quot;id&quot;:&quot;t2_self&quot;,&quot;name&quot;:&quot;Example&quot;}}"></reddit-page-data><main><faceplate-tabgroup id="profile-feed-tabgroup">'+tabs.map((p,i)=>'<a slot="page-'+(i+1)+'" href="/user/Example/'+p+'" class="button button-plain'+(p==='history/'?' tab-selected bg-secondary-background-selected':'')+'"'+(p==='history/'?' aria-current="page"':'')+'>'+(p || 'Overview')+'</a>').join('')+'</faceplate-tabgroup><faceplate-tabgroup id="search-results-page-tabgroup"><a id="search-results-page-tab-posts" href="?type=posts">Posts</a><a id="search-results-page-tab-comments" href="?type=comments">Comments</a><a id="search-results-page-tab-media" href="?type=media">Media</a></faceplate-tabgroup><shreddit-feed id="original-feed"><shreddit-post id="t3_native">Reddit history card</shreddit-post></shreddit-feed></main>';
 const raw=(id,extra={})=>({id,author:'Writer',title:'Seen '+id,selftext:'',subreddit:'Alpha',created_utc:1790000000,is_self:true,...extra});
 const viewed=(id,n,extra={})=>({fullname:'t3_'+id,id,title:'Viewed '+id,subreddit:'Beta',author:'Writer',permalink:'/r/Beta/comments/'+id+'/v/',created:1780000000,postType:'text',score:3,comments:1,over18:false,spoiler:false,viewedAt:1800000000000-n,...extra});
-async function setup(t,{path='/user/Example/search/?rt_list=history',limit=1000,reddit=['h1','h2'],local=[],autoDiscover=false,historyRead}={}){
+async function setup(t,{path='/user/Example/search/?rt_list=history',limit=1000,historyNsfw,reddit=['h1','h2'],local=[],autoDiscover=false,historyRead}={}){
  const dom=new JSDOM(shell(),{url:'https://www.reddit.com'+path,runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window,calls=[],loads=[],renders=[];let d;t.after(()=>{d?.destroy();W.close();});
  W.customElements.define('faceplate-tabgroup',class extends W.HTMLElement{get pages(){return Number(this.getAttribute('pages')) || undefined;}set pages(v){this.setAttribute('pages',String(v));}get pageIndex(){return Number(this.getAttribute('pageindex')) || 1;}set pageIndex(v){this.setAttribute('pageindex',String(v));}});
  for(const f of ['search-core.js','post-model.js','native-removal.js','removal-model.js','feed-filters.js','post-discovery.js'])W.eval(read(f));
  W.RTArchiveQuery={async *search(){throw Error('History never reaches the archive');},async aggregate(){throw Error('no');}};
- const settings={postDiscovery:true,archiveDiscovery:false,historyLimit:limit};
+ const settings={postDiscovery:true,archiveDiscovery:false,historyLimit:limit,...(historyNsfw===undefined?{}:{historyNsfw})};
  d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover,readSettings:async()=>({'rt-settings-v1':settings}),
   reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username:'Example'};if(args.action==='own-list'){assert.equal(args.list,'history');return {posts:reddit.map(id=>W.RTPostModel.normalizePost(raw(id))),scanned:reddit.length,hasMore:false,after:null};}if(args.action==='render-controls'){return {rendered:true};}if(args.action==='render-search-empty'){W.document.getElementById(args.target).innerHTML='<div data-testid="search-error-message"><div>Hm...we couldn’t find any results</div><div>Hint</div></div>';return {rendered:true};}throw Error('Unexpected '+args.action);},
   viewedHistory:async message=>{loads.push(message);return historyRead?historyRead(message):{ok:true,items:local,limit};},
@@ -69,4 +69,15 @@ test('enabling longer History while the native History is open seeds its existin
 
 test('an unavailable recorded History read is reported instead of claiming the native recent list is complete',async t=>{
  const s=await setup(t,{limit:500,historyRead:async()=>({ok:false,error:'Worker unavailable'})});await s.d.refreshActivity();await flush();assert.match(s.d.listState.error,/Worker unavailable/);assert.match(s.d.notice.textContent,/incomplete/);assert.deepEqual(shown(s),['t3_h1','t3_h2']);
+});
+
+test('NSFW posts Reddit leaves out sit among its recent views by when they were opened, also at Reddit’s 20',async t=>{
+ const local=[viewed('n1',0,{over18:true}),viewed('h1',1),viewed('n2',2,{over18:true}),viewed('h2',3),viewed('v9',4),viewed('n3',5,{over18:true})];
+ const long=await setup(t,{path:'/user/Example/history/',limit:100,local});await long.d.refreshActivity();await flush();
+ assert.deepEqual(shown(long),['t3_n1','t3_h1','t3_n2','t3_h2','t3_v9','t3_n3']);
+ const own=await setup(t,{path:'/user/Example/history/',limit:20,historyNsfw:true,local:local.filter(item=>item.over18)});
+ assert.equal(own.W.RTPostDiscovery.pageRoute('/user/Example/history/','','Example').section,true,'History is ours while NSFW posts are kept');
+ await own.d.refreshActivity();await flush();assert.deepEqual([...shown(own)].sort(),['t3_h1','t3_h2','t3_n1','t3_n2','t3_n3']);
+ own.d.applySettings({postDiscovery:true,archiveDiscovery:false,historyLimit:20,historyNsfw:false});
+ assert.equal(own.W.RTPostDiscovery.pageRoute('/user/Example/history/','','Example').view,'list-tab');
 });

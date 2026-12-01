@@ -22,6 +22,15 @@
   if(sender.id!==chrome.runtime.id)throw Error('Invalid extension sender.');
   // The popup is a panel on desktop and a tab on phones; its extension URL identifies it either way.
   const popup=(()=>{try{const u=new URL(sender.url),own=new URL(chrome.runtime.getURL('popup.html'));return u.origin===own.origin && u.pathname===own.pathname;}catch{return false;}})();
+  // The Data tab lists every account with checks; clearing one there needs no open tab of that account.
+  if(['stats','clear-account'].includes(message.action)){
+   if(!popup)throw Error('Open Reddit Tweaks to manage removal history.');
+   if(message.action==='stats')return {ok:true,accounts:await store.accounts()};
+   if(!/^t2_[a-z0-9]{1,13}$/i.test(message.owner || ''))throw Error('Invalid account.');
+   const owner=message.owner.toLowerCase();await store.clear(owner);
+   for(const tab of await chrome.tabs.query({url:['https://reddit.com/*','https://*.reddit.com/*']}).catch(()=>[]))if(Number.isInteger(tab.id))await chrome.tabs.sendMessage(tab.id,{scope:'rt-removal',action:'cleared',owner},{frameId:0}).catch(()=>{});
+   await update(owner,{unread:0});return {ok:true,cleared:true};
+  }
   if(['identity','summary','seen','clear'].includes(message.action)){
    if(!popup || !Number.isInteger(message.tabId))throw Error('Open Reddit Tweaks to manage removal history.');
    const me=await context(message.tabId);

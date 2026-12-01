@@ -238,7 +238,7 @@ test('Data tab has local chat search toggle (default On), Paused state when off,
   assert.ok(p.messages.some(message=>message.scope==='rcs-messages'&&message.action==='clear'));
   assert.ok(p.messages.some(message=>message.scope==='rcs-directory'&&message.action==='clear'));
   assert.match(doc.querySelector('#cache-status').textContent,/Saved usernames cleared/);
-  assert.equal(p.messages.filter(message=>message.action==='stats').length,2,'clearing saved messages refreshes the count');
+  assert.equal(p.messages.filter(message=>message.scope==='rcs-messages' && message.action==='stats').length,2,'clearing saved messages refreshes the count');
 });
 
 test('Data tab shows cached message stats immediately on reopen without flashing loading text',async t=>{
@@ -246,7 +246,7 @@ test('Data tab shows cached message stats immediately on reopen without flashing
   const p=popup(t,{
     openTab:'data',
     statsMirror:{messages:36331,rooms:2075,approxBytes:22124954},
-    sendMessage:request=>request.action==='stats'?new Promise(resolve=>{resolveStats=resolve;}):{ok:true}
+    sendMessage:request=>request.scope==='rcs-messages' && request.action==='stats'?new Promise(resolve=>{resolveStats=resolve;}):{ok:true}
   });
   const statsEl=p.w.document.querySelector('#message-stats');
   assert.match(statsEl.textContent,/36,331 saved messages.*2,075 chats.*21\.1 MB estimated data/,'renders cached stats synchronously before background replies');
@@ -276,7 +276,7 @@ test('Home opens with one settings read and leaves hidden panels idle',async t=>
   doc.getElementById('tab-home').click();
   doc.getElementById('tab-data').click();
   await settle();
-  assert.deepEqual(p.messages.map(message=>message.action),['stats']);
+  assert.deepEqual(p.messages.map(message=>message.scope+' '+message.action),['rcs-messages stats','rt-thread-visits stats','rt-viewed stats','rt-removal stats','rt-accounts list'],'read once, when Data is opened');
 });
 
 test('a failed settings write restores the switch and re-syncs dependent dimming',async t=>{
@@ -296,11 +296,11 @@ test('clear actions need a confirmation click, name the all-accounts scope, and 
   const p=popup(t);await settle();const doc=p.w.document,btn=doc.querySelector('#clear-messages'),status=doc.querySelector('#cache-status');
   const clears=()=>p.messages.filter(m=>m.action==='clear').length;
   btn.click();assert.equal(clears(),0);assert.match(status.textContent,/every Reddit account on this device/);assert.equal(btn.textContent,'Confirm clear');
-  doc.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(btn.textContent,'Clear saved messages');assert.equal(status.textContent,'');
-  btn.click();doc.body.click();assert.equal(btn.textContent,'Clear saved messages');btn.click();
-  doc.querySelector('#clear-cache').click();assert.equal(clears(),0);assert.equal(btn.textContent,'Clear saved messages');
+  doc.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(btn.textContent,'Clear');assert.equal(status.textContent,'');
+  btn.click();doc.body.click();assert.equal(btn.textContent,'Clear');btn.click();
+  doc.querySelector('#clear-cache').click();assert.equal(clears(),0);assert.equal(btn.textContent,'Clear');
   doc.querySelector('#clear-cache').click();await settle();assert.equal(clears(),1);assert.equal(p.messages.find(m=>m.action==='clear').scope,'rcs-directory');
-  assert.equal(doc.querySelector('#clear-cache').textContent,'Clear saved usernames');
+  assert.equal(doc.querySelector('#clear-cache').textContent,'Clear');
 });
 
 test('clear usernames disables its button while the request runs',async t=>{
@@ -962,50 +962,79 @@ test('signed-out comment search is off by default, and each profile tab has its 
   assert.deepEqual(['signed-out-search','signed-out-overview','signed-out-comments','blocked-authors'].map(id=>alone.w.document.getElementById(id).checked),[false,true,true,false],'the popup’s own defaults agree');
 });
 
-test('Data tab lists each account’s saved messages, and Delete asks once and names only that account',async t=>{
-  const A='@t2_alice:reddit.com',B='@t2_bob:reddit.com';let deleted=false;
-  const list=()=>[{owner:A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}},{owner:B,name:'',stats:{messages:5,rooms:1,approxBytes:900}}].filter(account=>!deleted || account.owner!==A);
-  const p=popup(t,{openTab:'data',sendMessage:request=>{
-    if(request.action==='clear'){if(request.owner===A)deleted=true;return {ok:true};}
-    return {ok:true,stats:{messages:deleted?5:1205,rooms:13,approxBytes:2098052},list:list()};
-  }});
-  await settle();
-  const doc=p.w.document,ul=doc.getElementById('message-accounts'),status=doc.getElementById('cache-status'),clears=()=>p.messages.filter(m=>m.action==='clear');
-  assert.equal(ul.hidden,false);
-  const rows=[...ul.children];
-  assert.deepEqual(rows.map(li=>li.querySelector('.account-name').textContent),['u/alice','Account t2_bob']);
-  assert.equal(rows[0].querySelector('.account-caption').textContent,'1,200 messages · 12 chats · 2.0 MB');
-  const remove=rows[0].querySelector('button');
-  assert.equal(remove.getAttribute('aria-label'),'Delete saved chat data for u/alice');
-  remove.click();await settle();
-  assert.equal(clears().length,0);assert.equal(remove.textContent,'Delete?');assert.match(status.textContent,/Deletes saved chat data for u\/alice.*Your Reddit chats and other accounts stay/);
+const dataReplies=(over={})=>request=>{
+  if(request.action==='clear' || request.action==='clear-account')return over.clear?over.clear(request):{ok:true};
+  if(request.scope==='rcs-messages')return {ok:true,stats:{messages:0,rooms:0,approxBytes:0},list:[],...over.chats?.()};
+  if(request.scope==='rt-thread-visits')return {ok:true,posts:0,accounts:0,byOwner:{},retentionDays:30,...over.threads?.()};
+  if(request.scope==='rt-viewed')return {ok:true,accounts:{},...over.views?.()};
+  if(request.scope==='rt-removal')return {ok:true,accounts:{},...over.checks?.()};
+  if(request.scope==='rt-accounts')return {ok:true,accounts:[],...over.saved?.()};
+  return {ok:true};
+};
+const groups=doc=>[...doc.querySelectorAll('#data-accounts>li')].map(li=>[li.querySelector('.data-toggle .data-name').firstChild.textContent,li.querySelector('.data-toggle').getAttribute('aria-expanded'),[...li.querySelectorAll('.data-kinds>li')].map(row=>row.dataset.kind+': '+row.querySelector('.data-detail').textContent)]);
+const CHAT_A='@t2_alice:reddit.com';
+test('Settings search finds the Mute rules form and opens it, by its own words, whether muting is on or off',async t=>{
+  for(const contentMuting of [true,false]){
+    const p=popup(t,{openTab:'settings',tabs:redditTab,settings:{'rt-settings-v1':{contentMuting}}});await settle();
+    const doc=p.w.document,search=doc.getElementById('settings-search'),drawer=doc.getElementById('mute-rules-drawer').closest('.drawer-section'),toggle=doc.getElementById('mute-rules-toggle');
+    const type=value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));};
+    for(const words of ['mute','match style','whole word','regex','post flair','duration']){type(words);assert.equal(drawer.hidden,false,words);assert.equal(toggle.getAttribute('aria-expanded'),'true',words);assert.equal(drawer.closest('.card').hidden,false,words);assert.equal(drawer.querySelector('.drawer-inner').hasAttribute('inert'),false);}
+    type('threadlines');assert.equal(drawer.hidden,true);
+    type('');assert.equal(toggle.getAttribute('aria-expanded'),'false','as it was before the search');
+  }
+});
+test('Data tab groups everything that is kept by account: chats, thread visits, viewed posts and removal checks',async t=>{
+  const p=popup(t,{openTab:'data',sendMessage:dataReplies({
+    chats:()=>({stats:{messages:1200,rooms:12,approxBytes:2097152},list:[{owner:CHAT_A,name:'alice',stats:{messages:1200,rooms:12,approxBytes:2097152}}]}),
+    threads:()=>({posts:124,byOwner:{t2_alice:120,t2_bob:1,anon:3}}),views:()=>({accounts:{t2_bob:84}}),checks:()=>({accounts:{t2_bob:{username:'bob',items:1},t2_zed:{username:'',items:0}}}),
+    saved:()=>({accounts:[{owner:'t2_bob',username:'bob',avatar:'',current:true},{owner:'t2_new',username:'nothing_kept'}]})
+  })});await settle();await settle();
+  const doc=p.w.document;
+  assert.deepEqual(groups(doc),[
+    ['u/bob','true',['threads: 1 post with visit times and comment counts','views: 84 posts in your longer History','checks: 1 post or comment checked','all: For this account only']],
+    ['u/alice','false',['chats: 1,200 messages · 12 chats · 2.0 MB','threads: 120 posts with visit times and comment counts','all: For this account only']],
+    ['Signed out','false',['threads: 3 posts with visit times and comment counts']]
+  ],'the signed-in account first and open, signed out last; accounts with nothing are left out');
+  assert.equal(doc.querySelector('#data-accounts .badge').textContent,'Signed in');
+  assert.equal(doc.getElementById('thread-visits-stats').textContent,'124 posts · kept 30 days');assert.equal(doc.getElementById('viewed-posts-stats').textContent,'84 posts in longer History');
+  const alice=doc.querySelector('[data-owner="t2_alice"]'),toggle=alice.querySelector('.data-toggle');assert.equal(alice.querySelector('.data-kinds').hidden,true);
+  toggle.click();assert.equal(toggle.getAttribute('aria-expanded'),'true');assert.equal(alice.querySelector('#'+toggle.getAttribute('aria-controls')).hidden,false);
+});
+test('Data tab: each Delete asks once, names one account and one kind, and reports next to it',async t=>{
+  let kept={t2_alice:5,anon:2},chats=[{owner:CHAT_A,name:'alice',stats:{messages:7,rooms:1,approxBytes:900}}];
+  const p=popup(t,{openTab:'data',sendMessage:dataReplies({chats:()=>({stats:{messages:7,rooms:1,approxBytes:900},list:chats}),threads:()=>({posts:7,byOwner:{...kept}}),
+    clear:r=>{if(r.scope==='rt-thread-visits')delete kept[r.owner];if(r.scope==='rcs-messages')chats=[];return {ok:true};}})});await settle();await settle();
+  const doc=p.w.document,status=doc.getElementById('cache-status'),clears=()=>p.messages.filter(m=>/^clear/.test(m.action)).map(m=>[m.scope,m.owner]),button=(owner,kind)=>doc.querySelector('[data-owner="'+owner+'"] [data-kind="'+kind+'"] button');
+  let remove=button('t2_alice','threads');assert.equal(remove.getAttribute('aria-label'),'Delete thread visits for u/alice');
+  remove.click();assert.deepEqual(clears(),[]);assert.equal(remove.textContent,'Delete?');assert.match(status.textContent,/Deletes thread visits for u\/alice on this device only/);assert.ok(doc.querySelector('[data-owner="t2_alice"]').contains(status));
   doc.body.click();assert.equal(remove.textContent,'Delete');assert.equal(status.textContent,'');
   remove.click();remove.click();await settle();await settle();
-  assert.deepEqual(clears().map(m=>[m.scope,m.owner]),[['rcs-messages',A],['rcs-directory',A]]);
-  assert.match(status.textContent,/u\/alice deleted/);
-  assert.deepEqual([...ul.children].map(li=>li.dataset.owner),[B]);
-  assert.match(doc.getElementById('message-stats').textContent,/^5 saved messages/);
+  assert.deepEqual(clears(),[['rt-thread-visits','t2_alice']]);assert.deepEqual(groups(doc).map(g=>g[0]),['u/alice','Signed out']);
+  assert.equal(status.textContent,'Deleted thread visits for u/alice.');assert.ok(doc.querySelector('[data-owner="t2_alice"]').contains(status));
+  remove=button('t2_alice','chats');remove.click();remove.click();await settle();await settle();
+  assert.deepEqual(clears().slice(1),[['rcs-messages',CHAT_A],['rcs-directory',CHAT_A]]);assert.deepEqual(groups(doc).map(g=>g[0]),['Signed out']);
+  assert.match(status.textContent,/Deleted saved chat data for u\/alice/);assert.equal(status.previousElementSibling.id,'data-accounts','kept when the account’s group is gone');
 });
-
-test('saved chats show each account’s picture, and its initial when there is none or it cannot load',async t=>{
+test('Data tab: Delete all removes every kind of one account, and a failure says so',async t=>{
+  const p=popup(t,{openTab:'data',sendMessage:dataReplies({threads:()=>({posts:1,byOwner:{t2_a:1}}),views:()=>({accounts:{t2_a:2}}),checks:()=>({accounts:{t2_a:{username:'a',items:3}}}),clear:r=>({ok:r.scope!=='rt-viewed'})})});await settle();await settle();
+  const doc=p.w.document,all=doc.querySelector('[data-kind="all"] button');all.click();all.click();await settle();await settle();
+  assert.deepEqual(p.messages.filter(m=>/^clear/.test(m.action)).map(m=>[m.scope,m.action,m.owner]),[['rt-thread-visits','clear','t2_a'],['rt-viewed','clear','t2_a'],['rt-removal','clear-account','t2_a']]);
+  assert.match(doc.getElementById('cache-status').textContent,/Could not delete everything saved for u\/a/);
+  const empty=popup(t,{openTab:'data',sendMessage:dataReplies()});await settle();await settle();assert.equal(empty.w.document.getElementById('data-empty').hidden,false);assert.equal(empty.w.document.getElementById('thread-visits-stats').textContent,'None saved');
+  const down=popup(t,{openTab:'data',runtimeFailure:true});await settle();await settle();for(const id of ['message-stats','thread-visits-stats','viewed-posts-stats'])assert.match(down.w.document.getElementById(id).textContent,/unavailable/,id);
+});
+test('Data tab shows each account’s picture, and its initial when there is none or it cannot load',async t=>{
   const row=(owner,name,avatar)=>({owner,name,avatar,stats:{messages:1,rooms:1,approxBytes:10}}),src='https://preview.redd.it/snoovatar/avatars/a-headshot.png?width=64&s=x';
-  const p=popup(t,{openTab:'data',sendMessage:()=>({ok:true,stats:{messages:3,rooms:3,approxBytes:30},list:[row('@t2_a:reddit.com','alice',src),row('@t2_b:reddit.com','bob',''),row('@t2_c:reddit.com','','')]})});
-  await settle();
-  const pictures=[...p.w.document.querySelectorAll('#message-accounts li')].map(li=>li.firstElementChild),[a,b,c]=pictures,li=a.parentElement;
+  const p=popup(t,{openTab:'data',sendMessage:dataReplies({chats:()=>({list:[row('@t2_a:reddit.com','alice',src),row('@t2_b:reddit.com','bob',''),row('@t2_c:reddit.com','','')]})})});await settle();await settle();
+  const pictures=[...p.w.document.querySelectorAll('#data-accounts .data-toggle')].map(x=>x.firstElementChild),[a,b,c]=pictures,toggle=a.parentElement;
   assert.deepEqual(pictures.map(x=>[x.tagName,x.className]),[['IMG','account-avatar'],['SPAN','account-avatar'],['SPAN','account-avatar']]);
-  assert.equal(a.src,src);assert.equal(a.alt,'');assert.equal(a.referrerPolicy || a.getAttribute('referrerpolicy'),'no-referrer');
-  assert.deepEqual([b.textContent,c.textContent],['b','?']);
-  a.dispatchEvent(new p.w.Event('error'));
-  assert.equal(li.querySelector('img'),null);assert.equal(li.firstElementChild.className,'account-avatar');assert.equal(li.firstElementChild.textContent,'a');
-  assert.equal(li.childElementCount,3,'the name and Delete stay');
+  assert.equal(a.src,src);assert.equal(a.alt,'');assert.equal(a.referrerPolicy || a.getAttribute('referrerpolicy'),'no-referrer');assert.deepEqual([b.textContent,c.textContent],['b','?']);
+  a.dispatchEvent(new p.w.Event('error'));assert.equal(toggle.querySelector('img'),null);assert.equal(toggle.firstElementChild.textContent,'a');
 });
-
-test('a failed account delete says so, and a list without accounts stays hidden',async t=>{
-  const p=popup(t,{openTab:'data',sendMessage:request=>request.action==='clear'?{ok:request.scope!=='rcs-directory'}:{ok:true,stats:{messages:1,rooms:1,approxBytes:10},list:[{owner:'@t2_a:reddit.com',name:'a',stats:{messages:1,rooms:1,approxBytes:10}}]}});
-  await settle();
-  const doc=p.w.document,button=doc.querySelector('#message-accounts button');button.click();button.click();await settle();await settle();
-  assert.match(doc.getElementById('cache-status').textContent,/Could not delete u\/a/);
-  const empty=popup(t,{openTab:'data'});await settle();assert.equal(empty.w.document.getElementById('message-accounts').hidden,true);
+test('Data tab: an older reply never replaces a newer one',async t=>{
+  let reply;const p=popup(t,{openTab:'data',sendMessage:request=>request.scope==='rt-viewed' && !reply?new Promise(resolve=>{reply=resolve;}):dataReplies({threads:()=>({posts:1,byOwner:{t2_a:1}})})(request)});await settle();
+  p.w.eval('updateDataTab({fresh:true})');await settle();await settle();assert.equal(groups(p.w.document).length,1);
+  reply({ok:true,accounts:{t2_stale:9}});await settle();await settle();assert.deepEqual(groups(p.w.document).map(g=>g[0]),['Account t2_a']);
 });
 
 test('popup Mute rules UI has zero raw selects, uses custom overlay menus, target chips, and community picker',async t=>{
@@ -1045,7 +1074,7 @@ test('popup Mute rules UI has zero raw selects, uses custom overlay menus, targe
           return {ok:true,store:muteStore};
         }
       }
-      if(request.scope==='rt-thread-visits' && request.action==='stats')return {ok:true,posts:3,accounts:1};
+      if(request.scope==='rt-thread-visits' && request.action==='stats')return {ok:true,posts:3,accounts:1,byOwner:{anon:3}};
       return {ok:true,stats:{messages:0,rooms:0,approxBytes:0}};
     }
   });

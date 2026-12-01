@@ -1,6 +1,7 @@
 /* Viewed-posts History recorder (docs/viewed-history-spec.md). When the History limit is above Reddit's own 20, the
    post you open (the card whose ID is the post in the address bar) is sent to the worker once per visit, for the
-   account signed in to this tab. Reddit's 20 records nothing. */
+   account signed in to this tab. Reddit's 20 records nothing, except NSFW posts while those are kept (Reddit's own list leaves
+   them out). */
 (() => {
  'use strict';
  if(globalThis.RTViewedHistory)return;
@@ -21,7 +22,7 @@
    }
    const revision=this.settingsRevision;this.ready=readSettings().then(settings=>{if(revision===this.settingsRevision)this.configure(settings);},()=>{if(revision===this.settingsRevision)this.configure({});});
   }
-  configure(settings){const normalized=M.normalizeSettings(settings),active=normalized.postDiscovery && normalized.historyLimit!==20;this.settingsRevision++;this.limit=normalized.historyLimit;if(!active || !this.active){this.visit=null;this.done=false;this.pending=null;clearTimeout(this.timer);this.timer=null;}this.active=active;if(active)this.schedule();}
+  configure(settings){const normalized=M.normalizeSettings(settings),active=normalized.postDiscovery && (normalized.historyLimit!==20 || normalized.historyNsfw);this.settingsRevision++;this.limit=normalized.historyLimit;this.nsfw=normalized.historyNsfw;if(!active || !this.active){this.visit=null;this.done=false;this.pending=null;clearTimeout(this.timer);this.timer=null;}this.active=active;if(active)this.schedule();}
   async scan(){
    if(!this.active)return;const path=location.pathname;if(path!==this.path){this.path=path;this.visit=null;this.done=false;this.pending=null;}
    const id=postId(path);if(!id)return;
@@ -31,7 +32,8 @@
    const visit=owner.toLowerCase()+'|'+path;if(visit!==this.visit){this.visit=visit;this.path=path;this.done=false;this.pending=null;this.attempts=0;}if(this.done || this.pending || this.attempts>=3)return;
    const created=Date.parse(card.getAttribute('created-timestamp') || '')/1000;if(!Number.isFinite(created) || created<=0)return;
    const item={fullname:'t3_'+id,id,title:card.getAttribute('post-title') || '',subreddit:card.getAttribute('subreddit-name') || '',author:card.getAttribute('author') || '',permalink:card.getAttribute('permalink') || path,created:Math.floor(created),
-    postType:card.getAttribute('post-type') || '',score:number(card.getAttribute('score')),comments:number(card.getAttribute('comment-count')),over18:card.hasAttribute('nsfw') || card.hasAttribute('over-18'),spoiler:card.hasAttribute('spoiler')};
+    postType:card.getAttribute('post-type') || '',score:number(card.getAttribute('score')),comments:number(card.getAttribute('comment-count')),over18:['nsfw','is-nsfw','over-18'].some(name=>card.hasAttribute(name) && !['false','0'].includes(card.getAttribute(name))),spoiler:card.hasAttribute('spoiler')};
+   if(item.over18?!this.nsfw:this.limit===20)return;
    const pending={visit};this.pending=pending;this.attempts++;
    try{const result=await this.send({action:'record',owner:owner.toLowerCase(),item});if(this.pending===pending)this.done=result?.ok===true && result.recorded!==false;}catch{}
    finally{if(this.pending===pending){this.pending=null;if(!this.done && this.active && this.attempts<3){clearTimeout(this.timer);this.timer=setTimeout(()=>{this.timer=null;this.scan();},this.retryMs);}}}

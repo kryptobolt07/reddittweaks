@@ -56,7 +56,7 @@ test('recording at the History limit skips retained rows and deletes only the ov
 
 function brokerContext({limit=1000,me={owner:'t2_self',username:'Example'}}={}){
  const values={'rt-settings-v1':{historyLimit:limit}};let listener,changed,identity=me;
- const chrome={runtime:{id:'own',onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};}},onChanged:{addListener(fn){changed=fn;}}}};
+ const chrome={runtime:{id:"own",getURL:p=>"chrome-extension://own/"+p,onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};}},onChanged:{addListener(fn){changed=fn;}}}};
  const clock={now:1800000000000},ctx=vm.createContext({chrome,indexedDB:new IDBFactory(),IDBKeyRange,Date:class extends Date{static now(){return clock.now;}},console,setTimeout,clearTimeout,URL,
   RTRemovalBroker:{verify:async(sender,username)=>identity && identity.username.toLowerCase()===String(username).toLowerCase()?identity:null}});
  for(const file of ['post-model.js','viewed-store.js','viewed-broker.js'])vm.runInContext(read(file),ctx);
@@ -158,4 +158,36 @@ test('SPA hydration and a quick profile-link navigation record the visible post 
 });
 test('native attribute hydration alone wakes the recorder and failures have bounded retries',async t=>{
  const dom=new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main><shreddit-post id="t3_abc123" post-title="SPA post" subreddit-name="Alpha" author="Writer" permalink="/r/Alpha/comments/abc123/title/"></shreddit-post></main>',{url:'https://www.reddit.com/r/Alpha/comments/abc123/title/',runScripts:'outside-only'}),W=dom.window;t.after(()=>W.close());W.chrome={runtime:{onMessage:{addListener(){},removeListener(){}}}};for(const file of ['post-model.js','viewed-history.js'])W.eval(read(file));let reads=0;const r=new W.RTViewedHistory.Recorder({readSettings:async()=>({historyLimit:100}),retryMs:1,send:async()=>{reads++;return {ok:false};}});t.after(()=>r.destroy());await r.ready;await new Promise(res=>setTimeout(res,10));assert.equal(reads,0);W.document.querySelector('shreddit-post').setAttribute('created-timestamp','2026-11-10T10:00:00Z');for(let i=0;i<100 && reads<3;i++)await new Promise(res=>setTimeout(res,5));assert.equal(reads,3);await new Promise(res=>setTimeout(res,10));assert.equal(reads,3);
+});
+
+test('NSFW posts are kept only while that choice is on, also at Reddit’s 20, and turning it off deletes them',async()=>{
+ const ids=async b=>Array.from((await b.send({action:'load'})).items,i=>i.id);
+ const b=brokerContext({limit:20});await b.setSettings({historyLimit:20,historyNsfw:true});
+ assert.equal((await b.send({action:'record',item:item('n1',{over18:true})})).recorded,true);b.clock.now+=10;
+ assert.equal((await b.send({action:'record',item:item('s1')})).recorded,false,'Reddit keeps the others itself');
+ assert.deepEqual(await ids(b),['n1']);
+ await b.setSettings({historyLimit:100,historyNsfw:true});assert.equal((await b.send({action:'record',item:item('s2')})).recorded,true);assert.deepEqual(await ids(b),['s2','n1']);
+ await b.setSettings({historyLimit:100,historyNsfw:false});assert.deepEqual(await ids(b),['s2'],'off deletes the NSFW ones only');
+ assert.equal((await b.send({action:'record',item:item('n2',{over18:true})})).recorded,false);
+ await b.setSettings({historyLimit:100,historyNsfw:true});b.clock.now+=10;await b.send({action:'record',item:item('n3',{over18:true})});
+ await b.setSettings({historyLimit:20,historyNsfw:true});await b.setSettings({historyLimit:0,historyNsfw:true});assert.deepEqual(await ids(b),['n3'],'back to 20 keeps NSFW posts while chosen');
+});
+test('only the popup counts and clears History, per account',async()=>{
+ const b=brokerContext(),popup={id:'own',frameId:0,url:'chrome-extension://own/popup.html'};
+ await b.send({action:'record',item:item('a1')});await b.send({action:'record',item:item('a2')});await b.send({action:'record',owner:'t2_them',item:item('b1')});
+ assert.equal((await b.send({action:'stats'})).ok,false);assert.equal((await b.send({action:'clear'})).ok,false,'a page cannot clear');
+ assert.deepEqual({...(await b.send({action:'stats'},popup)).accounts},{t2_self:2,t2_them:1});
+ assert.equal((await b.send({action:'clear',owner:'bad id'},popup)).ok,false);
+ await b.send({action:'clear',owner:'t2_self'},popup);assert.deepEqual({...(await b.send({action:'stats'},popup)).accounts},{t2_them:1});
+ await b.send({action:'clear',owner:undefined},popup);assert.deepEqual({...(await b.send({action:'stats'},popup)).accounts},{});
+});
+test('the recorder sends only NSFW posts at Reddit’s 20, and none of them when they are not kept',async t=>{
+ const only=page(t);await only.r.ready;only.r.configure({historyLimit:20,historyNsfw:true});await only.r.scan();assert.equal(only.sent.length,1);
+ const none=page(t);await none.r.ready;none.r.configure({historyLimit:500,historyNsfw:false});await none.r.scan();assert.equal(none.sent.length,0);
+ const plain=page(t,{html:'<shreddit-post id="t3_abc123" post-title="T" subreddit-name="Alpha" author="W" created-timestamp="2026-11-10T10:00:00Z" permalink="/r/Alpha/comments/abc123/x/"></shreddit-post>'});
+ await plain.r.ready;plain.r.configure({historyLimit:20,historyNsfw:true});await plain.r.scan();assert.equal(plain.sent.length,0);
+});
+test('a longer History from before the NSFW choice keeps NSFW posts; the default does not',()=>{
+ const ctx=vm.createContext({URL});vm.runInContext(read('post-model.js'),ctx);const N=ctx.RTPostModel.normalizeSettings;
+ assert.equal(N({}).historyNsfw,false);assert.equal(N({historyLimit:20}).historyNsfw,false);assert.equal(N({historyLimit:500}).historyNsfw,true);assert.equal(N({historyLimit:500,historyNsfw:false}).historyNsfw,false);
 });

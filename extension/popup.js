@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'off',unreadUnvisitedTheme:'match',unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
-  ownRemoval:false,removalNotifications:false,historyLimit:20,
+  ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
 };
@@ -70,6 +70,7 @@ function fallbackNormalizeSettings(raw){
     ownRemoval:raw?.ownRemoval===true,
     removalNotifications:raw?.removalNotifications===true,
     historyLimit:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
+    historyNsfw:typeof raw?.historyNsfw==='boolean'?raw.historyNsfw:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit!==20,
     smoothFeeds:raw?.smoothFeeds!==false,
     smoothHome:raw?.smoothHome!==false,
     smoothSubreddits:raw?.smoothSubreddits!==false,
@@ -525,31 +526,76 @@ function formatMessageStats(stats){
   return `${(stats?.messages || 0).toLocaleString()} saved messages · ${(stats?.rooms || 0).toLocaleString()} chats · ${formatBytes(stats?.approxBytes || 0)} estimated data`;
 }
 function formatBytes(bytes){return bytes<1048576?`${Math.ceil(bytes/1024).toLocaleString()} KB`:`${(bytes/1048576).toFixed(1)} MB`;}
-// One row per Reddit account with its own index and its own Delete.
-function renderMessageAccounts(accounts){
-  const list=document.querySelector('#message-accounts');if(!list)return;
-  const make=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!=null)el.textContent=text;return el;};
+// One group per Reddit account: what is kept for it, with its own Delete for each kind (docs/popup-settings-spec.md, 7).
+const dataOpen=new Map();
+const plural=(n,one,many=one+'s')=>n.toLocaleString()+' '+(n===1?one:many);
+function dataAccounts({chats=[],threads={},views={},checks={},saved=[]}){
+  const found=new Map(),at=owner=>{if(!found.has(owner))found.set(owner,{owner,name:'',avatar:'',kinds:[]});return found.get(owner);};
+  for(const chat of chats){
+    const account=at(String(chat.owner).replace(/^@/,'').split(':')[0]),s=chat.stats || {};account.name=chat.name || '';account.avatar=chat.avatar || '';
+    account.kinds.push({key:'chats',label:'Saved chats',short:plural(s.messages || 0,'message'),detail:`${plural(s.messages || 0,'message')} · ${plural(s.rooms || 0,'chat')} · ${formatBytes(s.approxBytes || 0)}`,
+      requests:['rcs-messages','rcs-directory'].map(scope=>({scope,action:'clear',owner:chat.owner})),what:'saved chat data',keeps:'Your Reddit chats and other accounts stay.'});
+  }
+  const add=(owner,n,kind)=>{if(n>0 && (owner==='anon' || /^t2_[a-z0-9]{1,13}$/i.test(owner)))at(owner).kinds.push(kind);};
+  for(const [owner,n] of Object.entries(threads))add(owner,n,{key:'threads',label:'Thread visits',short:plural(n,'thread'),detail:plural(n,'post')+' with visit times and comment counts',requests:[{scope:'rt-thread-visits',action:'clear',owner}],what:'thread visits',keeps:'“N new” and highlights start over.'});
+  for(const [owner,n] of Object.entries(views))add(owner,n,{key:'views',label:'Viewed posts',short:n.toLocaleString()+' viewed',detail:plural(n,'post')+' in your longer History',requests:[{scope:'rt-viewed',action:'clear',owner}],what:'viewed posts',keeps:'Reddit’s own History stays.'});
+  for(const [owner,value] of Object.entries(checks))if(value?.items>0){add(owner,value.items,{key:'checks',label:'Removal checks',short:plural(value.items,'check'),detail:plural(value.items,'post or comment','posts and comments')+' checked',requests:[{scope:'rt-removal',action:'clear-account',owner}],what:'removal checks',keeps:'New checks start a fresh baseline.'});if(found.has(owner))at(owner).name ||= value.username || '';}
+  for(const account of saved)if(found.has(account?.owner)){const row=at(account.owner);row.name=account.username || row.name;row.avatar=account.avatar || row.avatar;row.current=account.current===true;}
+  const rank=a=>a.owner==='anon'?3:a.current?0:a.name?1:2;
+  return [...found.values()].sort((a,b)=>rank(a)-rank(b) || a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner));
+}
+const dataCopy=(name,detail)=>{const copy=document.createElement('span');copy.className='data-copy';for(const [cls,text] of [['data-name',name],['data-detail',detail]]){const el=document.createElement('span');el.className=cls;el.textContent=text;copy.append(el);}return copy;};
+function renderDataAccounts(accounts){
+  const list=document.querySelector('#data-accounts');if(!list)return;
   if(armed && list.contains(armed.button))disarm();
-  list.replaceChildren(...(Array.isArray(accounts)?accounts:[]).map(account=>{
-    const name=account.name?'u/'+account.name:'Account '+String(account.owner).replace(/^@/,'').split(':')[0],stats=account.stats || {};
-    const li=make('li',''),initial=make('span','account-avatar',account.name?.[0] || '?'),copy=make('span','account-copy'),remove=make('button','account-remove','Delete');
+  const status=document.querySelector('#cache-status'),told=status.closest('.data-account')?.dataset.owner;
+  const make=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!=null)el.textContent=text;return el;};
+  const focused=list.contains(document.activeElement)?document.activeElement.closest('[data-owner]')?.dataset.owner:'';
+  list.replaceChildren(...accounts.map((account,index)=>{
+    const name=account.owner==='anon'?'Signed out':account.name?'u/'+account.name:'Account '+account.owner;
+    const li=make('li','data-account'),toggle=make('button','data-toggle'),initial=make('span','account-avatar',account.owner==='anon'?'–':account.name?.[0] || '?'),body=make('ul','data-kinds');
     li.dataset.owner=account.owner;initial.setAttribute('aria-hidden','true');
     let avatar=initial;
     if(account.avatar){
       const image=avatar=make('img','account-avatar');image.alt='';image.referrerPolicy='no-referrer';
-      image.addEventListener('error',()=>image.replaceWith(initial),{once:true});
-      image.src=account.avatar;
+      image.addEventListener('error',()=>image.replaceWith(initial),{once:true});image.src=account.avatar;
     }
-    copy.append(make('span','account-name',name),make('span','account-caption',`${(stats.messages || 0).toLocaleString()} messages · ${(stats.rooms || 0).toLocaleString()} chats · ${formatBytes(stats.approxBytes || 0)}`));
-    remove.type='button';remove.setAttribute('aria-label',`Delete saved chat data for ${name}`);
-    clearAction(remove,{scopes:['rcs-messages','rcs-directory'],owner:account.owner,confirm:'Delete?',
-      warning:`Deletes saved chat data for ${name} on this device only. Your Reddit chats and other accounts stay. Click Delete? to proceed.`,
-      done:`Saved chat data for ${name} deleted.`,failed:`Could not delete ${name}’s saved chat data. Please retry.`,
-      after:()=>{writeCachedMessageStats(null);return updateMessageStats({fresh:true});}});
-    li.append(avatar,copy,remove);return li;
+    const title=dataCopy(name,account.kinds.map(kind=>kind.short).join(' · '));
+    if(account.current)title.firstChild.append(make('span','badge badge-muted','Signed in'));
+    toggle.type='button';toggle.append(avatar,title);toggle.insertAdjacentHTML('beforeend','<svg class="drawer-chevron" aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg>');
+    body.id='data-account-'+index;toggle.setAttribute('aria-controls',body.id);
+    const setOpen=open=>{toggle.setAttribute('aria-expanded',String(open));body.hidden=!open;dataOpen.set(account.owner,open);};
+    setOpen(dataOpen.get(account.owner) ?? (accounts.length===1 || account.current===true));
+    toggle.addEventListener('click',()=>{setOpen(body.hidden);settled();});
+    const row=(kind,cls='')=>{
+      const item=make('li',cls),button=make('button','data-delete',kind.button || 'Delete');button.type='button';button.setAttribute('aria-label',`Delete ${kind.what} for ${name}`);
+      item.dataset.kind=kind.key;item.append(dataCopy(kind.label,kind.detail),button);
+      clearAction(button,{requests:kind.requests,confirm:'Delete?',place:()=>body.after(status),
+        warning:`Deletes ${kind.what} for ${name} on this device only. ${kind.keeps} Select Delete? to proceed.`,
+        done:`Deleted ${kind.what} for ${name}.`,failed:`Could not delete ${kind.what} for ${name}. Please retry.`,after:reloadData});
+      return item;
+    };
+    body.append(...account.kinds.map(kind=>row(kind)));
+    if(account.kinds.length>1)body.append(row({key:'all',label:'Everything above',detail:'For this account only',button:'Delete all',what:'everything saved',keeps:'Your Reddit account and other accounts stay.',requests:account.kinds.flatMap(kind=>kind.requests)},'data-everything'));
+    li.append(toggle,body);return li;
   }));
-  list.hidden=!list.childElementCount;
+  // What was just done stays next to where it was done.
+  if(told!==undefined){const row=[...list.children].find(li=>li.dataset.owner===told);if(row)row.append(status);else list.after(status);}
+  list.removeAttribute('aria-busy');
+  const empty=document.querySelector('#data-empty');if(empty)empty.hidden=accounts.length>0;
+  if(focused)(list.querySelector(`[data-owner="${CSS.escape(focused)}"] .data-toggle`) || list.querySelector('.data-toggle'))?.focus({preventScroll:true});
 }
+const askData=message=>Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>result?.ok?result:null,()=>null);
+async function updateDataTab({fresh=false}={}){
+  const read=messageStatsRead+1,[chats,threads,views,checks,saved]=await Promise.all([updateMessageStats({fresh}),askData({scope:'rt-thread-visits',action:'stats'}),askData({scope:'rt-viewed',action:'stats'}),askData({scope:'rt-removal',action:'stats'}),askData({scope:'rt-accounts',action:'list'})]);
+  if(read!==messageStatsRead)return;
+  const count=values=>Object.values(values || {}).reduce((sum,n)=>sum+(Number(n) || 0),0),say=(id,result,n,words)=>{const el=document.getElementById(id);if(el)el.textContent=!result?'Statistics unavailable. Reopen to retry.':n?words:'None saved';};
+  say('thread-visits-stats',threads?.byOwner && threads,threads?.posts,plural(threads?.posts || 0,'post')+(threads?.retentionDays?' · kept '+threads.retentionDays+' days':''));
+  say('viewed-posts-stats',views?.accounts && views,count(views?.accounts),plural(count(views?.accounts),'post')+' in longer History');
+  renderDataAccounts(dataAccounts({chats:chats || [],threads:threads?.byOwner,views:views?.accounts,checks:checks?.accounts,saved:Array.isArray(saved?.accounts)?saved.accounts:[]}));
+  settled();
+}
+const reloadData=()=>{writeCachedMessageStats(null);return updateDataTab({fresh:true});};
 function readCachedMessageStats(){
   try{
     const parsed=JSON.parse(localStorage.getItem(MESSAGE_STATS_KEY) || 'null');
@@ -564,7 +610,7 @@ function writeCachedMessageStats(stats){
   }catch{}
 }
 async function updateMessageStats({fresh=false}={}){
-  const read=++messageStatsRead;
+  const read=++messageStatsRead;let list=[];
   const element=document.querySelector('#message-stats');
   const cached=fresh?null:readCachedMessageStats();
   element.textContent=cached?formatMessageStats(cached):'Checking saved messages…';
@@ -573,37 +619,41 @@ async function updateMessageStats({fresh=false}={}){
     if(!result?.ok)throw Error('Cache unavailable');
     const stats=result.stats || {};
     writeCachedMessageStats(stats);
-    if(read===messageStatsRead){element.textContent=formatMessageStats(stats);renderMessageAccounts(result.list);}
+    if(read===messageStatsRead){element.textContent=formatMessageStats(stats);list=Array.isArray(result.list)?result.list:[];}
   }catch{if(read===messageStatsRead)element.textContent='Statistics unavailable. Reopen to retry.';}
-  if(read===messageStatsRead)settled();
+  return list;
 }
 const CONFIRM_MS=5000;let armed=null;
 function disarm(){
   if(!armed)return;clearTimeout(armed.timer);armed.button.classList.remove('confirming');armed.button.textContent=armed.label;
   const status=document.querySelector('#cache-status');if(status.dataset.confirming)status.textContent='';delete status.dataset.confirming;armed=null;
 }
-function clearAction(target,{scopes,owner,confirm='Confirm clear',warning,done,failed,after}){
+function clearAction(target,{requests,place,confirm='Confirm clear',warning,done,failed,after}){
   const button=typeof target==='string'?document.querySelector(target):target,status=document.querySelector('#cache-status');
   if(!button)return;
   button.addEventListener('click',async()=>{
     if(armed?.button!==button){
       disarm();
       armed={button,label:button.textContent,timer:setTimeout(disarm,CONFIRM_MS)};
-      button.classList.add('confirming');button.textContent=confirm;
+      button.classList.add('confirming');button.textContent=confirm;place?.();
       status.dataset.confirming='1';status.textContent=warning;return;
     }
     disarm();status.textContent='';button.disabled=true;
     try{
       let ok=true;
-      for(const scope of scopes)ok=(await chrome.runtime.sendMessage({scope,action:'clear',...(owner?{owner}:{})}))?.ok===true && ok;
+      for(const request of requests)ok=(await chrome.runtime.sendMessage(request))?.ok===true && ok;
       status.textContent=ok?done:failed;
-      if((ok || scopes.length>1) && after)await after();
+      if((ok || requests.length>1) && after)await after();
     }catch{status.textContent=failed;}
     finally{button.disabled=false;}
   });
 }
-clearAction('#clear-cache',{scopes:['rcs-directory'],warning:'Clears saved usernames for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved usernames cleared. Refresh Reddit to rebuild.',failed:'Could not clear the cache. Please retry.'});
-clearAction('#clear-messages',{scopes:['rcs-messages'],warning:'Clears saved messages for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved messages cleared. Open chats can save newly received messages.',failed:'Could not clear saved messages. Please retry.',after:()=>{writeCachedMessageStats(null);return updateMessageStats({fresh:true});}});
+const underAll=()=>document.querySelector('#data-all-card').append(document.querySelector('#cache-status'));
+const clearAll=(id,scope,text)=>clearAction(id,{requests:[{scope,action:'clear'}],place:underAll,after:scope==='rcs-directory'?undefined:reloadData,...text});
+clearAll('#clear-cache','rcs-directory',{warning:'Clears saved usernames for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved usernames cleared. Refresh Reddit to rebuild.',failed:'Could not clear the cache. Please retry.'});
+clearAll('#clear-messages','rcs-messages',{warning:'Clears saved messages for every Reddit account on this device. Click Confirm clear to proceed.',done:'Saved messages cleared. Open chats can save newly received messages.',failed:'Could not clear saved messages. Please retry.'});
+clearAll('#clear-thread-visits','rt-thread-visits',{warning:'Clears visit times and comment counts for every Reddit account on this device. Click Confirm clear to proceed.',done:'Thread visits cleared.',failed:'Could not clear thread visits. Please retry.'});
+clearAll('#clear-viewed-posts','rt-viewed',{warning:'Clears viewed posts for every Reddit account on this device. Click Confirm clear to proceed.',done:'Viewed posts cleared.',failed:'Could not clear viewed posts. Please retry.'});
 
 // Data tab: allowlisted Settings JSON Export/Import (never touches saved accounts/cookies or chat messages).
 const exportBtn=document.getElementById('export-settings');
@@ -1023,7 +1073,12 @@ function applySearchFilter({fromSync=false}={}){
     }
     for(const drawer of card.querySelectorAll('.drawer-section')){
       const body=drawer.querySelector('.drawer-body');
-      const hasMatch=[...drawer.querySelectorAll('.setting-row')].some(r=>!r.hidden);
+      let hasMatch=[...drawer.querySelectorAll('.setting-row')].some(r=>!r.hidden);
+      // A drawer that holds a form instead of rows (Mute rules) is found by its own words.
+      if(!hasMatch && drawer.dataset.keywords && !isDeviceHidden(drawer)){
+        const text=(drawer.querySelector('.drawer-copy')?.textContent+' '+drawer.dataset.keywords).toLowerCase();
+        if(tokens.every(token=>text.includes(token))){hasMatch=true;cardMatches++;totalMatches++;}
+      }
       drawer.hidden=!hasMatch;
       if(hasMatch && body && drawerControllers.has(body.id))drawerControllers.get(body.id).setDrawer(true);
     }
@@ -1193,7 +1248,7 @@ function showTab(name,{focus=false}={}){
   const statusBar=document.getElementById('settings-status');
   if(statusBar)statusBar.dataset.inactive=String(tab.dataset.tab!=='settings' && !statusBar.classList.contains('error'));
   if(focus)tab.focus({preventScroll:true});
-  if(tab.dataset.tab==='data' && !messageStatsRead)updateMessageStats();
+  if(tab.dataset.tab==='data' && !messageStatsRead)updateDataTab();
   if(tab.dataset.tab==='settings')loadRemovalAccount();
   settled();
 }

@@ -36,6 +36,17 @@
    });
   }
   const seen=(owner,username)=>{account(owner,username);return serial(owner.toLowerCase(),async()=>{const value=await read(owner,username);for(const c of value.changes)c.unread=false;value.unread=0;await save(value);return value;});};
+  // What each account has here, for the popup's Data tab: the name these checks were made under and how many items.
+  async function accounts(){
+   const all=typeof storage.getKeys==='function'?await storage.getKeys():Object.keys(await storage.get(null) || {});
+   const keys=all.filter(key=>[prefix,'rt-removal-proofs-v1:','rt-removal-list-v1:'].some(p=>key.startsWith(p))),stored=keys.length?await storage.get(keys):{},found={};
+   for(const key of keys){
+    const owner=key.slice(key.indexOf(':')+1),value=stored[key];if(!/^t2_[a-z0-9]{1,13}$/i.test(owner))continue;
+    const entry=found[owner] ||= {username:'',ids:new Set()};if(/^[\w-]{1,20}$/.test(value?.username || ''))entry.username=value.username;
+    for(const item of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(Array.isArray(value?.items)?value.items[item]?.fullname:item);
+   }
+   return Object.fromEntries(Object.entries(found).map(([owner,entry])=>[owner,{username:entry.username,items:entry.ids.size}]));
+  }
   const clear=owner=>{account(owner,'valid');owner=owner.toLowerCase();return serial(owner,async()=>{for(const key of [prefix,'rt-removal-proofs-v1:','rt-removal-list-v1:'])await storage.remove(key+owner);});};
   /* The Removed view's cache of signed-out results (spec §18 P6, §27): status, time and item date only, per account, so
      reopening the view skips items checked recently. For items from the last week, when removals happen, visible lasts
@@ -85,7 +96,7 @@
    account(owner,username);if(!Array.isArray(items) || items.length>listLimit)throw Error('Invalid Removed list.');owner=owner.toLowerCase();
    return serial('list:'+owner,()=>storage.set({[listPrefix+owner]:{username,savedAt:now(),...(Number.isFinite(historyAt) && historyAt>0 && historyAt<=now()?{historyAt}:{}),items:items.map(cleanListItem).filter(Boolean)}}));
   }
-  return Object.freeze({read,record,seen,clear,readProofs,saveProofs,readList,saveList});
+  return Object.freeze({read,record,seen,clear,accounts,readProofs,saveProofs,readList,saveList});
  }
  globalThis.RTRemovalStore=Object.freeze({create,prefix});
 })();

@@ -52,6 +52,8 @@
   const signedOutReads=()=>M.signedOutReads();
   // Viewed-posts History (docs/viewed-history-spec.md): above Reddit's own 20, your History tab is drawn by the extension.
   let viewedHistoryOn=false;
+  // Which History is shown: Reddit's own ('20'), or ours with a length and with or without NSFW posts.
+  const historyNsfw=settings=>settings?.historyNsfw ?? (settings?.historyLimit ?? 20)!==20,ownHistoryKey=settings=>(settings?.historyLimit ?? 20)+(historyNsfw(settings)?'+nsfw':'');
   function historySectionRoute(username,search,ownName){
     if(username.toLowerCase()!==ownName.toLowerCase())return null;
     const layout=['cardView','compactView'].includes(new URLSearchParams(search).get('feedViewType'))?new URLSearchParams(search).get('feedViewType'):'';
@@ -356,15 +358,15 @@
         if(this.profileOwner!==owner){this.profileOwner=owner;this.blockedProbes?.clear();signedInName='';rememberIdentity('');this.ownIdentityChecked=false;this.clearOwnListHeader();this.discardAllParked();this.reset({retainNavigation:false});this.scan();}});
       this.ready=this.loadSettings();
     }
-    async loadSettings(){const revision=this.settingsRevision;try{const saved=await this.readSettings();if(revision!==this.settingsRevision)return;this.settingsPending=false;this.settingsError=false;this.settings=M.normalizeSettings(saved?.[key]);this.syncSmoothFeed();viewedHistoryOn=this.settings.postDiscovery && this.settings.historyLimit!==20;this.scan();}catch{if(revision!==this.settingsRevision)return;this.settingsPending=false;this.settingsError=true;this.scan();}}
+    async loadSettings(){const revision=this.settingsRevision;try{const saved=await this.readSettings();if(revision!==this.settingsRevision)return;this.settingsPending=false;this.settingsError=false;this.settings=M.normalizeSettings(saved?.[key]);this.syncSmoothFeed();viewedHistoryOn=this.settings.postDiscovery && ownHistoryKey(this.settings)!=='20';this.scan();}catch{if(revision!==this.settingsRevision)return;this.settingsPending=false;this.settingsError=true;this.scan();}}
     // Storage and the worker both announce a settings change; only the first one
     // differs. Turning discovery or the archive on or off rebuilds the view; a
     // change to restoring deleted text only adjusts what is already mounted.
     // Smooth long feeds (setting): the page-world feed bridge keeps posts mounted and skips drawing far ones.
     syncSmoothFeed(){const on=!this.dead && Boolean(this.settings?.postDiscovery) && this.settings?.smoothFeeds!==false && this.settings?.smoothProfiles!==false;document.documentElement.toggleAttribute('data-rt-smooth-feed',on);}
     applySettings(next){
-      if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','historyLimit','blockedProfiles'],signedOut=['signedOutSearch','signedOutOverview','signedOutComments'].some(name=>previous?.[name]!==next?.[name]);
-      if(!fresh && names.every(name=>previous[name]===next[name])){
+      if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','blockedProfiles'],historyChanged=ownHistoryKey(previous)!==ownHistoryKey(next),signedOut=['signedOutSearch','signedOutOverview','signedOutComments'].some(name=>previous?.[name]!==next?.[name]);
+      if(!fresh && !historyChanged && names.every(name=>previous[name]===next[name])){
         if(!signedOut)return;
         // A view kept for Back was loaded under the old choice. The open one reloads only if its own tab is affected.
         const affected=this.context?.kind==='profile' && !this.blockedProfile && !this.isSearch() && !this.isOwnList() && this.kinds().includes('comment') && this.signedOutOn(previous)!==this.signedOutOn(next);
@@ -372,12 +374,12 @@
         if(affected){this.reset();this.scan();}
         return;
       }
-      viewedHistoryOn=Boolean(next.postDiscovery) && (next.historyLimit ?? 20)!==20;
-      const rebuild=fresh || previous.postDiscovery!==next.postDiscovery || previous.archiveDiscovery!==next.archiveDiscovery || (previous.historyLimit ?? 20)!==(next.historyLimit ?? 20) || previous.blockedProfiles!==next.blockedProfiles;
+      viewedHistoryOn=Boolean(next.postDiscovery) && ownHistoryKey(next)!=='20';
+      const rebuild=fresh || previous.postDiscovery!==next.postDiscovery || previous.archiveDiscovery!==next.archiveDiscovery || historyChanged || previous.blockedProfiles!==next.blockedProfiles;
       if(rebuild)this.discardAllParked();
       this.settingsRevision++;this.settingsPending=false;this.settingsError=false;this.settings=next;
       // A History limit change on this page swaps between Reddit's own History and the extension's: restore at once.
-      if(rebuild){this.reset({restoreImmediately:(previous.historyLimit ?? 20)!==(next.historyLimit ?? 20)});this.scan();return;}
+      if(rebuild){this.reset({restoreImmediately:historyChanged});this.scan();return;}
       this.syncProfileNotice();this.restoreSettingChanged();
     }
     // Comments read as a signed-out visitor (docs/popup-settings-spec.md §6): a choice of its own for each profile tab.
@@ -1159,7 +1161,7 @@
       if(this.context.list==='removed'){this.summarizeRemoved(error);return;}
       this.setStatus(error || 'Searched '+(this.context.list==='history'?state.items.size:state.scanned).toLocaleString('en-US')+' '+this.context.list+' items'+(state.loading?' · Loading…':''),Boolean(error));
       const notes=[];if(this.searchParsed.invalid)notes.push(error);
-      if(this.context.list==='history')notes.push((this.settings.historyLimit ?? 20)===20?'History only includes your ~20 most recently viewed posts':'History grows as you browse on this device'+(this.settings.historyLimit?' (saving up to '+this.settings.historyLimit.toLocaleString('en-US')+' posts)':' (no saving limit)'));
+      if(this.context.list==='history')notes.push((this.settings.historyLimit ?? 20)===20?'History only includes your ~20 most recently viewed posts'+(historyNsfw(this.settings)?' and the newest 20 NSFW posts opened on this device':''):'History grows as you browse on this device'+(this.settings.historyLimit?' (saving up to '+this.settings.historyLimit.toLocaleString('en-US')+' posts)':' (no saving limit)'));
       if(state.capped)notes.push('Reddit only returns the newest 1,000 items');
       if(state.error)notes.push('List search is incomplete. Select Refresh to retry.');
       if(this.notice){this.notice.textContent=notes.join(' · ');this.notice.hidden=!notes.length;}
@@ -1198,14 +1200,25 @@
     /* Viewed-posts History (docs/viewed-history-spec.md): Reddit's own recent views first, then the older posts this device
        recorded, newest first, without repeats, up to the History limit. Reddit's 20 reads nothing. */
     async mergeViewedHistory(state,context,current){
-      const limit=this.settings.historyLimit ?? 20;if(limit===20 || !this.viewedHistory)return;
+      const limit=this.settings.historyLimit ?? 20,nsfw=historyNsfw(this.settings);if(limit===20 && !nsfw || !this.viewedHistory)return;
       const me=globalThis.RTNativeRemoval?.identity(document);if(!me || me.username.toLowerCase()!==context.username.toLowerCase())throw Error('Could not verify the account for recorded History.');
       const seeded=await this.viewedHistory({action:'seed',owner:me.owner,username:me.username,items:[...state.items.values()].slice(0,100)});if(!current())return;if(!seeded?.ok)throw Error(seeded?.error || 'Recent History could not be saved.');
       const result=await this.viewedHistory({action:'load',owner:me.owner,username:me.username});if(!current())return;if(!result?.ok || !Array.isArray(result.items))throw Error(result?.error || 'Recorded History could not be loaded.');
+      // Reddit leaves NSFW posts out of its History, so those belong among its rows, not after them: below every row
+      // known to have been opened later (seeded rows carry no real time).
+      const opened=new Map(result.items.filter(raw=>!raw.seeded).map(raw=>[raw.fullname,raw.viewedAt])),between=[];
       for(const raw of result.items){
-        if(limit>0 && state.items.size>=limit)break;
+        if(limit>0 && limit!==20 && state.items.size+between.length>=limit)break;
         const post=M.normalizePost({id:raw.id,title:raw.title,subreddit:raw.subreddit,author:raw.author,created_utc:raw.created,permalink:raw.permalink,over_18:raw.over18===true,spoiler:raw.spoiler===true,score:raw.score,num_comments:raw.comments,thumbnail:raw.thumbnail,is_self:raw.postType==='text'});
-        if(!post || state.items.has(itemKey(post)))continue;if(raw.postType)post.postType=raw.postType;if(!Number.isFinite(raw.score))post.factsUnknown=true;post.viewedAt=raw.viewedAt;state.items.set(itemKey(post),post);
+        if(!post || state.items.has(itemKey(post)))continue;if(raw.postType)post.postType=raw.postType;if(!Number.isFinite(raw.score))post.factsUnknown=true;post.viewedAt=raw.viewedAt;
+        if(post.over18 && !raw.seeded)between.push(post);else state.items.set(itemKey(post),post);
+      }
+      if(between.length){
+        const rows=[...state.items.values()],at=row=>row.viewedAt ?? opened.get(row.fullname);
+        const later=new Array(rows.length+1).fill(-Infinity);for(let i=rows.length-1;i>=0;i--)later[i]=Math.max(later[i+1],at(rows[i]) ?? -Infinity);
+        state.items.clear();let next=0;const add=row=>state.items.set(itemKey(row),row);
+        rows.forEach((row,i)=>{while(next<between.length && between[next].viewedAt>later[i])add(between[next++]);add(row);});
+        while(next<between.length)add(between[next++]);
       }
       this.renderOwnList();
     }

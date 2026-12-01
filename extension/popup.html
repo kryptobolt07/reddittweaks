@@ -80,7 +80,7 @@
           <div class="setting-copy"><label for="content-muting">Mute words &amp; filters</label><p id="content-muting-desc">Hide matching posts and comments on this device by word, safe regex, user, community, domain, or flair.</p></div>
           <input class="switch" type="checkbox" id="content-muting" data-setting="contentMuting" aria-describedby="content-muting-desc">
         </div>
-        <div class="drawer-section" data-requires="content-muting">
+        <div class="drawer-section" data-requires="content-muting" data-keywords="mute muted rule rules filter keyword word phrase match style whole word contains safe regex regular expression unless except apply to titles comments post text user community domain flair duration expire import res filteReddit">
           <button id="mute-rules-toggle" class="drawer-toggle" type="button" aria-expanded="false" aria-controls="mute-rules-drawer">
             <span class="drawer-copy">
               <span class="drawer-title">Mute rules <span id="mute-rules-badge" class="badge badge-accent" hidden></span></span>
@@ -131,6 +131,7 @@
                     <button type="button" role="menuitemradio" data-value="24h" data-short="24 hours" aria-checked="false">24 hours</button>
                     <button type="button" role="menuitemradio" data-value="7d" data-short="7 days" aria-checked="false">7 days</button>
                     <button type="button" role="menuitemradio" data-value="30d" data-short="30 days" aria-checked="false">30 days</button>
+                    <button type="button" role="menuitemradio" data-value="keep" data-short="Unchanged" aria-checked="false" hidden>Keep its end date</button>
                   </div>
                   <button id="mute-cancel-btn" class="mute-cancel-btn" type="button" hidden>Cancel</button>
                   <button id="mute-add-btn" class="mute-add-btn" type="button">Add</button>
@@ -663,7 +664,7 @@
           <input class="switch" type="checkbox" id="signed-out-comments" data-setting="signedOutComments" data-count="exclude" aria-describedby="signed-out-comments-desc">
         </div>
         <div class="setting-row" data-requires="post-discovery" data-level="2">
-          <div class="setting-copy"><label for="history-limit">History length</label><p id="history-limit-desc">Keep more future views on this device. Reddit’s 20 restores the native list and clears recorded views.</p></div>
+          <div class="setting-copy"><label for="history-limit">History length</label><p id="history-limit-desc">Keep more future views on this device. Reddit’s 20 restores the native list and clears recorded views, except NSFW posts kept below.</p></div>
           <button id="history-limit" class="setting-choice" type="button" data-choice="historyLimit" data-default="20" data-value-type="number" data-count="exclude" data-menu-width="164" aria-haspopup="menu" aria-expanded="false" aria-controls="history-limit-menu" aria-describedby="history-limit-desc" disabled><span data-choice-value>20</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
           <div id="history-limit-menu" class="setting-menu" role="menu" aria-label="History length" hidden>
             <button type="button" role="menuitemradio" data-value="20" data-short="20" aria-checked="true">20</button>
@@ -673,6 +674,10 @@
             <button type="button" role="menuitemradio" data-value="5000" data-short="5,000" aria-checked="false">5,000 posts</button>
             <button type="button" role="menuitemradio" data-value="0" data-short="No limit" aria-checked="false">No limit</button>
           </div>
+        </div>
+        <div class="setting-row" data-requires="post-discovery" data-level="2" data-keywords="nsfw 18+ mature adult history viewed posts">
+          <div class="setting-copy"><label for="history-nsfw">NSFW posts in History</label><p id="history-nsfw-desc">Reddit leaves these out. Keep the ones you open on this device and show them in your History. Turning it off deletes them.</p></div>
+          <input class="switch" type="checkbox" id="history-nsfw" data-setting="historyNsfw" data-count="exclude" aria-describedby="history-nsfw-desc">
         </div>
         <div class="sub-heading" id="removal-settings-heading">Your removed content</div>
         <div class="setting-row">
@@ -745,32 +750,38 @@
     </div>
 
     <div class="panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
-      <section class="card chat-category" aria-labelledby="chat-heading">
-        <div class="card-heading"><h2 id="chat-heading">Saved chats</h2><span class="category-hint">Saved on this device</span></div>
-        <div class="chat-intro-row">
-          <p class="chat-intro">Search loaded messages across all chats. <span id="chat-paused-pill" class="badge badge-muted" hidden>Paused</span></p>
-          <div class="cache-about" id="cache-about">
-            <button type="button" id="cache-info-toggle" class="info-trigger" aria-expanded="false" aria-controls="cache-info-panel" aria-label="About saved chat history" title="About saved chat history"><svg class="info-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 7.2v4.1"/><circle class="info-dot" cx="8" cy="4.9" r=".6"/></svg></button>
+      <section class="card chat-category" id="data-accounts-card" aria-labelledby="chat-heading">
+        <div class="card-heading"><h2 id="chat-heading">Saved on this device</h2><div class="cache-about" id="cache-about">
+            <button type="button" id="cache-info-toggle" class="info-trigger" aria-expanded="false" aria-controls="cache-info-panel" aria-label="About saved data" title="About saved data"><svg class="info-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 7.2v4.1"/><circle class="info-dot" cx="8" cy="4.9" r=".6"/></svg></button>
             <div class="cache-popover" id="cache-info-panel" role="dialog" aria-labelledby="cache-info-title" tabindex="-1" hidden>
-              <div class="popover-head"><strong id="cache-info-title">About saved chat history</strong><button type="button" class="popover-close" aria-label="Close">×</button></div>
-              <p class="note cache-info"><strong>Saved messages only.</strong> History may be incomplete: messages become searchable after Reddit or a conversation search loads them, so older messages, chats or threads may be missing. It stays on this device, in a separate index for each Reddit account. <strong>Delete</strong> removes one account’s saved messages, recent searches and saved usernames. <strong>Clear saved messages</strong> removes them for every Reddit account on this device.</p>
+              <div class="popover-head"><strong id="cache-info-title">About saved data</strong><button type="button" class="popover-close" aria-label="Close">×</button></div>
+              <div class="note cache-info">
+                <p>Kept on this device, apart for each Reddit account. It is never sent anywhere and isn’t in settings backups.</p>
+                <p><strong>Saved chats.</strong> Saved messages only. History may be incomplete: messages become searchable after Reddit or a conversation search loads them. Deleting also removes recent searches and saved usernames.</p>
+                <p><strong>Thread visits.</strong> Which posts you opened, when (up to 8 times each) and how many comments they had, for “N new”, highlights and dimmed posts. Posts not reopened for the chosen number of days are dropped.</p>
+                <p><strong>Viewed posts.</strong> The titles and links in your longer History, and NSFW posts if you keep them.</p>
+                <p><strong>Removal checks.</strong> What was found about your own posts and comments.</p>
+                <p>An open tab also remembers each thread’s highlight choice until it closes; deleting thread visits clears that too. <strong>All accounts</strong> buttons act on every Reddit account on this device.</p>
+              </div>
             </div>
-          </div>
-        </div>
-        <div class="stats" id="chat-stats-box"><span class="tile small" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 1a9 9 0 0 0-9 9c0 1.95.79 3.58 1.94 4.96L.23 17.66A.78.78 0 0 0 .79 19H10a9 9 0 0 0 0-18Zm0 16.2H6.16c-.99 0-1.9.05-3.04.14l-.08-.19c.79-.63 1.57-1.34 2.33-2.08l-1.05-1.27C3.3 12.58 2.8 11.33 2.8 10a7.2 7.2 0 1 1 7.2 7.2Z"/></svg></span><p id="message-stats" class="message-stats" role="status">Checking saved messages…</p><a class="chat-link" href="https://www.reddit.com/chat/" target="_blank" rel="noopener noreferrer" aria-label="Open Reddit chat">Open <span aria-hidden="true">↗</span></a></div>
-        <ul id="message-accounts" class="account-list message-accounts" aria-label="Saved messages by account" hidden></ul>
-        <div class="cache-actions"><button id="clear-messages" type="button">Clear saved messages</button><button id="clear-cache" type="button">Clear saved usernames</button></div>
-        <p id="cache-status" role="status" aria-live="polite"></p>
+          </div></div>
+        <p class="chat-intro">Each account’s data, kept apart. Open one to see and delete what it holds.</p>
+        <ul id="data-accounts" class="data-accounts" aria-label="Saved data by account" aria-busy="true"></ul>
+        <p id="data-empty" class="data-empty" hidden>Nothing is saved for any account yet.</p>
       </section>
-      <section class="card" id="thread-visits-card" aria-labelledby="thread-visits-heading">
-        <div class="card-heading"><h2 id="thread-visits-heading">Thread visit history</h2><span class="category-hint">Private · per account</span></div>
-        <p id="thread-visits-stats" class="backup-desc" role="status">Checking tracked threads…</p>
-        <div class="cache-actions"><button id="clear-thread-visits" type="button">Clear thread visits</button></div>
-        <p id="thread-visits-status" class="settings-status inline-status" role="status" aria-live="polite"></p>
+      <section class="card" id="data-all-card" aria-labelledby="data-all-heading">
+        <div class="card-heading"><h2 id="data-all-heading">All accounts</h2><span class="category-hint">Together</span></div>
+        <ul class="data-kinds">
+          <li class="stats" id="chat-stats-box"><span class="data-copy"><span class="data-name">Saved chats <span id="chat-paused-pill" class="badge badge-muted" hidden>Paused</span></span><span id="message-stats" class="data-detail" role="status">Checking saved messages…</span></span><a class="data-link" href="https://www.reddit.com/chat/" target="_blank" rel="noopener noreferrer" aria-label="Open Reddit chat">Open</a><button id="clear-messages" class="data-delete" type="button" aria-label="Clear saved messages for all accounts">Clear</button></li>
+          <li><span class="data-copy"><span class="data-name">Saved usernames</span><span class="data-detail">People in your chats, for search</span></span><button id="clear-cache" class="data-delete" type="button" aria-label="Clear saved usernames for all accounts">Clear</button></li>
+          <li><span class="data-copy"><span class="data-name">Thread visits</span><span id="thread-visits-stats" class="data-detail" role="status">Checking…</span></span><button id="clear-thread-visits" class="data-delete" type="button" aria-label="Clear thread visits for all accounts">Clear</button></li>
+          <li><span class="data-copy"><span class="data-name">Viewed posts</span><span id="viewed-posts-stats" class="data-detail" role="status">Checking…</span></span><button id="clear-viewed-posts" class="data-delete" type="button" aria-label="Clear viewed posts for all accounts">Clear</button></li>
+        </ul>
+        <p id="cache-status" class="data-status" role="status" aria-live="polite"></p>
       </section>
       <section class="card" id="settings-backup-card" aria-labelledby="backup-heading">
-        <div class="card-heading"><h2 id="backup-heading">Settings backup</h2><span class="category-hint">Preferences &amp; mutes</span></div>
-        <p class="backup-desc">Export or import Reddit Tweaks preferences and mute rules as JSON. Saved accounts, cookies, chat messages, and thread visit history are never included.</p>
+        <div class="card-heading"><h2 id="backup-heading">Settings &amp; mute rules</h2><span class="category-hint">Shared by all accounts</span></div>
+        <p class="backup-desc">Export or import Reddit Tweaks preferences and mute rules as JSON. Saved accounts, cookies, chats, thread visits and viewed posts are never included.</p>
         <div class="cache-actions backup-actions"><button id="export-settings" type="button">Export JSON</button><button id="import-settings" type="button">Import JSON</button><input id="import-settings-file" type="file" accept=".json,application/json" hidden></div>
         <p id="backup-status" class="settings-status inline-status" role="status" aria-live="polite"></p>
       </section>

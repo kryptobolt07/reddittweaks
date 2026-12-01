@@ -64,8 +64,26 @@
    const trim=new Promise((resolve,reject)=>{const request=store.index(INDEX).openKeyCursor(null,'prev');request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor)return resolve();const [current]=cursor.key;if(current!==owner){owner=current;seen=0;}if(++seen>limit)store.delete(cursor.primaryKey);cursor.continue();};});
    await Promise.all([finished,trim]);
   }
-  async function clear(){const db=await open(),tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).clear();await done(tx);}
-  return Object.freeze({record,seed,load,trimAll,clear});
+  // Removes one account's views, or everyone's; `over18` limits it to NSFW views (true) or to all others (false).
+  async function clear({owner,over18}={}){
+   const db=await open(),tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),finished=done(tx);
+   if(!owner && over18===undefined)store.clear();
+   else{
+    if(owner && !ownerOK(owner))throw Error('Invalid account.');
+    const source=owner?store.index(INDEX).openCursor(range(owner.toLowerCase())):store.openCursor();
+    source.onsuccess=()=>{const cursor=source.result;if(!cursor)return;if(over18===undefined || (cursor.value.over18===true)===over18)cursor.delete();cursor.continue();};
+   }
+   await finished;
+  }
+  // How many views each account has, from the index alone.
+  async function counts(){
+   const db=await open(),tx=db.transaction(STORE,'readonly'),index=tx.objectStore(STORE).index(INDEX),owners=[];
+   await new Promise((resolve,reject)=>{const request=index.openKeyCursor(null,'nextunique');request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{const cursor=request.result;if(!cursor)return resolve();const owner=cursor.key[0];owners.push(owner);cursor.continue([owner,[]]);};});
+   const found=await Promise.all(owners.map(owner=>new Promise((resolve,reject)=>{const request=index.count(range(owner));request.onerror=()=>reject(request.error);request.onsuccess=()=>resolve([owner,request.result]);})));
+   return Object.fromEntries(found);
+  }
+  return Object.freeze({record,seed,load,trimAll,clear,counts});
  }
  globalThis.RTViewedStore=Object.freeze({create,clean});
 })();

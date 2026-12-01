@@ -272,7 +272,7 @@ test('people previews show directory/stored latest messages, refresh stale previ
   assert.equal(calls.length,0);
   w.document.getElementById('tab-data').click();await settle();
   assert.match(w.document.querySelector('.cache-info').textContent,/Saved messages only.*History may be incomplete.*every Reddit account on this device/s);
-  assert.match(w.document.querySelector('#message-stats').textContent,/42 saved messages.*3 chats/);assert.equal(calls.length,1);assert.equal(calls[0].action,'stats');
+  assert.match(w.document.querySelector('#message-stats').textContent,/42 saved messages.*3 chats/);assert.deepEqual(calls.map(call=>call.scope+' '+call.action),['rcs-messages stats','rt-thread-visits stats','rt-viewed stats','rt-removal stats','rt-accounts list']);
 });
 
 

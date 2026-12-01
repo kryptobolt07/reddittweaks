@@ -23,9 +23,6 @@
   const subsChipsEl = document.getElementById('mute-subs-chips');
   const targetChips = [...document.querySelectorAll('.mute-target-chip[data-mute-target]')];
 
-  const visitsStatsEl = document.getElementById('thread-visits-stats');
-  const clearVisitsBtn = document.getElementById('clear-thread-visits');
-  const visitsStatusEl = document.getElementById('thread-visits-status');
 
   const isTouch = globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches === true;
   const REDDIT_HOSTS = ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'];
@@ -146,7 +143,8 @@
       }
     });
     menu.addEventListener('keydown', e => {
-      const index = options.indexOf(document.activeElement);
+      const shown = options.filter(o => !o.hidden);
+      const index = shown.indexOf(document.activeElement);
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -156,9 +154,9 @@
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
         e.preventDefault();
         const next = e.key === 'Home' ? 0
-          : e.key === 'End' ? options.length - 1
-          : (index + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
-        options[next]?.focus();
+          : e.key === 'End' ? shown.length - 1
+          : (index + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
+        shown[next]?.focus();
       }
     });
 
@@ -558,7 +556,7 @@
     kindView?.setValue('keyword', { silent: true });
     modeView?.setValue('word', { silent: true });
     scopeView?.setValue('everywhere', { silent: true });
-    expiryView?.setValue('never', { silent: true });
+    setExpiry(0);
     setSelectedTargets(['title', 'comment']);
     if (addBtn) addBtn.textContent = 'Add';
     if (cancelBtn) cancelBtn.hidden = true;
@@ -566,12 +564,21 @@
     renderRules();
   }
 
+  // Editing a timed rule keeps its end date unless another duration is picked.
+  let editingExpiresAt = 0;
+  function setExpiry(expiresAt) {
+    editingExpiresAt = expiresAt > 0 ? expiresAt : 0;
+    const keep = expiryView?.options.find(o => o.dataset.value === 'keep');
+    if (keep) keep.hidden = !editingExpiresAt;
+    expiryView?.setValue(editingExpiresAt ? 'keep' : 'never', { silent: true });
+  }
+
   function loadRuleIntoForm(rule) {
     editingRuleId = rule.id;
     kindView?.setValue(rule.kind || 'keyword', { silent: true });
     modeView?.setValue(rule.matchMode || 'word', { silent: true });
     scopeView?.setValue(rule.scope || 'everywhere', { silent: true });
-    expiryView?.setValue('never', { silent: true });
+    setExpiry(rule.expiresAt);
     if (patternEl) patternEl.value = rule.kind === 'subreddit' ? '' : (rule.pattern || '');
     if (unlessEl) unlessEl.value = rule.unless || '';
     selectedSubs = rule.kind === 'subreddit'
@@ -738,7 +745,7 @@
     }
 
     const expPreset = Model.EXPIRY_PRESETS.find(p => p.id === (expiryView?.value || 'never'));
-    const expiresAt = expPreset && expPreset.ms > 0 ? Date.now() + expPreset.ms : 0;
+    const expiresAt = expiryView?.value === 'keep' ? editingExpiresAt : expPreset && expPreset.ms > 0 ? Date.now() + expPreset.ms : 0;
 
     if (addBtn) addBtn.disabled = true;
 
@@ -875,57 +882,7 @@
 
   globalThis.RTPopupMutes = Object.freeze({ reload: loadRules, closeMenus: closeAllMuteMenus });
 
-  // Data tab: Thread visit history stats + two-click Clear
-  let visitsArmed = null;
-  function disarmVisits() {
-    if (!visitsArmed) return;
-    clearTimeout(visitsArmed.timer);
-    clearVisitsBtn?.classList.remove('confirming');
-    if (clearVisitsBtn) clearVisitsBtn.textContent = visitsArmed.label;
-    visitsArmed = null;
-  }
-
-  async function refreshVisitStats() {
-    if (!visitsStatsEl) return;
-    const res = await Promise.resolve(runtime.sendMessage({ scope: 'rt-thread-visits', action: 'stats' })).catch(() => null);
-    if (!res?.ok) {
-      visitsStatsEl.textContent = 'Visit history stats unavailable.';
-      return;
-    }
-    const posts = res.posts || 0;
-    const accounts = res.accounts || 0;
-    visitsStatsEl.textContent = posts === 0
-      ? 'No thread visits stored on this device.'
-      : `${posts.toLocaleString()} tracked thread${posts === 1 ? '' : 's'} across ${accounts} account${accounts === 1 ? '' : 's'}.`;
-  }
-
-  clearVisitsBtn?.addEventListener('click', async () => {
-    if (!visitsArmed) {
-      visitsArmed = {
-        label: clearVisitsBtn.textContent,
-        timer: setTimeout(disarmVisits, 5000)
-      };
-      clearVisitsBtn.classList.add('confirming');
-      clearVisitsBtn.textContent = 'Confirm clear';
-      if (visitsStatusEl) visitsStatusEl.textContent = 'Clears saved thread visit timestamps and unread counters for every account on this device. Click Confirm clear to proceed.';
-      return;
-    }
-    disarmVisits();
-    clearVisitsBtn.disabled = true;
-    const res = await Promise.resolve(runtime.sendMessage({ scope: 'rt-thread-visits', action: 'clear' })).catch(() => null);
-    clearVisitsBtn.disabled = false;
-    if (res?.ok) {
-      if (visitsStatusEl) visitsStatusEl.textContent = 'Thread visit history cleared.';
-      refreshVisitStats();
-    } else if (visitsStatusEl) {
-      visitsStatusEl.textContent = 'Could not clear thread visit history. Please retry.';
-    }
-  });
-
-  document.getElementById('tab-data')?.addEventListener('click', () => refreshVisitStats());
-
   initSubPicker();
   syncFormVisibility();
   loadRules();
-  refreshVisitStats();
 })();
