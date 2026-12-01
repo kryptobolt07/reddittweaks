@@ -427,6 +427,61 @@
     return { postId, subreddit, title, fallbackImageUrl, embed: Boolean(embed), ...(part ? { part } : {}) };
   }
 
+  // ---- The frame a video is on --------------------------------------------------------------------------------
+  const FRAME_DIM = 960, FRAME_WAIT_MS = 6000;
+  // A video that has been played: before that its picture is the thumbnail.
+  function playedVideo(root) {
+    const player = root?.querySelector?.(NATIVE_MEDIA_PLAYER);
+    const video = player?.shadowRoot?.querySelector('video') || root?.querySelector?.('video');
+    return video && video.readyState >= 2 && video.videoWidth > 0 && video.currentTime > 0.05 ? { player, video } : null;
+  }
+  function drawFrame(video) {
+    const scale = Math.min(1, FRAME_DIM / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/jpeg', 0.86);
+    return url.startsWith('data:image/jpeg;base64,') ? url : '';
+  }
+  // Reddit's player shows a plain MP4, which a canvas may not read back. Its server allows the same file to be read, so
+  // a second, unseen video is moved to the same moment and that one is drawn.
+  function frameFromSource(src, time) {
+    return new Promise(resolve => {
+      const video = document.createElement('video');
+      const done = url => {
+        clearTimeout(timer);
+        video.removeAttribute('src');
+        try { video.load(); } catch {}
+        resolve(url);
+      };
+      const timer = setTimeout(() => done(''), FRAME_WAIT_MS);
+      video.crossOrigin = 'anonymous';
+      video.muted = true;
+      video.preload = 'auto';
+      video.addEventListener('error', () => done(''), { once: true });
+      video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(time, Math.max(0, (video.duration || time) - 0.05)); }, { once: true });
+      video.addEventListener('seeked', () => { try { done(drawFrame(video)); } catch { done(''); } }, { once: true });
+      video.src = src;
+    });
+  }
+  // {url, time} of the frame on screen, or null when the video hasn't played or can't be read: the thumbnail serves then.
+  async function captureFrame(root) {
+    const played = playedVideo(root);
+    if (!played) return null;
+    const time = played.video.currentTime;
+    // Streams (MSE) belong to the page and can be read as they are.
+    try { const url = drawFrame(played.video); if (url) return { url, time }; } catch {}
+    const direct = Overlay.redditVideo(played.video.currentSrc);
+    const sources = [...new Set([direct, ...(played.player ? nativeVideoSources(played.player) : [])])].filter(u => u && !/\.m3u8(?:$|\?)/i.test(u));
+    for (const src of sources.slice(0, 2)) {
+      const url = await frameFromSource(src, time);
+      if (url) return { url, time };
+    }
+    return null;
+  }
+  const withFrame = (media, frame) => frame ? { ...media, fallbackImageUrl: frame.url, part: 'f' + Math.round(frame.time * 1000).toString(36) } : media;
+
   class VisualSearchController {
     constructor({
       send = defaultSend,
@@ -1402,7 +1457,7 @@
         // When the page has no still or only a provider's copy, prefer Reddit's copy from the post data.
         // The source image and YouTube thumbnails already have supported read paths.
         const pageStill = this.state.postSeed?.fallbackImageUrl || '';
-        if (!pageStill || !(redditImage(pageStill) || /^https:\/\/i\.ytimg\.com\//.test(pageStill))) {
+        if (!own && (!pageStill || !(redditImage(pageStill) || /^https:\/\/i\.ytimg\.com\//.test(pageStill)))) {
           const still = await postStill(postId);
           if (this.dead || myGen !== this.gen) return;
           if (still) {
@@ -1468,6 +1523,7 @@
             }
           } catch {}
           if (stale()) return;
+          if (typeof blob === 'string' && blob.startsWith('data:image/jpeg;base64,')) blob = base64ToBlob(blob.slice(23), 'image/jpeg');
           if (typeof blob === 'string') {
             const still = await this.send({ action: 'fetch-still', url: fileOrUrl });
             if (stale()) return;
@@ -1866,7 +1922,7 @@
           : 'Visually similar results';
         const subline = parsed.kind === 'view'
           ? 'infini.wtf similarity matches do not apply Safe/Media/Time filters.'
-          : ['hashing', 'uploading', 'embedding'].includes(st.status) ? (st.postSeed?.part ? 'Searching with the picture you chose' : 'Not in infini.wtf’s index yet: searching with its picture')
+          : ['hashing', 'uploading', 'embedding'].includes(st.status) ? (/^f/.test(st.postSeed?.part || '') ? 'Searching with the frame you were on' : st.postSeed?.part ? 'Searching with the picture you chose' : 'Not in infini.wtf’s index yet: searching with its picture')
           : st.status === 'ready' || st.status === 'empty' ? 'Searched with this post’s picture'
           : st.status === 'error' || st.status === 'permission-required' || st.status === 'not-indexed' ? ''
           : 'Checking infini.wtf index…';
@@ -2087,7 +2143,16 @@
     }
 
     findSimilar(item) {
-      if (item?.native) { this.closeLightbox({ restoreFocus: false }); this.searchFromPost(item); return; }
+      if (item?.native) {
+        const viewer = document.querySelector('[data-rt-ui="visual-lightbox"]');
+        const here = urlKey();
+        captureFrame(viewer).then(frame => {
+          if (this.dead || urlKey() !== here) return;
+          this.closeLightbox({ restoreFocus: false });
+          this.searchFromPost(withFrame(item, frame));
+        });
+        return;
+      }
       this.closeLightbox();
       const dest = Model.buildVisualUrl(location.href, {
         basePath: '/search/',
@@ -3696,8 +3761,19 @@
         event.stopImmediatePropagation();
         const media = extractPostMedia(post);
         if (!media.postId || !media.subreddit) return;
-        this.savePostSeed(media);
         MenuDOM?.closeSubmenu?.(false);
+        // A video that has played is searched with the frame it is on, after the same question as any other picture.
+        if (playedVideo(post)) {
+          const here = urlKey();
+          captureFrame(post).then(frame => {
+            if (!this.dead && this.enabled && urlKey() === here) openSimilar(withFrame(media, frame));
+          });
+          return;
+        }
+        openSimilar(media);
+      };
+      const openSimilar = media => {
+        this.savePostSeed(media);
         const dest = Model.buildVisualUrl(location.href, {
           basePath: '/search/',
           q: '',
@@ -4092,6 +4168,19 @@
       }
     }
 
+    // The lens: the frame a video is on once it has played, otherwise the post's picture.
+    async searchPostOnScreen(post, btn = null) {
+      const media = extractPostMedia(post);
+      if (!playedVideo(post)) { this.searchFromPost(media); return; }
+      if (btn) { if (btn.dataset.busy) return; btn.dataset.busy = 'true'; }
+      const here = urlKey();
+      const frame = await captureFrame(post);
+      if (btn) delete btn.dataset.busy;
+      // Gone elsewhere while the frame was being read.
+      if (this.dead || !this.enabled || urlKey() !== here || !post.isConnected) return;
+      this.searchFromPost(withFrame(media, frame));
+    }
+
     // Search with a post's picture (the lens on a post, or a tile on Reddit's Media tab): the post is looked up on
     // infini.wtf, and when it isn't indexed its picture is uploaded as an image search.
     searchFromPost(media) {
@@ -4185,7 +4274,8 @@
       btn.addEventListener('click', e => {
         e.preventDefault();
         e.stopImmediatePropagation();
-        this.searchFromPost(extractPostMedia(post));
+        if (globalThis.RTReverseSearch?.open(post, btn, { visual: true })) return;
+        this.searchPostOnScreen(post, btn);
       });
       return btn;
     }
@@ -4323,7 +4413,7 @@
     }
   }
 
-  globalThis.RTVisualSearch = Object.freeze({ VisualSearchController });
+  globalThis.RTVisualSearch = Object.freeze({ VisualSearchController, extractPostMedia, postStill, lensIcon, captureFrame, playedVideo, withFrame, SUPPORTED_POST_TYPES });
   if (globalThis.chrome?.runtime?.id && !globalThis.__rtVisualSearchTest) {
     globalThis.RTVisualSearchInstance = new VisualSearchController();
   }

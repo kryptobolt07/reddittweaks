@@ -872,7 +872,7 @@
           <input class="switch" type="checkbox" id="visual-search-post-menu" data-setting="visualSearchPostMenu" aria-describedby="visual-search-post-menu-desc">
         </div>
         <div class="setting-row" data-requires="visual-search" data-level="2">
-          <div class="setting-copy"><label for="visual-search-media-button">Lens on images and videos</label><p id="visual-search-media-button-desc">A lens button on images, GIFs, videos and embedded videos searches with that picture (clips use their still).</p></div>
+          <div class="setting-copy"><label for="visual-search-media-button">Lens on images and videos</label><p id="visual-search-media-button-desc">A lens button on images, GIFs, videos and embedded videos searches with that picture. A video that has played is searched with the frame it is on; embeds use their still.</p></div>
           <input class="switch" type="checkbox" id="visual-search-media-button" data-setting="visualSearchMediaButton" aria-describedby="visual-search-media-button-desc">
         </div>
         <div class="setting-row" data-requires="visual-search" data-level="2">
@@ -887,6 +887,52 @@
             <button type="button" role="menuitemradio" data-value="viewer" data-short="Viewer" aria-checked="false">Open in full-screen viewer</button>
             <button type="button" role="menuitemradio" data-value="inline" data-short="Play here" aria-checked="false">Play clips in the grid</button>
           </div>
+        </div>
+        <div class="setting-row" data-keywords="reverse image search google lens bing yandex tineye saucenao trace.moe find source original picture">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4.6 2.5h10.8a2.1 2.1 0 0 1 2.1 2.1v4.1h-1.8V4.6a.3.3 0 0 0-.3-.3H4.6a.3.3 0 0 0-.3.3v10.8c0 .17.13.3.3.3h4.1v1.8H4.6a2.1 2.1 0 0 1-2.1-2.1V4.6a2.1 2.1 0 0 1 2.1-2.1Zm9.5 7.5a3.6 3.6 0 0 1 3 5.58l1.64 1.63a.9.9 0 1 1-1.27 1.27l-1.63-1.63A3.6 3.6 0 1 1 14.1 10Zm0 1.8a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z"/></svg></span>
+          <div class="setting-copy"><label for="reverse-image-search">Reverse image search</label><p id="reverse-image-search-desc">Look up a post’s picture on Google Lens, Bing, Yandex, TinEye and others from its ⋯ menu or a lens on it. The site you pick opens in a new tab and gets the picture’s address; nothing is sent before.</p></div>
+          <input class="switch" type="checkbox" id="reverse-image-search" data-setting="reverseImageSearch" aria-describedby="reverse-image-search-desc">
+        </div>
+        <div class="drawer-section" data-surfaces="switches" data-sites data-requires="reverse-image-search" data-level="2" data-keywords="google lens bing yandex tineye saucenao trace.moe providers sites engines">
+          <button id="reverse-sites-toggle" class="drawer-toggle" type="button" aria-expanded="false" aria-controls="reverse-sites">
+            <span class="drawer-copy">
+              <span class="drawer-title">Choose sites <span id="reverse-sites-badge" class="badge badge-accent"></span></span>
+              <span class="drawer-subtitle">Google Lens, Bing, Yandex, TinEye, SauceNAO &amp; trace.moe</span>
+            </span>
+            <svg class="drawer-chevron" aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg>
+          </button>
+          <div id="reverse-sites" class="drawer-body" data-open="false">
+            <div class="drawer-inner" inert>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-google">Google Lens</label><p id="reverse-google-desc">lens.google.com. Similar pictures, products and places.</p></div>
+                <input class="switch" type="checkbox" id="reverse-google" data-setting="reverseGoogle" data-count="exclude" aria-describedby="reverse-google-desc">
+              </div>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-bing">Bing Visual Search</label><p id="reverse-bing-desc">bing.com. Similar pictures and pages with this one.</p></div>
+                <input class="switch" type="checkbox" id="reverse-bing" data-setting="reverseBing" data-count="exclude" aria-describedby="reverse-bing-desc">
+              </div>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-yandex">Yandex Images</label><p id="reverse-yandex-desc">yandex.com. Strong on faces and places.</p></div>
+                <input class="switch" type="checkbox" id="reverse-yandex" data-setting="reverseYandex" data-count="exclude" aria-describedby="reverse-yandex-desc">
+              </div>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-tineye">TinEye</label><p id="reverse-tineye-desc">tineye.com. Finds the same picture elsewhere, not similar ones.</p></div>
+                <input class="switch" type="checkbox" id="reverse-tineye" data-setting="reverseTineye" data-count="exclude" aria-describedby="reverse-tineye-desc">
+              </div>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-saucenao">SauceNAO</label><p id="reverse-saucenao-desc">saucenao.com. Art, manga and anime.</p></div>
+                <input class="switch" type="checkbox" id="reverse-saucenao" data-setting="reverseSaucenao" data-count="exclude" aria-describedby="reverse-saucenao-desc">
+              </div>
+              <div class="setting-row" data-requires="reverse-image-search" data-detail>
+                <div class="setting-copy"><label for="reverse-tracemoe">trace.moe</label><p id="reverse-tracemoe-desc">trace.moe. Which anime and scene a screenshot is from.</p></div>
+                <input class="switch" type="checkbox" id="reverse-tracemoe" data-setting="reverseTracemoe" data-count="exclude" aria-describedby="reverse-tracemoe-desc">
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="lens button image video media">
+          <div class="setting-copy"><label for="reverse-lens">Lens for these sites</label><p id="reverse-lens-desc">A lens button on images and videos opens the list of sites. With Visual search’s lens on, the two share one.</p></div>
+          <input class="switch" type="checkbox" id="reverse-lens" data-setting="reverseLens" data-count="exclude" aria-describedby="reverse-lens-desc">
         </div>
       </section>
     </div>

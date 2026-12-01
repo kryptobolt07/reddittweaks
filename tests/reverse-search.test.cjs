@@ -1,0 +1,100 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const read=f=>fs.readFileSync('extension/'+f,'utf8');
+const pause=(ms=20)=>new Promise(r=>setTimeout(r,ms));
+const POST='<shreddit-post id="t3_abc" post-type="image" permalink="/r/pics/comments/abc/x/" post-title="T" content-href="https://i.redd.it/abcdefgh12345.jpg"><shreddit-post-overflow-menu post-id="t3_abc"><div slot="devvit-context-actions"></div></shreddit-post-overflow-menu><div slot="post-media-container"><div style="position:relative"><img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x"></div></div></shreddit-post>';
+function setup(html=POST,{phone=false}={}){
+  const dom=new JSDOM('<!doctype html><body><main><shreddit-feed>'+html+'</shreddit-feed></main></body>',{url:'https://www.reddit.com/r/pics/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window,D=W.document;
+  W.matchMedia=q=>({matches:phone && q.includes('767.98'),addEventListener(){},removeEventListener(){}});
+  W.__rtVisualSearchTest=true;W.__rtReverseSearchTest=true;
+  for(const f of ['post-model.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','reverse-search.js'])W.eval(read(f));
+  const tabs=[],controller=new W.RTReverseSearch.ReverseSearchController({observe:false,openTab:url=>tabs.push(url)});
+  return {W,D,R:W.RTReverseSearch,V:W.RTVisualSearch,controller,tabs,post:D.querySelector('shreddit-post'),menu:()=>D.querySelector('[data-rt-ui="reverse-menu"]'),rows:()=>[...D.querySelectorAll('[data-rt-ui="reverse-menu"] [role=menuitem]')]};
+}
+const row=(s,text)=>s.rows().find(r=>r.textContent.includes(text));
+
+test('a site gets the original picture’s address, never a signed preview of it when the original is known',()=>{
+  const {R}=setup();
+  assert.equal(R.publicImage('https://i.redd.it/abc123.png?x=1'),'https://i.redd.it/abc123.png');
+  assert.equal(R.publicImage('https://preview.redd.it/some-long-title-v0-abcdefgh12345.jpeg?width=640&amp;crop=smart&amp;s=sig'),'https://i.redd.it/abcdefgh12345.jpeg');
+  assert.equal(R.publicImage('https://preview.redd.it/abcdefgh12345.png?s=x'),'https://i.redd.it/abcdefgh12345.png');
+  assert.equal(R.publicImage('https://external-preview.redd.it/AbC_x-1.png?format=png&s=x'),'https://external-preview.redd.it/AbC_x-1.png?format=png&s=x','signed addresses elsewhere are kept whole');
+  for(const bad of ['http://i.redd.it/a.png','https://u:p@i.redd.it/a.png','https://i.redd.it:8443/a.png','data:image/png;base64,x','javascript:alert(1)','',null])assert.equal(R.publicImage(bad),'',String(bad));
+});
+test('every site is https, encodes the address and is chosen by its own setting',()=>{
+  const {R}=setup(),image='https://i.redd.it/a&b=c.png';
+  for(const p of R.PROVIDERS){const url=new URL(p.url(image));assert.equal(url.protocol,'https:');assert.ok([...url.searchParams.values()].some(v=>v===image || v==='imgurl:'+image),p.key);}
+  assert.deepEqual([...R.providersFor({})].map(p=>p.key),['google','bing','yandex','tineye']);
+  assert.deepEqual([...R.providersFor({reverseGoogle:false,reverseTracemoe:true})].map(p=>p.key),['bing','yandex','tineye','tracemoe']);
+});
+test('off: no lens, no menu row, and the lens of Visual search is told to carry on by itself',()=>{
+  const s=setup();s.controller.configure({});s.controller.syncLenses===undefined || assert.equal(s.controller.lens,false);
+  assert.equal(s.controller.open(s.post,s.post),false);assert.equal(s.menu(),null);assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
+  s.controller.configure({reverseImageSearch:true,reverseGoogle:false,reverseBing:false,reverseYandex:false,reverseTineye:false});assert.equal(s.controller.enabled,false,'no site chosen');
+});
+test('the lens opens the list, a press on a site opens it in a new tab at once, and nothing is sent before',async()=>{
+  const s=setup();s.controller.configure({reverseImageSearch:true});await pause(40);
+  const lens=s.D.querySelector('[data-rt-ui="reverse-lens"]');assert.ok(lens);s.controller.syncLenses();assert.equal(s.D.querySelectorAll('[data-rt-ui="reverse-lens"]').length,1);
+  let opened=0;s.post.addEventListener('click',()=>opened++);lens.click();
+  assert.deepEqual(s.rows().map(r=>r.textContent),['Google Lens','Bing Visual Search','Yandex Images','TinEye']);assert.equal(s.tabs.length,0);assert.equal(opened,0);
+  row(s,'TinEye').click();assert.deepEqual(s.tabs,['https://tineye.com/search?url='+encodeURIComponent('https://i.redd.it/abcdefgh12345.jpg')]);assert.equal(s.menu(),null);
+  lens.click();lens.click();assert.equal(s.menu(),null,'pressed again, it closes');
+  lens.click();s.menu().dispatchEvent(new s.W.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(s.menu(),null);
+  lens.click();s.D.body.dispatchEvent(new s.W.Event('pointerdown',{bubbles:true}));assert.equal(s.menu(),null);
+});
+test('one lens: Visual search draws it when its own is on; turning this off takes ours away',async()=>{
+  const s=setup();s.controller.configure({reverseImageSearch:true,visualSearch:true,visualSearchMediaButton:true});await pause(40);assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
+  s.controller.configure({reverseImageSearch:true});await pause(40);assert.ok(s.D.querySelector('[data-rt-ui="reverse-lens"]'));
+  s.controller.configure({reverseImageSearch:true,reverseLens:false});assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
+});
+test('the ⋯ menu gets one row, for the post it belongs to, and none on blurred or text posts',async()=>{
+  const s=setup(POST+POST.replaceAll('abc"','xyz"').replace('t3_abc','t3_xyz').replace('post-type="image"','post-type="text"')),menu=s.post.querySelector('shreddit-post-overflow-menu');
+  s.controller.configure({reverseImageSearch:true});
+  const press=target=>s.controller.handleMenu({type:'pointerdown',composedPath:()=>[target]});
+  press(menu);press(menu);const item=menu.querySelectorAll('[data-rt-ui="reverse-menu-action"]');assert.equal(item.length,1);
+  item[0].querySelector('[role=menuitem]').click();assert.ok(s.menu());s.controller.close(false);
+  item[0].dataset.rtReversePost='t3_other';press(menu);assert.equal(menu.querySelector('[data-rt-ui="reverse-menu-action"]').dataset.rtReversePost,'t3_abc','a row left from another post is replaced');
+  const text=s.D.querySelectorAll('shreddit-post')[1].querySelector('shreddit-post-overflow-menu');press(text);assert.equal(text.querySelector('[data-rt-ui="reverse-menu-action"]'),null);
+  s.controller.configure({});assert.equal(s.D.querySelector('[data-rt-ui="reverse-menu-action"]'),null);
+});
+// A player on a frame: jsdom has no media, so the video, the canvas and the second video are stand-ins.
+function video(s,{time=12.5,ready=4,tainted=false,src='https://packaged-media.redd.it/v1/pb/m2-res_480p.mp4'}={}){
+  const player=s.D.createElement('shreddit-player'),v=s.D.createElement('video');player.attachShadow({mode:'open'}).append(v);player.setAttribute('poster','https://preview.redd.it/clipposter12.jpg?s=x');
+  for(const [k,val] of Object.entries({readyState:ready,videoWidth:1920,videoHeight:1080,currentTime:time,currentSrc:src}))Object.defineProperty(v,k,{value:val,configurable:true});
+  const box=s.post.querySelector('[slot=post-media-container]>div');box.replaceChildren(player);s.post.setAttribute('post-type','video');s.post.removeAttribute('content-href');
+  const drawn=[];s.W.HTMLCanvasElement.prototype.getContext=()=>({drawImage:(source,x,y,w,h)=>drawn.push([source,w,h])});
+  s.W.HTMLCanvasElement.prototype.toDataURL=()=>{if(tainted && drawn.at(-1)[0]===v)throw Error('tainted');return 'data:image/jpeg;base64,QUJD';};
+  return {v,drawn};
+}
+test('a video that has played is searched with the frame it is on; before that, with its thumbnail',async()=>{
+  const s=setup(),{drawn}=video(s);
+  const frame=await s.V.captureFrame(s.post);assert.deepEqual({...frame},{url:'data:image/jpeg;base64,QUJD',time:12.5});assert.deepEqual(drawn[0].slice(1),[960,540],'kept small');
+  const media=s.V.withFrame(s.V.extractPostMedia(s.post),frame);assert.equal(media.part,'f'+(12500).toString(36));assert.equal(media.fallbackImageUrl,frame.url);
+  const fresh=setup();video(fresh,{time:0});assert.equal(await fresh.V.captureFrame(fresh.post),null);assert.equal(fresh.V.extractPostMedia(fresh.post).fallbackImageUrl,'https://preview.redd.it/clipposter12.jpg?s=x');
+});
+test('a plain MP4 a canvas may not read is read through a second video at the same moment; failing that, the thumbnail',async()=>{
+  for(const works of [true,false]){
+    const s=setup(),{drawn}=video(s,{tainted:true}),made=[],create=s.D.createElement.bind(s.D);
+    s.D.createElement=(tag,...rest)=>{const el=create(tag,...rest);if(tag==='video'){made.push(el);el.load=()=>{};Object.defineProperty(el,'videoWidth',{value:1280});Object.defineProperty(el,'videoHeight',{value:720});Object.defineProperty(el,'duration',{value:60});Object.defineProperty(el,'src',{set(u){el.from=u;setTimeout(()=>{if(!works){el.dispatchEvent(new s.W.Event('error'));return;}el.dispatchEvent(new s.W.Event('loadedmetadata'));el.dispatchEvent(new s.W.Event('seeked'));},0);}});}return el;};
+    const frame=await s.V.captureFrame(s.post);
+    assert.equal(made[0].crossOrigin,'anonymous');assert.equal(made[0].from,'https://packaged-media.redd.it/v1/pb/m2-res_480p.mp4');assert.equal(made[0].muted,true);
+    if(works){assert.equal(made[0].currentTime,12.5);assert.equal(frame.url,'data:image/jpeg;base64,QUJD');assert.equal(drawn.at(-1)[0],made[0]);}else assert.equal(frame,null);
+  }
+});
+test('the list on a playing video: this frame or the thumbnail, the frame as it was when the list opened',async()=>{
+  const s=setup(),{v}=video(s),searched=[];s.W.RTVisualSearchInstance={enabled:true,searchFromPost:m=>searched.push(m)};
+  s.controller.configure({reverseImageSearch:true,visualSearch:true});s.controller.open(s.post,s.post);
+  assert.deepEqual(s.rows().slice(0,2).map(r=>r.textContent),['Visual search: this frame','Visual search: thumbnail']);assert.match(s.menu().textContent,/get the video’s thumbnail/);
+  Object.defineProperty(v,'currentTime',{value:20,configurable:true});row(s,'this frame').click();await pause();
+  assert.equal(searched[0].part,'f'+(12500).toString(36));
+  s.controller.open(s.post,s.post);row(s,'thumbnail').click();assert.equal(searched[1].part,undefined);assert.match(searched[1].fallbackImageUrl,/clipposter12/);
+  s.controller.open(s.post,s.post);row(s,'Google').click();assert.equal(s.tabs[0],'https://lens.google.com/uploadbyurl?url='+encodeURIComponent('https://i.redd.it/clipposter12.jpg'));
+});
+test('phones: the list is a sheet',()=>{
+  const s=setup(POST,{phone:true}),sheets=[];s.W.eval('globalThis.RTReverseSearch=undefined');s.W.RTFeedSheet={open:o=>{const rows=[];o.build(s.D.createElement('div'),{row:r=>rows.push(r)});sheets.push({title:o.title,rows});}};s.W.eval(read('reverse-search.js'));
+  const tabs=[],c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,openTab:u=>tabs.push(u)});c.configure({reverseImageSearch:true});c.open(s.post,s.post);
+  assert.deepEqual(sheets[0].rows.map(r=>r.label),['Google Lens','Bing Visual Search','Yandex Images','TinEye']);sheets[0].rows[2].onSelect();assert.match(tabs[0],/^https:\/\/yandex\.com\//);assert.equal(s.D.querySelector('[data-rt-ui="reverse-menu"]'),null);
+});

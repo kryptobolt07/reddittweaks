@@ -1741,3 +1741,37 @@ test('an upload started from another page is dropped when its panel is closed or
     assert.equal(navigated, '', leave);
   }
 });
+
+test('a frame is uploaded from the page itself: nothing is fetched for it, and leaving first drops it', async t => {
+  const { W, D, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/vid1/f9n8' });
+  W.sessionStorage.setItem('rt-visual-seed:pics/vid1/f9n8', JSON.stringify({ subreddit: 'pics', postId: 'vid1', part: 'f9n8', title: 'A clip', fallbackImageUrl: 'data:image/jpeg;base64,QUJD', autoUpload: true }));
+  const prepared = [], fetched = [];
+  W.fetch = async url => { fetched.push(String(url)); throw new TypeError('no'); };
+  W.URL.revokeObjectURL = () => {};
+  controller.prepareImage = async blob => { prepared.push([blob.type, blob.size]); return { dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' }; };
+  await controller.ready;
+  await flush();
+  assert.deepEqual(prepared, [['image/jpeg', 3]]);
+  assert.deepEqual(fetched, []);
+  assert.equal(sent.some(m => m.action === 'resolve-post' || m.action === 'fetch-still'), false);
+  assert.equal(sent.filter(m => m.action === 'upload-image').length, 1);
+
+  const feed = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
+  await feed.controller.ready;
+  feed.controller.sync();
+  const post = feed.D.querySelector('shreddit-post'), went = [];
+  post.setAttribute('post-type', 'video');
+  const player = feed.D.createElement('shreddit-player'), video = feed.D.createElement('video');
+  player.attachShadow({ mode: 'open' }).append(video);
+  for (const [k, v] of Object.entries({ readyState: 4, videoWidth: 640, videoHeight: 360, currentTime: 3 })) Object.defineProperty(video, k, { value: v });
+  post.querySelector('[slot="post-media-container"] > div').replaceChildren(player);
+  feed.W.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+  feed.W.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,QUJD';
+  feed.controller.searchFromPost = m => went.push(m.part);
+  await feed.controller.searchPostOnScreen(post);
+  assert.deepEqual(went, ['f' + (3000).toString(36)]);
+  const late = feed.controller.searchPostOnScreen(post);
+  feed.W.history.pushState({}, '', '/r/aww/');
+  await late;
+  assert.equal(went.length, 1, 'gone elsewhere while it was read');
+});

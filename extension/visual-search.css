@@ -1215,6 +1215,42 @@ dialog.rt-vs-viewer::backdrop {
   }
 }
 
+.rt-vs-media-lens[data-busy] {
+  opacity: .6;
+  pointer-events: none;
+}
+
+/* Where a picture can be searched (reverse-search.js), in the extension's own menu. */
+.rt-reverse-menu {
+  z-index: 2147482000;
+  min-width: 240px;
+}
+
+.rt-reverse-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rt-reverse-lead > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.rt-reverse-menu .rt-inline-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.rt-reverse-note {
+  margin: 0;
+  padding: 8px 16px 10px;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 12px;
+  line-height: 16px;
+}
+
 /* Touch: a clip can be pressed and held to preview it, so the long press must not select text or open the link menu. */
 @media (hover: none) {
   [data-rt-ui="visual-search"] .rt-vs-media {

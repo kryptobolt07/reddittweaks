@@ -424,7 +424,7 @@ test('Raffles is a setting, off until chosen; Home has no card for it, and each 
 
 test('accurate counters: active booleans + overridden selectors, excluding historyLimit, clickAudio, actions, and hidden device cards',async t=>{
   const p=popup(t,{tabs:redditTab,touch:false});await settle();const doc=p.w.document;
-  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 49 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
+  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 50 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
   doc.getElementById('manage-features').click();assert.equal(doc.getElementById('panel-settings').hidden,false);
   const count=id=>doc.querySelector('[aria-labelledby="'+id+'"] .group-count').textContent;
   assert.equal(count('feeds-heading'),'5 of 8 on');
@@ -433,13 +433,13 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   assert.equal(count('videos-heading'),'Default');
   assert.equal(count('profiles-heading'),'3 of 6 on');
   assert.equal(count('archive-heading'),'0 of 4 on');
-  assert.equal(count('visual-search-heading'),'0 of 5 on');
+  assert.equal(count('visual-search-heading'),'0 of 6 on');
 
   // Numeric History length dropdown does NOT change Profiles & History or Home counts.
   doc.getElementById('history-limit').click();
   doc.querySelector('#history-limit-menu [data-value="500"]').click();await settle();
   assert.equal(count('profiles-heading'),'3 of 6 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 49 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 50 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow=doc.getElementById('click-audio').closest('.setting-row');
@@ -448,7 +448,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#media-click-action-menu [data-value="inline"]').click();await settle();
   assert.equal(clickAudioRow.hidden,false);
   assert.equal(count('videos-heading'),'1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 49 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 50 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden,false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();await settle();
@@ -473,11 +473,11 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   // Enabling Archive turns on Archive + already-checked restoreDeletedContent (+2).
   const archive=doc.getElementById('archive-discovery');archive.checked=true;archive.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(count('archive-heading'),'2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'13 of 49 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'13 of 50 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob=popup(t,{tabs:redditTab,touch:true});await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'10 of 56 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'10 of 57 active');
   assert.equal(mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,'1 of 8 on');
 });
 
@@ -714,7 +714,7 @@ test('Visual Search defaults off, asks for infini.wtf access when turned on, and
   assert.equal(p.state['rt-settings-v1'].visualSearch,true);
   assert.equal(postMenuRow.hidden,false);
   assert.equal(clickRow.hidden,false);
-  assert.equal(doc.querySelector('[aria-labelledby="visual-search-heading"] .group-count').textContent,'2 of 5 on');
+  assert.equal(doc.querySelector('[aria-labelledby="visual-search-heading"] .group-count').textContent,'2 of 6 on');
 
   toggle.checked=false;toggle.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(permRequests,1,'turning it off asks nothing');
@@ -1016,7 +1016,9 @@ const SURFACES={'smooth':['smooth-feeds','4 of 5 on'],'unread-badge':['unread-fe
 const everything={unreadComments:true,contentMuting:true,signedOutSearch:true,historyNsfw:true};
 test('every setting that covers several regions uses the same Choose surfaces list, closed, under its setting',async t=>{
   const p=popup(t,{openTab:'settings',touch:true,settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id);
-  const drawers=[...doc.querySelectorAll('.drawer-section[data-surfaces]')];
+  const drawers=[...doc.querySelectorAll('.drawer-section[data-surfaces]:not([data-sites])')];
+  // The reverse search sites are the same list under another name.
+  assert.equal(doc.querySelector('[data-sites] .drawer-title').firstChild.textContent.trim(),'Choose sites');assert.equal(doc.querySelectorAll('[data-sites] .setting-row .switch').length,6);
   assert.deepEqual(drawers.map(d=>d.querySelector('.drawer-body').id).sort(),[...Object.keys(SURFACES),'nav'].map(n=>n+'-surfaces').sort());
   const shape=drawer=>[...drawer.querySelectorAll('.drawer-toggle,.drawer-copy,.drawer-title,.drawer-title>.badge,.drawer-subtitle,.drawer-chevron,.drawer-body>.drawer-inner')].map(n=>n.getAttribute('class')).join(' ');
   for(const drawer of drawers){
@@ -1031,7 +1033,7 @@ test('every setting that covers several regions uses the same Choose surfaces li
   const words=name=>[...el(name+'-surfaces').querySelectorAll('label')].map(l=>l.firstChild.textContent.trim());
   assert.deepEqual(words('unread-badge'),['Home, Popular & All','Subreddits','Profiles','Search results']);assert.deepEqual(words('unread-mark'),words('unread-badge'));assert.deepEqual(words('smooth').slice(0,4),words('unread-badge'));assert.deepEqual(words('mute'),[...words('unread-badge'),'Comment threads']);
   // No setting offers its regions any other way.
-  for(const row of doc.querySelectorAll('#panel-settings [data-setting],#panel-settings [data-choice]'))if(/(Home|Subreddits|Profiles|Search|Community|Overview)$/.test(row.dataset.setting || row.dataset.choice) && !/^(visual|chat|signedOutSearch|blockedProfiles|collapse)/.test(row.dataset.setting || row.dataset.choice))assert.ok(row.closest('.drawer-section[data-surfaces]'),row.id);
+  for(const row of doc.querySelectorAll('#panel-settings [data-setting],#panel-settings [data-choice]'))if(/(Home|Subreddits|Profiles|Search|Community|Overview)$/.test(row.dataset.setting || row.dataset.choice) && !/^(visual|reverse|chat|signedOutSearch|blockedProfiles|collapse)/.test(row.dataset.setting || row.dataset.choice))assert.ok(row.closest('.drawer-section[data-surfaces]'),row.id);
 });
 test('Choose surfaces: a choice is saved and counted, and the list goes with its setting',async t=>{
   const p=popup(t,{openTab:'settings',settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id),drawer=name=>el(name+'-surfaces').closest('.drawer-section'),kept=()=>p.state['rt-settings-v1'];
