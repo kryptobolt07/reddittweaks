@@ -1,3 +1,13 @@
+# 0.69.1 preview
+
+- **Firefox: no more “Public comments: NetworkError when attempting to fetch resource.”** Profiles showed it because the page could not tell it was running in Firefox and still sent a signed-out search Reddit refuses. No signed-out request is made there now, by any feature.
+- **Firefox: the signed-out options work with the archive, as far as they can.** With **Use the archive** on, **View profiles that blocked you** is a real switch: a profile Reddit says nobody has is looked up in the archive and opens from there, without calling it banned or blocked, which can’t be told apart. **Posts and comments by people who blocked you** and **Signed-out comment search** show as partly on and say what covers them. With the archive off, each says what it needs, with a link.
+- **Chrome:** a signed-out search that fails as a network error (a redirect) is read the same way as one refused with 403.
+- **Removed:** the rest of a Firefox workaround shipped from 0.58.0 to 0.67.7, which could not work: its client code and a Referer rule for requests nothing makes any more.
+- **Correction:** 0.68.0 and 0.69.0 said Firefox made no signed-out request. It did.
+- **The popup always opens on Home**, as browser popups normally do, instead of on the tab it was last closed on.
+- **Patch increment.** Fixes and clearer options; no new setting. All 2,630 tests passed. Not run in a browser.
+
 # 0.69.0 preview
 
 - **Volume memory works in embedded players.** A change you make inside YouTube or Vimeo is remembered, and in every player with Direct embed controls. Players take the remembered volume or mute once, when they start, so your own change on one is no longer overwritten on its next play. Dragging to 0 is remembered as muted. Vimeo is no longer forced to 100%. Other open tabs take the new value.
