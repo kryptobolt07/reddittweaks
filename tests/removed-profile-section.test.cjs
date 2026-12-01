@@ -132,16 +132,37 @@ test('a card filtered out while swapped for a placeholder hides that placeholder
  s.d.listState.items.get('t1_reply').removal={...s.d.listState.items.get('t1_reply').removal,removed:false,state:'visible'};s.d.renderOwnList();assert.equal(placeholder.hidden,true,'no blank box is left for a card that is no longer listed');
 });
 
-test('Removed → Downvoted: Removed stays selected until the page is replaced; Hidden, whose address Removed uses, never lights up',async t=>{
+test('Removed → Downvoted: Downvoted is selected at once, as Reddit does; Hidden, whose address Removed uses, never lights up',async t=>{
  const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
  const group=D.querySelector('#profile-feed-tabgroup'),tab=name=>group.querySelector('a[href="/user/Example/'+name+'"]'),lit=()=>[...group.querySelectorAll(':scope>a')].filter(a=>a.classList.contains('tab-selected') || a.hasAttribute('faceplate-tab-selected')).map(a=>a.dataset.rtUi || a.getAttribute('href'));
- assert.deepEqual(lit(),['removed-tab']);const page=group.getAttribute('pageindex');
- // Reddit marks the pressed tab, then changes the address, then (later) the page.
+ assert.deepEqual(lit(),['removed-tab']);
  tab('downvoted/').toggleAttribute('faceplate-tab-selected',true);await flush();
  s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();await flush();
- assert.deepEqual(lit(),['removed-tab']);assert.equal(group.getAttribute('pageindex'),page,'the strip is not told to go to Hidden');assert.equal(s.d.feed.isConnected,true);
+ assert.deepEqual(lit(),['/user/Example/downvoted/']);assert.equal(group.getAttribute('pageindex'),'8','the strip is not sent to Hidden');
+ assert.equal(s.d.feed.isConnected,true,'Removed itself stays on screen until Downvoted is there');assert.equal(D.querySelector('#original-feed').hidden,true);
  const main=D.createElement('main');main.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];D.querySelector('main').replaceWith(main);s.d.scan();await flush();
- const fresh=D.querySelector('#profile-feed-tabgroup');assert.equal(fresh.querySelector('[data-rt-ui="removed-tab"]').classList.contains('tab-selected'),false);assert.equal(s.d.removedTabSelection,null);
+ assert.equal(D.querySelector('[data-rt-ui="removed-tab"]').classList.contains('tab-selected'),false);assert.equal(s.d.removedTabSelection,null);assert.equal(main.querySelector('#original-feed').hidden,false);
+});
+test('a tab strip that keeps answering back never keeps the page from drawing a frame',async t=>{
+ const s=await setup(t),D=s.W.document,group=D.querySelector('#profile-feed-tabgroup'),hidden=group.querySelector('a[href="/user/Example/hidden/"]');
+ let answers=0;const native=new s.W.MutationObserver(()=>{if(!hidden.hasAttribute('faceplate-tab-selected') && answers<5000){answers++;hidden.toggleAttribute('faceplate-tab-selected',true);}});native.observe(hidden,{attributes:true});
+ hidden.toggleAttribute('faceplate-tab-selected',true);let rounds=0;for(let i=0;i<40;i++)await Promise.resolve();rounds=answers;native.disconnect();
+ assert.ok(rounds<40,'rounds in one go: '+rounds);
+});
+test('a list Reddit draws itself stays on screen until Removed’s page is there',async t=>{
+ const s=await setup(t,{path:'/user/Example/downvoted/'}),D=s.W.document;
+ s.W.history.pushState({},'','/user/Example/hidden/?rt_view=removed');s.d.scan();
+ assert.equal(D.querySelector('#original-feed').hidden,false);assert.ok(!s.d.context);
+ const main=D.createElement('main');main.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];D.querySelector('main').replaceWith(main);s.d.scan();
+ assert.equal(s.d.context?.list,'removed');assert.equal(main.querySelector('#original-feed').hidden,true);
+ s.d.outgoingHoldMs=30;const same=await setup(t,{path:'/user/Example/downvoted/'});same.d.outgoingHoldMs=30;same.W.history.pushState({},'','/user/Example/hidden/?rt_view=removed');same.d.scan();await new Promise(r=>setTimeout(r,80));assert.equal(same.d.context?.list,'removed','not for ever');
+});
+test('a new tab strip gets Removed and the old strip’s position before it is drawn',async t=>{
+ const s=await setup(t,{path:'/user/Example/downvoted/'}),D=s.W.document,fresh=()=>{const main=D.createElement('main');main.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];const group=main.querySelector('#profile-feed-tabgroup'),root=group.attachShadow({mode:'open'});root.innerHTML='<div class="tablist"></div>';const list=root.firstChild;let at=0;Object.defineProperty(list,'scrollLeft',{get:()=>at,set:v=>{at=v;}});list.scrollTo=o=>{at=o.left;};return {main,list};};
+ const frame=()=>new Promise(r=>s.W.requestAnimationFrame(()=>s.W.requestAnimationFrame(r)));
+ const a=fresh();D.querySelector('main').replaceWith(a.main);s.d.syncTabStrip();await frame();assert.ok(a.main.querySelector('[data-rt-ui="removed-tab"]'));
+ a.list.scrollLeft=309;a.list.dispatchEvent(new s.W.Event('scroll'));
+ const b=fresh();D.querySelector('main').replaceWith(b.main);s.d.syncTabStrip();assert.ok(b.main.querySelector('[data-rt-ui="removed-tab"]'),'in the same checkpoint');await frame();assert.equal(b.list.scrollLeft,309);
 });
 test('Removed → Downvoted in the same tab strip selects Downvoted, not what Reddit had painted when Removed opened',async t=>{
  const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
