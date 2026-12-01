@@ -102,7 +102,9 @@
         "subreddit-archive.css",
         "download-media.css",
         "visual-search.css",
-        "comment-ergonomics.css"
+        "comment-ergonomics.css",
+        "unread-comments.css",
+        "content-mute.css"
       ]
     },
     {
@@ -138,6 +140,10 @@
         "smooth-scroll.js",
         "comment-ergonomics-model.js",
         "comment-ergonomics.js",
+        "mute-model.js",
+        "content-mute.js",
+        "thread-visits-model.js",
+        "unread-comments.js",
         "embed-player-hosts.js",
         "video-overlay.js",
         "video-control.js",

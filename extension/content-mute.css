@@ -1,0 +1,154 @@
+/* Local Keyword & Content Muting styles (Desktop + Phone Web).
+   Zero scroll gaps: hides muted feed articles AND their immediately following <hr> dividers. */
+
+[data-rt-muted="true"] {
+  display: none !important;
+}
+
+article[data-rt-muted="true"] + hr,
+[data-testid="search-sdui-post"][data-rt-muted="true"] + hr {
+  display: none !important;
+}
+
+/* Peek mode: temporarily reveal muted posts & comments with clear visual framing */
+html[data-rt-mute-peek="true"] [data-rt-muted="true"] {
+  display: block !important;
+  opacity: 0.68;
+  outline: 1.5px dashed var(--color-neutral-border-strong, rgba(128, 128, 128, 0.55));
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+html[data-rt-mute-peek="true"] article[data-rt-muted="true"] + hr {
+  display: block !important;
+}
+
+/* Placeholder mode for muted comments: hide only this comment's own body & actionRow,
+   preserving #comment-children when muteCommentReplies === "keep". */
+shreddit-comment[data-rt-muted-comment="placeholder"] > details > .comment-main-grid > .col-start-2 > [slot="comment"],
+shreddit-comment[data-rt-muted-comment="placeholder"] > details > .comment-main-grid > .col-start-2 > [slot="actionRow"],
+shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="comment"],
+shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
+  display: none !important;
+}
+
+.rt-mute-comment-placeholder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--color-neutral-border, rgba(128, 128, 128, 0.35));
+  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.08));
+  color: var(--color-neutral-content-weak, #5c6c74);
+  font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.rt-mute-inline-btn {
+  appearance: none;
+  padding: 2px 9px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--color-neutral-border, rgba(128, 128, 128, 0.35));
+  background: var(--color-neutral-background, transparent);
+  color: var(--color-neutral-content-strong, var(--color-neutral-content, inherit));
+  font: 600 12px/1.2 inherit;
+  cursor: pointer;
+}
+
+.rt-mute-inline-btn:hover {
+  background: var(--color-neutral-background-hover, rgba(128, 128, 128, 0.16));
+}
+
+.rt-mute-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.14));
+  color: var(--color-neutral-content-weak, #5c6c74);
+  border: 1px solid var(--color-neutral-border-weak, rgba(128, 128, 128, 0.25));
+  white-space: nowrap;
+}
+
+/* "N muted · Show" peek bar on feeds and comment threads */
+.rt-mute-peek-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-neutral-border-weak, rgba(128, 128, 128, 0.28));
+  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.08));
+  color: var(--color-neutral-content-weak, #5c6c74);
+  font: 500 12.5px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.rt-mute-peek-bar[data-active="true"] {
+  border-color: var(--color-brand-background, #d93900);
+  color: var(--color-neutral-content-strong, var(--color-neutral-content, inherit));
+}
+
+/* Non-destructive banner when opening a direct link to a post matching a mute rule */
+.rt-mute-open-post-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-neutral-border, rgba(128, 128, 128, 0.35));
+  background: var(--color-neutral-background-weak, rgba(128, 128, 128, 0.1));
+  color: var(--color-neutral-content, inherit);
+  font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Quick-mute undo toast */
+.rt-mute-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px) + 14px);
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: var(--color-neutral-content-strong, #181c1f);
+  color: var(--color-neutral-background, #fff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font: 500 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.rt-mute-toast-undo {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--color-brand-background, #d93900);
+  color: #fff;
+  font: 700 12px/1.2 inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .rt-mute-peek-bar {
+    margin: 6px 12px 8px;
+  }
+  .rt-mute-open-post-banner {
+    margin: 8px 12px;
+  }
+}

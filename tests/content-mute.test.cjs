@@ -1,0 +1,346 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
+
+const EXT = path.join(__dirname, '..', 'extension');
+const postModelSrc = fs.readFileSync(path.join(EXT, 'post-model.js'), 'utf8');
+const ergModelSrc = fs.readFileSync(path.join(EXT, 'comment-ergonomics-model.js'), 'utf8');
+const muteModelSrc = fs.readFileSync(path.join(EXT, 'mute-model.js'), 'utf8');
+const muteBrokerSrc = fs.readFileSync(path.join(EXT, 'mute-broker.js'), 'utf8');
+const contentMuteSrc = fs.readFileSync(path.join(EXT, 'content-mute.js'), 'utf8');
+
+function loadMuteModel() {
+  const ctx = vm.createContext({ URL, URLSearchParams, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON });
+  ctx.globalThis = ctx;
+  vm.runInContext(muteModelSrc, ctx);
+  return ctx.RTMuteModel;
+}
+
+function makePost(doc, { id, title, author = 'alice', sub = 'movies', domain = 'self.movies', flair = '', body = '' }) {
+  const article = doc.createElement('article');
+  const post = doc.createElement('shreddit-post');
+  post.id = id;
+  post.setAttribute('post-title', title);
+  post.setAttribute('author', author);
+  post.setAttribute('subreddit-name', sub);
+  post.setAttribute('subreddit-prefixed-name', 'r/' + sub);
+  post.setAttribute('domain', domain);
+  if (flair) {
+    const fl = doc.createElement('shreddit-post-flair');
+    fl.setAttribute('slot', 'post-flair');
+    fl.textContent = flair;
+    post.append(fl);
+  }
+  if (body) {
+    const bd = doc.createElement('shreddit-post-text-body');
+    bd.setAttribute('slot', 'text-body');
+    bd.textContent = body;
+    post.append(bd);
+  }
+  article.append(post);
+  return { article, post };
+}
+
+function makeComment(doc, { thingid, author = 'bob', depth = 0, body = 'Normal comment', sub = 'movies', open = true }) {
+  const c = doc.createElement('shreddit-comment');
+  c.setAttribute('thingid', thingid);
+  c.setAttribute('author', author);
+  c.setAttribute('depth', String(depth));
+  c.setAttribute('permalink', `/r/${sub}/comments/p1/comment/${thingid.replace(/^t1_/, '')}/`);
+  const details = doc.createElement('details');
+  if (open) { details.open = true; details.setAttribute('open', ''); }
+  const summary = doc.createElement('summary');
+  summary.innerHTML = `<div slot="commentMeta"><span>${author}</span></div>`;
+  const grid = doc.createElement('div');
+  grid.className = 'comment-main-grid';
+  const bodyCol = doc.createElement('div');
+  bodyCol.className = 'min-w-0 col-start-2';
+  const bodySlot = doc.createElement('div');
+  bodySlot.setAttribute('slot', 'comment');
+  bodySlot.textContent = body;
+  bodyCol.append(bodySlot);
+  const actionCol = doc.createElement('div');
+  actionCol.className = 'min-w-0 col-start-2';
+  actionCol.innerHTML = '<div slot="actionRow">Reply</div>';
+  const children = doc.createElement('div');
+  children.id = 'comment-children';
+  grid.append(bodyCol, actionCol, children);
+  details.append(summary, grid);
+  c.append(details);
+  return { comment: c, details, summary, bodySlot, children };
+}
+
+function createEnv({ url = 'https://www.reddit.com/' } = {}) {
+  const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', {
+    url,
+    runScripts: 'outside-only'
+  });
+  const { window } = dom;
+  window.__rtContentMuteTest = true;
+  window.requestAnimationFrame = fn => setTimeout(fn, 0);
+  window.cancelAnimationFrame = id => clearTimeout(id);
+  const ctx = dom.getInternalVMContext();
+  vm.runInContext(postModelSrc, ctx);
+  vm.runInContext(ergModelSrc, ctx);
+  vm.runInContext(muteModelSrc, ctx);
+  vm.runInContext(contentMuteSrc, ctx);
+  return { dom, window, document: window.document };
+}
+
+test('RTMuteModel: ReDoS validator rejects catastrophic patterns and allows safe regexes', () => {
+  const M = loadMuteModel();
+  assert.equal(M.validateSafeRegex('(a+)+$').ok, false);
+  assert.equal(M.validateSafeRegex('([a-z]+)*foo').ok, false);
+  assert.equal(M.validateSafeRegex('(a|aa)+').ok, false);
+  assert.equal(M.validateSafeRegex('foo.*bar.*baz').ok, false);
+  assert.equal(M.validateSafeRegex('(foo)\\1').ok, false);
+  assert.equal(M.validateSafeRegex('(?<=foo)bar').ok, false);
+  assert.equal(M.validateSafeRegex('a{1,500}').ok, false);
+
+  assert.equal(M.validateSafeRegex('spoiler|leak').ok, true);
+  assert.equal(M.validateSafeRegex('/^eli5:/i').ok, true);
+  assert.equal(M.validateSafeRegex('season\\s+[0-9]{1,2}').ok, true);
+});
+
+test('RTMuteModel: word boundaries, punctuation terms, unlessKeyword, subreddit scope, expiry, and RES import', () => {
+  const M = loadMuteModel();
+  const now = 1764500000000;
+  const store = {
+    rules: [
+      { id: 'r1', kind: 'keyword', pattern: 'spoiler', matchMode: 'word', unless: 'official, trailer', targets: ['title', 'comment'], scope: 'onlyOn', subreddits: ['movies'] },
+      { id: 'r2', kind: 'keyword', pattern: 'C++', matchMode: 'word', targets: ['title'], scope: 'everywhere' },
+      { id: 'r3', kind: 'keyword', pattern: 'expiredword', matchMode: 'contains', targets: ['title'], expiresAt: now - 1000 },
+      { id: 'r4', kind: 'domain', pattern: 'clickbait.example', scope: 'everywhere' },
+      { id: 'r5', kind: 'flair', pattern: 'politics', matchMode: 'contains', scope: 'everywhereBut', subreddits: ['news'] }
+    ],
+    allowlistSubreddits: ['wholesome']
+  };
+
+  const compiled = M.compileRules(store, now);
+
+  // Word boundary + onlyOn + unlessKeyword
+  assert.ok(M.matchPost(compiled, { title: 'Huge spoiler for finale', subreddit: 'movies' }));
+  assert.equal(M.matchPost(compiled, { title: 'Huge spoilers for finale', subreddit: 'movies' }), null); // whole-word
+  assert.equal(M.matchPost(compiled, { title: 'Huge spoiler official discussion', subreddit: 'movies' }), null); // unless matched
+  assert.equal(M.matchPost(compiled, { title: 'Huge spoiler for car wing', subreddit: 'cars' }), null); // outside onlyOn
+  assert.equal(M.matchPost(compiled, { title: 'C++20', subreddit: 'programming' }), null);
+  assert.ok(M.matchPost(compiled, { title: 'Learning C++ today', subreddit: 'programming' }));
+  assert.equal(M.matchPost(compiled, { title: 'expiredword should pass', subreddit: 'movies' }), null); // expired
+  assert.ok(M.matchPost(compiled, { title: 'Headline', domain: 'sub.clickbait.example', subreddit: 'tech' }));
+  assert.ok(M.matchPost(compiled, { title: 'Post', flair: 'US Politics', subreddit: 'pics' }));
+  assert.equal(M.matchPost(compiled, { title: 'Post', flair: 'US Politics', subreddit: 'news' }), null); // everywhereBut
+  assert.equal(M.matchPost(compiled, { title: 'Learning C++', subreddit: 'wholesome' }), null); // allowlist
+
+  // RES filteReddit JSON import
+  const resJson = JSON.stringify({
+    data: {
+      'RESoptions.filteReddit': {
+        keywords: {
+          value: [
+            ['crypto', 'everywhere', '', '', 'cryptography'],
+            ['/(a+)+$/', 'everywhere', '', '', ''], // unsafe ReDoS must be skipped!
+            ['election', 'onlyOn', 'pics,funny', '', '']
+          ]
+        },
+        users: { value: [['spammer99', 'everywhere', '', '']] },
+        subreddits: { value: [['badsub', 'everywhere', '', '']] }
+      }
+    }
+  });
+  const imported = M.importResFilteReddit(resJson);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.skipped, 1);
+  assert.equal(imported.rules.length, 4);
+  assert.equal(imported.rules[0].pattern, 'crypto');
+  assert.equal(imported.rules[0].unless, 'cryptography');
+  assert.equal(imported.rules[1].scope, 'onlyOn');
+  assert.deepEqual([...imported.rules[1].subreddits], ['pics', 'funny']);
+});
+
+test('RTContentMute runtime: Home feed scoping, open-post safety, comment isolation, peek reset on SPA nav, and opt-out', async () => {
+  const { window, document } = createEnv({ url: 'https://www.reddit.com/' });
+  const main = document.querySelector('main');
+  const feed = document.createElement('shreddit-feed');
+  const pMatch = makePost(document, { id: 't3_m1', title: 'Big spoiler inside', sub: 'movies' });
+  const pSafeSub = makePost(document, { id: 't3_m2', title: 'Car spoiler upgrade', sub: 'cars' });
+  const pSafe = makePost(document, { id: 't3_m3', title: 'Best cinematography', sub: 'movies' });
+  feed.append(pMatch.article, pSafeSub.article, pSafe.article);
+  main.append(feed);
+
+  const initialStore = {
+    schema: 1,
+    rules: [
+      { id: 'r1', kind: 'keyword', pattern: 'spoiler', matchMode: 'word', targets: ['title', 'comment'], scope: 'onlyOn', subreddits: ['movies'], enabled: true }
+    ],
+    allowlistSubreddits: []
+  };
+
+  const ctrl = new window.RTContentMute.Controller({
+    win: window,
+    doc: document,
+    readStore: async () => initialStore,
+    readSettings: async () => ({ contentMuting: true, muteCommentAction: 'placeholder', muteCommentReplies: 'keep', muteShowPeek: true }),
+    observe: false
+  });
+  await ctrl.ready;
+
+  // On Home feed: pMatch (r/movies) muted, pSafeSub (r/cars) NOT muted, pSafe NOT muted!
+  assert.equal(pMatch.article.getAttribute('data-rt-muted'), 'true');
+  assert.equal(pSafeSub.article.getAttribute('data-rt-muted'), null);
+  assert.equal(pSafe.article.getAttribute('data-rt-muted'), null);
+
+  // Peek bar appears with "1 muted post" and toggles html[data-rt-mute-peek="true"]
+  const peekBar = document.querySelector('[data-rt-ui="mute-peek"]');
+  assert.ok(peekBar);
+  assert.match(peekBar.textContent, /1 muted post/);
+  peekBar.querySelector('button').click();
+  assert.equal(document.documentElement.getAttribute('data-rt-mute-peek'), 'true');
+
+  // SPA navigation to muted post's own page (/r/movies/comments/m1/slug/):
+  // Peek must reset, open post MUST NOT be hidden, and non-destructive banner shows!
+  window.history.pushState({}, '', '/r/movies/comments/m1/slug/');
+  main.replaceChildren();
+  const openPost = makePost(document, { id: 't3_m1', title: 'Big spoiler inside', sub: 'movies' });
+  const tree = document.createElement('shreddit-comment-tree');
+  // Innocent parent whose nested child contains the muted word!
+  const parentC = makeComment(document, { thingid: 't1_parent', depth: 0, body: 'Great movie overall', sub: 'movies' });
+  const childMuted = makeComment(document, { thingid: 't1_child', depth: 1, body: 'Here is a spoiler about the ending', sub: 'movies' });
+  parentC.children.append(childMuted.comment);
+  tree.append(parentC.comment);
+  main.append(openPost.post, tree);
+
+  ctrl.onRoute();
+  ctrl.applyAll();
+
+  assert.equal(document.documentElement.getAttribute('data-rt-mute-peek'), null);
+  assert.equal(openPost.post.getAttribute('data-rt-muted'), null);
+  assert.ok(document.querySelector('[data-rt-ui="mute-open-banner"]'));
+
+  // Parent comment MUST NOT be muted because muted word is only in nested child!
+  assert.equal(parentC.comment.getAttribute('data-rt-muted-comment'), null);
+  assert.equal(childMuted.comment.getAttribute('data-rt-muted-comment'), 'placeholder');
+  const ph = childMuted.comment.querySelector('[data-rt-mute-placeholder="true"]');
+  assert.ok(ph);
+  assert.match(ph.textContent, /Muted comment \("spoiler"\)/);
+
+  // 1-tap Show reveals the comment and removes placeholder
+  ph.querySelector('button').click();
+  assert.equal(childMuted.comment.getAttribute('data-rt-muted-comment'), null);
+  assert.equal(childMuted.comment.querySelector('[data-rt-mute-placeholder="true"]'), null);
+
+  // Direct permalink safety: even with muteCommentAction='hide', target permalink comment downgrades to placeholder!
+  window.history.replaceState({}, '', '/r/movies/comments/m1/comment/perm1/');
+  const permC = makeComment(document, { thingid: 't1_perm1', depth: 0, body: 'Direct link with spoiler', sub: 'movies' });
+  tree.append(permC.comment);
+  ctrl.configure({ contentMuting: true, muteCommentAction: 'hide', muteCommentReplies: 'hide', muteShowPeek: true });
+  assert.equal(permC.comment.getAttribute('data-rt-muted'), null);
+  assert.equal(permC.comment.getAttribute('data-rt-muted-comment'), 'placeholder');
+
+  // Turning off contentMuting cleanly restores everything
+  ctrl.configure({ contentMuting: false });
+  assert.equal(permC.comment.getAttribute('data-rt-muted-comment'), null);
+  assert.equal(document.querySelector('[data-rt-ui="mute-open-banner"]'), null);
+  assert.equal(document.querySelector('[data-rt-ui="mute-peek"]'), null);
+  ctrl.destroy();
+});
+
+test('RTContentMute runtime: collapse mode respects manual user expand, and Quick Mute + Undo restores posts', async () => {
+  const { window, document } = createEnv({ url: 'https://www.reddit.com/r/movies/' });
+  const main = document.querySelector('main');
+  const feed = document.createElement('shreddit-feed');
+  const p1 = makePost(document, { id: 't3_q1', title: 'Spam post', author: 'troll99', sub: 'movies' });
+  const c1 = makeComment(document, { thingid: 't1_c1', author: 'bob', body: 'Contains badword here', sub: 'movies', open: true });
+  feed.append(p1.article);
+  main.append(feed, c1.comment);
+
+  const rules = [
+    { id: 'r_kw', kind: 'keyword', pattern: 'badword', matchMode: 'word', targets: ['comment'], scope: 'everywhere', subreddits: [], enabled: true }
+  ];
+  const send = async msg => {
+    if (msg.action === 'get') return { ok: true, store: { schema: 1, rules: [...rules], allowlistSubreddits: [] } };
+    if (msg.action === 'add-rule') {
+      const rule = { ...msg.rule, id: 'r_quick1', enabled: true, scope: 'everywhere', subreddits: [], matchMode: 'contains' };
+      rules.push(rule);
+      return { ok: true, rule, store: { schema: 1, rules: [...rules], allowlistSubreddits: [] } };
+    }
+    if (msg.action === 'remove-rule') {
+      const idx = rules.findIndex(r => r.id === msg.id);
+      if (idx >= 0) rules.splice(idx, 1);
+      return { ok: true, removed: true, store: { schema: 1, rules: [...rules], allowlistSubreddits: [] } };
+    }
+    return { ok: true };
+  };
+
+  const ctrl = new window.RTContentMute.Controller({
+    win: window,
+    doc: document,
+    send,
+    readSettings: async () => ({ contentMuting: true, muteCommentAction: 'collapse', muteCommentReplies: 'collapse', muteShowPeek: true }),
+    observe: false
+  });
+  await ctrl.ready;
+
+  // Collapse mode collapsed c1 and added meta chip
+  assert.equal(c1.details.open, false);
+  assert.ok(c1.summary.querySelector('[data-rt-mute-chip="true"]'));
+
+  // User manually expands c1 -> subsequent applyAll() must NOT re-collapse it!
+  c1.details.open = true;
+  c1.details.dispatchEvent(new window.Event('toggle'));
+  ctrl.applyAll();
+  assert.equal(c1.details.open, true);
+  assert.equal(c1.summary.querySelector('[data-rt-mute-chip="true"]'), null);
+
+  // Quick Mute author hides p1 immediately & shows Undo toast; clicking Undo restores p1!
+  await ctrl.quickMute({ kind: 'user', pattern: 'troll99', targets: ['title', 'comment'] });
+  assert.equal(p1.article.getAttribute('data-rt-muted'), 'true');
+  const toast = document.querySelector('[data-rt-ui="mute-toast"]');
+  assert.ok(toast);
+  toast.querySelector('.rt-mute-toast-undo').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(p1.article.getAttribute('data-rt-muted'), null);
+  assert.equal(document.querySelector('[data-rt-ui="mute-toast"]'), null);
+
+  ctrl.destroy();
+});
+
+test('RTMuteBroker: validates ReDoS on add-rule, deduplicates quick-mute, and broadcasts changes', async () => {
+  const store = {};
+  const broadcasts = [];
+  const chrome = {
+    runtime: { id: 'ext-1', getURL: p => 'chrome-extension://ext-1/' + p, onMessage: { addListener() {} } },
+    storage: {
+      local: {
+        get: async k => ({ [k]: store[k] }),
+        set: async patch => Object.assign(store, patch)
+      }
+    },
+    tabs: {
+      query: async () => [{ id: 1 }],
+      sendMessage: async (id, msg) => broadcasts.push({ id, msg })
+    }
+  };
+  const ctx = vm.createContext({ chrome, URL, Date, Number, Math, Set, Map, Object, Array, RegExp, JSON, Promise, Error });
+  ctx.globalThis = ctx;
+  vm.runInContext(muteModelSrc, ctx);
+  vm.runInContext(muteBrokerSrc, ctx);
+  const broker = ctx.RTMuteBroker;
+  const sender = { id: 'ext-1', frameId: 0, url: 'https://www.reddit.com/' };
+
+  await assert.rejects(() => broker.handle({ action: 'add-rule', rule: { kind: 'keyword', pattern: '(a+)+', matchMode: 'regex' } }, sender));
+  const added = await broker.handle({ action: 'add-rule', rule: { kind: 'user', pattern: 'u/SpamBot' } }, sender);
+  assert.equal(added.ok, true);
+  assert.equal(added.rule.pattern, 'spambot');
+  assert.equal(broadcasts.length, 1);
+
+  const dup = await broker.handle({ action: 'add-rule', rule: { kind: 'user', pattern: 'SpamBot' } }, sender);
+  assert.equal(dup.duplicate, true);
+  assert.equal(dup.store.rules.length, 1);
+
+  const removed = await broker.handle({ action: 'remove-rule', id: added.rule.id }, sender);
+  assert.equal(removed.removed, true);
+  assert.equal(removed.store.rules.length, 0);
+});
