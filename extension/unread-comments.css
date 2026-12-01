@@ -228,7 +228,9 @@ html[data-theme="dark"] .rt-unread-feed-badge {
   background: var(--rt-unread-badge-bg, rgba(196, 136, 0, 0.18));
 }
 
-/* "New only" comment tree filter: hide branches with no unread comments, subtly dim context ancestors */
+/* "New only" comment tree filter: default-hide unverified comments while active so
+   "View more comments" batches and Back/Forward swaps never flash old comments before JS runs. */
+html[data-rt-unread-only-new="true"] shreddit-comment:not([data-rt-unread-keep="true"]),
 shreddit-comment[data-rt-unread-filter-hidden="true"] {
   display: none !important;
 }

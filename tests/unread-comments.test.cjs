@@ -507,21 +507,27 @@ test('RTUnreadComments: first-visit menu shows Since last visit info, unreadDefa
   assert.match(infoRow.textContent, /First visit/);
   ctrl.closeCutoffMenu(false);
 
-  // Toggling "New only" hides unrelated old branch, keeps ancestor context & expands collapsed parent!
+  // Toggling "New only" sets html[data-rt-unread-only-new="true"] (default-hiding unverified streamed batches),
+  // marks kept unread + ancestor chain with data-rt-unread-keep="true", and auto-expands collapsed parent!
   const onlyNewBtn = document.querySelector('[data-rt-unread-action="only-new"]');
   assert.ok(onlyNewBtn);
   onlyNewBtn.click();
   assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(document.documentElement.getAttribute('data-rt-unread-only-new'), 'true');
+  assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-keep'), null);
   assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
+  assert.equal(cOldParent.comment.getAttribute('data-rt-unread-keep'), 'true');
   assert.equal(cOldParent.comment.getAttribute('data-rt-unread-filter-hidden'), null);
   assert.equal(cOldParent.comment.getAttribute('data-rt-unread-ancestor'), 'true');
   assert.equal(cOldParent.details.open, true, 'collapsed ancestor containing new reply auto-expands');
+  assert.equal(cFreshChild.comment.getAttribute('data-rt-unread-keep'), 'true');
   assert.equal(cFreshChild.comment.getAttribute('data-rt-unread-filter-hidden'), null);
 
-  // Clicking Mark read resets New only and un-hides all comments
+  // Clicking Mark read clears html[data-rt-unread-only-new], resets New only, and un-hides all comments
   document.querySelector('[data-rt-unread-action="mark-read"]').click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(document.documentElement.getAttribute('data-rt-unread-only-new'), null);
   assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), null);
 
   ctrl.destroy();

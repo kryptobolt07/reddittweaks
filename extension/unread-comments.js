@@ -658,6 +658,9 @@
         cutoffMs,
         onlyNew
       };
+      if (onlyNew && mode !== 'off' && cutoffMs > 0) {
+        this.doc.documentElement?.setAttribute('data-rt-unread-only-new', 'true');
+      }
     }
 
     ensureThreadSession() {
@@ -1388,9 +1391,11 @@
         }
       }
 
-      // Tree-aware "New only" filter: keep unread comments + their ancestor context chain, hide unrelated old branches
+      // Tree-aware "New only" filter: default-hide unverified comments via html[data-rt-unread-only-new="true"]
+      // so streaming "View more comments" batches never flash old comments; reveal only unread + ancestor chain.
       const filterOnlyNew = Boolean(active && this.session?.onlyNew);
       if (filterOnlyNew) {
+        this.doc.documentElement?.setAttribute('data-rt-unread-only-new', 'true');
         const keepSet = new Set(unreadSet);
         const ancestorSet = new Set();
         for (const c of unreadSet) {
@@ -1403,6 +1408,7 @@
         }
         for (const comment of comments) {
           if (keepSet.has(comment)) {
+            comment.setAttribute('data-rt-unread-keep', 'true');
             comment.removeAttribute('data-rt-unread-filter-hidden');
             if (ancestorSet.has(comment)) {
               comment.setAttribute('data-rt-unread-ancestor', 'true');
@@ -1416,12 +1422,15 @@
               globalThis.RTSmoothScroll?.reveal?.(comment);
             }
           } else {
+            comment.removeAttribute('data-rt-unread-keep');
             comment.setAttribute('data-rt-unread-filter-hidden', 'true');
             comment.removeAttribute('data-rt-unread-ancestor');
           }
         }
       } else {
+        this.doc.documentElement?.removeAttribute('data-rt-unread-only-new');
         for (const comment of comments) {
+          comment.removeAttribute('data-rt-unread-keep');
           comment.removeAttribute('data-rt-unread-filter-hidden');
           comment.removeAttribute('data-rt-unread-ancestor');
         }
@@ -1693,9 +1702,11 @@
       this.emptyNotice?.remove();
       this.emptyNotice = null;
 
-      for (const c of this.doc.querySelectorAll('shreddit-comment[data-rt-unread-comment], shreddit-comment[data-rt-unread-focus], shreddit-comment[data-rt-unread-filter-hidden], shreddit-comment[data-rt-unread-ancestor]')) {
+      this.doc.documentElement?.removeAttribute('data-rt-unread-only-new');
+      for (const c of this.doc.querySelectorAll('shreddit-comment[data-rt-unread-comment], shreddit-comment[data-rt-unread-focus], shreddit-comment[data-rt-unread-keep], shreddit-comment[data-rt-unread-filter-hidden], shreddit-comment[data-rt-unread-ancestor]')) {
         c.removeAttribute('data-rt-unread-comment');
         c.removeAttribute('data-rt-unread-focus');
+        c.removeAttribute('data-rt-unread-keep');
         c.removeAttribute('data-rt-unread-filter-hidden');
         c.removeAttribute('data-rt-unread-ancestor');
       }
