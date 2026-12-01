@@ -1,4 +1,4 @@
-# 0.71.0 preview (unreleased)
+# 0.71.0 preview
 
 - **Select and copy text on cards** (on by default; Feeds → *Select text on cards*, mouse only). Drag over a title or text in feeds, profiles and search results to select it. A click still opens the post, names and links keep theirs, and a right click on the selection offers Copy.
 - **Reverse image search** (off by default, in the popup under Visual Search). Look up a post’s picture on Google Lens, Bing, Yandex or TinEye, and SauceNAO or trace.moe if you choose them, from its ⋯ menu or a lens on it. The site opens in a new tab with the picture’s address; nothing is sent before you pick one. With Visual search’s lens on, the two share one lens and list. In a gallery it is the image you are looking at.
@@ -10,6 +10,8 @@
 - **Leaving a visual search cancels it.** Going Back, or closing the upload panel, before it finishes can no longer send you to its results later.
 - **Community icons.** On a community’s own page its icon could be a poster’s avatar.
 - **The accent no longer lands on the open post** while Reddit moves from it to another page.
+- **Minor increment.** New features. One new permission, `contextMenus`, which shows no prompt.
+- **Verification.** All 2,770 tests passed. Live in Chrome (signed in): the feed position after Visual search (computer and phone-sized page), selecting text on every kind of card, the mute menu item, toast and manager, a video frame search and a site opened from the ⋯ menu. Offline: the manager and popup at 320 to 1280 px, light and dark; text selection in Firefox on a made-up page. Seen once and not again in four more phone-sized runs: the page was reloaded between opening a visual search and going Back, so that run could not be measured. Not run: Firefox on Reddit, a real phone, the gallery fix on a live gallery beyond reading its page number.
 
 # 0.70.0 preview
 
