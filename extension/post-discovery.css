@@ -908,7 +908,7 @@ dialog.rt-fsheet-root .rt-fsheet-body{min-height:0}
 /* Keep the feed's scroll geometry while only the held video is painted. */
 
 /* Live feed options and inline native search filters. */
-[data-rt-community-outgoing],[data-rt-community-restoring]{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+[data-rt-community-restoring]{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
 [data-rt-community-filtered],[data-rt-community-paused],[data-rt-community-sort-replaced],.rt-community-note [hidden],.rt-community-state [hidden]{display:none!important}
 html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event="feed-sort-change"],[sort-event="feed-time-sort-change"],[sort-event="layout-view-change"]),shreddit-layout-switcher):not([data-rt-community-sort-native]):not(shreddit-feed *){display:none!important}
 .rt-community-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%;box-sizing:border-box;padding-block:4px 8px}

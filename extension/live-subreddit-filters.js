@@ -8,7 +8,6 @@
 
   const hidden = 'data-rt-community-filtered';
   const paused = 'data-rt-community-paused';
-  const outgoing = 'data-rt-community-outgoing';
   const restoring = 'data-rt-community-restoring';
   const returnInputs = ['wheel','touchstart','pointerdown','keydown'];
   const resultsSelector = '[data-testid="search-sdui-post"],[data-testid="search-sdui-comment"]';
@@ -626,7 +625,6 @@
     }
 
     releaseDeparture() {
-      this.departure?.feed.removeAttribute(outgoing);
       this.departure = null;
     }
 
@@ -649,10 +647,8 @@
         this.releaseDeparture();
         return false;
       }
-      // Keep filtering the exact outgoing native objects until Reddit is done with them. While a playing video or
-      // YouTube player moves into the post (data-rt-media-moving, docs/video-control-spec.md) the feed stays on
-      // screen behind it instead of leaving it on a blank page.
-      state.feed.toggleAttribute(outgoing,state.feed.isConnected && !document.documentElement.hasAttribute('data-rt-media-moving'));
+      // The outgoing feed stays on screen, still filtered, until Reddit replaces it: F1, and rules 6 and 7 of
+      // docs/interaction-lifecycle-contract.md. Hiding it here left a blank page for as long as the post took to load.
       if (!state.feed.isConnected) {
         this.toolbar?.remove();this.chips?.remove();
         this.note?.remove();
@@ -703,7 +699,13 @@
     // Opening a post or another community from the feed: Reddit changes the address first and keeps the outgoing feed
     // on screen until the destination renders. Sort & filter (and the native sort it hides) stay with that feed and
     // leave in the same pass as it (docs/feed-controls-ux-plan.md, F1-F2).
+    // Search results keep their type and date filters the same way: cleared early, every filtered result flashed up.
     holdOutgoing() {
+      if (this.scope?.kind === 'search') {
+        if (!this.hidden.size || !shown(this.main)) return false;
+        this.leaving = {main:this.main};
+        return true;
+      }
       if (!this.feed || !this.toolbar?.isConnected || !shown(this.feed)) return false;
       this.leaving = {feed:this.feed};
       return true;
@@ -713,11 +715,23 @@
       const leaving = this.leaving;
       if (!leaving) return false;
       if (current && this.scope && current.kind === this.scope.kind && scopeKey(current) === scopeKey(this.scope)) { this.leaving = null; return false; }
+      if (leaving.main) {
+        const held = [...this.hidden].some(node => leaving.main.contains(node));
+        if (held && !this.isArrived() && document.querySelector('main') === leaving.main) return true;
+        this.leaving = null;
+        this.clear();
+        return false;
+      }
       const next = document.querySelector('main shreddit-feed');
       if (shown(leaving.feed) && (!next || next === leaving.feed)) return true;
       this.leaving = null;
       this.clear();
       return false;
+    }
+
+    // A post (or a feed) drawn into the same main means the results on screen are no longer what the reader sees.
+    isArrived() {
+      return Boolean(this.leaving?.main?.querySelector('shreddit-post[view-context="CommentsPage"],shreddit-feed:not([data-rt-ui] *)'));
     }
 
     giveUp() {

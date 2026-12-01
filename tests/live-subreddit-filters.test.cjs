@@ -85,7 +85,6 @@ test('custom-feed search exposes the native result filters and clears only the s
 
 const filteredFeedPath='/r/Example/?rt_type=video';
 const filteredPostPath='/r/Example/comments/circus/circus_champion_tricks/';
-const outgoing='data-rt-community-outgoing';
 const arriving='data-rt-community-restoring';
 function navigationFixture(t){
  const markup=feed().replace('<shreddit-post post-type="video">','<shreddit-post id="t3_circus" view-context="SubredditFeed" post-type="video"><a slot="title" href="'+filteredPostPath+'">Circus champion tricks</a>');
@@ -107,22 +106,22 @@ function navigationFixture(t){
   }};
 }
 
-test('opening a filtered post hides the outgoing feed and Back restores the clicked card offset',async t=>{
+test('opening a filtered post keeps the filtered feed on screen, and Back restores the clicked card offset',async t=>{
  const p=navigationFixture(t),{D,W,original,article}=p;
  const hidden=original.querySelector('article['+stop+']');
  const title=article.querySelector('a');title.addEventListener('click',event=>event.preventDefault());
  title.click();p.route(filteredPostPath);await flush();
- const css=D.createElement('style');css.textContent=read('post-discovery.css').split('\n').find(line=>line.includes('['+outgoing+']'));
+ const css=D.createElement('style');css.textContent=read('post-discovery.css').split('\n').filter(line=>line.startsWith('[data-rt-community-')).join('\n');
  D.head.append(css);
- assert.equal(original.hasAttribute(outgoing),true);
- assert.equal(W.getComputedStyle(original).visibility,'hidden');
+ assert.notEqual(W.getComputedStyle(original).visibility,'hidden','no blank page while the post loads');
+ assert.notEqual(W.getComputedStyle(original).opacity,'0');
+ assert.equal(D.querySelector('[data-rt-ui="community-filters"]')?.isConnected,true,'Sort & filter stays with it');
  assert.equal(hidden.hasAttribute(stop),true,'hidden posts never become visible in the outgoing feed');
  const detail=D.createElement('shreddit-post');detail.setAttribute('view-context','CommentsPage');
  original.replaceWith(detail);await flush();
  p.setLayout(1210,50);
  p.route(filteredFeedPath,{back:true});detail.replaceWith(original);await flush();
  assert.equal(article.getBoundingClientRect().top,130,'use the saved viewport offset after layout changes');
- assert.equal(original.hasAttribute(outgoing),false);
  assert.equal(hidden.hasAttribute(stop),true);
  for(let count=0;count<4&&p.frames.length;count++)p.frames.shift()();
  assert.equal(original.hasAttribute(arriving),false);
@@ -134,7 +133,7 @@ test('a video or YouTube player moving into the post keeps the filtered feed on 
  const title=article.querySelector('a');title.addEventListener('click',event=>event.preventDefault());
  D.documentElement.setAttribute('data-rt-media-moving','');
  title.click();p.route(filteredPostPath);await flush();
- assert.equal(original.hasAttribute(outgoing),false,'no blank page behind the moving video');
+ assert.equal(original.isConnected,true,'no blank page behind the moving video');
  assert.equal(hidden.hasAttribute(stop),true,'the feed stays filtered');
 });
 test('an in-place post swap releases the outgoing hold and input cancels Back correction',async t=>{
@@ -144,7 +143,7 @@ test('an in-place post swap releases the outgoing hold and input cancels Back co
  const oldNodes=[...original.childNodes];
  original.innerHTML='<shreddit-post id="t3_circus" view-context="CommentsPage"></shreddit-post>';
  await flush();
- assert.equal(original.hasAttribute(outgoing),false,'the incoming detail can paint inside a reused container');
+ assert.equal(p.controller.departure,null,'the incoming detail can paint inside a reused container');
  original.replaceChildren(...oldNodes);p.setLayout(1210,0);
  p.route(filteredFeedPath,{back:true});await flush();
  assert.equal(original.hasAttribute(arriving),true);
@@ -244,6 +243,18 @@ test('search date filters exclude older native cards even when Reddit ignores th
  assert.equal(D.querySelector('#recent').hasAttribute(stop),false);
  assert.equal(D.querySelector('#old').hasAttribute(stop),true);
  assert.equal(D.querySelector('#unknown').hasAttribute(stop),true);
+});
+test('filtered search results stay filtered while a post opens from them',async t=>{
+ const now=Date.now(),iso=ms=>new Date(now-ms).toISOString();
+ const unit=(id,ms)=>'<div data-testid="search-sdui-post" id="'+id+'"><faceplate-timeago ts="'+iso(ms)+'"></faceplate-timeago></div>';
+ const {D,W}=setup(t,'/r/Example/search/?q=fixture&sort=new&t=day','<main><div id="results">'+unit('fresh',3600e3)+unit('stale',3*864e5)+'</div></main>');
+ const stale=D.querySelector('#stale');
+ assert.equal(stale.hasAttribute(stop),true);
+ W.history.pushState({},'','/r/Example/comments/circus/title/');D.dispatchEvent(new W.Event('reddit:route'));await flush();
+ assert.equal(stale.hasAttribute(stop),true,'no unfiltered flash in the outgoing results');
+ D.querySelector('#results').replaceWith(D.createElement('div'));await flush();
+ assert.equal(stale.hasAttribute(stop),false,'released once Reddit has replaced them');
+ assert.equal(D.querySelector('[data-rt-ui="community-filters"]'),null);
 });
 test('native search tabs and sorting keep the independent time filter and restore native links on opt-out',t=>{
  const base='/r/Example/search/?q=subreddit%3AExample';
