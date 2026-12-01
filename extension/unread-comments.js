@@ -530,6 +530,13 @@
       return this.settings.unreadFeedBadge && this.surfaceOn('unreadBadge');
     }
 
+    // The post page's own post. Reddit changes the address before it replaces the page (F1), so on the way to another page
+    // it is still on screen and the address no longer names it.
+    isOpenPost(card, postId) {
+      if (card.getAttribute('view-context') === 'CommentsPage') return true;
+      return (postId === this.activePostId || postId === Model.postIdFromPath(this.win.location?.pathname || '')) && !card.closest('shreddit-feed');
+    }
+
     scanFeedCards(only) {
       if (this.dead || !this.settings.unreadComments) return;
       const feedStyle = this.feedStyle(), badges = this.badgesOn();
@@ -538,7 +545,6 @@
         for (const card of only || this.doc.querySelectorAll(CARDS)) { this.removeFeedBadge(card); this.unmarkCard(card); }
         return;
       }
-      const activeId = Model.postIdFromPath(this.win.location?.pathname || '');
       const cards = only || this.doc.querySelectorAll(CARDS);
       let needLookup = false;
 
@@ -547,8 +553,8 @@
         const postId = readCardPostId(card);
         if (!postId) continue;
 
-        // Skip the open post's own primary card on its post page (never put "(N new)", dim, or accent the post you're currently reading)
-        if (activeId && postId === activeId && !card.closest('shreddit-feed')) {
+        // Never count, dim or accent the post you are reading.
+        if (this.isOpenPost(card, postId)) {
           this.removeFeedBadge(card);
           this.unmarkCard(card);
           continue;
@@ -599,6 +605,7 @@
     }
 
     renderFeedBadge(card, postId, entry) {
+      if (this.isOpenPost(card, postId)) return;
       const feedStyle = this.feedStyle();
       const visited = Boolean(entry && (entry.lastVisit > 0 || (Array.isArray(entry.visits) && entry.visits.length > 0)));
       const accentVisited = feedStyle === 'visited' && visited;

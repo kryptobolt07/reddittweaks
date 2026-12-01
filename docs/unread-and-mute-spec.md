@@ -45,3 +45,7 @@ With no new comment loaded: Reddit's own "more comments" buttons, the thread's p
 ## Limits
 
 A comment added while others were deleted can be missed by Reddit's count. Comments Reddit won't load can't be found. The profile and list tabs show no marks beyond feed badges.
+
+### The open post on the way out (2026-12-02)
+
+`isOpenPost()` keeps counts and marks off a post page's own post: its `view-context="CommentsPage"`, or, outside a feed, the thread being held or named by the address. The address alone named nothing once it had changed (F1), so a scan during the move to a profile accented the post still on screen.

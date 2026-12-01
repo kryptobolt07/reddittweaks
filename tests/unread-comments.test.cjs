@@ -883,6 +883,22 @@ test('marks and counts each follow their own surfaces, and a page being left kee
   await go('/r/pics/'); assert.deepEqual([badge(), accent()], [true, true]);
   ctrl.destroy();
 });
+test('leaving a post never accents, dims or counts the post itself, whatever asks for a scan meanwhile', async () => {
+  for (const context of ['CommentsPage', '']) for (const style of ['visited', 'dim', 'accent']) {
+    const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/pics/comments/open/x/' });
+    let leaving = false; window.RTPageArrival = { leaving: () => leaving, note() {} };
+    const open = makeShredditPost(document, { id: 't3_open', count: 9 }); if (context) open.post.setAttribute('view-context', context); document.querySelector('main').append(open.article);
+    const visit = { count: 4, visits: [1764500000000], lastVisit: style === 'accent' ? 0 : 1764500000000 };
+    const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async () => ({ ok: true, entries: { t3_open: visit }, entry: visit }) });
+    const marked = () => open.post.getAttributeNames().filter(n => /visited/.test(n)).join() + (open.post.shadowRoot.querySelector('[data-rt-unread-badge]') ? '+badge' : '');
+    ctrl.configure({ unreadComments: true, unreadDimVisited: style }); await tick(80);
+    assert.equal(marked(), '', 'reading it');
+    leaving = true; window.history.pushState({}, '', '/user/alice/'); ctrl.onRoute({ navType: 'push' }); ctrl.scheduleScan(); await tick(80);
+    ctrl.renderFeedBadge(open.post, 't3_open', visit);
+    assert.equal(marked(), '', `on the way to the profile (${context || 'no context'}, ${style})`);
+    ctrl.destroy();
+  }
+});
 test('a surface with neither counts nor marks asks for no visits', async () => {
   const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/user/someone/' }); const calls = [];
   const feed = document.createElement('shreddit-feed'); feed.append(makeShredditPost(document, { id: 't3_a', count: 9 }).article); document.querySelector('main').append(feed);
