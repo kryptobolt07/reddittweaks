@@ -667,8 +667,10 @@
         return;
       }
 
-      // On phones the Sort & filter row is as wide as the screen: the count gets its own line above the posts.
-      const controlsRow = !isPostPage && !isPhone(this.win) ? this.doc.querySelector('.rt-community-controls') : null;
+      // Phones: a small count in a row that is already there (Sort & filter, the new-comments bar), with the rest in a
+      // sheet. Computers: a bar.
+      const phone = isPhone(this.win) && Boolean(this.win.RTFeedSheet || globalThis.RTFeedSheet);
+      const controlsRow = !isPostPage ? this.doc.querySelector('.rt-community-controls') : null;
       const unreadBar = isPostPage ? this.doc.querySelector('[data-rt-ui="unread-bar"]') : null;
       const mountTarget = isPostPage
         ? (unreadBar || this.doc.querySelector('shreddit-comment-tree'))
@@ -685,7 +687,7 @@
         showBtn.type = 'button';
         showBtn.className = 'rt-mute-peek-action';
         showBtn.dataset.rtMutePeekToggle = 'true';
-        showBtn.addEventListener('click', () => this.setPeek(!this.peekActive));
+        showBtn.addEventListener('click', () => { if (this.peekBar?.dataset.phone === 'true') this.openPeekSheet(); else this.setPeek(!this.peekActive); });
         const manageBtn = this.doc.createElement('button');
         manageBtn.type = 'button';
         manageBtn.className = 'rt-mute-peek-action rt-mute-peek-action-subtle';
@@ -693,7 +695,14 @@
         manageBtn.textContent = 'Filters';
         manageBtn.title = 'Manage mute rules';
         manageBtn.addEventListener('click', () => this.openMuteManager());
-        bar.append(muteIconSvg(this.doc, 15), label, showBtn, manageBtn);
+        const chip = this.doc.createElement('button');
+        chip.type = 'button';
+        chip.className = 'rt-mute-peek-chip';
+        chip.setAttribute('aria-haspopup', 'dialog');
+        const chipText = this.doc.createElement('span');
+        chip.append(muteIconSvg(this.doc, 14), chipText);
+        chip.addEventListener('click', () => this.openPeekSheet());
+        bar.append(muteIconSvg(this.doc, 15), label, showBtn, manageBtn, chip);
         this.peekBar = bar;
       }
 
@@ -701,6 +710,12 @@
       const label = this.peekBar.querySelector('.rt-mute-peek-label');
       const showBtn = this.peekBar.querySelector('[data-rt-mute-peek-toggle]');
       this.peekBar.dataset.active = this.peekActive ? 'true' : 'false';
+      this.peekBar.dataset.phone = phone ? 'true' : 'false';
+      const chip = this.peekBar.querySelector('.rt-mute-peek-chip'), inBar = Boolean(phone && unreadBar);
+      this.peekBar.dataset.inBar = String(inBar);
+      const chipLabel = inBar ? String(count) : this.peekActive ? `${count} shown` : `${count} muted`;
+      if (chip.lastChild.textContent !== chipLabel) chip.lastChild.textContent = chipLabel;
+      chip.setAttribute('aria-label', `${count} muted ${noun}${this.peekActive ? ', shown' : ''}`);
       if (label) {
         const text = this.peekActive ? `Showing ${count} muted ${noun}` : `${count} muted ${noun}`;
         if (label.textContent !== text) label.textContent = text;
@@ -708,11 +723,28 @@
       const action = this.peekActive ? 'Hide' : 'Show';
       if (showBtn && showBtn.textContent !== action) showBtn.textContent = action;
 
-      if (controlsRow) {
+      if (phone && unreadBar) {
+        // After the cutoff button, before the bar's own actions.
+        const actions = unreadBar.querySelector('.rt-unread-actions');
+        if (this.peekBar.parentElement !== unreadBar || this.peekBar.nextElementSibling !== actions) unreadBar.insertBefore(this.peekBar, actions);
+      } else if (controlsRow) {
         if (this.peekBar.parentElement !== controlsRow) controlsRow.append(this.peekBar);
       } else if (!this.peekBar.isConnected || this.peekBar.nextElementSibling !== mountTarget) {
         mountTarget.before(this.peekBar);
       }
+    }
+
+    openPeekSheet() {
+      const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet, chip = this.peekBar?.querySelector('.rt-mute-peek-chip');
+      if (!Sheet || !chip) return;
+      Sheet.open({
+        title: chip.getAttribute('aria-label').replace(/, shown$/, '').replace(/^./, c => c.toUpperCase()),
+        returnFocus: chip,
+        build: (_body, ui) => {
+          ui.row({ label: this.peekActive ? 'Hide them' : 'Show them', subtitle: 'On this page only', onSelect: () => { this.setPeek(!this.peekActive); } });
+          ui.row({ label: 'Mute words & filters', chevron: true, onSelect: () => { this.openMuteManager(); } });
+        }
+      });
     }
 
     setPeek(active, { rescan = true } = {}) {

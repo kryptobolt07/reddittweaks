@@ -45,12 +45,18 @@
     svg.append(p);
     return svg;
   }
+  // The count on a post's comments button: a small chip in the highlight's own colour, inside Reddit's button and never
+  // taller than its text row. The same rules are in unread-comments.css for cards without a shadow root.
   const SHADOW_STYLE_CSS = [
-    '.rt-unread-feed-badge{display:inline-flex;align-items:center;margin-inline-start:4px;',
-    'font-size:12px;font-weight:700;line-height:1;color:var(--color-brand-background,#d93900);white-space:nowrap;}',
-    ':host-context(.theme-dark) .rt-unread-feed-badge,:host-context([data-theme="dark"]) .rt-unread-feed-badge{color:#ff6b35;}',
-    '.rt-unread-feed-badge[data-compact="true"]{font-size:11.5px;margin-inline-start:3px;}'
+    '.rt-unread-feed-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:18px;margin-inline-start:6px;padding:0 7px;border-radius:9px;',
+    'background:var(--rt-unread-chip-bg,rgba(196,136,0,.16));color:var(--rt-unread-badge-text,#855a00);',
+    'font-size:11px;font-weight:700;line-height:18px;letter-spacing:.01em;font-variant-numeric:tabular-nums;white-space:nowrap;}',
+    '.rt-unread-feed-badge::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:currentColor;}',
+    '.rt-unread-feed-badge[data-compact="true"]{height:16px;margin-inline-start:4px;padding:0 5px;border-radius:8px;line-height:16px;}',
+    '.rt-unread-feed-badge[data-compact="true"]::before{display:none;}'
   ].join('');
+  // 1,240 reads as 1.2k: the chip keeps its size.
+  const shortCount = n => n < 1000 ? String(n) : n < 10000 ? (Math.floor(n / 100) / 10) + 'k' : n < 1e6 ? Math.floor(n / 1000) + 'k' : Math.floor(n / 1e6) + 'm';
 
   function normalizeSettings(raw) {
     if (PostModel?.effectiveSettings) return PostModel.effectiveSettings(raw || {});
@@ -649,7 +655,7 @@
 
       if (anchor.shadow) ensureShadowStyle(anchor.root, this.doc);
       const compact = (this.win.innerWidth || 1024) <= 520;
-      const label = compact ? `(+${delta})` : `(${delta} new)`;
+      const label = compact ? `+${shortCount(delta)}` : `${shortCount(delta)} new`;
       let badge = this.badges.get(card);
       if (badge && badge.parentNode !== anchor.container) { badge.remove(); badge = null; }
       if (!badge) {
@@ -662,6 +668,7 @@
       if (badge.textContent !== label) {
         badge.dataset.compact = compact ? 'true' : 'false';
         badge.setAttribute('aria-label', `${delta} new comment${delta === 1 ? '' : 's'} since your last visit`);
+        badge.title = `${delta.toLocaleString()} new comment${delta === 1 ? '' : 's'} since your last visit`;
         badge.textContent = label;
       }
     }
@@ -965,7 +972,11 @@
       triggerText.id = 'rt-unread-cutoff-value';
       triggerText.className = 'rt-unread-trigger-text';
       triggerText.textContent = 'Highlight new';
-      trigger.append(dot, triggerText, svgGlyph(this.doc, 'caretDown', 16));
+      // Phones show the count here, in place of the sentence and the separate count.
+      const triggerShort = this.doc.createElement('span');
+      triggerShort.className = 'rt-unread-trigger-short';
+      triggerShort.textContent = 'New';
+      trigger.append(dot, triggerText, triggerShort, svgGlyph(this.doc, 'caretDown', 16));
       trigger.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -1017,7 +1028,11 @@
       onlyNewBtn.setAttribute('data-rt-unread-action', 'only-new');
       onlyNewBtn.setAttribute('aria-pressed', 'false');
       onlyNewBtn.title = 'Show only new comments and their parent context';
-      onlyNewBtn.append(svgGlyph(this.doc, 'filter', 14), this.doc.createTextNode('New only'));
+      onlyNewBtn.setAttribute('aria-label', 'New only');
+      const onlyNewText = this.doc.createElement('span');
+      onlyNewText.className = 'rt-unread-btn-text';
+      onlyNewText.textContent = 'New only';
+      onlyNewBtn.append(svgGlyph(this.doc, 'filter', 14), onlyNewText);
       onlyNewBtn.addEventListener('click', () => this.toggleOnlyNew());
 
       const markBtn = this.doc.createElement('button');
@@ -1061,7 +1076,7 @@
       this.emptyNotice = emptyNotice;
 
       this.bar = bar;
-      this.barParts = { trigger, triggerText, countPill, actions, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn };
+      this.barParts = { trigger, triggerText, triggerShort, countPill, actions, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn };
       return bar;
     }
 
@@ -1240,6 +1255,10 @@
               selected: offItem.value === currentVal,
               onSelect: () => this.onSelectCutoff(offItem.value)
             });
+            if (this.session && this.session.mode !== 'off' && this.session.cutoffMs > 0 && !this.session.incognitoSkipped) {
+              ui.divider();
+              ui.row({ label: 'Mark all as read', icon: svgGlyph(this.doc, 'check', 20), onSelect: () => { this.handleMarkRead(); } });
+            }
           },
           onClose: () => {
             trigger.setAttribute('aria-expanded', 'false');
@@ -1724,11 +1743,13 @@
 
     updateBarStats() {
       if (!this.barParts || !this.session) return;
-      const { countPill, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn } = this.barParts;
+      const { countPill, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn, triggerShort } = this.barParts;
+      const short = text => { if (triggerShort.textContent !== text) triggerShort.textContent = text; };
       const active = this.session.mode !== 'off' && this.session.cutoffMs > 0;
 
       if (!active) {
         this.endSearch(true);
+        short('New');
         countPill.hidden = true;
         if (onlyNewBtn) {
           onlyNewBtn.hidden = true;
@@ -1763,6 +1784,7 @@
         summary = 'No new comments';
       }
 
+      short(shownNew ? (totalDelta > shownNew && !permalink ? `${shownNew} of ${totalDelta} new` : `${shownNew} new`) : 'None new');
       countPill.hidden = false;
       if (countPill.textContent !== summary) countPill.textContent = summary;
       if (onlyNewBtn) {

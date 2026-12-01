@@ -321,9 +321,9 @@
     const t = Object.hasOwn(THEMES, themeName) ? THEMES[themeName] : THEMES.gold;
     const u = unvisitedThemeName && unvisitedThemeName !== 'match' && Object.hasOwn(THEMES, unvisitedThemeName) ? THEMES[unvisitedThemeName] : t;
     return [
-      `:root{--rt-unread-bg:${t.lightBg};--rt-unread-border:${t.lightBorder};--rt-unread-badge-bg:${t.lightBadgeBg};--rt-unread-badge-text:${t.lightBadgeText};--rt-unvisited-bg:${u.lightBg};--rt-unvisited-border:${u.lightBorder};}`,
-      `:root.theme-dark,html[class*="theme-dark"],html[data-theme="dark"],body.theme-dark{--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}`,
-      `@media (prefers-color-scheme:dark){:root:not(.theme-light):not(.theme-beta){--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}}`
+      `:root{--rt-unread-bg:${t.lightBg};--rt-unread-border:${t.lightBorder};--rt-unread-badge-bg:${t.lightBadgeBg};--rt-unread-chip-bg:color-mix(in srgb,${t.lightBorder} 30%,var(--color-neutral-background,#fff));--rt-unread-badge-text:${t.lightBadgeText};--rt-unvisited-bg:${u.lightBg};--rt-unvisited-border:${u.lightBorder};}`,
+      `:root.theme-dark,html[class*="theme-dark"],html[data-theme="dark"],body.theme-dark{--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-chip-bg:color-mix(in srgb,${t.darkBorder} 30%,var(--color-neutral-background,#0e1113));--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}`,
+      `@media (prefers-color-scheme:dark){:root:not(.theme-light):not(.theme-beta){--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-chip-bg:color-mix(in srgb,${t.darkBorder} 30%,var(--color-neutral-background,#0e1113));--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}}`
     ].join('\n');
   }
 

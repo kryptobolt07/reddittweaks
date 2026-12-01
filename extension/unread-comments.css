@@ -39,21 +39,45 @@ shreddit-comment[data-rt-unread-focus="true"] > [slot="comment"],
   flex-shrink: 0;
 }
 
-/* Light-DOM feed fallback badge (non-shadow cards, search units, archive cards) */
+/* The count chip on cards without a shadow root (search units, archive cards); the same as SHADOW_STYLE_CSS. */
 .rt-unread-feed-badge {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  margin-inline-start: 4px;
-  font-size: 12px;
+  gap: 5px;
+  height: 18px;
+  margin-inline-start: 6px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--rt-unread-chip-bg, rgba(196, 136, 0, 0.16));
+  color: var(--rt-unread-badge-text, #855a00);
+  font-size: 11px;
   font-weight: 700;
-  line-height: 1;
-  color: var(--color-brand-background, #d93900);
+  line-height: 18px;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-:root.theme-dark .rt-unread-feed-badge,
-html[class*="theme-dark"] .rt-unread-feed-badge,
-html[data-theme="dark"] .rt-unread-feed-badge {
-  color: #ff6b35;
+
+.rt-unread-feed-badge::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rt-unread-feed-badge[data-compact="true"] {
+  height: 16px;
+  margin-inline-start: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  line-height: 16px;
+}
+
+.rt-unread-feed-badge[data-compact="true"]::before {
+  display: none;
 }
 
 /* Optional "Dim visited posts on feeds": softly dims visited titles & preview bodies while keeping
@@ -165,6 +189,10 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rt-unread-trigger-short {
+  display: none;
 }
 
 .rt-unread-trigger svg {
@@ -423,92 +451,156 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   color: var(--color-neutral-content-weak, #576f76);
 }
 
-/* Phones: what is highlighted and how many on the first row, everything to press on the second, in reach and big enough. */
+/* Phones: one 32 px row. What is pressed often is an icon in it, the count is in the button that opens the sheet, and
+   the rest is in the sheet. Each control is drawn small and pressed large: its hit area reaches 44 px. */
 @media (max-width: 767.98px) {
   .rt-unread-bar {
-    margin: 4px 16px 8px;
-    gap: 6px 8px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    height: 32px;
+    margin: 2px 12px 4px;
+  }
+  .rt-unread-trigger,
+  .rt-unread-btn {
+    position: relative;
+  }
+  .rt-unread-trigger::after,
+  .rt-unread-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .rt-unread-trigger {
-    height: 40px;
-    padding: 0 12px 0 14px;
-    font-size: 13px;
+    height: 28px;
+    padding: 0 6px 0 10px;
+    gap: 5px;
+    font-size: 12px;
   }
   .rt-unread-bar[data-compact="false"] .rt-unread-trigger {
-    flex: 1 1 0;
-    justify-content: flex-start;
-  }
-  .rt-unread-trigger-text {
-    flex: 0 1 auto;
+    background: var(--rt-unread-badge-bg, rgba(196, 136, 0, 0.12));
+    color: var(--rt-unread-badge-text, #855a00);
   }
   .rt-unread-bar[data-compact="false"] .rt-unread-trigger svg {
-    margin-inline-start: auto;
+    color: inherit;
+  }
+  .rt-unread-bar[data-compact="false"] .rt-unread-bar-dot {
+    display: none;
+  }
+  .rt-unread-trigger-text {
+    display: none;
+  }
+  .rt-unread-trigger-short {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .rt-unread-count {
-    font-size: 13px;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .rt-unread-actions {
-    flex: 1 0 100%;
-    margin: 0;
-    gap: 8px;
+    gap: 0;
   }
   .rt-unread-btn {
-    height: 40px;
-    min-width: 44px;
-    padding: 0 14px;
-    font-size: 13px;
+    width: 40px;
+    min-width: 40px;
+    height: 32px;
+    padding: 0;
+    color: var(--color-neutral-content-weak, #576f76);
   }
-  .rt-unread-stepper .rt-unread-btn {
-    min-width: 46px;
+  .rt-unread-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+  .rt-unread-btn-text,
+  .rt-unread-btn[data-rt-unread-action="mark-read"] {
+    display: none;
+  }
+  .rt-unread-filter-btn {
+    background: transparent;
+  }
+  .rt-unread-filter-btn[aria-pressed="true"] {
+    background: transparent;
+    box-shadow: none;
+    color: var(--rt-unread-badge-text, #855a00);
+  }
+  .rt-unread-filter-btn[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--rt-unread-badge-bg, rgba(196, 136, 0, 0.14));
+  }
+  .rt-unread-filter-btn {
+    z-index: 0;
   }
   .rt-unread-stepper {
-    order: 3;
-    margin-inline-start: auto;
+    overflow: visible;
+    background: transparent;
   }
-  .rt-unread-filter-btn,
-  .rt-unread-btn[data-rt-unread-action="mark-read"] {
-    flex: 0 1 auto;
-    min-width: 0;
+  .rt-unread-stepper .rt-unread-btn {
+    min-width: 40px;
+    padding: 0;
   }
-  .rt-unread-btn[data-rt-unread-action="mark-read"] {
-    background: var(--color-secondary-background, #e5ebee);
+  .rt-unread-stepper .rt-unread-btn + .rt-unread-btn {
+    border: 0;
   }
   .rt-unread-empty {
-    margin: 4px 16px 12px;
-    font-size: 14px;
+    gap: 4px 8px;
+    margin: 0 12px 6px;
+    padding: 4px 0;
+    background: transparent;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .rt-unread-empty-text {
+    flex: 1 1 150px;
   }
   .rt-unread-empty-actions {
-    gap: 8px;
+    gap: 0;
+    margin-inline-start: auto;
   }
   .rt-unread-empty-btn {
-    height: 40px;
-    padding: 0 16px;
-    font-size: 13px;
+    position: relative;
+    height: 28px;
+    padding: 0 8px;
+    background: transparent;
+    color: var(--color-neutral-content-strong, inherit);
+    font-size: 12px;
+  }
+  .rt-unread-empty-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  .rt-unread-spinner {
+    width: 14px;
+    height: 14px;
   }
   .rt-unread-menu-info {
-    padding: 12px 16px;
-    font-size: 16px;
-    line-height: 22px;
+    padding: 10px 16px;
+    font-size: 15px;
+    line-height: 20px;
   }
   .rt-unread-menu-info-hint {
     font-size: 13px;
   }
+  .rt-unread-collapsed-pill {
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
   shreddit-comment[data-rt-unread-comment="true"] > details > .comment-main-grid > .col-start-2 > [slot="comment"],
   shreddit-comment[data-rt-unread-comment="true"] > [slot="comment"],
   [data-rt-unread-body="true"] {
-    padding-inline: 8px 8px !important;
-  }
-}
-
-@media (max-width: 359.98px) {
-  .rt-unread-actions {
-    gap: 6px;
-  }
-  .rt-unread-btn {
-    padding: 0 10px;
-  }
-  .rt-unread-filter-btn svg,
-  .rt-unread-btn[data-rt-unread-action="mark-read"] svg {
-    display: none;
+    padding: 2px 6px 2px 8px !important;
+    border-radius: 0 4px 4px 0 !important;
   }
 }

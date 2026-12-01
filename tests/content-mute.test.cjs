@@ -583,3 +583,24 @@ test('muted posts stay muted in a feed being left for a surface where muting is 
   leaving = true; s.window.history.pushState({}, '', '/user/someone/'); s.ctrl.onRoute(); s.ctrl.applyAll(); assert.equal(p.article.hasAttribute('data-rt-muted'), true, 'no flash of what was hidden');
   leaving = false; s.ctrl.applyAll(); assert.equal(p.article.hasAttribute('data-rt-muted'), false); s.ctrl.destroy();
 });
+
+test('phones: the muted count joins a row that is already there, and opens a sheet; computers keep the bar', async () => {
+  const run = async (phone, html, url, before) => {
+    const s = live({ url, html }); const sheets = [];
+    s.window.matchMedia = q => ({ matches: phone && /max-width: 767/.test(q), addEventListener() {}, removeEventListener() {} });
+    s.window.RTFeedSheet = { open: o => { const rows = []; o.build(null, { row: r => rows.push(r) }); sheets.push({ title: o.title, rows }); return { close() {} }; } };
+    before?.(s); await s.ctrl.ready; return { ...s, sheets, bar: () => s.document.querySelector('[data-rt-ui="mute-peek"]') };
+  };
+  const unread = s => { const bar = s.document.createElement('div'); bar.setAttribute('data-rt-ui', 'unread-bar'); bar.innerHTML = '<button class="rt-unread-trigger"></button><div class="rt-unread-actions"></div>'; s.tree.before(bar); };
+  const thread = 'https://www.reddit.com/r/movies/comments/m1/slug/', p = await run(true, undefined, thread, unread); p.add('c', 'badword'); await pause();
+  assert.equal(p.bar().parentElement.getAttribute('data-rt-ui'), 'unread-bar'); assert.equal(p.bar().nextElementSibling.className, 'rt-unread-actions'); assert.equal(p.bar().dataset.phone, 'true');
+  const chip = p.bar().querySelector('.rt-mute-peek-chip'); assert.equal(chip.textContent, '1'); assert.equal(chip.getAttribute('aria-label'), '1 muted comment');
+  chip.click(); assert.equal(p.sheets[0].title, '1 muted comment'); assert.deepEqual(p.sheets[0].rows.map(r => r.label), ['Show them', 'Mute words & filters']);
+  p.sheets[0].rows[0].onSelect(); assert.equal(p.document.documentElement.getAttribute('data-rt-mute-peek'), 'true'); p.bar().querySelector('.rt-mute-peek-chip').click(); assert.equal(p.sheets[1].rows[0].label, 'Hide them');
+  p.add('d', 'badword'); await pause(); assert.equal(p.document.querySelectorAll('[data-rt-ui="mute-peek"]').length, 1); p.ctrl.destroy();
+  const controls = s => { const row = s.document.createElement('div'); row.className = 'rt-community-controls'; s.tree.before(row); };
+  const feed = await run(true, 'shreddit-feed', 'https://www.reddit.com/', controls); feed.tree.append(makePost(feed.document, { id: 't3_m1', title: 'badword', sub: 'movies' }).article); await pause();
+  assert.equal(feed.bar().parentElement.className, 'rt-community-controls'); assert.equal(feed.bar().querySelector('.rt-mute-peek-chip').textContent, '1 muted'); feed.ctrl.destroy();
+  const alone = await run(true, undefined, thread); alone.add('c', 'badword'); await pause(); assert.equal(alone.bar().nextElementSibling, alone.tree, 'a thin line of its own when there is no row'); alone.ctrl.destroy();
+  const desk = await run(false, undefined, thread, unread); desk.add('c', 'badword'); await pause(); assert.equal(desk.bar().dataset.phone, 'false'); assert.equal(desk.bar().nextElementSibling.getAttribute('data-rt-ui'), 'unread-bar'); desk.bar().querySelector('[data-rt-mute-peek-toggle]').click(); assert.equal(desk.document.documentElement.getAttribute('data-rt-mute-peek'), 'true'); desk.ctrl.destroy();
+});

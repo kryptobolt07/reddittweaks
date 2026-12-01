@@ -295,7 +295,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   // Feed badge renders inside shadowRoot for post1 (17 new), NOT post2 (0 new), NOT muted post
   const b1 = p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]');
   assert.ok(b1);
-  assert.equal(b1.textContent, '(17 new)');
+  assert.equal(b1.textContent, '17 new');
   assert.equal(p2.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
   assert.equal(pMuted.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
 
@@ -475,7 +475,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadSkipOwn: true });
   await new Promise(r => setTimeout(r, 60));
 
-  assert.equal(fp.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]').textContent, '(+12)');
+  assert.equal(fp.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]').textContent, '+12');
 
   // Navigate to Post A (visit request hangs in flight)
   window.history.pushState({}, '', '/r/test/comments/posta/slug/');
@@ -889,4 +889,33 @@ test('a surface with neither counts nor marks asks for no visits', async () => {
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async m => { calls.push(m.action); return { ok: true, entries: {} }; } });
   ctrl.configure({ unreadComments: true, unreadBadgeProfiles: false }); await tick(80); assert.deepEqual(calls, []);
   ctrl.configure({ unreadComments: true }); await tick(80); assert.deepEqual(calls, ['lookup-batch']); ctrl.destroy();
+});
+
+// ---- The count on posts, and the phone row ----
+test('the count is a chip inside the comments button: short on phones, never longer than a few characters, gone at zero', async () => {
+  for (const [width, label] of [[1280, n => n + ' new'], [412, n => '+' + n]]) {
+    const { window, document } = createRuntimeEnv({ width }); const feed = document.createElement('shreddit-feed'); document.querySelector('main').append(feed);
+    const at = { a: [44, 30, '14'], b: [1250, 10, '1.2k'], c: [25000, 1, '24k'], d: [5, 5, null], e: [2, 9, null] }, cards = {}, entries = {};
+    for (const [id, [count, seen]] of Object.entries(at)) { cards[id] = makeShredditPost(document, { id: 't3_' + id, count }); feed.append(cards[id].article); entries['t3_' + id] = { count: seen, visits: [1764500000000], lastVisit: 1764500000000 }; }
+    const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async () => ({ ok: true, entries }) }); ctrl.configure({ unreadComments: true }); await tick(80);
+    for (const [id, [, , want]] of Object.entries(at)) { const chip = cards[id].post.shadowRoot.querySelector('.rpl-cab--content [data-rt-unread-badge]'); assert.equal(chip?.textContent ?? null, want && label(want), id); }
+    const chip = cards.b.post.shadowRoot.querySelector('[data-rt-unread-badge]'); assert.equal(chip.title, '1,240 new comments since your last visit'); assert.match(chip.getAttribute('aria-label'), /^1240 new comments/);
+    ctrl.destroy();
+  }
+  // The chip must look the same with and without a shadow root, and follow the chosen colour.
+  const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8'); for (const part of ['height: 18px', 'border-radius: 9px', '--rt-unread-chip-bg', '--rt-unread-badge-text']) assert.ok(css.slice(css.indexOf('.rt-unread-feed-badge {')).startsWith('.rt-unread-feed-badge {') && css.includes(part) && unreadSrc.includes(part.replace(': ', ':')), part);
+});
+test('phones: the bar’s button carries the count, and the sheet carries Mark all as read', async () => {
+  const s = openThread({ loaded: 3, width: 412 }); const opened = []; s.window.matchMedia = q => ({ matches: /max-width: 767/.test(q), addEventListener() {} });
+  s.window.RTFeedSheet = { open: o => { const rows = []; o.build(s.document.createElement('div'), { row: r => rows.push(r), divider() {}, title() {}, push() {} }); opened.push(rows); return { close() { o.onClose?.(); } }; } };
+  await tick(60); const short = () => s.document.querySelector('.rt-unread-trigger-short').textContent, rows = () => { s.ctrl.closeCutoffMenu(); s.document.querySelector('.rt-unread-trigger').click(); return opened.at(-1); };
+  assert.equal(short(), 'None new'); s.tree.append(s.add('n1', 1).comment, s.add('n2', 1).comment); await tick(40); assert.equal(short(), '2 new');
+  const mark = rows().find(r => r.label === 'Mark all as read'); assert.ok(mark); mark.onSelect(); await tick(30); assert.equal(s.calls.filter(m => m.action === 'mark-read').length, 1);
+  s.ctrl.onSelectCutoff('off'); assert.equal(short(), 'New'); assert.equal(rows().some(r => r.label === 'Mark all as read'), false);
+  s.ctrl.destroy();
+});
+test('phones: one thin row, with nothing that can wrap and hit areas of 44 px', () => {
+  const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8'), phone = css.slice(css.indexOf('/* Phones: one 32 px row')), rule = name => phone.match(new RegExp('\\n  \\' + name + ' \\{([^}]*)\\}'))[1];
+  assert.match(rule('.rt-unread-bar'), /flex-wrap: nowrap/); assert.match(rule('.rt-unread-bar'), /height: 32px/); assert.match(rule('.rt-unread-trigger-text'), /display: none/);
+  assert.match(phone, /\.rt-unread-trigger::after,\s+\.rt-unread-btn::after \{[^}]*inset: -6px 0/); assert.match(phone, /\.rt-unread-btn \{\s+width: 40px;\s+min-width: 40px;\s+height: 32px/);
 });

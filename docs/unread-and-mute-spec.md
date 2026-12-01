@@ -18,6 +18,12 @@ Both are off by default, make no Reddit request of their own (except *New only*,
 
 `unreadDimVisited`: `visited` (accent on posts already opened, the default), `accent` (on unopened ones), `dim`, `both` (dim opened, accent unopened), `off`. A stored choice is kept. An accent is drawn over the card and never changes its size. A private tab with tracking off knows nothing, so nothing is marked unopened.
 
+The count on a post is a chip inside Reddit's comments button, in the highlight's colour: *14 new* (*+14* on phones), 1.2k from a thousand up. It is opaque, because the button under it is grey, and never taller than the button's text row.
+
+## Phones
+
+One 32 px row above the comments: the count (opens the sheet, which has the cutoffs and *Mark all as read*), the muted count, *New only*, previous and next. Above feeds the muted count joins the Sort & filter row. A muted comment is one 28 px line. Controls are drawn 28 to 32 px and pressed 44 px. Measured offline at 320, 360 and 412 px: 44 px between the post and the comments (152 before), 40 px above a feed (96 before), 28 px per muted comment (50 before).
+
 ## Mute patterns
 
 One open-ended repeat, runs of spaces between words, and a bounded number of ways to match the rest; no lookarounds, backreferences or repeated groups that repeat or branch. A regex reads 2,000 characters, and one that takes over 50 ms is left out on that page. A page changes one rule at a time; only the popup may replace them all.
