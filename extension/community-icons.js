@@ -16,6 +16,8 @@
       return url.href;
     }catch{return '';}
   }
+  // A person's picture. Cards on a community's own page show their author's, never the community's.
+  const personal=url=>/\/(?:avatars|snoovatars?)\/|profileIcon/i.test(url || '');
   // r/name, /r/name and name all mean name; u_name is a user profile. Anything else is rejected.
   function normalize(value){const name=String(value||'').trim().replace(/^\/?r\//i,'');return /^[\w-]{1,40}$/.test(name)?name:'';}
   // Reddit paints old-style (thumbs) icons and the community-fill glyph over the community's own colour.
@@ -43,7 +45,7 @@
     let pageIndex;
     // Public icon URLs survive reloads for this browser session, so a menu reopened later shows them at once.
     const KEY='rt-community-icons-v1',store=()=>{try{return typeof storage==='function'?storage():storage;}catch{return null;}};
-    try{const saved=JSON.parse(store()?.getItem(KEY) || '[]');if(Array.isArray(saved))for(const [key,url] of saved.slice(-max))if(typeof key==='string' && normalize(key) && (url===null || safeUrl(url)===url))cache.set(key.toLowerCase(),url);}catch{}
+    try{const saved=JSON.parse(store()?.getItem(KEY) || '[]');if(Array.isArray(saved))for(const [key,url] of saved.slice(-max))if(typeof key==='string' && normalize(key) && (url===null || safeUrl(url)===url) && (/^u_./i.test(key) || !personal(url)))cache.set(key.toLowerCase(),url);}catch{}
     const COLORS='rt-community-icon-colors-v1',colors=new Map();
     try{const saved=JSON.parse(store()?.getItem(COLORS) || '[]');if(Array.isArray(saved))for(const [key,color] of saved.slice(-max))if(typeof key==='string' && normalize(key) && safeColor(color))colors.set(key.toLowerCase(),safeColor(color));}catch{}
     const save=()=>{if(saveTimer!==null)return;saveTimer=setTimer(()=>{saveTimer=null;try{store()?.setItem(KEY,JSON.stringify([...cache].slice(-max)));store()?.setItem(COLORS,JSON.stringify([...colors].slice(-max)));}catch{}},500);};
@@ -111,11 +113,11 @@
     function fromPage(name){
       const d=typeof doc==='function'?doc():doc;if(!d?.querySelectorAll)return '';
       const lower=name.toLowerCase(),user=/^u_./i.test(name),bare=user?name.slice(2).toLowerCase():lower;
-      try{const hinted=safeUrl(hint(lower) || '');if(hinted)return hinted;}catch{}
+      try{const hinted=safeUrl(hint(lower) || '');if(hinted && (user || !personal(hinted)))return hinted;}catch{}
       const index=indexFor(d);
       const pick=root=>{
         const img=root?.querySelector?.('[avatar] img[src]') || [...(root?.querySelectorAll?.('img[src]') || [])].find(i=>/communityIcon|avatar|snoo/i.test(i.getAttribute('src') || ''));
-        const url=safeUrl(img?.getAttribute('src') || '');
+        const found=safeUrl(img?.getAttribute('src') || ''),url=!user && personal(found)?'':found;
         if(url)tint(lower,colorOf(img));
         return url;
       };

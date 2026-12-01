@@ -164,3 +164,11 @@ test('hover card: Reddit\'s marked icon wins over emojis, a glyph means no image
   const again=I.create({fetch:async()=>reply(500),doc:()=>W.document,Parser:()=>W.DOMParser,storage:()=>W.sessionStorage});
   assert.equal(again.color('legacy'),'#AF6401','colours survive a reload within the session');
 });
+test('a community never shows a person’s picture: cards on its own page carry their author’s, also from an older session',()=>{
+  const person='https://www.redditstatic.com/avatars/defaults/v2/avatar_default_3.png',own='https://styles.redditmedia.com/t5_x/styles/communityIcon_ok.png';
+  const {W,I}=load('<body><shreddit-post subreddit-name="Linux"><div slot="credit-bar"><a href="/user/bob/"><span avatar><img src="'+person+'"></span></a></div></shreddit-post><nav><a href="/r/linux/"><span avatar><img src="'+own+'"></span></a></nav></body>');
+  assert.equal(I.peek('linux'),own);assert.equal(I.peek('u_bob'),person,'people keep theirs');
+  W.sessionStorage.setItem('rt-community-icons-v1',JSON.stringify([['pics',person],['u_bob',person],['art',own]]));
+  const again=I.create({storage:()=>W.sessionStorage,doc:()=>new JSDOM('<body></body>').window.document});
+  assert.deepEqual([again.peek('pics'),again.peek('art'),again.peek('u_bob')],[undefined,own,person]);
+});
