@@ -58,6 +58,13 @@
    await walk(tx.objectStore(STORE).index(INDEX),owner,cursor=>{const {owner:_o,...value}=cursor.value;items.push(value);return !(limit>0 && items.length>=limit);});
    return items;
   }
+  // The newest NSFW views, and when the given posts were last opened (a seeded row carries no real time).
+  async function recent({owner,ids=[],count=5,after=0}){
+   if(!ownerOK(owner))return {items:[],opened:{}};owner=owner.toLowerCase();const db=await open(),tx=db.transaction(STORE,'readonly'),views=tx.objectStore(STORE),items=[],opened={};
+   const times=ids.map(id=>new Promise((resolve,reject)=>{const r=views.get([owner,id]);r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(r.result && !r.result.seeded)opened[id]=r.result.viewedAt;resolve();};}));
+   await Promise.all([...times,walk(views.index(INDEX),owner,cursor=>{const {owner:_o,...value}=cursor.value;if(!(value.viewedAt>after))return false;if(value.over18 && !value.seeded)items.push(value);return items.length<count;})]);
+   return {items,opened};
+  }
   async function trimAll(limit){
    if(!(limit>0))return;const db=await open(),tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),finished=done(tx);
    let owner,seen=0;
@@ -83,7 +90,7 @@
    const found=await Promise.all(owners.map(owner=>new Promise((resolve,reject)=>{const request=index.count(range(owner));request.onerror=()=>reject(request.error);request.onsuccess=()=>resolve([owner,request.result]);})));
    return Object.fromEntries(found);
   }
-  return Object.freeze({record,seed,load,trimAll,clear,counts});
+  return Object.freeze({record,seed,load,recent,trimAll,clear,counts});
  }
  globalThis.RTViewedStore=Object.freeze({create,clean});
 })();

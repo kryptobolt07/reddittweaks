@@ -53,7 +53,7 @@
   // Viewed-posts History (docs/viewed-history-spec.md): above Reddit's own 20, your History tab is drawn by the extension.
   let viewedHistoryOn=false;
   // Which History is shown: Reddit's own ('20'), or ours with a length and with or without NSFW posts.
-  const historyNsfw=settings=>settings?.historyNsfw ?? (settings?.historyLimit ?? 20)!==20,ownHistoryKey=settings=>(settings?.historyLimit ?? 20)+(historyNsfw(settings)?'+nsfw':'');
+  const historyNsfw=settings=>(settings?.historyNsfw ?? (settings?.historyLimit ?? 20)!==20) && settings?.historyNsfwTab!==false,ownHistoryKey=settings=>(settings?.historyLimit ?? 20)+(historyNsfw(settings)?'+nsfw':'');
   function historySectionRoute(username,search,ownName){
     if(username.toLowerCase()!==ownName.toLowerCase())return null;
     const layout=['cardView','compactView'].includes(new URLSearchParams(search).get('feedViewType'))?new URLSearchParams(search).get('feedViewType'):'';

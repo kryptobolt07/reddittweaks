@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
-  ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,
+  ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
 };
@@ -84,6 +84,8 @@ function fallbackNormalizeSettings(raw){
     removalNotifications:raw?.removalNotifications===true,
     historyLimit:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
     historyNsfw:typeof raw?.historyNsfw==='boolean'?raw.historyNsfw:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit!==20,
+    historyNsfwTab:raw?.historyNsfwTab!==false,
+    historyNsfwRecent:raw?.historyNsfwRecent===true,
     smoothFeeds:raw?.smoothFeeds!==false,
     smoothHome:raw?.smoothHome!==false,
     smoothSubreddits:raw?.smoothSubreddits!==false,

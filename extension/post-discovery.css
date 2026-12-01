@@ -989,3 +989,6 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
 .rt-community-feed-menu [role^="menuitem"]{min-width:0;max-width:100%}
 .rt-community-feed-menu [role^="menuitem"] .rt-menu-caption,.rt-community-feed-menu [role^="menuitem"]>*{min-width:0}
 .rt-awaiting-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* NSFW posts in Reddit’s Recent Posts (recent-posts.js). */
+.rt-recent-nsfw{font-weight:600;color:var(--color-tags-nsfw-content,#b2007f)}

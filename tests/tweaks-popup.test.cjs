@@ -1012,8 +1012,8 @@ test('Accent visited posts is the first choice and the default, with its colour 
   const kept=popup(t,{openTab:'settings',settings:{'rt-settings-v1':{unreadComments:true,unreadDimVisited:'off'}}});await settle();assert.equal(kept.w.document.getElementById('unread-dim-visited').textContent.trim(),'Off');
 });
 // ---- Choose surfaces: one list for every setting that covers several regions (docs/popup-settings-spec.md, 9). ----
-const SURFACES={'smooth':['smooth-feeds','4 of 5 on'],'unread-badge':['unread-feed-badge','4 of 4 on'],'unread-mark':['unread-comments','3 of 4 on'],'mute':['content-muting','5 of 5 on'],'signed-out':['signed-out-search','2 of 2 on']};
-const everything={unreadComments:true,contentMuting:true,signedOutSearch:true};
+const SURFACES={'smooth':['smooth-feeds','4 of 5 on'],'unread-badge':['unread-feed-badge','4 of 4 on'],'unread-mark':['unread-comments','3 of 4 on'],'mute':['content-muting','5 of 5 on'],'signed-out':['signed-out-search','2 of 2 on'],'history-nsfw':['history-nsfw','1 of 2 on']};
+const everything={unreadComments:true,contentMuting:true,signedOutSearch:true,historyNsfw:true};
 test('every setting that covers several regions uses the same Choose surfaces list, closed, under its setting',async t=>{
   const p=popup(t,{openTab:'settings',touch:true,settings:{'rt-settings-v1':everything}});await settle();const doc=p.w.document,el=id=>doc.getElementById(id);
   const drawers=[...doc.querySelectorAll('.drawer-section[data-surfaces]')];

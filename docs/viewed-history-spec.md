@@ -69,3 +69,21 @@ User request: an option to add NSFW posts to History. Reddit leaves them out of 
 | N2 | Display | Among Reddit's recent views: below every row known to have been opened later. Seeded rows carry no real time. At 20 History is drawn by the extension while this is on |
 | N3 | Off | They are deleted, for every account, and no longer recorded or shown |
 | N4 | Length set to 20 with N1 on | Everything but the NSFW posts is deleted |
+
+### Where they show (2026-12-02)
+
+User request: a separate choice for the recent section. Two surfaces, in the shared *Choose surfaces* list: **History** (tab and search; on) and **Recent Posts** (Reddit's right column, computers; off).
+
+Measured: `recent-posts[user-id][recent-post-ids]`, rows in `[slot="posts"]` (each with `[post-id]`, `hr` between), Clear in its shadow root.
+
+| | State | Expected |
+|---|---|---|
+| R1 | Recent Posts on | The newest five NSFW posts opened here, in Reddit's markup with an NSFW tag, below every row known to have been opened later. Reddit's rows are never moved, hidden or counted |
+| R2 | Order | Reddit gives no times. At 20, the other posts' IDs and times are kept in session storage (40 per account). A row with no known time is older than this browser session and newer than the last one |
+| R3 | Reddit draws the list again, or lists one of them itself | One copy of each; an unchanged list is not redrawn |
+| R4 | Reddit's Clear | Once Reddit's list is empty, ours goes and stays away until opened again. History keeps them |
+| R5 | Another account's list, signed out, an empty list, either choice off | Nothing shown, nothing asked |
+| R6 | Recent Posts off, or viewed posts deleted in Data | The times and the Clear mark go |
+| R7 | History off, Recent Posts on | Kept and shown there only; at 20 History is Reddit's own |
+
+Limits: Reddit shows no Recent Posts on phones or when its own list is empty, so neither do we. Counts are as of the view.

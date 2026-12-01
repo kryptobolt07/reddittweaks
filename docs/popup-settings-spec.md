@@ -120,9 +120,10 @@ Every such setting has the same list, closed, under it: *Choose surfaces*, how m
 | Setting | Surfaces | Off unless chosen |
 |---|---|---|
 | Smooth scrolling | Home, Popular & All · Subreddits · Profiles · Search results · Long comment threads | Comment threads |
-| Show “(N new)” on feeds | the first four | none |
+| New comment counts on feeds | the first four | none |
 | Visited & unvisited posts | the first four | **Profiles** |
 | Mute words & filters | the first four · Comment threads | none |
+| NSFW posts in History | History · Recent Posts | **Recent Posts** |
 | Signed-out comment search | a profile's Overview and Comments tabs | none |
 | Navigation bar (phones) | Home · Popular, All & custom feeds · Subreddits · Posts · Profiles · Search results (a choice each) | |
 

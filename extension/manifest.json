@@ -138,6 +138,7 @@
         "thread-restore.js",
         "own-removal.js",
         "viewed-history.js",
+        "recent-posts.js",
         "smooth-scroll.js",
         "comment-ergonomics-model.js",
         "comment-ergonomics.js",
