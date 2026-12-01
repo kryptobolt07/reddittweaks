@@ -205,6 +205,28 @@ main{display:flex;flex-direction:column;gap:8px}
 .search-syntax-hint{margin:0;color:var(--muted);font-size:10.5px;line-height:1.5}.search-syntax-hint kbd{padding:0 4px;border:1px solid var(--line);border-radius:4px;font:inherit;font-size:10px;color:var(--text)}.search-syntax-hint code{font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text)}
 footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text-align:center}
 .gif-tile{font-size:10px;font-weight:800;letter-spacing:.02em}
+.mute-form{display:flex;flex-direction:column;gap:6px;padding:6px 2px 4px}
+.mute-form-row{display:flex;gap:6px;align-items:center}
+.mute-form-row[hidden],.mute-keyword-fields[hidden]{display:none}
+.mute-keyword-fields{display:flex;flex-direction:column;gap:6px}
+.mute-select,.mute-input{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;font-size:12px}
+.mute-select{flex:none;max-width:118px;cursor:pointer}
+.mute-input{flex:1;min-width:0}
+.mute-add-btn{flex:none;min-height:30px;padding:0 12px;border:0;border-radius:999px;background:var(--link-bg);color:#fff;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.mute-add-btn:hover{filter:brightness(1.07)}.mute-add-btn:disabled{opacity:.6;cursor:wait}
+.mute-targets{display:flex;flex-wrap:wrap;gap:10px;padding:0 2px;font-size:11.5px;color:var(--muted)}
+.mute-check-label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.mute-toolbar{display:flex;align-items:center;justify-content:flex-start}
+.mute-rules-list{display:flex;flex-direction:column;gap:4px;margin:2px 0 0;padding:0;list-style:none;max-height:170px;overflow-y:auto}
+.mute-rule-empty{padding:6px 4px;color:var(--muted);font-size:11.5px}
+.mute-rule-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
+.mute-rule-item[data-enabled="false"]{opacity:.58}
+.mute-rule-check{flex:none;margin:0;cursor:pointer}
+.mute-rule-copy{display:flex;flex-direction:column;min-width:0;flex:1}
+.mute-rule-pattern{font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mute-rule-meta{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mute-rule-delete{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--muted);font:700 15px/1 inherit;cursor:pointer}
+.mute-rule-delete:hover{background:var(--card);color:var(--danger)}
 .rt-settling .switch,.rt-settling .switch:after,.rt-settling .setting-row,.rt-settling .drawer-body,.rt-settling .drawer-inner{transition:none!important}
 
 /* Desktop FOUC guard: hide touch-only sections before script executes. */
@@ -239,6 +261,8 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .link-action,.chat-link{min-height:40px;padding-inline:12px}
   .account-switch,.account-remove{min-height:40px}.account-save{min-height:40px}
   .settings-search-input{min-height:44px;height:44px;padding:0 44px 0 38px;font-size:14px}
+  .mute-select,.mute-input,.mute-add-btn{min-height:40px;font-size:13.5px}
+  .mute-rule-delete{width:36px;height:36px;font-size:18px}
   .settings-search-icon{left:14px;width:18px;height:18px}.settings-search-icon svg{width:18px;height:18px}
   .settings-search-clear{right:4px;width:40px;height:40px;font-size:18px}
   .setting-menu{border-radius:14px;padding:6px}

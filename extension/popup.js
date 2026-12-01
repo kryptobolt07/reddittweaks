@@ -10,6 +10,8 @@ const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,
+  unreadComments:false,unreadFeedBadge:true,unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
+  contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
   ownRemoval:false,removalNotifications:false,historyLimit:20,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
@@ -47,6 +49,17 @@ function fallbackNormalizeSettings(raw){
     collapseChildComments:raw?.collapseChildComments===true,
     autoLoadMoreComments:raw?.autoLoadMoreComments===true,
     betterComposer:raw?.betterComposer===true,
+    unreadComments:raw?.unreadComments===true,
+    unreadFeedBadge:raw?.unreadFeedBadge!==false,
+    unreadTheme:pick('unreadTheme',['gold','amber','teal','blue'],'gold'),
+    unreadSkipOwn:raw?.unreadSkipOwn!==false,
+    unreadTrackPrivate:raw?.unreadTrackPrivate===true,
+    unreadRetentionDays:[7,30,90].includes(Number(raw?.unreadRetentionDays))?Number(raw?.unreadRetentionDays):30,
+    contentMuting:raw?.contentMuting===true,
+    muteCommentAction:pick('muteCommentAction',['placeholder','collapse','hide'],'placeholder'),
+    muteCommentReplies:pick('muteCommentReplies',['keep','collapse','hide'],'keep'),
+    muteShowPeek:raw?.muteShowPeek!==false,
+    muteHidePostBody:raw?.muteHidePostBody===true,
     modUnapprovedFilter:raw?.modUnapprovedFilter!==false,
     raffles:raw?.raffles===true,
     downloadMedia:raw?.downloadMedia!==false,
@@ -610,9 +623,11 @@ exportBtn?.addEventListener('click',async()=>{
   if(!storage?.get){setBackupStatus('Settings storage unavailable.',{error:true});return;}
   exportBtn.disabled=true;
   try{
+    const muteKey=globalThis.RTMuteModel?.STORAGE_KEY || 'rt-mute-rules-v1';
     const stored=await storage.get(SETTINGS_KEY);
+    const muteStored=await storage.get(muteKey).catch(()=>null);
     const version=globalThis.chrome?.runtime?.getManifest?.()?.version || '';
-    const payload=Model.exportSettingsPayload(stored?.[SETTINGS_KEY],version);
+    const payload=Model.exportSettingsPayload(stored?.[SETTINGS_KEY],version,{muteRules:muteStored?.[muteKey]});
     const json=JSON.stringify(payload,null,2);
     if(typeof URL.createObjectURL==='function'){
       const blob=new Blob([json],{type:'application/json'});
@@ -632,18 +647,23 @@ importBtn?.addEventListener('click',async()=>{
     if(importFile){importFile.value='';importFile.click();}
     return;
   }
-  const {settings:imported,keyCount}=pendingImport;
+  const {settings:imported,keyCount,muteRules}=pendingImport;
   disarmImport();
   importBtn.disabled=true;setBackupStatus('Importing settings…');
   settingsWrite=settingsWrite.catch(()=>{}).then(async()=>{
     const latest=await storage.get(SETTINGS_KEY);
     const merged=mergeStored(latest?.[SETTINGS_KEY],imported);
     await storage.set({[SETTINGS_KEY]:merged});
+    if(muteRules && globalThis.chrome?.runtime?.sendMessage){
+      await Promise.resolve(chrome.runtime.sendMessage({scope:'rt-mutes',action:'save-store',store:muteRules})).catch(()=>{});
+      globalThis.RTPopupMutes?.reload?.();
+    }
     const normalized=normalizeSettings(merged);
     applySettingsToUI(normalized,{enable:true});
     writeMirror(normalized);
     syncDependencies();syncSummary();settled();
-    setBackupStatus('Imported '+keyCount+' settings.');
+    const muteNote=muteRules?.rules?.length?` and ${muteRules.rules.length} mute rule${muteRules.rules.length===1?'':'s'}`:'';
+    setBackupStatus('Imported '+keyCount+' settings'+muteNote+'.');
     setStatus('Settings imported.');
   }).catch(()=>{setBackupStatus('Could not import settings. Please retry.',{error:true});})
     .finally(()=>{importBtn.disabled=false;});
@@ -662,6 +682,7 @@ importFile?.addEventListener('change',async()=>{
   pendingImport={
     settings:parsed.settings,
     keyCount:parsed.keyCount,
+    muteRules:parsed.muteRules || null,
     label:importBtn.textContent,
     timer:setTimeout(disarmImport,10000)
   };
@@ -669,7 +690,8 @@ importFile?.addEventListener('change',async()=>{
   importBtn.textContent='Confirm import ('+parsed.keyCount+')';
   backupStatus.classList.remove('error');
   backupStatus.dataset.confirming='1';
-  backupStatus.textContent='Ready to apply '+parsed.keyCount+' settings from backup. Click Confirm import to proceed.';
+  const muteNote=parsed.muteRules?.rules?.length?` + ${parsed.muteRules.rules.length} mute rule${parsed.muteRules.rules.length===1?'':'s'}`:'';
+  backupStatus.textContent='Ready to apply '+parsed.keyCount+' settings'+muteNote+' from backup. Click Confirm import to proceed.';
 });
 
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){disarm();disarmImport();}});

@@ -424,11 +424,11 @@ test('Raffles is a setting, off until chosen; Home has no card for it, and each 
 
 test('accurate counters: active booleans + overridden selectors, excluding historyLimit, clickAudio, actions, and hidden device cards',async t=>{
   const p=popup(t,{tabs:redditTab,touch:false});await settle();const doc=p.w.document;
-  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 45 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 47 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
   doc.getElementById('manage-features').click();assert.equal(doc.getElementById('panel-settings').hidden,false);
   const count=id=>doc.querySelector('[aria-labelledby="'+id+'"] .group-count').textContent;
-  assert.equal(count('feeds-heading'),'3 of 5 on');
-  assert.equal(count('posts-heading'),'1 of 10 on');
+  assert.equal(count('feeds-heading'),'3 of 6 on');
+  assert.equal(count('posts-heading'),'1 of 11 on');
   assert.equal(count('chat-settings-heading'),'1 of 2 on');
   assert.equal(count('videos-heading'),'Default');
   assert.equal(count('profiles-heading'),'3 of 6 on');
@@ -439,7 +439,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.getElementById('history-limit').click();
   doc.querySelector('#history-limit-menu [data-value="500"]').click();await settle();
   assert.equal(count('profiles-heading'),'3 of 6 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 45 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'8 of 47 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow=doc.getElementById('click-audio').closest('.setting-row');
@@ -448,7 +448,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#media-click-action-menu [data-value="inline"]').click();await settle();
   assert.equal(clickAudioRow.hidden,false);
   assert.equal(count('videos-heading'),'1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 45 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'9 of 47 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden,false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();await settle();
@@ -473,11 +473,11 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   // Enabling Archive turns on Archive + already-checked restoreDeletedContent (+2).
   const archive=doc.getElementById('archive-discovery');archive.checked=true;archive.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(count('archive-heading'),'2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 45 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 47 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob=popup(t,{tabs:redditTab,touch:true});await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'9 of 53 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'9 of 55 active');
   assert.equal(mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,'1 of 8 on');
 });
 
@@ -809,7 +809,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   backRow.dataset.conflicts='collapse-automod:paused:Paused while AutoMod collapse test blocker is on.';
   back.click();await settle();
   assert.equal(p.state['rt-settings-v1'].backToTop,true);
-  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 5 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 6 on');
 
   const automod=doc.getElementById('collapse-automod'),automodRow=automod.closest('.setting-row');
   let scrolled=0;automodRow.scrollIntoView=()=>scrolled++;
@@ -819,7 +819,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(back.getAttribute('aria-disabled'),'true');
   assert.equal(back.checked,true,'UI preserves saved toggle');
   assert.equal(p.state['rt-settings-v1'].backToTop,true,'stored value preserved during paused conflict');
-  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'3 of 5 on','paused control excluded from active count');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'3 of 6 on','paused control excluded from active count');
   assert.ok(backRow.querySelector('.conflict-note'));
 
   // Clicking or pressing Enter on paused conflicted row jumps to blocker without toggling back-to-top.
@@ -834,11 +834,11 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(scrolled,2);
   assert.equal(doc.activeElement,automod);
 
-  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = feeds 4 of 5 on).
+  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = feeds 4 of 6 on).
   automod.click();await settle();
   assert.equal(backRow.classList.contains('is-conflicted'),false);
   assert.equal(back.hasAttribute('aria-disabled'),false);
-  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 5 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,'4 of 6 on');
 });
 
 test('Data tab exports normalized preferences JSON without sensitive data and imports with 2-step confirmation',async t=>{
