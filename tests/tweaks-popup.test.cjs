@@ -749,7 +749,7 @@ test('settings search filters cards, keywords, and drawer items, reveals matched
   setSearch('mini-player');
   assert.equal(clear.hidden,false);
   assert.equal(status.hidden,false);
-  assert.equal(status.textContent,'1 matching setting');
+  assert.equal(status.textContent,'1 matching setting. Select one to go to it.');
   assert.equal(enhBody.dataset.open,'true','matching drawer opens automatically');
   assert.equal(enhBody.querySelector('.drawer-inner').hasAttribute('inert'),false);
   assert.equal(doc.getElementById('video-scroll-away').closest('.setting-row').hidden,false);
@@ -982,6 +982,27 @@ test('Settings search finds the Mute rules form and opens it, by its own words, 
     type('threadlines');assert.equal(drawer.hidden,true);
     type('');assert.equal(toggle.getAttribute('aria-expanded'),'false','as it was before the search');
   }
+});
+test('Settings search: a result leaves the search and goes to its place; its own switch still only switches',async t=>{
+  const p=popup(t,{openTab:'settings',tabs:redditTab,settings:{'rt-settings-v1':{contentMuting:true,unreadComments:false}}});await settle();
+  const doc=p.w.document,el=id=>doc.getElementById(id),search=el('settings-search'),row=id=>el(id).closest('.setting-row'),scrolled=[];
+  p.w.Element.prototype.scrollIntoView=function(){scrolled.push(this);};
+  const type=value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));},click=node=>node.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
+  type('back to top');assert.match(el('settings-search-status').textContent,/Select one to go to it/);
+  const before=el('back-to-top').checked;click(doc.querySelector('label[for="back-to-top"]'));await settle();
+  assert.equal(el('back-to-top').checked,before,'the name is the way there, not the switch');
+  assert.deepEqual([search.value,scrolled.at(-1),doc.activeElement.id,row('collapse-automod').hidden],['',row('back-to-top'),'back-to-top',false]);
+  type('back to top');el('back-to-top').click();await settle();assert.equal(el('back-to-top').checked,!before);assert.equal(search.value,'back to top','switching keeps the search');
+  // Inside a drawer: it opens, and stays open.
+  type('long comment threads');click(row('smooth-comments').querySelector('p'));assert.equal(el('smooth-surfaces-toggle').getAttribute('aria-expanded'),'true');assert.equal(scrolled.at(-1),row('smooth-comments'));
+  // Hidden by the setting it belongs to: that setting.
+  type('highlight style');click(row('unread-theme').querySelector('p'));assert.equal(scrolled.at(-1),row('unread-comments'));
+  // The Mute rules form, by its heading or Enter.
+  type('match style');el('mute-rules-toggle').click();assert.equal(search.value,'');assert.equal(el('mute-rules-toggle').getAttribute('aria-expanded'),'true');assert.equal(scrolled.at(-1),el('mute-rules-drawer').closest('.drawer-section'));
+  el('mute-rules-toggle').click();assert.equal(el('mute-rules-toggle').getAttribute('aria-expanded'),'false','without a search it opens and closes as always');
+  type('raffles');search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.equal(scrolled.at(-1),row('raffles'));assert.equal(search.value,'');
+  const n=scrolled.length;type('zzzz');search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.equal(scrolled.length,n);assert.equal(search.value,'zzzz');
+  type('');click(row('raffles').querySelector('p'));assert.equal(scrolled.length,n,'outside a search a row is just a row');
 });
 test('Data tab groups everything that is kept by account: chats, thread visits, viewed posts and removal checks',async t=>{
   const p=popup(t,{openTab:'data',sendMessage:dataReplies({

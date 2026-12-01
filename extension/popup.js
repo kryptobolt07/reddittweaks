@@ -978,9 +978,50 @@ function jumpToControl(id){
   target.focus({preventScroll:true});
 }
 const jumpToPermission=jumpToControl;
+// Where a search result is once the search is gone: itself, or the setting it depends on while that one hides it.
+function showInPlace(el){
+  const root=document.documentElement;
+  root.classList.add('rt-settling');
+  if(searchInput?.value)clearSettingsSearch();
+  let row=el;
+  for(const seen=new Set();row?.hidden && !seen.has(row);){
+    seen.add(row);
+    const up=row.classList.contains('setting-row')?topUnmetParentId(row) || row.dataset.requires:row.dataset.requires;
+    const parent=document.getElementById(up || '')?.closest('.setting-row');
+    if(!parent)break;
+    row=parent;
+  }
+  if(!row || row.hidden)row=el.closest('.card') || el;
+  const body=row.classList.contains('drawer-section')?row.querySelector('.drawer-body'):row.closest('.drawer-body');
+  if(body)drawerControllers.get(body.id)?.setDrawer(true);
+  closeAllMenus();
+  const focus=row.querySelector(row.classList.contains('drawer-section')?'.drawer-toggle':'[data-setting]:not([hidden]),.setting-choice,button,input') || row.querySelector('button');
+  const reduced=Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  // A drawer can be taller than the popup: its heading is what was looked for.
+  row.scrollIntoView?.({block:row.classList.contains('setting-row')?'center':'start',behavior:reduced?'auto':'smooth'});
+  row.classList.remove('is-pulsing');void row.offsetWidth;row.classList.add('is-pulsing');
+  clearTimeout(row.pulseTimer);row.pulseTimer=setTimeout(()=>row.classList.remove('is-pulsing'),1000);
+  focus?.focus({preventScroll:true});
+  frame(()=>frame(()=>root.classList.remove('rt-settling')));
+  settled();
+}
+// While searching, a result is a way to its place. Its own switch, menu and links keep working where they are.
+function openSearchResult(event){
+  if(!searchInput?.value.trim() || event.button || !settingsPanel.contains(event.target))return false;
+  const toggle=event.target.closest?.('.drawer-toggle');
+  if(toggle){event.preventDefault();event.stopPropagation();showInPlace(toggle.closest('.drawer-section'));return true;}
+  if(event.target.closest?.('button,a,input,select,textarea,[role="menu"],.drawer-inner .mute-form'))return false;
+  const row=event.target.closest?.('.setting-row');
+  if(!row || row.hidden)return false;
+  // A label would press its switch.
+  event.preventDefault();event.stopPropagation();
+  showInPlace(row);
+  return true;
+}
 document.addEventListener('click',event=>{
   const conflictLink=event.target.closest?.('.conflict-link');
   if(conflictLink){event.preventDefault();event.stopPropagation();jumpToControl(conflictLink.dataset.jumpTarget);return;}
+  if(openSearchResult(event))return;
   const link=event.target.closest?.('.permission-link'),permRow=event.target.closest?.('.setting-row.needs-permission');
   if(link || permRow){event.preventDefault();event.stopPropagation();jumpToControl(link?link.dataset.permissionTarget:permRow.dataset.requiresPermission);return;}
   const confRow=event.target.closest?.('.setting-row.is-conflicted');
@@ -1093,7 +1134,8 @@ function applySearchFilter({fromSync=false}={}){
     card.hidden=cardMatches===0;
   }
   if(searchClear)searchClear.hidden=false;
-  if(searchStatus){searchStatus.hidden=false;searchStatus.textContent=totalMatches===0?'No matching settings':totalMatches===1?'1 matching setting':totalMatches+' matching settings';}
+  if(searchStatus){searchStatus.hidden=false;searchStatus.textContent=totalMatches===0?'No matching settings':(totalMatches===1?'1 matching setting':totalMatches+' matching settings')+'. Select one to go to it.';}
+  settingsPanel.toggleAttribute('data-searching',true);
   if(searchEmpty)searchEmpty.hidden=totalMatches>0;
   settled();
 }
@@ -1116,6 +1158,7 @@ function clearSettingsSearch({focusInput=false,alreadyEmpty=false,fromSync=false
     for(const [id,wasOpen] of preSearchDrawerState){drawerControllers.get(id)?.setDrawer(wasOpen);}
     preSearchDrawerState.clear();
   }
+  settingsPanel?.removeAttribute('data-searching');
   if(searchClear)searchClear.hidden=true;
   if(searchStatus){searchStatus.hidden=true;searchStatus.textContent='';}
   if(searchEmpty)searchEmpty.hidden=true;
@@ -1127,6 +1170,11 @@ searchInput?.addEventListener('input',()=>applySearchFilter());
 searchClear?.addEventListener('click',()=>clearSettingsSearch({focusInput:true}));
 searchReset?.addEventListener('click',()=>clearSettingsSearch({focusInput:true}));
 searchInput?.addEventListener('keydown',event=>{
+  if(event.key==='Enter' && searchInput.value.trim() && !event.isComposing){
+    const first=[...settingsPanel.querySelectorAll('.card:not([hidden]) .setting-row:not([hidden]),.card:not([hidden]) .drawer-section[data-keywords]:not([hidden])')].find(el=>!el.closest('[hidden]'));
+    if(first){event.preventDefault();showInPlace(first);}
+    return;
+  }
   if(event.key==='Escape' && searchInput.value){
     event.preventDefault();event.stopPropagation();
     clearSettingsSearch({focusInput:true});

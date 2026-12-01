@@ -78,6 +78,7 @@ main{display:flex;flex-direction:column;gap:8px}
 .badge-muted{background:var(--surface);color:var(--muted);border:1px solid var(--line)}
 
 /* Setting rows */
+[data-searching] .setting-row,[data-searching] .setting-row label{cursor:pointer}[data-searching] .setting-row:hover{background:var(--surface);border-radius:8px}
 .setting-row{position:relative;display:flex;align-items:flex-start;gap:10px;padding:8px 2px;border-top:1px solid var(--line);transition:opacity .15s ease}
 .card-heading+.setting-row,.group-note+.setting-row,.sub-heading+.setting-row,.drawer-inner>.setting-row:first-child{border-top:0}
 .setting-row[data-requires]:before,.setting-row[data-requires-choice]:before,.setting-row[data-requires-permission]:before{content:"";position:absolute;left:-10px;top:14px;width:2px;height:14px;border-radius:1px;background:rgba(255,69,0,.35)}
