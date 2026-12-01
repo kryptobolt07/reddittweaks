@@ -775,6 +775,13 @@
         document.documentElement?.toggleAttribute(sortBoot,boot || Boolean(this.toolbar?.isConnected));
         return;
       }
+      // A page without this menu is still on screen: the menu must not appear on it, nor hide its sort, on the way out.
+      const mounted = Boolean(this.toolbar?.isConnected && this.scope && current && this.scope.kind === current.kind && scopeKey(this.scope) === scopeKey(current));
+      if (this.enabled && current && !mounted && globalThis.RTPageArrival?.leaving(this.arrivalAgain ||= () => this.schedule())) {
+        this.clear();
+        document.documentElement?.removeAttribute(sortBoot);
+        return;
+      }
       document.documentElement?.toggleAttribute(sortBoot,boot);
       const scope = this.enabled && current;
       const main = document.querySelector('main');

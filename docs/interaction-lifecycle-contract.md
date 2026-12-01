@@ -39,6 +39,7 @@ These are measured, not assumed. Each one caused at least one bug.
 **Transitions**
 
 6. **Nothing disappears early.** On navigation away, our UI stays until Reddit replaces the page (F1). On return, ours appears in the same frame as Reddit's (or earlier), never after it.
+   **Nothing appears early either.** Before adding itself for a new address, a feature asks `RTPageArrival.leaving()` (`extension/page-arrival.js`): true while what is on screen still belongs to the old one. Checking only the new address put Sort & filter on the page being left (2026-12-02).
 7. **Nothing native flashes.** Native content we hide stays hidden through the transition. Restoring it is deferred until Reddit has had time to replace it, and only happens if it's still connected.
 8. **No redundant navigation.** Never write an unchanged URL (F3). One user action produces at most one load per source.
 9. **Scroll is ours to keep.** Positions are document-relative. Loaders keep their space (`visibility:hidden`, not `display:none`). Our containers set `overflow-anchor:none` where Reddit's anchoring would misfire (F11). Restored views put the scroll back exactly once, without visible scrolling.
