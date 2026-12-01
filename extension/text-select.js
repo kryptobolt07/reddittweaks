@@ -6,13 +6,16 @@
   'use strict';
   if (window.top !== window || globalThis.RTTextSelect) return;
 
-  const UNITS = 'shreddit-post, shreddit-profile-comment, [data-testid="search-post-with-content-preview"], [data-testid="search-sdui-post"], [data-testid="search-post-unit"], [data-testid="sdui-post-unit"], [data-testid="search-sdui-comment-unit"], .rt-native-card, .rt-vs-tile';
+  const UNITS = 'shreddit-post, shreddit-ad-post, shreddit-profile-comment, [data-testid="search-post-with-content-preview"], [data-testid="search-sdui-post"], [data-testid="search-post-unit"], [data-testid="sdui-post-unit"], [data-testid="search-sdui-comment-unit"], .rt-native-card, .rt-vs-tile';
   // Text that is never part of the post: buttons, menus, media controls and text for screen readers.
   const NOT_TEXT = 'button, [role="button"], [role="menu"], svg, script, style, template, [hidden], input, textarea, faceplate-screen-reader-content, shreddit-player, shreddit-player-2, rpl-dropdown, faceplate-hovercard > [slot="content"]';
   const CONTROLS = 'button, [role="button"], [role="menuitem"], input, textarea, select, video, audio, iframe, [contenteditable="true"], shreddit-player, shreddit-player-2';
   const BODY = '.md, [id$="-rtjson-content"]';
+  // The words a reader means to select: a press anywhere along their lines counts, not only one on a letter. Other text
+  // on a card (its age, its votes) has to be hit exactly.
+  const MAIN = '[slot="title"], [slot="text-body"], [data-testid^="post-title"], [id^="search-post-title"], h2, h3, .md, [id$="-rtjson-content"], [data-testid="search-comment-content"], search-telemetry-tracker > a, delegated-link, .rt-vs-tile';
   const DRAG = 'data-rt-text-selecting', OVER = 'data-rt-text-selected';
-  const START_PX = 4, MAX_NODES = 1500;
+  const START_PX = 4, MAX_NODES = 4000, REACH_X = 12, REACH_Y = 5;
 
   class Controller {
     constructor({ win = window, doc = document } = {}) {
@@ -53,39 +56,67 @@
       if (end < 0) return null;
       const unit = path[end];
       if (unit.matches('shreddit-post[view-context="CommentsPage"]')) return null;
-      let anchor = null;
+      let anchor = null, words = false;
       for (const node of path.slice(0, end)) {
         if (!node?.matches) continue;
         if (node.matches(CONTROLS)) return null;
         if (!anchor && node.localName === 'a') anchor = node;
+        if (node.slot === 'title' || node.localName === 'delegated-link') words = true;
       }
-      if (!anchor) return { unit, anchor };
+      // An ad's title is a link to its advertiser inside Reddit's own link element.
+      if (!anchor || words) return { unit, anchor };
       const overlay = anchor.slot === 'full-post-link' || anchor.classList.contains('absolute') && anchor.classList.contains('inset-0');
       if (overlay || anchor.slot === 'title' || anchor.slot === 'text-body' || /^post-title/.test(anchor.dataset.testid || '')) return { unit, anchor };
       return /\/comments\/[a-z0-9]+/i.test(anchor.getAttribute('href') || '') && !anchor.closest(BODY) ? { unit, anchor } : null;
     }
 
-    // The text drawn at a point of the card, whatever lies over it.
-    textAt(unit, x, y) {
-      const walker = this.doc.createTreeWalker(unit, 4 /* text */), range = this.doc.createRange();
+    // Every drawn line of the card's text: its box, and for the main text how far along it a press still counts.
+    lines(unit) {
+      const found = [], walker = this.doc.createTreeWalker(unit, 4 /* text */), range = this.doc.createRange();
       let node, seen = 0;
       while ((node = walker.nextNode()) && seen++ < MAX_NODES) {
-        if (!node.data.trim()) continue;
+        if (!/\S/.test(node.data)) continue;
         const parent = node.parentElement;
         if (!parent || parent.closest(NOT_TEXT)) continue;
         range.selectNodeContents(node);
-        if (![...range.getClientRects()].some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) continue;
+        const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+        if (!rects.length) continue;
         // Cut off by a line limit or a fixed height: it is there but not shown.
-        for (let box = parent; box; box = box === unit ? null : box.parentElement) {
+        let shown = true, top = -Infinity, bottom = Infinity, left = -Infinity, right = Infinity;
+        for (let box = parent; box && shown; box = box === unit ? null : box.parentElement) {
           const style = this.win.getComputedStyle(box);
-          if (style.visibility === 'hidden') { node = null; break; }
+          if (style.visibility === 'hidden') shown = false;
           if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
-          const r = box.getBoundingClientRect();
-          if (r.height && (y < r.top || y > r.bottom || x < r.left || x > r.right)) { node = null; break; }
+          const b = box.getBoundingClientRect();
+          if (!b.height) continue;
+          top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); left = Math.max(left, b.left); right = Math.min(right, b.right);
         }
-        if (node) return node;
+        if (!shown) continue;
+        const main = parent.closest(MAIN), around = main && unit.contains(main) ? main.getBoundingClientRect() : null;
+        for (const box of rects) {
+          if (box.bottom <= top || box.top >= bottom || box.right <= left || box.left >= right) continue;
+          found.push({ node, left: Math.max(box.left, left), right: Math.min(box.right, right), top: Math.max(box.top, top), bottom: Math.min(box.bottom, bottom),
+            from: around ? Math.min(around.left, box.left) - REACH_X : box.left, to: around ? Math.max(around.right, box.right) + REACH_X : box.right, reach: around ? REACH_Y : 0 });
+        }
       }
-      return null;
+      return found;
+    }
+
+    // The line a press is on, and the nearest one to a point: a drag may run past the end of the text.
+    lineAt(lines, x, y) {
+      const hit = lines.filter(l => x >= l.from && x <= l.to && y >= l.top - l.reach && y <= l.bottom + l.reach);
+      return this.nearest(hit, x, y);
+    }
+
+    nearest(lines, x, y) {
+      let best = null, least = Infinity;
+      for (const l of lines) {
+        const dy = y < l.top ? l.top - y : y > l.bottom ? y - l.bottom : 0, dx = x < l.left ? l.left - x : x > l.right ? x - l.right : 0;
+        // Lines first, then along the line.
+        const far = dy * 1000 + dx;
+        if (far < least) { least = far; best = l; }
+      }
+      return best;
     }
 
     caretAt(x, y) {
@@ -94,6 +125,42 @@
       if (node?.nodeType === 3) return { node, offset: at.offset };
       const range = this.doc.caretRangeFromPoint?.(x, y);
       return range?.startContainer?.nodeType === 3 ? { node: range.startContainer, offset: range.startOffset } : null;
+    }
+
+    // The place in the text for a point: in the line it is on, or at the start or end of the nearest one.
+    caretNear(lines, x, y) {
+      const line = this.nearest(lines, x, y);
+      if (!line) return null;
+      const inside = Math.min(Math.max(x, line.left + 0.5), line.right - 0.5), middle = (line.top + line.bottom) / 2;
+      const at = this.caretAt(inside, middle);
+      if (at && at.node === line.node) return x > line.right ? { node: at.node, offset: Math.max(at.offset, this.lineEnd(line, at.offset)) } : at;
+      return this.measure(line, x);
+    }
+
+    // Something lies over the text, so the browser can't say which letter is there: the letters of the line are measured.
+    measure(line, x) {
+      const range = this.doc.createRange(), length = line.node.data.length;
+      let first = -1, last = 0;
+      for (let i = 0; i < length; i++) {
+        range.setStart(line.node, i);
+        range.setEnd(line.node, i + 1);
+        const box = range.getClientRects()[0];
+        if (!box || box.bottom <= line.top || box.top >= line.bottom) { if (first >= 0) break; continue; }
+        if (first < 0) first = i;
+        if (x < (box.left + box.right) / 2) return { node: line.node, offset: i };
+        last = i + 1;
+      }
+      return { node: line.node, offset: first < 0 ? 0 : last };
+    }
+
+    // Past the last letter of a line a caret lands before or after it, by half a letter: after it.
+    lineEnd(line, offset) {
+      const range = this.doc.createRange();
+      if (offset >= line.node.data.length) return offset;
+      range.setStart(line.node, offset);
+      range.setEnd(line.node, offset + 1);
+      const box = range.getClientRects()[0];
+      return box && box.top < line.bottom && box.bottom > line.top && box.right <= line.right + 1 ? offset + 1 : offset;
     }
 
     overSelection(x, y) {
@@ -105,14 +172,16 @@
     down(event) {
       this.end();
       this.swallow = false;
-      if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.detail > 1) return;
+      if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
       // A press on the selection clears it, as anywhere else, instead of opening the card it is on.
-      if (this.unit && this.overSelection(event.clientX, event.clientY)) { this.clearing = true; return; }
-      this.clearing = false;
+      // Dragged, it starts a new one.
+      this.clearing = Boolean(this.unit && this.overSelection(event.clientX, event.clientY));
       if (this.pointer === 'touch' || event.defaultPrevented) return;
       const found = this.unitAt(event);
-      if (!found || !this.textAt(found.unit, event.clientX, event.clientY)) return;
-      this.press = { ...found, x: event.clientX, y: event.clientY };
+      if (!found) return;
+      const lines = this.lines(found.unit);
+      if (!this.lineAt(lines, event.clientX, event.clientY)) return;
+      this.press = { ...found, lines, x: event.clientX, y: event.clientY, scroll: this.win.scrollY || 0 };
     }
 
     dragstart(event) {
@@ -132,13 +201,15 @@
       if (!this.dragging) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < START_PX) return;
         this.doc.documentElement.setAttribute(DRAG, '');
-        press.from = this.caretAt(press.x, press.y);
-        if (!press.from || !press.unit.contains(press.from.node)) { this.end(); return; }
+        press.from = this.caretNear(press.lines, press.x, press.y);
+        if (!press.from) { this.end(); return; }
         this.dragging = true;
       }
       event.preventDefault();
-      const to = this.caretAt(event.clientX, event.clientY);
-      if (!to || to.node.parentElement?.closest(NOT_TEXT)) return;
+      // The wheel moves the page under a drag: the lines are measured again.
+      if ((this.win.scrollY || 0) !== press.scroll) { press.scroll = this.win.scrollY || 0; press.lines = this.lines(press.unit); }
+      const to = this.caretNear(press.lines, event.clientX, event.clientY);
+      if (!to) return;
       try { this.win.getSelection().setBaseAndExtent(press.from.node, press.from.offset, to.node, to.offset); } catch {}
       this.unit = press.unit;
     }
@@ -150,6 +221,7 @@
       const made = dragging || Boolean(press) && selection && !selection.isCollapsed && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= START_PX;
       this.end();
       if (!made) return;
+      this.clearing = false;
       // The click that follows belongs to the drag. It comes in this task or not at all.
       this.swallow = true;
       this.win.setTimeout(() => { this.swallow = false; }, 0);

@@ -70,3 +70,32 @@ test('text over the card’s own words only: labels for screen readers, menus an
   s.D.getElementById('clip').getBoundingClientRect=()=>({left:0,right:600,top:100,bottom:200,width:600,height:100});
   assert.equal(s.drag(overlay,s.D.querySelector('p').firstChild).during,false);
 });
+
+// ---- Where a drag may begin (0.71.0, after "the post link was dragging") ----
+const from=(s,target,text,x,y,to)=>{s.point(text);const at=(type,X,Y,buttons=1)=>{const e=new s.W.MouseEvent(type,{bubbles:true,cancelable:true,composed:true,clientX:X,clientY:Y,detail:1,buttons});target.dispatchEvent(e);return e;};
+  at('mousedown',x,y);const start=at('dragstart',x+4,y);for(const step of [0.3,0.7,1])at('mousemove',x+(to-x)*step,y);at('mouseup',to,y,0);const click=at('click',to,y,0);return {dragged:!start.defaultPrevented,opened:!click.defaultPrevented,text:String(s.W.getSelection())};};
+test('a drag may begin before the first letter, after the last, between lines, or on what is already selected',async()=>{
+  const s=setup(CARD),overlay=s.D.querySelector('[slot=full-post-link]'),title=s.D.querySelector('[slot=title]').firstChild;
+  for(const [name,x,y,to,want] of [['left edge',4,20,60,/^Hello/],['between lines',30,34,90,/./],['above',30,6,90,/./],['after the end',400,20,120,/./]]){
+    const r=from(s,overlay,title,x,y,to);assert.deepEqual([r.dragged,r.opened],[false,false],name);assert.match(r.text,want,name);await s.tick();s.W.getSelection().removeAllRanges();s.D.dispatchEvent(new s.W.Event('selectionchange'));
+  }
+  const far=from(s,overlay,title,60,80,120);assert.equal(far.dragged,true,'well below it, the card is dragged as before');await s.tick();
+  from(s,overlay,title,10,20,60);await s.tick();const again=from(s,s.D.querySelector('[slot=title]'),title,20,20,110);
+  assert.deepEqual([again.dragged,again.opened],[false,false],'pressed on the selection, a drag makes a new one');assert.equal(again.text,s.D.querySelector('[slot=title]').textContent.slice(1,10));
+});
+test('two presses close together are two presses, and small text is only selected from its letters',async()=>{
+  const s=setup(CARD.replace('<button>','<span class="age">6 days ago</span><button>')),overlay=s.D.querySelector('[slot=full-post-link]'),title=s.D.querySelector('[slot=title]').firstChild;
+  assert.equal(s.drag(overlay,title,{detail:2}).text,'Hello');await s.tick();s.W.getSelection().removeAllRanges();s.D.dispatchEvent(new s.W.Event('selectionchange'));
+  const age=s.D.querySelector('.age').firstChild;assert.equal(from(s,overlay,age,300,20,400).dragged,true);await s.tick();assert.equal(from(s,overlay,age,20,20,80).dragged,false);
+});
+test('an ad’s title, which is a link of its own to the advertiser, is selected like any other',()=>{
+  const s=setup('<shreddit-ad-post><a slot="full-post-link" class="absolute inset-0" href="https://example.com/"></a><delegated-link><a slot="title" href="https://example.com/">Sponsored words here</a></delegated-link><a class="cta" href="https://example.com/">Shop now</a></shreddit-ad-post>'),title=s.D.querySelector('[slot=title]');
+  const r=from(s,title,title.firstChild,10,20,90);assert.deepEqual([r.dragged,r.opened,r.text],[false,false,'Sponsore']);
+  assert.equal(from(s,s.D.querySelector('.cta'),s.D.querySelector('.cta').firstChild,10,20,60).dragged,true,'its button is not text');
+});
+test('with something over the text, its letters are measured instead',()=>{
+  const s=setup(CARD),overlay=s.D.querySelector('[slot=full-post-link]'),title=s.D.querySelector('[slot=title]').firstChild;
+  s.D.caretPositionFromPoint=()=>null;
+  s.W.Range.prototype.getClientRects=function(){if(this.startContainer!==title && !this.startContainer.contains?.(title))return [];const one=this.startContainer===title && this.endOffset-this.startOffset===1,l=10+(one?this.startOffset*10:0),r=one?l+10:230;return [{left:l,right:r,top:10,bottom:30,width:r-l,height:20}];};
+  const r=from(s,overlay,title,10,20,60);assert.equal(r.text,'Hello');
+});
