@@ -16,7 +16,7 @@ Measured before the change (Firefox 161, real popup and prompt on a private disp
 | Settings → Chat | Chat search, Faster chat updates | They were in Data, away from every other switch |
 | Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: checks and counts | What concerns a profile or your own activity |
 | Settings → Archive, Visual Search | Unchanged | Outside services, last |
-| Data | Saved chats (totals, accounts, clearing), settings backup, search tips | Only what is stored |
+| Data | What is stored, by account (chats, thread visits, viewed posts, removal checks), clearing one kind for everyone, settings and mute rules backup, search tips | Only what is stored |
 
 Every setting keeps its ID, stored value, dependencies and search words. No setting appears twice.
 
@@ -90,6 +90,26 @@ Measured in Firefox 161: `credentialless` is not an iframe property, and one coo
 | S14b | What these rows say | One short line in place of the description. The limit (a block can't be told from a deletion or a missing account) is the tooltip of the chip or switch |
 | S15 | Posts of an account you blocked yourself | Reddit leaves them out of signed-in search, and the signed-out one is not possible: one quiet note, no error |
 | S16 | Chrome: the cookie-free request fails as a network error instead of 403 (a redirect) | Read in the signed-out frame, as for 403 |
+
+## 7. Data (2026-12-02)
+
+User request: separate what is stored by account, and include visit data.
+
+| | State | Expected |
+|---|---|---|
+| D1 | Any account with something stored | One group: name, picture, what it holds in one line. The signed-in account first and open, then by name, unnamed, *Signed out* last. Accounts with nothing are left out |
+| D2 | Inside a group | Saved chats (with usernames and recent searches), thread visits, viewed posts, removal checks: only those that hold something, each with Delete. Two or more: *Everything above*, Delete all |
+| D3 | Delete | Asks once, names the account and the kind, reports next to the button. Nothing else is touched. Reddit's own data never is |
+| D4 | All accounts | Totals, and Clear for one kind. Retention is named. Expired thread visits are dropped before counting |
+| D5 | Open tabs | Thread visits deleted: the tab's own notes (highlight choice per thread, in `sessionStorage`) for that account go too |
+| D6 | Popup opened | Nothing is read until Data is opened, then once |
+| D7 | Not tied to an account | Settings and mute rules, under *Settings & mute rules* |
+
+Stored by the features above: `rt-thread-visits` (IndexedDB, one record per account and post: up to 8 visit times, the comment count), `rt-viewed-history` (IndexedDB), `rt-removal-*` and chat (as before), `rt-mute-rules-v1`.
+
+## 8. Settings search (2026-12-02)
+
+A result's name, description or row goes to it: the search ends, its drawer opens, it is scrolled to, outlined and focused. Hidden there by the setting it depends on: that setting. Its own switch, menu and links only do what they do. Enter takes the first result. A drawer that holds a form (Mute rules) is found by its own words and opens.
 
 ## Evidence (2026-11-30)
 

@@ -85,17 +85,18 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
   opacity: 0.92;
 }
 
-/* Optional "Accent unvisited posts": crisp calibrated accent stripe + subtle wash on unvisited feed cards */
+/* Optional "Accent unvisited posts": crisp calibrated accent stripe + subtle wash on unvisited feed cards. Drawn over the
+   card, not added to its size: the answer comes after the card, and padding would move what is already being read (and,
+   on phones, push every card's text and media in from the edge). */
 shreddit-post[data-rt-unvisited-post="true"],
 [data-testid="search-sdui-post"][data-rt-unvisited-post="true"],
 .rt-native-card[data-rt-unvisited-post="true"] {
-  display: block;
-  border-inline-start: 2.5px solid var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
   background-color: var(--rt-unvisited-bg, var(--rt-unread-bg, rgba(217, 155, 0, 0.08))) !important;
-  padding-inline-start: 10px !important;
-  border-radius: 0 12px 12px 0 !important;
-  box-sizing: border-box;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  box-shadow: inset 3px 0 0 var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
+  transition: background-color 140ms ease;
+}
+:dir(rtl) shreddit-post[data-rt-unvisited-post="true"] {
+  box-shadow: inset -3px 0 0 var(--rt-unvisited-border, var(--rt-unread-border, rgba(196, 136, 0, 0.58))) !important;
 }
 
 /* Native Reddit inline control row directly above <shreddit-comment-tree>:
@@ -424,23 +425,92 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   color: var(--color-neutral-content-weak, #576f76);
 }
 
+/* Phones: what is highlighted and how many on the first row, everything to press on the second, in reach and big enough. */
 @media (max-width: 767.98px) {
   .rt-unread-bar {
     margin: 4px 16px 8px;
     gap: 6px 8px;
   }
   .rt-unread-trigger {
-    height: 36px;
-    padding: 0 10px 0 12px;
+    height: 40px;
+    padding: 0 12px 0 14px;
+    font-size: 13px;
   }
-  .rt-unread-btn {
-    height: 36px;
-    min-width: 36px;
+  .rt-unread-bar[data-compact="false"] .rt-unread-trigger {
+    flex: 1 1 0;
+    justify-content: flex-start;
   }
-  .rt-unread-stepper .rt-unread-btn {
-    min-width: 38px;
+  .rt-unread-trigger-text {
+    flex: 0 1 auto;
+  }
+  .rt-unread-bar[data-compact="false"] .rt-unread-trigger svg {
+    margin-inline-start: auto;
+  }
+  .rt-unread-count {
+    font-size: 13px;
   }
   .rt-unread-actions {
+    flex: 1 0 100%;
+    margin: 0;
+    gap: 8px;
+  }
+  .rt-unread-btn {
+    height: 40px;
+    min-width: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .rt-unread-stepper .rt-unread-btn {
+    min-width: 46px;
+  }
+  .rt-unread-stepper {
+    order: 3;
     margin-inline-start: auto;
+  }
+  .rt-unread-filter-btn,
+  .rt-unread-btn[data-rt-unread-action="mark-read"] {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .rt-unread-btn[data-rt-unread-action="mark-read"] {
+    background: var(--color-secondary-background, #e5ebee);
+  }
+  .rt-unread-empty {
+    margin: 4px 16px 12px;
+    font-size: 14px;
+  }
+  .rt-unread-empty-actions {
+    gap: 8px;
+  }
+  .rt-unread-empty-btn {
+    height: 40px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+  .rt-unread-menu-info {
+    padding: 12px 16px;
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .rt-unread-menu-info-hint {
+    font-size: 13px;
+  }
+  shreddit-comment[data-rt-unread-comment="true"] > details > .comment-main-grid > .col-start-2 > [slot="comment"],
+  shreddit-comment[data-rt-unread-comment="true"] > [slot="comment"],
+  [data-rt-unread-body="true"] {
+    padding-inline: 8px 8px !important;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .rt-unread-actions {
+    gap: 6px;
+  }
+  .rt-unread-btn {
+    padding: 0 10px;
+  }
+  .rt-unread-filter-btn svg,
+  .rt-unread-btn[data-rt-unread-action="mark-read"] svg {
+    display: none;
   }
 }

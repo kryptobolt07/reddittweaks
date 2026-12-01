@@ -88,3 +88,5 @@ With Videos and NSFW enabled on the same 440 px Chrome tab, 496 posts were mount
 Once at least 40 ordinary native cards are filtered out, detach their post subtrees and keep the hidden article, separator, and pagination in the original feed. Restore the same nodes in their original positions when filters change or are disabled, including in batches cached by Reddit. Parking and restoration mutations do not queue a redundant filter refresh.
 
 Running that implementation in the same tab reduced click-to-next-paint to 152–160 ms and native forced style and layout to about 86 ms. Reddit's action sheet kept the same seven actions and closed normally. The regression fixture covers later native batches, original node identity, separators, pagination, and clearing filters while a batch is detached.
+
+Superseded 2026-12-02: the outgoing feed is no longer hidden while a post opens. It stays on screen, filtered, until Reddit replaces it (hiding it left a blank page for as long as the post took). Search results keep their type and date filters the same way.

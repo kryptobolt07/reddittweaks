@@ -98,3 +98,17 @@ Measured 2026-11-23 in a signed-in Chrome Dev profile at 1440 and 412 px. The re
 | B8 Hidden | Hidden means public activity that the profile page does not list. | On a blocked profile, run signed-out author search only while Hidden is chosen. Count an item as hidden only if the signed-out listing does not contain it and has already covered its place: by date on New, or after the whole listing on other sorts. Otherwise say none were found. |
 | B9 Deleted | Reddit never shows deleted activity to signed-out visitors. | Without the archive, stop paging and say “Deleted activity needs the archive”. |
 | B10 transport | The signed-out transport holds one read and one queued. | The bridge waits for a free slot instead of failing a page as busy. Search continuations pass Reddit's `cursor`. |
+
+## Your own tabs (2026-12-02)
+
+Measured on signed-in Reddit at phone size: Reddit selects the pressed tab 24 ms after the click, scrolls its strip to it, and replaces `main` about 0.5 s later with a new strip that starts at 0.
+
+| Transition | Expected |
+|---|---|
+| Overview, Posts or Comments → History, Removed or a list Reddit draws | The old tab stays, with its cards, until Reddit replaces the page. It is then kept for Back |
+| History or Removed → any own tab | The section stays until then, and Reddit's feed under it stays hidden. Kept for Back |
+| A list Reddit draws → History or Removed | Nothing is mounted on, or hidden in, the old page |
+| Back | The returning page shows at once: nothing of ours may be hidden in a page Reddit puts back |
+| Removed → another tab | The pressed tab is selected at once. Removed lives under Hidden's address; what Reddit had painted then is never put back |
+| New strip | Removed is in it before it is drawn, and it keeps the old strip's position while that shows the selected tab and nobody touches it |
+| Reddit never replaces the page | After 6 s the new tab mounts anyway |

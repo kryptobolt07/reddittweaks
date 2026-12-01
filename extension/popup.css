@@ -188,6 +188,7 @@ main{display:flex;flex-direction:column;gap:8px}
 .data-toggle[aria-expanded="true"] .drawer-chevron{transform:rotate(180deg)}
 .data-copy{display:flex;flex:1;flex-direction:column;min-width:0}
 .data-name{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;overflow:hidden;text-overflow:ellipsis}.data-toggle .data-name{font-weight:700}
+.data-name .badge{flex:none;white-space:nowrap}
 .data-detail{color:var(--muted);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .data-toggle .data-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .data-kinds[hidden]{display:none}
@@ -207,6 +208,7 @@ main{display:flex;flex-direction:column;gap:8px}
 .info-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round}.info-icon .info-dot{fill:currentColor;stroke:none}
 .cache-popover{position:absolute;top:calc(100% + 6px);right:0;z-index:5;width:284px;padding:10px 10px 9px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 8px 24px rgba(15,26,28,.16)}
 .cache-popover[hidden]{display:none}
+#cache-info-panel{max-height:min(360px,62vh);overflow-y:auto;overscroll-behavior:contain}
 .cache-popover:focus{outline:none}
 .popover-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-size:11.5px;font-weight:750}
 .popover-close{display:grid;place-items:center;width:22px;height:22px;flex:none;margin:0;padding:0;border:0;border-radius:50%;background:var(--surface);color:var(--muted);font:inherit;font-size:14px;line-height:1;cursor:pointer}
@@ -300,14 +302,19 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .info-trigger{width:40px;height:40px;margin:-10px -10px -10px 0}
   .partly-chip{padding:6px 12px 6px 10px;font-size:12px}
   .link-action,.chat-link{min-height:40px;padding-inline:12px}
+  .drawer-section,.setting-row,.card{scroll-margin-top:72px;scroll-margin-bottom:48px}
   .data-toggle{min-height:56px;padding:8px 12px}.data-kinds>li{min-height:52px}.data-name{font-size:14px}.data-detail,.chat-intro,.data-status,.data-empty{font-size:12.5px}
   .data-delete,.data-link{min-height:40px;min-width:44px;padding-inline:14px;font-size:13px}
   .account-switch,.account-remove{min-height:40px}.account-save{min-height:40px}
   .settings-search-input{min-height:44px;height:44px;padding:0 44px 0 38px;font-size:14px}
   .mute-choice,.mute-input,.mute-add-btn,.mute-cancel-btn,.mute-sub-search{min-height:40px;font-size:13.5px}
-  .mute-target-chip{min-height:36px;padding:6px 12px;font-size:12.5px}
-  .mute-rule-edit{min-height:36px;padding:0 10px;font-size:12.5px}
-  .mute-rule-delete{width:36px;height:36px;font-size:18px}
+  .mute-target-chip{min-height:40px;padding:6px 14px;font-size:13.5px}
+  .mute-form-row{flex-wrap:wrap}.mute-form-row>.mute-choice{flex:1 1 130px;justify-content:space-between}.mute-form-row>.mute-input{flex:1 1 160px}.mute-form-row>.mute-cancel-btn,.mute-form-row>.mute-add-btn{flex:1 1 100px}
+  .mute-input,.mute-sub-search{font-size:16px!important}
+  .mute-rules-list{max-height:none;overflow:visible}.mute-rule-check{width:22px;height:22px}.mute-rule-pattern{font-size:14px}.mute-rule-meta{font-size:12.5px;white-space:normal;overflow-wrap:anywhere}
+  .mute-sub-menu{width:min(92vw,420px);padding:8px}.mute-sub-list{max-height:50vh}.mute-sub-menu button.mute-sub-option{min-height:44px;font-size:14px}.mute-sub-chip{min-height:36px;padding-left:12px;font-size:13px}.mute-sub-chip-remove{width:32px;height:32px;font-size:18px}
+  .mute-rule-edit{min-height:40px;padding:0 12px;font-size:13px}
+  .mute-rule-delete{width:40px;height:40px;font-size:20px}
   .settings-search-icon{left:14px;width:18px;height:18px}.settings-search-icon svg{width:18px;height:18px}
   .settings-search-clear{right:4px;width:40px;height:40px;font-size:18px}
   .setting-menu{border-radius:14px;padding:6px}

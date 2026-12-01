@@ -56,3 +56,16 @@ Seeded rows carry an internal ordering key and `seeded:true`, not a claimed exac
 ## Compact picker boundary fix (2026-11-17)
 
 User reports the History menu is too large and clipped by the extension boundary. The fixed menu is currently inside `.panel`, which uses a scrolling gradient mask: move it to a body-level overlay so the mask cannot clip it. Equal-height single-line options (20, 100, 500, 1,000, 5,000, No limit); no separate default subtitle. Clamp width/height and x/y to the popup viewport, use a bounded internal scroller when short, and retain existing keyboard, save/rollback and dismiss behavior. Tests first for overlay ancestry, uniform option content, short-viewport positioning, and no parent-panel scroll dismissal from menu scrolling. Existing popup theme retained; no real settings writes during checks.
+
+## NSFW posts (2026-12-02)
+
+User request: an option to add NSFW posts to History. Reddit leaves them out of its own.
+
+`historyNsfw`: off, unless the History was already longer than 20 when the option arrived (those kept NSFW posts). Independent of the length.
+
+| | State | Expected |
+|---|---|---|
+| N1 | On, any length | NSFW posts you open are recorded. At 20 nothing else is, and the newest 20 are kept |
+| N2 | Display | Among Reddit's recent views: below every row known to have been opened later. Seeded rows carry no real time. At 20 History is drawn by the extension while this is on |
+| N3 | Off | They are deleted, for every account, and no longer recorded or shown |
+| N4 | Length set to 20 with N1 on | Everything but the NSFW posts is deleted |

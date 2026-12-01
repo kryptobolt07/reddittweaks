@@ -1,0 +1,37 @@
+# New comments and muting
+
+Both are off by default, make no Reddit request of their own (except *New only*, below) and follow the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
+
+## Cost
+
+| | Rule |
+|---|---|
+| C1 | A change to the page costs what was added: its posts and comments, and the one a late part belongs to. Every loaded one is read only for a new page, rule, cutoff, setting or account |
+| C2 | Off, or no rules, or no cutoff: no scan, no read, no message |
+| C3 | Toggles redo the collapsed pills once per frame |
+| C4 | Hidden tab: one pass when shown again, no nodes kept until then, no visit recorded before it is seen |
+| C5 | Nothing unchanged is written: text, attributes, storage |
+| C6 | The worker never waits for tabs |
+| C7 | Thread visits: one IndexedDB record per account and post, 2,000 per account, dropped after the chosen days for every account |
+
+## Mute patterns
+
+One open-ended repeat, runs of spaces between words, and a bounded number of ways to match the rest; no lookarounds, backreferences or repeated groups that repeat or branch. A regex reads 2,000 characters, and one that takes over 50 ms is left out on that page. A page changes one rule at a time; only the popup may replace them all.
+
+## Transitions
+
+| T | Expected |
+|---|---|
+| T2 | Outgoing posts keep their marks and filters, and muted posts being shown stay shown, until Reddit replaces them |
+| T3 | Within 5 minutes (30 for Back) the thread's own cutoff and *New only* are applied in the same frame. Later it is a new visit |
+| T6 | New comments are filtered before they are drawn |
+| T11 | Every record, note and lookup is per account |
+| T14 | See C4; a page kept for Back reads its entries and rules again |
+
+## New only
+
+With no new comment loaded: Reddit's own "more comments" buttons, the thread's pages first, then replies; five per request, one at a time, stopping at the first new comment. Not on a single-comment page, in a hidden tab, before the thread's comments are there, or when Reddit's count says nothing is new. Stop, Show all, another cutoff and leaving end it at once. A parent it opened and you closed stays closed.
+
+## Limits
+
+A comment added while others were deleted can be missed by Reddit's count. Comments Reddit won't load can't be found. The profile and list tabs show no marks beyond feed badges.

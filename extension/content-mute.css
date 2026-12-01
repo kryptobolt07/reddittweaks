@@ -42,7 +42,7 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   padding: 6px 12px;
   border-radius: 10px;
   border: 1px solid var(--color-neutral-border-weak, #e5ebee);
-  background: var(--color-neutral-background-weak, #f6f8f9);
+  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 6%, transparent));
   color: var(--color-neutral-content-weak, #576f76);
   font: 500 12.5px/1.35 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
@@ -174,7 +174,7 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   padding: 8px 12px;
   border-radius: 12px;
   border: 1px solid var(--color-neutral-border-weak, #e5ebee);
-  background: var(--color-neutral-background-weak, #f6f8f9);
+  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 6%, transparent));
   color: var(--color-neutral-content-strong, #181c1f);
   font: 500 13px/1.35 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
@@ -289,7 +289,7 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   padding: 8px 10px;
   border-radius: 12px;
   border: 1px solid var(--color-neutral-border-weak, #e5ebee);
-  background: var(--color-neutral-background-weak, #f6f8f9);
+  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 6%, transparent));
 }
 
 .rt-mute-dialog .rt-mute-list-item[data-enabled="false"] {
@@ -335,22 +335,179 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   gap: 8px;
 }
 
+.rt-mute-dialog .rt-raffle-form {
+  gap: 14px;
+}
+
+.rt-mute-dialog .rt-raffle-status:empty {
+  display: none;
+}
+
+.rt-mute-dialog .rt-raffle-status[data-error="true"] {
+  color: var(--color-danger-content, #b42318);
+}
+
+/* Chosen reads as chosen: filled and ticked, in both themes. */
+.rt-mute-dialog .rt-mute-targets-row .rt-fsheet-chip[aria-pressed="true"] {
+  background: var(--color-neutral-content-strong, #181c1f);
+  border-color: var(--color-neutral-content-strong, #181c1f);
+  color: var(--color-neutral-background, #fff);
+}
+
+.rt-mute-dialog .rt-mute-targets-row .rt-fsheet-chip[aria-pressed="true"]::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 9px;
+  margin: -3px 4px 0 0;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.rt-mute-dialog .rt-mute-list-item > input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  opacity: 1;
+  appearance: auto;
+  accent-color: var(--color-brand-background, #d93900);
+}
+
+.rt-mute-dialog h2:focus {
+  outline: none;
+}
+
+/* Phones: targets a thumb can hit, one line per thing, and no list that scrolls inside a sheet that scrolls. */
 @media (max-width: 767.98px) {
   .rt-mute-peek-bar {
-    min-height: 36px;
-    margin: 6px 12px 6px;
+    display: flex;
+    min-height: 44px;
+    margin: 6px 16px;
+    padding: 0 4px 0 14px;
+    font-size: 13px;
   }
-  .rt-community-controls > .rt-mute-peek-bar {
-    margin: 0;
+  .rt-mute-peek-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rt-mute-peek-action {
-    height: 28px;
-    padding: 0 12px;
+    height: 36px;
+    min-width: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .rt-mute-comment-placeholder {
+    flex-wrap: nowrap;
+    padding: 4px 4px 4px 12px;
+    font-size: 13px;
+  }
+  .rt-mute-placeholder-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .rt-mute-inline-btn {
+    height: 40px;
+    min-width: 44px;
+    padding: 0 14px;
+    font-size: 13px;
   }
   .rt-mute-open-post-banner {
-    margin: 8px 12px;
+    flex-wrap: nowrap;
+    margin: 8px 16px;
+    padding: 4px 4px 4px 14px;
   }
+  .rt-mute-open-post-banner > span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .rt-mute-toast {
+    left: 16px;
+    right: 16px;
+    max-width: none;
+    transform: none;
+    justify-content: space-between;
+    padding: 6px 6px 6px 18px;
+    font-size: 14px;
+  }
+  .rt-mute-toast > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rt-mute-toast-undo {
+    flex: none;
+    min-height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 639px) {
   .rt-mute-dialog .rt-mute-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .rt-mute-dialog .rt-mute-list {
+    max-height: none;
+    overflow: visible;
+  }
+  .rt-mute-dialog .rt-mute-targets-row .rt-fsheet-chip {
+    min-height: 40px;
+  }
+  .rt-mute-dialog .rt-mute-list-item {
+    padding: 6px 4px 6px 12px;
+    gap: 12px;
+  }
+  .rt-mute-dialog .rt-mute-list-item > input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+  .rt-mute-dialog .rt-mute-list-title {
+    font-size: 15px;
+  }
+  .rt-mute-dialog .rt-mute-list-meta {
+    font-size: 13px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rt-mute-dialog .rt-mute-list-actions .rt-mute-inline-btn {
+    padding: 0 12px;
+    background: transparent;
+  }
+  .rt-mute-dialog .rt-mute-sub-chip {
+    height: 40px;
+    padding: 0 2px 0 14px;
+    font-size: 14px;
+  }
+  .rt-mute-dialog .rt-mute-sub-chip button {
+    width: 36px;
+    height: 36px;
+  }
+  .rt-mute-dialog .rt-mute-toolbar > div {
+    flex: 1 1 100%;
+  }
+  .rt-mute-dialog .rt-mute-toolbar > div > button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .rt-mute-peek-bar {
+    padding-inline-start: 12px;
+  }
+  .rt-mute-peek-bar > svg {
+    display: none;
+  }
+  .rt-mute-peek-action {
+    padding: 0 10px;
   }
 }

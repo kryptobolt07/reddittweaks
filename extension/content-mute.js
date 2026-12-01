@@ -26,6 +26,8 @@
     };
   }
 
+  const isPhone = win => Boolean(win?.matchMedia?.('(max-width: 767.98px)')?.matches ?? (win?.innerWidth || 1024) <= 767);
+
   function contextSubredditFromPath(pathname) {
     const m = /^\/r\/([a-z0-9_]{2,21})(?:\/|$)/i.exec(String(pathname || ''));
     const sub = m?.[1]?.toLowerCase() || '';
@@ -655,7 +657,8 @@
         return;
       }
 
-      const controlsRow = !isPostPage ? this.doc.querySelector('.rt-community-controls') : null;
+      // On phones the Sort & filter row is as wide as the screen: the count gets its own line above the posts.
+      const controlsRow = !isPostPage && !isPhone(this.win) ? this.doc.querySelector('.rt-community-controls') : null;
       const unreadBar = isPostPage ? this.doc.querySelector('[data-rt-ui="unread-bar"]') : null;
       const mountTarget = isPostPage
         ? (unreadBar || this.doc.querySelector('shreddit-comment-tree'))
@@ -987,6 +990,8 @@
       patternInput.placeholder = 'Word, phrase, or /regex/';
       patternInput.autocomplete = 'off';
       patternInput.spellcheck = false;
+      patternInput.setAttribute('autocapitalize', 'none');
+      patternInput.setAttribute('enterkeyhint', 'done');
       const patternWrap = make('label', 'rt-raffle-field rt-mute-full');
       patternWrap.append(make('span', 'rt-raffle-label', 'Filter text'), patternInput);
 
@@ -1215,7 +1220,9 @@
             unlessInput.value = rule.unless || '';
             syncDraftUI();
             setMsg(`Editing ${Model.reasonLabel(rule)}`);
-            patternInput.focus();
+            // The form is above the list: bring it back into view, keyboard or not.
+            ruleGrid.scrollIntoView?.({ block: 'start' });
+            if (!isPhone()) patternInput.focus({ preventScroll: true });
           });
 
           const delBtn = make('button', 'rt-mute-inline-btn');
@@ -1575,7 +1582,9 @@
       renderRuleList();
       if (!this.storeLoaded) this.loadStore().then(ok => { if (!ok) setMsg('Your rules could not be loaded. Close this and try again.', true); mState.sync(); });
       try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
-      patternInput.focus({ preventScroll: true });
+      // On phones a focused field opens the keyboard over the sheet before anything has been read.
+      if (isPhone(this.win)) { h2.tabIndex = -1; h2.focus({ preventScroll: true }); }
+      else patternInput.focus({ preventScroll: true });
       return mState;
     }
 
