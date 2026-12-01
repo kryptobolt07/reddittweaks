@@ -604,3 +604,100 @@ test('phones: the muted count joins a row that is already there, and opens a she
   const alone = await run(true, undefined, thread); alone.add('c', 'badword'); await pause(); assert.equal(alone.bar().nextElementSibling, alone.tree, 'a thin line of its own when there is no row'); alone.ctrl.destroy();
   const desk = await run(false, undefined, thread, unread); desk.add('c', 'badword'); await pause(); assert.equal(desk.bar().dataset.phone, 'false'); assert.equal(desk.bar().nextElementSibling.getAttribute('data-rt-ui'), 'unread-bar'); desk.bar().querySelector('[data-rt-mute-peek-toggle]').click(); assert.equal(desk.document.documentElement.getAttribute('data-rt-mute-peek'), 'true'); desk.ctrl.destroy();
 });
+
+// ---- Muting what is selected (0.71.0) ----
+test('a rule from selected text: names, communities, words without what surrounds them, and text too long to repeat', () => {
+  const M = loadMuteModel();
+  const of = text => { const r = M.ruleFromText(text); return r && [r.kind, r.pattern, r.matchMode || '', Boolean(r.long)]; };
+  assert.deepEqual(of('spoilers'), ['keyword', 'spoilers', 'word', false]);
+  assert.deepEqual(of('  “Season\n finale,” '), ['keyword', 'Season finale', 'word', false]);
+  assert.deepEqual(of('u/Some_User'), ['user', 'some_user', '', false]);
+  assert.deepEqual(of('https://www.reddit.com/r/AskReddit/'), ['subreddit', 'askreddit', '', false]);
+  assert.deepEqual(of('C++'), ['keyword', 'C++', 'contains', false], 'no word ends there: matched anywhere');
+  assert.deepEqual(of('日本語'), ['keyword', '日本語', 'word', false]);
+  assert.equal(of('"…" — !!'), null);
+  assert.equal(of(''), null); assert.equal(of(undefined), null);
+  const long = M.ruleFromText('word '.repeat(80)); assert.equal(long.long, true); assert.ok(long.pattern.length <= M.MAX_PATTERN_LEN); assert.doesNotMatch(long.pattern, /\s$/);
+  for (const text of ['spoilers', 'C++', 'Season finale', '日本語']) assert.ok(M.normalizeRule(M.ruleFromText(text)), text);
+});
+
+test('the right-click menu: there only while muting and its setting are on, and it tells the tab it was used in', async () => {
+  const run = async settings => {
+    const made = [], sent = [], on = {}; let stored = { 'rt-settings-v1': settings };
+    const chrome = {
+      runtime: { lastError: null, onInstalled: { addListener: f => { on.installed = f; } }, onStartup: { addListener: f => { on.startup = f; } } },
+      storage: { local: { get: async () => stored }, onChanged: { addListener: f => { on.changed = f; } } },
+      tabs: { sendMessage: async (...a) => { sent.push(a); } },
+      contextMenus: { removeAll: done => { made.length = 0; done(); }, create: (item, done) => { made.push(item); done?.(); }, onClicked: { addListener: f => { on.clicked = f; } } }
+    };
+    const ctx = vm.createContext({ chrome, Promise, Number, Object }); ctx.globalThis = ctx;
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8'), ctx);
+    return { made, sent, on, set: async next => { stored = { 'rt-settings-v1': next }; on.changed({ 'rt-settings-v1': {} }, 'local'); await pause(); } };
+  };
+  const s = await run({ contentMuting: true }); s.on.installed(); await pause();
+  assert.equal(s.made.length, 1); assert.deepEqual([...s.made[0].contexts], ['selection']); assert.match(s.made[0].title, /%s/); assert.ok(s.made[0].documentUrlPatterns.every(p => /reddit\.com\/\*$/.test(p)));
+  s.on.clicked({ menuItemId: s.made[0].id, selectionText: 'x'.repeat(5000) }, { id: 7 }); s.on.clicked({ menuItemId: 'other', selectionText: 'x' }, { id: 7 }); s.on.clicked({ menuItemId: s.made[0].id, selectionText: 'x' }, {});
+  assert.equal(s.sent.length, 1); assert.equal(s.sent[0][0], 7); assert.deepEqual([s.sent[0][1].action, s.sent[0][1].text.length, s.sent[0][2].frameId], ['mute-selection', 1000, 0]);
+  await s.set({ contentMuting: true, muteSelection: false }); assert.equal(s.made.length, 0);
+  await s.set({ contentMuting: true }); assert.equal(s.made.length, 1);
+  await s.set({ contentMuting: false }); assert.equal(s.made.length, 0);
+  // A browser without the menu (Firefox for Android): nothing breaks.
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8'), { chrome: {} });
+});
+
+test('selected text is muted at once, with Undo and Edit; long text opens the manager to be shortened', async () => {
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' }); await s.ctrl.ready;
+  const sent = []; let store = { schema: 1, rules: [], allowlistSubreddits: [] };
+  s.ctrl.send = async m => { sent.push(m); if (m.action === 'add-rule') { const rule = { id: 'n1', enabled: true, scope: 'everywhere', subreddits: [], ...m.rule }; store = { ...store, rules: [rule] }; return { ok: true, rule, store }; } if (m.action === 'remove-rule') store = { ...store, rules: [] }; return { ok: true, store }; };
+  const send = text => s.ctrl.handleBrokerMessage({ scope: 'rt-mutes-page', action: 'mute-selection', text }, { id: s.window.chrome?.runtime?.id });
+  send(' spoilers! '); await pause();
+  assert.deepEqual([sent[0].action, sent[0].rule.pattern], ['add-rule', 'spoilers']);
+  const toast = () => s.document.querySelector('[data-rt-ui="mute-toast"]');
+  assert.match(toast().textContent, /^Muted “spoilers”EditUndo$/);
+  toast().querySelector('.rt-mute-toast-edit').click();
+  const dialog = () => s.document.querySelector('dialog[data-rt-ui="mute-manager"]');
+  assert.ok(dialog()); assert.equal(dialog().querySelector('.rt-mute-entry-input').value, 'spoilers'); assert.equal(dialog().querySelector('.rt-mute-compose').dataset.editing, 'true'); s.ctrl.closeMuteManager();
+  send('spoilers'); await pause(); toast().querySelector('.rt-mute-toast-undo').click(); await pause(); assert.equal(sent.at(-1).action, 'remove-rule'); assert.equal(sent.at(-1).id, 'n1');
+  send('…'); assert.match(toast().textContent, /no word/);
+  const before = sent.filter(m => m.action === 'add-rule').length;
+  send('a whole sentence that somebody selected because they did not like any of it at all'); await pause();
+  assert.equal(sent.filter(m => m.action === 'add-rule').length, before, 'nothing is muted yet'); assert.match(dialog().querySelector('.rt-mute-entry-input').value, /^a whole sentence/); s.ctrl.closeMuteManager();
+  s.ctrl.configure({ contentMuting: true, muteSelection: false }); send('another'); await pause(); assert.equal(sent.filter(m => m.action === 'add-rule').length, before);
+  s.ctrl.destroy();
+});
+
+test('touch: a Mute button while text of a post or comment is selected, and only then', async () => {
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' });
+  s.window.matchMedia = q => ({ matches: /hover: none/.test(q), addEventListener() {}, removeEventListener() {} });
+  await s.ctrl.ready; s.ctrl.configure({ contentMuting: true });
+  const p = makePost(s.document, { id: 't3_s1', title: 'A harmless title', sub: 'movies', body: 'A harmless title' }); s.tree.append(p.article);
+  const note = s.document.createElement('p'); note.textContent = 'Not a post'; s.document.body.append(note);
+  const button = () => s.document.querySelector('[data-rt-ui="mute-selection"]');
+  const select = async node => { const sel = s.window.getSelection(); sel.removeAllRanges(); if (node) sel.selectAllChildren(node); s.document.dispatchEvent(new s.window.Event('selectionchange')); await pause(300); };
+  const title = [...p.article.querySelectorAll('*')].find(n => n.textContent === 'A harmless title' && !n.firstElementChild);
+  await select(title); assert.match(button().textContent, /Mute “A harmless title”/);
+  await select(note); assert.equal(button(), null);
+  await select(title); const asked = []; s.ctrl.muteSelection = text => asked.push(text); button().click(); assert.deepEqual(asked, ['A harmless title']); assert.equal(button(), null); assert.equal(String(s.window.getSelection()), '');
+  await select(title); s.ctrl.configure({ contentMuting: true, muteSelection: false }); assert.equal(button(), null);
+  s.ctrl.destroy();
+});
+
+test('the manager: communities by icon, filters and search once there are enough rules, and a failed change is put back', async () => {
+  const rules = [['keyword', 'alpha'], ['keyword', 'beta'], ['subreddit', 'pics'], ['user', 'someone'], ['domain', 'example.com'], ['flair', 'mega'], ['keyword', 'gamma'], ['keyword', 'delta']].map(([kind, pattern], i) => ({ id: 'r' + i, kind, pattern, enabled: true, matchMode: kind === 'keyword' ? 'word' : 'contains', targets: ['title'], scope: i === 1 ? 'onlyOn' : 'everywhere', subreddits: i === 1 ? ['movies', 'television', 'books'] : [] }));
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' }); await s.ctrl.ready;
+  const asked = []; s.window.RTFeedFilters = { svgIcon: () => s.document.createElementNS('http://www.w3.org/2000/svg', 'svg'), communityIcon: name => { const e = s.document.createElement('span'); e.className = 'rt-community-icon'; e.dataset.rtCommunity = name; return e; }, loadIcon: e => asked.push(e.dataset.rtCommunity) };
+  s.ctrl.setStore({ schema: 1, rules, allowlistSubreddits: ['askscience'] }, { scan: false });
+  s.ctrl.send = async () => ({ ok: false, error: 'The worker is asleep.' });
+  s.ctrl.openMuteManager();
+  const d = s.document.querySelector('dialog[data-rt-ui="mute-manager"]'), titles = () => [...d.querySelectorAll('.rt-mute-list-title')].map(n => n.textContent);
+  assert.equal(titles().length, 8); assert.ok(asked.includes('pics')); assert.ok(asked.includes('askscience'));
+  assert.deepEqual([...d.querySelectorAll('.rt-mute-stack [data-rt-community]')].map(n => n.dataset.rtCommunity), ['movies', 'television', 'books']);
+  assert.match(d.querySelector('.rt-mute-where-text').textContent, /^Only in r\/movies, r\/television \+1$/);
+  [...d.querySelectorAll('.rt-mute-filter')].find(b => /^Words/.test(b.textContent)).click(); assert.deepEqual(titles(), ['alpha', 'beta', 'gamma', 'delta']);
+  const find = d.querySelector('.rt-mute-find input'); find.value = 'book'; find.dispatchEvent(new s.window.Event('input')); assert.deepEqual(titles(), ['beta'], 'a rule is found by its communities too');
+  find.value = ''; find.dispatchEvent(new s.window.Event('input'));
+  const toggle = d.querySelector('.rt-mute-switch'); toggle.click(); await pause(); assert.equal(toggle.checked, true); assert.equal(toggle.closest('li').dataset.enabled, 'true'); assert.match(d.querySelector('[role="status"]').textContent, /asleep/);
+  d.querySelector('[data-rt-mute-kind="subreddit"]').click(); assert.ok(d.querySelector('.rt-mute-entry-slot [data-rt-mute-control="subreddits"]'), 'the picker takes the place of the text field');
+  d.querySelector('[data-rt-mute-kind="user"]').click(); assert.ok(d.querySelector('.rt-mute-entry-slot .rt-mute-entry-input'));
+  s.ctrl.destroy();
+});

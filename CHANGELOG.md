@@ -1,9 +1,12 @@
 # 0.71.0 preview (unreleased)
 
 - **Select and copy text on cards** (on by default; Feeds → *Select text on cards*, mouse only). Drag over a title or text in feeds, profiles and search results to select it. A click still opens the post, names and links keep theirs, and a right click on the selection offers Copy.
+- **Mute what you select.** Select text on Reddit, right-click it and choose *Mute “…”*: a word or short phrase is muted at once, with Undo and Edit; a longer passage opens the manager to be shortened. u/names and r/names become user and community rules. On touch screens a Mute button appears with the selection. Needs muting on; its own switch is *Mute selected text*. The menu needs the browser’s `contextMenus` permission, which shows no prompt.
+- **Mute words & filters has a new look.** Kinds of rule as tabs with icons, one line that says how a rule applies and opens to change it, communities shown with their own icons (in rules, pickers and *Never mute in*), filters and search once the list is long, an on/off switch, edit and delete for each rule, and one sheet-friendly layout on phones. The popup’s rules show the same icons.
 - **Visual search: Back returns to the feed where you left it.** The results were placed in the old page while Reddit was still loading the new one, which shortened it and made Reddit remember the top.
 - **Visual search from a gallery uses the image you are looking at**, from the lens and the ⋯ menu, instead of the first.
 - **Leaving a visual search cancels it.** Going Back, or closing the upload panel, before it finishes can no longer send you to its results later.
+- **Community icons.** On a community’s own page its icon could be a poster’s avatar.
 - **The accent no longer lands on the open post** while Reddit moves from it to another page.
 
 # 0.70.0 preview

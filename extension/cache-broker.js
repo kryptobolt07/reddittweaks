@@ -402,5 +402,5 @@ importScripts('embed-player-hosts.js');
 importScripts('embed-poster-broker.js');
 importScripts('visual-search-model.js','visual-search-broker.js');
 importScripts('thread-visits-model.js','thread-visits-store.js','thread-visits-broker.js');
-importScripts('mute-model.js','mute-broker.js');
+importScripts('mute-model.js','mute-broker.js','mute-menu.js');
 importScripts('access-broker.js');

@@ -14,7 +14,7 @@
     'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
     'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadUnvisitedTheme', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays',
     'unreadBadgeHome', 'unreadBadgeSubreddits', 'unreadBadgeProfiles', 'unreadBadgeSearch', 'unreadMarkHome', 'unreadMarkSubreddits', 'unreadMarkProfiles', 'unreadMarkSearch', 'muteHome', 'muteSubreddits', 'muteProfiles', 'muteSearch', 'muteComments',
-    'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody',
+    'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody', 'muteSelection',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications',
     'historyLimit', 'historyNsfw', 'historyNsfwTab', 'historyNsfwRecent',
     'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',

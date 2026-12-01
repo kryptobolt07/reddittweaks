@@ -49,3 +49,14 @@ A comment added while others were deleted can be missed by Reddit's count. Comme
 ### The open post on the way out (2026-12-02)
 
 `isOpenPost()` keeps counts and marks off a post page's own post: its `view-context="CommentsPage"`, or, outside a feed, the thread being held or named by the address. The address alone named nothing once it had changed (F1), so a scan during the move to a profile accented the post still on screen.
+
+### Muting a selection, and the manager's new layout (2026-12-02)
+
+- **Right click.** `mute-menu.js` (worker) keeps one `contextMenus` item for selections on Reddit while `contentMuting` and `muteSelection` (on by default) are both on; it is checked on install, startup and settings changes. It only sends the text to the tab's top frame (`rt-mutes-page` / `mute-selection`). No item where the API is missing (Firefox for Android).
+- **Rule from text** (`RTMuteModel.ruleFromText`): `u/name`, `r/name` and their Reddit links; otherwise a keyword without surrounding quotes and punctuation, whole-word when it begins and ends with a letter or digit, else contains. Over 60 characters nothing is muted: the manager opens prefilled. Titles and comments, everywhere, permanent.
+- **Toast:** Edit opens the manager on that rule, Undo deletes it; a duplicate offers Edit only; a failure says so.
+- **Touch** (`hover: none` and `pointer: coarse`): while text inside a post or comment is selected, a 44 px *Mute “…”* button at the bottom. Never in editors or our own UI.
+- **Manager:** compose card (kind radios, entry, options line and panel), *Your rules* (kind filters from 4 rules and 2 kinds, search from 8, one row per rule), *Never mute in*. Icons come from `RTFeedFilters.communityIcon`/`loadIcon`, asked for only once on screen. A failed switch is put back. `openMuteManager({edit})` and `({prefill})`.
+- **Popup:** rule rows and chips take icons from `community-icons` (an open Reddit tab, at most 40 names, each once); a placeholder otherwise.
+- **Community icons:** `community-icons.js` refuses a person's picture for a community (`/avatars/`, `/snoovatar/`, `profileIcon`), from cards, hints and the stored cache.
+- Measured: offline at 320, 360, 412 and 1280 px, light and dark, nothing outside the dialog; live on r/linux (signed in): menu item present with muting on and gone with it off, toast, Undo, Edit, manager 520 × 752 px. Not checked: the browser's own menu drawn on screen, a real touch selection, Firefox's menu.

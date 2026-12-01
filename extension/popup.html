@@ -179,6 +179,10 @@
           <div class="setting-copy"><label for="mute-hide-post-body">Also check post text</label><p id="mute-hide-post-body-desc">Match keyword rules against a post’s body text, not just its title.</p></div>
           <input class="switch" type="checkbox" id="mute-hide-post-body" data-setting="muteHidePostBody" data-count="exclude" aria-describedby="mute-hide-post-body-desc">
         </div>
+        <div class="setting-row" data-requires="content-muting" data-level="2" data-keywords="right click context menu selection selected text highlight quick mute block word phrase">
+          <div class="setting-copy"><label for="mute-selection">Mute selected text</label><p id="mute-selection-desc">Select text on Reddit, then right-click it and choose Mute. On touch screens a Mute button appears.</p></div>
+          <input class="switch" type="checkbox" id="mute-selection" data-setting="muteSelection" data-count="exclude" aria-describedby="mute-selection-desc">
+        </div>
         <div class="setting-row" data-requires="content-muting" data-level="2" data-keywords="peek reveal muted count chip">
           <div class="setting-copy"><label for="mute-show-peek">Show “N muted” toggle</label><p id="mute-show-peek-desc">Add a quick pill on feeds and threads to peek at muted items or edit filters.</p></div>
           <input class="switch" type="checkbox" id="mute-show-peek" data-setting="muteShowPeek" data-count="exclude" aria-describedby="mute-show-peek-desc">

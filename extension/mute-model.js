@@ -374,6 +374,25 @@
     return rule.matchMode === 'regex' ? `/${rule.pattern}/` : `"${rule.pattern}"`;
   }
 
+  // A rule from text the reader selected: a name, a community, or the words themselves without the spaces, quotes and
+  // punctuation around them. `long` text is unlikely to appear again word for word.
+  const LONG_TEXT = 60;
+  function ruleFromText(raw) {
+    const text = cleanStr(typeof raw === 'string' ? raw.replace(/\s+/g, ' ') : '', 1000);
+    const name = /^(?:https?:\/\/(?:www\.)?reddit\.com)?\/?(u|user|r)\/([a-z0-9_-]{2,21})\/?$/i.exec(text);
+    if (name) {
+      const kind = name[1].toLowerCase() === 'r' ? 'subreddit' : 'user';
+      const pattern = kind === 'user' ? normalizeUsername(name[2]) : normalizeSubreddit(name[2]);
+      if (pattern) return { kind, pattern, targets: kind === 'user' ? ['title', 'comment'] : ['title'] };
+    }
+    const pattern = text.replace(/^[^\p{L}\p{N}\p{S}#@$]+|[^\p{L}\p{N}\p{S}%+#]+$/gu, '');
+    if (!/[\p{L}\p{N}\p{S}]/u.test(pattern)) return null;
+    const short = pattern.length <= MAX_PATTERN_LEN ? pattern : pattern.slice(0, MAX_PATTERN_LEN).replace(/\s\S*$/, '');
+    // "contains" for text that is not made of plain words: a whole-word match needs letters or digits at its ends.
+    const words = /^[\p{L}\p{N}_]/u.test(short) && /[\p{L}\p{N}_]$/u.test(short);
+    return { kind: 'keyword', pattern: short, matchMode: words ? 'word' : 'contains', targets: ['title', 'comment'], ...(pattern.length > LONG_TEXT ? { long: true } : {}) };
+  }
+
   function matchPost(compiled, meta, { includeBody = false, contextSubreddit = '', contextUser = '' } = {}) {
     if (!compiled?.active?.length || !meta) return null;
     const postSub = normalizeSubreddit(meta.subreddit || contextSubreddit);
@@ -594,6 +613,7 @@
     matchPost,
     matchComment,
     reasonLabel,
+    ruleFromText,
     importResFilteReddit,
     mergeImportedRules
   });

@@ -230,6 +230,62 @@
     return [...set];
   }
 
+  // Glyphs for what a rule is about; a community shows its own icon once an open Reddit tab has sent it.
+  const KIND_PATHS = {
+    keyword: 'M15.5 2.5h-11a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2Zm.2 13a.2.2 0 0 1-.2.2h-11a.2.2 0 0 1-.2-.2v-11c0-.1.1-.2.2-.2h11c.1 0 .2.1.2.2v11ZM6 6.6h8v1.7H6V6.6Zm0 3h8v1.7H6V9.6Zm0 3h5v1.7H6v-1.7Z',
+    user: 'M10 10.2a3.9 3.9 0 1 0 0-7.8 3.9 3.9 0 0 0 0 7.8Zm0 1.3c-3.6 0-6.5 2-6.5 4.4 0 .9.7 1.7 1.7 1.7h9.6c1 0 1.7-.8 1.7-1.7 0-2.4-2.9-4.4-6.5-4.4Z',
+    domain: 'M8.3 11.7a3.5 3.5 0 0 0 5 0l2.6-2.6a3.5 3.5 0 0 0-5-5l-1 1 1.2 1.2 1-1a1.8 1.8 0 0 1 2.6 2.6l-2.6 2.6c-.7.7-1.9.7-2.6 0l-1.2 1.2Zm3.4-3.4a3.5 3.5 0 0 0-5 0l-2.6 2.6a3.5 3.5 0 0 0 5 5l1-1-1.2-1.2-1 1a1.8 1.8 0 0 1-2.6-2.6l2.6-2.6c.7-.7 1.9-.7 2.6 0l1.2-1.2Z',
+    flair: 'M9.2 2.5H4a1.5 1.5 0 0 0-1.5 1.5v5.2c0 .4.2.8.4 1.1l6.8 6.8c.6.6 1.5.6 2.1 0l5.3-5.3c.6-.6.6-1.5 0-2.1L10.3 2.9c-.3-.2-.7-.4-1.1-.4ZM6.4 7.7a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z'
+  };
+
+  function subIcon(name) {
+    const span = document.createElement('span');
+    span.className = 'mute-sub-icon';
+    span.dataset.sub = name;
+    span.setAttribute('aria-hidden', 'true');
+    const url = iconCache.get(String(name).toLowerCase());
+    if (url && /^https:\/\//i.test(url)) {
+      const img = document.createElement('img');
+      img.referrerPolicy = 'no-referrer';
+      img.alt = '';
+      img.addEventListener('error', () => { span.textContent = 'r/'; }, { once: true });
+      img.src = url;
+      span.append(img);
+    } else span.textContent = 'r/';
+    return span;
+  }
+
+  function ruleLead(rule) {
+    if (rule.kind === 'subreddit') return subIcon(rule.pattern);
+    const lead = document.createElement('span');
+    lead.className = 'mute-sub-icon mute-rule-lead';
+    lead.dataset.kind = rule.kind;
+    lead.setAttribute('aria-hidden', 'true');
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    path.setAttribute('d', KIND_PATHS[rule.kind] || KIND_PATHS.keyword);
+    svg.append(path);
+    lead.append(svg);
+    return lead;
+  }
+
+  // Asked once for each community, of a Reddit tab that is already open; without one the placeholder stays.
+  const iconsAsked = new Set();
+  async function loadIcons(names) {
+    const wanted = [...new Set(names.map(n => String(n || '').toLowerCase()).filter(n => n && !iconsAsked.has(n) && !iconCache.has(n)))].slice(0, 40);
+    if (!wanted.length || !tabsApi?.sendMessage) return;
+    const active = await findActiveRedditTab();
+    if (!active) return;
+    for (const name of wanted) iconsAsked.add(name);
+    let icons = null;
+    try { icons = (await tabsApi.sendMessage(active.tab.id, { scope: 'rt-mutes-page', action: 'community-icons', names: wanted }, { frameId: 0 }))?.icons; } catch {}
+    for (const [name, url] of Object.entries(icons || {})) {
+      if (!wanted.includes(name) || typeof url !== 'string' || !/^https:\/\//i.test(url)) continue;
+      iconCache.set(name, url);
+      for (const span of document.querySelectorAll('.mute-sub-icon[data-sub]')) if (span.dataset.sub.toLowerCase() === name) span.replaceWith(subIcon(name));
+    }
+  }
+
   function renderSubChips() {
     if (subsPickerBtn) {
       const span = subsPickerBtn.querySelector('[data-choice-value]');
@@ -263,10 +319,11 @@
         renderSubChips();
         if (subMenuOpen) renderSubOptions();
       });
-      chip.append(label, remove);
+      chip.append(subIcon(sub), label, remove);
       return chip;
     });
     subsChipsEl.replaceChildren(...chips);
+    loadIcons(selectedSubs);
   }
 
   function toggleSubSelection(sub) {
@@ -695,10 +752,11 @@
       });
 
       actions.append(edit, del);
-      li.append(toggle, copy, actions);
+      li.append(toggle, ruleLead(rule), copy, actions);
       return li;
     });
     listEl.replaceChildren(...items);
+    loadIcons(rules.filter(rule => rule.kind === 'subreddit').map(rule => rule.pattern));
   }
 
   async function loadRules() {

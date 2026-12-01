@@ -198,6 +198,28 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   font: 500 13px/1.3 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
 
+.rt-mute-toast-edit {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 600;
+  opacity: 0.85;
+  cursor: pointer;
+}
+
+.rt-mute-toast > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rt-mute-toast-undo {
   appearance: none;
   border: 0;
@@ -205,11 +227,182 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   padding: 4px 12px;
   background: var(--color-brand-background, #d93900);
   color: #fff;
-  font: 700 12px/1.2 inherit;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 700;
   cursor: pointer;
 }
 
-/* Native Mute Rules Manager dialog (reuses .rt-raffle-dialog / .rt-redact-control / .rt-redact-popover / .rt-fsheet) */
+/* Mute manager: what to mute, your rules, and where nothing is muted. Reuses the redaction dialog's card, fields, menus
+   and community picker. */
+.rt-mute-dialog .rt-raffle-form {
+  gap: 20px;
+  padding-top: 8px;
+}
+
+.rt-mute-dialog [hidden] {
+  display: none !important;
+}
+
+.rt-mute-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  border-radius: 16px;
+  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 4%, transparent));
+  scroll-margin-top: 16px;
+}
+
+.rt-mute-compose[data-editing="true"] {
+  border-color: var(--color-brand-background, #d93900);
+}
+
+.rt-mute-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px;
+  margin-inline: -6px;
+}
+
+.rt-mute-kind {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rt-mute-kind:hover {
+  background: var(--color-neutral-background-hover, #e8edef);
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-kind[aria-checked="true"] {
+  background: var(--color-secondary-background-selected, var(--color-secondary-background, #cbd8de));
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-kind svg {
+  flex: none;
+}
+
+.rt-mute-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.rt-mute-entry-slot {
+  flex: 1;
+  min-width: 0;
+}
+
+.rt-mute-entry-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-neutral-border, #d4dadc);
+  border-radius: 20px;
+  background: var(--color-neutral-background, #fff);
+  color: var(--color-neutral-content-weak, #576f76);
+  cursor: text;
+}
+
+.rt-mute-entry-field:focus-within {
+  border-color: var(--color-neutral-border-strong, #5c6c74);
+  outline: 2px solid var(--color-a-default, #216ba5);
+  outline-offset: 1px;
+}
+
+.rt-mute-entry-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+dialog.rt-mute-dialog .rt-mute-entry-field > input.rt-mute-entry-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: inherit;
+  font-size: 14px;
+}
+
+.rt-mute-entry > button {
+  flex: none;
+  height: 40px;
+  padding: 0 18px;
+}
+
+.rt-mute-options-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.rt-mute-options-toggle:hover {
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-options-toggle svg {
+  flex: none;
+}
+
+.rt-mute-options-toggle > svg:last-child {
+  margin-inline-start: auto;
+  transition: transform 0.15s ease;
+}
+
+.rt-mute-options-toggle[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.rt-mute-options-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rt-mute-dialog .rt-mute-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -220,17 +413,11 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   grid-column: 1 / -1;
 }
 
-.rt-mute-dialog .rt-mute-targets-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
+.rt-mute-dialog .rt-mute-targets-row,
 .rt-mute-dialog .rt-mute-chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 4px;
 }
 
 .rt-mute-dialog .rt-mute-chip-row:empty {
@@ -241,13 +428,22 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 6px 0 10px;
+  height: 32px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--color-secondary-background, #e5ebee);
   color: var(--color-neutral-content-strong, #181c1f);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+}
+
+.rt-mute-sub-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rt-mute-dialog .rt-mute-sub-chip button {
@@ -255,6 +451,7 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 20px;
   height: 20px;
   padding: 0;
@@ -270,14 +467,144 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   color: var(--color-neutral-content-strong, #181c1f);
 }
 
+.rt-mute-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rt-mute-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+}
+
+.rt-mute-dialog .rt-mute-section-title {
+  margin: 0;
+  color: var(--color-neutral-content-strong, #181c1f);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+}
+
+.rt-mute-count {
+  margin-inline-start: 8px;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-mute-link {
+  appearance: none;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-a-default, #216ba5);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rt-mute-link:hover {
+  text-decoration: underline;
+}
+
+.rt-mute-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.rt-mute-filters {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 100%;
+  gap: 4px;
+}
+
+.rt-mute-filter {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rt-mute-filter:hover {
+  background: var(--color-neutral-background-hover, #e8edef);
+}
+
+.rt-mute-filter[aria-pressed="true"] {
+  border-color: var(--color-neutral-border-strong, #5c6c74);
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-filter-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.rt-mute-find {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 100%;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  border-radius: 999px;
+  color: var(--color-neutral-content-weak, #576f76);
+}
+
+dialog.rt-mute-dialog .rt-mute-find > input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-neutral-content-strong, #181c1f);
+  font: inherit;
+  font-size: 13px;
+}
+
+.rt-mute-find:focus-within {
+  outline: 2px solid var(--color-a-default, #216ba5);
+  outline-offset: 1px;
+}
+
 .rt-mute-dialog .rt-mute-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: min(34vh, 260px);
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  border-radius: 16px;
+  max-height: min(42vh, 360px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -285,26 +612,61 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
 .rt-mute-dialog .rt-mute-list-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
-  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 6%, transparent));
+  flex: none;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 12px;
 }
 
-.rt-mute-dialog .rt-mute-list-item[data-enabled="false"] {
-  opacity: 0.58;
+.rt-mute-dialog .rt-mute-list-item + .rt-mute-list-item {
+  border-top: 1px solid var(--color-neutral-border-weak, #e5ebee);
+}
+
+.rt-mute-dialog .rt-mute-list-item[data-editing="true"] {
+  background: var(--color-neutral-background-hover, #e8edef);
+}
+
+.rt-mute-dialog .rt-mute-list-item[data-enabled="false"] > :is(.rt-mute-list-lead, .rt-mute-list-copy) {
+  opacity: 0.5;
+}
+
+/* Words, domains and flairs wear a tinted tile; users and communities their own picture. */
+.rt-mute-list-lead {
+  --rt-mute-tint: #0079d3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rt-mute-tint) 16%, transparent);
+  color: color-mix(in srgb, var(--rt-mute-tint) 78%, var(--color-neutral-content-strong, #181c1f));
+}
+
+[data-kind="keyword"] > .rt-mute-list-lead {
+  --rt-mute-tint: #ff4500;
+}
+
+[data-kind="flair"] > .rt-mute-list-lead {
+  --rt-mute-tint: #8250df;
+}
+
+:is([data-kind="subreddit"], [data-kind="user"]) > .rt-mute-list-lead {
+  background: transparent;
 }
 
 .rt-mute-dialog .rt-mute-list-copy {
   display: flex;
   flex-direction: column;
-  min-width: 0;
   flex: 1;
+  gap: 4px;
+  min-width: 0;
 }
 
 .rt-mute-dialog .rt-mute-list-title {
-  font-size: 13.5px;
+  font-size: 14px;
+  line-height: 18px;
   font-weight: 600;
   color: var(--color-neutral-content-strong, #181c1f);
   overflow: hidden;
@@ -313,8 +675,59 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
 }
 
 .rt-mute-dialog .rt-mute-list-meta {
-  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rt-mute-dialog .rt-mute-list-meta:empty {
+  display: none;
+}
+
+.rt-mute-tag {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-neutral-background-weak, color-mix(in srgb, currentColor 8%, transparent));
   color: var(--color-neutral-content-weak, #576f76);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-mute-tag-time {
+  background: color-mix(in srgb, var(--color-brand-background, #d93900) 14%, transparent);
+  color: color-mix(in srgb, var(--color-brand-background, #d93900) 70%, var(--color-neutral-content-strong, #181c1f));
+}
+
+.rt-mute-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.rt-mute-stack {
+  display: inline-flex;
+  flex: none;
+}
+
+.rt-mute-stack > * + * {
+  margin-inline-start: -6px;
+}
+
+.rt-mute-stack > .rt-community-icon {
+  box-shadow: 0 0 0 2px var(--color-neutral-background, #fff);
+}
+
+.rt-mute-where-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -323,20 +736,125 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
 .rt-mute-dialog .rt-mute-list-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex: none;
+  gap: 2px;
 }
 
-.rt-mute-dialog .rt-mute-toolbar {
-  display: flex;
-  flex-wrap: wrap;
+.rt-mute-icon-btn {
+  appearance: none;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-neutral-content-weak, #576f76);
+  cursor: pointer;
 }
 
-.rt-mute-dialog .rt-raffle-form {
-  gap: 14px;
+.rt-mute-icon-btn:hover {
+  background: var(--color-neutral-background-hover, #e8edef);
+  color: var(--color-neutral-content-strong, #181c1f);
+}
+
+.rt-mute-icon-danger:hover {
+  color: var(--color-danger-content, #b42318);
+}
+
+dialog.rt-mute-dialog input.rt-mute-switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0 0 0 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  opacity: 1;
+  background: var(--color-neutral-border-strong, #7c8a91);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+dialog.rt-mute-dialog input.rt-mute-switch::before {
+  content: none;
+}
+
+dialog.rt-mute-dialog input.rt-mute-switch::after {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+dialog.rt-mute-dialog input.rt-mute-switch:checked {
+  background: var(--color-brand-background, #d93900);
+}
+
+dialog.rt-mute-dialog input.rt-mute-switch:checked::after {
+  transform: translateX(16px);
+}
+
+.rt-mute-dialog :is(.rt-mute-kind, .rt-mute-filter, .rt-mute-icon-btn, .rt-mute-options-toggle, .rt-mute-link, .rt-mute-switch, .rt-mute-sub-chip button):focus-visible {
+  outline: 2px solid var(--color-a-default, #216ba5);
+  outline-offset: 2px;
+}
+
+.rt-mute-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rt-mute-empty-icon {
+  display: inline-flex;
+  margin-bottom: 4px;
+}
+
+.rt-mute-empty-title {
+  color: var(--color-neutral-content-strong, #181c1f);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.rt-mute-empty-text {
+  max-width: 360px;
+}
+
+.rt-mute-none {
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 13px;
+}
+
+.rt-mute-allow .rt-mute-chip-row:not(:empty) {
+  margin-bottom: 6px;
+}
+
+.rt-mute-allow .rt-redact-control {
+  width: auto;
+  align-self: flex-start;
+}
+
+.rt-mute-allow .rt-redact-control > svg:last-child {
+  margin-inline-start: 4px;
 }
 
 .rt-mute-dialog .rt-raffle-status:empty {
@@ -365,15 +883,46 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   transform: rotate(45deg);
 }
 
-.rt-mute-dialog .rt-mute-list-item > input[type="checkbox"] {
+@media (prefers-reduced-motion: reduce) {
+  .rt-mute-options-toggle > svg:last-child,
+  dialog.rt-mute-dialog input.rt-mute-switch,
+  dialog.rt-mute-dialog input.rt-mute-switch::after {
+    transition: none;
+  }
+}
+
+/* Beside a touch selection, above the browser's own bar. */
+.rt-mute-selection {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px) + 14px);
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-neutral-content-strong, #181c1f);
+  color: var(--color-neutral-background, #fff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font: 600 14px/20px var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  user-select: none;
+  cursor: pointer;
+}
+
+.rt-mute-selection > svg {
   flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  padding: 0;
-  opacity: 1;
-  appearance: auto;
-  accent-color: var(--color-brand-background, #d93900);
+}
+
+.rt-mute-selection > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rt-mute-dialog h2:focus {
@@ -490,6 +1039,13 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .rt-mute-toast-edit {
+    flex: none;
+    min-height: 40px;
+    padding: 0 10px;
+    margin-inline-start: auto;
+    font-size: 13px;
+  }
   .rt-mute-toast-undo {
     flex: none;
     min-height: 40px;
@@ -507,6 +1063,44 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
 }
 
 @media (max-width: 639px) {
+  .rt-mute-compose {
+    padding: 12px;
+  }
+  .rt-mute-kinds {
+    flex-wrap: nowrap;
+    margin-inline: -12px;
+    padding-inline: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .rt-mute-kind {
+    flex: none;
+    height: 40px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .rt-mute-compose[data-editing="true"] .rt-mute-entry {
+    flex-wrap: wrap;
+  }
+  .rt-mute-compose[data-editing="true"] .rt-mute-entry-slot {
+    flex: 1 1 100%;
+  }
+  .rt-mute-compose[data-editing="true"] .rt-mute-entry > button {
+    flex: 1;
+  }
+  .rt-mute-entry-field,
+  .rt-mute-entry > button {
+    height: 44px;
+  }
+  dialog.rt-mute-dialog .rt-mute-entry-field > input.rt-mute-entry-input,
+  dialog.rt-mute-dialog .rt-mute-find > input {
+    font-size: 16px;
+  }
+  .rt-mute-options-toggle {
+    min-height: 40px;
+    font-size: 13px;
+  }
   .rt-mute-dialog .rt-mute-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -517,40 +1111,53 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   .rt-mute-dialog .rt-mute-targets-row .rt-fsheet-chip {
     min-height: 40px;
   }
-  .rt-mute-dialog .rt-mute-list-item {
-    padding: 6px 4px 6px 12px;
-    gap: 12px;
+  .rt-mute-filters {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .rt-mute-dialog .rt-mute-list-item > input[type="checkbox"] {
-    width: 22px;
-    height: 22px;
+  .rt-mute-filter {
+    flex: none;
+    height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .rt-mute-find {
+    flex: 1 1 100%;
+    height: 44px;
+  }
+  .rt-mute-link {
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .rt-mute-dialog .rt-mute-list-item {
+    padding: 10px 8px 10px 12px;
   }
   .rt-mute-dialog .rt-mute-list-title {
     font-size: 15px;
+    line-height: 20px;
   }
-  .rt-mute-dialog .rt-mute-list-meta {
-    font-size: 13px;
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .rt-mute-tag,
+  .rt-mute-where {
+    font-size: 12px;
   }
-  .rt-mute-dialog .rt-mute-list-actions .rt-mute-inline-btn {
-    padding: 0 12px;
-    background: transparent;
+  .rt-mute-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  dialog.rt-mute-dialog input.rt-mute-switch::before {
+    content: "";
+    position: absolute;
+    inset: -10px -4px;
   }
   .rt-mute-dialog .rt-mute-sub-chip {
     height: 40px;
-    padding: 0 2px 0 14px;
+    padding: 0 2px 0 10px;
     font-size: 14px;
   }
   .rt-mute-dialog .rt-mute-sub-chip button {
     width: 36px;
     height: 36px;
-  }
-  .rt-mute-dialog .rt-mute-toolbar > div {
-    flex: 1 1 100%;
-  }
-  .rt-mute-dialog .rt-mute-toolbar > div > button {
-    flex: 1;
-    min-height: 44px;
   }
 }
