@@ -1660,6 +1660,32 @@ test('archive matches older than Reddit\'s loaded feed are not labelled as left 
   assert.match(d.indicator({...archived,created:900}).title,/^Not shown in this profile feed/,'once Reddit\'s feed ended, a missing item is left out');
 });
 
+test('the record of cards a filter changed never keeps a card alive, and still undoes every change',async t=>{
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;
+  assert.equal(d.filteredNative instanceof W.Map || d.filteredNative instanceof Map,false,'not a strong Map of nodes');
+  const kept=addNative(W,d,'t3_kept',{ts:now-60,sub:'beta'}),dropped=addNative(W,d,'t3_dropped',{ts:now-60,sub:'beta'});d.deduplicate();
+  const ids=()=>[...d.filteredNative].map(([node])=>node.id).filter(id=>/kept|dropped/.test(id)).sort();assert.deepEqual(ids(),['t3_dropped','t3_kept']);
+  dropped.remove();d.filteredNative.delete(dropped);assert.deepEqual(ids(),['t3_kept']);
+  W.document.querySelector('[data-rt-filter-clear]').click();
+  assert.equal(kept.hidden,false);assert.equal(kept.hasAttribute('data-rt-filter-hidden'),false);
+});
+
+test('a sparse profile filter keeps only the newest filtered-out cards and reloads when the filter changes after a release',async t=>{
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;d.nativeKeepLimit=5;for(const n of [...d.feed.children])if(n!==d.loading && !n.dataset.rtUi)n.remove();
+  const batch=W.document.createElement('faceplate-batch'),cards=[],rules=[];
+  for(let i=0;i<9;i++){const article=W.document.createElement('article'),post=W.document.createElement('shreddit-post');post.id='t3_b'+i;post.setAttribute('created-timestamp',new Date((now-60-i)*1000).toISOString());post.setAttribute('subreddit-name',i===4?'alpha':'beta');article.append(post);const hr=W.document.createElement('hr');hr.className='border-0 border-b-sm border-solid border-b-neutral-border-weak';batch.append(article,hr);cards.push(article);rules.push(hr);}
+  d.feed.insertBefore(batch,d.loading);d.deduplicate();
+  const left=cards.filter(c=>c.isConnected);
+  assert.equal(cards[4].isConnected,true,'a match is never released');
+  assert.equal(left.filter(c=>c.hasAttribute('data-rt-filter-hidden')).length,5,'only the newest-loaded filtered-out cards stay');
+  assert.deepEqual(cards.slice(0,4).map(c=>c.isConnected),[false,false,false,true],'the oldest-loaded go first');
+  assert.equal(rules.slice(0,3).some(r=>r.isConnected),false,'with their rules');
+  assert.equal(d.releasedNative,3);
+  let reloads=0;d.reloadPage=()=>{reloads++;};
+  const next=W.RTFeedFilters.clone(d.rtFilters);next.subreddits=['Beta'];d.setFilters(next);
+  assert.equal(reloads,1);assert.match(W.location.search,/rt_sub=Beta/);assert.equal(d.releasedNative,0);
+});
+
 test('native cards that fail the filters are hidden and chips restore them',async t=>{
   const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_type=image&rt_sub=Alpha');await d.ready;
   const ok=addNative(W,d,'t3_ok',{ts:now-60,type:'image',sub:'alpha'}),wrongType=addNative(W,d,'t3_text',{ts:now-60,type:'text',sub:'alpha'}),wrongSub=addNative(W,d,'t3_sub',{ts:now-60,type:'image',sub:'beta'});
