@@ -1812,3 +1812,17 @@ test('YouTube onStateChange dispatches rt-embed-paused on pause/end and rt-embed
  y.changed(1);y.changed(2);y.changed(0);
  assert.deepEqual(events,['rt-embed-playing','rt-embed-paused','rt-embed-paused']);
 });
+
+test('a YouTube player held into its post is still its embed’s player: Unmute on open reaches it',async t=>{
+ const {W}=setup(t,{url:'https://www.reddit.com/r/videos/',before:W=>{W.Element.prototype.moveBefore=function(node,ref){return this.insertBefore(node,ref);};}});
+ const d=W.document;d.body.innerHTML='<shreddit-feed><shreddit-post id="t3_abc"></shreddit-post></shreddit-feed>';
+ const y=ytPage(W,{volume:70});d.querySelector('shreddit-post').append(y.embed);y.embed.attachShadow({mode:'open'}).append(y.lite);
+ const frame=y.lite.appendChild(d.createElement('iframe'));frame.src='https://www.youtube.com/embed/x?enablejsapi=1';
+ frame.getBoundingClientRect=()=>({left:10,top:100,width:360,height:203});
+ y.player.getIframe=()=>frame;
+ y.ready();y.start();await y.settle();assert.deepEqual(y.state(),[true,70,true],'previewing muted');
+ const hold=new W.Event('rt-hold-feed-embed',{bubbles:true,cancelable:true});y.embed.dispatchEvent(hold);
+ assert.equal(hold.defaultPrevented,true);assert.equal(y.lite.contains(frame),false,'the iframe left its lite-youtube');
+ delete y.embed.dataset.rtEmbedPreview;y.send('rt-embed-sound');await y.settle();
+ assert.deepEqual(y.state(),[false,70,true],'sound on, at its own volume');
+});

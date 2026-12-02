@@ -419,7 +419,9 @@
     }
     if(typeof player.getIframe==='function'){
       let frame=null;try{frame=player.getIframe();}catch{}
-      if(frame && (!frame.isConnected || (lite.isConnected && !lite.contains(frame) && !lite.shadowRoot?.contains(frame)))){
+      // Opening the post (held) or the floating player moves this same iframe out of its lite-youtube: still this player.
+      const moved=frame && ((heldEmbed?.embed===embed && heldEmbed.ifr===frame) || (miniMedia?.node===embed && miniMedia.ifr===frame));
+      if(frame && !moved && (!frame.isConnected || (lite.isConnected && !lite.contains(frame) && !lite.shadowRoot?.contains(frame)))){
         ytPlayers.delete(embed);ytLites.delete(embed);return null;
       }
     }
