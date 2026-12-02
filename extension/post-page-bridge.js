@@ -1002,7 +1002,8 @@
   // touches that player.
   // Reddit's force-mute also takes the player's volume to 0 (its initializeVolume, on the next update and on every
   // re-initialisation) and nothing gives it back, so whatever unmuted it later showed sound on at 0. A held player keeps
-  // its real level, muted: from before the hold, else Reddit's saved level, else Reddit's default. Changes go round
+  // its real level, muted: the remembered one (Remember volume), else Reddit's saved level, else Reddit's default (never
+  // the element's own 1.0 before Reddit has set it up). Changes go round
   // Reddit's volume sync the way its own muteForAutoplayRetry does, so no other player follows (measured 2026-12-02).
   const heldMuted=new WeakMap();
   const redditLevel=()=>{try{const v=JSON.parse(localStorage.getItem('@reddit/shreddit-player-media-volume') || 'null')?.volume;return v>0 && v<=1?v:null;}catch{return null;}};
@@ -1011,11 +1012,12 @@
     try{if(sync)sync._suppressVolumeSync=true;change();}catch{}
     finally{if(sync)setTimeout(()=>{sync._suppressVolumeSync=false;},0);}
   }
-  function keepLevel(player,video,level){if(video && level>0 && !(video.volume>0))quietly(player,()=>{video.volume=level;});}
+  function keepLevel(player,video,level){if(video && level>0 && video.volume!==level)quietly(player,()=>{video.volume=level;});}
   function holdMuted(player){
     if(player.forceMuted || heldMuted.has(player))return;
-    const video=player.shadowRoot?.querySelector('video');
-    const level=(video && video.volume>0?video.volume:null) ?? redditLevel() ?? .25;
+    const video=player.shadowRoot?.querySelector('video'),hint=Number(player.dataset?.rtHoldLevel);
+    if(player.dataset)delete player.dataset.rtHoldLevel;
+    const level=(hint>0 && hint<=1?hint:null) ?? redditLevel() ?? .25;
     const held={level,onVolume:event=>{if(heldMuted.get(player)===held && event.target?.matches?.('video'))keepLevel(player,event.target,level);}};
     heldMuted.set(player,held);
     player.shadowRoot?.addEventListener('volumechange',held.onVolume,true);

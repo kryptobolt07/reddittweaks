@@ -911,7 +911,7 @@
       state.prevMuted=v.muted;
       v.muted=true;
       if(v.preload==='none' || !v.preload)v.preload='auto';
-      player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+      this.holdFeed(player);
       if(v.readyState===0 && (v.currentSrc || v.getAttribute('src'))){try{v.load?.();}catch{}}
      }
     },HOLD_RING_MS);
@@ -1263,7 +1263,7 @@
    const preview={video,muted:video.muted,active:true,played:previous?.video===video && previous.played,resumeTime};
    this.previews.set(player,preview);
    video.muted=true;
-   player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+   this.holdFeed(player);
    if(activated || video.readyState>=1 || player.matches(Overlay.searchPlayer) && video.getAttribute('src'))this.playPreview(player,preview);
    // A preview that never gets metadata or never plays is dropped, so the next hover or pick can try again.
    this.win.clearTimeout(this.previewWatch);
@@ -1281,7 +1281,7 @@
    }
    this.loops.set(player,video);
    video.muted=true;video.loop=true;
-   player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+   this.holdFeed(player);
    if(activated || video.readyState>=1)this.playLoop(player,video);
   }
   playLoop(player,video){
@@ -1292,6 +1292,13 @@
    });
   }
   // Previews and automatic loops hold Reddit's player muted (page bridge, rt-prepare-feed-preview); this hands it back.
+  // Previews and loops hold Reddit's player muted (page bridge). The level it keeps meanwhile is the remembered one when
+  // Remember volume has one; otherwise the bridge takes Reddit's saved level.
+  holdFeed(player){
+   const level=this.volumeMemory && this.savedVolume?.volume>0?this.savedVolume.volume:null;
+   if(level!==null)player.dataset.rtHoldLevel=String(level);else delete player.dataset.rtHoldLevel;
+   player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+  }
   releaseMuted(player){player?.dispatchEvent?.(new this.win.Event('rt-release-feed-preview',{bubbles:true}));}
   stopLoop(player){
    const video=this.loops.get(player);
@@ -2986,7 +2993,8 @@
     if(!away.loading){
      away.loading=true;
      if(player===video)video.load();
-     else player.dispatchEvent(new this.win.Event(commentOf(player)?'rt-prepare-feed-preview':'rt-prepare-detail-video',{bubbles:true}));
+     else if(commentOf(player))this.holdFeed(player);
+     else player.dispatchEvent(new this.win.Event('rt-prepare-detail-video',{bubbles:true}));
     }
     return;
    }
@@ -3291,7 +3299,7 @@
      player.dispatchEvent(new this.win.Event('rt-prepare-detail-video',{bubbles:true}));
     }else{
      restore.heldFeedMuted=true;
-     player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview',{bubbles:true}));
+     this.holdFeed(player);
     }
     if(video.readyState===0 && (video.currentSrc || video.getAttribute('src'))){try{video.load?.();}catch{}}
    };
