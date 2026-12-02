@@ -11,24 +11,9 @@
   const MenuDOM = globalThis.RTPostMenuDOM;
   if (!Visual) return;
 
-  const enc = encodeURIComponent;
-  const PROVIDERS = Object.freeze([
-    { key: 'google', setting: 'reverseGoogle', name: 'Google Lens', on: true, url: u => 'https://lens.google.com/uploadbyurl?url=' + enc(u) },
-    { key: 'bing', setting: 'reverseBing', name: 'Bing Visual Search', on: true, url: u => 'https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&sbisrc=UrlPaste&q=imgurl:' + enc(u) },
-    { key: 'yandex', setting: 'reverseYandex', name: 'Yandex Images', on: true, url: u => 'https://yandex.com/images/search?rpt=imageview&url=' + enc(u) },
-    { key: 'tineye', setting: 'reverseTineye', name: 'TinEye', on: true, url: u => 'https://tineye.com/search?url=' + enc(u) },
-    { key: 'copyseeker', setting: 'reverseCopyseeker', name: 'Copyseeker', note: 'Copies elsewhere', on: false, url: u => 'https://copyseeker.net/discovery?imageUrl=' + enc(u) },
-    { key: 'saucenao', setting: 'reverseSaucenao', name: 'SauceNAO', note: 'Art and manga', on: false, url: u => 'https://saucenao.com/search.php?url=' + enc(u) },
-    { key: 'ascii2d', setting: 'reverseAscii2d', name: 'ascii2d', note: 'Japanese art', on: false, url: u => 'https://ascii2d.net/search/url/' + enc(u) },
-    { key: 'iqdb', setting: 'reverseIqdb', name: 'IQDB', note: 'Anime boards', on: false, url: u => 'https://iqdb.org/?url=' + enc(u) },
-    { key: 'tracemoe', setting: 'reverseTracemoe', name: 'trace.moe', note: 'Anime scenes', on: false, url: u => 'https://trace.moe/?url=' + enc(u) },
-    { key: 'animetrace', setting: 'reverseAnimetrace', name: 'AnimeTrace', note: 'Who is it?', on: false, url: u => 'https://www.animetrace.com/?url=' + enc(u) },
-    { key: 'imgops', setting: 'reverseImgops', name: 'ImgOps', note: 'All tools', on: false, url: u => 'https://imgops.com/' + u },
-    { key: 'fotoforensics', setting: 'reverseFotoforensics', name: 'FotoForensics', note: 'Was it edited?', on: false, url: u => 'https://fotoforensics.com/upload-url.php?url=' + enc(u) }
-  ].map(Object.freeze));
+  const { PROVIDERS, publicImage, siteUrl } = globalThis.RTReverseSites;
   const MENU_ROW_CLS = 'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
-  const COPY_WAIT_MS = 2500;
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const make = (tag, cls, text) => {
     const el = document.createElement(tag);
@@ -38,20 +23,6 @@
   };
   const icon = (name, size) => Filters?.svgIcon?.(name, size) || null;
 
-  // The address a site can read: the original on i.redd.it when the preview's name gives it away, since a preview is
-  // resized and signed. Other hosts' stills are used as they are.
-  function publicImage(value) {
-    let url;
-    try { url = new URL(String(value || '').replace(/&amp;/gi, '&')); } catch { return ''; }
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return '';
-    const host = url.hostname.toLowerCase();
-    if (host === 'i.redd.it') return url.origin + url.pathname;
-    if (host === 'preview.redd.it') {
-      const name = /^\/(?:[^/]*-v0-)?([a-z0-9]{8,20}\.(?:jpe?g|png|gif|webp))$/i.exec(url.pathname)?.[1];
-      if (name) return 'https://i.redd.it/' + name;
-    }
-    return url.href;
-  }
   const providersFor = settings => PROVIDERS.filter(p => typeof settings?.[p.setting] === 'boolean' ? settings[p.setting] : p.on);
 
   // The site's own icon, from the extension's copy: showing the list must not tell any site about it.
@@ -66,7 +37,12 @@
   }
 
   class ReverseSearchController {
-    constructor({ observe = true, openTab = url => { window.open(url, '_blank', 'noopener,noreferrer'); } } = {}) {
+    constructor({ observe = true, openTab = url => { window.open(url, '_blank', 'noopener,noreferrer'); }, send = message => {
+      const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
+      try { return Promise.resolve(runtime.sendMessage({ scope: 'rt-visual-search', ...message })).catch(() => ({ ok: false })); }
+      catch { return Promise.resolve({ ok: false }); }
+    } } = {}) {
+      this.send = send;
       this.enabled = false;
       this.lens = false;
       this.settings = {};
@@ -220,11 +196,16 @@
       }
       for (const provider of providersFor(this.settings)) {
         list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: async () => {
-          // Copied before the tab opens, while this page still has the focus a copy needs. Never long: a press must
-          // open its site, and a browser only lets a press open a tab for a few seconds.
+          // Automatic: the site searches the frame itself, from a short-lived address of it. That takes longer than a
+          // press may wait to open a tab, so the extension opens it. Anything that fails gives the thumbnail instead.
           if (mode === 'auto') {
-            const done = await Promise.race([copy(), new Promise(resolve => setTimeout(() => resolve(null), COPY_WAIT_MS))]);
-            this.say(done ? 'Frame copied: paste it on ' + provider.name + '.' : 'The frame could not be copied. ' + provider.name + ' gets the thumbnail.');
+            this.say('Sending this frame to ' + provider.name + '…', 40000);
+            const at = location.href, address = await this.frameAddress(frame);
+            if (location.href !== at) return;
+            const image = address || media.fallbackImageUrl || await still.catch(() => '');
+            const opened = image && await this.send({ action: 'open-site', site: provider.key, image });
+            if (opened?.ok) { this.say(address ? 'Searching this frame on ' + provider.name + '.' : 'The frame could not be sent, so ' + provider.name + ' got the thumbnail.'); return; }
+            this.say('');
           }
           const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
           // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
@@ -233,12 +214,30 @@
         } });
       }
       if (mode !== 'off') {
-        list.push({ label: 'Copy this frame', note: mode === 'auto' ? 'Without opening a site' : 'To paste on any site', copy: true, run: async () => {
+        list.push({ label: 'Copy this frame', note: 'To paste on any site', copy: true, run: async () => {
           this.say(await copy() ? 'Frame copied.' : 'This frame could not be copied.');
         } });
       }
-      const note = !played ? '' : mode === 'auto' ? 'Picking a site copies this frame to paste there; its address is the thumbnail’s.' : 'Sites outside Visual search get the video’s thumbnail.';
+      const note = !played ? '' : mode === 'auto' ? (instance?.enabled ? 'The sites search the frame you are on.' : 'Sites get the thumbnail: searching a frame needs Visual search on.') : 'Sites outside Visual search get the video’s thumbnail.';
       return { list, title: played ? 'Search this video' : 'Search this image', note };
+    }
+
+    // A public address of the frame for a few minutes: it is uploaded as Visual search uploads a picture, and infini.wtf
+    // gives its storage's signed address. Needs Visual search (its site access); '' otherwise or on any failure.
+    async frameAddress(frame) {
+      const found = await frame, instance = globalThis.RTVisualSearchInstance;
+      if (!found?.url || !instance?.enabled) return '';
+      try {
+        const up = await this.send({ action: 'upload-image', dataBase64: found.url.slice(found.url.indexOf(',') + 1), mimeType: 'image/jpeg' });
+        let uuid = up?.ok ? up.uuid : '';
+        for (let i = 0; !uuid && up?.ok && up.hash && i < 6; i++) {
+          await new Promise(resolve => setTimeout(resolve, 1200));
+          uuid = (await this.send({ action: 'check-image-query', hash: up.hash }))?.uuid || '';
+        }
+        if (!uuid) return '';
+        const at = await this.send({ action: 'upload-address', uuid, hash: up.hash });
+        return at?.ok && typeof at.url === 'string' ? at.url : '';
+      } catch { return ''; }
     }
 
     // Returns false when reverse search is off, so the lens goes on to Visual search by itself.
@@ -327,14 +326,14 @@
 
     fail() { this.say('This post’s picture could not be read.'); }
 
-    say(text) {
+    say(text, ms = 4000) {
       document.querySelector('[data-rt-ui="reverse-toast"]')?.remove();
       const toast = make('div', 'rt-mute-toast');
       toast.dataset.rtUi = 'reverse-toast';
       toast.setAttribute('role', 'status');
       toast.append(make('span', '', text));
       (document.body || document.documentElement).append(toast);
-      setTimeout(() => toast.remove(), 4000);
+      setTimeout(() => toast.remove(), ms);
     }
   }
 

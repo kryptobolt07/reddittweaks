@@ -10,7 +10,7 @@ function setup(html=POST,{phone=false}={}){
   const dom=new JSDOM('<!doctype html><body><main><shreddit-feed>'+html+'</shreddit-feed></main></body>',{url:'https://www.reddit.com/r/pics/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window,D=W.document;
   W.matchMedia=q=>({matches:phone && q.includes('767.98'),addEventListener(){},removeEventListener(){}});
   W.__rtVisualSearchTest=true;W.__rtReverseSearchTest=true;
-  for(const f of ['post-model.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','search-icons.js','reverse-search.js'])W.eval(read(f));
+  for(const f of ['post-model.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','search-icons.js','reverse-sites.js','reverse-search.js'])W.eval(read(f));
   const tabs=[],controller=new W.RTReverseSearch.ReverseSearchController({observe:false,openTab:url=>tabs.push(url)});
   return {W,D,R:W.RTReverseSearch,V:W.RTVisualSearch,controller,tabs,post:D.querySelector('shreddit-post'),menu:()=>D.querySelector('[data-rt-ui="reverse-menu"]'),rows:()=>[...D.querySelectorAll('[data-rt-ui="reverse-menu"] [role=menuitem]')]};
 }
@@ -113,23 +113,38 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
   const row=menu.querySelector('[slot="devvit-context-actions"] [data-rt-ui="reverse-menu-action"] [role=menuitem]');assert.ok(row);
   row.click();await pause();assert.equal(closed,1);assert.ok(s.menu());s.controller.close(false);
 });
-test('Copy video frame: manual, automatic when a site is picked, or off',async()=>{
-  const run=async(mode,{copies=true,still=false}={})=>{
+test('Video frames on these sites: automatic sends the frame and the site searches it; manual copies; off neither',async()=>{
+  const run=async(mode,{still=false,visual=true,uploads=true}={})=>{
     const s=setup(),order=[];if(!still)video(s);
     s.W.ClipboardItem=class{constructor(items){this.items=items;}};
-    Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async items=>{try{await items[0].items['image/png'];}catch{}await pause(5);if(!copies)throw Error('denied');order.push('copied');}}});
+    Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{order.push('copied');}}});
     s.W.Image=class{set src(u){this.naturalWidth=4;this.naturalHeight=3;setTimeout(()=>this.onload?.(),0);}};s.W.HTMLCanvasElement.prototype.toBlob=function(done){done(new s.W.Blob(['x'],{type:'image/png'}));};
-    const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,openTab:u=>order.push('opened '+new URL(u).hostname)});
+    s.W.RTVisualSearchInstance={enabled:visual,searchFromPost(){}};
+    const send=async m=>{order.push(m.action+(m.site?' '+m.site:'')+(m.image?' '+new URL(m.image).hostname:''));
+      if(m.action==='upload-image')return uploads?{ok:true,hash:'h',uuid:'',hasEmbedding:false}:{ok:false};
+      if(m.action==='check-image-query')return {ok:true,uuid:'Abcdefgh12345678'};
+      if(m.action==='upload-address')return {ok:true,url:'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300'};
+      return {ok:true};};
+    const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,send,openTab:u=>order.push('opened '+new URL(u).hostname)});
     c.configure({reverseImageSearch:true,...(mode?{reverseCopyFrame:mode}:{})});
     const toast=()=>s.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '';
-    const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;r.click();await pause(40);return {order:order.splice(0),toast:toast()};};
-    return {site:await press('TinEye'),copy:await press('Copy this frame')};
+    const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;r.click();await pause(1400);return {order:order.splice(0),toast:toast()};};
+    return {site:await press('TinEye'),copy:await press('Copy this frame'),note:(c.open(s.post,s.post),s.menu()?.querySelector('.rt-reverse-note')?.textContent || '')};
   };
   for(const mode of [undefined,'manual']){const r=await run(mode);assert.deepEqual(r.site,{order:['opened tineye.com'],toast:''});assert.deepEqual(r.copy,{order:['copied'],toast:'Frame copied.'});}
-  const auto=await run('auto');assert.deepEqual(auto.site,{order:['copied','opened tineye.com'],toast:'Frame copied: paste it on TinEye.'},'before the tab takes the focus');assert.deepEqual(auto.copy.order,['copied'],'and by itself');
-  const denied=await run('auto',{copies:false});assert.deepEqual(denied.site.order,['opened tineye.com'],'the site opens all the same');assert.match(denied.site.toast,/could not be copied\. TinEye gets the thumbnail/);
+  const auto=await run('auto');
+  assert.deepEqual(auto.site.order,['upload-image','check-image-query','upload-address','open-site tineye ai-scroller-user-uploads.s3.us-west-2.amazonaws.com'],'the site gets the frame’s address, and the extension opens it');
+  assert.equal(auto.site.toast,'Searching this frame on TinEye.');assert.equal(auto.note,'The sites search the frame you are on.');
+  const failed=await run('auto',{uploads:false});assert.deepEqual(failed.site.order,['upload-image','open-site tineye preview.redd.it']);assert.match(failed.site.toast,/could not be sent, so TinEye got the thumbnail/);
+  const noVisual=await run('auto',{visual:false});assert.deepEqual(noVisual.site.order,['open-site tineye preview.redd.it'],'nothing is uploaded without Visual search');assert.match(noVisual.note,/needs Visual search on/);
   const off=await run('off');assert.deepEqual(off.site.order,['opened tineye.com']);assert.equal(off.copy,null);
-  const image=await run('auto',{still:true});assert.deepEqual(image.site,{order:['opened tineye.com'],toast:''},'a picture needs no copy');assert.equal(image.copy,null);
+  const image=await run('auto',{still:true});assert.deepEqual(image.site.order,['opened tineye.com'],'a picture has its own address');
+});
+test('the worker opens only listed sites, at https addresses',()=>{
+  const {R,W}=setup(),S=W.RTReverseSites;
+  assert.equal(S.siteUrl('tineye','https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/a.webp?X=1&Y=2'),'https://tineye.com/search?url='+encodeURIComponent('https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/a.webp?X=1&Y=2'));
+  for(const [k,u] of [['evil','https://i.redd.it/a.png'],['tineye','http://i.redd.it/a.png'],['tineye','javascript:alert(1)'],['tineye','']])assert.equal(S.siteUrl(k,u),'',k+' '+u);
+  assert.equal(R.PROVIDERS,S.PROVIDERS);
 });
 test('an embedded player answers with its frame only through the extension’s own script, and only one that answers is asked',async()=>{
   const s=setup(POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'').replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed><iframe src="https://www.youtube.com/embed/abcdefghijk"></iframe></shreddit-embed>'));

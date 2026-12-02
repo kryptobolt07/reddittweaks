@@ -959,12 +959,12 @@
           <input class="switch" type="checkbox" id="reverse-lens" data-setting="reverseLens" data-count="exclude" aria-describedby="reverse-lens-desc">
         </div>
         <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="copy frame video clipboard paste automatic manual">
-          <div class="setting-copy"><label for="reverse-copy-frame">Copy video frame</label><p id="reverse-copy-frame-desc">Sites only take an address, so a video gives them its thumbnail. Copy the frame you are on to paste it there: by itself when you pick a site, or only when you press Copy this frame.</p></div>
+          <div class="setting-copy"><label for="reverse-copy-frame">Video frames on these sites</label><p id="reverse-copy-frame-desc">Automatic: a site searches the frame you are on. It is sent to infini.wtf for a short-lived address, so it needs Visual search on. Manual: sites get the thumbnail, and Copy this frame copies it to paste there.</p></div>
           <button id="reverse-copy-frame" class="setting-choice" type="button" data-choice="reverseCopyFrame" data-default="manual" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="reverse-copy-frame-menu" aria-describedby="reverse-copy-frame-desc" disabled><span data-choice-value>Manual</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="reverse-copy-frame-menu" class="setting-menu" role="menu" aria-label="Copy video frame" hidden>
-            <button type="button" role="menuitemradio" data-value="manual" data-short="Manual" aria-checked="true">Manual: when I press Copy this frame</button>
-            <button type="button" role="menuitemradio" data-value="auto" data-short="Automatic" aria-checked="false">Automatic: when I pick a site</button>
-            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="false">Off</button>
+          <div id="reverse-copy-frame-menu" class="setting-menu" role="menu" aria-label="Video frames on these sites" hidden>
+            <button type="button" role="menuitemradio" data-value="manual" data-short="Manual" aria-checked="true">Manual: thumbnail, and Copy this frame</button>
+            <button type="button" role="menuitemradio" data-value="auto" data-short="Automatic" aria-checked="false">Automatic: search the frame</button>
+            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="false">Off: thumbnail only</button>
           </div>
         </div>
       </section>

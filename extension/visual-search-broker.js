@@ -516,6 +516,43 @@
     });
   }
 
+  // A short-lived public address of an uploaded picture: infini.wtf's page for the upload links it, signed for a few
+  // minutes on its storage. Reverse search sites are given it so they can search a video's frame.
+  const ADDRESS_POLLS = 20;
+  const UPLOAD_STORE = /^https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\//;
+  async function uploadAddress(message) {
+    const uuid = String(message.uuid || ''), hash = String(message.hash || '').toLowerCase();
+    if (!Model.UUID_RE.test(uuid)) return fail('Invalid upload.', 'invalid-request');
+    // The page exists once infini.wtf has analysed the picture (measured: 4 to 10 s); until then it sends you home.
+    if (Model.HASH_RE.test(hash)) {
+      for (let i = 0; i < ADDRESS_POLLS; i++) {
+        const check = await fetchInfini(Model.buildEndpoint({ kind: 'image-query', hash }), { method: 'GET', headers: { Accept: 'application/json' } }, { force: true, maxBytes: 100_000 });
+        let ready = false;
+        try { ready = !check.early && check.response.ok && JSON.parse(check.text || '')?.has_embedding === true; } catch {}
+        if (ready) break;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+    const res = await fetchInfini(Model.BASE + '/search-by-upload/' + encodeURIComponent(uuid), { method: 'GET', headers: { Accept: 'text/html' } }, { force: true, maxBytes: 600_000 });
+    if (res.early) return res.early;
+    if (!res.response.ok || !res.text) return fail('The frame’s address could not be read.', 'http-error');
+    for (const match of res.text.matchAll(/https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\/[^"'\s<>]+/g)) {
+      const url = match[0].replace(/&amp;/g, '&');
+      try { if (UPLOAD_STORE.test(url) && new URL(url).pathname.startsWith('/' + uuid + '.')) return { ok: true, url }; } catch {}
+    }
+    return fail('The frame’s address could not be read.', 'invalid-response');
+  }
+
+  // A site the reader picked, opened by the worker: a page may open a tab only within a few seconds of a press. Only the
+  // sites on the list, on an https address.
+  async function openSite(message, sender) {
+    const href = globalThis.RTReverseSites?.siteUrl?.(String(message.site || ''), String(message.image || ''));
+    if (!href) return fail('Unknown site.', 'invalid-request');
+    const tab = sender?.tab;
+    await api().tabs.create({ url: href, ...(Number.isInteger(tab?.index) ? { index: tab.index + 1 } : {}), ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {}) });
+    return { ok: true };
+  }
+
   async function uploadImage(message) {
     if (typeof message.dataBase64 !== 'string' || !message.dataBase64) {
       return fail('Provide an image file to search.', 'invalid-request');
@@ -670,6 +707,8 @@
       case 'resolve-post': return resolvePost(message);
       case 'check-image-query': return checkImageQuery(message);
       case 'upload-image': return uploadImage(message);
+      case 'upload-address': return uploadAddress(message);
+      case 'open-site': return openSite(message, sender);
       case 'fetch-video': return fetchVideo(message);
       case 'download': return downloadMedia(message);
       default: return fail('Unknown visual search action.', 'invalid-request');

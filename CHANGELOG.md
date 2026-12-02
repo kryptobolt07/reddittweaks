@@ -12,6 +12,7 @@
 - **Community icons.** On a community’s own page its icon could be a poster’s avatar.
 - **⋯ menu, tidied.** The extension's rows come after Reddit's, below a divider, always in the same order: *Search image with…*, *Mute…*, *Run a raffle*. Muting is one row whose list names the person and the community (with its icon) and opens *Words & filters*. New icons in Reddit's own style.
 - **Visual search works on embedded videos** (YouTube, Streamable and the rest). It used YouTube's own still, which the page may not read, instead of Reddit's copy.
+- **Reverse search sites can search a video's frame.** *Video frames on these sites* → *Automatic*: the frame you are on is sent to infini.wtf (so it needs Visual search on), and the site gets its short-lived address; the extension opens the site once that is ready, about 10 s. Manual gives sites the thumbnail, with *Copy this frame*. Anything that fails falls back to the thumbnail and says so.
 - **An embedded video's frame.** Where *Direct embed controls* has access to the player, Visual search, *Copy this frame* and the search list use the frame it is on, read by the extension inside the player; elsewhere the still. A copied frame is handed over as a finished picture, which Firefox needs.
 - **Back/Forward loading bar in Firefox** (and on Android with the back gesture). It ended as it began, before it was drawn.
 - **Your profile's tabs.** Switching tabs no longer shows the start of the tab row for a moment before it scrolls back to the tab you were on.
