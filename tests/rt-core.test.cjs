@@ -246,7 +246,7 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
   assert.equal(D.querySelector('[data-rt-sheet="rt-test"]'), null);
 });
 
-test('RTCore shows native-style top orange loading bar on Back/Forward traverse and finishes on settles', t => {
+test('RTCore shows native-style top orange loading bar on Back/Forward traverse and finishes on settles', async t => {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/comments/abc12/post/', runScripts: 'outside-only' });
   const W = dom.window;
   t.after(() => W.close());
@@ -264,10 +264,23 @@ test('RTCore shows native-style top orange loading bar on Back/Forward traverse 
   assert.ok(bar, 'traverse popstate mounts top orange progress bar');
   assert.equal(bar.classList.contains('is-finishing'), false);
 
-  // navigatesuccess settles both the route bus and the progress bar
+  // A success in the same moment as the start (Firefox: nobody took the navigation over) is no end: the bar must be seen.
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
-  assert.equal(bar.classList.contains('is-finishing'), true);
+  assert.equal(bar.classList.contains('is-finishing'), false);
   assert.ok(seen.includes('settled'));
+  // The new page's content ends it.
+  W.document.body.append(W.document.createElement('shreddit-feed'));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(bar.classList.contains('is-finishing'), true);
+  // A later success ends it too (Chrome: Reddit's router took the navigation over and finished).
+  bar.remove();
+  W.history.pushState({}, '', '/r/pics/new/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  const next = W.document.querySelector('[data-rt-ui="nav-progress"]');
+  await new Promise(resolve => setTimeout(resolve, 120));
+  navBus.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(next.classList.contains('is-finishing'), true);
+  next.remove();
 
   // Turning backForwardLoadingBar off suppresses the traverse bar completely
   bar.remove();

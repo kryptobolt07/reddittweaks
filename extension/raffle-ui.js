@@ -180,7 +180,7 @@
       const li=make('li','relative list-none mt-0');li.setAttribute('role','presentation');li.dataset.rtRaffle='item';li.dataset.rtMenuAction='raffle';li.dataset.rtUi='raffle-menu-item';li.dataset.rtPostId=String(menu.getAttribute('post-id') || '').replace(/^t3_/i,'').toLowerCase();
       const row=make('div','flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1');
       row.setAttribute('role','menuitem');row.tabIndex=-1;row.style.paddingInlineEnd='16px';
-      const lead=make('span','flex items-center gap-xs min-w-0 shrink'),box=make('span','flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4');box.append(icon(TICKET));
+      const lead=make('span','flex items-center gap-xs min-w-0 shrink'),box=make('span','flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4');box.append(globalThis.RTPostMenuDOM?.glyph?.('raffle') || icon(TICKET));
       // Strictly single-line label matching native Reddit menu row height (skeleton covers the line while loading).
       const text=make('span','flex items-center min-w-0 shrink py-[0.375rem]');text.append(make('span','text-body-2','Run a raffle'));
       const tail=make('span','flex items-center shrink-0');tail.append(make('span','flex items-center justify-center h-lg'));

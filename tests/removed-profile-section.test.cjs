@@ -162,7 +162,12 @@ test('a new tab strip gets Removed and the old strip’s position before it is d
  const frame=()=>new Promise(r=>s.W.requestAnimationFrame(()=>s.W.requestAnimationFrame(r)));
  const a=fresh();D.querySelector('main').replaceWith(a.main);s.d.syncTabStrip();await frame();assert.ok(a.main.querySelector('[data-rt-ui="removed-tab"]'));
  a.list.scrollLeft=309;a.list.dispatchEvent(new s.W.Event('scroll'));
- const b=fresh();D.querySelector('main').replaceWith(b.main);s.d.syncTabStrip();assert.ok(b.main.querySelector('[data-rt-ui="removed-tab"]'),'in the same checkpoint');await frame();assert.equal(b.list.scrollLeft,309);
+ const b=fresh();D.querySelector('main').replaceWith(b.main);s.d.syncTabStrip();assert.ok(b.main.querySelector('[data-rt-ui="removed-tab"]'),'in the same checkpoint');assert.equal(b.list.scrollLeft,309,'at once, before a frame');assert.equal(b.main.querySelector('#profile-feed-tabgroup').hasAttribute('data-rt-strip-placing'),false);await frame();assert.equal(b.list.scrollLeft,309);
+ // Reddit draws the strip's own part a little later: until then it is not shown at its start.
+ const c=D.createElement('main');c.innerHTML=shell().match(/<main>([\s\S]*)<\/main>/)[1];const group=c.querySelector('#profile-feed-tabgroup');D.querySelector('main').replaceWith(c);s.d.syncTabStrip();
+ assert.equal(group.hasAttribute('data-rt-strip-placing'),true,'unseen while it has no list');
+ const root=group.attachShadow({mode:'open'});root.innerHTML='<div class="tablist"></div>';let at=0;Object.defineProperty(root.firstChild,'scrollLeft',{get:()=>at,set:v=>{at=v;}});root.firstChild.scrollTo=o=>{at=o.left;};
+ await frame();assert.equal(at,309);assert.equal(group.hasAttribute('data-rt-strip-placing'),false);
 });
 test('Removed → Downvoted in the same tab strip selects Downvoted, not what Reddit had painted when Removed opened',async t=>{
  const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();

@@ -464,6 +464,8 @@
       if(method==='hello'){
        const first=!state.direct,embed=embedOfFrame(frame);
        state.direct=true;state.lapsed=false;state.pendingStart=null;state.queue.clear();
+       // Visual search asks only a player whose script answers (visual-search.js, embedFrame).
+       frame.dataset.rtDirect='true';
        if(typeof event.data.playing==='boolean')state.playing=event.data.playing;
        if(state.playing)state.played=true;
        if(this.ePreview?.embed===embed && typeof event.data.playing==='boolean')this.ePreview.playing=event.data.playing;
@@ -1167,6 +1169,7 @@
    this.postDirect(frame,'detach');
    this.win.clearTimeout(state.helloTimer);state.helloTimer=null;
    state.direct=false;state.lapsed=false;state.progress=null;state.directSound='';state.directPlayback='';state.queue.clear();
+   delete frame.dataset.rtDirect;
   }
   // Access came back: a player that already holds the script answers hello. One that loaded meanwhile has no script
   // until it loads again, so it is not waited for (A6).

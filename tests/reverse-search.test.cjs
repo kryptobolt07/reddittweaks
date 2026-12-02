@@ -131,3 +131,18 @@ test('Copy video frame: manual, automatic when a site is picked, or off',async()
   const off=await run('off');assert.deepEqual(off.site.order,['opened tineye.com']);assert.equal(off.copy,null);
   const image=await run('auto',{still:true});assert.deepEqual(image.site,{order:['opened tineye.com'],toast:''},'a picture needs no copy');assert.equal(image.copy,null);
 });
+test('an embedded player answers with its frame only through the extension’s own script, and only one that answers is asked',async()=>{
+  const s=setup(POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'').replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed><iframe src="https://www.youtube.com/embed/abcdefghijk"></iframe></shreddit-embed>'));
+  s.W.RTEmbedHosts={playerOrigin:u=>/youtube\.com/.test(u)?'https://www.youtube.com':''};
+  const frame=s.D.querySelector('iframe'),posted=[];
+  assert.equal(s.V.embedFrame(s.post),null,'a player without the script is not asked');
+  frame.dataset.rtDirect='true';
+  Object.defineProperty(frame,'contentWindow',{value:{postMessage:(data,origin)=>{posted.push([data.rtMedia,origin]);setTimeout(()=>{
+    for(const [source,origin2,url] of [[{},'https://www.youtube.com','data:image/jpeg;base64,BAD'],[frame.contentWindow,'https://evil.example','data:image/jpeg;base64,BAD'],[frame.contentWindow,'https://www.youtube.com','data:image/jpeg;base64,QUJD']])
+      s.W.dispatchEvent(new s.W.MessageEvent('message',{data:{rtMedia:'frame-data',id:data.id,url,time:7.5},origin:origin2,source}));
+  },0);}}});
+  const got=await s.V.captureFrame(s.post);
+  assert.deepEqual(posted,[['frame','https://www.youtube.com']]);assert.deepEqual({...got},{url:'data:image/jpeg;base64,QUJD',time:7.5},'only from that player, at its address');
+  s.W.ClipboardItem=class{};Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{}}});
+  s.controller.configure({reverseImageSearch:true});s.controller.open(s.post,s.post);assert.ok(row(s,'Copy this frame'),'its list offers the frame');
+});

@@ -9,6 +9,10 @@
   const ROW='flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
   const SVG='http://www.w3.org/2000/svg';
   const PATHS={
+    // Our menu rows, drawn like Reddit's own 20 px outline icons.
+    'search-image':['M4.6 2.5h10.8a2.1 2.1 0 0 1 2.1 2.1v4.1h-1.8V4.6a.3.3 0 0 0-.3-.3H4.6a.3.3 0 0 0-.3.3v10.8c0 .17.13.3.3.3h4.1v1.8H4.6a2.1 2.1 0 0 1-2.1-2.1V4.6a2.1 2.1 0 0 1 2.1-2.1Z','M6.3 12.9 8.6 10l1.6 2 .1-.1a4.9 4.9 0 0 0-.5 1.9H6.3v-.9ZM12.75 6.6a1.35 1.35 0 1 1-2.7 0 1.35 1.35 0 0 1 2.7 0Z','M14.1 10a3.6 3.6 0 0 1 3.01 5.58l1.63 1.63a.9.9 0 1 1-1.27 1.27l-1.63-1.63A3.6 3.6 0 1 1 14.1 10Zm0 1.8a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z'],
+    mute:['M9.24 3.12A.9.9 0 0 1 10.7 3.8v12.4a.9.9 0 0 1-1.46.7L5.69 13.6H3.4A1.4 1.4 0 0 1 2 12.2V7.8c0-.77.63-1.4 1.4-1.4h2.29l3.55-3.28ZM8.9 5.86 6.6 7.96a.9.9 0 0 1-.6.24H3.8v3.6H6c.22 0 .44.08.6.24l2.3 2.1V5.86Zm4.32 1.54a.9.9 0 0 1 1.27 0L15.9 8.8l1.41-1.4a.9.9 0 1 1 1.27 1.27L17.18 10.1l1.4 1.41a.9.9 0 1 1-1.27 1.27l-1.41-1.4-1.41 1.4a.9.9 0 1 1-1.27-1.27l1.4-1.41-1.4-1.41a.9.9 0 0 1 0-1.27Z'],
+    raffle:['M3.4 4h13.2c.77 0 1.4.63 1.4 1.4v2.35a.9.9 0 0 1-.68.87 1.4 1.4 0 0 0 0 2.76.9.9 0 0 1 .68.87v2.35c0 .77-.63 1.4-1.4 1.4H3.4A1.4 1.4 0 0 1 2 14.6v-2.35c0-.42.28-.78.68-.87a1.4 1.4 0 0 0 0-2.76.9.9 0 0 1-.68-.87V5.4C2 4.63 2.63 4 3.4 4Zm.4 1.8v1.4a3.2 3.2 0 0 1 0 5.6v1.4h12.4v-1.4a3.2 3.2 0 0 1 0-5.6V5.8H3.8Zm8.3 1h1.6v1.6h-1.6V6.8Zm0 2.4h1.6v1.6h-1.6V9.2Zm0 2.4h1.6v1.6h-1.6v-1.6Z'],
     tweaks:['M4 6.2h12v1.6H4V6.2Zm0 6h12v1.6H4v-1.6Z','M7.2 4.5h1.6v5H7.2v-5Zm4 6h1.6v5h-1.6v-5Z'],
     'chevron-right':['M7.5 17.9a.9.9 0 0 1-.64-1.54L13.23 10 6.86 3.64a.9.9 0 0 1 1.28-1.28l7 7a.9.9 0 0 1 0 1.28l-7 7a.9.9 0 0 1-.64.26Z'],
     'arrow-back':['M17.5 9.1H4.68l5.49-5.46a.9.9 0 0 0-1.27-1.28l-7.03 7a.9.9 0 0 0 0 1.28l7.03 7a.9.9 0 0 0 1.27-1.28L4.68 10.9H17.5a.9.9 0 0 0 0-1.8Z']
@@ -74,6 +78,7 @@
   let activeSubmenu=null;
   // Up to this many of our rows stand in the menu itself.
   const MAX_ROWS=4;
+  const ORDER=['visual-similar','reverse-search','mute','raffle','download'];
   // Whether a post's menu already has a row, wherever it is: while the submenu is open its rows live outside the menu.
   // A feature that only looked in the menu added its row again, the extra one was removed, and that change made it look
   // again: without end, with the page frozen.
@@ -240,7 +245,11 @@
     if(!slot)return;
     const menu=slot.closest?.(inline);
     if(menu)clampMenu(menu);
-    const {trigger,bucket,ordered}=collectActions(slot);
+    const {trigger,bucket,ordered:found}=collectActions(slot);
+    // Always the same order, whichever feature added its row first.
+    const rank=item=>{const at=ORDER.indexOf(item.dataset.rtMenuAction || '');return at<0?ORDER.length:at;};
+    const ordered=[...found].sort((a,b)=>rank(a)-rank(b));
+    if(!trigger && ordered.some((item,i)=>item!==found[i]))for(const item of ordered)slot.append(item);
     if(ordered.length>MAX_ROWS){
       const group=trigger || buildGroupTrigger();
       const targetBucket=group.querySelector(':scope > [data-rt-menu-group="items"]');
@@ -283,7 +292,7 @@
   },true);
 
   globalThis.RTPostMenuDOM=Object.freeze({
-    inline,sheet,holds,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
+    inline,sheet,holds,glyph,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
     onlyMenuChanges:records=>records.length>0 && records.every(isMenuMutation)
   });
 })();

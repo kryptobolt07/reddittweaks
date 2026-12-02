@@ -163,7 +163,7 @@
       row.style.paddingInlineEnd = '16px';
       const lead = make('span', 'flex items-center gap-xs min-w-0 shrink');
       const box = make('span', 'flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4');
-      box.append(Visual.lensIcon(20));
+      box.append(MenuDOM?.glyph?.('search-image') || Visual.lensIcon(20));
       const text = make('span', 'flex items-center min-w-0 shrink py-[0.375rem]');
       text.append(make('span', 'text-body-2', 'Search image with…'));
       lead.append(box, text);
@@ -195,19 +195,25 @@
     // What this post's picture can be searched with. The frame is the one on screen now, not when the row is pressed.
     choices(post, { visual = false } = {}) {
       const media = Visual.extractPostMedia(post), instance = globalThis.RTVisualSearchInstance;
-      const played = Visual.playedVideo(post), frame = played ? Visual.captureFrame(post) : null;
+      // A video Reddit plays itself, or an embedded player whose frame the extension can ask for.
+      const played = Boolean(Visual.playedVideo(post) || Visual.embedFrame?.(post)), frame = played ? Visual.captureFrame(post) : null;
       const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
       const mode = played && globalThis.ClipboardItem && navigator.clipboard?.write ? this.settings.reverseCopyFrame || 'manual' : 'off';
-      const copy = () => {
-        // Handed over as a promise, inside the press: Safari and Firefox refuse a copy that starts later.
-        const png = frame.then(found => found ? toPng(found.url) : Promise.reject(Error('No frame')));
-        try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => true, () => false); }
-        catch { return Promise.resolve(false); }
+      // The finished picture is handed over, not a promise of one: Firefox's clipboard takes only that. Its frame is read
+      // when the list opens, so the copy still comes from the press.
+      const copy = async () => {
+        try {
+          const found = await frame;
+          if (!found) return false;
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': await toPng(found.url) })]);
+          return true;
+        } catch { return false; }
       };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
         if (played) list.push({ label: 'Visual search: this frame', lens: true, run: async () => {
           const at = location.href, found = await frame;
+          if (!found) this.say('This frame could not be read, so its thumbnail is searched.');
           if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found));
         } });
         list.push({ label: played ? 'Visual search: thumbnail' : 'Visual search', lens: true, run: () => instance.searchFromPost(media) });

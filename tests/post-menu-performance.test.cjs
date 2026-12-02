@@ -216,3 +216,12 @@ test('overflow menu clamps shadow dropdowns, coalesces resize recalculations, an
   assert.equal(sheetBody.querySelector('.rt-menu-sheet-panel'),null);
   assert.equal(sheetSlot.style.display,'');
 });
+
+test('our rows keep one order, and muting is one row whose list names the person and the community',async t=>{
+  const {W,D,cleanup}=setup(t,['post-model.js','feed-filters.js']);
+  const slot=D.createElement('div');slot.setAttribute('slot','devvit-context-actions');D.querySelector('shreddit-post-overflow-menu').append(slot);
+  for(const key of ['raffle','mute','reverse-search']){const li=D.createElement('li');li.dataset.rtMenuAction=key;slot.append(li);}
+  W.RTPostMenuDOM.reconcile(slot);
+  assert.deepEqual([...slot.children].map(li=>li.dataset.rtMenuAction),['reverse-search','mute','raffle']);
+  for(const name of ['search-image','mute','raffle'])assert.ok(W.RTPostMenuDOM.glyph(name).querySelector('path'),name);
+});

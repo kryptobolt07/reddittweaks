@@ -308,6 +308,10 @@
   let navBar = null;
   let navBarTimer = 0;
   let navBarCapTimer = 0;
+  let navBarStartedAt = 0;
+  // A Back that the page doesn't take over (Firefox: Reddit's router answers popstate there) reports success in the same
+  // moment it starts, long before the old page is replaced. That success is no end; the new content is.
+  const NAV_SETTLE_MS = 80;
 
   function pathAndSearch(href) {
     try {
@@ -344,6 +348,7 @@
       (document.body || document.documentElement).append(navBar);
     }
     navBar.classList.remove('is-finishing');
+    navBarStartedAt = Date.now();
     // Restart sweep animation cleanly on rapid consecutive Back/Forward taps
     void navBar.offsetWidth;
     navBarCapTimer = setTimeout(() => finishTraverseBar(), 2400);
@@ -382,7 +387,7 @@
   // once, when it is final.
   let settledFor = '';
   const onNavSuccess = () => {
-    finishTraverseBar();
+    if (!navBar || Date.now() - navBarStartedAt >= NAV_SETTLE_MS) finishTraverseBar();
     const key = pathAndSearch(location.href);
     if (key === settledFor && location.href === lastHref) return;
     settledFor = key;

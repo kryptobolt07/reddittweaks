@@ -698,9 +698,19 @@
         }
         requestAnimationFrame(()=>keep(list));
       };
+      // Scrolled along, the new strip would first be drawn from its start: the tabs before the arrow showed for a frame.
+      // It stays unseen until it is where the old one was, a few frames at most.
+      const shown=()=>{clearTimeout(this.stripShowTimer);group.removeAttribute('data-rt-strip-placing');};
+      if(left>0){group.setAttribute('data-rt-strip-placing','');clearTimeout(this.stripShowTimer);this.stripShowTimer=setTimeout(shown,400);}
       const attach=()=>{
         const list=group.isConnected && this.stripGroup===group?group.shadowRoot?.querySelector('.tablist'):null;if(!list)return false;
         if(list.rtStrip)return true;list.rtStrip=true;
+        if(left>0){
+          if(typeof list.scrollTo==='function')list.scrollTo({left,behavior:'instant'});else list.scrollLeft=left;
+          const at=group.querySelector(':scope > a.tab-selected,:scope > a[faceplate-tab-selected]')?.getBoundingClientRect(),box=list.getBoundingClientRect();
+          if(at && box.width && (at.left<box.left-1 || at.right>box.right+1)){if(typeof list.scrollTo==='function')list.scrollTo({left:0,behavior:'instant'});else list.scrollLeft=0;}
+        }
+        shown();
         this.stripLeft=list.scrollLeft || left;
         list.addEventListener('scroll',()=>{if(this.stripGroup===group)this.stripLeft=list.scrollLeft;},{passive:true});
         for(const type of ['pointerdown','touchstart','wheel'])list.addEventListener(type,()=>{touched=true;},{passive:true});
@@ -709,7 +719,8 @@
       };
       const waits=[60,250,800,2000];
       const later=()=>{const wait=waits.shift();if(wait!==undefined)setTimeout(()=>{if(!this.dead && !attach())later();},wait);};
-      requestAnimationFrame(()=>{if(!attach())requestAnimationFrame(()=>{if(!attach())later();});});
+      // Reddit draws the strip's own part in a microtask after it arrives: tried then, before any frame.
+      if(!attach())queueMicrotask(()=>{if(!attach())queueMicrotask(()=>{if(!attach())requestAnimationFrame(()=>{if(!attach())requestAnimationFrame(()=>{if(!attach())later();});});});});
     }
     // Our section's page is still Reddit's current one: neither our feed nor the feed it stands in for was replaced.
     sectionShown(){return Boolean(this.host?.isConnected && this.feed?.isConnected && (this.sectionNative?this.sectionNative.isConnected:this.feed.closest('main')===pageMain()));}

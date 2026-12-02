@@ -801,38 +801,98 @@
       const meta = extractPostMeta(post, false);
       if (!meta.author && !meta.subreddit) return;
 
+      const author = Model.normalizeUsername(meta.author);
+      const ctxSub = contextSubredditFromPath(this.win.location?.pathname || '');
+      const sub = meta.subreddit && !ctxSub ? meta.subreddit : '';
+      // One row; its list offers the person, the community and the rest.
       const inject = () => {
         const portal = this.doc.querySelector('#post-overflow-menu-bottom-sheet') || menu;
         const slot = portal.querySelector('[slot="devvit-context-actions"]');
         if (!slot) return;
-        const has = key => portal.querySelector(`[data-rt-menu-action="${key}"]`) || globalThis.RTPostMenuDOM?.holds?.(menu, `[data-rt-menu-action="${key}"]`);
         // On phones every post shares one sheet: a row left from another post would mute that post's author.
         for (const item of slot.querySelectorAll('[data-rt-ui="mute-menu-action"]')) if (item.dataset.rtMutePost !== meta.id) item.remove();
-        const author = Model.normalizeUsername(meta.author);
-        if (author && !has('mute-author')) {
-          const item = this.buildMenuAction('mute-author', `Mute u/${author}`, () => this.quickMute({
-            kind: 'user',
-            pattern: author,
-            targets: ['title', 'comment']
-          }));
-          item.dataset.rtMutePost = meta.id;
-          slot.append(item);
-        }
-        const ctxSub = contextSubredditFromPath(this.win.location?.pathname || '');
-        if (meta.subreddit && !ctxSub && !has('mute-subreddit')) {
-          const item = this.buildMenuAction('mute-subreddit', `Mute r/${meta.subreddit}`, () => this.quickMute({
-            kind: 'subreddit',
-            pattern: meta.subreddit,
-            targets: ['title']
-          }));
-          item.dataset.rtMutePost = meta.id;
-          slot.append(item);
-        }
+        if (portal.querySelector('[data-rt-menu-action="mute"]') || globalThis.RTPostMenuDOM?.holds?.(menu, '[data-rt-menu-action="mute"]')) return;
+        const item = this.buildMenuAction('mute', 'Mute…', () => this.openMuteChoices(menu, post, { author, sub }));
+        item.dataset.rtMutePost = meta.id;
+        slot.append(item);
         globalThis.RTPostMenuDOM?.reconcile?.(slot);
       };
 
       inject();
       this.win.setTimeout(inject, 120);
+    }
+
+    // After Reddit's menu closes (during the press it would keep itself open): a list at its ⋯ button, a sheet on phones.
+    openMuteChoices(menu, post, { author, sub }) {
+      const rows = [];
+      if (author) rows.push({ label: 'u/' + author, note: 'Their posts and comments', icon: 'user', run: () => this.quickMute({ kind: 'user', pattern: author, targets: ['title', 'comment'] }) });
+      if (sub) rows.push({ label: 'r/' + sub, note: 'Its posts', icon: 'sub', run: () => this.quickMute({ kind: 'subreddit', pattern: sub, targets: ['title'] }) });
+      rows.push({ label: 'Words & filters…', icon: 'more', run: () => this.openMuteManager() });
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters, Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
+      const lead = row => row.icon === 'sub' && F?.communityIcon ? (() => { const s = F.communityIcon(sub, 20); F.loadIcon?.(s); return s; })()
+        : F?.svgIcon?.(row.icon === 'user' ? 'profile-fill' : 'filter', 20) || muteIconSvg(this.doc, 20);
+      this.win.setTimeout(() => {
+        const button = menu.querySelector('button[aria-expanded="true"]');
+        if (button) button.click();
+        else this.doc.querySelector('#post-overflow-menu-bottom-sheet button[aria-label^="Close" i]')?.click();
+        if (isPhone(this.win) && Sheet) {
+          Sheet.open({ title: 'Mute', returnFocus: menu, build: (body, ui) => { for (const row of rows) ui.row({ label: row.label, subtitle: row.note || undefined, icon: lead(row), onSelect: row.run }); } });
+          return;
+        }
+        this.closeMuteChoices();
+        const list = this.doc.createElement('div');
+        list.className = 'rt-inline-menu rt-reverse-menu';
+        list.dataset.rtUi = 'mute-choices';
+        list.setAttribute('role', 'menu');
+        list.setAttribute('aria-label', 'Mute');
+        const ul = this.doc.createElement('ul');
+        ul.className = 'rt-inline-menu-list';
+        ul.setAttribute('role', 'presentation');
+        for (const row of rows) {
+          const li = this.doc.createElement('li');
+          li.className = 'rt-inline-menu-item';
+          li.setAttribute('role', 'menuitem');
+          li.tabIndex = -1;
+          const left = this.doc.createElement('span');
+          left.className = 'rt-reverse-lead';
+          const label = this.doc.createElement('span');
+          label.className = 'rt-inline-menu-label';
+          label.textContent = row.label;
+          left.append(lead(row), label);
+          li.append(left);
+          if (row.note) { const tail = this.doc.createElement('span'); tail.className = 'rt-inline-menu-tail'; tail.textContent = row.note; li.append(tail); }
+          const run = event => { event.preventDefault(); event.stopPropagation(); this.closeMuteChoices(); row.run(); };
+          li.addEventListener('click', run);
+          li.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') run(e);
+            const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            if (step) { e.preventDefault(); const all = [...ul.children]; all[(all.indexOf(li) + step + all.length) % all.length].focus({ preventScroll: true }); }
+          });
+          ul.append(li);
+        }
+        list.append(ul);
+        (this.doc.body || this.doc.documentElement).append(list);
+        const box = menu.getBoundingClientRect(), vw = this.win.innerWidth || 1024, vh = this.win.innerHeight || 768;
+        const w = list.offsetWidth || 240, h = list.offsetHeight || 140;
+        list.style.left = Math.max(8, Math.min(box.right - w, vw - w - 8)) + 'px';
+        list.style.top = (box.bottom + 4 + h <= vh - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
+        const outside = event => { if (!(event.composedPath?.() || []).includes(list)) this.closeMuteChoices(); };
+        const keys = event => { if (event.key === 'Escape') { event.preventDefault(); this.closeMuteChoices(); menu.querySelector('button')?.focus({ preventScroll: true }); } };
+        const gone = () => this.closeMuteChoices();
+        this.doc.addEventListener('pointerdown', outside, true);
+        list.addEventListener('keydown', keys);
+        this.win.addEventListener('scroll', gone, { passive: true, capture: true });
+        this.muteChoices = { list, undo: () => { this.doc.removeEventListener('pointerdown', outside, true); this.win.removeEventListener('scroll', gone, { capture: true }); } };
+        ul.firstElementChild?.focus({ preventScroll: true });
+      }, 0);
+    }
+
+    closeMuteChoices() {
+      const open = this.muteChoices;
+      if (!open) return;
+      this.muteChoices = null;
+      open.undo();
+      open.list.remove();
     }
 
     buildMenuAction(key, labelText, onClick) {
@@ -849,7 +909,7 @@
       lead.className = 'flex items-center gap-xs min-w-0 shrink';
       const iconBox = this.doc.createElement('span');
       iconBox.className = 'flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4';
-      iconBox.append(muteIconSvg(this.doc));
+      iconBox.append(globalThis.RTPostMenuDOM?.glyph?.('mute') || muteIconSvg(this.doc));
       const textWrap = this.doc.createElement('span');
       textWrap.className = 'flex items-center min-w-0 shrink py-[0.375rem]';
       const span = this.doc.createElement('span');
@@ -1977,6 +2037,7 @@
     }
 
     teardownAll() {
+      this.closeMuteChoices();
       this.closeMuteManager();
       this.setPeek(false, { rescan: false });
       this.peekBar?.remove();

@@ -376,6 +376,16 @@
     return [];
   }
 
+  // Any of YouTube's stills (webp, other sizes) as the one picture the extension may read for it. Reddit's page itself
+  // may not fetch from YouTube at all.
+  function youtubeStill(value) {
+    try {
+      const url = new URL(String(value || '').replace(/&amp;/gi, '&'));
+      const id = url.protocol === 'https:' && /(^|\.)ytimg\.com$/i.test(url.hostname) && /^\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//.exec(url.pathname)?.[1];
+      return id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : '';
+    } catch { return ''; }
+  }
+
   function extractPostMedia(post) {
     const postId = String(post?.getAttribute?.('id') || post?.getAttribute?.('post-id') || '').replace(/^t3_/i, '').toLowerCase();
     const rawPermalink = post?.getAttribute?.('permalink') || '';
@@ -422,7 +432,7 @@
         ...[...(embed.shadowRoot?.querySelectorAll?.('img[data-rt-pre-still],img[data-rt-parked-still]') || [])].map(img => img.currentSrc || img.getAttribute('src') || ''),
         ...embedAddressStills(embed.getAttribute?.('html') || '')
       ].filter(Boolean);
-      fallbackImageUrl = candidates.map(redditImage).find(Boolean) || candidates.map(httpsImage).find(Boolean) || '';
+      fallbackImageUrl = candidates.map(redditImage).find(Boolean) || candidates.map(youtubeStill).find(Boolean) || candidates.map(httpsImage).find(Boolean) || '';
     }
     return { postId, subreddit, title, fallbackImageUrl, embed: Boolean(embed), ...(part ? { part } : {}) };
   }
@@ -465,10 +475,32 @@
       video.src = src;
     });
   }
+  // An embedded player the extension's own script runs in (Direct embed controls): it can read its frame, the page can't.
+  function embedFrame(root) {
+    const embed = root?.matches?.('shreddit-embed') ? root : root?.querySelector?.('shreddit-embed');
+    const frame = embed && (embed.shadowRoot?.querySelector('iframe[src]') || embed.querySelector('iframe[src]'));
+    const origin = frame && globalThis.RTEmbedHosts?.playerOrigin?.(frame.getAttribute('src'));
+    return origin && frame.contentWindow && frame.dataset.rtDirect === 'true' ? { frame, origin } : null;
+  }
+  function askEmbedFrame({ frame, origin }) {
+    return new Promise(resolve => {
+      const id = Math.random().toString(36).slice(2);
+      const done = value => { clearTimeout(timer); window.removeEventListener('message', listen); resolve(value); };
+      const listen = event => {
+        const data = event.data;
+        if (event.source !== frame.contentWindow || event.origin !== origin || data?.rtMedia !== 'frame-data' || data.id !== id) return;
+        const time = Number(data.time);
+        done(typeof data.url === 'string' && data.url.startsWith('data:image/jpeg;base64,') && data.url.length < 4_000_000 && Number.isFinite(time) ? { url: data.url, time } : null);
+      };
+      const timer = setTimeout(() => done(null), 2500);
+      window.addEventListener('message', listen);
+      try { frame.contentWindow.postMessage({ rtMedia: 'frame', id }, origin); } catch { done(null); }
+    });
+  }
   // {url, time} of the frame on screen, or null when the video hasn't played or can't be read: the thumbnail serves then.
   async function captureFrame(root) {
     const played = playedVideo(root);
-    if (!played) return null;
+    if (!played) { const inside = embedFrame(root); return inside ? askEmbedFrame(inside) : null; }
     const time = played.video.currentTime;
     // Streams (MSE) belong to the page and can be read as they are.
     try { const url = drawFrame(played.video); if (url) return { url, time }; } catch {}
@@ -1457,7 +1489,8 @@
         // When the page has no still or only a provider's copy, prefer Reddit's copy from the post data.
         // The source image and YouTube thumbnails already have supported read paths.
         const pageStill = this.state.postSeed?.fallbackImageUrl || '';
-        if (!own && (!pageStill || !(redditImage(pageStill) || /^https:\/\/i\.ytimg\.com\//.test(pageStill)))) {
+        // Reddit's own copy first: the page can read it, where another site's (YouTube's included) needs the extension.
+        if (!own && (!pageStill || !redditImage(pageStill))) {
           const still = await postStill(postId);
           if (this.dead || myGen !== this.gen) return;
           if (still) {
@@ -1523,6 +1556,7 @@
             }
           } catch {}
           if (stale()) return;
+          if (typeof blob === 'string') blob = youtubeStill(blob) || blob;
           if (typeof blob === 'string' && blob.startsWith('data:image/jpeg;base64,')) blob = base64ToBlob(blob.slice(23), 'image/jpeg');
           if (typeof blob === 'string') {
             const still = await this.send({ action: 'fetch-still', url: fileOrUrl });
@@ -3755,7 +3789,7 @@
 
       const lead = make('span', 'flex items-center gap-xs min-w-0 shrink');
       const box = make('span', 'flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4');
-      box.append(icon('camera', 20));
+      box.append(MenuDOM?.glyph?.('search-image') || icon('similar', 20));
       const text = make('span', 'flex items-center min-w-0 shrink py-[0.375rem]');
       text.append(make('span', 'text-body-2', 'Find visually similar'));
       lead.append(box, text);
@@ -3769,7 +3803,7 @@
         if (!media.postId || !media.subreddit) return;
         MenuDOM?.closeSubmenu?.(false);
         // A video that has played is searched with the frame it is on, after the same question as any other picture.
-        if (playedVideo(post)) {
+        if (playedVideo(post) || embedFrame(post)) {
           const here = urlKey();
           captureFrame(post).then(frame => {
             if (!this.dead && this.enabled && urlKey() === here) openSimilar(withFrame(media, frame));
@@ -4177,7 +4211,7 @@
     // The lens: the frame a video is on once it has played, otherwise the post's picture.
     async searchPostOnScreen(post, btn = null) {
       const media = extractPostMedia(post);
-      if (!playedVideo(post)) { this.searchFromPost(media); return; }
+      if (!playedVideo(post) && !embedFrame(post)) { this.searchFromPost(media); return; }
       if (btn) { if (btn.dataset.busy) return; btn.dataset.busy = 'true'; }
       const here = urlKey();
       const frame = await captureFrame(post);
@@ -4419,7 +4453,7 @@
     }
   }
 
-  globalThis.RTVisualSearch = Object.freeze({ VisualSearchController, extractPostMedia, postStill, lensIcon, captureFrame, playedVideo, withFrame, SUPPORTED_POST_TYPES });
+  globalThis.RTVisualSearch = Object.freeze({ VisualSearchController, extractPostMedia, postStill, lensIcon, captureFrame, playedVideo, embedFrame, withFrame, SUPPORTED_POST_TYPES });
   if (globalThis.chrome?.runtime?.id && !globalThis.__rtVisualSearchTest) {
     globalThis.RTVisualSearchInstance = new VisualSearchController();
   }

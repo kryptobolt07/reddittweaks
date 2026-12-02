@@ -152,6 +152,17 @@
   },true);
   document.addEventListener('loadeddata',event=>{const video=event.target;if(video.matches?.('video') && holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
   setTimeout(()=>{if(!instructed && heldOnce && eligible && !acted)media()?.play()?.catch(()=>{});},3050);
+  // At most 960 px, as a JPEG. Nothing when the video hasn't played or its picture can't be read (another site's file).
+  function frameOf(video){
+    if(!video || video.readyState<2 || !video.videoWidth || !(video.currentTime>0.05))return {};
+    try{
+      const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight)),canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+      const url=canvas.toDataURL('image/jpeg',0.86);
+      return url.startsWith('data:image/jpeg;base64,')?{url,time:video.currentTime}:{};
+    }catch{return {};}
+  }
   const up=(rtMedia,fields)=>{
     if(!allowed)return;
     if(parentOrigin)window.parent.postMessage({rtMedia,...fields},parentOrigin);
@@ -219,7 +230,7 @@
   }
   window.addEventListener('message',async event=>{
     const method=event.data?.rtMedia;
-    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','level','attach','detach'].includes(method))return;
+    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','level','attach','detach','frame','frame-data'].includes(method))return;
     if(method==='attach' || method==='detach'){
       if(event.source!==window.parent || !parents.includes(event.origin))return;
       parentOrigin=event.origin;
@@ -227,6 +238,18 @@
       return;
     }
     if(!(await ready).authorized || !allowed)return;
+    // The picture the player is showing, for a search with it. Only this frame can read it: the Reddit page may not.
+    if(method==='frame' && event.source===window.parent && parents.includes(event.origin)){
+      parentOrigin=event.origin;
+      const id=String(event.data.id || '').slice(0,40);
+      if(child){down('frame',{id});return;}
+      up('frame-data',{id,...frameOf(media())});
+      return;
+    }
+    if(method==='frame-data'){
+      if(wrapper && event.source===child)up('frame-data',{id:String(event.data.id || '').slice(0,40),url:event.data.url,time:event.data.time});
+      return;
+    }
     if(event.source===window.parent && parents.includes(event.origin) && !['hello','rendered','progress','tap','take','level'].includes(method)){
       // The page registers frames on its own schedule: a hello sent before that is dropped there, and the retries
       // stop at the first page message. Announce again on first contact so the page can always control this player.
