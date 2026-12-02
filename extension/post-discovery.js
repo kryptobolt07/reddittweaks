@@ -2840,7 +2840,7 @@
        the pager Reddit continues from are never touched. */
     reloadPage(){location.reload();}
     releaseHiddenNative(entries){
-      const limit=this.nativeKeepLimit ?? 60,continuation=this.nativeContinuation(),active=document.activeElement;
+      const limit=this.nativeKeepLimit ?? 15,continuation=this.nativeContinuation(),active=document.activeElement;
       const hidden=entries.filter(({node})=>node.isConnected && this.virtualOriginal(node)===node && node.hasAttribute('data-rt-filter-hidden') && node!==continuation && !node.contains(continuation) && !node.contains(active));
       if(hidden.length<=limit)return;
       for(const {node} of hidden.slice(0,hidden.length-limit)){
