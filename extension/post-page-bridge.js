@@ -1000,14 +1000,23 @@
   // was played by hand), or, after a tap, sound until the extension mutes it again. While a preview or automatic loop
   // uses a player, its forceMuted keeps it out of that sync; it is handed back when the preview ends or the reader
   // touches that player.
-  const heldMuted=new WeakSet();
+  // Reddit's force-mute takes the volume to 0 and doesn't give it back when lifted: the level from before is kept here,
+  // so a preview never leaves its player unmuted at 0 (measured 2026-12-02).
+  const heldMuted=new WeakMap();
   function holdMuted(player){
     if(player.forceMuted || heldMuted.has(player))return;
-    try{player.forceMuted=true;heldMuted.add(player);}catch{}
+    const video=player.shadowRoot?.querySelector('video'),before=video && video.volume>0?video.volume:null;
+    try{player.forceMuted=true;heldMuted.set(player,before);}catch{}
   }
   function releaseMuted(player){
-    if(!heldMuted.delete(player))return;
+    if(!heldMuted.has(player))return;
+    const before=heldMuted.get(player);heldMuted.delete(player);
     try{player.forceMuted=false;}catch{}
+    const video=player.shadowRoot?.querySelector('video');
+    if(video && !(video.volume>0)){
+      if(before>0)video.volume=before;
+      else video.muted=true;
+    }
   }
   document.addEventListener('rt-release-feed-preview',event=>{if(event.target?.matches?.(videoPlayers))releaseMuted(event.target);});
   document.addEventListener('pointerdown',event=>{
