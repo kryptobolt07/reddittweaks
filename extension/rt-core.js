@@ -370,7 +370,28 @@
     }, 260);
   }
 
+  // Reddit takes over a post's navigation, and when its loading ends the browser puts the page at the top. Once the post
+  // is drawn the reader can already be scrolling, and with comments still streaming in that reset came seconds later and
+  // threw them back to the top. A reset after the reader scrolled is undone.
+  let navPushAt = 0, userAt = 0, userY = 0;
+  const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
+  const onUserInput = event => {
+    if (event.type === 'keydown' && (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))) return;
+    userAt = performance.now();
+  };
+  const onUserScroll = () => { if (performance.now() - userAt < 600) userY = scrollY; };
+  function keepReaderPlace() {
+    if (!navPushAt || userAt < navPushAt || userY < 40) return;
+    const restore = () => { if (scrollY < userY - 30) scrollTo({ top: userY, behavior: 'instant' }); };
+    restore();
+    // Where the browser resets after this event, it is in the next frame.
+    requestAnimationFrame(restore);
+    navPushAt = 0;
+  }
+
   const onNavStart = event => {
+    // Back and Forward restore their own positions: only a new page is looked after.
+    if (event?.navigationType === 'push' || event?.navigationType === 'replace') { navPushAt = performance.now(); userY = 0; } else navPushAt = 0;
     if (event?.navigationType !== 'traverse') return;
     const dest = event?.destination?.url || '';
     if (dest && pathAndSearch(dest) !== pathAndSearch(location.href)) {
@@ -387,6 +408,7 @@
   // once, when it is final.
   let settledFor = '';
   const onNavSuccess = () => {
+    keepReaderPlace();
     if (!navBar || Date.now() - navBarStartedAt >= NAV_SETTLE_MS) finishTraverseBar();
     const key = pathAndSearch(location.href);
     if (key === settledFor && location.href === lastHref) return;
@@ -437,6 +459,8 @@
     window.navigation?.addEventListener?.('navigateerror', onNavError);
     window.addEventListener('popstate', onPopState);
     window.addEventListener('pageshow', onPageShow);
+    for (const type of ['wheel', 'touchmove', 'keydown']) window.addEventListener(type, onUserInput, { capture: true, passive: true });
+    window.addEventListener('scroll', onUserScroll, { capture: true, passive: true });
     document.addEventListener('reddit:route', onRedditRoute);
   }
 
@@ -451,6 +475,8 @@
         window?.navigation?.removeEventListener?.('navigateerror', onNavError);
         window?.removeEventListener?.('popstate', onPopState);
         window?.removeEventListener?.('pageshow', onPageShow);
+        for (const type of ['wheel', 'touchmove', 'keydown']) window?.removeEventListener?.(type, onUserInput, { capture: true });
+        window?.removeEventListener?.('scroll', onUserScroll, { capture: true });
       }
       if (typeof document !== 'undefined') {
         document?.removeEventListener?.('reddit:route', onRedditRoute);

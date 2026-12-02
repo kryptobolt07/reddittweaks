@@ -315,3 +315,28 @@ test('RTCore.routes reports one settled event for an address, however often it i
   W.history.pushState({}, '', '/r/pics/'); settled();
   assert.deepEqual(seen, ['/r/pics/', '/r/aww/', '/r/pics/']);
 });
+
+test('a post that finishes loading after the reader scrolled keeps them where they are', async t => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const W = dom.window;
+  t.after(() => W.close());
+  const nav = new W.EventTarget();
+  W.navigation = nav;
+  let y = 0;
+  Object.defineProperty(W, 'scrollY', { get: () => y, configurable: true });
+  W.scrollTo = o => { y = o.top; };
+  W.eval(coreSource);
+  const off = W.RTCore.routes.subscribe(() => {});
+  const start = type => { const e = new W.Event('navigate'); e.navigationType = type; e.destination = { url: 'https://www.reddit.com/r/x/comments/abc/t/' }; nav.dispatchEvent(e); };
+  const scrollBy = dy => { W.dispatchEvent(new W.Event('wheel')); y += dy; W.dispatchEvent(new W.Event('scroll')); };
+  start('push');
+  scrollBy(300); scrollBy(250);
+  y = 0; // the browser's reset as Reddit's loading ends
+  nav.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(y, 550, 'put back where the reader was');
+  // Without the reader scrolling, the reset is the page's own and stays.
+  start('push'); y = 0; nav.dispatchEvent(new W.Event('navigatesuccess')); assert.equal(y, 0);
+  // Back and Forward restore positions themselves: left alone.
+  start('traverse'); scrollBy(400); y = 0; nav.dispatchEvent(new W.Event('navigatesuccess')); assert.equal(y, 0);
+  off();
+});
