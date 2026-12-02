@@ -820,6 +820,26 @@ test('a YouTube playlist Reddit shows through Embedly (no lite-youtube) previews
  assert.deepEqual(asked,[],'not handed to the YouTube player path');
  assert.equal(e.node.dataset.rtEmbedPreview,'on');
 });
+test('a YouTube playlist preview through Embedly pauses and stays muted when the preview ends, and sends preview before mute/play when direct',async t=>{
+ const ytEmbedly='https://cdn.embedly.com/widgets/media.html?src=https%3A%2F%2Fwww.youtube.com%2Fembed%2Fvideoseries%3Flist%3DPLx&display_name=YouTube';
+ const p=page(t),c=await controlled(p,{},ytEmbedly);
+ c.over();await waitForHover();
+ assert.deepEqual(c.commands(),['mute','play']);
+ c.over('pointerout',c.frame,p.d.body);await new Promise(r=>setTimeout(r,260));
+ assert.deepEqual(c.commands(),['mute','play','pause'],'YouTube Embedly stays muted on preview end instead of unmuting');
+ // With Direct embed controls active on the frame, preview:{on:true} is sent before mute and play.
+ const q=page(t),e=frameEmbed(q,ytEmbedly);
+ e.node.getBoundingClientRect=()=>({top:120,bottom:420,height:300});
+ const ctrl=await hoverController(q,{embedStart:'preview'});
+ const told=[];e.frame.contentWindow.postMessage=data=>told.push(data);
+ q.W.dispatchEvent(new q.W.MessageEvent('message',{source:e.frame.contentWindow,origin:'https://cdn.embedly.com',data:{rtMedia:'hello',playing:false,rendered:true}}));
+ told.length=0;
+ e.over();await waitForHover();
+ const kinds=told.map(m=>m.rtMedia);
+ assert.ok(kinds.indexOf('preview')!==-1 && kinds.indexOf('preview')<kinds.indexOf('mute'),'preview precedes mute');
+ assert.ok(kinds.indexOf('preview')<kinds.indexOf('play'),'preview precedes play');
+ ctrl.destroy();
+});
 test('a preview surface opens a same-origin post even if the card has only an external content link',async t=>{
  const p=page(t),e=frameEmbed(p),card=e.node.closest('shreddit-post');
  card.setAttribute('permalink',postPath);p.title.href='https://streamable.com/comments/test/external';

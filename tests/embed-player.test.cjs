@@ -655,3 +655,90 @@ test('restore seek refreshes restoreUntil when loadedmetadata arrives late (>2s)
  video.play();video.dispatchEvent(new W.Event('play',{bubbles:true}));
  assert.equal(messages.find(m=>m.data.rtMedia==='play')?.data.restore,true);
 });
+
+test('YouTube muted load keeps the muted icon state on from startup through loading, clears on unmute, and cleans up on detach/unauthorized',async t=>{
+ // Muted YouTube embed (?mute=1): marked muted immediately at startup before player API is ready.
+ const {W,video,send}=await player(t,{frameUrl:'https://www.youtube.com/embed/abc?mute=1&autoplay=1&enablejsapi=1'});
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,'1','marked muted from startup while loading');
+ assert.ok(W.document.querySelector('style[data-rt-yt-mute-icon]'),'mute icon stylesheet injected');
+ const yt=youTube(W,video,{muted:true,volume:50});
+ video.dispatchEvent(new W.Event('loadstart',{bubbles:true}));
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,'1','stays muted on loadstart');
+ // Unmuting clears data-rt-yt-muted immediately.
+ await send('unmute');
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,undefined,'cleared when unmuted');
+ assert.deepEqual(yt.state,[false,50,false,50]);
+ // Re-muting restores data-rt-yt-muted.
+ await send('mute');
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,'1','restored when muted again');
+ // Detach removes both attribute and stylesheet.
+ await send('detach');
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,undefined,'cleared on detach');
+ assert.equal(W.document.querySelector('style[data-rt-yt-mute-icon]'),null,'stylesheet removed on detach');
+ // Unauthorized frame also clears startup mute icon state.
+ const unauth=await player(t,{frameUrl:'https://www.youtube.com/embed/abc?mute=1&enablejsapi=1',authorized:false});
+ assert.equal(unauth.W.document.documentElement.dataset.rtYtMuted,undefined,'cleared when unauthorized');
+ assert.equal(unauth.W.document.querySelector('style[data-rt-yt-mute-icon]'),null,'stylesheet removed when unauthorized');
+ // Unmuted YouTube embed (no mute=1) never sets data-rt-yt-muted while unmuted.
+ const audible=await player(t,{frameUrl:'https://www.youtube.com/embed/abc?enablejsapi=1'});
+ youTube(audible.W,audible.video,{muted:false,volume:80});
+ audible.video.dispatchEvent(new audible.W.Event('play',{bubbles:true}));
+ assert.equal(audible.W.document.documentElement.dataset.rtYtMuted,undefined,'not set on unmuted load');
+});
+
+test('YouTube: clicking an out-of-sync mute button while loading completes unmute in one click without interfering when already in sync',async t=>{
+ // Case 1: YouTube button is out of sync during loading (click only flips its label and leaves player muted).
+ const {W,video,send}=await player(t,{frameUrl:'https://www.youtube.com/embed/abc?mute=1&enablejsapi=1'});
+ const yt=youTube(W,video,{muted:true,volume:50});
+ W.__rtEmbedPreviewTest=true;
+ const btn=W.document.createElement('button');
+ btn.className='ytdVolumeControlsMuteIconButton';
+ btn.setAttribute('aria-label','Mute');
+ btn.addEventListener('click',()=>{btn.setAttribute('aria-label','Unmute');});
+ W.document.body.append(btn);
+ await send('preview',{on:true});
+ W.dispatchEvent(new W.Event('pointerdown'));
+ btn.dispatchEvent(new W.MouseEvent('click',{bubbles:true,composed:true,button:0}));
+ await later(110);
+ assert.deepEqual(yt.state,[false,50,false,50],'unmuted automatically when YouTube button click left it muted');
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,undefined,'mute icon cleared after unmute');
+
+ // Case 2: Clicking while unmuted (to mute) is never undone.
+ btn.addEventListener('click',()=>{W.document.getElementById('movie_player').mute();});
+ W.dispatchEvent(new W.Event('pointerdown'));
+ btn.dispatchEvent(new W.MouseEvent('click',{bubbles:true,composed:true,button:0}));
+ await later(110);
+ assert.deepEqual(yt.state,[true,50,true,50],'muting by click stays muted');
+ assert.equal(W.document.documentElement.dataset.rtYtMuted,'1','mute icon restored on mute');
+});
+
+test('Embedly wrapper forwards preview before volume and playback on child hello',async t=>{
+ const html='<iframe src="https://www.youtube.com/embed/videoseries?list=PLx"></iframe>';
+ const resources=new ResourceLoader();resources.fetch=async url=>Buffer.from(String(url).includes('embedly.com')?html:'<video></video>');
+ const dom=new JSDOM('<iframe src="https://cdn.embedly.com/widgets/media.html?src=https%3A%2F%2Fwww.youtube.com%2Fembed%2Fvideoseries%3Flist%3DPLx"></iframe>',{url:reddit,runScripts:'outside-only',resources});
+ t.after(()=>dom.window.close());
+ const parent=dom.window,outer=parent.document.querySelector('iframe');
+ await new Promise(resolve=>outer.addEventListener('load',resolve,{once:true}));
+ const W=outer.contentWindow,inner=W.document.querySelector('iframe');
+ const downMsgs=[];
+ parent.postMessage=()=>{};
+ inner.contentWindow.postMessage=(data,origin)=>downMsgs.push({data,origin});
+ W.chrome={runtime:{sendMessage:async()=>({authorized:true,holdFeed:true})}};
+ W.eval(read('embed-player-hosts.js'));
+ W.eval(read('embed-player.js'));
+ await new Promise(resolve=>setImmediate(resolve));
+ const fromParent=async(rtMedia,fields={})=>{
+  W.dispatchEvent(new W.MessageEvent('message',{data:{rtMedia,...fields},origin:reddit,source:parent}));
+  await new Promise(resolve=>setImmediate(resolve));
+ };
+ await fromParent('volume',{volume:0.4,muted:false,later:false});
+ await fromParent('mute');
+ await fromParent('play');
+ await fromParent('preview',{on:true});
+ downMsgs.length=0;
+ W.dispatchEvent(new W.MessageEvent('message',{data:{rtMedia:'hello',playing:false,rendered:true},origin:'https://www.youtube.com',source:inner.contentWindow}));
+ await new Promise(resolve=>setImmediate(resolve));
+ const order=downMsgs.map(m=>m.data.rtMedia);
+ assert.ok(order.indexOf('preview')!==-1 && order.indexOf('preview')<order.indexOf('volume'),'preview arrives before volume');
+ assert.ok(order.indexOf('preview')<order.indexOf('play'),'preview arrives before play');
+});

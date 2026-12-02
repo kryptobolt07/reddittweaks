@@ -40,6 +40,43 @@
   // immediately when holdFeed is false (passive default) — it plays as it would have; viewer input is never held back.
   const ancestors=location.ancestorOrigins,top=ancestors?.length?ancestors[ancestors.length-1]:'';
   let eligible=ancestors?redditOrigins.includes(top):true,acted=false,instructed=false,heldOnce=false,soundRevision=0;
+  // YouTube's embed UI (ytdVolumeControlsMuteIconButton) draws the unmuted speaker icon while a muted video is still
+  // loading/buffering and flips to the muted icon only after playback starts (measured in Chrome 2026-12-03). Calling
+  // mute() or syncVolume() there inverts YouTube's internal UI toggle; a CSS icon mask on the button's icon keeps the
+  // muted glyph shown whenever the player is genuinely muted without mutating YouTube's DOM or reactive state.
+  const initialMuted=ownSound && /(?:^|[?&])mute=1(?:&|$)/.test(location.search);
+  const YT_MUTE_ICON_CSS=
+   'html[data-rt-yt-muted="1"] button.ytdVolumeControlsMuteIconButton c3-icon.ytdVolumeControlsMuteIcon{position:relative!important}'+
+   'html[data-rt-yt-muted="1"] button.ytdVolumeControlsMuteIconButton c3-icon.ytdVolumeControlsMuteIcon>*{visibility:hidden!important}'+
+   'html[data-rt-yt-muted="1"] button.ytdVolumeControlsMuteIconButton c3-icon.ytdVolumeControlsMuteIcon::after{'+
+    'content:""!important;position:absolute!important;inset:0!important;background:currentColor!important;pointer-events:none!important;'+
+    '-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Cpath d=\'M11.485 2.143 3.913 6.687A6 6 0 001 11.832v.338a6 6 0 002.913 5.144l7.572 4.543A1 1 0 0013 21V3a1.001 1.001 0 00-1.515-.857Zm9.808 6.15L19 10.586l-2.293-2.293a1 1 0 10-1.414 1.414L17.586 12l-2.293 2.293a1 1 0 101.414 1.414L19 13.414l2.293 2.293a1 1 0 101.414-1.414L20.414 12l2.293-2.293a1 1 0 10-1.414-1.414Z\'/%3E%3C/svg%3E") center/contain no-repeat!important;'+
+    'mask:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Cpath d=\'M11.485 2.143 3.913 6.687A6 6 0 001 11.832v.338a6 6 0 002.913 5.144l7.572 4.543A1 1 0 0013 21V3a1.001 1.001 0 00-1.515-.857Zm9.808 6.15L19 10.586l-2.293-2.293a1 1 0 10-1.414 1.414L17.586 12l-2.293 2.293a1 1 0 101.414 1.414L19 13.414l2.293 2.293a1 1 0 101.414-1.414L20.414 12l2.293-2.293a1 1 0 10-1.414-1.414Z\'/%3E%3C/svg%3E") center/contain no-repeat!important;}';
+  function ensureMuteIconStyle(){
+   if(!ownSound)return;
+   const root=document.documentElement;
+   if(!root || document.querySelector('style[data-rt-yt-mute-icon]'))return;
+   const style=document.createElement('style');
+   style.dataset.rtYtMuteIcon='';
+   style.textContent=YT_MUTE_ICON_CSS;
+   (document.head || root).append(style);
+  }
+  function clearMuteIcon(){
+   if(!ownSound)return;
+   if(document.documentElement)delete document.documentElement.dataset.rtYtMuted;
+   document.querySelector('style[data-rt-yt-mute-icon]')?.remove();
+  }
+  function syncMutedIcon(video=media()){
+   if(!ownSound)return;
+   const root=document.documentElement;
+   if(!root)return;
+   if(!allowed){clearMuteIcon();return;}
+   const level=video?levelNow(video):null;
+   const muted=level?level.muted===true:(keptMuted() || (video?video.muted===true:initialMuted));
+   if(muted){ensureMuteIconStyle();root.dataset.rtYtMuted='1';}
+   else delete root.dataset.rtYtMuted;
+  }
+  if(ownSound && eligible && initialMuted && document.documentElement){ensureMuteIconStyle();document.documentElement.dataset.rtYtMuted='1';}
   const holdUntil=performance.now()+3000;
   const holding=()=>eligible && !acted && (instructed?playback==='pause':performance.now()<holdUntil);
   function hold(video){
@@ -154,17 +191,19 @@
    if(seekHold.paused && !video.paused)video.pause();
    return true;
   }
-  document.addEventListener('play',event=>{if(event.target.matches?.('video')){if(!enforceSeekHold(event.target))hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
-  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){enforceSeekHold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
-  document.addEventListener('volumechange',event=>{if(event.target.matches?.('video')){keepMuted(event.target);if(event.target===media())noteLevel();}},true);
+  document.addEventListener('loadstart',event=>{if(event.target.matches?.('video')){keepMuted(event.target);syncMutedIcon(event.target);}},true);
+  document.addEventListener('play',event=>{if(event.target.matches?.('video')){if(!enforceSeekHold(event.target))hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);syncMutedIcon(event.target);}},true);
+  document.addEventListener('playing',event=>{if(event.target.matches?.('video'))syncMutedIcon(event.target);},true);
+  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){enforceSeekHold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);syncMutedIcon(event.target);}},true);
+  document.addEventListener('volumechange',event=>{if(event.target.matches?.('video')){keepMuted(event.target);syncMutedIcon(event.target);if(event.target===media())noteLevel();}},true);
   document.addEventListener('durationchange',event=>{if(event.target.matches?.('video'))applyLoop(event.target);},true);
   document.addEventListener('ended',event=>{
    const video=event.target;
    if(!video.matches?.('video'))return;
    if(desiredLoop(video)===true){video.currentTime=0;video.play()?.catch(()=>{});}
   },true);
-  document.addEventListener('loadeddata',event=>{const video=event.target;if(!video.matches?.('video'))return;enforceSeekHold(video);if(holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
-  document.addEventListener('canplay',event=>{if(event.target.matches?.('video'))enforceSeekHold(event.target);},true);
+  document.addEventListener('loadeddata',event=>{const video=event.target;if(!video.matches?.('video'))return;enforceSeekHold(video);syncMutedIcon(video);if(holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
+  document.addEventListener('canplay',event=>{if(event.target.matches?.('video')){enforceSeekHold(event.target);syncMutedIcon(event.target);}},true);
   setTimeout(()=>{if(!instructed && heldOnce && eligible && !acted)media()?.play()?.catch(()=>{});},3050);
   // At most 960 px, as a JPEG. Always returns currentTime/paused/muted when a video exists, even if its picture can't be read.
   function frameOf(video){
@@ -198,6 +237,8 @@
       if(sound)apply(sound,video);
       if(playback==='play' || playback==='pause')apply(playback,video);
     }
+    if(keptMuted())keepMuted(video);
+    syncMutedIcon(video);
     if(pendingResume){const req=pendingResume;pendingResume=null;resumeAt(req);}
     if(pendingSeek){const req=pendingSeek;pendingSeek=null;seekAt(req);}
     if(announced && !waitingForVideo && !pendingResume && !pendingSeek)stopDiscovery();
@@ -225,7 +266,7 @@
   };
   // An advert, a new source or the player itself turned the sound on: off again. The viewer's own choice stays.
   function keepMuted(video){
-    if(!keptMuted() || video!==media())return;
+    if(!video || !keptMuted() || video!==media())return;
     if(viewerActing()){if(!video.muted)sound='';return;}
     if(ownSound?own('mute'):video.muted)return;
     // A provider that keeps unmuting is answered a few times a second at most; setSound checks again by itself.
@@ -247,6 +288,7 @@
       if(ownSound)own(muted?'mute':'unmute '+(targetVolume>0?targetVolume:.5));
       else if(video.muted!==muted){video.muted=muted;if(!muted){video.defaultMuted=false;if(video.volume===0)video.volume=targetVolume>0?targetVolume:.5;}}
       if(!muted)applyVolume(video);
+      syncMutedIcon(video);
       if(keepPlaying && playback!=='pause' && video.paused && !video.ended)video.play()?.catch(()=>{});
     };
     force();for(const delay of ownSound?[120,600,1500]:[120,600])setTimeout(force,delay);
@@ -323,7 +365,7 @@
       // stop at the first page message. Announce again on first contact so the page can always control this player.
       if(!parentOrigin)setTimeout(hello,0);
       parentOrigin=event.origin;
-      if(method==='preview'){previewOn=event.data.on===true;if(previewOn){seekHold=null;owned=false;keepMuted(media());}down(method,{on:previewOn});return;}
+      if(method==='preview'){previewOn=event.data.on===true;if(previewOn){seekHold=null;owned=false;keepMuted(media());}syncMutedIcon(media());down(method,{on:previewOn});return;}
       if(method==='policy'){block=event.data.block===true;document.documentElement.toggleAttribute('data-rt-block-links',block);}
       else if(method==='volume'){
         const vol=Number(event.data.volume);
@@ -396,6 +438,7 @@
       child=event.source;childOrigin=event.origin;
       childState={playing:event.data.playing===true,rendered:event.data.rendered===true};
       down('policy',{block});
+      if(previewOn)down('preview',{on:true});
       if(Number.isFinite(targetVolume))down('volume',{volume:targetVolume,muted:targetMuted,later:false});
       if(loopPolicy!=='default')down('loop',{policy:loopPolicy});
       if(hold2xEnabled)down('hold2x',{enabled:true});
@@ -403,7 +446,6 @@
       if(playback==='resume' && childResume)down('resume',childResume);
       else if(playback==='seek' && childSeek)down('seek',childSeek);
       else if(playback)down(playback);
-      if(previewOn)down('preview',{on:true});
       hello();
     }else if(event.source===child && method==='progress'){
       up(method,{time:event.data.time,muted:event.data.muted});
@@ -432,6 +474,19 @@
       if(control || inStrip(media()) || link && !video){previewOn=false;up('take');}
       else{event.preventDefault();event.stopImmediatePropagation();up('tap');return;}
     }
+    // YouTube's mute button can show "Mute" while a muted video is still loading; a click then only flips YouTube's
+    // own label without unmuting (measured in Brave 2026-12-03). Complete the viewer's unmute if it stayed muted.
+    if(ownSound && allowed && event.type==='click' && event.button===0 && (event.isTrusted || globalThis.__rtEmbedPreviewTest) &&
+       path.some(node=>node.matches?.('.ytdVolumeControlsMuteIconButton'))){
+      const current=media(),before=current?levelNow(current):null;
+      if(before?.muted===true){
+        const rev=soundRevision;
+        setTimeout(()=>{
+          if(!allowed || rev!==soundRevision || media()!==current)return;
+          if(levelNow(current)?.muted===true){own('unmute '+(targetVolume>0?targetVolume:.5));syncMutedIcon(current);}
+        },80);
+      }else setTimeout(()=>syncMutedIcon(current),0);
+    }
     if(!block)return;
     const webLink=link && /^https?:/.test(link.href) && link.href.split('#')[0]!==location.href.split('#')[0];
     if(control || !webLink && !video)return;
@@ -444,7 +499,7 @@
     down('detach');
     if(!allowed)return;
     allowed=false;eligible=false;previewOn=false;hold2xEnabled=false;endHold2x(false);
-    block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);
+    block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);clearMuteIcon();
     loopPolicy='default';applyLoop();targetVolume=null;targetMuted=false;applied=null;clearTimeout(levelTimer);levelTimer=null;baseline='';sound='';owned=false;playback='';waitingForVideo=false;
     pendingResume=null;pendingSeek=null;childResume=null;childSeek=null;seekHold=null;restoreUntil=-Infinity;
     stopDiscovery();
@@ -454,7 +509,7 @@
     if(!allowed){
       ready=authorize();
       if(!(await ready).authorized || allowed)return;
-      allowed=true;eligible=false;instructed=true;listen();
+      allowed=true;eligible=false;instructed=true;listen();syncMutedIcon();
     }
     hello();
     down('attach');
@@ -478,6 +533,7 @@
   }
   ready.then(({authorized,holdFeed})=>{
     if(!authorized){
+      clearMuteIcon();
       // Not a Reddit player after all: let a held video play as it would have.
       const wasHeld=eligible && heldOnce && !acted;eligible=false;
       if(wasHeld)media()?.play()?.catch(()=>{});
@@ -488,7 +544,7 @@
       eligible=false;
       if(wasHeld)media()?.play()?.catch(()=>{});
     }
-    allowed=true;listen();
+    allowed=true;listen();syncMutedIcon();
     hello();
     if(!announced){
       ensureDiscovery();

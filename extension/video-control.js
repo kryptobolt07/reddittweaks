@@ -207,6 +207,11 @@
   for(const key of ['autoplay','auto_play'])if(['1','true'].includes(url.searchParams.get(key)))url.searchParams.delete(key);
   return url.href;
  }
+ function isYouTubeSource(src){
+  let url;try{url=new URL(src);}catch{return false;}
+  if(/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src'))return isYouTubeSource(url.searchParams.get('src'));
+  return /(^|\.)youtube(-nocookie)?\.com$/i.test(url.hostname);
+ }
  function flagged(src,sound){
   let url;try{url=new URL(src);}catch{return src;}
   // Embedly's wrapper: the flags belong on the provider's own address inside it.
@@ -2077,8 +2082,8 @@
      }
      if(st?.direct){
       preview.ytFrame=frame;
-      this.postDirect(frame,'play');
       if(ytDirect)this.postDirect(frame,'preview',{on:true});
+      this.postDirect(frame,'play');
      }
     };
     const ytFrame=youTubeFrame(embed);
@@ -2101,12 +2106,18 @@
     if(kind==='playerjs' && !state.readySeen)state.pendingStart={src,sound:false};
     this.framePolicy(frame,this.blockEmbedLinks(this.feedEmbed(embed)));
     preview.frame={frame,src,kind,position:embed.style.position};
+    // A frame driven from inside reports clicks on its own video surface (tap) or controls (take): no layer over it.
+    if(state.direct){
+     this.unpark(embed,frame,flagged(src,false));allowAutoplay(frame);
+     this.postDirect(frame,'preview',{on:true});
+     this.command(frame,'mute');this.command(frame,'play');
+     if(vimeoLite(embed) && !state.rendered){this.awaitDraw(frame);this.paintPoster(embed);}
+     preview.active=true;preview.direct=true;this.dropShield(embed);return;
+    }
     // A player with a control protocol starts muted in place; others load with the provider's own flags.
     if(kind==='flags'){if(!this.unpark(embed,frame,flagged(src,false))){allowAutoplay(frame);frame.setAttribute('src',flagged(src,false));}}
     else{this.unpark(embed,frame,flagged(src,false));allowAutoplay(frame);this.command(frame,'mute');this.command(frame,'play');}
     if(vimeoLite(embed) && !state.rendered){this.awaitDraw(frame);this.paintPoster(embed);}
-    // A frame driven from inside reports clicks on its own video surface (tap) or controls (take): no layer over it.
-    if(state.direct){preview.active=true;preview.direct=true;this.postDirect(frame,'preview',{on:true});this.dropShield(embed);return;}
     // Granted and its hello still on the way: no layer either; the hello turns tap reporting on.
     if(kind==='direct' && this.expectDirect(frame)){preview.active=true;this.dropShield(embed);return;}
     // The layer sits in the embed's shadow root over its iframe.
@@ -2153,8 +2164,8 @@
     }
     if(ytState?.direct){
      preview.ytFrame=ytFrame;
-     this.postDirect(ytFrame,'play');
      if(preview.ytDirect)this.postDirect(ytFrame,'preview',{on:true});
+     this.postDirect(ytFrame,'play');
     }
     this.markPreviewLevel(preview.embed);
     preview.embed.dispatchEvent(new this.win.Event('rt-embed-preview',{bubbles:true,cancelable:true}));
@@ -2237,7 +2248,7 @@
       else if(kind!=='flags' || this.held(this.frameState(frame)))this.command(frame,'pause');
       this.ensureShield(preview.embed);
      }
-     else if(kind!=='flags' || this.held(this.frameState(frame))){this.command(frame,'pause');this.command(frame,'unmute',{restore:true});this.rest(preview.embed);}
+     else if(kind!=='flags' || this.held(this.frameState(frame))){this.command(frame,'pause');if(!isYouTubeSource(src))this.command(frame,'unmute',{restore:true});this.rest(preview.embed);}
      else if(this.feedEmbed(preview.embed)){frame.setAttribute('src',src);this.park(preview.embed,frame);}
      else frame.setAttribute('src',src);
     }
