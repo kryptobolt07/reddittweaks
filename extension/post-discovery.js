@@ -419,7 +419,7 @@
     ownsMutation(record){if(this.host?.contains(record.target) || record.target.closest?.('[data-rt-ui=activity-item],[data-rt-ui=activity-slot],[data-rt-profile-handoff]'))return true;const nodes=[...record.addedNodes,...record.removedNodes];return nodes.length>0 && nodes.every(n=>n.nodeType===1 && Boolean(n.dataset?.rtUi));}
     // cheap: a page-level mutation, which only needs a full pass if the mounted page changed.
     schedule(cheap=false){if(this.dead)return;if(!cheap)this.scanFull=true;if(this.timer)return;this.timer=setTimeout(()=>{this.timer=null;const full=this.scanFull;this.scanFull=false;this.scan({cheap:!full});},60);}
-    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
+    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;this.nativeReach=undefined;this.continuationSeenAt=undefined;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
       const undoTabs=()=>{for(const [tab,state] of tabs || []){tab.setAttribute('href',state.href);tab.toggleAttribute('faceplate-tab-selected',state.selected);if(state.current==null)tab.removeAttribute('aria-current');else tab.setAttribute('aria-current',state.current);tab.removeEventListener('click',state.click,true);}tabShell?.remove();};
       // A parked list search keeps its tabs on screen; whatever Reddit didn't replace is put back after its page loads.
       if(!detach || !this.parkingVisible || this.leaveRestoreMs===0 || !tabs)undoTabs();else setTimeout(()=>{const now=pageRoute();if(!(now?.kind==='profile' && now.view==='search') || !tabShell?.isConnected)undoTabs();},this.leaveRestoreMs ?? 5000);
@@ -2898,16 +2898,26 @@
     nativeEntries(){
       if(!this.feed)return [];
       this.flushVirtualization();
-      const entries=[];
+      // Reddit appends each later profile page as one faceplate-batch of about 25 cards (measured 2026-12-03). Every
+      // card in it is its own entry: judging a batch by its first card let a filter show 24 other cards with it, or
+      // hide matching ones. `top` is the feed child that holds the card, the only valid anchor for our own nodes.
+      const entries=[],cache=this.entryFacts ||= new WeakMap();
+      const add=(slot,top)=>{
+        const node=this.virtualOriginal(slot);
+        if(node.hasAttribute('data-rt-ui'))return;
+        const content=node.matches('shreddit-post,shreddit-profile-comment')?node:node.querySelector('shreddit-post,shreddit-profile-comment');
+        if(!content)return;
+        // Attributes are cheap to read; a comment card has no date attribute, and the search inside it for its time
+        // runs on every feed mutation, so the time found there is kept (WeakMap: it goes with the card).
+        const fullname=content.getAttribute('comment-id') || content.getAttribute('data-feed-element-id') || content.id,stamp=content.getAttribute('created-timestamp');
+        let timestamp=stamp?Date.parse(stamp)/1000:cache.get(content);if(timestamp===undefined){timestamp=Date.parse(content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts'))/1000;if(Number.isFinite(timestamp))cache.set(content,timestamp);}
+        const rawScore=content.getAttribute('score') ?? content.querySelector('shreddit-comment-action-row[score]')?.getAttribute('score') ?? content.querySelector('faceplate-number[number]')?.getAttribute('number');
+        entries.push({node:slot,top,fullname,timestamp,score:rawScore==null?NaN:Number(rawScore),pinned:content.hasAttribute('stickied')});
+      };
       for(const slot of elementChildren(this.feed)){
         const node=this.virtualOriginal(slot);
-        if(node.hasAttribute('data-rt-ui'))continue;
-        const content=node.matches('shreddit-post,shreddit-profile-comment')?node:node.querySelector('shreddit-post,shreddit-profile-comment');
-        if(!content)continue;
-        const fullname=content.getAttribute('comment-id') || content.getAttribute('data-feed-element-id') || content.id;
-        const timestamp=Date.parse(content.getAttribute('created-timestamp') || content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts'))/1000;
-        const rawScore=content.getAttribute('score') ?? content.querySelector('shreddit-comment-action-row[score]')?.getAttribute('score') ?? content.querySelector('faceplate-number[number]')?.getAttribute('number');
-        entries.push({node:slot,fullname,timestamp,score:rawScore==null?NaN:Number(rawScore),pinned:content.hasAttribute('stickied')});
+        if(node.localName==='faceplate-batch'){for(const child of elementChildren(node))add(child,slot);continue;}
+        add(slot,slot);
       }
       return entries;
     }
@@ -2972,6 +2982,7 @@
       this.syncNativeOrder(entries);
       const continuation=this.nativeContinuation();
       const horizon=this.freeMerge()?-Infinity:continuation && sort!=='hot'?(normal.length?normal.reduce((min,entry)=>Math.min(min,sort==='top'?entry.score:Math.floor(entry.timestamp)),Infinity):sort==='new'?Infinity:-Infinity):-Infinity;
+      this.updateNativeReach(continuation,normal);
       const nativeTail=continuation?(()=>{let n=continuation;while(n.parentElement && n.parentElement!==this.feed)n=n.parentElement;return n.parentElement===this.feed?n:null;})():null;
       // Our sentinel is also a real tail. Using null here appended stable
       // cards past it on every scan, then moved the sentinel back again. Those
@@ -2984,7 +2995,7 @@
       const insertionPoints=[];
       if(!oldMode)for(const entry of normal){
         const value=sort==='top'?entry.score:sort==='hot'?-rank.get(entry.fullname):entry.timestamp;
-        if(value<(insertionPoints.at(-1)?.value ?? Infinity))insertionPoints.push({node:entry.node,value});
+        if(value<(insertionPoints.at(-1)?.value ?? Infinity))insertionPoints.push({node:entry.top,value});
       }
       for(const post of this.renderedPosts || []){
         const node=this.nodes.get(itemKey(post));if(!node)continue;
@@ -3458,7 +3469,7 @@
       // content behind a whole-page barrier or reorder the feed on completion.
       // Native cards already on screen before this publish; only insertions above
       // one of them are animated.
-      const shown=new Set(this.nativeEntries().filter(e=>!e.node.hidden && !e.node.hasAttribute('data-rt-order-pending') && !e.node.hasAttribute('data-rt-filter-hidden')).map(e=>e.node));
+      const shown=new Set(this.nativeEntries().filter(e=>!e.node.hidden && !e.node.hasAttribute('data-rt-order-pending') && !e.node.hasAttribute('data-rt-filter-hidden')).map(e=>e.top));
       const entering=group.nodes.splice(0,ready);for(const node of entering)this.publishedCards.add(node.dataset.key);
       if(!group.nodes.length){group.enriching=true;this.activeProfileBatch=null;const current=()=>group.generation===this.generation && pageRoute()?.key===this.context?.key && this.host?.isConnected;this.replyEnrichment=Promise.resolve(this.replyEnrichment).catch(()=>{}).then(()=>current()?this.enrichReplyContexts(group.posts,current):undefined);}
       const staging=this.profileHandoff?.stage;
@@ -3496,7 +3507,23 @@
       pill.dataset.rtLabel=label;pill.setAttribute('role','img');pill.setAttribute('aria-label',label+(why?'. '+why:''));pill.title=label+(why?'\n'+why:'');pill.tabIndex=0;
       pill.append(glyph(removal.state==='deleted'?'deleted':'removed'));return pill;
     }
+    // How far down Reddit's own New feed has paged: the oldest native date while a next page exists, -Infinity once
+    // it ended. A pager swap can leave no continuation for a moment, so its loss counts only after 1.5 s.
+    updateNativeReach(continuation,normal){
+      if(this.context?.sort!=='new' || this.isSearch() || this.context.section){this.nativeReach=-Infinity;return;}
+      const now=Date.now();let reach;
+      if(continuation){this.continuationSeenAt=now;reach=normal.reduce((min,entry)=>Math.min(min,Math.floor(entry.timestamp)),Infinity);}
+      else if(now-(this.continuationSeenAt ?? -Infinity)<1500){reach=this.nativeReach ?? Infinity;this.scheduleGate(1600);}
+      else reach=-Infinity;
+      if(reach===this.nativeReach)return;this.nativeReach=reach;
+      // Relabel only the cards on screen; the label changes once per native page, not per mutation.
+      for(const post of this.renderedPosts || []){const node=this.nodes.get(itemKey(post));if(node && !node.hidden && node.dataset.rtNativeState==='ready')this.decorateNative(post,node);}
+    }
+    // With a filter on New, archive and search matches show before Reddit's own feed has paged down to their date.
+    // Until it has, nothing says the profile leaves them out, so they get a source label, not "Not shown" (eye-slash).
+    notReachedYet(post){return !['deleted','removed'].includes(post.status) && (post.source!=='arctic-shift' || post.status==='available') && this.context?.kind==='profile' && !this.isSearch() && !this.context.section && Number(post.created)<(this.nativeReach ?? -Infinity);}
     indicator(post){
+      if(this.notReachedYet(post)){const label=(post.source==='arctic-shift'?'Arctic Shift snapshot':'Found through public Reddit search')+' · Reddit’s profile feed hasn’t loaded this far yet',badge=make('span','rt-post-indicator');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.title=label;badge.dataset.state='pending';badge.append(glyph(post.source==='arctic-shift'?'archive':'search'));return badge;}
       const removed=['deleted','removed'].includes(post.status),label=removed?`${post.status==='deleted'?'Deleted':'Removed'} on Reddit`:post.source==='arctic-shift'?(post.status==='available'?(this.isSearch()?'Not shown in Reddit’s loaded search results · Available on Reddit · Arctic Shift snapshot':'Not shown in this profile feed · Available on Reddit · Arctic Shift snapshot'):'Arctic Shift snapshot · Current Reddit status unknown'):'Not shown in this profile feed · Found through public Reddit search';
       const badge=make('span','rt-post-indicator');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.title=label;badge.dataset.state=post.status;// One icon per real state: trash (deleted), ban (removed by moderators),
       // eye-slash (available but hidden from the profile). Archive-only items
@@ -3824,6 +3851,8 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       // The native feed/continuation can render a linear progress track as
       // well as its Snoo halo. Keep only the halo; never style card/media roots.
       const loaders=this.shellQuery('shreddit-feed-page-loading',{deep:true}),own=this.loading?.querySelector('shreddit-feed-page-loading');
+      // Reddit discards a loader once its page arrives; forget our style with it, or each page leaves one behind.
+      for(const style of this.nativeLoadingStyles)if(!style.isConnected && style.dataset.rtUi==='loading-style')this.nativeLoadingStyles.delete(style);
       for(const root of [feed.shadowRoot,...(own?[...loaders,own]:loaders).map(node=>node.shadowRoot)].filter(Boolean)){
         if([...this.nativeLoadingStyles].some(style=>style.parentNode===root))continue;
         const style=make('style');style.dataset.rtUi='loading-style';style.textContent='faceplate-progress,progress{display:none!important}';root.append(style);this.nativeLoadingStyles.add(style);

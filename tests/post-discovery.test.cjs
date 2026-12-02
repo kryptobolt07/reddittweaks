@@ -1632,6 +1632,34 @@ test('filters add Date, Post type and Subreddit groups with Reddit-style checked
   row('text').click();assert.equal(W.location.search,'?rt_date=week&rt_type=image,text');assert.equal(row('text').getAttribute('aria-checked'),'true');
   row('all').click();assert.equal(W.location.search,'?rt_date=week');
 });
+test('a filter judges every card inside Reddit\'s page batches, not the batch by its first card',async t=>{
+  // Measured 2026-12-03: each later profile page arrives as one faceplate-batch of ~25 articles and pager-wrapped articles.
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;
+  const card=(id,sub,wrap)=>{const article=W.document.createElement('article'),post=W.document.createElement('shreddit-post');post.id=id;post.setAttribute('created-timestamp',new Date((now-60)*1000).toISOString());post.setAttribute('subreddit-name',sub);article.append(post);if(!wrap)return article;const pager=W.document.createElement('shreddit-feed-load-more-observer');pager.setAttribute('cursor','x');pager.append(article);return pager;};
+  const leads=W.document.createElement('faceplate-batch'),trails=W.document.createElement('faceplate-batch');
+  const a1=card('t3_a1','alpha'),b1=card('t3_b1','beta'),a2=card('t3_a2','alpha',true),b2=card('t3_b2','beta'),a3=card('t3_a3','alpha'),b3=card('t3_b3','beta',true);
+  leads.append(a1,b1,a2);trails.append(b2,a3,b3);d.feed.insertBefore(leads,d.loading);d.feed.insertBefore(trails,d.loading);
+  d.deduplicate();
+  for(const batch of [leads,trails])assert.equal(batch.hasAttribute('data-rt-filter-hidden'),false,'a batch is never hidden as a whole');
+  assert.deepEqual([a1,a2,a3].map(n=>n.hasAttribute('data-rt-filter-hidden')),[false,false,false],'matching cards show wherever they sit in a batch');
+  assert.deepEqual([b1,b2,b3].map(n=>n.hasAttribute('data-rt-filter-hidden')),[true,true,true],'other communities never leak through a batch led by a match');
+  W.document.querySelector('[data-rt-filter-clear]').click();
+  assert.deepEqual([a1,b1,a2,b2,a3,b3].map(n=>n.hasAttribute('data-rt-filter-hidden') || n.hidden),[false,false,false,false,false,false],'clearing the filter restores every batched card');
+});
+
+test('archive matches older than Reddit\'s loaded feed are not labelled as left out of the profile',async t=>{
+  const {d}=filtered(t,'?rt_sub=Alpha');await d.ready;assert.equal(d.context.sort,'new');
+  const archived={fullname:'t1_x',kind:'comment',source:'arctic-shift',status:'available'},searched={fullname:'t1_y',kind:'comment',source:'reddit',status:'available'};
+  d.updateNativeReach({},[{timestamp:1000.5},{timestamp:2000}]);assert.equal(d.nativeReach,1000);
+  const older=d.indicator({...archived,created:900});assert.equal(older.dataset.state,'pending');assert.match(older.title,/^Arctic Shift snapshot · Reddit’s profile feed hasn’t loaded this far yet$/);
+  assert.match(d.indicator({...searched,created:900}).title,/^Found through public Reddit search · .*hasn’t loaded/);
+  assert.match(d.indicator({...archived,created:1500}).title,/^Not shown in this profile feed/,'inside the loaded range, a missing item is left out');
+  assert.match(d.indicator({...archived,created:900,status:'deleted'}).title,/^Deleted on Reddit/,'a proven status always wins');
+  d.updateNativeReach(null,[]);assert.equal(d.nativeReach,1000,'a pager swap does not end the feed at once');
+  d.continuationSeenAt=Date.now()-2000;d.updateNativeReach(null,[]);assert.equal(d.nativeReach,-Infinity);
+  assert.match(d.indicator({...archived,created:900}).title,/^Not shown in this profile feed/,'once Reddit\'s feed ended, a missing item is left out');
+});
+
 test('native cards that fail the filters are hidden and chips restore them',async t=>{
   const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_type=image&rt_sub=Alpha');await d.ready;
   const ok=addNative(W,d,'t3_ok',{ts:now-60,type:'image',sub:'alpha'}),wrongType=addNative(W,d,'t3_text',{ts:now-60,type:'text',sub:'alpha'}),wrongSub=addNative(W,d,'t3_sub',{ts:now-60,type:'image',sub:'beta'});
