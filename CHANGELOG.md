@@ -1,3 +1,10 @@
+# 0.71.1 preview
+
+- **Firefox frame copy.** Copy frame starts the clipboard write when you press it. Reddit video frames that need a second media load use the page's anonymous CORS request, so Firefox can read them for copying or Visual Search.
+- **Preview playback.** If Firefox blocks muted autoplay at first, an ordinary page tap, click, or key press retries the selected native video or embed. The browser's autoplay preference still applies.
+- **Patch increment.** Fixes for existing video features without new permissions.
+- **Verification.** All 2,828 tests passed. The packaged Chromium and Firefox files matched their unpacked builds, and Firefox lint reported zero warnings. Offline Firefox 161 pasted a PNG from a cross-origin Reddit video through both the desktop menu and the phone-width sheet. With strict autoplay enabled, a regular page click started a previously blocked native video and a Vimeo-style embed. A physical Android device was unavailable.
+
 # 0.71.0 preview
 
 - **Select and copy text on cards** (on by default; Feeds → *Select text on cards*, mouse only). Drag over a title or text in feeds, ads, profiles and search results to select it, beginning anywhere along its lines. A click still opens the post, names and links keep theirs, and a right click on the selection offers Copy.
