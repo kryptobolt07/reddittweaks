@@ -954,9 +954,14 @@
             </div>
           </div>
         </div>
-        <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="lens button image video media">
-          <div class="setting-copy"><label for="reverse-lens">Lens for these sites</label><p id="reverse-lens-desc">A lens button on images and videos opens the list of sites. With Visual search’s lens on, the two share one.</p></div>
-          <input class="switch" type="checkbox" id="reverse-lens" data-setting="reverseLens" data-count="exclude" aria-describedby="reverse-lens-desc">
+        <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="lens button menu where image video media">
+          <div class="setting-copy"><label for="reverse-entry">Search image with… in</label><p id="reverse-entry-desc">Where the list of sites opens from: the ⋯ menu of image and video posts, a lens on the image or video, or both. With Visual search’s lens on, the two share one lens.</p></div>
+          <button id="reverse-entry" class="setting-choice" type="button" data-choice="reverseEntry" data-default="both" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="reverse-entry-menu" aria-describedby="reverse-entry-desc" disabled><span data-choice-value>Both</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="reverse-entry-menu" class="setting-menu" role="menu" aria-label="Search image with… in" hidden>
+            <button type="button" role="menuitemradio" data-value="both" data-short="Both" aria-checked="true">⋯ menu and lens</button>
+            <button type="button" role="menuitemradio" data-value="menu" data-short="⋯ menu" aria-checked="false">⋯ menu only</button>
+            <button type="button" role="menuitemradio" data-value="lens" data-short="Lens" aria-checked="false">Lens only</button>
+          </div>
         </div>
         <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="copy frame video clipboard paste">
           <div class="setting-copy"><label for="reverse-copy-frame">Copy frame</label><p id="reverse-copy-frame-desc">On a video that has played, the list offers to copy the frame, to paste on a site. The sites themselves get the video’s thumbnail. To send them the frame, use Visual search, whose mark there is Copy frame’s with Visual search’s lens on it (Thumbnail searches the thumbnail); its page offers these sites too.</p></div>

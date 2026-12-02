@@ -49,7 +49,17 @@ test('the lens opens the list, a press on a site opens it in a new tab at once, 
 test('one lens: Visual search draws it when its own is on; turning this off takes ours away',async()=>{
   const s=setup();s.controller.configure({reverseImageSearch:true,visualSearch:true,visualSearchMediaButton:true});await pause(40);assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
   s.controller.configure({reverseImageSearch:true});await pause(40);assert.ok(s.D.querySelector('[data-rt-ui="reverse-lens"]'));
-  s.controller.configure({reverseImageSearch:true,reverseLens:false});assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
+  s.controller.configure({reverseImageSearch:true,reverseEntry:'menu'});assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'),null);
+});
+test('where the list opens from: the ⋯ menu, the lens, or both, and Visual search takes the other place back',async()=>{
+  const s=setup(),menu=s.post.querySelector('shreddit-post-overflow-menu'),press=()=>s.controller.handleMenu({type:'pointerdown',composedPath:()=>[menu]});
+  const rowIn=()=>Boolean(menu.querySelector('[data-rt-ui="reverse-menu-action"]'));
+  s.controller.configure({reverseImageSearch:true});await pause(40);press();
+  assert.deepEqual([rowIn(),Boolean(s.D.querySelector('[data-rt-ui="reverse-lens"]')),s.controller.inMenu,s.controller.onLens],[true,true,true,true]);
+  s.controller.configure({reverseImageSearch:true,reverseEntry:'lens'});await pause(40);press();
+  assert.deepEqual([rowIn(),Boolean(s.D.querySelector('[data-rt-ui="reverse-lens"]')),s.controller.inMenu,s.controller.onLens],[false,true,false,true],'Visual search’s own ⋯ row may come back');
+  s.controller.configure({reverseImageSearch:true,reverseEntry:'menu'});await pause(40);press();
+  assert.deepEqual([rowIn(),Boolean(s.D.querySelector('[data-rt-ui="reverse-lens"]')),s.controller.inMenu,s.controller.onLens],[true,false,true,false],'Visual search’s lens searches by itself');
 });
 test('the ⋯ menu gets one row, for the post it belongs to, and none on blurred or text posts',async()=>{
   const s=setup(POST+POST.replaceAll('abc"','xyz"').replace('t3_abc','t3_xyz').replace('post-type="image"','post-type="text"')),menu=s.post.querySelector('shreddit-post-overflow-menu');
@@ -183,4 +193,23 @@ test('the list grows from where Reddit’s menu met ⋯, the way that menu opene
   assert.deepEqual(place({left:500,top:240,right:760,bottom:600},{left:728,top:608,right:760,bottom:640}),[560,450]);
   // Opened to the right of a button near the left edge: its left edge.
   assert.deepEqual(place({left:40,top:140,right:300,bottom:500},{left:40,top:100,right:72,bottom:132}),[40,140]);
+});
+test('a search from a video holds it on that frame, and Back puts it there again, paused or playing',async()=>{
+  const s=setup(),{v}=video(s);let paused=false;
+  Object.defineProperty(v,'paused',{get:()=>paused,configurable:true});v.pause=()=>{paused=true;};v.play=()=>{paused=false;return Promise.resolve();};
+  s.controller.configure({reverseImageSearch:true});s.controller.open(s.post,s.post);assert.equal(paused,true,'the list holds the frame it is for');s.controller.close(false);
+  const vs=new s.V.VisualSearchController({observe:false,readSettings:async()=>null});await vs.ready;vs.enabled=true;vs.navigateUrl=()=>{};
+  vs.searchFromPost(s.V.withFrame({...s.V.extractPostMedia(s.post),subreddit:'pics'},{url:'data:image/jpeg;base64,QUJD',time:12.5}));
+  const saved=JSON.parse(s.W.sessionStorage.getItem('rt-visual-return-player-v1'));
+  assert.deepEqual({url:saved.url,postId:saved.postId,time:saved.time,paused:saved.paused},{url:'/r/pics/',postId:'abc',time:12.5,paused:true});
+  // Back: Reddit draws the player again from the start, and starts it.
+  const fresh=video(s,{time:0}).v;let at=0,playing=true;
+  Object.defineProperty(fresh,'currentTime',{get:()=>at,set:t=>{at=t;},configurable:true});Object.defineProperty(fresh,'paused',{get:()=>!playing,configurable:true});
+  fresh.pause=()=>{playing=false;};fresh.play=()=>{playing=true;fresh.dispatchEvent(new s.W.Event('play'));return Promise.resolve();};
+  vs.restorePlayer();assert.equal(at,12.5);assert.equal(playing,false,'paused where it was');
+  fresh.play();assert.equal(playing,false,'Reddit’s own start is undone for a moment');
+  assert.equal(s.W.sessionStorage.getItem('rt-visual-return-player-v1'),null,'used once');
+  // Another page, or a search from somewhere else, restores nothing.
+  s.W.sessionStorage.setItem('rt-visual-return-player-v1',JSON.stringify({...saved,url:'/r/other/',at:Date.now()}));at=0;vs.restorePlayer();assert.equal(at,0);
+  vs.destroy?.();
 });

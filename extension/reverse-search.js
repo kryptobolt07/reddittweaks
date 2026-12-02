@@ -44,6 +44,8 @@
     } } = {}) {
       this.send = send;
       this.enabled = false;
+      this.inMenu = false;
+      this.onLens = false;
       this.lens = false;
       this.settings = {};
       this.openTab = openTab;
@@ -64,10 +66,14 @@
     configure(settings) {
       this.settings = settings || {};
       this.enabled = this.settings.reverseImageSearch === true && providersFor(this.settings).length > 0;
+      // Where the list opens from: the ⋯ menu, the lens, or both.
+      const entry = ['menu', 'lens'].includes(this.settings.reverseEntry) ? this.settings.reverseEntry : 'both';
+      this.inMenu = this.enabled && entry !== 'lens';
+      this.onLens = this.enabled && entry !== 'menu';
       // Visual search draws the same lens; only one of the two does.
-      this.lens = this.enabled && this.settings.reverseLens !== false && !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
+      this.lens = this.onLens && !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
       if (!this.enabled) this.close(false);
-      if (!this.enabled) for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) { const slot = item.closest('[slot="devvit-context-actions"]'); item.remove(); if (slot) MenuDOM?.reconcile?.(slot); }
+      if (!this.inMenu) for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) { const slot = item.closest('[slot="devvit-context-actions"]'); item.remove(); if (slot) MenuDOM?.reconcile?.(slot); }
       if (this.lens) this.schedule();
       else for (const btn of document.querySelectorAll('[data-rt-ui="reverse-lens"]')) btn.remove();
     }
@@ -104,7 +110,7 @@
     }
 
     handleMenu(event) {
-      if (!this.enabled || event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+      if (!this.inMenu || event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
       const menu = (event.composedPath?.() || []).find(node => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
       const post = menu && (menu.closest('shreddit-post') || document.querySelector(`shreddit-post[id="${menu.getAttribute('post-id') || ''}"]`));
       if (!post || !this.usable(post)) return;
@@ -219,6 +225,8 @@
       if (!this.enabled || !post?.isConnected) return false;
       if (this.popup?.anchor === anchor) { this.close(true); return true; }
       this.close(false);
+      // A played video stops on the frame the list is for.
+      Visual.holdFrame?.(post);
       const { list, title } = this.choices(post, options);
       const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20, item.lens) : icon(item.copy ? 'collection' : 'search', 20);
       if (isPhone() && Sheet) {
@@ -339,7 +347,8 @@
   }
 
   let controller = null;
-  const api = { active: () => Boolean(controller?.enabled), PROVIDERS, publicImage, providersFor, ReverseSearchController, open: (...args) => controller?.open(...args) ?? false };
+  // active: the list has the ⋯ row, so Visual search's own steps aside. onLens: a lens press opens the list.
+  const api = { active: () => Boolean(controller?.inMenu), onLens: () => Boolean(controller?.onLens), PROVIDERS, publicImage, providersFor, ReverseSearchController, open: (...args) => controller?.open(...args) ?? false };
   globalThis.RTReverseSearch = Object.freeze(api);
   if (globalThis.__rtReverseSearchTest) return;
   controller = new ReverseSearchController();
