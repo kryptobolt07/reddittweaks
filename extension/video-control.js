@@ -815,12 +815,13 @@
   applySavedVolume(player,video,allowUnmute=false){
    if(!this.volumeMemory || !this.savedVolume || !video || mediaKind(player)==='gif')return;
    const {volume,muted}=this.savedVolume;
-   if(Number.isFinite(volume) && volume>=0 && volume<=1){
-    video.volume=volume;
+   // The level only: never 0 (silence is a mute) and never a change of mute, which stays Reddit's or the viewer's.
+   if(Number.isFinite(volume) && volume>0 && volume<=1){
     if(player?.matches?.(PLAYERS)){
      player.dataset.rtTargetVolume=String(volume);
      player.dispatchEvent(new this.win.Event('rt-video-volume',{bubbles:true}));
     }
+    if(video.volume!==volume)video.volume=volume;
    }
    if(allowUnmute && !muted && volume>0 && this.hasAudio(player,video)){
     video.muted=false;

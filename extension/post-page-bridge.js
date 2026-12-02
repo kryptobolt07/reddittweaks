@@ -767,15 +767,23 @@
     if(!player.matches?.(videoPlayers) || !video || player.forceMuted || typeof volume?.setVolume!=='function')return;
     volume.setVolume(Math.sqrt(video.volume>0?video.volume:.25));
   });
-  // Persistent volume memory: sync remembered volume into Reddit's volumeController.
+  // Remember volume: the level only. Reddit's setVolume also unmutes (muted = !volume) and saves that as the reader's
+  // sound preference, so every idle feed player showed sound on until a preview muted it again (measured 2026-12-03).
+  // The volume is set out of Reddit's volume sync, the mute is left as it is, and Reddit's saved level follows with
+  // its own muted choice kept.
   document.addEventListener('rt-video-volume',event=>{
-    const player=event.target,video=player.shadowRoot?.querySelector?.('video'),volume=player.volumeController;
+    const player=event.target,video=player.shadowRoot?.querySelector?.('video');
     const raw=player.dataset?.rtTargetVolume;
     if(player.dataset)delete player.dataset.rtTargetVolume;
     const target=Number(raw);
-    if(!player.matches?.(videoPlayers) || !video || !Number.isFinite(target) || target<0 || target>1)return;
-    video.volume=target;
-    if(!player.forceMuted && typeof volume?.setVolume==='function')volume.setVolume(Math.sqrt(target));
+    if(!player.matches?.(videoPlayers) || !video || !(target>0 && target<=1))return;
+    const held=heldMuted.get(player);if(held)held.level=target;
+    const muted=video.muted;
+    if(video.volume!==target)quietly(player,()=>{video.volume=target;if(video.muted!==muted)video.muted=muted;});
+    try{
+      const key='@reddit/shreddit-player-media-volume',saved=JSON.parse(localStorage.getItem(key) || 'null');
+      if(saved?.volume!==target)localStorage.setItem(key,JSON.stringify({volume:target,muted:saved?.muted===true}));
+    }catch{}
   });
   document.addEventListener('rt-embed-volume',event=>{
     const embed=event.target,target=Number(embed.dataset?.rtTargetVolume),mute=embed.dataset?.rtTargetMuted==='true';
@@ -1018,11 +1026,11 @@
     const video=player.shadowRoot?.querySelector('video'),hint=Number(player.dataset?.rtHoldLevel);
     if(player.dataset)delete player.dataset.rtHoldLevel;
     const level=(hint>0 && hint<=1?hint:null) ?? redditLevel() ?? .25;
-    const held={level,onVolume:event=>{if(heldMuted.get(player)===held && event.target?.matches?.('video'))keepLevel(player,event.target,level);}};
+    const held={level,onVolume:event=>{if(heldMuted.get(player)===held && event.target?.matches?.('video'))keepLevel(player,event.target,held.level);}};
     heldMuted.set(player,held);
     player.shadowRoot?.addEventListener('volumechange',held.onVolume,true);
     try{player.forceMuted=true;}catch{heldMuted.delete(player);player.shadowRoot?.removeEventListener('volumechange',held.onVolume,true);return;}
-    keepLevel(player,video,level);
+    keepLevel(player,video,held.level);
   }
   function releaseMuted(player){
     const held=heldMuted.get(player);if(!held)return;

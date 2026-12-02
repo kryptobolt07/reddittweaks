@@ -253,17 +253,24 @@ test('raw feed embeds keep native observer by default and limit to viewport edge
  W.history.pushState(null,'','/r/videos/comments/abc12/title/');
  assert.equal(add('RedGIFs').loadObserver.options.rootMargin,'200px');
 });
-test('rt-video-volume syncs remembered volume to video and Reddit volumeController',t=>{
+test('the remembered volume sets the level only: never a change of mute, never 0, and Reddit keeps its own sound choice',t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/videos/'});
+ W.localStorage.setItem('@reddit/shreddit-player-media-volume',JSON.stringify({volume:0.5,muted:true}));
  const player=W.document.createElement('shreddit-player');
  const video=player.attachShadow({mode:'open'}).appendChild(W.document.createElement('video'));
- const levels=[];player.volumeController={setVolume(v){levels.push(v);}};
- W.document.body.append(player);
+ // Reddit's setVolume also unmutes; it must not be used for this.
+ const levels=[];player.volumeController={setVolume(v){levels.push(v);video.muted=!v;}};
+ const sync={_suppressVolumeSync:false};player.mediaSyncController=sync;
+ W.document.body.append(player);video.muted=true;
  player.dataset.rtTargetVolume='0.36';
  player.dispatchEvent(new W.Event('rt-video-volume',{bubbles:true}));
- assert.equal(video.volume,0.36);
- assert.deepEqual(levels,[0.6]);
+ assert.equal(video.volume,0.36);assert.equal(video.muted,true,'an idle muted player stays muted');
+ assert.deepEqual(levels,[],'not through Reddit’s setVolume');
+ assert.equal(sync._suppressVolumeSync,true,'out of Reddit’s volume sync');
+ assert.deepEqual(JSON.parse(W.localStorage.getItem('@reddit/shreddit-player-media-volume')),{volume:0.36,muted:true},'Reddit’s level follows; its mute choice stays');
  assert.equal(player.dataset.rtTargetVolume,undefined);
+ player.dataset.rtTargetVolume='0';player.dispatchEvent(new W.Event('rt-video-volume',{bubbles:true}));
+ assert.equal(video.volume,0.36,'0 is never set: silence is a mute');
 });
 test('floating mini-player docks detail video with placeholder slot, restores on exit, and dismisses cleanly',t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/videos/comments/abc12/title/'});

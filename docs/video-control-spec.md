@@ -519,3 +519,36 @@ Live check: in the Playwright test browser the page counts as already interacted
 - A preview the browser refuses before the page has had any tap or key press (some phone browsers, Firefox for Android among them, block even muted autoplay until then) is tried again on the next tap or key press instead of waiting for a video to be played by hand. Chrome's phone emulation started first-visit Media tab previews muted with no refusals (11 `play()` calls, all muted, all resolved), so the refusal itself was not reproduced.
 - Cause found for both "previews only start after something was played" and "sound leaks, then mutes": Reddit's own `syncVolumeToActivePlayers` applies the reader's saved Reddit volume (`@reddit/shreddit-player-media-volume`, here `{"volume":0.25,"muted":false}`) to active feed players while the feed scrolls. Measured with fast scrolling on a phone profile: one unmute per run with the extension off as well. On a muted preview, that unmute before any tap makes the browser pause the video ("Unmuting failed and the element was paused instead"); after a tap it plays aloud until the extension mutes it again.
 - Fix: while a preview or automatic loop uses a player, the page bridge sets the player's `forceMuted` (Reddit's own switch, already on Media tab tiles), which keeps it out of that sync. It is handed back when the preview ends, when the reader takes it over, or on the reader's own press on that player; a `forceMuted` Reddit set itself is left alone. Measured: with `forceMuted` held, Reddit unmuted none of them (0 in 2 runs, against 1 per run without it); after the change, the only unmute seen hit a paused player no preview was using (Reddit's normal behaviour), and no "Unmuting failed" pause occurred.
+
+## Sound state in Reddit's own players (2026-12-03)
+
+### Measured (live, signed-in Chrome Dev, Reddit's player source read in the page)
+
+- `volumeController.setVolume(v)` sets the level **and unmutes** (`muted = !v`), then saves `{volume, muted}` as the reader's Reddit preference (`@reddit/shreddit-player-media-volume`). `toggleMute` saves too, and sets 0.25 when unmuting at 0.
+- Both do nothing while `forceMuted` is on.
+- `initializeVolume` runs whenever Reddit sets a player up again (scrolling away and back, a redraw). For a force-muted or GIF player it puts the volume at **0**, muted. Lifting `forceMuted` gives nothing back.
+- Every player connected while unmuted pushes each `volumechange` to the other active autoplay players (`syncVolumeToActivePlayers`), skipping force-muted ones. The source player's `mediaSyncController._suppressVolumeSync` stops it; Reddit's own `muteForAutoplayRetry` sets it around its change.
+- Native feed (extension passive): idle feed players stay muted at the saved level; Back from a search can leave one muted at 0 (Reddit's own).
+
+### Rules
+
+| Rule | |
+|---|---|
+| A1 Silence is a mute | A player we touch is never left unmuted at volume 0, and no level we set is 0. |
+| A2 Only the viewer unmutes | A player gains sound only from the viewer's action on it: its own sound controls, *Unmute on click*, opening a post whose rule says sound. Nothing else changes a player's mute. |
+| A3 The level is only a level | *Remember volume* sets `video.volume` alone, outside Reddit's sync, and writes Reddit's saved level with Reddit's saved mute kept. It never goes through `setVolume`. |
+| A4 A held preview keeps its real level | While a preview or loop holds `forceMuted`, the player stays muted at the remembered level, else Reddit's saved level, else 0.25 (never a fresh element's 1.0). Whenever Reddit zeroes it, the level goes back, inside Reddit's sync suppression. |
+| A5 Pressing the player makes it the viewer's | A press on a preview's sound controls hands it over at pointerdown, before a slider moves, so the level set stays and is remembered. |
+
+### Transitions
+
+| Transition | Expected (measured) |
+|---|---|
+| Feed load | Idle players stay muted, as natively (before: each flipped unmuted, muted, unmuted). |
+| Hover preview | Muted at the real level; icon muted. |
+| Preview ends (pointer leaves) | Paused at the real level (before: unmuted at 0). |
+| Preview's own sound button | Sound on at the remembered level; Remember volume records it. |
+| Scroll away and back, preview again | Muted at the real level (before: 0). |
+| Open a post from its title, feed video idle, *Keep current* | Muted, as natively. |
+| Open a previewing YouTube embed, *Unmute on click* | Sound on at 50 (the moved iframe stays its embed's player). |
+| Back from Visual search | Native's muted-at-0 player is left as Reddit made it; nothing unmutes it. |
