@@ -127,6 +127,18 @@ test('opening a filtered post keeps the filtered feed on screen, and Back restor
  assert.equal(original.hasAttribute(arriving),false);
 });
 
+test('leaving a filtered feed for Visual search keeps the card at the top of the view, and Back puts it there again',async t=>{
+ const p=navigationFixture(t),{D,W,article}=p;
+ W.innerHeight=900;
+ // The card sits 130 px from the top of the view as Visual search opens.
+ D.dispatchEvent(new W.CustomEvent('rt-leaving-page',{detail:{href:'https://www.reddit.com/search/?type=media&rt_visual=1'}}));
+ p.route('/search/?type=media&rt_visual=1');await flush();
+ // Back: Reddit's restored scroll no longer matches the filtered layout.
+ p.setLayout(1210,50);
+ p.route(filteredFeedPath,{back:true});await flush();
+ for(let count=0;count<6&&p.frames.length;count++)p.frames.shift()();
+ assert.equal(article.getBoundingClientRect().top,130,'the card is back at its offset');
+});
 test('a video or YouTube player moving into the post keeps the filtered feed on screen behind it',async t=>{
  const p=navigationFixture(t),{D,original,article}=p;
  const hidden=original.querySelector('article['+stop+']');

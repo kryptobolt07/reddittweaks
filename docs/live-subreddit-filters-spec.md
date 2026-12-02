@@ -90,3 +90,8 @@ Once at least 40 ordinary native cards are filtered out, detach their post subtr
 Running that implementation in the same tab reduced click-to-next-paint to 152–160 ms and native forced style and layout to about 86 ms. Reddit's action sheet kept the same seven actions and closed normally. The regression fixture covers later native batches, original node identity, separators, pagination, and clearing filters while a batch is detached.
 
 Superseded 2026-12-02: the outgoing feed is no longer hidden while a post opens. It stays on screen, filtered, until Reddit replaces it (hiding it left a blank page for as long as the post took). Search results keep their type and date filters the same way.
+
+## Returning from Visual search and other pages (2026-12-03)
+
+Only post links saved a return position, so leaving a filtered feed for Visual search left Back to Reddit's raw scroll, taken before the filter hid cards again: live on `r/oddlysatisfying/?rt_type=video` the top card came back 710 px off. Any same-origin departure from a filtered feed (the Navigation API's push, or `rt-leaving-page`, which Visual search sends because Firefox has no navigate event) now keeps the first visible card and its viewport offset for that history entry, restored by the same correction as after a post. Measured after the change: the card back at its exact offset (−311 px at scroll 3200) from 200 ms after Back.
+

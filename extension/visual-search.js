@@ -4397,6 +4397,8 @@
       if (parsedCur && this.mountedMain) {
         this.syncSearchTabGroup(Model.parseVisualUrl(target.href));
       }
+      // Pages that keep their own return position (a filtered feed) hear of the departure first.
+      document.dispatchEvent(new CustomEvent('rt-leaving-page', { detail: { href: target.href } }));
       const a = make('a', '');
       a.href = target.href;
       a.hidden = true;

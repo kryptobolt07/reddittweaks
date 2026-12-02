@@ -418,8 +418,14 @@
         this.onRoute();
       };
       this.onNavigate = event => {
-        if (event.navigationType === 'push') this.rememberPost(new URL(event.destination.url));
+        if (event.navigationType !== 'push') return;
+        const url = new URL(event.destination.url);
+        if (postId(url.pathname)) this.rememberPost(url);
+        else this.rememberView(url);
       };
+      // Visual search (and any other extension page) says where it is going before it leaves: Firefox has no navigate
+      // event to see it by.
+      this.onLeaving = event => { try { this.rememberView(new URL(event.detail?.href || '', location.href)); } catch {} };
       this.onPostClick = event => {
         if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const path = event.composedPath();
@@ -458,6 +464,7 @@
       if (document.documentElement) this.rootObserver.observe(document.documentElement, {attributes:true, attributeFilter:archiveRootAttrs});
       window.addEventListener('popstate', this.onHistory);
       window.navigation?.addEventListener('navigate',this.onNavigate);
+      document.addEventListener('rt-leaving-page',this.onLeaving);
       window.navigation?.addEventListener('currententrychange',this.onEntry);
       for (const type of returnInputs) window.addEventListener(type,this.onReturnInput,{capture:true,passive:true});
       document.addEventListener('reddit:route', this.onRoute);
@@ -612,10 +619,37 @@
       if (this.feed?.isConnected) this.refresh();
     }
 
+    filtering() {
+      return Boolean(this.selectedTypes().length || this.activeNsfw() || this.scope?.owner && this.activeFlair() || this.communityState().names.length);
+    }
+
+    // Leaving a filtered feed for anywhere but a post (Visual search, another page): Reddit restores only a scroll
+    // offset on Back, taken before the filter hid cards again, so the card at the top of the view and its offset are
+    // kept for this history entry and put back the same way as after a post.
+    rememberView(url) {
+      const feed = this.feed;
+      if (url.origin !== location.origin || url.href === location.href || !this.enabled || !feed?.isConnected ||
+          this.url?.href !== location.href || !this.filtering()) return;
+      const top = Math.max(0, document.querySelector('reddit-header-large, shreddit-header, header')?.getBoundingClientRect?.().bottom || 0);
+      let anchor = null;
+      for (const card of feed.querySelectorAll('shreddit-post[id^="t3_"]')) {
+        if (card.closest('[' + hidden + ']')) continue;
+        const box = (card.closest('article') || card).getBoundingClientRect();
+        if (!box.height || box.bottom <= top) continue;
+        if (box.top >= innerHeight) break;
+        anchor = {id:card.id.slice(3),offset:box.top};
+        break;
+      }
+      const entry = historyEntry();
+      this.positions.delete(entry);
+      this.positions.set(entry,{id:anchor?.id || '',href:location.href,offset:anchor?.offset ?? 0,y:scrollY});
+      if (this.positions.size > 8) this.positions.delete(this.positions.keys().next().value);
+    }
+
     rememberPost(url, card = null) {
       const id = postId(url.pathname), feed = this.feed;
       if (!id || url.origin !== location.origin || !this.enabled || !feed?.isConnected ||
-          this.url.href !== location.href || !(this.selectedTypes().length || this.activeNsfw() || this.scope.owner && this.activeFlair() || this.communityState().names.length)) return;
+          this.url.href !== location.href || !this.filtering()) return;
       const entry = historyEntry();
       if (this.departure?.entry === entry && this.departure?.id === id && !card) return;
       card ||= feed.querySelector(`shreddit-post[id="t3_${id}"]`);
@@ -2469,6 +2503,7 @@
       this.rootObserver?.disconnect();
       window.removeEventListener('popstate',this.onHistory);
       window.navigation?.removeEventListener('navigate',this.onNavigate);
+      document.removeEventListener('rt-leaving-page',this.onLeaving);
       window.navigation?.removeEventListener('currententrychange',this.onEntry);
       for (const type of returnInputs) window.removeEventListener(type,this.onReturnInput,true);
       document.removeEventListener('reddit:route',this.onRoute);
