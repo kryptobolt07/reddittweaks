@@ -98,21 +98,22 @@
     return svg;
   }
 
-  // Visual search's mark: viewfinder corners around a lens, drawn with strokes so it stays crisp at 16–24 px. On a video,
-  // the middle tells what is searched: a play mark for the frame on screen, a small picture for the thumbnail.
+  // Visual search's mark: viewfinder corners around a lens, drawn with strokes so it stays crisp at 16–24 px. A video's
+  // frame is the lens in a frame of film, with its holes, so the frame row and the thumbnail row tell themselves apart.
   function lensIcon(size = 20, inner = 'lens') {
     const svg = document.createElementNS(SVG, 'svg');
-    for (const [k, v] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-rt-icon': 'lens' })) {
+    const frame = inner === 'frame';
+    for (const [k, v] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-rt-icon': frame ? 'lens-frame' : 'lens' })) {
       svg.setAttribute(k, v);
     }
-    const corners = document.createElementNS(SVG, 'path');
-    corners.setAttribute('d', 'M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9');
-    const lens = document.createElementNS(SVG, inner === 'lens' ? 'circle' : 'path');
-    if (inner === 'frame') { lens.setAttribute('d', 'M8.4 7.3v5.4l4.4-2.7z'); lens.setAttribute('fill', 'currentColor'); }
-    else if (inner === 'thumbnail') lens.setAttribute('d', 'M7.2 6.8h5.6a1 1 0 0 1 1 1v4.4a1 1 0 0 1-1 1H7.2a1 1 0 0 1-1-1V7.8a1 1 0 0 1 1-1zM6.4 12.2l2.3-2.1 1.7 1.5 1.2-1 2 1.7');
-    else for (const [k, v] of Object.entries({ cx: '10', cy: '10', r: '3.1' })) lens.setAttribute(k, v);
-    svg.dataset.rtIcon = inner === 'lens' ? 'lens' : 'lens-' + inner;
-    svg.append(corners, lens);
+    const path = (d, width) => { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); if (width) p.setAttribute('stroke-width', width); svg.append(p); };
+    if (frame) {
+      path('M4.6 3.6h10.8a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2H4.6a2 2 0 0 1-2-2V5.6a2 2 0 0 1 2-2zM5.9 3.6v12.8M14.1 3.6v12.8');
+      path('M4.25 6.6h0M4.25 10h0M4.25 13.4h0M15.75 6.6h0M15.75 10h0M15.75 13.4h0', '1.6');
+    } else path('M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9');
+    const lens = document.createElementNS(SVG, 'circle');
+    for (const [k, v] of Object.entries({ cx: '10', cy: '10', r: frame ? '2.3' : '3.1' })) lens.setAttribute(k, v);
+    svg.append(lens);
     return svg;
   }
 

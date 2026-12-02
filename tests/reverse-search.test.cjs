@@ -91,7 +91,7 @@ test('the list on a playing video: this frame or the thumbnail, the frame as it 
   const two=s.rows().slice(0,2);
   assert.deepEqual(two.map(r=>r.textContent),['Visual search','Visual search'],'one short name; the mark tells them apart');
   assert.deepEqual(two.map(r=>r.getAttribute('aria-label')),['Visual search: this frame','Visual search: thumbnail']);
-  assert.deepEqual(two.map(r=>r.querySelector('svg').dataset.rtIcon),['lens-frame','lens-thumbnail']);
+  assert.deepEqual(two.map(r=>r.querySelector('svg').dataset.rtIcon),['lens-frame','lens']);
   assert.equal(s.menu().querySelector('.rt-reverse-note'),null,'no note in the list: the popup explains');assert.doesNotMatch(s.menu().textContent,/thumbnail|Art and manga/);
   Object.defineProperty(v,'currentTime',{value:20,configurable:true});two[0].click();await pause();
   assert.equal(searched[0].part,'f'+(12500).toString(36));

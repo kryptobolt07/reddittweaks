@@ -188,13 +188,14 @@
       };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
-        // Both rows say Visual search; their marks tell the frame from the thumbnail, and their names say it to screen readers.
+        // Both rows say Visual search: the frame's mark is the lens in a frame of film, the thumbnail's the plain lens. Their
+        // names say which to screen readers and on hover.
         if (played) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
           const at = location.href, found = await frame;
           if (!found) this.say('This frame could not be read, so its thumbnail is searched.');
           if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found));
         } });
-        list.push({ label: 'Visual search', name: played ? 'Visual search: thumbnail' : '', lens: played ? 'thumbnail' : 'lens', run: () => instance.searchFromPost(media) });
+        list.push({ label: 'Visual search', name: played ? 'Visual search: thumbnail' : '', lens: 'lens', run: () => instance.searchFromPost(media) });
       }
       for (const provider of providersFor(this.settings)) {
         list.push({ label: provider.name, site: provider.key, run: async () => {
