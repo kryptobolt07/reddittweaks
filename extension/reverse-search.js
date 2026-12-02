@@ -188,15 +188,16 @@
       };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
-        if (played) list.push({ label: 'Visual search: this frame', lens: true, run: async () => {
+        // Both rows say Visual search; their marks tell the frame from the thumbnail, and their names say it to screen readers.
+        if (played) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
           const at = location.href, found = await frame;
           if (!found) this.say('This frame could not be read, so its thumbnail is searched.');
           if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found));
         } });
-        list.push({ label: played ? 'Visual search: thumbnail' : 'Visual search', lens: true, run: () => instance.searchFromPost(media) });
+        list.push({ label: 'Visual search', name: played ? 'Visual search: thumbnail' : '', lens: played ? 'thumbnail' : 'lens', run: () => instance.searchFromPost(media) });
       }
       for (const provider of providersFor(this.settings)) {
-        list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: async () => {
+        list.push({ label: provider.name, site: provider.key, run: async () => {
           const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
           // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
           if (media.fallbackImageUrl) go(media.fallbackImageUrl);
@@ -204,13 +205,12 @@
         } });
       }
       if (mode !== 'off') {
-        list.push({ label: 'Copy this frame', note: 'To paste on any site', copy: true, run: async () => {
+        list.push({ label: 'Copy frame', copy: true, run: async () => {
           this.say(await copy() ? 'Frame copied.' : 'This frame could not be copied.');
         } });
       }
-      // A frame has no address of its own: Visual search uploads it, and its page then sends it to these sites too.
-      const note = !played ? '' : instance?.enabled && this.settings.visualSearch === true ? 'These sites get the thumbnail. To search the frame on them, use Visual search: this frame.' : 'Sites get the video’s thumbnail.';
-      return { list, title: played ? 'Search this video' : 'Search this image', note };
+      // A frame has no address of its own, so the sites get the thumbnail; the popup says so, not the list.
+      return { list, title: played ? 'Search this video' : 'Search this image' };
     }
 
     // Returns false when reverse search is off, so the lens goes on to Visual search by itself.
@@ -218,12 +218,14 @@
       if (!this.enabled || !post?.isConnected) return false;
       if (this.popup?.anchor === anchor) { this.close(true); return true; }
       this.close(false);
-      const { list, title, note } = this.choices(post, options);
-      const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20) : icon(item.copy ? 'collection' : 'search', 20);
+      const { list, title } = this.choices(post, options);
+      const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20, item.lens) : icon(item.copy ? 'collection' : 'search', 20);
       if (isPhone() && Sheet) {
         Sheet.open({ title, returnFocus: anchor, build: (body, ui) => {
-          for (const item of list) ui.row({ label: item.label, subtitle: item.note || undefined, icon: lead(item), onSelect: item.run });
-          if (note) body.append(make('p', 'rt-reverse-note', note));
+          for (const item of list) {
+            const el = ui.row({ label: item.label, icon: lead(item), onSelect: item.run });
+            if (item.name) el?.setAttribute?.('aria-label', item.name);
+          }
         } });
         return true;
       }
@@ -237,19 +239,18 @@
         const li = make('li', 'rt-inline-menu-item');
         li.setAttribute('role', 'menuitem');
         li.tabIndex = -1;
+        if (item.name) { li.setAttribute('aria-label', item.name); li.title = item.name; }
         const left = make('span', 'rt-reverse-lead');
         const glyph = lead(item);
         if (glyph) left.append(glyph);
         left.append(make('span', 'rt-inline-menu-label', item.label));
         li.append(left);
-        if (item.note) li.append(make('span', 'rt-inline-menu-tail', item.note));
         const run = event => { event.preventDefault(); event.stopPropagation(); this.close(false); item.run(); };
         li.addEventListener('click', run);
         li.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') run(e); });
         ul.append(li);
       }
       menu.append(ul);
-      if (note) menu.append(make('p', 'rt-reverse-note', note));
       document.body.append(menu);
       const place = () => {
         if (!anchor.isConnected || !post.isConnected) { this.close(false); return; }

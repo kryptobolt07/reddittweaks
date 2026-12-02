@@ -88,10 +88,14 @@ test('a plain MP4 a canvas may not read is read through a second video at the sa
 test('the list on a playing video: this frame or the thumbnail, the frame as it was when the list opened',async()=>{
   const s=setup(),{v}=video(s),searched=[];s.W.RTVisualSearchInstance={enabled:true,searchFromPost:m=>searched.push(m)};
   s.controller.configure({reverseImageSearch:true,visualSearch:true});s.controller.open(s.post,s.post);
-  assert.deepEqual(s.rows().slice(0,2).map(r=>r.textContent),['Visual search: this frame','Visual search: thumbnail']);assert.match(s.menu().textContent,/get the thumbnail. To search the frame on them, use Visual search: this frame/);
-  Object.defineProperty(v,'currentTime',{value:20,configurable:true});row(s,'this frame').click();await pause();
+  const two=s.rows().slice(0,2);
+  assert.deepEqual(two.map(r=>r.textContent),['Visual search','Visual search'],'one short name; the mark tells them apart');
+  assert.deepEqual(two.map(r=>r.getAttribute('aria-label')),['Visual search: this frame','Visual search: thumbnail']);
+  assert.deepEqual(two.map(r=>r.querySelector('svg').dataset.rtIcon),['lens-frame','lens-thumbnail']);
+  assert.equal(s.menu().querySelector('.rt-reverse-note'),null,'no note in the list: the popup explains');assert.doesNotMatch(s.menu().textContent,/thumbnail|Art and manga/);
+  Object.defineProperty(v,'currentTime',{value:20,configurable:true});two[0].click();await pause();
   assert.equal(searched[0].part,'f'+(12500).toString(36));
-  s.controller.open(s.post,s.post);row(s,'thumbnail').click();assert.equal(searched[1].part,undefined);assert.match(searched[1].fallbackImageUrl,/clipposter12/);
+  s.controller.open(s.post,s.post);s.rows()[1].click();assert.equal(searched[1].part,undefined);assert.match(searched[1].fallbackImageUrl,/clipposter12/);
   s.controller.open(s.post,s.post);row(s,'Google').click();assert.equal(s.tabs[0],'https://lens.google.com/uploadbyurl?url='+encodeURIComponent('https://i.redd.it/clipposter12.jpg'));
 });
 test('phones: the list is a sheet',()=>{
@@ -113,7 +117,7 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
   const row=menu.querySelector('[slot="devvit-context-actions"] [data-rt-ui="reverse-menu-action"] [role=menuitem]');assert.ok(row);
   row.click();await pause();assert.equal(closed,1);assert.ok(s.menu());s.controller.close(false);
 });
-test('Copy this frame: offered unless off, and sites open at once with the thumbnail',async()=>{
+test('Copy frame: offered unless off, and sites open at once with the thumbnail',async()=>{
   const run=async(mode,{still=false,visual=true,uploads=true}={})=>{
     const s=setup(),order=[];if(!still)video(s);
     s.W.ClipboardItem=class{constructor(items){this.items=items;}};
@@ -129,11 +133,10 @@ test('Copy this frame: offered unless off, and sites open at once with the thumb
     c.configure({reverseImageSearch:true,...(mode?{reverseCopyFrame:mode}:{})});
     const toast=()=>s.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '';
     const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;r.click();await pause(1400);return {order:order.splice(0),toast:toast()};};
-    return {site:await press('TinEye'),copy:await press('Copy this frame'),note:(c.open(s.post,s.post),s.menu()?.querySelector('.rt-reverse-note')?.textContent || '')};
+    return {site:await press('TinEye'),copy:await press('Copy frame')};
   };
   for(const mode of [undefined,'manual']){const r=await run(mode);assert.deepEqual(r.site,{order:['opened tineye.com'],toast:''});assert.deepEqual(r.copy,{order:['copied'],toast:'Frame copied.'});}
   const auto=await run('auto');assert.deepEqual(auto.site.order,['opened tineye.com'],'an old Automatic setting reads as On: nothing is uploaded, the site opens at once');assert.deepEqual(auto.copy.order,['copied']);
-  assert.match(auto.note,/thumbnail/);
   const off=await run('off');assert.deepEqual(off.site.order,['opened tineye.com']);assert.equal(off.copy,null);
   const image=await run('manual',{still:true});assert.deepEqual(image.site.order,['opened tineye.com'],'a picture has its own address');assert.equal(image.copy,null);
 });
@@ -156,7 +159,7 @@ test('an embedded player answers with its frame only through the extension’s o
   const got=await s.V.captureFrame(s.post);
   assert.deepEqual(posted,[['frame','https://www.youtube.com']]);assert.deepEqual({...got},{url:'data:image/jpeg;base64,QUJD',time:7.5},'only from that player, at its address');
   s.W.ClipboardItem=class{};Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{}}});
-  s.controller.configure({reverseImageSearch:true});s.controller.open(s.post,s.post);assert.ok(row(s,'Copy this frame'),'its list offers the frame');
+  s.controller.configure({reverseImageSearch:true});s.controller.open(s.post,s.post);assert.ok(row(s,'Copy frame'),'its list offers the frame');
 });
 test('opened from Reddit’s menu, the list stands where that menu was, and ⋯ pressed again only closes it',async()=>{
   const s=setup(),menu=s.post.querySelector('shreddit-post-overflow-menu');

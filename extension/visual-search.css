@@ -1338,23 +1338,11 @@ img.rt-reverse-icon {
   flex: none;
 }
 
-.rt-reverse-menu .rt-inline-menu-tail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .rt-reverse-menu .rt-inline-menu-item:focus-visible {
   outline-offset: -2px;
 }
 
-.rt-reverse-note {
-  margin: 0;
-  padding: 8px 16px 10px;
-  color: var(--color-neutral-content-weak, #576f76);
-  font-size: 12px;
-  line-height: 16px;
-}
 
 /* Touch: a clip can be pressed and held to preview it, so the long press must not select text or open the link menu. */
 @media (hover: none) {
