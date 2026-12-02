@@ -22,10 +22,33 @@ Each row says which level proves it and what the evidence will be. Write this BE
 | S7 | Loading labels never claim incomplete history or coverage is complete | text checks on every loading, partial, end and error state |
 | S8 | Keyboard and focus work | probe-ui --tab: in-root order sensible, `ring` on every stop |
 | S9 | Transitions match native: no flash, blank or element replacement on click, back, reload (rules and T-rows: docs/interaction-lifecycle-contract.md) | probe-timeline per applicable T-row and lifecycle-audit transition, native vs ours, expected sequence written first |
+| S10 | Memory levels off: every growing collection is bounded and released on teardown | counters before/after a long session (see Performance and memory) |
 
 ## Transition cases (from the code lifecycle audit)
 | From → to | How (click / back / reload / direct) | What the code does to which region | Expected |
 |---|---|---|---|
+
+## Transitional states and edge cases (answer each, or n/a with a reason)
+| State | Expected (what the user sees, what the code keeps or drops) | Evidence |
+|---|---|---|
+| Loading (first page not yet arrived) | | |
+| Partially loaded (some pages in, more coming) | | |
+| Empty (nothing matches, or a sparse filter matches very little) | | |
+| Error / blocked / 429 | | |
+| Filter, sort or setting changed mid-load | | |
+| Items arriving later inside native wrappers (one wrapper, many different items) | | |
+| Back / Forward (view rebuilt or reattached) | | |
+| Extension reloaded or updated | | |
+| Account switch or sign-out | | |
+
+## Performance and memory
+| What grows (collection, parked or hidden nodes, observers, timers) | Grows with | Bound and why it fits the workload (producer vs consumer rate) | At the bound | Teardown |
+|---|---|---|---|---|
+| <e.g. kept hidden posts> | <scrolling a filtered feed> | <N; why N covers the workload> | <oldest released> | <cleared on route change> |
+
+- Cost per mutation and per scrolled page: <work done per added node; facts cached in a WeakMap>
+- Entry size: <id or hash, not body text or nodes>
+- Measured (date, how, counters before → after a long session or repeated transition → after leaving): <Nodes, JS heap, collection sizes>; growth levels off at: <…>
 
 ## Data-to-UI fields (features that render records)
 | Field in record | Shown where | Native format | Check |

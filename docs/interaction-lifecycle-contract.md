@@ -1,6 +1,6 @@
 # Interaction and lifecycle contract
 
-Applies to every feature that injects UI or data into Reddit's pages. Written 2026-11-12 from the bugs we actually shipped and fixed. A feature isn't done when it looks right in a settled screenshot. It's done when it behaves correctly **through** every transition below, with no flash, blank, jump, duplicate request or lost state.
+Applies to every feature that injects UI or data into Reddit's pages. Written 2026-11-12 from the bugs we actually shipped and fixed; performance and memory rules added later. A feature isn't done when it looks right in a settled screenshot. It's done when it behaves correctly **through** every transition below, with no flash, blank, jump, duplicate request or lost state.
 
 Each feature spec lists which transitions apply (T…) and adds its own. The verify-loop's standing check S9 means: every applicable T-row has a `probe-timeline` run, native vs ours, with the expected sequence written down **before** the run.
 
@@ -25,6 +25,9 @@ These are measured, not assumed. Each one caused at least one bug.
 | F13 | The extension worker sleeps after ~30 s idle. Rebuilding the unpacked folder without reloading the extension can leave a browser (seen in Brave) unable to start it. | "Background worker is not responding" (2026-11-12). |
 | F14 | Reddit's search results vary between identical requests minutes apart. | A "regression" that was only data drift (2026-11-06). |
 | F15 | Background tabs and windows are throttled: timers, observers and lazy loads pause. | False "didn't load" verdicts in tests. |
+| F16 | Later feed pages can arrive inside one native wrapper holding many unrelated items. | A filter that judged the wrapper by its first item leaked non-matching items and hid matching ones. |
+| F17 | Hidden cards take no space, so with a sparse filter Reddit's infinite scroll keeps loading, and every loaded page stays in the DOM. Each card is hundreds to over a thousand nodes counting shadow roots. | Unbounded parked hidden posts grew a tab to gigabytes. |
+| F18 | Events inside Reddit's shadow DOM reach a document listener with `event.target` retargeted to the shadow host. | A feature waiting for a click inside a shadow root never saw it. |
 
 ## 2. Rules (how code must be written)
 
@@ -57,6 +60,12 @@ These are measured, not assumed. Each one caused at least one bug.
 15. **Live data drifts.** A live failure is reproduced against a direct Reddit request before it's called a regression (F14).
 16. **The worker can sleep or be stale.** Messages time out with a clear message; the popup and pages tell the user to reload the extension when the worker can't start (F13).
 
+**Performance and memory**
+
+17. **Everything that grows is bounded.** Collections, parked or hidden nodes, queues and caches that grow with the page or user activity have a stated bound sized to the workload (producer and consumer rates), defined behaviour at the bound, and teardown that releases nodes, observers, timers and listeners (F17). Entries stay small: an id or hash, not body text or nodes.
+18. **Judge items, not wrappers.** Filters and checks apply to each card, including cards that arrive later inside native wrappers (F16). Per-change work covers only what was added; immutable per-element facts are cached in a `WeakMap`.
+19. **Measure cheaply.** Memory is checked with counters (node count, JS heap, collection sizes) over long sessions and repeated transitions; growth must level off. No heavy diagnostics (heap snapshots, bursts of page loads) on the user's live tabs.
+
 ## 3. Transition catalogue
 
 Every feature spec marks which rows apply. "Expected" is what the user must see; the probe is `probe-timeline` (real clicks, foreground tab) unless stated.
@@ -79,6 +88,8 @@ Every feature spec marks which rows apply. "Expected" is what the user must see;
 | T14 | Tab in the background, then foregrounded | Work resumes; no false errors from throttling (F15). |
 | T15 | Desktop vs mobile layout, light vs dark | Same behaviour; controls present in both. |
 | T16 | Old Reddit (`old.reddit.com`) | Feature stays off unless the spec says otherwise. |
+| T17 | Long session: scroll a sparse filter for several minutes, or repeat a transition many times | Node count and JS heap level off at the spec's bound and drop after leaving the view; no unbounded parked nodes (F17). Probe: counters before, during and after. |
+| T18 | Content arrives inside a native wrapper while a filter is active, including a filter changed mid-load | Every card in the wrapper is judged on its own; no leaks, no lost matches; changing the filter re-judges loaded cards once (F16). |
 
 ## 4. How a spec uses this
 
@@ -88,3 +99,6 @@ A feature spec must include:
 2. **Lifecycle audit**: for each injected element, its creator, its remover and the triggers (route events, observers, settings, timers).
 3. **Acceptance checks for transitions**: one per applicable row, stated as a timeline (for example "0–N ms: our rows visible; post appears; rows gone in the same frame").
 4. **Where we lag**: the honest list of limits users will hit, with the wording the UI uses for each.
+5. **Performance and memory**: what grows, its bound and why, behaviour at the bound, cost per mutation and per scrolled page, and the measured counters with their date (rules 17–19, T17).
+
+After any edit to a feature, update its spec (parity, limits, transitions, measured numbers, date) in the same commit as the implementation.

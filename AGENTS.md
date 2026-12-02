@@ -28,6 +28,20 @@ For extension changes, Claude Code agents use the `verify-loop` skill (`.claude/
 - Treat `extension/manifest.json` as the extension version source of truth. Synchronize only current runtime/display version references, the current release notes, and packaging paths. Preserve historical version references and independent tooling/package versions.
 - Make coherent implementation commits with relevant tests first. Then run the full suite and verify archive integrity and source/stable-folder byte equality before committing release metadata. Small edits may rebuild the same-version local export with updated validation; do not replace published release assets or tags without authorization.
 
+## Performance, memory and transitions
+
+Every new feature, edit, fix and audit starts from this list, not only from the settled happy path. Audits check existing code against the same list.
+
+- **Bound everything that grows** with the page, the session or user activity (maps, queues, caches, parked or hidden nodes). State the bound, why it fits the workload and what happens at it. Size and pace it against its producers and consumers so nothing is evicted before it is used. Keep entries small (an id or hash, not full text or nodes).
+- **Hidden DOM still costs memory**, and hidden items take no space, so infinite scroll keeps loading behind a sparse filter. Plan for that growth.
+- **Release on teardown:** disconnect observers, clear timers and listeners, and drop references to detached nodes when a view, route or setting ends.
+- **Never assume Reddit's markup shape.** Re-measure wrappers and nesting before relying on them; one wrapper may hold many unrelated items, so judge each item.
+- **Per-change work is proportional to what changed:** handle added nodes only, cache immutable per-element facts in a `WeakMap`, never rescan the page per mutation.
+- **Events crossing shadow DOM** are retargeted; use `event.composedPath()`, cover every input path (pointer, touch, keyboard shortcuts), and prefer a robust proof over a single fragile signal.
+- **Check memory** over long sessions and repeated transitions with cheap counters (node count, JS heap, collection sizes); growth must level off. No heavy diagnostics (heap snapshots, bursts of page loads) on the user's live tabs; ask first.
+- **Transitional states are part of the feature:** loading, partially loaded, empty, error, change mid-load, Back/Forward, reload and account change (`docs/interaction-lifecycle-contract.md`).
+- **Specs stay current.** A new feature starts with its spec in `docs/`. After any edit to a feature, update its spec (parity, limits, transitions, measured numbers, date) in the same commit as the implementation.
+
 ## Live testing
 
 - **Signed-in Playwright only:** `node scripts/live/browser.mjs run <probe.mjs> [--url …] [--phone]` (or `open`). It launches Chrome Dev on the repo's signed-in `.chrome-dev-profile/` with Playwright's `launchPersistentContext`, headed on a private Xvfb display (`:97`), and loads `artifacts/reddit-chat-search/` fresh each launch. Run `npm run package` first.
