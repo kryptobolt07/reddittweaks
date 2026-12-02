@@ -1706,3 +1706,109 @@ test('a preview holds Reddit’s player muted (out of its volume sync) and hands
  a.dispatchEvent(new W.MouseEvent('pointerdown',{bubbles:true,composed:true}));
  assert.equal(a.forceMuted,true);
 });
+
+test('stale YouTube players are pruned after lite-youtube virtualization rebuild so preview re-activates cleanly',async t=>{
+ const {W}=setup(t,{url:'https://www.reddit.com/r/videos/'});
+ const embed=W.document.createElement('shreddit-embed');embed.setAttribute('providername','YouTube');
+ const root=embed.attachShadow({mode:'open'});
+ W.document.body.append(embed);
+ const makeLite=()=>{
+  const lite=W.document.createElement('lite-youtube');
+  const calls=[];let frame=null;
+  const player={
+   mute(){calls.push('mute');},playVideo(){calls.push('play');},pauseVideo(){calls.push('pause');},
+   isMuted:()=>true,getPlayerState:()=>2,getIframe:()=>frame
+  };
+  lite.activate=()=>{lite.classList.add('lyt-activated');frame=W.document.createElement('iframe');lite.append(frame);};
+  lite.getYTPlayer=async()=>player;
+  return {lite,calls,player};
+ };
+ const first=makeLite();root.append(first.lite);
+ embed.dataset.rtEmbedPreview='on';
+ embed.dispatchEvent(new W.Event('rt-embed-preview',{bubbles:true,cancelable:true}));
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(first.calls,['mute','play']);
+ // Reddit virtualizes & rebuilds lite-youtube inside the same shreddit-embed host.
+ first.lite.remove();
+ const second=makeLite();root.append(second.lite);
+ embed.dataset.rtEmbedPreview='on';
+ embed.dispatchEvent(new W.Event('rt-embed-preview',{bubbles:true,cancelable:true}));
+ await new Promise(r=>setImmediate(r));
+ assert.equal(second.lite.classList.contains('lyt-activated'),true,'re-activates fresh lite-youtube');
+ assert.deepEqual(second.calls,['mute','play'],'drives the new player instead of stale reference');
+});
+
+test('feed YouTube embed never arms Reddit auto-reactivation and clears hasActivatedYouTubePlayer on pause, stop, disconnect and reconnect',async t=>{
+ const {W}=setup(t,{intersection:true,url:'https://www.reddit.com/r/videos/',before:win=>{
+  win.customElements.define('shreddit-embed',class extends win.HTMLElement{
+   setupLoadObserver(){this.loadObserver=new win.IntersectionObserver(()=>{},{rootMargin:'200px'});}
+   pausePlayback(){this.pausedCalls=(this.pausedCalls || 0)+1;}
+   disconnectedCallback(){this.pausePlayback();}
+  });
+ }});
+ const post=W.document.createElement('shreddit-post');post.id='t3_feed1';W.document.body.append(post);
+ const embed=post.appendChild(W.document.createElement('shreddit-embed'));
+ embed.setAttribute('providername','YouTube');
+ const lite=W.document.createElement('lite-youtube');embed.liteYoutubeElement=lite;
+ const own={muted:false,playing:false};
+ const player={isMuted:()=>own.muted,mute(){own.muted=true;},unMute(){own.muted=false;},playVideo(){own.playing=true;},pauseVideo(){own.playing=false;},getPlayerState:()=>own.playing?1:2};
+ lite.activate=()=>lite.classList.add('lyt-activated');lite.getYTPlayer=async()=>player;
+ embed.dataset.rtEmbedPreview='on';
+ embed.dispatchEvent(new W.Event('rt-embed-preview',{bubbles:true,cancelable:true}));
+ await new Promise(r=>setImmediate(r));
+ assert.equal(Boolean(embed.hasActivatedYouTubePlayer),false,'feed preview never arms Reddit auto-reactivation');
+ // Simulate Reddit native click having set hasActivatedYouTubePlayer=true; rt-embed-pause freezes WITHOUT unmuting and clears it.
+ embed.hasActivatedYouTubePlayer=true;
+ delete embed.dataset.rtEmbedPreview;
+ assert.equal(embed.dispatchEvent(new W.Event('rt-embed-pause',{bubbles:true,cancelable:true})),false);
+ assert.equal(own.playing,false);
+ assert.equal(own.muted,true,'pause freezes without unmuting');
+ assert.equal(embed.hasActivatedYouTubePlayer,false);
+ // rt-embed-stop also clears hasActivatedYouTubePlayer on feed embeds.
+ embed.hasActivatedYouTubePlayer=true;
+ embed.dispatchEvent(new W.Event('rt-embed-stop',{bubbles:true}));
+ assert.equal(embed.hasActivatedYouTubePlayer,false);
+ // Disconnecting a feed YouTube embed (pausePlayback invoked by disconnectedCallback) clears hasActivatedYouTubePlayer.
+ embed.hasActivatedYouTubePlayer=true;
+ embed.remove();
+ assert.equal(embed.hasActivatedYouTubePlayer,false);
+ assert.equal(embed.pausedCalls,1);
+ // Reconnecting an unactivated feed YouTube embed (setupLoadObserver) also clears stale hasActivatedYouTubePlayer.
+ lite.classList.remove('lyt-activated');embed.hasActivatedYouTubePlayer=true;
+ post.append(embed);embed.setupLoadObserver();
+ assert.equal(embed.hasActivatedYouTubePlayer,false);
+});
+
+test('YouTube onStateChange dispatches rt-embed-paused on pause/end and rt-embed-restore stays paused/muted then yields to preview',async t=>{
+ const {W}=setup(t,{url:'https://www.reddit.com/r/videos/'});
+ const post=W.document.createElement('shreddit-post');post.id='t3_feed2';W.document.body.append(post);
+ const y=ytPage(W,{muted:false,volume:80});
+ post.append(y.embed);
+ let time=0,seeks=[];
+ y.player.getCurrentTime=()=>time;
+ y.player.seekTo=tVal=>{seeks.push(tVal);time=tVal;};
+ const events=[];
+ for(const name of ['rt-embed-playing','rt-embed-paused'])y.embed.addEventListener(name,()=>events.push(name));
+ // Restore on an unactivated lite-youtube at 19.4s, paused & muted.
+ y.embed.dataset.rtStart='19.4';y.embed.dataset.rtMuted='true';y.embed.dataset.rtPaused='true';
+ assert.equal(y.send('rt-embed-restore'),false,'rt-embed-restore handled');
+ y.ready();await y.settle();
+ const params=new URLSearchParams(y.lite.getAttribute('params') || '');
+ assert.equal(params.get('start'),'19');
+ assert.equal(params.get('mute'),'1');
+ assert.equal(params.get('autoplay'),'0');
+ assert.equal(y.own.playing,false,'paused after restore');
+ assert.equal(y.own.muted,true,'muted during paused restore');
+ assert.equal(y.embed.hasActivatedYouTubePlayer,false,'feed restore does not arm Reddit auto-reactivation');
+ // YouTube's internal autoplay=1 fires state 1 at t=0: suppressed, re-seeked, re-paused, NO rt-embed-playing emitted.
+ time=0;y.own.playing=true;y.changed(1);
+ assert.equal(y.own.playing,false,'suppressed unsolicited autoplay');
+ assert.equal(time,19.4,'re-seeked to restored time');
+ assert.deepEqual(events,[],'no spurious rt-embed-playing during paused restore');
+ // Hover preview cancels restore cleanly and plays from restored time.
+ y.start();await y.settle();
+ assert.equal(y.own.playing,true);
+ assert.equal(y.own.muted,true);
+ y.changed(1);y.changed(2);y.changed(0);
+ assert.deepEqual(events,['rt-embed-playing','rt-embed-paused','rt-embed-paused']);
+});

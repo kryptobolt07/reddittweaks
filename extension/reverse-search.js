@@ -47,23 +47,38 @@
       this.inMenu = false;
       this.onLens = false;
       this.lens = false;
+      this.configured = false;
       this.settings = {};
       this.openTab = openTab;
       this.popup = null;
+      this.sheet = null;
       this.frame = 0;
       this.onMenu = event => this.handleMenu(event);
       this.onScroll = () => { if (this.lens) { clearTimeout(this.timer); this.timer = setTimeout(() => this.syncLenses(), 300); } };
+      this.onRoute = () => { if (this.sheet) this.close(false); if (this.lens) this.schedule(); };
       if (observe) {
         document.addEventListener('pointerdown', this.onMenu, true);
         document.addEventListener('keydown', this.onMenu, true);
         window.addEventListener('scroll', this.onScroll, { passive: true });
+        window.addEventListener('popstate', this.onRoute);
+        document.addEventListener('reddit:route', this.onRoute);
         globalThis.RTCore?.observer?.subscribe(({ added }) => {
           if (this.lens && added?.some(node => node.matches?.('shreddit-post') || node.querySelector?.('shreddit-post') || node.closest?.('shreddit-post'))) this.schedule();
         });
+        if (typeof MutationObserver === 'function') {
+          this.blurObserver = new MutationObserver(records => {
+            if (this.lens && records.some(r => r.target?.closest?.('shreddit-post'))) this.schedule();
+          });
+          this.blurObserver.observe(document.documentElement || document, { attributes: true, subtree: true, attributeFilter: ['blurred'] });
+        }
       }
     }
 
     configure(settings) {
+      const prevInMenu = this.inMenu;
+      const prevOnLens = this.onLens;
+      const first = !this.configured;
+      this.configured = true;
       this.settings = settings || {};
       this.enabled = this.settings.reverseImageSearch === true && providersFor(this.settings).length > 0;
       // Where the list opens from: the ⋯ menu, the lens, or both.
@@ -72,10 +87,19 @@
       this.onLens = this.enabled && entry !== 'menu';
       // Visual search draws the same lens; only one of the two does.
       this.lens = this.onLens && !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
-      if (!this.enabled) this.close(false);
+      if (!this.enabled || (prevInMenu && !this.inMenu) || (prevOnLens && !this.onLens)) this.close(false);
       if (!this.inMenu) for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) { const slot = item.closest('[slot="devvit-context-actions"]'); item.remove(); if (slot) MenuDOM?.reconcile?.(slot); }
       if (this.lens) this.schedule();
-      else for (const btn of document.querySelectorAll('[data-rt-ui="reverse-lens"]')) btn.remove();
+      else {
+        for (const btn of document.querySelectorAll('[data-rt-ui="reverse-lens"]')) {
+          const box = btn.parentElement;
+          btn.remove();
+          if (box && !box.querySelector(':scope > .rt-vs-media-lens')) delete box.dataset.rtLensHost;
+        }
+      }
+      if (first || this.inMenu !== prevInMenu) {
+        globalThis.RTVisualSearchInstance?.syncPostMenus?.();
+      }
     }
 
     schedule() {
@@ -93,10 +117,18 @@
       for (const post of document.querySelectorAll('shreddit-post')) {
         const box = post.querySelector('[slot="post-media-container"]')?.firstElementChild;
         const existing = post.querySelector('[data-rt-ui="reverse-lens"]');
-        if (!box || !this.usable(post)) { existing?.remove(); continue; }
+        if (!box || !this.usable(post)) {
+          if (existing) {
+            const parent = existing.parentElement;
+            existing.remove();
+            if (parent && !parent.querySelector(':scope > .rt-vs-media-lens')) delete parent.dataset.rtLensHost;
+          }
+          continue;
+        }
         if (existing) continue;
         const media = Visual.extractPostMedia(post);
-        if (!media.postId || !(media.fallbackImageUrl || media.embed) || getComputedStyle(box).position === 'static') continue;
+        if (!media.postId || !(media.fallbackImageUrl || media.embed)) continue;
+        if (getComputedStyle(box).position === 'static') box.dataset.rtLensHost = '';
         const btn = make('button', 'rt-vs-media-lens');
         btn.type = 'button';
         btn.dataset.rtUi = 'reverse-lens';
@@ -176,18 +208,23 @@
     }
 
     // What this post's picture can be searched with. The frame is the one on screen now, not when the row is pressed.
-    choices(post, { visual = false } = {}) {
+    choices(post, { visual = false, held = null } = {}) {
       const media = Visual.extractPostMedia(post), instance = globalThis.RTVisualSearchInstance;
+      const snap = held || Visual.snapshotPost?.(post) || null;
       // A video Reddit plays itself, or an embedded player whose frame the extension can ask for.
-      const played = Boolean(Visual.playedVideo(post) || Visual.embedFrame?.(post)), frame = played ? Visual.captureFrame(post) : null;
+      const played = Boolean(snap?.played);
+      const canFrame = played && Boolean(Visual.playedVideo(post) || Visual.embedFrame?.(post));
+      let resolvedFrame = null;
+      const frame = canFrame ? Visual.captureFrame(post).then(found => (resolvedFrame = found)) : null;
       const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
-      const mode = played && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off' ? 'manual' : 'off';
+      const mode = canFrame && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off' ? 'manual' : 'off';
+      const snapWith = found => Visual.mergeSnap ? Visual.mergeSnap(snap, found) : snap;
       // The finished picture is handed over, not a promise of one: Firefox's clipboard takes only that. Its frame is read
       // when the list opens, so the copy still comes from the press.
       const copy = async () => {
         try {
           const found = await frame;
-          if (!found) return false;
+          if (!found?.url) return false;
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': await toPng(found.url) })]);
           return true;
         } catch { return false; }
@@ -196,12 +233,12 @@
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
         // The frame's mark is Copy frame's with Visual search's viewfinder and lens on it; the thumbnail keeps the plain lens. Their full
         // names say which to screen readers and on hover.
-        if (played) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
+        if (canFrame) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
           const at = location.href, found = await frame;
-          if (!found) this.say('This frame could not be read, so its thumbnail is searched.');
-          if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found));
+          if (!found?.url) this.say('This frame could not be read, so its thumbnail is searched.');
+          if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found), post, snapWith(found));
         } });
-        list.push({ label: played ? 'Thumbnail' : 'Visual search', name: played ? 'Visual search: thumbnail' : '', lens: 'lens', run: () => instance.searchFromPost(media) });
+        list.push({ label: canFrame ? 'Thumbnail' : 'Visual search', name: canFrame ? 'Visual search: thumbnail' : '', lens: 'lens', run: () => instance.searchFromPost(media, post, snapWith(resolvedFrame)) });
       }
       for (const provider of providersFor(this.settings)) {
         list.push({ label: provider.name, site: provider.key, run: async () => {
@@ -225,12 +262,38 @@
       if (!this.enabled || !post?.isConnected) return false;
       if (this.popup?.anchor === anchor) { this.close(true); return true; }
       this.close(false);
-      // A played video stops on the frame the list is for.
-      Visual.holdFrame?.(post);
-      const { list, title } = this.choices(post, options);
+      // A played video stops on the frame the list is for, and stays exposed while the list is open.
+      const held = Visual.holdFrame?.(post, { keepMenuOpen: true }) || null;
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (held) Visual.releaseHold?.(post);
+      };
+      const { list, title } = this.choices(post, { ...options, held });
       const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20, item.lens) : icon(item.copy ? 'collection' : 'search', 20);
       if (isPhone() && Sheet) {
-        Sheet.open({ title, returnFocus: anchor, build: (body, ui) => {
+        let handle = null;
+        const gone = () => this.close(false);
+        const cleanup = () => {
+          window.removeEventListener('popstate', gone);
+          document.removeEventListener('reddit:route', gone);
+          if (this.sheet === entry) this.sheet = null;
+          release();
+        };
+        const entry = {
+          close: () => {
+            const h = handle;
+            handle = null;
+            if (h?.close) h.close();
+            else Sheet.close?.();
+            cleanup();
+          }
+        };
+        window.addEventListener('popstate', gone);
+        document.addEventListener('reddit:route', gone);
+        this.sheet = entry;
+        handle = Sheet.open({ title, returnFocus: anchor, onClose: cleanup, build: (body, ui) => {
           for (const item of list) {
             const el = ui.row({ label: item.label, icon: lead(item), onSelect: item.run });
             if (item.name) el?.setAttribute?.('aria-label', item.name);
@@ -302,6 +365,7 @@
         window.removeEventListener('resize', place);
         window.removeEventListener('popstate', gone);
         document.removeEventListener('reddit:route', gone);
+        release();
       } };
       place();
       rows[0]?.focus({ preventScroll: true });
@@ -309,6 +373,11 @@
     }
 
     close(restore) {
+      const sheet = this.sheet;
+      if (sheet) {
+        this.sheet = null;
+        sheet.close();
+      }
       const popup = this.popup;
       if (!popup) return;
       this.popup = null;

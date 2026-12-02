@@ -1246,11 +1246,15 @@ dialog.rt-vs-viewer::backdrop {
 }
 
 /* Lens on Reddit's own media (opt-in): top left of the picture or player, on hover with a mouse, always on touch. */
+[data-rt-lens-host] {
+  position: relative;
+}
+
 .rt-vs-media-lens {
   position: absolute;
   top: 8px;
   inset-inline-start: 8px;
-  z-index: 5;
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1392,7 +1396,7 @@ img.rt-reverse-icon {
   .rt-vs-header-btn,
   #search-results-page-tab-visual,
   [data-rt-ui="native-media-expand"],
-  [data-rt-ui="visual-media-lens"] {
+  .rt-vs-media-lens {
     touch-action: manipulation;
   }
 

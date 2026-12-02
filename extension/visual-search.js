@@ -483,10 +483,21 @@
     });
   }
   // An embedded player the extension's own script runs in (Direct embed controls): it can read its frame, the page can't.
+  // Search light/shadow roots of shreddit-embed, lite-youtube, and lite-vimeo.
+  function findEmbedIframe(embed) {
+    if (!embed) return null;
+    const sr = embed.shadowRoot;
+    const lite = sr?.querySelector('lite-youtube, lite-vimeo') || embed.querySelector('lite-youtube, lite-vimeo');
+    return sr?.querySelector('iframe[src]') ||
+      lite?.shadowRoot?.querySelector('iframe[src]') ||
+      lite?.querySelector('iframe[src]') ||
+      embed.querySelector('iframe[src]') || null;
+  }
   function embedFrame(root) {
     const embed = root?.matches?.('shreddit-embed') ? root : root?.querySelector?.('shreddit-embed');
-    const frame = embed && (embed.shadowRoot?.querySelector('iframe[src]') || embed.querySelector('iframe[src]'));
-    const origin = frame && globalThis.RTEmbedHosts?.playerOrigin?.(frame.getAttribute('src'));
+    const frame = findEmbedIframe(embed);
+    if (!frame || frame.dataset.rtParked === '1') return null;
+    const origin = globalThis.RTEmbedHosts?.playerOrigin?.(frame.getAttribute('src'));
     return origin && frame.contentWindow && frame.dataset.rtDirect === 'true' ? { frame, origin } : null;
   }
   function askEmbedFrame({ frame, origin }) {
@@ -497,7 +508,15 @@
         const data = event.data;
         if (event.source !== frame.contentWindow || event.origin !== origin || data?.rtMedia !== 'frame-data' || data.id !== id) return;
         const time = Number(data.time);
-        done(typeof data.url === 'string' && data.url.startsWith('data:image/jpeg;base64,') && data.url.length < 4_000_000 && Number.isFinite(time) ? { url: data.url, time } : null);
+        const url = typeof data.url === 'string' && data.url.startsWith('data:image/jpeg;base64,') && data.url.length < 4_000_000 ? data.url : '';
+        // Even when a cross-origin <video> taints canvas (no url), keep its playback time for Back restoration.
+        if (!Number.isFinite(time) || time < 0 || (!url && !(time > 0.05))) { done(null); return; }
+        done({
+          url,
+          time,
+          ...(typeof data.paused === 'boolean' ? { paused: data.paused } : {}),
+          ...(typeof data.muted === 'boolean' ? { muted: data.muted } : {})
+        });
       };
       const timer = setTimeout(() => done(null), 2500);
       window.addEventListener('message', listen);
@@ -519,16 +538,86 @@
     }
     return null;
   }
-  const withFrame = (media, frame) => frame ? { ...media, fallbackImageUrl: frame.url, part: 'f' + Math.round(frame.time * 1000).toString(36) } : media;
+  const withFrame = (media, frame) => frame?.url && Number.isFinite(frame.time)
+    ? { ...media, fallbackImageUrl: frame.url, part: 'f' + Math.round(frame.time * 1000).toString(36) }
+    : media;
+
+  // Read-only playback snapshot for a post's native video, YouTube embed, or direct/protocol embed.
+  // Coordinates with RTVideoControlInstance when available, with a passive fallback when absent.
+  function snapshotPost(post) {
+    if (!post) return null;
+    const vc = globalThis.RTVideoControlInstance;
+    if (typeof vc?.snapshotPostMedia === 'function') {
+      return vc.snapshotPostMedia(post) || null;
+    }
+    const played = playedVideo(post);
+    if (played) {
+      return { kind: 'native', played: true, time: played.video.currentTime, paused: played.video.paused, muted: played.video.muted };
+    }
+    const yt = post.querySelector?.('shreddit-embed[providername="YouTube"]');
+    if (yt) {
+      yt.dispatchEvent(new Event('rt-embed-snapshot', { bubbles: true }));
+      const st = yt.dataset.rtEmbedState;
+      const t = Number(yt.dataset.rtEmbedTime);
+      if (st && Number.isFinite(t) && t >= 0) {
+        const playing = st === 'playing';
+        return { kind: 'youtube', played: playing || t > 0.05, time: t, paused: !playing, muted: yt.dataset.rtEmbedMuted !== 'false' };
+      }
+    }
+    if (!vc && embedFrame(post)) {
+      return { kind: 'embed', played: true, time: NaN, paused: false };
+    }
+    return null;
+  }
+
+  function mergeSnap(snap, frame) {
+    if (!snap && !frame) return null;
+    const base = snap || { kind: 'embed', played: true, paused: true, wasPlaying: true };
+    return {
+      ...base,
+      ...(Number.isFinite(frame?.time) && frame.time >= 0 ? { time: frame.time } : {}),
+      ...(typeof frame?.muted === 'boolean' && typeof base.muted !== 'boolean' ? { muted: frame.muted } : {})
+    };
+  }
 
   // A search from a video holds it on the frame being searched: the frame on screen stays the one sent.
-  function holdFrame(post) {
+  // Returns a pre-pause snapshot when media was played, or null otherwise.
+  function holdFrame(post, { keepMenuOpen = false } = {}) {
+    if (!post) return null;
+    const vc = globalThis.RTVideoControlInstance;
+    if (typeof vc?.holdPostMedia === 'function') {
+      const held = vc.holdPostMedia(post, { keepMenuOpen });
+      return held ? { ...held, wasPlaying: typeof held.wasPlaying === 'boolean' ? held.wasPlaying : !held.paused, paused: true } : null;
+    }
     const played = playedVideo(post);
-    if (played) { if (!played.video.paused) played.video.pause(); return true; }
+    if (played) {
+      const snap = { kind: 'native', played: true, time: played.video.currentTime, paused: true, wasPlaying: !played.video.paused, muted: played.video.muted };
+      if (!played.video.paused) played.video.pause();
+      return snap;
+    }
+    const yt = post.querySelector?.('shreddit-embed[providername="YouTube"]');
+    if (yt) {
+      yt.dispatchEvent(new Event('rt-embed-snapshot', { bubbles: true }));
+      const st = yt.dataset.rtEmbedState;
+      const t = Number(yt.dataset.rtEmbedTime);
+      if (st && Number.isFinite(t) && (st === 'playing' || t > 0.05)) {
+        const snap = { kind: 'youtube', played: true, time: t, paused: true, wasPlaying: st === 'playing', muted: yt.dataset.rtEmbedMuted !== 'false' };
+        if (yt.dispatchEvent(new Event('rt-embed-pause', { bubbles: true, cancelable: true }))) {
+          const inside = embedFrame(post);
+          if (inside) { try { inside.frame.contentWindow.postMessage({ rtMedia: 'pause', freeze: true }, inside.origin); } catch {} }
+        }
+        return snap;
+      }
+    }
     const embed = embedFrame(post);
-    if (!embed) return false;
-    try { embed.frame.contentWindow.postMessage({ rtMedia: 'pause' }, embed.origin); } catch {}
-    return true;
+    if (!embed) return null;
+    try { embed.frame.contentWindow.postMessage({ rtMedia: 'pause', freeze: true }, embed.origin); } catch {}
+    return { kind: 'embed', played: true, time: NaN, paused: true, wasPlaying: true };
+  }
+
+  function releaseHold(post) {
+    if (!post) return;
+    try { globalThis.RTVideoControlInstance?.releasePostMediaHold?.(post); } catch {}
   }
 
   // The video a search started from, where it was and whether it played: Back to its page puts it there again.
@@ -536,22 +625,70 @@
   const PLAYER_MS = 30 * 60 * 1000;
   const PLAYER_WAIT_MS = 10000;
   const PLAYER_HOLD_MS = 3000;
-  // Media names a post without its t3_ prefix.
-  const postById = id => {
-    const key = String(id || '').replace(/^t3_/i, '');
-    return /^[a-z0-9]+$/i.test(key) ? document.querySelector(`shreddit-post[id="t3_${key}" i], shreddit-post[id="${key}" i]`) : null;
-  };
-  function rememberPlayer(media) {
+  const normReturnUrl = href => {
     try {
-      const post = media?.postId && postById(media.postId);
-      const played = post && playedVideo(post);
-      const part = String(media?.part || '');
-      const time = played ? played.video.currentTime : /^f[0-9a-z]+$/.test(part) ? parseInt(part.slice(1), 36) / 1000 : NaN;
+      const u = new URL(href, location.origin);
+      const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') : u.pathname;
+      return path + u.search;
+    } catch {
+      return String(href || '');
+    }
+  };
+  const sameReturnUrl = (a, b) => Boolean(a && b) && normReturnUrl(a) === normReturnUrl(b);
+  function isVisiblePost(post) {
+    if (!post?.isConnected) return false;
+    if (post.hidden || post.closest('[hidden], [data-rt-visual-hidden], [data-rt-profile-handoff]')) return false;
+    if (typeof post.checkVisibility === 'function') {
+      try { if (!post.checkVisibility({ visibilityProperty: true })) return false; } catch {}
+    } else if (globalThis.getComputedStyle?.(post)?.display === 'none') {
+      return false;
+    }
+    return true;
+  }
+  // Media names a post without its t3_ prefix. Prefer the visible detail post on post pages and feed post on feeds.
+  function postById(id) {
+    const key = String(id || '').replace(/^t3_/i, '');
+    if (!/^[a-z0-9]+$/i.test(key)) return null;
+    const all = [...document.querySelectorAll(`shreddit-post[id="t3_${key}" i], shreddit-post[id="${key}" i], shreddit-post[post-id="t3_${key}" i], shreddit-post[post-id="${key}" i]`)];
+    const pool = all.filter(isVisiblePost);
+    if (!pool.length) return null;
+    if (pool.length === 1) return pool[0];
+    if (/\/comments\/[a-z0-9]+/i.test(location.pathname)) {
+      return pool.find(p => p.getAttribute('view-context') === 'CommentsPage') ||
+        pool.find(p => !p.closest('shreddit-feed')) ||
+        pool[0];
+    }
+    return pool.find(p => p.getAttribute('view-context') !== 'CommentsPage' && Boolean(p.closest('shreddit-feed'))) ||
+      pool.find(p => p.getAttribute('view-context') !== 'CommentsPage') ||
+      pool[0];
+  }
+  function rememberPlayer(media, post = null, snap = null) {
+    try {
+      const target = post?.isConnected ? post : (media?.postId ? postById(media.postId) : null);
       // A search from Visual search's own results leaves the feed's video as it was saved.
-      if (!post) return;
-      if (!Number.isFinite(time)) { sessionStorage.removeItem(PLAYER_KEY); return; }
-      // A search holds the video first, so one read from its frame was paused there.
-      sessionStorage.setItem(PLAYER_KEY, JSON.stringify({ url: urlKey(), postId: media.postId, time, paused: played ? played.video.paused : true, at: Date.now() }));
+      if (!target) return;
+      const current = snap || snapshotPost(target);
+      const part = String(media?.part || '');
+      const partTime = /^f[0-9a-z]+$/.test(part) ? parseInt(part.slice(1), 36) / 1000 : NaN;
+      const time = Number.isFinite(current?.time) && current.time >= 0 ? current.time : partTime;
+      if (!Number.isFinite(time) || time < 0 || (current && current.played === false && !Number.isFinite(partTime))) {
+        sessionStorage.removeItem(PLAYER_KEY);
+        return;
+      }
+      const kind = current?.kind || (playedVideo(target) ? 'native' : target.querySelector?.('shreddit-embed[providername="YouTube"]') ? 'youtube' : target.querySelector?.('shreddit-embed') ? 'embed' : 'native');
+      const wasPlaying = typeof current?.wasPlaying === 'boolean' ? current.wasPlaying : (current ? !current.paused : true);
+      const paused = typeof current?.paused === 'boolean' ? current.paused : true;
+      const muted = typeof current?.muted === 'boolean' ? current.muted : true;
+      sessionStorage.setItem(PLAYER_KEY, JSON.stringify({
+        url: urlKey(),
+        postId: media.postId,
+        kind,
+        time,
+        wasPlaying,
+        paused,
+        muted,
+        at: Date.now()
+      }));
     } catch {}
   }
   function savedPlayer() {
@@ -561,39 +698,48 @@
     if (!(Date.now() - saved.at < PLAYER_MS)) { try { sessionStorage.removeItem(PLAYER_KEY); } catch {} return null; }
     return saved;
   }
-  // Reddit draws the player again on Back and may start it from the beginning: for a moment it is put back each time,
+  // Passive fallback when video-control.js is not loaded: put the video back where it was for a moment
   // unless the viewer presses or types first.
-  function restoreNative(video, saved) {
+  function restoreNative(video, saved, onDone = null) {
     const end = performance.now() + PLAYER_HOLD_MS;
     let acted = false;
-    const act = () => { acted = true; };
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clearTimeout(timer);
+      for (const type of events) video.removeEventListener(type, place);
+      for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, act, true);
+      try { onDone?.(); } catch {}
+    };
+    const act = () => { acted = true; cleanup(); };
     const place = () => {
       if (acted || performance.now() > end) return;
       const time = Number.isFinite(video.duration) ? Math.min(saved.time, Math.max(0, video.duration - 0.1)) : saved.time;
       if (Math.abs(video.currentTime - time) > 0.25) video.currentTime = time;
-      if (saved.paused && !video.paused) video.pause();
+      if (saved.paused !== false) {
+        if (!video.paused) video.pause();
+      } else if (video.paused) {
+        video.play?.()?.catch?.(() => {});
+      }
     };
-    const events = ['play', 'playing', 'loadedmetadata', 'seeked'];
+    const events = ['play', 'playing', 'loadedmetadata', 'loadeddata', 'canplay', 'seeked'];
     for (const type of events) video.addEventListener(type, place);
     for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, act, { capture: true, once: true });
-    setTimeout(() => {
-      for (const type of events) video.removeEventListener(type, place);
-      for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, act, true);
-    }, PLAYER_HOLD_MS);
+    const timer = setTimeout(cleanup, PLAYER_HOLD_MS);
     place();
   }
-  // An embedded player is moved there through its own script, and held there once it reports playing.
+  // Passive fallback when video-control.js is not loaded: seek the direct embed cleanly without locking sound/holding.
   function restoreEmbed({ frame, origin }, saved) {
-    try { frame.contentWindow.postMessage({ rtMedia: 'resume', time: saved.time, muted: true }, origin); } catch { return; }
-    if (!saved.paused) return;
-    const done = () => { clearTimeout(timer); window.removeEventListener('message', listen); };
-    const listen = event => {
-      if (event.source !== frame.contentWindow || event.origin !== origin || !['play', 'progress'].includes(event.data?.rtMedia)) return;
-      done();
-      try { frame.contentWindow.postMessage({ rtMedia: 'pause' }, origin); } catch {}
-    };
-    const timer = setTimeout(done, PLAYER_HOLD_MS * 2);
-    window.addEventListener('message', listen);
+    try {
+      frame.contentWindow.postMessage({
+        rtMedia: 'seek',
+        time: saved.time,
+        paused: saved.paused !== false,
+        muted: saved.muted !== false,
+        restore: true
+      }, origin);
+    } catch {}
   }
 
   class VisualSearchController {
@@ -619,6 +765,12 @@
       this.postScrollTimer = 0;
       this.progressTimer = 0;
       this.progressBar = null;
+      this.restoreTimer = 0;
+      this.restoreToken = 0;
+      this.restoreState = null;
+      this.leavingToVisual = '';
+      this.leavingTimer = 0;
+      this.reverseSig = '';
       this.queued = false;
       this.queuedFrame = false;
 
@@ -684,6 +836,13 @@
       this.onDocPaste = event => this.handlePaste(event);
       this.onVisibility = () => this.handleVisibility();
       this.onRoute = event => this.handleRoute(event);
+      this.onPageShow = event => {
+        if (!event?.persisted || this.dead || !this.enabled || Model.parseVisualUrl(location.href)?.active) return;
+        this.leavingToVisual = '';
+        clearTimeout(this.leavingTimer);
+        this.leavingTimer = 0;
+        this.restorePlayer();
+      };
       this.onPlayerMessage = event => this.handlePlayerMessage(event);
       this.onMediaChange = () => {
         this.closeDropdown();
@@ -735,6 +894,7 @@
       document.addEventListener('reddit:route', this.onRoute);
       window.addEventListener('message', this.onPlayerMessage);
       window.addEventListener('popstate', this.onRoute);
+      window.addEventListener('pageshow', this.onPageShow);
       globalThis.navigation?.addEventListener('currententrychange', this.onRoute);
       window.addEventListener('scroll', this.onScrollPause, { passive: true });
       for (const evt of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
@@ -743,7 +903,7 @@
 
       if (observe) {
         this.observer = new MutationObserver(records => this.handleMutations(records));
-        this.observer.observe(document.documentElement || document, { childList: true, subtree: true });
+        this.observer.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, attributeFilter: ['blurred'] });
 
         const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
         const storage = (globalThis.browser || globalThis.chrome)?.storage;
@@ -762,7 +922,7 @@
       }
 
       // A Back that loads the page afresh still finds the video where it was.
-      this.ready = this.loadSettings().then(() => { if (this.enabled && !Model.parseVisualUrl(location.href)?.active) this.restorePlayer(); });
+      this.ready = this.loadSettings().then(() => { if (!this.dead && this.enabled && !Model.parseVisualUrl(location.href)?.active) this.restorePlayer(); });
     }
 
     applySettings(raw) {
@@ -775,6 +935,14 @@
       this.clickChoice = { visualClick: s.visualClick || 'post', clickAudio: s.clickAudio || 'muted', videoOpenPost: s.videoOpenPost || 'default' };
       if (this.hoveredPreview && !this.hoveredPreview.manual && this.previewMode(this.hoveredPreview.media) === 'none') this.stopVideoPreview();
       this.reverseSettings = s;
+      const revProviders = globalThis.RTReverseSites?.PROVIDERS || [];
+      const nextReverseSig = [
+        s.reverseImageSearch === true ? '1' : '0',
+        ['menu', 'lens'].includes(s.reverseEntry) ? s.reverseEntry : 'both',
+        ...revProviders.map(p => (typeof s[p.setting] === 'boolean' ? s[p.setting] : p.on) ? '1' : '0')
+      ].join(':');
+      const reverseChanged = nextReverseSig !== this.reverseSig;
+      this.reverseSig = nextReverseSig;
       const nextLens = nextEnabled && s.visualSearchMediaButton === true;
       const nsfwChanged = (s.visualNsfw === true) !== this.nsfwDefault;
       this.nsfwDefault = s.visualNsfw === true;
@@ -785,7 +953,7 @@
           this.activeKey = '';
         }
       }
-      const changed = nextEnabled !== this.enabled || nextMenu !== this.postMenuEnabled || nextLens !== this.mediaLensEnabled || nsfwChanged;
+      const changed = nextEnabled !== this.enabled || nextMenu !== this.postMenuEnabled || nextLens !== this.mediaLensEnabled || nsfwChanged || reverseChanged;
       this.enabled = nextEnabled;
       this.postMenuEnabled = nextMenu;
       this.mediaLensEnabled = nextLens;
@@ -835,6 +1003,13 @@
       }
       let urgent = false;
       for (const record of records) {
+        if (record.type === 'attributes') {
+          if (record.attributeName === 'blurred' && !record.target?.closest?.('[data-rt-ui]')) {
+            urgent = true;
+            break;
+          }
+          continue;
+        }
         if (record.target?.closest?.('[data-rt-ui]') || MenuDOM?.isMenuMutation?.(record)) continue;
         const nodes = [...record.addedNodes, ...record.removedNodes];
         if (!nodes.length) continue;
@@ -864,17 +1039,51 @@
       }
     }
 
+    cancelRestore() {
+      this.restoreToken++;
+      clearTimeout(this.restoreTimer);
+      this.restoreTimer = 0;
+      const prev = this.restoreState;
+      this.restoreState = null;
+      try { prev?.releasePrepared?.(); } catch {}
+    }
+
+    markLeavingToVisual() {
+      this.leavingToVisual = urlKey();
+      clearTimeout(this.leavingTimer);
+      this.leavingTimer = setTimeout(() => {
+        this.leavingToVisual = '';
+        this.leavingTimer = 0;
+      }, 5000);
+    }
+
     handleRoute(event) {
       if (this.dead || !this.enabled || this.dispatchingRoute) return;
-      if (event?.navigationType === 'replace' && urlKey(location.href) === this.activeKey) {
-        this.lastUrl = location.href;
+      const curUrl = location.href;
+      const curKey = urlKey(curUrl);
+      const prevUrl = this.lastUrl;
+      const prevKey = urlKey(prevUrl);
+      // Reddit's router calls navigation.updateCurrentEntry() right before pushing a new route
+      // (navigationType: null or 'replace' with the same URL). That is departure bookkeeping, not a Back return.
+      if (event?.type === 'currententrychange' && event.navigationType !== 'traverse' && event.navigationType !== 'push' && sameReturnUrl(curKey, prevKey)) {
+        this.lastUrl = curUrl;
         return;
       }
-      const parsed = Model.parseVisualUrl(location.href);
+      if (event?.navigationType === 'replace' && curKey === this.activeKey) {
+        this.lastUrl = curUrl;
+        return;
+      }
+      const parsed = Model.parseVisualUrl(curUrl);
+      const prevParsed = prevUrl ? Model.parseVisualUrl(prevUrl) : null;
       const main = document.querySelector('main');
-      const prevUrl = this.lastUrl;
-      this.lastUrl = location.href;
+      this.lastUrl = curUrl;
+      const departing = Boolean(this.leavingToVisual && sameReturnUrl(this.leavingToVisual, curKey));
+      let isReturn = false;
       if (parsed?.active) {
+        this.leavingToVisual = '';
+        clearTimeout(this.leavingTimer);
+        this.leavingTimer = 0;
+        this.cancelRestore();
         document.documentElement?.setAttribute('data-rt-visual-active', '');
         const isPostMain = Boolean(main?.querySelector?.('shreddit-post[view-context="CommentsPage"]'));
         const cameFromNonSearch = Boolean(prevUrl && !Model.searchScopeFromUrl(prevUrl));
@@ -892,33 +1101,155 @@
           }
         }
       } else {
-        this.restorePlayer();
+        if (!departing) {
+          this.leavingToVisual = '';
+          clearTimeout(this.leavingTimer);
+          this.leavingTimer = 0;
+        }
+        isReturn = !departing && (
+          event?.type === 'popstate' ||
+          event?.navigationType === 'traverse' ||
+          Boolean(prevParsed?.active) ||
+          Boolean(this.host?.isConnected)
+        );
+        if (!isReturn && !departing && !prevParsed?.active && !sameReturnUrl(curKey, prevKey)) {
+          const saved = savedPlayer();
+          if (saved && !sameReturnUrl(saved.url, curKey)) {
+            try { sessionStorage.removeItem(PLAYER_KEY); } catch {}
+          }
+        }
         if (this.holdingOutgoing) this.finishProgress();
         this.waitingForReplacedMain = null;
         this.holdingOutgoing = false;
         clearTimeout(this.waitingTimer);
         this.waitingTimer = 0;
       }
-      if (this.pendingUpload && urlKey() !== this.pendingUpload) this.cancelSearch();
+      if (this.pendingUpload && curKey !== this.pendingUpload) this.cancelSearch();
+      // Sync before restoring so leaving Visual Search marks this.outgoing before restorePlayer inspects the DOM.
       this.sync();
+      if (isReturn) this.restorePlayer();
+      else if (!sameReturnUrl(curKey, prevKey)) this.cancelRestore();
     }
 
     // Back to the page a search started from: its video where it was. Reddit may draw the post a moment later.
     restorePlayer() {
+      if (this.dead) return;
       const saved = savedPlayer();
-      if (!saved || saved.url !== urlKey()) return;
-      try { sessionStorage.removeItem(PLAYER_KEY); } catch {}
+      if (!saved || !sameReturnUrl(saved.url, urlKey())) return;
+      if (this.restoreState && this.restoreState.savedAt === saved.at && this.restoreState.postId === saved.postId && sameReturnUrl(this.restoreState.url, saved.url)) {
+        this.restoreState.tryNow();
+        return;
+      }
+      this.cancelRestore();
+      const token = ++this.restoreToken;
       const until = performance.now() + PLAYER_WAIT_MS;
-      const attempt = () => {
-        if (this.dead || urlKey() !== saved.url) return;
-        const post = postById(saved.postId);
-        const player = post?.querySelector(NATIVE_MEDIA_PLAYER);
-        const video = player?.shadowRoot?.querySelector('video') || post?.querySelector('video');
-        if (video && video.readyState >= 1) { restoreNative(video, saved); return; }
-        const embed = post && embedFrame(post);
-        if (embed) { restoreEmbed(embed, saved); return; }
-        if (performance.now() < until) setTimeout(attempt, 150);
+      const prepared = new WeakSet();
+      const preparedFeed = new Set();
+      const releaseFeedPlayer = player => {
+        if (!player || !preparedFeed.delete(player)) return;
+        try { player.dispatchEvent(new Event('rt-release-feed-preview', { bubbles: true })); } catch {}
       };
+      const releasePrepared = () => {
+        for (const player of [...preparedFeed]) releaseFeedPlayer(player);
+      };
+      const consume = () => {
+        try {
+          const cur = JSON.parse(sessionStorage.getItem(PLAYER_KEY) || 'null');
+          if (cur && cur.at === saved.at && cur.postId === saved.postId) sessionStorage.removeItem(PLAYER_KEY);
+        } catch {}
+      };
+      const done = (keepPrepared = false) => {
+        if (this.restoreToken === token) {
+          clearTimeout(this.restoreTimer);
+          this.restoreTimer = 0;
+          this.restoreState = null;
+        }
+        if (!keepPrepared) releasePrepared();
+      };
+      const state = { savedAt: saved.at, postId: saved.postId, url: saved.url, running: false, tryNow: null, releasePrepared };
+      const attempt = () => {
+        if (this.dead || this.restoreToken !== token || !sameReturnUrl(saved.url, urlKey())) {
+          done();
+          return;
+        }
+        if (state.running) return;
+        state.running = true;
+        clearTimeout(this.restoreTimer);
+        this.restoreTimer = 0;
+        let engaged = false;
+        let keepPrepared = false;
+        try {
+          if (!(this.host?.isConnected && this.outgoing)) {
+            const post = postById(saved.postId);
+            if (post) {
+              const vc = globalThis.RTVideoControlInstance;
+              if (typeof vc?.restorePostMedia === 'function') {
+                if (vc.restorePostMedia(post, saved)) {
+                  consume();
+                  engaged = true;
+                }
+              } else {
+                const player = post.querySelector(NATIVE_MEDIA_PLAYER);
+                const video = player?.shadowRoot?.querySelector('video') || post.querySelector('video');
+                if (video) {
+                  if (video.readyState === 0 && player && !prepared.has(player)) {
+                    prepared.add(player);
+                    const type = player.getAttribute('player-type');
+                    const ev = type === 'post_detail_screen' ? 'rt-prepare-detail-video' : 'rt-prepare-feed-preview';
+                    if (ev === 'rt-prepare-feed-preview') preparedFeed.add(player);
+                    try { player.dispatchEvent(new Event(ev, { bubbles: true })); } catch {}
+                  }
+                  if (video.readyState >= 1) {
+                    consume();
+                    const release = player && preparedFeed.has(player) ? () => releaseFeedPlayer(player) : null;
+                    if (release) keepPrepared = true;
+                    restoreNative(video, saved, release);
+                    engaged = true;
+                  }
+                }
+                if (!engaged) {
+                  const yt = post.querySelector('shreddit-embed[providername="YouTube"]');
+                  if (yt && (saved.kind === 'youtube' || !video)) {
+                    yt.dataset.rtStart = String(saved.time);
+                    yt.dataset.rtMuted = String(saved.muted !== false);
+                    yt.dataset.rtPaused = String(saved.paused !== false);
+                    const handled = !yt.dispatchEvent(new Event('rt-embed-restore', { bubbles: true, cancelable: true }));
+                    if (handled) {
+                      consume();
+                      engaged = true;
+                    } else {
+                      delete yt.dataset.rtStart;
+                      delete yt.dataset.rtMuted;
+                      delete yt.dataset.rtPaused;
+                    }
+                  }
+                }
+                if (!engaged) {
+                  const embed = embedFrame(post);
+                  if (embed) {
+                    consume();
+                    restoreEmbed(embed, saved);
+                    engaged = true;
+                  }
+                }
+              }
+            }
+          }
+        } finally {
+          state.running = false;
+        }
+        if (engaged) {
+          done(keepPrepared);
+          return;
+        }
+        if (performance.now() < until) {
+          this.restoreTimer = setTimeout(attempt, 100);
+        } else {
+          done();
+        }
+      };
+      state.tryNow = attempt;
+      this.restoreState = state;
       attempt();
     }
 
@@ -927,6 +1258,11 @@
       if (this.dead || !this.enabled) return;
       const parsed = Model.parseVisualUrl(location.href);
       const activeVisual = Boolean(parsed?.active);
+      if (activeVisual && this.leavingToVisual) {
+        this.leavingToVisual = '';
+        clearTimeout(this.leavingTimer);
+        this.leavingTimer = 0;
+      }
       const main = document.querySelector('main');
       if (this.lightbox && this.lightbox.route !== urlKey()) this.closeLightbox({ restoreFocus: false });
 
@@ -996,6 +1332,7 @@
           document.documentElement.removeAttribute('data-rt-visual-ready');
           this.notifyOtherModules();
         }
+        if (this.restoreState) this.restoreState.tryNow();
       }
 
       // 3. Global entry points: Visual tab on search routes, Header camera trigger, Post ⋯ menu.
@@ -1345,6 +1682,7 @@
           document.documentElement?.removeAttribute('data-rt-visual-active');
           document.documentElement?.removeAttribute('data-rt-visual-ready');
           this.notifyOtherModules();
+          this.restorePlayer();
         }
       }
     }
@@ -3891,7 +4229,13 @@
       if (!this.postMenuEnabled) return;
       // With reverse search on, its one row offers Visual search too.
       if (globalThis.RTReverseSearch?.active?.()) {
-        for (const item of menu.querySelectorAll('[data-rt-visual-menu="item"]')) item.remove();
+        const slots = new Set();
+        for (const item of menu.querySelectorAll('[data-rt-visual-menu="item"]')) {
+          const slot = item.closest?.('[slot="devvit-context-actions"]');
+          if (slot) slots.add(slot);
+          item.remove();
+        }
+        for (const slot of slots) MenuDOM?.reconcile?.(slot);
         return;
       }
       if (MenuDOM?.holds?.(menu, '[data-rt-visual-menu="item"]')) return;
@@ -3938,24 +4282,10 @@
       row.append(lead);
       li.append(row);
 
-      const activate = event => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const media = extractPostMedia(post);
-        if (!media.postId || !media.subreddit) return;
-        MenuDOM?.closeSubmenu?.(false);
-        // A video that has played is searched with the frame it is on, after the same question as any other picture.
-        if (holdFrame(post)) {
-          const here = urlKey();
-          captureFrame(post).then(frame => {
-            if (!this.dead && this.enabled && urlKey() === here) openSimilar(withFrame(media, frame));
-          });
-          return;
-        }
-        openSimilar(media);
-      };
-      const openSimilar = media => {
-        rememberPlayer(media);
+      const openSimilar = (media, snap = null) => {
+        this.cancelRestore();
+        rememberPlayer(media, post, snap);
+        this.markLeavingToVisual();
         this.savePostSeed(media);
         const dest = Model.buildVisualUrl(location.href, {
           basePath: '/search/',
@@ -3964,6 +4294,25 @@
           cleanNav: true
         });
         this.navigateUrl(dest.href);
+      };
+      const activate = event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const media = extractPostMedia(post);
+        if (!media.postId || !media.subreddit) return;
+        MenuDOM?.closeSubmenu?.(false);
+        // A video that has played is searched with the frame it is on, after the same question as any other picture.
+        const held = holdFrame(post);
+        if (held && (playedVideo(post) || embedFrame(post))) {
+          const here = urlKey();
+          captureFrame(post).then(frame => {
+            if (!this.dead && this.enabled && urlKey() === here) {
+              openSimilar(withFrame(media, frame), mergeSnap(held, frame));
+            }
+          });
+          return;
+        }
+        openSimilar(media, held);
       };
       row.addEventListener('click', activate, true);
       row.addEventListener('keydown', e => {
@@ -3975,7 +4324,7 @@
     dedupePostSheet() {
       const portal = document.getElementById('post-overflow-menu-bottom-sheet');
       if (!portal) return;
-      if (!this.postMenuEnabled) {
+      if (!this.postMenuEnabled || globalThis.RTReverseSearch?.active?.()) {
         const slots = new Set();
         for (const item of portal.querySelectorAll('[data-rt-visual-menu="item"]')) {
           const slot = item.closest?.('[slot="devvit-context-actions"]');
@@ -4341,34 +4690,47 @@
         const existing = box?.querySelector?.(':scope > [data-rt-ui="visual-media-lens"]');
         const blurred = Boolean(post.querySelector('shreddit-blurred-container[blurred]'));
         const embedded = Boolean(slot?.querySelector('shreddit-embed'));
-        if (!(SUPPORTED_POST_TYPES.has(type) || embedded) || !box || blurred) { existing?.remove(); continue; }
+        if (!(SUPPORTED_POST_TYPES.has(type) || embedded) || !box || blurred) {
+          if (existing) {
+            existing.remove();
+            if (box && !box.querySelector(':scope > .rt-vs-media-lens')) delete box.dataset.rtLensHost;
+          }
+          continue;
+        }
         if (existing) continue;
         const media = extractPostMedia(post);
         // Embeds always get one: a still the page doesn't have is read from the post's data on the Visual tab.
         if (!media.postId || !media.subreddit || !(media.fallbackImageUrl || media.embed)) continue;
-        if (getComputedStyle(box).position === 'static') continue;
+        if (getComputedStyle(box).position === 'static') box.dataset.rtLensHost = '';
         box.append(this.buildMediaLens(post));
       }
     }
 
     // The lens: the frame a video is on once it has played, otherwise the post's picture.
     async searchPostOnScreen(post, btn = null) {
+      if (btn?.dataset.busy) return;
       const media = extractPostMedia(post);
-      if (!holdFrame(post)) { this.searchFromPost(media); return; }
-      if (btn) { if (btn.dataset.busy) return; btn.dataset.busy = 'true'; }
+      const held = holdFrame(post);
+      if (!held || !(playedVideo(post) || embedFrame(post))) {
+        this.searchFromPost(media, post, held);
+        return;
+      }
+      if (btn) btn.dataset.busy = 'true';
       const here = urlKey();
       const frame = await captureFrame(post);
       if (btn) delete btn.dataset.busy;
       // Gone elsewhere while the frame was being read.
       if (this.dead || !this.enabled || urlKey() !== here || !post.isConnected) return;
-      this.searchFromPost(withFrame(media, frame));
+      this.searchFromPost(withFrame(media, frame), post, mergeSnap(held, frame));
     }
 
     // Search with a post's picture (the lens on a post, or a tile on Reddit's Media tab): the post is looked up on
     // infini.wtf, and when it isn't indexed its picture is uploaded as an image search.
-    searchFromPost(media) {
+    searchFromPost(media, post = null, snap = null) {
       if (!media?.postId || !media.subreddit || !(media.fallbackImageUrl || media.embed)) return;
-      rememberPlayer(media);
+      this.cancelRestore();
+      rememberPlayer(media, post, snap);
+      this.markLeavingToVisual();
       this.savePostSeed({ postId: media.postId, subreddit: media.subreddit, title: media.title || '', part: media.part, fallbackImageUrl: media.fallbackImageUrl, autoUpload: true });
       const dest = Model.buildVisualUrl(location.href, {
         basePath: '/search/',
@@ -4465,7 +4827,11 @@
     }
 
     teardownMediaLenses() {
-      for (const btn of document.querySelectorAll('[data-rt-ui="visual-media-lens"]')) btn.remove();
+      for (const btn of document.querySelectorAll('[data-rt-ui="visual-media-lens"]')) {
+        const box = btn.parentElement;
+        btn.remove();
+        if (box && !box.querySelector(':scope > .rt-vs-media-lens')) delete box.dataset.rtLensHost;
+      }
     }
 
     teardownPostMenus() {
@@ -4524,6 +4890,10 @@
 
     teardownActive() {
       this.gen++;
+      this.cancelRestore();
+      this.leavingToVisual = '';
+      clearTimeout(this.leavingTimer);
+      this.leavingTimer = 0;
       this.stopPolling();
       this.stopScrollRestore();
       clearTimeout(this.postScrollTimer);
@@ -4565,6 +4935,9 @@
       this.dead = true;
       clearTimeout(this.settingsRetry);
       clearTimeout(this.lensTimer);
+      this.cancelRestore();
+      clearTimeout(this.leavingTimer);
+      this.leavingTimer = 0;
       this.observer?.disconnect();
       this.moreIO?.disconnect();
       this.videoIO?.disconnect();
@@ -4587,6 +4960,7 @@
       document.removeEventListener('visibilitychange', this.onVisibility);
       document.removeEventListener('reddit:route', this.onRoute);
       window.removeEventListener('popstate', this.onRoute);
+      window.removeEventListener('pageshow', this.onPageShow);
       globalThis.navigation?.removeEventListener('currententrychange', this.onRoute);
       window.removeEventListener('scroll', this.onScrollPause);
       for (const evt of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
@@ -4597,7 +4971,11 @@
     }
   }
 
-  globalThis.RTVisualSearch = Object.freeze({ VisualSearchController, extractPostMedia, postStill, lensIcon, captureFrame, playedVideo, embedFrame, withFrame, holdFrame, SUPPORTED_POST_TYPES });
+  globalThis.RTVisualSearch = Object.freeze({
+    VisualSearchController, extractPostMedia, postStill, lensIcon, captureFrame,
+    playedVideo, embedFrame, withFrame, holdFrame, releaseHold, snapshotPost, mergeSnap,
+    SUPPORTED_POST_TYPES
+  });
   if (globalThis.chrome?.runtime?.id && !globalThis.__rtVisualSearchTest) {
     globalThis.RTVisualSearchInstance = new VisualSearchController();
   }

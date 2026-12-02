@@ -343,16 +343,34 @@
     return id && node.matches?.('shreddit-embed') && node.closest('shreddit-post')?.id==='t3_'+id && !node.closest('shreddit-feed,shreddit-comment');
   };
   // Raw feed embeds use Reddit's loader at the viewport edge only when embed overrides are active.
+  function clearFeedYouTubeActivation(embed){
+    if(!embed?.matches?.(youTubeEmbed) || detailEmbed(embed) || heldEmbed?.embed===embed || miniMedia?.node===embed)return;
+    embed.hasActivatedYouTubePlayer=false;
+    ytPlayers.delete(embed);ytLites.delete(embed);pendingYouTube.delete(embed);restoringYouTube.delete(embed);
+  }
   function limitFeedEmbedLoad(){
     const proto=customElements.get('shreddit-embed')?.prototype,setup=proto?.setupLoadObserver;
-    if(typeof setup!=='function' || typeof IntersectionObserver!=='function')return;
-    proto.setupLoadObserver=function(...args){
-      const provider=this.getAttribute('providername') || '';
-      if(!document.documentElement?.hasAttribute('data-rt-embed-override') || detailEmbed(this) || !this.closest('shreddit-post[id]') || /^(?:YouTube|Vimeo|TikTok)$/i.test(provider) ||
-         typeof this.loadObserverIntersectionCallback!=='function')return setup.apply(this,args);
-      this.loadObserver=new IntersectionObserver(this.loadObserverIntersectionCallback,{rootMargin:'0px'});
-      this.loadObserver.observe(this);
-    };
+    if(typeof setup==='function' && typeof IntersectionObserver==='function' && !proto.__rtSetupWrapped){
+      proto.__rtSetupWrapped=true;
+      proto.setupLoadObserver=function(...args){
+        if(this.matches?.(youTubeEmbed) && !detailEmbed(this) && !liteOf(this)?.classList.contains('lyt-activated')){
+          clearFeedYouTubeActivation(this);
+        }
+        const provider=this.getAttribute('providername') || '';
+        if(!document.documentElement?.hasAttribute('data-rt-embed-override') || detailEmbed(this) || !this.closest('shreddit-post[id]') || /^(?:YouTube|Vimeo|TikTok)$/i.test(provider) ||
+           typeof this.loadObserverIntersectionCallback!=='function')return setup.apply(this,args);
+        this.loadObserver=new IntersectionObserver(this.loadObserverIntersectionCallback,{rootMargin:'0px'});
+        this.loadObserver.observe(this);
+      };
+    }
+    const pause=proto?.pausePlayback;
+    if(typeof pause==='function' && !proto.__rtPauseWrapped){
+      proto.__rtPauseWrapped=true;
+      proto.pausePlayback=function(...args){
+        if(!this.isConnected)clearFeedYouTubeActivation(this);
+        return pause.apply(this,args);
+      };
+    }
   }
   if(customElements.get('shreddit-embed'))limitFeedEmbedLoad();
   else customElements.whenDefined('shreddit-embed').then(limitFeedEmbedLoad);
@@ -385,40 +403,79 @@
   });
   // YouTube embeds: Reddit renders lite-youtube with its YouTube player API (js-api) inside shreddit-embed. Previews,
   // sound and continuation use that player; nothing is fetched beyond what Reddit's own activation loads.
-  const ytPlayers=new WeakMap(),youTubeEmbed='shreddit-embed[providername="YouTube"]';
-  const liteOf=embed=>embed?.matches?.(youTubeEmbed) && typeof embed.liteYoutubeElement?.activate==='function' ? embed.liteYoutubeElement : null;
+  const ytPlayers=new WeakMap(),ytLites=new WeakMap(),restoringYouTube=new WeakMap(),youTubeEmbed='shreddit-embed[providername="YouTube"]';
+  const liteOf=embed=>{
+    if(!embed?.matches?.(youTubeEmbed))return null;
+    const lite=embed.liteYoutubeElement || embed.shadowRoot?.querySelector?.('lite-youtube');
+    return typeof lite?.activate==='function'?lite:null;
+  };
   const pendingYouTube=new WeakMap();
+  function liveYouTubePlayer(embed){
+    const player=ytPlayers.get(embed);
+    if(!player)return null;
+    const lite=liteOf(embed);
+    if(!lite || !lite.classList.contains('lyt-activated') || (ytLites.has(embed) && ytLites.get(embed)!==lite)){
+      ytPlayers.delete(embed);ytLites.delete(embed);return null;
+    }
+    if(typeof player.getIframe==='function'){
+      let frame=null;try{frame=player.getIframe();}catch{}
+      if(frame && (!frame.isConnected || (lite.isConnected && !lite.contains(frame) && !lite.shadowRoot?.contains(frame)))){
+        ytPlayers.delete(embed);ytLites.delete(embed);return null;
+      }
+    }
+    return player;
+  }
   function youTubePlayer(embed,params={}){
-    if(pendingYouTube.has(embed))return pendingYouTube.get(embed);
+    const lite=liteOf(embed);if(!lite)return Promise.resolve(null);
+    const existing=pendingYouTube.get(embed);
+    if(existing && existing.lite===lite)return existing.promise;
     const request=(async()=>{
-      const lite=liteOf(embed);if(!lite)return null;
       if(!lite.classList.contains('lyt-activated')){
         const own=new URLSearchParams(lite.getAttribute('params') || '');
         for(const [key,value] of Object.entries(params))own.set(key,value);
         lite.setAttribute('params',own.toString());
-        embed.hasActivatedYouTubePlayer=true;
+        if(params.autoplay!=='0' && detailEmbed(embed))embed.hasActivatedYouTubePlayer=true;
         await lite.activate();
       }
       const player=await lite.getYTPlayer?.();
       if(player)followYouTube(embed,player);
       return player || null;
     })();
-    pendingYouTube.set(embed,request);
-    const cleanup=()=>pendingYouTube.delete(embed);
+    pendingYouTube.set(embed,{lite,promise:request});
+    const cleanup=()=>{if(pendingYouTube.get(embed)?.promise===request)pendingYouTube.delete(embed);};
     request.then(cleanup,cleanup);
     return request;
   }
   // Each followed YouTube player reports when it starts playing, so the content script keeps one video playing; and
   // pauses when something else starts.
   const playingEmbeds=new RTPostModel.WeakElementMap(),playerEmbeds=new WeakMap();
+  const clearDetachedFeedYouTube=()=>{for(const [embed] of playingEmbeds)if(!embed.isConnected)clearFeedYouTubeActivation(embed);};
+  document.addEventListener('reddit:route',clearDetachedFeedYouTube);
+  window.addEventListener('popstate',clearDetachedFeedYouTube);
   function followYouTube(embed,player){
     ytPlayers.set(embed,player);playingEmbeds.set(embed,true);
+    const lite=liteOf(embed);if(lite)ytLites.set(embed,lite);
     const watched=playerEmbeds.has(player);playerEmbeds.set(player,embed);
     if(watched || typeof player.addEventListener!=='function')return;
     player.addEventListener('onStateChange',change=>{
       const active=playerEmbeds.get(player);
-      if(change?.data===1 && ytPlayers.get(active)===player && active.dataset.rtEmbedPreview==='on' && player.isMuted?.()===false)muteYouTube(player);
-      if(change?.data===1 && ytPlayers.get(active)===player)active.dispatchEvent(new Event('rt-embed-playing',{bubbles:true}));
+      if(!active || ytPlayers.get(active)!==player)return;
+      const restore=restoringYouTube.get(active);
+      if(restore){
+        if(performance.now()>restore.until || active.dataset.rtEmbedPreview==='on' || active.dataset.rtEmbedUsed==='1'){
+          restoringYouTube.delete(active);
+        }else if(restore.paused && (change?.data===1 || change?.data===3)){
+          try{
+            if(restore.muted)muteYouTube(player);
+            if(Math.abs((player.getCurrentTime?.() || 0)-restore.time)>0.35)player.seekTo?.(restore.time,true);
+            player.pauseVideo?.();
+          }catch{}
+          return;
+        }
+      }
+      if(change?.data===1 && active.dataset.rtEmbedPreview==='on' && player.isMuted?.()===false)muteYouTube(player);
+      if(change?.data===1)active.dispatchEvent(new Event('rt-embed-playing',{bubbles:true}));
+      else if(change?.data===0 || change?.data===2)active.dispatchEvent(new Event('rt-embed-paused',{bubbles:true}));
     });
   }
   document.addEventListener('rt-media-exclusive',event=>{
@@ -426,10 +483,10 @@
     for(const [embed] of playingEmbeds){
       if(!embed.isConnected){playingEmbeds.delete(embed);continue;}
       if(path.includes(embed) || heldEmbed?.embed===embed)continue;
-      try{const player=ytPlayers.get(embed),state=player?.getPlayerState?.();if(state===1 || state===3)player.pauseVideo();}catch{}
+      try{const player=liveYouTubePlayer(embed),state=player?.getPlayerState?.();if(state===1 || state===3)player.pauseVideo();}catch{}
     }
   });
-  const youTubeCall=(embed,run)=>Promise.resolve(ytPlayers.get(embed) || null).then(player=>player && run(player)).catch(()=>{});
+  const youTubeCall=(embed,run)=>Promise.resolve(liveYouTubePlayer(embed) || null).then(player=>player && run(player)).catch(()=>{});
   // A player's own mute only, never its volume, and sound goes back only to a player we muted (M1, M4).
   const mutedByUs=new WeakSet(),stoppedEarly=new WeakSet();
   function muteYouTube(player){if(player.isMuted?.()!==true)mutedByUs.add(player);ours(player,{muted:true});player.mute();}
@@ -443,7 +500,7 @@
     let info;try{const data=JSON.parse(event.data);info=/^(?:infoDelivery|initialDelivery)$/.test(data?.event)?data.info:null;}catch{}
     if(!info || typeof info!=='object')return;
     for(const [embed] of playingEmbeds){
-      const player=ytPlayers.get(embed);
+      const player=liveYouTubePlayer(embed);
       let frame;try{frame=player?.getIframe?.();}catch{}
       if(!frame || frame.contentWindow!==event.source)continue;
       const level=ytLevels.get(player) || {};ytLevels.set(player,level);
@@ -452,7 +509,7 @@
       if(!before || seen.volume===before.volume && seen.muted===before.muted)return;
       // Ours only when every part that changed is what we asked for.
       const asked=level.asked || {},expected=['volume','muted'].every(part=>seen[part]===before[part] || asked[part]===seen[part]);
-      if(embed.dataset.rtEmbedPreview==='on' || performance.now()-(level.at ?? -Infinity)<700 || expected && performance.now()-level.at<3000)return;
+      if(embed.dataset.rtEmbedPreview==='on' || restoringYouTube.has(embed) || performance.now()-(level.at ?? -Infinity)<700 || expected && performance.now()-level.at<3000)return;
       level.asked={};
       if(!Number.isFinite(seen.volume) || typeof seen.muted!=='boolean')return;
       embed.dataset.rtLevel=JSON.stringify({volume:Math.max(0,Math.min(1,seen.volume/100)),muted:seen.muted});
@@ -463,26 +520,32 @@
   // A YouTube video the user starts with its own play button is followed too, so opening its post continues it.
   document.addEventListener('click',event=>{
     const embed=event.composedPath().find(node=>node.matches?.(youTubeEmbed)),lite=liteOf(embed);
+    if(embed)restoringYouTube.delete(embed);
     if(lite)setTimeout(()=>{if(lite.classList.contains('lyt-activated'))Promise.resolve(lite.getYTPlayer()).then(player=>{if(player){followYouTube(embed,player);if(player.getPlayerState?.()===1)embed.dispatchEvent(new Event('rt-embed-playing',{bubbles:true}));}},()=>{});},0);
   },true);
   document.addEventListener('rt-embed-preview',event=>{
-    const embed=event.target;if(!liteOf(embed))return;
+    const embed=event.target,lite=liteOf(embed);if(!lite)return;
     event.preventDefault();
-    const fresh=!liteOf(embed).classList.contains('lyt-activated');
+    const restore=restoringYouTube.get(embed);restoringYouTube.delete(embed);
+    const fresh=!lite.classList.contains('lyt-activated');
     const play=player=>{
       if(!player)return;
       if(fresh)mutedByUs.add(player);
-      if(embed.dataset.rtEmbedPreview==='on'){muteYouTube(player);player.playVideo();}
+      if(embed.dataset.rtEmbedPreview==='on'){
+        if(restore && restore.time>0.25 && (player.getCurrentTime?.() || 0)<0.5){try{player.seekTo?.(restore.time,true);}catch{}}
+        muteYouTube(player);player.playVideo();
+      }
       // Ready only after the preview ended: it must not play on by itself.
       else if(stoppedEarly.delete(embed))restYouTube(player);
     };
-    const player=ytPlayers.get(embed);
+    const player=liveYouTubePlayer(embed);
     stoppedEarly.delete(embed);
     if(player)play(player);
-    else youTubePlayer(embed,{mute:'1',autoplay:'1'}).then(play,()=>{});
+    else youTubePlayer(embed,{mute:'1',autoplay:'1',...(restore?.time>0.25?{start:String(Math.floor(restore.time))}:{})}).then(play,()=>{});
   });
   document.addEventListener('rt-embed-use-muted',event=>{
     const embed=event.target;
+    restoringYouTube.delete(embed);
     const play=player=>{
       if(embed.isConnected && embed.dataset.rtEmbedUsed==='1' && player){
         // Handed over muted: its sound is the viewer's from here.
@@ -490,19 +553,37 @@
         if(player.getPlayerState?.()!==1){player.mute();player.playVideo();}
       }
     };
-    const player=ytPlayers.get(embed);
+    const player=liveYouTubePlayer(embed);
     if(player)play(player);
-    else{stoppedEarly.delete(embed);pendingYouTube.get(embed)?.then(play).catch(()=>{});}
+    else{stoppedEarly.delete(embed);pendingYouTube.get(embed)?.promise?.then(play).catch(()=>{});}
+  });
+  // Freeze YouTube on its current frame without altering sound or triggering a cover/auto-re-activation.
+  document.addEventListener('rt-embed-pause',event=>{
+    const embed=event.target,lite=liteOf(embed);
+    if(!embed?.matches?.(youTubeEmbed))return;
+    event.preventDefault();
+    restoringYouTube.delete(embed);
+    if(!detailEmbed(embed))embed.hasActivatedYouTubePlayer=false;
+    const player=liveYouTubePlayer(embed);
+    if(player){try{player.pauseVideo?.();}catch{}return;}
+    if(pendingYouTube.has(embed))stoppedEarly.add(embed);
+    if(lite?.classList.contains('lyt-activated')){
+      try{embed.pauseYouTubePlayback?.();}catch{}
+      Promise.resolve(lite.getYTPlayer?.()).then(p=>{if(p){followYouTube(embed,p);p.pauseVideo?.();}},()=>{});
+    }
   });
   // End of a preview: pause where it is and restore sound for the user's own play button.
   document.addEventListener('rt-embed-stop',event=>{
-    if(!ytPlayers.get(event.target) && pendingYouTube.has(event.target))stoppedEarly.add(event.target);
-    youTubeCall(event.target,restYouTube);
+    const embed=event.target;
+    restoringYouTube.delete(embed);
+    if(!detailEmbed(embed) && embed?.matches?.(youTubeEmbed))embed.hasActivatedYouTubePlayer=false;
+    if(!liveYouTubePlayer(embed) && pendingYouTube.has(embed))stoppedEarly.add(embed);
+    youTubeCall(embed,restYouTube);
   });
   document.addEventListener('rt-embed-offscreen',event=>{
     const embed=event.target;
     if(!detailEmbed(embed) || !embed.matches(youTubeEmbed))return;
-    const player=ytPlayers.get(embed);
+    const player=liveYouTubePlayer(embed);
     if(player)player.pauseVideo();else embed.pauseYouTubePlayback?.();
   });
   document.addEventListener('rt-embed-return',event=>{
@@ -515,10 +596,11 @@
     ours(player,{muted:false});player.unMute();player.playVideo();
   }
   document.addEventListener('rt-embed-sound',event=>{
-    const embed=event.target,player=ytPlayers.get(embed);
+    const embed=event.target,player=liveYouTubePlayer(embed);
+    restoringYouTube.delete(embed);
     if(player){try{playYouTubeWithSound(player);}catch{}return;}
     stoppedEarly.delete(embed);
-    pendingYouTube.get(embed)?.then(ready=>{if(embed.isConnected)playYouTubeWithSound(ready);}).catch(()=>{});
+    pendingYouTube.get(embed)?.promise?.then(ready=>{if(embed.isConnected)playYouTubeWithSound(ready);}).catch(()=>{});
   });
   // Move the browsing context itself, so providers can keep playing even after Reddit removes the feed.
   // Other providers (Streamable, Twitch, Dailymotion, …): Reddit renders their oEmbed iframe directly in the embed.
@@ -538,7 +620,7 @@
   }
   const restoreStyle=(node,value)=>{if(value===null)node.removeAttribute('style');else node.setAttribute('style',value);};
   document.addEventListener('rt-hold-feed-embed',event=>{
-    const embed=event.target,lite=liteOf(embed),vimeo=lite?null:vimeoLite(embed),ifr=lite?lite.querySelector('iframe'):playerFrame(embed),player=ytPlayers.get(embed);
+    const embed=event.target,lite=liteOf(embed),vimeo=lite?null:vimeoLite(embed),ifr=lite?lite.querySelector('iframe'):playerFrame(embed),player=liveYouTubePlayer(embed);
     const id=embed.closest('shreddit-post')?.id;
     if(!id || heldEmbed || heldVideo || !ifr || (lite && !player) || coveredMedia(embed) || !document.body || typeof document.body.moveBefore!=='function')return;
     const {left,top,width,height}=ifr.getBoundingClientRect();
@@ -588,7 +670,7 @@
       // The cached feed card gets a fresh, unplayed embed for Back.
       restoreStyle(held.lite,held.liteStyle);
       held.lite.classList.remove('lyt-activated');delete held.lite.playerPromise;
-      held.embed.hasActivatedYouTubePlayer=false;ytPlayers.delete(held.embed);
+      held.embed.hasActivatedYouTubePlayer=false;ytPlayers.delete(held.embed);ytLites.delete(held.embed);
     }else if(target){
       // The post's own iframe of the same video gives way to the one already playing.
       for(const attr of ['class','style','width','height']){
@@ -622,7 +704,7 @@
   document.addEventListener('rt-release-feed-embed',releaseEmbed);
   // Synchronous read for the content script: whether it plays, where, and with sound.
   document.addEventListener('rt-embed-snapshot',event=>{
-    const embed=event.target,player=ytPlayers.get(embed);
+    const embed=event.target,player=liveYouTubePlayer(embed);
     delete embed.dataset.rtEmbedState;delete embed.dataset.rtEmbedTime;delete embed.dataset.rtEmbedMuted;
     try{
       if(!player?.getPlayerState)return;
@@ -634,11 +716,41 @@
       embed.dataset.rtEmbedMuted=String(player.isMuted());
     }catch{}
   });
+  // Restore a feed or post YouTube embed on Back (data-rt-start, data-rt-muted, data-rt-paused) without unmuted bursts.
+  document.addEventListener('rt-embed-restore',event=>{
+    const embed=event.target,start=Number(embed.dataset.rtStart),muted=embed.dataset.rtMuted!=='false',paused=embed.dataset.rtPaused!=='false';
+    delete embed.dataset.rtStart;delete embed.dataset.rtMuted;delete embed.dataset.rtPaused;
+    if(!liteOf(embed) || coveredMedia(embed) || !Number.isFinite(start) || start<0)return;
+    event.preventDefault();
+    const token={time:start,paused,muted:paused || muted,until:performance.now()+4500};
+    if(paused)restoringYouTube.set(embed,token);
+    else restoringYouTube.delete(embed);
+    const apply=player=>{
+      if(!player || !embed.isConnected)return;
+      if(paused && restoringYouTube.get(embed)!==token)return;
+      try{
+        if(paused){
+          if(token.muted)muteYouTube(player);
+          if(Math.abs((player.getCurrentTime?.() || 0)-start)>0.35)player.seekTo?.(start,true);
+          player.pauseVideo?.();
+          if(!detailEmbed(embed))embed.hasActivatedYouTubePlayer=false;
+        }else{
+          player.seekTo?.(start,true);
+          if(muted){muteYouTube(player);player.playVideo?.();}
+          else playYouTubeWithSound(player);
+        }
+      }catch{}
+    };
+    const existing=liveYouTubePlayer(embed);
+    if(existing){apply(existing);return;}
+    youTubePlayer(embed,{start:String(Math.floor(start)),autoplay:paused?'0':'1',...(paused || muted?{mute:'1'}:{})}).then(apply,()=>{});
+  });
   // The post's own embed continues where the feed's was (data-rt-start, data-rt-muted).
   document.addEventListener('rt-embed-continue',event=>{
     const embed=event.target,start=Number(embed.dataset.rtStart),muted=embed.dataset.rtMuted==='true',id=route()?.id;
     if(!liteOf(embed) || !id || !detailEmbed(embed) || coveredMedia(embed) || !(start>=0))return;
     event.preventDefault();
+    restoringYouTube.delete(embed);
     youTubePlayer(embed,{start:String(Math.floor(start)),...(muted?{mute:'1'}:{})}).then(player=>{
       if(!player)return;
       player.seekTo(start,true);

@@ -497,3 +497,147 @@ test('a provider that keeps unmuting is answered a few times a second, not every
  for(let i=0;i<40;i++){video.muted=false;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));}
  assert.ok(pressed>=1 && pressed<=2,String(pressed));
 });
+
+test('frame capture always returns time, paused and muted even on tainted canvas or at frame 0',async t=>{
+ const {W,video,messages,send}=await player(t);
+ Object.defineProperty(video,'readyState',{value:4,configurable:true});
+ Object.defineProperty(video,'videoWidth',{value:640,configurable:true});
+ Object.defineProperty(video,'videoHeight',{value:360,configurable:true});
+ const realCreate=W.document.createElement.bind(W.document);
+ W.document.createElement=tag=>{
+  const el=realCreate(tag);
+  if(tag==='canvas'){
+   el.getContext=()=>({drawImage(){}});
+   el.toDataURL=()=>{throw new W.DOMException('Tainted','SecurityError');};
+  }
+  return el;
+ };
+ video.currentTime=12.4;video.muted=false;video.pause();
+ messages.length=0;
+ await send('frame',{id:'req-tainted'});
+ const tainted=messages.find(m=>m.data.rtMedia==='frame-data')?.data;
+ assert.equal(tainted?.id,'req-tainted');
+ assert.equal(tainted?.url,undefined,'tainted canvas omits url');
+ assert.equal(tainted?.time,12.4,'preserves playback time');
+ assert.equal(tainted?.paused,true);
+ assert.equal(tainted?.muted,false);
+ video.currentTime=0;
+ messages.length=0;
+ await send('frame',{id:'req-zero'});
+ const zero=messages.find(m=>m.data.rtMedia==='frame-data')?.data;
+ assert.equal(zero?.url,undefined,'frame 0 omits url');
+ assert.equal(zero?.time,0);
+ assert.equal(zero?.paused,true);
+});
+
+test('seek restores paused position without locking mute, tags restore plays, and yields to play or preview',async t=>{
+ const {W,video,messages,send}=await player(t);
+ Object.defineProperty(video,'readyState',{value:4,configurable:true});
+ Object.defineProperty(video,'duration',{value:60,configurable:true});
+ video.muted=false;video.currentTime=0;
+ await send('policy',{block:false});
+ messages.length=0;
+ await send('seek',{time:18.5,paused:true,muted:true,restore:true});
+ assert.equal(video.currentTime,18.5);
+ assert.equal(video.paused,true);
+ assert.equal(video.muted,true);
+ // Provider tries to autoplay and reset to 0 during the restore window.
+ video.currentTime=0;video.play();video.dispatchEvent(new W.Event('play',{bubbles:true}));
+ assert.equal(video.paused,true,'re-paused during seekHold');
+ assert.equal(video.currentTime,18.5,'re-seeked to saved position');
+ const playMsg=messages.find(m=>m.data.rtMedia==='play');
+ assert.equal(playMsg?.data.restore,true,'transient restore play is tagged');
+ // Subsequent play command clears seekHold and does not keep sound locked muted.
+ await send('play');
+ assert.equal(video.paused,false);
+ video.muted=false;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));
+ assert.equal(video.muted,false,'restore seek did not permanently lock sound=mute');
+});
+
+test('pause with freeze freezes on the current frame without trapping future plays or resetting to 0',async t=>{
+ const {W,video,send}=await player(t);
+ video.currentTime=11.2;video.play();
+ await send('pause',{freeze:true});
+ assert.equal(video.paused,true);
+ assert.equal(video.currentTime,11.2,'frozen frame kept without resetting to 0');
+ // A subsequent play without extra release is NOT held back by holding().
+ video.play();video.dispatchEvent(new W.Event('play',{bubbles:true}));
+ assert.equal(video.paused,false,'freeze did not lock holding()');
+ assert.equal(video.currentTime,11.2);
+});
+
+test('pending seek and resume queue when no video element exists yet and apply after replacement',async t=>{
+ const {W,video,send}=await player(t);
+ // First video existed and announced, then player swaps it out.
+ video.remove();
+ await send('seek',{time:23,paused:true,muted:true,restore:true});
+ const replacement=W.document.createElement('video');
+ let paused=false;
+ Object.defineProperty(replacement,'paused',{get:()=>paused});
+ Object.defineProperty(replacement,'readyState',{value:4,configurable:true});
+ Object.defineProperty(replacement,'duration',{value:90,configurable:true});
+ replacement.play=()=>{paused=false;return Promise.resolve();};
+ replacement.pause=()=>{paused=true;};
+ replacement.currentTime=0;
+ W.document.querySelector('a').append(replacement);
+ await later(20);
+ assert.equal(replacement.currentTime,23,'queued seek applied to replaced video');
+ assert.equal(replacement.paused,true);
+});
+
+test('Embedly wrapper preserves full resume and seek payloads on late child hello and relays frame-data metadata',async t=>{
+ const html='<iframe src="https://streamable.com/e/demo"></iframe>';
+ const resources=new ResourceLoader();resources.fetch=async url=>Buffer.from(String(url).includes('embedly.com')?html:'<video></video>');
+ const dom=new JSDOM('<iframe src="https://cdn.embedly.com/widgets/media.html?src=https%3A%2F%2Fstreamable.com%2Fe%2Fdemo"></iframe>',{url:reddit,runScripts:'outside-only',resources});
+ t.after(()=>dom.window.close());
+ const parent=dom.window,outer=parent.document.querySelector('iframe');
+ await new Promise(resolve=>outer.addEventListener('load',resolve,{once:true}));
+ const W=outer.contentWindow,inner=W.document.querySelector('iframe');
+ const upMsgs=[],downMsgs=[];
+ parent.postMessage=(data,origin)=>upMsgs.push({data,origin});
+ inner.contentWindow.postMessage=(data,origin)=>downMsgs.push({data,origin});
+ W.chrome={runtime:{sendMessage:async()=>({authorized:true,holdFeed:true})}};
+ W.eval(read('embed-player-hosts.js'));
+ W.eval(read('embed-player.js'));
+ await new Promise(resolve=>setImmediate(resolve));
+ const fromParent=async(rtMedia,fields={})=>{
+  W.dispatchEvent(new W.MessageEvent('message',{data:{rtMedia,...fields},origin:reddit,source:parent}));
+  await new Promise(resolve=>setImmediate(resolve));
+ };
+ const fromChild=async(rtMedia,fields={})=>{
+  W.dispatchEvent(new W.MessageEvent('message',{data:{rtMedia,...fields},origin:'https://streamable.com',source:inner.contentWindow}));
+  await new Promise(resolve=>setImmediate(resolve));
+ };
+ await fromParent('seek',{time:14.2,paused:true,muted:true,restore:true});
+ downMsgs.length=0;
+ await fromChild('hello',{playing:false,rendered:true});
+ const forwardedSeek=downMsgs.find(m=>m.data.rtMedia==='seek');
+ assert.deepEqual(JSON.parse(JSON.stringify(forwardedSeek?.data)),{rtMedia:'seek',time:14.2,paused:true,muted:true,restore:true});
+ await fromChild('play',{user:false,restore:true});
+ assert.equal(upMsgs.find(m=>m.data.rtMedia==='play')?.data.restore,true);
+ await fromChild('frame-data',{id:'f1',url:'',time:14.2,paused:true,muted:true});
+ assert.deepEqual(JSON.parse(JSON.stringify(upMsgs.find(m=>m.data.rtMedia==='frame-data')?.data)),{rtMedia:'frame-data',id:'f1',url:'',time:14.2,paused:true,muted:true});
+ // Also check resume payload forwarding on a fresh child hello.
+ await fromParent('resume',{time:9.5,muted:false});
+ downMsgs.length=0;
+ await fromChild('hello',{playing:false,rendered:true});
+ assert.deepEqual(JSON.parse(JSON.stringify(downMsgs.find(m=>m.data.rtMedia==='resume')?.data)),{rtMedia:'resume',time:9.5,muted:false});
+});
+
+test('restore seek refreshes restoreUntil when loadedmetadata arrives late (>2s)',async t=>{
+ const {W,video,messages,send}=await player(t);
+ let ready=0;
+ Object.defineProperty(video,'readyState',{get:()=>ready,configurable:true});
+ Object.defineProperty(video,'duration',{value:60,configurable:true});
+ const realNow=W.performance.now;let shift=0;W.performance.now=()=>realNow.call(W.performance)+shift;
+ await send('policy',{block:false});
+ await send('seek',{time:15,paused:true,muted:true,restore:true});
+ // Metadata arrives 3 seconds later (> initial 2s window).
+ shift=3000;ready=4;messages.length=0;
+ video.dispatchEvent(new W.Event('loadedmetadata'));
+ assert.equal(video.currentTime,15);
+ assert.equal(video.paused,true);
+ // Transient play right after late loadedmetadata is still tagged restore:true.
+ video.play();video.dispatchEvent(new W.Event('play',{bubbles:true}));
+ assert.equal(messages.find(m=>m.data.rtMedia==='play')?.data.restore,true);
+});

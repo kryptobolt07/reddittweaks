@@ -12,9 +12,9 @@
     return {authorized:false,holdFeed:false};
   },()=>({authorized:false,holdFeed:false}));
   let ready=authorize();
-  let discoveryObserver=null;
+  let discoveryObserver=null,discoveryTimer=null;
   let allowed=false,parentOrigin='',block=false,child=null,childOrigin='',childState={},playback='',sound='',announced=false;
-  let waitingForVideo=false;
+  let waitingForVideo=false,pendingResume=null,pendingSeek=null,childResume=null,childSeek=null,seekHold=null,restoreUntil=-Infinity;
   let targetVolume=null,targetMuted=false,applied=null,commandAt=-Infinity,levelTimer=null,baseline='',loopPolicy='default',hold2xEnabled=false,activeHold2x=null,suppressClickUntil=-Infinity;
   // While the Reddit page previews this player (preview on), a click on the video surface is reported as a tap instead
   // of toggling playback, and a click on the player's own controls as the viewer taking the player.
@@ -29,7 +29,7 @@
   // Player chrome of the common embed players (YouTube, video.js, Plyr, JW Player): a click there is the viewer using
   // the player, never a tap on the video.
   const CHROME='.ytp-chrome-bottom,.ytp-chrome-top,.ytp-popup,.ytp-ce-element,.ytp-cards-teaser,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-large-play-button,.ytp-watermark,.vjs-control-bar,.vjs-menu,.vjs-big-play-button,.plyr__controls,.plyr__menu,.jw-controls-backdrop~.jw-controlbar,.jw-controlbar,.jw-settings-menu,.jw-display-icon-container';
-  const media=()=>document.querySelector('video');
+  const media=()=>document?.querySelector?.('video') || null;
   // A player that starts by itself (RedGIFs) waits on its first frame until the Reddit page says play or pause, so an
   // idle feed card shows the real first frame instead of an image or a blank box. Without an answer within 3 s — or
   // immediately when holdFeed is false (passive default) — it plays as it would have; viewer input is never held back.
@@ -130,7 +130,7 @@
    activeHold2x=state;
   }
   window.addEventListener('pointerdown',event=>{
-   if(event.isTrusted){acted=true;soundRevision++;}
+   if(event.isTrusted){acted=true;seekHold=null;soundRevision++;}
    if(event.isTrusted || globalThis.__rtEmbedPreviewTest){notePress();lastInput=performance.now();pressed=true;}
    startHold2x(event);
   },true);
@@ -140,9 +140,17 @@
   },true);
   for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,()=>{if(pressed){pressed=false;lastInput=performance.now();}endHold2x(type==='pointerup');},true);
   window.addEventListener('contextmenu',event=>{if(activeHold2x?.engaged)event.preventDefault();},true);
-  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted || globalThis.__rtEmbedPreviewTest){if(event.isTrusted){acted=true;soundRevision++;}notePress();lastInput=performance.now();}},true);
-  document.addEventListener('play',event=>{if(event.target.matches?.('video')){hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
-  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
+  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted || globalThis.__rtEmbedPreviewTest){if(event.isTrusted){acted=true;seekHold=null;soundRevision++;}notePress();lastInput=performance.now();}},true);
+  function enforceSeekHold(video){
+   if(!seekHold || video!==media())return false;
+   if(viewerActing() || performance.now()>seekHold.until){seekHold=null;return false;}
+   const target=Number.isFinite(video.duration) && video.duration>0?Math.min(seekHold.time,Math.max(0,video.duration-0.1)):seekHold.time;
+   if(video.readyState>=1 && Math.abs(video.currentTime-target)>0.25){try{video.currentTime=target;}catch{}}
+   if(seekHold.paused && !video.paused)video.pause();
+   return true;
+  }
+  document.addEventListener('play',event=>{if(event.target.matches?.('video')){if(!enforceSeekHold(event.target))hold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
+  document.addEventListener('loadedmetadata',event=>{if(event.target.matches?.('video')){enforceSeekHold(event.target);applyLoop(event.target);keepMuted(event.target);applyVolume(event.target);}},true);
   document.addEventListener('volumechange',event=>{if(event.target.matches?.('video')){keepMuted(event.target);if(event.target===media())noteLevel();}},true);
   document.addEventListener('durationchange',event=>{if(event.target.matches?.('video'))applyLoop(event.target);},true);
   document.addEventListener('ended',event=>{
@@ -150,18 +158,22 @@
    if(!video.matches?.('video'))return;
    if(desiredLoop(video)===true){video.currentTime=0;video.play()?.catch(()=>{});}
   },true);
-  document.addEventListener('loadeddata',event=>{const video=event.target;if(video.matches?.('video') && holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
+  document.addEventListener('loadeddata',event=>{const video=event.target;if(!video.matches?.('video'))return;enforceSeekHold(video);if(holding()){video.preload='auto';if(!video.paused)hold(video);}},true);
+  document.addEventListener('canplay',event=>{if(event.target.matches?.('video'))enforceSeekHold(event.target);},true);
   setTimeout(()=>{if(!instructed && heldOnce && eligible && !acted)media()?.play()?.catch(()=>{});},3050);
-  // At most 960 px, as a JPEG. Nothing when the video hasn't played or its picture can't be read (another site's file).
+  // At most 960 px, as a JPEG. Always returns currentTime/paused/muted when a video exists, even if its picture can't be read.
   function frameOf(video){
-    if(!video || video.readyState<2 || !video.videoWidth || !(video.currentTime>0.05))return {};
+    if(!video)return {};
+    const time=Number.isFinite(video.currentTime)?video.currentTime:0;
+    const meta={time,paused:Boolean(video.paused),muted:Boolean(video.muted)};
+    if(video.readyState<2 || !video.videoWidth || !(time>0.05))return meta;
     try{
       const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight)),canvas=document.createElement('canvas');
       canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
       canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
       const url=canvas.toDataURL('image/jpeg',0.86);
-      return url.startsWith('data:image/jpeg;base64,')?{url,time:video.currentTime}:{};
-    }catch{return {};}
+      return url.startsWith('data:image/jpeg;base64,')?{url,...meta}:meta;
+    }catch{return meta;}
   }
   const up=(rtMedia,fields)=>{
     if(!allowed)return;
@@ -169,16 +181,40 @@
     else for(const origin of parents)window.parent.postMessage({rtMedia,...fields},origin);
   };
   const down=(rtMedia,fields)=>child?.postMessage({rtMedia,...fields},childOrigin);
+  function stopDiscovery(){
+    clearTimeout(discoveryTimer);discoveryTimer=null;
+    discoveryObserver?.disconnect();discoveryObserver=null;
+  }
+  window.addEventListener('pagehide',stopDiscovery);
+  function flushPending(video){
+    if(!video)return;
+    if(waitingForVideo){
+      waitingForVideo=false;
+      if(sound)apply(sound,video);
+      if(playback==='play' || playback==='pause')apply(playback,video);
+    }
+    if(pendingResume){const req=pendingResume;pendingResume=null;resumeAt(req);}
+    if(pendingSeek){const req=pendingSeek;pendingSeek=null;seekAt(req);}
+    if(announced && !waitingForVideo && !pendingResume && !pendingSeek)stopDiscovery();
+  }
+  function ensureDiscovery(){
+    if(discoveryObserver || !allowed)return;
+    discoveryObserver=new MutationObserver(()=>{
+      const video=media();
+      if(!video)return;
+      if(!announced)hello();
+      else flushPending(video);
+    });
+    discoveryObserver.observe(document,{childList:true,subtree:true});
+    clearTimeout(discoveryTimer);
+    discoveryTimer=setTimeout(stopDiscovery,15000);
+  }
   const hello=()=>{
     const video=media();
     if(allowed && (video || child)){
-      if(video && waitingForVideo){
-        waitingForVideo=false;
-        if(sound)apply(sound,video);
-        if(playback==='play' || playback==='pause')apply(playback,video);
-      }
       announced=true;
-      discoveryObserver?.disconnect();discoveryObserver=null;
+      if(video)flushPending(video);
+      else if(!waitingForVideo && !pendingResume && !pendingSeek)stopDiscovery();
       up('hello',video?{playing:!video.paused && !video.ended,rendered:video.readyState>=2}:childState);
     }
   };
@@ -218,8 +254,10 @@
     if(method==='pause')video.pause();
   }
   function resumeAt({time,muted}){
+    if(!Number.isFinite(time) || time<0 || time>86400 || typeof muted!=='boolean')return;
     const video=media();
-    if(!video || !Number.isFinite(time) || time<0 || time>86400 || typeof muted!=='boolean')return;
+    if(!video){pendingResume={time,muted};ensureDiscovery();return;}
+    pendingResume=null;heldOnce=true;seekHold=null;
     const resume=()=>{
       if(playback!=='resume' || media()!==video)return;
       video.currentTime=Number.isFinite(video.duration)?Math.min(time,Math.max(0,video.duration-0.1)):time;
@@ -228,9 +266,34 @@
     if(video.readyState)resume();
     else video.addEventListener('loadedmetadata',resume,{once:true});
   }
+  function seekAt({time,paused=true,muted=null,restore=false}){
+    if(!Number.isFinite(time) || time<0 || time>86400)return;
+    const video=media();
+    if(!video){pendingSeek={time,paused:paused!==false,muted:typeof muted==='boolean'?muted:null,restore:restore===true};ensureDiscovery();return;}
+    pendingSeek=null;heldOnce=true;
+    if(restore)restoreUntil=performance.now()+2000;
+    const applySeek=()=>{
+      if(media()!==video || playback!=='seek')return;
+      if(restore)restoreUntil=performance.now()+2500;
+      const target=Number.isFinite(video.duration) && video.duration>0?Math.min(time,Math.max(0,video.duration-0.1)):time;
+      try{if(Math.abs(video.currentTime-target)>0.25)video.currentTime=target;}catch{}
+      if(paused!==false){
+        seekHold={time:target,paused:true,until:performance.now()+2500};
+        if(muted===true){if(ownSound)own('mute');else video.muted=true;}
+        video.pause();
+      }else{
+        seekHold=null;
+        if(typeof muted==='boolean')setSound(video,muted);
+        apply('play',video);
+      }
+    };
+    if(paused!==false)seekHold={time,paused:true,until:performance.now()+2500};
+    if(video.readyState)applySeek();
+    else video.addEventListener('loadedmetadata',applySeek,{once:true});
+  }
   window.addEventListener('message',async event=>{
     const method=event.data?.rtMedia;
-    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','volume','loop','hold2x','preview','tap','take','level','attach','detach','frame','frame-data'].includes(method))return;
+    if(!['hello','play','pause','mute','unmute','policy','rendered','release','progress','resume','seek','volume','loop','hold2x','preview','tap','take','level','attach','detach','frame','frame-data'].includes(method))return;
     if(method==='attach' || method==='detach'){
       if(event.source!==window.parent || !parents.includes(event.origin))return;
       parentOrigin=event.origin;
@@ -247,7 +310,7 @@
       return;
     }
     if(method==='frame-data'){
-      if(wrapper && event.source===child)up('frame-data',{id:String(event.data.id || '').slice(0,40),url:event.data.url,time:event.data.time});
+      if(wrapper && event.source===child)up('frame-data',{id:String(event.data.id || '').slice(0,40),url:event.data.url,time:event.data.time,paused:event.data.paused,muted:event.data.muted});
       return;
     }
     if(event.source===window.parent && parents.includes(event.origin) && !['hello','rendered','progress','tap','take','level'].includes(method)){
@@ -255,7 +318,7 @@
       // stop at the first page message. Announce again on first contact so the page can always control this player.
       if(!parentOrigin)setTimeout(hello,0);
       parentOrigin=event.origin;
-      if(method==='preview'){previewOn=event.data.on===true;if(previewOn)keepMuted(media());down(method,{on:previewOn});return;}
+      if(method==='preview'){previewOn=event.data.on===true;if(previewOn){seekHold=null;keepMuted(media());}down(method,{on:previewOn});return;}
       if(method==='policy'){block=event.data.block===true;document.documentElement.toggleAttribute('data-rt-block-links',block);}
       else if(method==='volume'){
         const vol=Number(event.data.volume);
@@ -280,26 +343,45 @@
         return;
       }
       else if(method==='release'){
+        seekHold=null;pendingSeek=null;childSeek=null;
         if(!instructed && heldOnce && !acted)apply('play');
         instructed=true;
       }
       else if(method==='resume'){
-        playback=method;instructed=true;
+        playback=method;instructed=true;heldOnce=true;seekHold=null;pendingSeek=null;childSeek=null;
+        childResume={time:event.data.time,muted:event.data.muted};
         // Its own sound choice replaces an earlier mute, which would silence it again as it starts.
         if(typeof event.data.muted==='boolean')sound=event.data.muted?'mute':'unmute';
         resumeAt(event.data);
-        down(method,{time:event.data.time,muted:event.data.muted});
+        down(method,childResume);
+        return;
+      }
+      else if(method==='seek'){
+        const payload={time:event.data.time,paused:event.data.paused!==false,muted:typeof event.data.muted==='boolean'?event.data.muted:null,restore:event.data.restore===true};
+        playback=method;instructed=true;heldOnce=true;pendingResume=null;childResume=null;
+        childSeek=payload;
+        if(!payload.restore && typeof payload.muted==='boolean')sound=payload.muted?'mute':'unmute';
+        seekAt(payload);
+        down(method,payload);
         return;
       }
       else{
         // A preview's end gives the sound back, which is not the viewer asking for it.
         if(method==='mute' || method==='unmute')sound=event.data.restore===true?'':method;
-        else{playback=method;instructed=true;if(method==='pause')eligible=true;}
+        else{
+          seekHold=null;pendingResume=null;pendingSeek=null;childResume=null;childSeek=null;
+          instructed=true;
+          if(method==='play'){playback='play';heldOnce=true;}
+          else if(method==='pause'){
+            if(event.data.freeze===true){playback='';heldOnce=true;}
+            else{playback='pause';eligible=true;}
+          }
+        }
         const video=media();
         if(video)apply(method,video);
-        else waitingForVideo=true;
+        else{waitingForVideo=true;ensureDiscovery();}
       }
-      down(method,method==='policy'?{block}:event.data.restore===true?{restore:true}:undefined);
+      down(method,method==='policy'?{block}:event.data.restore===true?{restore:true}:event.data.freeze===true?{freeze:true}:undefined);
       return;
     }
     if(!wrapper || !['hello','play','pause','rendered','progress','tap','take','level'].includes(method))return;
@@ -312,7 +394,10 @@
       if(Number.isFinite(targetVolume))down('volume',{volume:targetVolume,muted:targetMuted,later:false});
       if(loopPolicy!=='default')down('loop',{policy:loopPolicy});
       if(hold2xEnabled)down('hold2x',{enabled:true});
-      if(sound)down(sound);if(playback)down(playback);
+      if(sound)down(sound);
+      if(playback==='resume' && childResume)down('resume',childResume);
+      else if(playback==='seek' && childSeek)down('seek',childSeek);
+      else if(playback)down(playback);
       if(previewOn)down('preview',{on:true});
       hello();
     }else if(event.source===child && method==='progress'){
@@ -324,7 +409,7 @@
       up(method);
     }else if(event.source===child){
       if(method==='rendered')childState.rendered=true;else childState.playing=method==='play';
-      up(method,method==='play'?{user:event.data.user===true}:undefined);
+      up(method,method==='play'?{user:event.data.user===true,...(event.data.restore===true?{restore:true}:{})}:undefined);
     }
   });
   function intercept(event){
@@ -356,7 +441,8 @@
     allowed=false;eligible=false;previewOn=false;hold2xEnabled=false;endHold2x(false);
     block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);
     loopPolicy='default';applyLoop();targetVolume=null;targetMuted=false;applied=null;clearTimeout(levelTimer);levelTimer=null;baseline='';sound='';playback='';waitingForVideo=false;
-    discoveryObserver?.disconnect();discoveryObserver=null;
+    pendingResume=null;pendingSeek=null;childResume=null;childSeek=null;seekHold=null;restoreUntil=-Infinity;
+    stopDiscovery();
   }
   // Access is back: the background decides again whether this player may act. It never holds a player already running.
   async function attach(){
@@ -373,7 +459,7 @@
     if(listening)return;listening=true;
     // A start that follows the viewer's own input inside the player is theirs (user), so the page never pauses it.
     for(const type of ['play','pause','ended'])document.addEventListener(type,event=>{
-      if(event.target.matches?.('video') && parentOrigin)up(type==='ended'?'pause':type,type==='play'?{user:performance.now()-lastInput<1500}:undefined);
+      if(event.target.matches?.('video') && parentOrigin)up(type==='ended'?'pause':type,type==='play'?{user:performance.now()-lastInput<1500,...(performance.now()<restoreUntil?{restore:true}:{})}:undefined);
     },true);
     document.addEventListener('loadeddata',event=>{
       if(event.target===media())up('rendered');
@@ -400,10 +486,7 @@
     allowed=true;listen();
     hello();
     if(!announced){
-      discoveryObserver=new MutationObserver(()=>{if(media())hello();});
-      discoveryObserver.observe(document,{childList:true,subtree:true});
-      // Photo posts, albums and text embeds never get a video: stop watching them.
-      setTimeout(()=>{discoveryObserver?.disconnect();discoveryObserver=null;},15000);
+      ensureDiscovery();
       // A player that builds its video only when pressed still announces itself then.
       document.addEventListener('pointerdown',()=>{if(!announced)for(const delay of [300,1500])setTimeout(()=>{if(!announced)hello();},delay);},true);
     }

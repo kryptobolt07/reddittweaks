@@ -1796,3 +1796,111 @@ test('the Visual search page sends the picture it searched to the chosen sites, 
   controller.renderHost();
   assert.equal(D.querySelector('.rt-vs-sites'), null, 'nothing with reverse search off');
 });
+
+test('departure currententrychange (navigationType: null) preserves PLAYER_KEY across Visual Search -> result post -> Back -> Back, and pageshow restores bfcache', async t => {
+  const html = `<!doctype html><html><body><main id="feed-main"><shreddit-feed>
+    <shreddit-post id="t3_vid1" post-type="video" permalink="/r/pics/comments/vid1/clip/" post-title="Clip">
+      <div slot="post-media-container"><div style="position:relative"><shreddit-player poster="https://preview.redd.it/clipposter12.jpg?s=x"></shreddit-player></div></div>
+    </shreddit-post>
+  </shreddit-feed></main></body></html>`;
+  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn });
+  await controller.ready;
+  controller.sync();
+
+  const restored = [];
+  let engage = true;
+  W.RTVideoControlInstance = {
+    active: true,
+    snapshotPostMedia: () => ({ kind: 'native', played: true, time: 18.4, paused: false, muted: false }),
+    holdPostMedia: () => ({ kind: 'native', played: true, time: 18.4, paused: false, wasPlaying: true, muted: false }),
+    restorePostMedia: (post, saved) => {
+      restored.push({ id: post.id, view: post.getAttribute('view-context') || '', time: saved.time, paused: saved.paused, wasPlaying: saved.wasPlaying, muted: saved.muted });
+      return engage;
+    }
+  };
+  controller.navigateUrl = () => {};
+
+  const post = D.querySelector('shreddit-post');
+  await controller.searchPostOnScreen(post);
+  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'saved on search');
+
+  // Reddit's router fires updateCurrentEntry() with navigationType: null and same URL right before pushing Visual Search.
+  controller.handleRoute({ type: 'currententrychange', navigationType: null });
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'replace' });
+  assert.equal(restored.length, 0, 'departure currententrychange must NOT trigger restore');
+  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives departure updateCurrentEntry');
+
+  // Push to Visual Search and replace <main>.
+  W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/vid1');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
+  const searchMain = D.createElement('main');
+  D.querySelector('main').replaceWith(searchMain);
+  controller.sync();
+  assert.ok(D.querySelector('[data-rt-ui="visual-search"]'));
+  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives Visual Search mount');
+
+  // Visit a result post from Visual Search -> Back to Visual Search -> PLAYER_KEY still survives!
+  W.history.pushState({}, '', '/r/cats/comments/res9/cat/');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
+  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives opening a Visual Search result post');
+  W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/vid1');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'traverse' });
+  controller.sync();
+
+  // Back to /r/pics (trailing slash omitted -> trailing-slash tolerant!): waits until outgoing Visual <main> swaps!
+  W.history.pushState({}, '', '/r/pics');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'traverse' });
+  assert.equal(restored.length, 0, 'waits while outgoing Visual Search host is still on screen');
+  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'));
+
+  // Reddit swaps <main> back to the feed with a hidden cached copy + visible feed post.
+  const feedMain = D.createElement('main');
+  feedMain.innerHTML = `
+    <shreddit-post id="t3_vid1" hidden view-context="CommentsPage"></shreddit-post>
+    <shreddit-feed><shreddit-post id="t3_vid1" post-type="video" permalink="/r/pics/comments/vid1/clip/"></shreddit-post></shreddit-feed>
+  `;
+  D.querySelector('main').replaceWith(feedMain);
+  controller.sync();
+  assert.deepEqual(restored, [{ id: 't3_vid1', view: '', time: 18.4, paused: true, wasPlaying: true, muted: false }]);
+  assert.equal(W.sessionStorage.getItem('rt-visual-return-player-v1'), null, 'consumed after engagement');
+
+  // bfcache Back (pageshow persisted: true) restores too, and on /comments/ prefers visible CommentsPage post.
+  W.history.pushState({}, '', '/r/pics/comments/vid1/clip/');
+  feedMain.innerHTML = `
+    <shreddit-feed><shreddit-post id="t3_vid1" post-type="video"></shreddit-post></shreddit-feed>
+    <shreddit-post id="t3_vid1" view-context="CommentsPage" post-type="video"></shreddit-post>
+  `;
+  W.sessionStorage.setItem('rt-visual-return-player-v1', JSON.stringify({
+    url: '/r/pics/comments/vid1/clip/', postId: 'vid1', kind: 'native', time: 9.2, wasPlaying: false, paused: true, muted: true, at: Date.now()
+  }));
+  controller.markLeavingToVisual();
+  const ps = new W.Event('pageshow');
+  Object.defineProperty(ps, 'persisted', { value: true });
+  W.dispatchEvent(ps);
+  assert.deepEqual(restored[1], { id: 't3_vid1', view: 'CommentsPage', time: 9.2, paused: true, wasPlaying: false, muted: true });
+});
+
+test('visual media lens supports static media boxes and appears immediately on NSFW unblur', async t => {
+  const html = `<!doctype html><html><body><main><shreddit-feed>
+    <shreddit-post id="t3_nsfw1" post-type="image" permalink="/r/pics/comments/nsfw1/pic/" content-href="https://i.redd.it/abcdefgh12345.jpg">
+      <div slot="post-media-container"><div style="position:static">
+        <shreddit-blurred-container blurred><img src="https://i.redd.it/abcdefgh12345.jpg"></shreddit-blurred-container>
+      </div></div>
+    </shreddit-post>
+  </shreddit-feed></main></body></html>`;
+  const { D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  await controller.ready;
+  controller.sync();
+  const box = D.querySelector('[slot="post-media-container"] > div');
+  assert.equal(D.querySelector('[data-rt-ui="visual-media-lens"]'), null, 'no lens while blurred');
+
+  // Unblur removes attribute -> MutationObserver schedules sync and mounts lens on static box.
+  D.querySelector('shreddit-blurred-container').removeAttribute('blurred');
+  await flush();
+  assert.ok(D.querySelector('[data-rt-ui="visual-media-lens"]'), 'lens appears upon NSFW unblur');
+  assert.ok(box.hasAttribute('data-rt-lens-host'), 'static box tagged as lens host');
+
+  controller.applySettings({ visualSearch: true, visualSearchMediaButton: false });
+  assert.equal(D.querySelector('[data-rt-ui="visual-media-lens"]'), null);
+  assert.equal(box.hasAttribute('data-rt-lens-host'), false, 'lens host cleaned up on teardown');
+});

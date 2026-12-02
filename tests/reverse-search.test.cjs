@@ -213,3 +213,253 @@ test('a search from a video holds it on that frame, and Back puts it there again
   s.W.sessionStorage.setItem('rt-visual-return-player-v1',JSON.stringify({...saved,url:'/r/other/',at:Date.now()}));at=0;vs.restorePlayer();assert.equal(at,0);
   vs.destroy?.();
 });
+
+test('RTVideoControlInstance hold/release/restore contract: menu hold, Thumbnail & frame search, retry until engaged',async()=>{
+  const s=setup(),calls=[];video(s,{time:14.2});
+  let restoreReady=false;
+  s.W.RTVideoControlInstance={
+    active:true,
+    snapshotPostMedia:p=>({kind:'native',played:true,time:14.2,paused:false,muted:false}),
+    holdPostMedia:(p,opts)=>{calls.push(['hold',p.id,Boolean(opts?.keepMenuOpen)]);return {kind:'native',played:true,time:14.2,paused:false,wasPlaying:true,muted:false};},
+    releasePostMediaHold:p=>{calls.push(['release',p.id]);},
+    restorePostMedia:(p,saved)=>{calls.push(['restore',p.id,saved.time,saved.paused,saved.wasPlaying,saved.muted]);return restoreReady;}
+  };
+  const vs=new s.V.VisualSearchController({observe:false,readSettings:async()=>null});await vs.ready;vs.enabled=true;vs.navigateUrl=()=>{};
+  s.W.RTVisualSearchInstance=vs;
+  s.controller.configure({reverseImageSearch:true,visualSearch:true});
+
+  // Open & cancel with Escape -> hold with keepMenuOpen, then release once.
+  s.controller.open(s.post,s.post);
+  assert.deepEqual(calls,[['hold','t3_abc',true]]);
+  s.menu().dispatchEvent(new s.W.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.deepEqual(calls,[['hold','t3_abc',true],['release','t3_abc']]);
+
+  // Open & choose Thumbnail -> still preserves timeline & pre-pause metadata in PLAYER_KEY.
+  calls.length=0;
+  s.controller.open(s.post,s.post);
+  row(s,'Thumbnail').click();
+  assert.deepEqual(calls,[['hold','t3_abc',true],['release','t3_abc']]);
+  const saved=JSON.parse(s.W.sessionStorage.getItem('rt-visual-return-player-v1'));
+  assert.deepEqual({url:saved.url,postId:saved.postId,kind:saved.kind,time:saved.time,wasPlaying:saved.wasPlaying,paused:saved.paused,muted:saved.muted},
+    {url:'/r/pics/',postId:'abc',kind:'native',time:14.2,wasPlaying:true,paused:true,muted:false});
+
+  // Back: restorePostMedia returns false first -> PLAYER_KEY is NOT consumed yet; next poll returns true -> consumed.
+  calls.length=0;
+  vs.restorePlayer();
+  assert.equal(calls.length,1);
+  assert.ok(s.W.sessionStorage.getItem('rt-visual-return-player-v1'),'PLAYER_KEY kept until restore engages');
+  restoreReady=true;
+  await pause(150);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],['restore','t3_abc',14.2,true,true,false]);
+  assert.equal(s.W.sessionStorage.getItem('rt-visual-return-player-v1'),null,'PLAYER_KEY consumed once engaged');
+  vs.destroy();
+});
+
+test('non-direct YouTube, Vimeo shadow iframe, unplayed direct embed, and tainted-canvas embed frame preservation',async()=>{
+  // 1. Non-direct YouTube: pauses via rt-embed-pause, preserves time without broken Copy frame/Thumbnail rows, restores via rt-embed-restore.
+  const ytHtml=POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'')
+    .replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed providername="YouTube" html="&lt;iframe src=&quot;https://www.youtube.com/embed/abcdefghijk&quot;&gt;&lt;/iframe&gt;"></shreddit-embed>');
+  const yt=setup(ytHtml),embed=yt.D.querySelector('shreddit-embed'),events=[];
+  embed.addEventListener('rt-embed-snapshot',()=>{embed.dataset.rtEmbedState='playing';embed.dataset.rtEmbedTime='21.5';embed.dataset.rtEmbedMuted='false';});
+  embed.addEventListener('rt-embed-pause',e=>{e.preventDefault();events.push('pause');});
+  embed.addEventListener('rt-embed-restore',e=>{e.preventDefault();events.push(['restore',embed.dataset.rtStart,embed.dataset.rtPaused,embed.dataset.rtMuted]);});
+  yt.W.ClipboardItem=class{};Object.defineProperty(yt.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{}}});
+  const vsYt=new yt.V.VisualSearchController({observe:false,readSettings:async()=>null});await vsYt.ready;vsYt.enabled=true;vsYt.navigateUrl=()=>{};
+  yt.W.RTVisualSearchInstance=vsYt;
+  yt.controller.configure({reverseImageSearch:true,visualSearch:true});
+  yt.controller.open(yt.post,yt.post);
+  assert.deepEqual(events,['pause']);
+  assert.equal(yt.menu().getAttribute('aria-label'),'Search this video');
+  assert.equal(row(yt,'Thumbnail'),undefined,'no broken frame/thumbnail split without direct pixel capture');
+  assert.equal(row(yt,'Copy frame'),undefined);
+  row(yt,'Visual search').click();
+  const ytSaved=JSON.parse(yt.W.sessionStorage.getItem('rt-visual-return-player-v1'));
+  assert.deepEqual({kind:ytSaved.kind,time:ytSaved.time,wasPlaying:ytSaved.wasPlaying,paused:ytSaved.paused,muted:ytSaved.muted},
+    {kind:'youtube',time:21.5,wasPlaying:true,paused:true,muted:false});
+  vsYt.restorePlayer();
+  assert.deepEqual(events,['pause',['restore','21.5','true','false']]);
+  assert.equal(yt.W.sessionStorage.getItem('rt-visual-return-player-v1'),null);
+  vsYt.destroy();
+
+  // 2. Vimeo inside embed.shadowRoot -> lite-vimeo.shadowRoot -> iframe, skipping parked iframes.
+  const vim=setup(POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'')
+    .replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed providername="Vimeo"></shreddit-embed>'));
+  vim.W.RTEmbedHosts={playerOrigin:u=>/vimeo\.com/.test(u)?'https://player.vimeo.com':''};
+  const vEmbed=vim.D.querySelector('shreddit-embed'),lite=vim.D.createElement('lite-vimeo'),ifr=vim.D.createElement('iframe');
+  ifr.src='https://player.vimeo.com/video/123456';ifr.dataset.rtDirect='true';
+  Object.defineProperty(ifr,'contentWindow',{value:{postMessage(){}},configurable:true});
+  lite.attachShadow({mode:'open'}).append(ifr);
+  vEmbed.attachShadow({mode:'open'}).append(lite);
+  assert.equal(vim.V.embedFrame(vim.post)?.frame,ifr,'finds iframe inside lite-vimeo shadowRoot');
+  ifr.dataset.rtParked='1';
+  assert.equal(vim.V.embedFrame(vim.post),null,'skips parked iframe');
+
+  // 3. Unplayed frame-0 direct embed with RTVideoControlInstance does NOT show Copy frame / Thumbnail.
+  ifr.dataset.rtParked='0';
+  vim.W.RTVideoControlInstance={active:true,snapshotPostMedia:()=>({kind:'embed',played:false,time:0,paused:true,muted:true}),holdPostMedia:()=>null};
+  vim.W.ClipboardItem=class{};Object.defineProperty(vim.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{}}});
+  vim.W.RTVisualSearchInstance={enabled:true,searchFromPost(){}};
+  vim.controller.configure({reverseImageSearch:true,visualSearch:true});
+  vim.controller.open(vim.post,vim.post);
+  assert.equal(vim.menu().getAttribute('aria-label'),'Search this image');
+  assert.equal(row(vim,'Thumbnail'),undefined);
+  assert.equal(row(vim,'Copy frame'),undefined);
+  vim.controller.close(false);
+
+  // 4. Tainted-canvas direct embed returns {url:'', time:7.5}: warns & uses thumbnail for search, STILL saves time:7.5.
+  const tEmbed=setup(POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'')
+    .replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed providername="Streamable"><iframe src="https://streamable.com/e/abcd"></iframe></shreddit-embed>'));
+  tEmbed.W.RTEmbedHosts={playerOrigin:u=>/streamable\.com/.test(u)?'https://streamable.com':''};
+  const tf=tEmbed.D.querySelector('iframe');tf.dataset.rtDirect='true';
+  Object.defineProperty(tf,'contentWindow',{value:{postMessage:(data)=>{
+    if(data.rtMedia==='frame')setTimeout(()=>tEmbed.W.dispatchEvent(new tEmbed.W.MessageEvent('message',{data:{rtMedia:'frame-data',id:data.id,url:'',time:7.5,muted:false},origin:'https://streamable.com',source:tf.contentWindow})),0);
+  }}});
+  const vsT=new tEmbed.V.VisualSearchController({observe:false,readSettings:async()=>null});await vsT.ready;vsT.enabled=true;vsT.navigateUrl=()=>{};
+  tEmbed.W.RTVisualSearchInstance=vsT;
+  tEmbed.controller.configure({reverseImageSearch:true,visualSearch:true});
+  tEmbed.controller.open(tEmbed.post,tEmbed.post);
+  row(tEmbed,'Visual search').click();
+  await pause(40);
+  assert.match(tEmbed.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '',/thumbnail is searched/);
+  const tSaved=JSON.parse(tEmbed.W.sessionStorage.getItem('rt-visual-return-player-v1'));
+  assert.deepEqual({time:tSaved.time,muted:tSaved.muted,paused:tSaved.paused},{time:7.5,muted:false,paused:true});
+  const tSeed=JSON.parse(tEmbed.W.sessionStorage.getItem('rt-visual-seed:pics/abc'));
+  assert.equal(tSeed.part,undefined,'thumbnail fallback does not set frame part');
+  vsT.destroy();
+});
+
+test('live reverseEntry and reverseImageSearch toggling syncs Visual search ⋯ menu immediately even when visual-search runs first',async()=>{
+  const html=POST+'<div id="post-overflow-menu-bottom-sheet"><div slot="devvit-context-actions"></div></div>';
+  const dom=new JSDOM('<!doctype html><body><main><shreddit-feed>'+html+'</shreddit-feed></main></body>',{url:'https://www.reddit.com/r/pics/',runScripts:'outside-only',pretendToBeVisual:true});
+  const W=dom.window,D=W.document;
+  W.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  let onSettings=null;
+  W.RTCore={settings:{subscribe:fn=>{onSettings=fn;}},observer:{subscribe(){}}};
+  W.__rtVisualSearchTest=true;
+  for(const f of ['post-model.js','post-menu-dom.js','feed-filters.js','video-overlay.js','download-model.js','visual-search-model.js','visual-search.js','search-icons.js','reverse-sites.js','reverse-search.js'])W.eval(read(f));
+  const vs=new W.RTVisualSearch.VisualSearchController({observe:false,readSettings:async()=>({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:false})});
+  W.RTVisualSearchInstance=vs;
+  await vs.ready;
+  const menu=D.querySelector('shreddit-post-overflow-menu');
+  const applyBoth=settings=>{vs.applySettings(settings);onSettings(settings);}; // Manifest order: visual-search before reverse-search!
+
+  // Initially reverse off: Visual Search owns ⋯ row.
+  applyBoth({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:false});
+  assert.equal(menu.querySelectorAll('[data-rt-visual-menu="item"]').length,1);
+
+  // Turn reverse on (default both): Visual Search's ⋯ row disappears immediately (no duplicates).
+  applyBoth({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:true,reverseEntry:'both'});
+  assert.equal(menu.querySelectorAll('[data-rt-visual-menu="item"]').length,0);
+  assert.equal(W.RTReverseSearch.active(),true);
+
+  // Switch to lens only: Visual Search's ⋯ row comes back immediately.
+  applyBoth({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:true,reverseEntry:'lens'});
+  assert.equal(menu.querySelectorAll('[data-rt-visual-menu="item"]').length,1);
+  assert.equal(W.RTReverseSearch.active(),false);
+
+  // Switch to menu only: Visual Search's ⋯ row removed from inline menu AND mobile sheet.
+  const sheetSlot=D.querySelector('#post-overflow-menu-bottom-sheet [slot="devvit-context-actions"]');
+  const stray=D.createElement('li');stray.dataset.rtVisualMenu='item';sheetSlot.append(stray);
+  applyBoth({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:true,reverseEntry:'menu'});
+  assert.equal(menu.querySelectorAll('[data-rt-visual-menu="item"]').length,0);
+  assert.equal(D.querySelectorAll('#post-overflow-menu-bottom-sheet [data-rt-visual-menu="item"]').length,0);
+
+  // Disable all providers while reverseImageSearch stays true: Visual Search reclaims ⋯ row.
+  applyBoth({visualSearch:true,visualSearchPostMenu:true,reverseImageSearch:true,reverseEntry:'both',reverseGoogle:false,reverseBing:false,reverseYandex:false,reverseTineye:false});
+  assert.equal(menu.querySelectorAll('[data-rt-visual-menu="item"]').length,1);
+  vs.destroy();
+});
+
+test('phone RTFeedSheet releases hold on close, closes on disable and route change, and static box gets lens host + touch-action CSS',async()=>{
+  const staticPost=POST.replace('style="position:relative"','style="position:static"');
+  const s=setup(staticPost,{phone:true}),calls=[];
+  s.W.eval('globalThis.RTReverseSearch=undefined');
+  s.W.eval(read('feed-sheet.js'));
+  s.W.eval(read('reverse-search.js'));
+  s.W.RTVideoControlInstance={
+    active:true,
+    snapshotPostMedia:()=>({kind:'native',played:true,time:5,paused:false,muted:true}),
+    holdPostMedia:(p,o)=>{calls.push(['hold',Boolean(o?.keepMenuOpen)]);return {kind:'native',played:true,time:5,paused:false,wasPlaying:true,muted:true};},
+    releasePostMediaHold:()=>{calls.push(['release']);}
+  };
+  const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false});
+  c.configure({reverseImageSearch:true});await pause(40);
+  const box=s.post.querySelector('[slot="post-media-container"] > div');
+  assert.ok(box.hasAttribute('data-rt-lens-host'),'static container gets lens host attribute');
+  assert.ok(s.D.querySelector('[data-rt-ui="reverse-lens"]'));
+
+  // Open real phone sheet -> disable reverse search -> sheet closes and releases hold.
+  c.open(s.post,s.post);
+  assert.ok(s.W.RTFeedSheet.isOpen());
+  c.configure({reverseImageSearch:false});
+  assert.equal(s.W.RTFeedSheet.isOpen(),false);
+  assert.equal(box.hasAttribute('data-rt-lens-host'),false,'host attribute cleaned up when lens removed');
+  assert.deepEqual(calls,[['hold',true],['release']]);
+
+  // Open again -> route change closes sheet and releases hold.
+  calls.length=0;
+  c.configure({reverseImageSearch:true});
+  c.open(s.post,s.post);
+  assert.ok(s.W.RTFeedSheet.isOpen());
+  s.W.dispatchEvent(new s.W.PopStateEvent('popstate'));
+  assert.equal(s.W.RTFeedSheet.isOpen(),false);
+  assert.deepEqual(calls,[['hold',true],['release']]);
+
+  // Verify CSS covers both visual-media-lens and reverse-lens with touch-action: manipulation and lens host positioning.
+  const css=read('visual-search.css');
+  assert.match(css,/\[data-rt-lens-host\]\s*\{\s*position:\s*relative;/);
+  assert.match(css,/\.rt-vs-media-lens\s*\{\s*touch-action:\s*manipulation;/);
+});
+
+test('passive RTVideoControlInstance (active: false) is still delegated to, and no-vc fallbacks freeze cleanly and release feed preview mute',async()=>{
+  // 1. Passive RTVideoControlInstance (default settings: active === false): snapshot, hold, and restore still delegate to vc!
+  const s=setup(POST.replace('post-type="image"','post-type="link"').replace(/ content-href="[^"]*"/,'')
+    .replace('<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">','<shreddit-embed providername="Vimeo"><iframe src="https://player.vimeo.com/video/123456"></iframe></shreddit-embed>'));
+  s.W.RTEmbedHosts={playerOrigin:u=>/vimeo\.com/.test(u)?'https://player.vimeo.com':''};
+  const ifr=s.D.querySelector('iframe'),posted=[];
+  ifr.dataset.rtDirect='true';
+  Object.defineProperty(ifr,'contentWindow',{value:{postMessage:data=>posted.push(data)},configurable:true});
+  const vcCalls=[];
+  s.W.RTVideoControlInstance={
+    active:false,
+    snapshotPostMedia:p=>{vcCalls.push(['snap',p.id]);return {kind:'embed',played:false,time:0,paused:true,muted:true};},
+    holdPostMedia:p=>{vcCalls.push(['hold',p.id]);return null;},
+    restorePostMedia:(p,saved)=>{vcCalls.push(['restore',p.id,saved.time]);return true;}
+  };
+  assert.deepEqual(s.V.snapshotPost(s.post),{kind:'embed',played:false,time:0,paused:true,muted:true});
+  assert.equal(s.V.holdFrame(s.post),null,'unplayed frame-0 embed returns null even when vc.active === false');
+  assert.deepEqual(posted,[],'must NOT fall through to post bare pause to iframe');
+  const vs=new s.V.VisualSearchController({observe:false,readSettings:async()=>null});await vs.ready;vs.enabled=true;
+  s.W.sessionStorage.setItem('rt-visual-return-player-v1',JSON.stringify({url:'/r/pics/',postId:'abc',kind:'embed',time:9.5,wasPlaying:true,paused:true,muted:true,at:Date.now()}));
+  vs.restorePlayer();
+  assert.deepEqual(vcCalls,[['snap','t3_abc'],['hold','t3_abc'],['restore','t3_abc',9.5]]);
+  assert.equal(s.W.sessionStorage.getItem('rt-visual-return-player-v1'),null);
+  vs.destroy();
+
+  // 2. True no-vc fallback: holdFrame sends { rtMedia: 'pause', freeze: true } (never locking holding()).
+  delete s.W.RTVideoControlInstance;
+  const held=s.V.holdFrame(s.post);
+  assert.ok(held);
+  assert.deepEqual(posted.map(x=>({...x})),[{rtMedia:'pause',freeze:true}]);
+
+  // 3. True no-vc native fallback: dispatching rt-prepare-feed-preview always releases via rt-release-feed-preview.
+  const nv=setup();const {v}=video(nv,{time:0,ready:0});
+  const player=nv.D.querySelector('shreddit-player');
+  player.setAttribute('player-type','in_feed_player');
+  const evs=[];
+  player.addEventListener('rt-prepare-feed-preview',()=>{evs.push('prepare');Object.defineProperty(v,'readyState',{value:4,configurable:true});});
+  player.addEventListener('rt-release-feed-preview',()=>{evs.push('release');});
+  let cur=0,pau=false;
+  Object.defineProperty(v,'currentTime',{get:()=>cur,set:t=>{cur=t;},configurable:true});
+  Object.defineProperty(v,'paused',{get:()=>pau,configurable:true});
+  v.pause=()=>{pau=true;};
+  const vsN=new nv.V.VisualSearchController({observe:false,readSettings:async()=>null});await vsN.ready;vsN.enabled=true;
+  nv.W.sessionStorage.setItem('rt-visual-return-player-v1',JSON.stringify({url:'/r/pics/',postId:'abc',kind:'native',time:6.2,wasPlaying:true,paused:true,muted:true,at:Date.now()}));
+  vsN.restorePlayer();
+  assert.equal(cur,6.2);
+  assert.deepEqual(evs,['prepare']);
+  nv.W.dispatchEvent(new nv.W.Event('pointerdown'));
+  assert.deepEqual(evs,['prepare','release'],'releases feed preview mute on cleanup/user gesture');
+  vsN.destroy();
+});
