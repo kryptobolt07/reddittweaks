@@ -542,3 +542,17 @@ Changes, each with identical results:
 
 Live: full read 126 requests (titles fix only), then the next open 36 requests (1 post-history, 1 comment-history, 29 removal lookups, 5 title lookups) and 104 s instead of 198 s, with the same 69 removals including all 13 archive-only ones. Follow-up: removal lookups are now pooled across profile pages. Each page classifies what needs no archive evidence at once; its archive lookups join a per-list queue sent once 100 IDs wait, 8 s after the first, or when the walk ends, and those verdicts follow the answer. Direct calls (outside the walk) still wait for their answer.
 
+
+## 32. Every walked item stays checkable (2026-12-03)
+
+Measured on the user's Removed view (read-only): the walk read 2,100 items and 149 comments ended as "Couldn't check: the check failed". The page bridge remembered at most 1,000 of your items (first in, first out), while direct signed-out checks run about one a second behind the walk, mostly for communities your profile hides from visitors. By an item's turn it had been forgotten, and the bridge refused it as "not observed in your native activity", which the list reported as a failed check.
+
+| Expectation | Proof |
+|---|---|
+| The bridge keeps every item the signed-in walk read, up to the walk's own bound (20,000) | `removalItemLimit` in `post-page-bridge.js`; full suite |
+| An entry stores a short hash of the body and moderation fields (its revision), not the text | `revisionHash` |
+| Seeing an item again moves it to the newest end, so eviction drops the longest-unseen item | `rememberRemovalItem` |
+
+Performance and memory: about 200 bytes per entry, so the 20,000 bound is a few MB; before, an entry carried the full body. Limits unchanged: Reddit can still refuse signed-out reads (HTTP 403/429), which stops the rest as before.
+
+Not verified live yet: a full Removed walk on the fixed build.

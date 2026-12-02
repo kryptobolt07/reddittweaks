@@ -2446,9 +2446,16 @@
   function removalScope(me){
     const key=me.owner+':'+me.username.toLowerCase();if(removalOwner!==key){removalCursors.clear();removalItems.clear();removalProofs.clear();removalOwner=key;}return key;
   }
+  // Every item the signed-in walk read stays checkable for the whole Removed walk (up to 20,000 items, its own bound).
+  // Direct checks run about one a second behind the walk; a 1,000-item memory forgot most items before their turn and
+  // refused them as "not observed" (measured 2026-12-03: 149 of 2,100 left unchecked). An entry keeps a short hash of
+  // the body, not the text, so 20,000 entries stay a few MB.
+  const removalItemLimit=20000;
+  function revisionHash(value){let h=0x811c9dc5;for(let i=0;i<value.length;i++){h^=value.charCodeAt(i);h=Math.imul(h,0x01000193);}return value.length.toString(36)+':'+(h>>>0).toString(36);}
   function rememberRemovalItem(post,me){
-    const entry={fullname:post.fullname,username:me.username,owner:me.owner,kind:post.kind==='comment'?'comment':'post',expectsBody:Boolean(post.body?.trim()),originalNotice:M.noticeStatus(post.body),restricted:['private','employees_only','gold_restricted'].includes(post.moderation?.subredditType) || post.moderation?.quarantined===true,revision:JSON.stringify([post.moderation,post.body])};
-    if(removalItems.size>=1000 && !removalItems.has(post.fullname))removalItems.delete(removalItems.keys().next().value);removalItems.set(post.fullname,entry);return entry;
+    const entry={fullname:post.fullname,username:me.username,owner:me.owner,kind:post.kind==='comment'?'comment':'post',expectsBody:Boolean(post.body?.trim()),originalNotice:M.noticeStatus(post.body),restricted:['private','employees_only','gold_restricted'].includes(post.moderation?.subredditType) || post.moderation?.quarantined===true,revision:revisionHash(JSON.stringify([post.moderation,post.body]))};
+    // Re-inserting moves a refreshed item to the newest end, so eviction drops the longest-unseen item.
+    removalItems.delete(post.fullname);if(removalItems.size>=removalItemLimit)removalItems.delete(removalItems.keys().next().value);removalItems.set(post.fullname,entry);return entry;
   }
   async function readRemovalPublic(input,signal){
     const N=globalThis.RTNativeRemoval,me=N?.identity(document),path=pageKey();
