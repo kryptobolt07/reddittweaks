@@ -38,6 +38,10 @@
   const shown = node => node?.isConnected && (typeof node.checkVisibility !== 'function' || node.checkVisibility());
   const subList = value => [...new Set(String(value || '').split(',').map(name => name.trim().replace(/^r\//i,'')).filter(name => /^[a-z0-9_]{2,21}$/i.test(name)))].slice(0,20);
   const parkAfter = 40;
+  // Parked cards keep their whole subtree (shadow roots, menus, pictures) alive. A sparse filter on a long scroll parked
+  // hundreds: 337 cards held ~300k detached nodes and the tab passed 2 GB (measured in Brave 2026-12-03). Only the most
+  // recent ones are kept; older ones are let go and their empty articles stay hidden.
+  const parkLimit = 60;
   const revealNow = 12, revealPerFrame = 8;
   const nextFrame = fn => globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn,16);
   const cancelFrame = id => globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id);
@@ -388,6 +392,8 @@
       // The parking threshold follows the filter lifecycle, independent of GC.
       this.parkedCount = 0;
       this.parkedMoves = new WeakMap();
+      // Articles whose card was let go: they stay hidden, and a later change of filter reloads the feed to show them.
+      this.released = new Set();
       this.feedOwners = new WeakMap();
       this.flairs = loadFlairs();
       this.links = new Map();
@@ -567,7 +573,10 @@
         this.parkedMoves.get(removedNodes[0]) === addedNodes[0];
     }
 
+    reloadFeed() { location.reload(); }
+
     restoreParked() {
+      this.released.clear();
       for (const [unit,{card,marker}] of this.parked) {
         if (!unit.contains(marker)) continue;
         if (unit.querySelector('shreddit-post,shreddit-ad-post')) marker.remove();
@@ -589,6 +598,16 @@
         this.parked.set(unit,{card,marker});
         this.parkedCount++;
         card.replaceWith(marker);
+      }
+      if (this.parkedCount <= parkLimit) return;
+      // Oldest first: the cards furthest up the feed.
+      let excess = this.parkedCount - parkLimit;
+      for (const [unit] of this.parked) {
+        if (excess <= 0) break;
+        this.parked.delete(unit);
+        this.parkedCount--;
+        excess--;
+        this.released.add(unit);
       }
     }
 
@@ -1336,6 +1355,12 @@
       const parkKey = this.feed && active ? JSON.stringify([types,Boolean(nsfw),flair,community]) : '';
       const sameFilters = parkKey === this.parkKey;
       if (!sameFilters) {
+        // Some cards were let go: only a fresh feed can show them under the new filters (already in the address).
+        if (this.released.size && this.parkKey && this.feed?.isConnected) {
+          this.released.clear();
+          this.reloadFeed();
+          return;
+        }
         this.restoreParked();
         this.clearArchiveContinuation();
         this.parkKey = parkKey;
@@ -1412,6 +1437,10 @@
             recordCard(card);
             hide(unit);
           }
+        }
+        for (const unit of this.released) {
+          if (this.feed.contains(unit) && !unit.querySelector('shreddit-post,shreddit-ad-post')) hide(unit);
+          else this.released.delete(unit);
         }
         this.parkHiddenCards(candidates);
       }

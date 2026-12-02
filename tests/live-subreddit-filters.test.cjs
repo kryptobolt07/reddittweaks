@@ -591,6 +591,26 @@ test('a large filtered feed detaches only hidden card contents and restores the 
  assert.equal(feed.querySelectorAll('['+stop+']').length,0);
 });
 
+test('a long sparse filtered feed keeps only the latest parked cards, keeps the rest hidden, and reloads when the filter changes',async t=>{
+ const markup='<main><shreddit-feed><faceplate-batch>'+card('video','Match')+card('text','Hidden').repeat(150)+
+  '</faceplate-batch><faceplate-partial slot="load-after"></faceplate-partial></shreddit-feed></main>';
+ const {D,controller}=setup(t,'/r/Example/',markup);
+ let reloads=0;controller.reloadFeed=()=>{reloads++;};
+ const batch=D.querySelector('faceplate-batch'),wrappers=[...batch.querySelectorAll('article')];
+ controller.applyTypes(['video']);await flush();
+ assert.equal(controller.parkedCount,60,'only the latest 60 cards are kept off the page');
+ assert.equal([...controller.parked].length,60);
+ assert.equal(controller.released.size,90,'the rest are let go');
+ assert.deepEqual([...batch.querySelectorAll('article')],wrappers,'Reddit keeps its native wrappers');
+ assert.equal(batch.querySelectorAll('shreddit-post').length,1);
+ assert.equal(batch.querySelectorAll('article['+stop+']').length,150,'every non-matching article stays hidden');
+ controller.refresh();await flush();
+ assert.equal(batch.querySelectorAll('article['+stop+']').length,150,'and stays hidden on later passes');
+ assert.equal(reloads,0);
+ controller.applyTypes([]);await flush();
+ assert.equal(reloads,1,'only a fresh feed can show the cards that were let go');
+});
+
 const homeFeed=({withReload=true}={})=>'<main><div class="flex items-center"><shreddit-sort-dropdown sort-event="feed-sort-change"><span slot="selected-item">Best</span><a href="/">Best</a><a href="/hot/">Hot</a><a href="/new/">New</a><a href="/top/">Top</a><a href="/rising/">Rising</a></shreddit-sort-dropdown><shreddit-layout-switcher><a href="?feedViewType=compactView">Compact</a></shreddit-layout-switcher></div><shreddit-feed'+(withReload?' reload-url="/svc/shreddit/feeds/home-feed"':'')+'>'+card('video','News')+card('text','Q&A')+'<faceplate-partial slot="load-after"></faceplate-partial></shreddit-feed></main>';
 
 test('Home, Popular, and All feeds mount Sort & filter with Sort, Post type and Community (without Flair) on desktop and phone',t=>{

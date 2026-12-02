@@ -95,3 +95,13 @@ Superseded 2026-12-02: the outgoing feed is no longer hidden while a post opens.
 
 Only post links saved a return position, so leaving a filtered feed for Visual search left Back to Reddit's raw scroll, taken before the filter hid cards again: live on `r/oddlysatisfying/?rt_type=video` the top card came back 710 px off. Any same-origin departure from a filtered feed (the Navigation API's push, or `rt-leaving-page`, which Visual search sends because Firefox has no navigate event) now keeps the first visible card and its viewport offset for that history entry, restored by the same correction as after a post. Measured after the change: the card back at its exact offset (−311 px at scroll 3200) from 200 ms after Back.
 
+## Memory of hidden posts (2026-12-03)
+
+Since 0.54.2 a filtered feed parks hidden posts: once 40 are hidden, each is replaced by a comment marker and kept detached so it can be put back when the filter changes (this took the native ⋯ menu from about 600 ms to 155 ms). Nothing bounded it. A sparse filter keeps Reddit's loader firing, because the visible feed stays short, so every loaded post was held. Measured in Brave over CDP on `r/youtube/?rt_type=embed`: 337 parked posts for 7 shown, each about 1,220 nodes of Reddit's own markup (its ⋯ menu included, which Reddit builds for every post whether or not the extension adds rows), about 400,000 nodes, 2.1 GB for the tab.
+
+| Rule | |
+|---|---|
+| At most 60 parked posts | The most recent 60 are kept, so changing the filter during ordinary use stays instant. Older ones are released: the card is let go, and its article shell (with the marker) stays in Reddit's feed, hidden. |
+| A filter change after a release reloads the feed | Released cards can only come back from a fresh feed. The address already holds the new filters, so one reload shows the right posts. Without a release nothing reloads. |
+| Opting out | Released articles stay hidden until the next load (rare: turning the feature off mid-session). |
+
