@@ -949,3 +949,27 @@ test('phones: the filter says New only and the count says muted; words leave onl
   const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8'); assert.doesNotMatch(css.slice(css.indexOf('/* Phones: one 32 px row')), /\.rt-unread-btn-text[^{]*\{[^}]*display: none/);
   s.window.matchMedia = () => ({ matches: false, addEventListener() {} }); s.ctrl.fitBar(); assert.equal(bar.hasAttribute('data-fit'), false); s.ctrl.destroy();
 });
+
+test('your own reply is credited when the send was not seen, inside shadow DOM or by keyboard, and only with the setting on', async () => {
+  const s = openThread({ loaded: 5 }); s.ctrl.configure({ unreadComments: true, unreadSkipOwn: true }); await tick(60);
+  const credits = () => s.calls.filter(m => m.action === 'self-reply').map(m => m.postId);
+  // No click seen (a composer we cannot read): your name and a time inside this view are enough.
+  s.tree.append(s.add('mine1', 0, { author: 'me_user' }).comment); await tick(20);
+  assert.deepEqual(credits(), ['t3_big1']);
+  // An older comment of yours loading later (View more) is history, not a reply sent now.
+  s.tree.append(s.add('mine_old', 90, { author: 'me_user' }).comment); await tick(20);
+  assert.equal(credits().length, 1);
+  // The button inside a shadow root, as Reddit draws it: the composed path finds it.
+  const host = s.document.createElement('shreddit-composer'), root = host.attachShadow({ mode: 'open' }), button = s.document.createElement('button');
+  button.type = 'submit'; root.append(button); s.document.querySelector('main').append(host);
+  s.ctrl.pendingSelfSubmitUntil = 0; button.click(); assert.ok(s.ctrl.pendingSelfSubmitUntil > Date.now(), 'a click inside the shadow root is a send');
+  s.ctrl.pendingSelfSubmitUntil = 0; root.append(s.document.createElement('textarea'));
+  root.querySelector('textarea').dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, composed: true }));
+  assert.ok(s.ctrl.pendingSelfSubmitUntil > Date.now(), 'Ctrl+Enter in the composer is a send');
+  // Setting off: own replies count like anyone's.
+  s.ctrl.configure({ unreadComments: true, unreadSkipOwn: false }); await tick(20);
+  const mine2 = s.add('mine2', 0, { author: 'me_user' }); s.tree.append(mine2.comment); await tick(20);
+  assert.equal(credits().length, 1);
+  assert.equal(mine2.comment.getAttribute('data-rt-unread-comment'), 'true');
+  s.ctrl.destroy();
+});

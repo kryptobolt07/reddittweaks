@@ -42,6 +42,10 @@ One open-ended repeat, runs of spaces between words, and a bounded number of way
 
 With no new comment loaded: Reddit's own "more comments" buttons, the thread's pages first, then replies; five per request, one at a time, stopping at the first new comment. Not on a single-comment page, in a hidden tab, before the thread's comments are there, or when Reddit's count says nothing is new. Stop, Show all, another cutoff and leaving end it at once. A parent it opened and you closed stays closed.
 
+## Your own replies (2026-12-03)
+
+With *Ignore my own comments* on, a reply you write is credited to the thread's saved count, so it is neither highlighted nor counted as new on return. The credit no longer depends on catching the send: with your name known, a comment by you whose time falls inside the current view of the thread (from opening it, 5 s of clock leeway) is credited, once per page view, so a reload never credits it again. The send is still detected for accounts without a known name: the submit button is found through the event's composed path (Reddit draws it inside shadow roots, where a document listener sees only the host), and Ctrl/Cmd+Enter in a composer counts. With the setting off nothing is credited and your replies count like anyone's. Other people's comments cost one attribute read; only yours have their time read. Proof: `your own reply is credited when the send was not seen…`. Not verified live (posting is out of bounds for checks).
+
 ## Limits
 
 A comment added while others were deleted can be missed by Reddit's count. Comments Reddit won't load can't be found. The profile and list tabs show no marks beyond feed badges.

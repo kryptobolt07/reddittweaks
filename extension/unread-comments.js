@@ -282,6 +282,7 @@
       doc.addEventListener('toggle', this.onDetailsToggle, true);
       doc.addEventListener('submit', this.onComposerSubmit, true);
       doc.addEventListener('click', this.onComposerSubmit, true);
+      doc.addEventListener('keydown', this.onComposerSubmit, true);
       doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
       doc.addEventListener('visibilitychange', this.onVisible);
       win.addEventListener('resize', this.onResize);
@@ -425,6 +426,7 @@
         this.routeGen++;
         this.teardownThread();
         this.activePostId = postId;
+        this.viewStartedAt = Date.now();
       }
 
       this.ensureThreadSession();
@@ -467,7 +469,7 @@
         if (this.activePostId) for (const comment of root.querySelectorAll('shreddit-comment')) comments.add(comment);
       }
       if (this.activePostId) {
-        if (this.pendingSelfSubmitUntil > Date.now()) for (const comment of comments) this.maybeCreditSelfComment(comment);
+        if (this.settings.unreadSkipOwn) for (const comment of comments) this.maybeCreditSelfComment(comment);
         if (!this.session || this.visitRequestedFor !== `${this.owner}|${this.activePostId}`) this.ensureThreadSession();
         if (!this.bar?.isConnected || comments.size) this.mountOrUpdateBar();
         if (comments.size) this.applyThreadHighlights(comments);
@@ -2002,27 +2004,41 @@
     }
 
     handlePossibleSubmit(event) {
-      if (this.dead || !this.settings.unreadComments || !this.activePostId) return;
+      if (this.dead || !this.settings.unreadComments || !this.settings.unreadSkipOwn || !this.activePostId) return;
+      // Reddit's composer draws its button inside shadow roots, where a document listener only sees the host:
+      // read the composed path, and take Ctrl/Cmd+Enter, which sends without a click.
+      const path = event.composedPath?.() || [event.target];
+      const find = selector => path.find(node => node?.matches?.(selector)) || null;
+      const composer = 'shreddit-composer, shreddit-simple-composer, comment-composer-host';
       if (event.type === 'click') {
-        const btn = event.target?.closest?.('button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button');
+        const btn = find('button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button');
         if (!btn || btn.disabled) return;
-        if (!btn.closest?.('shreddit-composer, shreddit-simple-composer, comment-composer-host')) return;
+        if (!find(composer) && !btn.closest?.(composer)) return;
+      } else if (event.type === 'keydown') {
+        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || !find(composer)) return;
       } else if (event.type === 'submit') {
-        if (!event.target?.closest?.('shreddit-composer, shreddit-simple-composer, comment-composer-host')) return;
+        if (!find(composer)) return;
       }
       this.pendingSelfSubmitUntil = Date.now() + 12000;
     }
 
+    // Your own comment written while this thread is open (here, or in another tab at the same time) is never new to
+    // you. With your name known, its author and a creation time inside this view are proof enough, so a send the click
+    // listener missed is still credited; a reload starts a new view, so an earlier credit is never repeated.
     maybeCreditSelfComment(comment) {
-      if (!comment || !this.activePostId || this.pendingSelfSubmitUntil <= Date.now()) return;
+      if (!comment || !this.activePostId || !this.settings.unreadSkipOwn) return;
       const thingId = (comment.getAttribute('thingid') || comment.id || '').toLowerCase();
       if (!thingId || this.creditedSelfIds.has(thingId)) return;
-      const selfUser = detectSelfUsername(this.doc);
+      const selfUser = this.ownName();
       const author = (comment.getAttribute('author') || '').trim();
-      const createdMs = Model.parseCreatedMs(comment.getAttribute('created') || '');
+      const sent = this.pendingSelfSubmitUntil > Date.now();
+      // Someone else's comment, or no send and no name to know it by: nothing more is read.
+      if (selfUser ? author.toLowerCase() !== selfUser.toLowerCase() : !sent) return;
+      const createdMs = this.writtenAt(comment);
       const isFresh = createdMs > 0 && Math.abs(Date.now() - createdMs) < 30000;
+      const duringView = createdMs > 0 && createdMs >= (this.viewStartedAt || Infinity) - 5000;
       // Without a known name, only one fresh comment per reply sent can be ours.
-      const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() : isFresh;
+      const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() && (sent || duringView) : sent && isFresh;
       if (matchesSelf && !selfUser) this.pendingSelfSubmitUntil = 0;
       if (!matchesSelf) return;
 
@@ -2119,6 +2135,7 @@
       this.doc.removeEventListener('toggle', this.onDetailsToggle, true);
       this.doc.removeEventListener('submit', this.onComposerSubmit, true);
       this.doc.removeEventListener('click', this.onComposerSubmit, true);
+      this.doc.removeEventListener('keydown', this.onComposerSubmit, true);
       this.doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
       this.doc.removeEventListener('visibilitychange', this.onVisible);
       this.win.removeEventListener('resize', this.onResize);
