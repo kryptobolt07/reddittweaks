@@ -1707,22 +1707,29 @@ test('a preview holds Reddit’s player muted (out of its volume sync) and hands
  assert.equal(a.forceMuted,true);
 });
 
-test('lifting a preview’s force-mute gives the video its volume back, never unmuted at 0',t=>{
+test('a held preview keeps its real level, muted, so nothing later shows it unmuted at 0',t=>{
  const {W}=setup(t,{url:'https://www.reddit.com/r/example/'});
+ W.localStorage.setItem('@reddit/shreddit-player-media-volume',JSON.stringify({volume:0.7,muted:false}));
  const d=W.document,make=(id,volume)=>{const post=d.createElement('shreddit-post');post.id='t3_'+id;const player=post.appendChild(d.createElement('shreddit-player'));player.setAttribute('player-type','in_feed_player');player.setAttribute('post-id','t3_'+id);
   const video=d.createElement('video');video.volume=volume;video.muted=false;
-  // Reddit's force-mute drops the volume to 0 and leaves it there when lifted.
-  let forced=false;Object.defineProperty(player,'forceMuted',{get:()=>forced,set:v=>{forced=v;if(v)video.volume=0;},configurable:true});
-  player.attachShadow({mode:'open'}).append(video);d.body.append(post);return {player,video};};
+  // Reddit's force-mute drops the volume to 0 (initializeVolume) and leaves it there when lifted.
+  const zero=()=>{video.volume=0;video.muted=true;video.dispatchEvent(new W.Event('volumechange'));};
+  let forced=false;Object.defineProperty(player,'forceMuted',{get:()=>forced,set:v=>{forced=v;if(v)zero();},configurable:true});
+  const sync={_suppressVolumeSync:false,suppressedAt:[]};player.mediaSyncController=sync;
+  video.addEventListener('volumechange',()=>sync.suppressedAt.push(sync._suppressVolumeSync));
+  player.attachShadow({mode:'open'}).append(video);d.body.append(post);return {player,video,zero,sync};};
  const a=make('aaa1',0.5),z=make('zzz9',0);
  for(const {player} of [a,z])player.dispatchEvent(new W.Event('rt-prepare-feed-preview',{bubbles:true}));
- assert.equal(a.video.volume,0,'held at 0 while previewing');
- for(const {player,video} of [a,z]){player.dispatchEvent(new W.Event('rt-release-feed-preview',{bubbles:true}));video.muted=false;}
- assert.equal(a.video.volume,0.5,'its level is back');
- // No level to give back: muted, as Reddit shows silence.
- z.player.dispatchEvent(new W.Event('rt-prepare-feed-preview',{bubbles:true}));z.video.muted=false;
- z.player.dispatchEvent(new W.Event('rt-release-feed-preview',{bubbles:true}));
- assert.equal(z.video.muted,true);
+ assert.deepEqual([a.video.volume,a.video.muted],[0.5,true],'held: muted at its own level, not 0');
+ assert.deepEqual([z.video.volume,z.video.muted],[0.7,true],'no level of its own: Reddit’s saved one');
+ a.zero();assert.equal(a.video.volume,0.5,'Reddit re-initialising it while held is put back');
+ assert.equal(a.sync._suppressVolumeSync,true,'out of Reddit’s volume sync while it is put back');
+ for(const {player} of [a,z])player.dispatchEvent(new W.Event('rt-release-feed-preview',{bubbles:true}));
+ assert.equal(a.player.forceMuted,false);assert.equal(a.video.volume,0.5);
+ // Unmuted afterwards by anything: audible, never on at 0.
+ a.video.muted=false;assert.equal(a.video.volume>0,true);
+ // After release Reddit's changes are its own again.
+ a.zero();assert.equal(a.video.volume,0,'no longer held');
 });
 
 test('stale YouTube players are pruned after lite-youtube virtualization rebuild so preview re-activates cleanly',async t=>{

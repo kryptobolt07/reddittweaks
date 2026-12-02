@@ -1000,23 +1000,34 @@
   // was played by hand), or, after a tap, sound until the extension mutes it again. While a preview or automatic loop
   // uses a player, its forceMuted keeps it out of that sync; it is handed back when the preview ends or the reader
   // touches that player.
-  // Reddit's force-mute takes the volume to 0 and doesn't give it back when lifted: the level from before is kept here,
-  // so a preview never leaves its player unmuted at 0 (measured 2026-12-02).
+  // Reddit's force-mute also takes the player's volume to 0 (its initializeVolume, on the next update and on every
+  // re-initialisation) and nothing gives it back, so whatever unmuted it later showed sound on at 0. A held player keeps
+  // its real level, muted: from before the hold, else Reddit's saved level, else Reddit's default. Changes go round
+  // Reddit's volume sync the way its own muteForAutoplayRetry does, so no other player follows (measured 2026-12-02).
   const heldMuted=new WeakMap();
+  const redditLevel=()=>{try{const v=JSON.parse(localStorage.getItem('@reddit/shreddit-player-media-volume') || 'null')?.volume;return v>0 && v<=1?v:null;}catch{return null;}};
+  function quietly(player,change){
+    const sync=player.mediaSyncController;
+    try{if(sync)sync._suppressVolumeSync=true;change();}catch{}
+    finally{if(sync)setTimeout(()=>{sync._suppressVolumeSync=false;},0);}
+  }
+  function keepLevel(player,video,level){if(video && level>0 && !(video.volume>0))quietly(player,()=>{video.volume=level;});}
   function holdMuted(player){
     if(player.forceMuted || heldMuted.has(player))return;
-    const video=player.shadowRoot?.querySelector('video'),before=video && video.volume>0?video.volume:null;
-    try{player.forceMuted=true;heldMuted.set(player,before);}catch{}
+    const video=player.shadowRoot?.querySelector('video');
+    const level=(video && video.volume>0?video.volume:null) ?? redditLevel() ?? .25;
+    const held={level,onVolume:event=>{if(heldMuted.get(player)===held && event.target?.matches?.('video'))keepLevel(player,event.target,level);}};
+    heldMuted.set(player,held);
+    player.shadowRoot?.addEventListener('volumechange',held.onVolume,true);
+    try{player.forceMuted=true;}catch{heldMuted.delete(player);player.shadowRoot?.removeEventListener('volumechange',held.onVolume,true);return;}
+    keepLevel(player,video,level);
   }
   function releaseMuted(player){
-    if(!heldMuted.has(player))return;
-    const before=heldMuted.get(player);heldMuted.delete(player);
+    const held=heldMuted.get(player);if(!held)return;
+    heldMuted.delete(player);
+    player.shadowRoot?.removeEventListener('volumechange',held.onVolume,true);
     try{player.forceMuted=false;}catch{}
-    const video=player.shadowRoot?.querySelector('video');
-    if(video && !(video.volume>0)){
-      if(before>0)video.volume=before;
-      else video.muted=true;
-    }
+    keepLevel(player,player.shadowRoot?.querySelector('video'),held.level);
   }
   document.addEventListener('rt-release-feed-preview',event=>{if(event.target?.matches?.(videoPlayers))releaseMuted(event.target);});
   document.addEventListener('pointerdown',event=>{

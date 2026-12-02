@@ -491,6 +491,16 @@ test('a preview stays muted when Reddit re-applies a saved unmuted volume',async
  p.root.getElementById('mute').addEventListener('click',()=>{p.video.muted=false;p.video.dispatchEvent(new p.W.Event('volumechange'));});
  p.click(p.root.getElementById('mute'));assert.equal(p.video.muted,false,'the user’s own sound button still works');
 });
+test('a volume set on a preview’s own slider is the viewer’s: kept unmuted and remembered',async t=>{
+ const p=page(t);const c=await hoverController(p,{volumeMemory:true});
+ const slider=p.root.appendChild(p.d.createElement('div'));slider.className='volume-slider';
+ pointer(p);await waitForHover();assert.equal(p.video.muted,true,'previewing muted');
+ // Reddit's slider sets the level as the press starts, before any click.
+ slider.dispatchEvent(new p.W.MouseEvent('pointerdown',{bubbles:true,composed:true,button:0}));
+ p.video.volume=0.8;p.video.muted=false;p.video.dispatchEvent(new p.W.Event('volumechange'));
+ assert.equal(p.video.muted,false,'not muted again by the preview');
+ assert.deepEqual({...c.savedVolume},{volume:0.8,muted:false},'remembered');
+});
 test('a pointer that leaves the player before the preview starts cancels it',async t=>{
  const p=page(t);await hoverController(p);
  pointer(p);pointer(p,'pointerout','mouse',{related:p.title});

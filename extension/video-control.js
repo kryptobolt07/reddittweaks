@@ -306,6 +306,12 @@
     if(this.direct)this.directGesture(event,path);
     if(this.directEmbed)this.directEmbedGesture(event,path);
     if(event.type==='pointerdown'){
+     // A press on a preview's own sound controls (mute button, volume slider) makes it the viewer's before the slider
+     // moves, so the level set is kept (and remembered) instead of muted again by the preview.
+     if(event.button===0 && path.some(node=>node.matches?.(SOUND_CONTROL))){
+      const player=path.find(node=>node.matches?.(PLAYERS)),preview=player && this.previews.get(player);
+      if(preview?.active && mediaKind(player)!=='gif')this.promotePreview(player,'control');
+     }
      if(this.holdFor2x)this.startHold2x(event,path);
      if(event.pointerType==='touch' || event.pointerType==='pen')this.startHoldPreview(event,path);
      return;
