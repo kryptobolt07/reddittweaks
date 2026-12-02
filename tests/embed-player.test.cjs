@@ -442,6 +442,20 @@ test('YouTube’s own numbers are told, not its element’s, which it lowers for
  await send('policy',{block:false});W.dispatchEvent(new W.Event('pointerdown'));api.setVolume(50);video.volume=.31;video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));await later(170);
  assert.deepEqual(messages.filter(m=>m.data.rtMedia==='level').map(m=>m.data.volume),[.5]);
 });
+test('YouTube: an unmute that lands late, while the video still loads, stays the viewer’s, and the next preview is muted again',async t=>{
+ const {W,video,send}=await player(t,{frameUrl:YT}),yt=youTube(W,video,{muted:true,volume:48}),api=W.document.getElementById('movie_player');
+ const event=name=>video.dispatchEvent(new W.Event(name,{bubbles:true}));
+ // Asked to mute, and a remembered mute from another player.
+ await send('mute');await send('volume',{volume:.48,muted:true});
+ const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;
+ W.dispatchEvent(new W.Event('pointerdown'));W.dispatchEvent(new W.Event('pointerup'));
+ // YouTube applies the unmute only once it has loaded, well after the press.
+ shift=3000;api.unMute();event('volumechange');event('play');event('loadedmetadata');
+ shift=8000;event('play');event('volumechange');
+ assert.deepEqual(yt.state,[false,48,false,48],'not muted again');
+ // A new preview is the page's again: muted whatever happens.
+ await send('preview',{on:true});api.unMute();event('play');assert.equal(yt.own.muted,true);
+});
 test('the viewer’s own change is kept through a later play, also in players without an API of their own',async t=>{
  const {W,video,send,messages}=await player(t);W.document.querySelector('button').remove();const change=()=>video.dispatchEvent(new W.Event('volumechange',{bubbles:true}));
  const now=W.performance.now;let shift=0;W.performance.now=()=>now.call(W.performance)+shift;W.__rtEmbedPreviewTest=true;video.muted=false;

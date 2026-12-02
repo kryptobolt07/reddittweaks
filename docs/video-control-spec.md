@@ -552,3 +552,13 @@ Live check: in the Playwright test browser the page counts as already interacted
 | Open a post from its title, feed video idle, *Keep current* | Muted, as natively. |
 | Open a previewing YouTube embed, *Unmute on click* | Sound on at 50 (the moved iframe stays its embed's player). |
 | Back from Visual search | Native's muted-at-0 player is left as Reddit made it; nothing unmutes it. |
+
+### YouTube and other embedded players (2026-12-03, measured in Brave with Direct embed controls)
+
+| Rule | |
+|---|---|
+| A6 A YouTube preview runs at the remembered level | Muted, at the remembered level (`rt-preview-level`), so any unmute, YouTube's own button included, brings that level rather than YouTube's 100. |
+| A7 A preview's end leaves the player muted | Sound back after every preview, then off at the next one, left YouTube's own button showing sound on over a muted video; the viewer's first press then did nothing. |
+| A8 A press on the player's own controls makes it the viewer's as it is | No play or mute is sent after a `take`, and the frame script stops imposing an earlier or remembered mute on that player's later play, load and volume events until a new preview. |
+| A9 Only Reddit's lite-youtube takes the YouTube path | A YouTube playlist comes through Embedly as an ordinary frame and previews through it. |
+

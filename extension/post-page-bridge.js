@@ -492,7 +492,10 @@
   // A player's own mute only, never its volume, and sound goes back only to a player we muted (M1, M4).
   const mutedByUs=new WeakSet(),stoppedEarly=new WeakSet();
   function muteYouTube(player){if(player.isMuted?.()!==true)mutedByUs.add(player);ours(player,{muted:true});player.mute();}
-  function restYouTube(player){player.pauseVideo();if(mutedByUs.delete(player)){ours(player,{muted:false});player.unMute();}}
+  // A preview's end pauses it and leaves it muted: only the viewer turns sound on (its own button, or Unmute on click).
+  // Turning it back on here and off again at the next preview left YouTube's own button showing sound on over a muted
+  // video, so the viewer's first press did nothing (measured in Brave 2026-12-03).
+  function restYouTube(player){player.pauseVideo();}
   // The level a YouTube player reports (its API posts it to this page) and what we last asked of it: anything else is
   // the viewer's, and is told to the content script (L1, L6, L8).
   const ytLevels=new WeakMap();
@@ -526,7 +529,9 @@
     if(lite)setTimeout(()=>{if(lite.classList.contains('lyt-activated'))Promise.resolve(lite.getYTPlayer()).then(player=>{if(player){followYouTube(embed,player);if(player.getPlayerState?.()===1)embed.dispatchEvent(new Event('rt-embed-playing',{bubbles:true}));}},()=>{});},0);
   },true);
   document.addEventListener('rt-embed-preview',event=>{
-    const embed=event.target,lite=liteOf(embed);if(!lite)return;
+    const embed=event.target,lite=liteOf(embed);
+    const level=Number(embed.dataset?.rtPreviewLevel);if(embed.dataset)delete embed.dataset.rtPreviewLevel;
+    if(!lite)return;
     event.preventDefault();
     const restore=restoringYouTube.get(embed);restoringYouTube.delete(embed);
     const fresh=!lite.classList.contains('lyt-activated');
@@ -535,6 +540,9 @@
       if(fresh)mutedByUs.add(player);
       if(embed.dataset.rtEmbedPreview==='on'){
         if(restore && restore.time>0.25 && (player.getCurrentTime?.() || 0)<0.5){try{player.seekTo?.(restore.time,true);}catch{}}
+        // Muted at the remembered level: whatever unmutes it later (YouTube's own button too) brings that level.
+        const volume=level>0 && level<=1?Math.round(level*100):null;
+        if(volume!==null && player.getVolume?.()!==volume){ours(player,{volume});player.setVolume?.(volume);}
         muteYouTube(player);player.playVideo();
       }
       // Ready only after the preview ended: it must not play on by itself.

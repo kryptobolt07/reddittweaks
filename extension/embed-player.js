@@ -24,7 +24,12 @@
   const own=command=>!document.dispatchEvent(new CustomEvent('rt-player-own',{detail:command,cancelable:true}));
   const viewerActing=()=>pressed || performance.now()-lastInput<1500;
   // Muted by the page until the viewer, or the page, turns the sound on.
-  const keptMuted=()=>allowed && (previewOn || sound==='mute');
+  // Once the viewer has pressed this player, its sound is theirs: a mute asked for earlier (sound) or remembered from
+  // another player (targetMuted) is no longer imposed on its later play, load or volume events. Re-imposing it while a
+  // YouTube video was still loading undid the viewer's unmute two or three times, and each re-mute was then recorded
+  // as their own choice (measured in Brave 2026-12-03). A new preview hands it back.
+  let owned=false;
+  const keptMuted=()=>allowed && (previewOn || (sound==='mute' && !owned));
   const CONTROLS='button,input,select,[role="button"]:not(a[href]),[role="slider"],[role="menu"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="dialog"],[role="listbox"],[role="option"]';
   // Player chrome of the common embed players (YouTube, video.js, Plyr, JW Player): a click there is the viewer using
   // the player, never a tap on the video.
@@ -65,7 +70,7 @@
    // Not ready: at its next start.
    if(ownSound?!own('volume '+targetVolume):(video.volume=targetVolume,false))return;
    applied=video;
-   if(targetMuted && sound!=='unmute')setSound(video,true);
+   if(targetMuted && sound!=='unmute' && !owned)setSound(video,true);
   }
   function levelNow(video=media()){
    if(!video)return null;
@@ -131,7 +136,7 @@
   }
   window.addEventListener('pointerdown',event=>{
    if(event.isTrusted){acted=true;seekHold=null;soundRevision++;}
-   if(event.isTrusted || globalThis.__rtEmbedPreviewTest){notePress();lastInput=performance.now();pressed=true;}
+   if(event.isTrusted || globalThis.__rtEmbedPreviewTest){notePress();lastInput=performance.now();pressed=true;owned=true;}
    startHold2x(event);
   },true);
   window.addEventListener('pointermove',event=>{
@@ -140,7 +145,7 @@
   },true);
   for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,()=>{if(pressed){pressed=false;lastInput=performance.now();}endHold2x(type==='pointerup');},true);
   window.addEventListener('contextmenu',event=>{if(activeHold2x?.engaged)event.preventDefault();},true);
-  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted || globalThis.__rtEmbedPreviewTest){if(event.isTrusted){acted=true;seekHold=null;soundRevision++;}notePress();lastInput=performance.now();}},true);
+  for(const type of ['keydown','touchstart'])window.addEventListener(type,event=>{if(event.isTrusted || globalThis.__rtEmbedPreviewTest){if(event.isTrusted){acted=true;seekHold=null;soundRevision++;}notePress();lastInput=performance.now();owned=true;}},true);
   function enforceSeekHold(video){
    if(!seekHold || video!==media())return false;
    if(viewerActing() || performance.now()>seekHold.until){seekHold=null;return false;}
@@ -318,7 +323,7 @@
       // stop at the first page message. Announce again on first contact so the page can always control this player.
       if(!parentOrigin)setTimeout(hello,0);
       parentOrigin=event.origin;
-      if(method==='preview'){previewOn=event.data.on===true;if(previewOn){seekHold=null;keepMuted(media());}down(method,{on:previewOn});return;}
+      if(method==='preview'){previewOn=event.data.on===true;if(previewOn){seekHold=null;owned=false;keepMuted(media());}down(method,{on:previewOn});return;}
       if(method==='policy'){block=event.data.block===true;document.documentElement.toggleAttribute('data-rt-block-links',block);}
       else if(method==='volume'){
         const vol=Number(event.data.volume);
@@ -440,7 +445,7 @@
     if(!allowed)return;
     allowed=false;eligible=false;previewOn=false;hold2xEnabled=false;endHold2x(false);
     block=false;document.documentElement.toggleAttribute('data-rt-block-links',false);
-    loopPolicy='default';applyLoop();targetVolume=null;targetMuted=false;applied=null;clearTimeout(levelTimer);levelTimer=null;baseline='';sound='';playback='';waitingForVideo=false;
+    loopPolicy='default';applyLoop();targetVolume=null;targetMuted=false;applied=null;clearTimeout(levelTimer);levelTimer=null;baseline='';sound='';owned=false;playback='';waitingForVideo=false;
     pendingResume=null;pendingSeek=null;childResume=null;childSeek=null;seekHold=null;restoreUntil=-Infinity;
     stopDiscovery();
   }

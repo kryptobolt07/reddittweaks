@@ -100,6 +100,10 @@
   return frame;
  }
  const youTubeLite=embed=>embed?.shadowRoot?.querySelector?.('lite-youtube') || null;
+ // A YouTube embed Reddit renders as its lite-youtube player (driven through YouTube's API). A YouTube playlist comes
+ // through Embedly instead (an ordinary provider frame): sent down the YouTube path, its preview found no player and
+ // was cancelled at once, so it never played on hover (measured in Brave 2026-12-03).
+ const liteYouTube=embed=>Boolean(embed?.matches?.(EMBED) && youTubeLite(embed));
  const youTubeFrame=embed=>{const lite=youTubeLite(embed);return lite?.querySelector?.('iframe') || lite?.shadowRoot?.querySelector?.('iframe') || null;};
  const embedHosts=globalThis.RTEmbedHosts;
  // A player reloaded to start by itself may play sound only if its frame is allowed to autoplay (Reddit's Embedly
@@ -520,7 +524,8 @@
        const preview=this.ePreview;
        if(preview?.active && (preview.frame?.frame===frame || preview.ytFrame===frame)){
         if(method==='tap')this.useEmbed(preview,false);
-        else this.promoteEmbed(preview,false,false);
+        // A press on the player's own controls: it is the viewer's as it stands, with whatever that press did to it.
+        else this.promoteEmbed(preview,false,false,true);
        }
       }
       return;
@@ -777,6 +782,12 @@
    const {volume,muted}=this.embedLevel;
    state.commandAt=this.win.performance.now();
    for(const data of levelMessages(state.kind,{volume,muted}))this.post(frame,data);
+  }
+  // A YouTube preview plays muted at the remembered level, so its own unmute button (or ours) brings that level, not
+  // YouTube's 100, which would then be remembered as the viewer's (measured in Brave 2026-12-03).
+  markPreviewLevel(embed){
+   const level=this.volumeMemory && this.savedVolume?.volume>0?this.savedVolume.volume:null;
+   if(level!==null)embed.dataset.rtPreviewLevel=String(level);else delete embed.dataset.rtPreviewLevel;
   }
   // The viewer asked for sound: a remembered mute ends.
   wantsSound(){if(this.embedLevel?.muted)this.keepLevel({volume:this.embedLevel.volume || .5,muted:false});}
@@ -1672,7 +1683,7 @@
    if(!this.feedEmbed(embed) || embed.dataset.rtEmbedUsed==='1' || this.ePreview?.embed===embed || this.embedPending?.source===embed)return;
    const root=embed.shadowRoot;if(!root || root.querySelector('[data-rt-parked-cover]'))return;
    let host=null,posNode=embed;
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     const lite=youTubeLite(embed);
     if(!lite || (!lite.classList.contains('lyt-activated') && !youTubeFrame(embed)))return;
     host=lite.shadowRoot && !lite.querySelector('iframe') && lite.shadowRoot.querySelector('iframe')?lite.shadowRoot:lite;
@@ -1697,7 +1708,7 @@
   // A tap on the image plays that player, respecting clickAudio/fullscreen when configured.
   playCovered(embed){
    this.dropShield(embed);
-   const existingFrame=embed.matches(EMBED)?youTubeFrame(embed):controlFrame(embed);
+   const existingFrame=liteYouTube(embed)?youTubeFrame(embed):controlFrame(embed);
    const existingState=existingFrame && this.frames.get(existingFrame);
    if(existingState){
     existingState.restoringUntil=0;existingState.restoringPaused=false;existingState.directSeek=null;existingState.queue.delete('restore');
@@ -1716,7 +1727,7 @@
    }
    else{
     this.uncover(embed);
-    if(embed.matches(EMBED)){
+    if(liteYouTube(embed)){
      const lite=youTubeLite(embed),ytFrame=youTubeFrame(embed);
      if(ytFrame && this.frames.get(ytFrame)?.direct)this.postDirect(ytFrame,'play');
      if(lite && !lite.classList.contains('lyt-activated'))lite.click();
@@ -1741,7 +1752,7 @@
    if(this.menuHeldPosts?.has(embed.closest('shreddit-post'))){this.ensureShield(embed);return;}
    this.stopWatchingFeedSound(embed);
    this.preparePoster(embed);
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     if(youTubeFrame(embed) || youTubeLite(embed)?.classList.contains('lyt-activated')){
      delete embed.dataset.rtEmbedUsed;
      if(keepCover)this.cover(embed,true,true);
@@ -2056,7 +2067,7 @@
    embed.dataset.rtEmbedPreview='on';
    if(vimeoLite(embed) || embed.shadowRoot?.querySelector('[data-rt-parked-cover][data-rt-loaded]'))this.uncover(embed);
    let host;
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     const ytDirect=Boolean(this.directReady && ['https://www.youtube.com','https://www.youtube-nocookie.com'].some(origin=>this.originGranted(origin)));
     const syncYtFrame=frame=>{
      const st=frame && this.frames.get(frame);
@@ -2072,6 +2083,7 @@
     };
     const ytFrame=youTubeFrame(embed);
     syncYtFrame(ytFrame);
+    this.markPreviewLevel(embed);
     if(embed.dispatchEvent(new this.win.Event('rt-embed-preview',{bubbles:true,cancelable:true}))){this.stopEmbed();return;}
     host=embed.shadowRoot?.querySelector('lite-youtube') || embed;
     const afterFrame=youTubeFrame(embed);
@@ -2144,6 +2156,7 @@
      this.postDirect(ytFrame,'play');
      if(preview.ytDirect)this.postDirect(ytFrame,'preview',{on:true});
     }
+    this.markPreviewLevel(preview.embed);
     preview.embed.dispatchEvent(new this.win.Event('rt-embed-preview',{bubbles:true,cancelable:true}));
     return;
    }
@@ -2171,7 +2184,7 @@
    if(!sound && this.clickAction==='fullscreen')this.enterEmbedFullscreen(preview.embed);
   }
   // The preview becomes the user's: the layer goes, it keeps playing, with sound when chosen.
-  promoteEmbed(preview,sound,reload){
+  promoteEmbed(preview,sound,reload,viewer=false){
    if(this.ePreview!==preview)return;
    this.ePreview=null;
    this.win.clearTimeout(preview.timer);this.win.clearTimeout(preview.leave);
@@ -2185,6 +2198,9 @@
     else if(preview.view && !preview.playing){this.command(preview.frame.frame,'mute');this.command(preview.frame.frame,'play');}
     return;
    }
+   // Nothing more for a press on its own controls: forcing play-muted then undid the viewer's own unmute (or pause)
+   // whenever YouTube was still loading (measured in Brave 2026-12-03).
+   if(viewer)return;
    const ytFrame=youTubeFrame(preview.embed);
    if(ytFrame && this.frames.get(ytFrame)?.direct)this.postDirect(ytFrame,'play');
    if(sound)this.embedSound(preview.embed);
@@ -2238,7 +2254,7 @@
    const reveal=this.revealedMediaGates.has(embed.closest(NSFW_GATE));
    const handoff={id,from:this.win.location.pathname,source:embed,sourceCard:embed.closest('shreddit-post'),reveal,owner:owner(this.doc)};
    // Other providers: no position to read, but the same iframe (previewing, or one you clicked into) moves into the post.
-   if(!embed.matches(EMBED)){
+   if(!liteYouTube(embed)){
     const frame=controlFrame(embed),state=this.frames.get(frame);
     if(!preview && embed.dataset.rtEmbedUsed!=='1' && !(this.startMode('embed')==='default' && state?.playing))return false;
     if(!preview && state?.playing===false)return false;
@@ -2751,7 +2767,7 @@
    // plays muted and the sound comes with the first click, tap or key press.
    const policy=this.win.navigator?.getAutoplayPolicy?.('mediaelement');
    const sound=st.mode==='sound' && policy!=='allowed-muted' && policy!=='disallowed';
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     if(!youTubeLite(embed))return;
     embed.dataset.rtStart='0';embed.dataset.rtMuted=String(!sound);
     if(embed.dispatchEvent(new this.win.Event('rt-embed-continue',{bubbles:true,cancelable:true})))return;
@@ -2772,7 +2788,7 @@
   directEmbedHold(st){
    if(st.held)return;
    const embed=st.embed;
-   if(embed.matches(EMBED)){st.held=true;return;}
+   if(liteYouTube(embed)){st.held=true;return;}
    const frame=controlFrame(embed);if(!frame)return;
    st.frame=frame;st.held=true;
    if(this.expectDirect(frame)){this.command(frame,'pause');return;}
@@ -2781,7 +2797,7 @@
   directEmbedCheck(st){
    if(this.directEmbed!==st || st.ended || st.phase!=='trial')return;
    const embed=st.embed;
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     embed.dispatchEvent(new this.win.Event('rt-embed-snapshot',{bubbles:true}));
     if(embed.dataset.rtEmbedState==='playing' && embed.dataset.rtEmbedMuted==='false'){st.phase='playing';return;}
    }else{
@@ -2794,7 +2810,7 @@
    if(st.ended || st.phase==='fallback')return;
    st.phase='fallback';this.win.clearTimeout(st.trialTimer);
    const embed=st.embed;
-   if(embed.matches(EMBED)){
+   if(liteYouTube(embed)){
     const time=Number(embed.dataset.rtEmbedTime);
     embed.dataset.rtStart=String(Number.isFinite(time) && time>=0?time:0);embed.dataset.rtMuted='true';
     embed.dispatchEvent(new this.win.Event('rt-embed-continue',{bubbles:true,cancelable:true}));
@@ -2815,7 +2831,7 @@
    if(activation && !activation.isActive)return;
    this.endDirectEmbed();
    if(this.outsideViewport(st.embed))return;
-   if(st.embed.matches(EMBED)){
+   if(liteYouTube(st.embed)){
     st.embed.dispatchEvent(new this.win.Event('rt-embed-snapshot',{bubbles:true}));
     if(st.embed.dataset.rtEmbedState==='playing')this.embedSound(st.embed);
    }else if(st.frame?.isConnected && this.frames.get(st.frame)?.reported!=='pause'){this.soundOn(st.frame);this.command(st.frame,'play');}
@@ -2945,7 +2961,7 @@
     }
     if(this.feedSoundEmbeds.has(player)){
      if(entry.intersectionRatio===0){
-      if(player.matches(EMBED))player.dispatchEvent(new this.win.Event('rt-embed-stop',{bubbles:true}));
+      if(liteYouTube(player))player.dispatchEvent(new this.win.Event('rt-embed-stop',{bubbles:true}));
       else{const frame=controlFrame(player);if(frame)this.command(frame,'pause');}
       this.rest(player,true);
      }
@@ -3006,7 +3022,7 @@
   }
   onEmbedVisibility(embed,ratio){
    if(this.scrollAway==='default' || !this.isDetailEmbed(embed) || this.doc.hidden)return;
-   const youtube=embed.matches(EMBED),frame=youtube?null:controlFrame(embed);
+   const youtube=liteYouTube(embed),frame=youtube?null:controlFrame(embed);
    if(ratio>=0.5){
     if(this.mini?.node===embed){this.exitMini(false);return;}
     if(!this.embedAway.delete(embed))return;
@@ -3086,13 +3102,13 @@
    const inComment=Boolean(post.closest?.(COMMENT) || post.matches?.(COMMENT));
    const own=node=>inComment || !node.closest?.(COMMENT);
    if(post.matches?.(PLAYERS))return {kind:'native',player:post,video:this.video(post)};
-   if(post.matches?.(ANY_EMBED))return {kind:post.matches(EMBED)?'youtube':'embed',embed:post};
+   if(post.matches?.(ANY_EMBED))return {kind:liteYouTube(post)?'youtube':'embed',embed:post};
    const players=[...post.querySelectorAll(PLAYERS)].filter(own);
    const player=players.find(node=>node.isConnected && !node.closest(BLURRED)) || players[0] || null;
    if(player)return {kind:'native',player,video:this.video(player)};
    const embeds=[...post.querySelectorAll(ANY_EMBED)].filter(own);
    const embed=embeds.find(node=>node.isConnected && !node.closest(BLURRED)) || embeds[0] || null;
-   if(embed)return {kind:embed.matches(EMBED)?'youtube':'embed',embed};
+   if(embed)return {kind:liteYouTube(embed)?'youtube':'embed',embed};
    const rawVideo=[...post.querySelectorAll('video')].find(own) || null;
    if(rawVideo)return {kind:'native',player:rawVideo,video:rawVideo};
    return null;

@@ -60,10 +60,11 @@ function ytPage(W,{muted=false,volume=100}={}){
  const send=(name,cancelable=true)=>embed.dispatchEvent(new W.Event(name,{bubbles:true,cancelable})),start=()=>{embed.dataset.rtEmbedPreview='on';send('rt-embed-preview');},stop=()=>{delete embed.dataset.rtEmbedPreview;send('rt-embed-stop');};
  return {embed,lite,own,seen,player,send,start,stop,ready:()=>ready(),state:()=>[own.muted,own.volume,own.playing],changed:data=>listeners.forEach(f=>f({data})),settle:async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));}};
 }
-test('YouTube previews: muted by its own mute every time, volume untouched, sound back afterwards',async t=>{
+test('YouTube previews: muted by its own mute every time, volume untouched, and left muted afterwards (only the viewer turns sound on)',async t=>{
  const {W}=setup(t),y=ytPage(W,{volume:70});y.ready();
- for(let n=0;n<4;n++){y.start();await y.settle();assert.deepEqual(y.state(),[true,70,true],'preview '+n);y.stop();await y.settle();assert.deepEqual(y.state(),[false,70,false],'after preview '+n);}
+ for(let n=0;n<4;n++){y.start();await y.settle();assert.deepEqual(y.state(),[true,70,true],'preview '+n);y.stop();await y.settle();assert.deepEqual(y.state(),[true,70,false],'after preview '+n);}
  assert.equal(y.seen.some(([muted,volume])=>!muted && volume===0),false);
+ assert.equal(y.seen.filter(([muted])=>!muted).length,0,'never unmuted and muted again around previews');
 });
 test('a YouTube player the viewer had muted stays muted after a preview',async t=>{
  const {W}=setup(t),y=ytPage(W,{volume:70});y.ready();y.start();await y.settle();y.stop();await y.settle();
@@ -72,11 +73,11 @@ test('a YouTube player the viewer had muted stays muted after a preview',async t
 });
 test('a YouTube preview unmuted by anything while it starts is muted again; outside a preview it is not',async t=>{
  const {W}=setup(t),y=ytPage(W);y.ready();y.start();await y.settle();y.own.muted=false;y.changed(1);assert.equal(y.own.muted,true);
- y.stop();await y.settle();assert.equal(y.own.muted,false);y.changed(1);assert.equal(y.own.muted,false);
+ y.stop();await y.settle();assert.equal(y.own.muted,true,'left muted');y.own.muted=false;y.changed(1);assert.equal(y.own.muted,false,'the viewer’s unmute stays');
 });
-test('a YouTube player ready only after its preview ended is paused with its sound back, unless the viewer took it',async t=>{
- const {W}=setup(t),gone=ytPage(W);gone.start();gone.own.playing=true;gone.stop();gone.ready();await gone.settle();assert.deepEqual(gone.state(),[false,100,false]);
- const back=ytPage(W);back.start();back.stop();back.start();back.ready();await back.settle();assert.deepEqual(back.state(),[true,100,true],'hovered again before it was ready');back.stop();await back.settle();assert.deepEqual(back.state(),[false,100,false]);
+test('a YouTube player ready only after its preview ended is paused and stays muted, unless the viewer took it',async t=>{
+ const {W}=setup(t),gone=ytPage(W);gone.start();gone.own.playing=true;gone.stop();gone.ready();await gone.settle();assert.deepEqual(gone.state(),[true,100,false]);
+ const back=ytPage(W);back.start();back.stop();back.start();back.ready();await back.settle();assert.deepEqual(back.state(),[true,100,true],'hovered again before it was ready');back.stop();await back.settle();assert.deepEqual(back.state(),[true,100,false]);
  const taken=ytPage(W);taken.start();delete taken.embed.dataset.rtEmbedPreview;taken.embed.dataset.rtEmbedUsed='1';taken.send('rt-embed-sound');taken.ready();await taken.settle();assert.deepEqual(taken.state(),[false,100,true]);
  const muted=ytPage(W);muted.start();delete muted.embed.dataset.rtEmbedPreview;muted.embed.dataset.rtEmbedUsed='1';muted.send('rt-embed-use-muted');muted.ready();await muted.settle();assert.deepEqual(muted.state(),[true,100,true]);
  muted.send('rt-embed-stop');await muted.settle();assert.equal(muted.own.muted,true,'handed over muted: the viewer’s from then on');
@@ -88,6 +89,15 @@ test('YouTube sound: its own unmute at its own volume, never a moment unmuted at
   // A preview right after: nothing is still changing its volume.
   y.start();await y.settle();await new Promise(r=>setTimeout(r,60));assert.deepEqual(y.state(),[true,expected,true]);
  }
+});
+test('a YouTube preview runs muted at the remembered level, so its own unmute brings that level and not 100',async t=>{
+ const {W}=setup(t),y=ytPage(W,{volume:100});y.ready();
+ y.embed.dataset.rtPreviewLevel='0.51';y.start();await y.settle();
+ assert.deepEqual(y.state(),[true,51,true],'muted, at the remembered level');
+ assert.equal('rtPreviewLevel' in y.embed.dataset,false);
+ y.player.unMute();assert.deepEqual(y.state(),[false,51,true],'YouTube’s own unmute: the remembered level');
+ const plain=ytPage(W,{volume:70});plain.ready();plain.start();await plain.settle();
+ assert.deepEqual(plain.state(),[true,70,true],'nothing remembered: its own level');
 });
 test('a remembered volume of 0 or out of range never reaches a YouTube player',async t=>{
  const {W}=setup(t),y=ytPage(W,{volume:70});y.ready();y.start();await y.settle();

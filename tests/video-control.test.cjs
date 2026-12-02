@@ -808,6 +808,18 @@ function frameEmbed(p,src='https://streamable.com/e/abc'){
  const over=(type='pointerover',target=frame,related=null)=>{const event=new p.W.MouseEvent(type,{bubbles:true,composed:true,relatedTarget:related});Object.defineProperty(event,'pointerType',{value:'mouse'});target.dispatchEvent(event);};
  return {node,frame,over,layer:()=>node.shadowRoot.querySelector('[data-rt-embed-layer]')};
 }
+test('a YouTube playlist Reddit shows through Embedly (no lite-youtube) previews through its frame instead of being cancelled',async t=>{
+ const p=page(t),e=frameEmbed(p,'https://cdn.embedly.com/widgets/media.html?src=https%3A%2F%2Fwww.youtube.com%2Fembed%2Fvideoseries%3Flist%3DPLx&display_name=YouTube');
+ e.node.setAttribute('providername','YouTube');
+ e.node.getBoundingClientRect=()=>({top:120,bottom:420,height:300});
+ const asked=[];e.node.addEventListener('rt-embed-preview',()=>asked.push('rt-embed-preview'));
+ const c=await hoverController(p,{embedStart:'preview'});
+ e.over();await waitForHover();
+ assert.equal(c.ePreview?.embed,e.node,'previewing');
+ assert.ok(c.ePreview.active && c.ePreview.frame?.frame===e.frame,'through its own frame');
+ assert.deepEqual(asked,[],'not handed to the YouTube player path');
+ assert.equal(e.node.dataset.rtEmbedPreview,'on');
+});
 test('a preview surface opens a same-origin post even if the card has only an external content link',async t=>{
  const p=page(t),e=frameEmbed(p),card=e.node.closest('shreddit-post');
  card.setAttribute('permalink',postPath);p.title.href='https://streamable.com/comments/test/external';
@@ -2216,6 +2228,28 @@ test('Direct controls for YouTube: a granted preview has no layer, and its frame
  await d.ready;await flush();
  f.over();await waitForHover();
  assert.ok(f.layer(),'the layer stays without the YouTube grant');
+});
+
+test('Direct controls for YouTube: a press on its own controls hands the preview over as it stands, with no play or mute forced on it',async t=>{
+ const p=page(t),e=embed(p);
+ p.W.HTMLMediaElement.prototype.play=function(){this._playing=true;this.dispatchEvent(new p.W.Event('play'));return Promise.resolve();};
+ const c=new p.W.RTVideoControlRaw.Videos({readSettings:async()=>({embedStart:'preview',mediaClickAction:'inline',clickAudio:'unmute'}),readPreference:async()=>true,
+  readDirect:async()=>({core:true,origins:['https://www.youtube.com']}),observe:false});
+ await c.ready;await flush();
+ e.over();await waitForHover();
+ const frame=p.d.createElement('iframe');frame.setAttribute('src','https://www.youtube.com/embed/abc?enablejsapi=1');e.lite.append(frame);
+ Object.defineProperty(frame,'contentWindow',{value:p.d.body.appendChild(p.d.createElement('iframe')).contentWindow});
+ const told=[];frame.contentWindow.postMessage=data=>told.push(data);
+ const says=(rtMedia,data={})=>p.W.dispatchEvent(new p.W.MessageEvent('message',{source:frame.contentWindow,origin:'https://www.youtube.com',data:{rtMedia,...data}}));
+ says('hello',{playing:true});
+ told.length=0;e.calls.length=0;
+ // The viewer pressed YouTube's own unmute while it was still loading.
+ says('take');
+ assert.equal(c.ePreview,null,'the preview became the reader’s');
+ assert.equal(e.node.dataset.rtEmbedUsed,'1');
+ assert.equal(e.calls.includes('rt-embed-use-muted'),false,'not muted again');
+ assert.equal(told.some(data=>data?.rtMedia==='play'),false,'not played over its own controls');
+ assert.ok(told.some(data=>data?.rtMedia==='preview' && data.on===false),'the frame stops reporting taps');
 });
 
 test('Direct controls: a granted frame previewing before its hello gets no layer, and the hello turns tap reporting on',async t=>{
