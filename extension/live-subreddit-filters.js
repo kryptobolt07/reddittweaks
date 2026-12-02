@@ -7,6 +7,7 @@
   if (!filters || !sheet) return;
 
   const hidden = 'data-rt-community-filtered';
+  const releasedAttr = 'data-rt-community-released';
   const paused = 'data-rt-community-paused';
   const restoring = 'data-rt-community-restoring';
   const returnInputs = ['wheel','touchstart','pointerdown','keydown'];
@@ -37,12 +38,13 @@
   const signedOut = () => Boolean(document.querySelector('#login-button,#open-app-header-cta'));
   const shown = node => node?.isConnected && (typeof node.checkVisibility !== 'function' || node.checkVisibility());
   const subList = value => [...new Set(String(value || '').split(',').map(name => name.trim().replace(/^r\//i,'')).filter(name => /^[a-z0-9_]{2,21}$/i.test(name)))].slice(0,20);
-  const parkAfter = 40;
+  const parkAfter = 12;
   // Parked cards keep their whole subtree (shadow roots, menus, pictures) alive. A sparse filter on a long scroll parked
-  // hundreds: 337 cards held ~300k detached nodes and the tab passed 2 GB (measured in Brave 2026-12-03). Only the most
-  // recent ones are kept; older ones are let go and their empty articles stay hidden.
-  const parkLimit = 60;
-  const revealNow = 12, revealPerFrame = 8;
+  // hundreds: 337 cards held ~300k detached nodes and the tab passed 2 GB (measured in Brave 2026-12-03). Keep at most 15
+  // hidden posts in memory for instant small toggles; once past 15, release all hidden cards for GC and let Reddit reload
+  // the feed cleanly via `component-reload` when filters change or clear.
+  const parkLimit = 15;
+  const revealNow = 40, revealPerFrame = 16;
   const nextFrame = fn => globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn,16);
   const cancelFrame = id => globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id);
   const nsfwCard = card => ['nsfw','is-nsfw','over-18'].some(name => card.hasAttribute(name) && !/^(?:false|0)$/i.test(card.getAttribute(name))) ||
@@ -391,9 +393,12 @@
       this.parked = WeakElementMap ? new WeakElementMap() : new Map();
       // The parking threshold follows the filter lifecycle, independent of GC.
       this.parkedCount = 0;
-      this.parkedMoves = new WeakMap();
+      // Track only the tiny comment markers (never card references) so released cards can be GC'd immediately.
+      this.parkMarkers = new WeakSet();
       // Articles whose card was let go: they stay hidden, and a later change of filter reloads the feed to show them.
       this.released = new Set();
+      this.releasedCommunities = new Map();
+      this.feedReload = null;
       this.feedOwners = new WeakMap();
       this.flairs = loadFlairs();
       this.links = new Map();
@@ -508,34 +513,25 @@
       this.flushReveal();
     }
 
-    // Removing a filter after a long scroll used to unhide every card in one pass, and the next layout (the rail's
-    // own measurement, then the frame) laid out hundreds of cards with media at once: 0.5-3 s before the click painted
-    // (measured live, 2026-11-23). Cards next to the viewport come back at once; the rest follow nearest first, a few
-    // per frame.
-    reveal(nodes, anchor = null) {
+    // Small filter clears (including any feed without released posts, at most parkLimit = 15) unhide in one synchronous
+    // pass before paint so cards never pop in frame-by-frame. Larger search lists reveal top-down in document order so
+    // everything visible at the top of the list paints immediately and remaining off-screen items follow below the fold.
+    reveal(nodes) {
       const queue = (this.revealQueue || []).filter(node => !this.hidden.has(node));
       queue.push(...nodes);
       this.revealQueue = null;
       if (this.revealFrame) cancelFrame(this.revealFrame);
       this.revealFrame = 0;
       if (queue.length <= revealNow) { for (const node of queue) node.removeAttribute(hidden); return; }
-      anchor ||= this.revealAnchor();
-      const below = [], above = [];
+      const ordered = [];
       for (const node of queue) {
         // Detached (a batch Reddit keeps for later) costs no layout.
         if (!node.isConnected) { node.removeAttribute(hidden); continue; }
-        if (anchor && anchor.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) above.push(node);
-        else below.push(node);
+        ordered.push(node);
       }
-      // Document order: the nearest cards above the viewport are the last ones before it.
-      above.reverse();
-      // Two below for each one above, each side nearest first.
-      const ordered = [];
-      for (let b = 0, a = 0; b < below.length || a < above.length;) {
-        for (let k = 0; k < 2 && b < below.length; k++) ordered.push(below[b++]);
-        if (a < above.length) ordered.push(above[a++]);
-      }
+      ordered.sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
       for (const node of ordered.splice(0,revealNow)) node.removeAttribute(hidden);
+      if (!ordered.length) return;
       this.revealQueue = ordered;
       const step = () => {
         this.revealFrame = 0;
@@ -555,28 +551,69 @@
       this.revealQueue = null;
     }
 
-    // The first feed card still on screen; cards before it in the document are above the viewport.
-    revealAnchor() {
-      const top = Math.max(0,document.querySelector('reddit-header-large,reddit-header-small')?.getBoundingClientRect().bottom || 0);
-      for (const card of this.feed?.querySelectorAll('shreddit-post') || []) {
-        const unit = card.closest('article') || card;
-        if (unit.hasAttribute(hidden)) continue;
-        const box = unit.getBoundingClientRect();
-        if (box.height && box.bottom > top) return unit;
-      }
-      return null;
-    }
-
     isParkingMutation({addedNodes,removedNodes}) {
       if (addedNodes.length !== 1 || removedNodes.length !== 1) return false;
-      return this.parkedMoves.get(addedNodes[0]) === removedNodes[0] ||
-        this.parkedMoves.get(removedNodes[0]) === addedNodes[0];
+      return this.parkMarkers.has(addedNodes[0]) || this.parkMarkers.has(removedNodes[0]);
     }
 
-    reloadFeed() { location.reload(); }
+    clearFeedReload() {
+      const state = this.feedReload;
+      if (!state) return;
+      clearTimeout(state.checkTimer);
+      clearTimeout(state.safetyTimer);
+      if (state.sentinel?.isConnected) state.sentinel.remove();
+      this.feedReload = null;
+    }
+
+    hardReloadFeed() { location.reload(); }
+
+    // Ask Reddit's native <shreddit-feed> to reload itself in place via `component-reload`: the feed immediately swaps
+    // to Reddit's own <shreddit-loading> skeleton (no visible card rearrangement and no full-page reload) and replaces
+    // its contents atomically. Falls back to a document reload if the feed has no reload-url or ignores the event.
+    reloadFeed(nextParkKey = '') {
+      this.clearFeedReload();
+      this.flushReveal();
+      this.parked.clear();
+      this.parkedCount = 0;
+      this.released.clear();
+      this.releasedCommunities.clear();
+      this.hidden.clear();
+      this.clearPager();
+      this.clearArchiveContinuation();
+      this.note?.remove();
+      this.note = null;
+      this.endNote?.remove();
+      this.endNote = null;
+      this.feedPagination = null;
+      this.parkKey = nextParkKey;
+      const feed = this.feed;
+      if (!feed?.isConnected || !feed.getAttribute('reload-url')) {
+        this.hardReloadFeed();
+        return;
+      }
+      const start = this.options?.isConnected ? this.options : feed;
+      if (filters.pastFeedStart?.(start)) filters.toFeedStart(start);
+      const sentinel = document.createComment('rt-feed-reload');
+      feed.prepend(sentinel);
+      const state = this.feedReload = {feed, sentinel, checkTimer: 0, safetyTimer: 0};
+      feed.dispatchEvent(new Event('component-reload'));
+      state.checkTimer = setTimeout(() => {
+        if (this.dead || this.feedReload !== state) return;
+        if (!sentinel.isConnected) { this.clearFeedReload(); this.schedule(); return; }
+        if (feed.shadowRoot?.querySelector('shreddit-loading,rpl-alert-banner')) return;
+        this.clearFeedReload();
+        this.hardReloadFeed();
+      }, 350);
+      state.safetyTimer = setTimeout(() => {
+        if (this.dead || this.feedReload !== state) return;
+        this.clearFeedReload();
+        this.schedule();
+      }, 15000);
+    }
 
     restoreParked() {
       this.released.clear();
+      this.releasedCommunities.clear();
       for (const [unit,{card,marker}] of this.parked) {
         if (!unit.contains(marker)) continue;
         if (unit.querySelector('shreddit-post,shreddit-ad-post')) marker.remove();
@@ -587,28 +624,46 @@
       this.parkKey = '';
     }
 
+    rememberReleasedCommunity(card) {
+      if (!card) return;
+      const name = cardCommunity(card);
+      if (!/^(?:u_)?[a-z0-9_-]{2,21}$/i.test(name)) return;
+      const key = fold(name);
+      const entry = this.releasedCommunities.get(key) || {name, count: 0};
+      entry.count++;
+      this.releasedCommunities.set(key, entry);
+    }
+
     parkHiddenCards(candidates) {
-      if (!this.parkedCount && candidates.length < parkAfter) return;
+      const total = this.parkedCount + candidates.length;
+      if (!this.parkedCount && !this.released.size && total < parkAfter) return;
+      const releaseAll = this.released.size > 0 || total > parkLimit;
       // Keep Reddit's article, separator, and batch in the feed. A detached card's
       // subtree stays out of the native menu's document-wide style recalculation.
       for (const [unit,card] of candidates) {
         if (unit.querySelectorAll('shreddit-post').length !== 1) continue;
         const marker = document.createComment('filtered post');
-        this.parkedMoves.set(marker,card);
-        this.parked.set(unit,{card,marker});
-        this.parkedCount++;
+        this.parkMarkers.add(marker);
+        if (releaseAll) {
+          this.rememberReleasedCommunity(card);
+          unit.setAttribute(releasedAttr,'');
+          this.released.add(unit);
+        } else {
+          this.parked.set(unit,{card,marker});
+          this.parkedCount++;
+        }
         card.replaceWith(marker);
       }
-      if (this.parkedCount <= parkLimit) return;
-      // Oldest first: the cards furthest up the feed.
-      let excess = this.parkedCount - parkLimit;
-      for (const [unit] of this.parked) {
-        if (excess <= 0) break;
+      if (!releaseAll) return;
+      // Once past parkLimit, any filter change reloads the feed cleanly, so holding parked cards only wastes RAM.
+      for (const [unit,entry] of this.parked) {
+        this.rememberReleasedCommunity(entry?.card);
         this.parked.delete(unit);
         this.parkedCount--;
-        excess--;
+        unit.setAttribute(releasedAttr,'');
         this.released.add(unit);
       }
+      this.parkedCount = 0;
     }
 
     restoreLinks() {
@@ -623,9 +678,16 @@
       this.waitingForSettings = false;
       this.enabled = enabled;
       if (!enabled) {
+        const feed = this.feed;
+        const hadReleased = Boolean(feed?.isConnected && (this.released.size || feed.querySelector('[' + releasedAttr + ']')));
         this.positions.clear();
         document.documentElement?.removeAttribute('data-rt-unapproved-menu');
         globalThis.RTUnapprovedFilter?.useMenu?.(false);
+        this.refresh();
+        if (hadReleased && feed.isConnected && feed.getAttribute('reload-url')) {
+          feed.dispatchEvent(new Event('component-reload'));
+        }
+        return;
       }
       this.refresh();
     }
@@ -794,6 +856,7 @@
 
     clear() {
       this.leaving = null;
+      this.clearFeedReload();
       this.panel?.close();
       // Awaiting approval lives in this menu only while it is mounted on a community.
       const root = globalThis.document?.documentElement;
@@ -1141,13 +1204,18 @@
 
     seenCommunities() {
       const counts = new Map();
-      // Parked cards are out of the document but still part of this feed.
+      // Parked and released cards are out of the document but still part of this feed.
       const parked = [...this.parked].map(([,entry]) => entry.card).filter(Boolean);
       for (const card of [...(this.feed?.querySelectorAll('shreddit-post') || []),...parked]) {
         const name = cardCommunity(card);
         if (!/^(?:u_)?[a-z0-9_-]{2,21}$/i.test(name)) continue;
         const key = fold(name), entry = counts.get(key) || {name,count:0};
         entry.count++;counts.set(key,entry);
+      }
+      for (const [key,released] of this.releasedCommunities) {
+        const entry = counts.get(key) || {name:released.name,count:0};
+        entry.count += released.count;
+        counts.set(key,entry);
       }
       for (const name of this.communityState().names) if (!counts.has(fold(name))) counts.set(fold(name),{name,count:0});
       return [...counts.values()].sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
@@ -1353,14 +1421,23 @@
       const subs = community.names.length ? {hide:community.mode === 'hide',names:new Set(community.names.map(fold))} : null;
       const active = Boolean(types.length || nsfw || flair || subs);
       const parkKey = this.feed && active ? JSON.stringify([types,Boolean(nsfw),flair,community]) : '';
-      const sameFilters = parkKey === this.parkKey;
-      if (!sameFilters) {
-        // Some cards were let go: only a fresh feed can show them under the new filters (already in the address).
-        if (this.released.size && this.parkKey && this.feed?.isConnected) {
-          this.released.clear();
-          this.reloadFeed();
+      if (this.feedReload) {
+        if (this.feedReload.feed === this.feed && this.feedReload.sentinel.isConnected) {
+          this.parkKey = parkKey;
           return;
         }
+        this.clearFeedReload();
+      }
+      const sameFilters = parkKey === this.parkKey;
+      const hasReleasedDom = Boolean(this.feed?.isConnected && this.feed.querySelector('[' + releasedAttr + ']'));
+      // Some cards were let go: only a fresh feed can show them under the new (or cleared) filters already in the address.
+      if (this.feed?.isConnected && (this.released.size > 0 || hasReleasedDom) && (!active || (!sameFilters && this.parkKey))) {
+        this.released.clear();
+        this.releasedCommunities.clear();
+        this.reloadFeed(parkKey);
+        return;
+      }
+      if (!sameFilters) {
         this.restoreParked();
         this.clearArchiveContinuation();
         this.parkKey = parkKey;
@@ -1438,9 +1515,15 @@
             hide(unit);
           }
         }
+        for (const unit of this.feed.querySelectorAll('[' + releasedAttr + ']')) {
+          if (!unit.querySelector('shreddit-post,shreddit-ad-post')) this.released.add(unit);
+          else unit.removeAttribute(releasedAttr);
+        }
         for (const unit of this.released) {
-          if (this.feed.contains(unit) && !unit.querySelector('shreddit-post,shreddit-ad-post')) hide(unit);
-          else this.released.delete(unit);
+          if (this.feed.contains(unit) && !unit.querySelector('shreddit-post,shreddit-ad-post')) {
+            evaluatedPosts++;
+            hide(unit);
+          } else this.released.delete(unit);
         }
         this.parkHiddenCards(candidates);
       }
@@ -1467,12 +1550,10 @@
       }
       const shown = [];
       for (const node of this.hidden) if (!next.has(node)) shown.push(node);
-      // Measured before any card is hidden again, so finding the viewport costs no extra layout.
-      const anchor = shown.length + (this.revealQueue?.length || 0) > revealNow ? this.revealAnchor() : null;
       for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden,'');
       this.hidden = next;
       // A reveal already under way keeps going on its own; cards hidden again meanwhile are skipped.
-      if (shown.length) this.reveal(shown,anchor);
+      if (shown.length) this.reveal(shown);
 
       const checkedCount = this.feed ? Math.max(evaluatedPosts, this.feedPagination?.seenIds.size || 0) : evaluatedPosts;
       const feedPager = this.feed ? [...this.feed.querySelectorAll('faceplate-partial[slot="load-after"]')].at(-1) : null;

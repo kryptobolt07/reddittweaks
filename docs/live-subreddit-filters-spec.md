@@ -101,7 +101,9 @@ Since 0.54.2 a filtered feed parks hidden posts: once 40 are hidden, each is rep
 
 | Rule | |
 |---|---|
-| At most 60 parked posts | The most recent 60 are kept, so changing the filter during ordinary use stays instant. Older ones are released: the card is let go, and its article shell (with the marker) stays in Reddit's feed, hidden. |
-| A filter change after a release reloads the feed | Released cards can only come back from a fresh feed. The address already holds the new filters, so one reload shows the right posts. Without a release nothing reloads. |
-| Opting out | Released articles stay hidden until the next load (rare: turning the feature off mid-session). |
+| At most 15 hidden posts kept | Up to 11 hidden posts stay in place (`display: none`); 12–15 are parked off-DOM so the native ⋯ menu stays fast and small toggles still restore synchronously in one pass. Once more than 15 are hidden, all hidden cards are detached and released for GC immediately (only the comment markers are tracked in a `WeakSet`, never card references, and community counts are kept as plain strings). Their empty article shells carry `data-rt-community-released` and stay hidden. |
+| Seamless filter removal and changes | Within the 15-post cap, removing or changing a filter unhides every card synchronously in one pass before paint (no multi-frame card rearrangement; large search result lists reveal top-down in document order). Past 15 hidden posts, changing or clearing the filter dispatches Reddit's native `component-reload` on `<shreddit-feed>`, which immediately switches the feed to Reddit's own `<shreddit-loading>` spinner and swaps in fresh posts atomically with no document reload (falling back to `location.reload()` only if `reload-url` is absent or ignored). |
+| Returning Back & opting out | Cached feeds with `data-rt-community-released` articles keep them hidden on Back to the same filtered URL and reload via `component-reload` when returning to an unfiltered URL or opting out. |
+
+Measured live on signed-in Chrome (`r/youtube/?rt_type=video`, desktop and `--phone`): with 77 articles loaded and 74 hidden, all 74 were released (`postsInDom: 3`, DOM down from 5,051 to 2,621 on desktop and 4,018 to 2,353 on phone). Removing the filter stayed in the same document, showed `<shreddit-loading>` immediately, and painted 24 fresh posts atomically with 0.0000 CLS on desktop (0 non-input CLS on phone). Clearing a 7-hidden-post `Images` filter restored `7 -> 0` in one frame with 0.0000 CLS.
 
