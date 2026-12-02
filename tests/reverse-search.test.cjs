@@ -158,3 +158,15 @@ test('an embedded player answers with its frame only through the extension’s o
   s.W.ClipboardItem=class{};Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{}}});
   s.controller.configure({reverseImageSearch:true});s.controller.open(s.post,s.post);assert.ok(row(s,'Copy this frame'),'its list offers the frame');
 });
+test('opened from Reddit’s menu, the list stands where that menu was, and ⋯ pressed again only closes it',async()=>{
+  const s=setup(),menu=s.post.querySelector('shreddit-post-overflow-menu');
+  s.W.eval(read('post-menu-dom.js'));
+  const root=menu.attachShadow({mode:'open'});root.innerHTML='<faceplate-menu></faceplate-menu>';
+  root.firstChild.getBoundingClientRect=()=>({left:500,top:120,right:760,bottom:480,width:260,height:360});
+  s.controller.configure({reverseImageSearch:true});
+  s.controller.open(s.post,menu,{at:s.W.RTPostMenuDOM.panelRect(menu)});
+  const list=s.menu();assert.equal(list.style.top,'120px');assert.equal(parseFloat(list.style.left)+(list.offsetWidth || 240),760,'right edge on the menu’s right edge');
+  let reddit=0;for(const type of ['mousedown','click'])menu.addEventListener(type,()=>reddit++);
+  const at=type=>{const e=new s.W.MouseEvent(type,{bubbles:true,cancelable:true,composed:true});menu.dispatchEvent(e);return e;};
+  at('pointerdown');assert.equal(s.menu(),null,'closed');at('mousedown');at('click');assert.equal(reddit,0,'Reddit never saw the press');
+});

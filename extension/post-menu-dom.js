@@ -74,6 +74,27 @@
     scheduleResize();
   }
 
+  // Where Reddit's open ⋯ menu stands (its panel, in the button's shadow root), read before it closes: a list that
+  // replaces it opens in the same place.
+  function panelRect(menu){
+    const r=menu?.shadowRoot?.querySelector('faceplate-menu')?.getBoundingClientRect?.();
+    return r && r.width && r.height?{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null;
+  }
+  // A press on ⋯ that only closes a list of ours. Reddit must not see any of it, or its menu opens again.
+  function swallowPress(event,target){
+    event.preventDefault();event.stopImmediatePropagation();
+    const types=['mousedown','pointerup','mouseup','click'];
+    const done=()=>{clearTimeout(timer);for(const type of types)window.removeEventListener(type,stop,true);};
+    const stop=e=>{if(!(e.composedPath?.() || []).includes(target))return;e.preventDefault();e.stopImmediatePropagation();if(e.type==='click')done();};
+    for(const type of types)window.addEventListener(type,stop,true);
+    const timer=setTimeout(done,800);
+  }
+  // Where a list replacing the menu goes: at its panel, kept inside the window.
+  function placeAt(el,at,width,height){
+    const left=Math.max(8,Math.min(at.right-width,innerWidth-width-8)),top=Math.max(8,Math.min(at.top,innerHeight-height-8));
+    el.style.left=Math.round(left)+'px';el.style.top=Math.round(top)+'px';
+  }
+
   // Active flyout/sheet state for collapsed ">2 actions" Reddit Tweaks submenu.
   let activeSubmenu=null;
   // Up to this many of our rows stand in the menu itself.
@@ -292,7 +313,7 @@
   },true);
 
   globalThis.RTPostMenuDOM=Object.freeze({
-    inline,sheet,holds,glyph,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
+    inline,sheet,holds,glyph,panelRect,swallowPress,placeAt,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
     onlyMenuChanges:records=>records.length>0 && records.every(isMenuMutation)
   });
 })();

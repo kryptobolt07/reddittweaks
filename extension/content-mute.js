@@ -824,6 +824,7 @@
 
     // After Reddit's menu closes (during the press it would keep itself open): a list at its ⋯ button, a sheet on phones.
     openMuteChoices(menu, post, { author, sub }) {
+      const at = globalThis.RTPostMenuDOM?.panelRect?.(menu);
       const rows = [];
       if (author) rows.push({ label: 'u/' + author, note: 'Their posts and comments', icon: 'user', run: () => this.quickMute({ kind: 'user', pattern: author, targets: ['title', 'comment'] }) });
       if (sub) rows.push({ label: 'r/' + sub, note: 'Its posts', icon: 'sub', run: () => this.quickMute({ kind: 'subreddit', pattern: sub, targets: ['title'] }) });
@@ -877,9 +878,19 @@
         (this.doc.body || this.doc.documentElement).append(list);
         const box = menu.getBoundingClientRect(), vw = this.win.innerWidth || 1024, vh = this.win.innerHeight || 768;
         const w = list.offsetWidth || 240, h = list.offsetHeight || 140;
-        list.style.left = Math.max(8, Math.min(box.right - w, vw - w - 8)) + 'px';
-        list.style.top = (box.bottom + 4 + h <= vh - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
-        const outside = event => { if (!(event.composedPath?.() || []).includes(list)) this.closeMuteChoices(); };
+        // Where Reddit's menu stood, as a submenu replacing it.
+        if (at && globalThis.RTPostMenuDOM?.placeAt) globalThis.RTPostMenuDOM.placeAt(list, at, w, h);
+        else {
+          list.style.left = Math.max(8, Math.min(box.right - w, vw - w - 8)) + 'px';
+          list.style.top = (box.bottom + 4 + h <= vh - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
+        }
+        const outside = event => {
+          const path = event.composedPath?.() || [];
+          if (path.includes(list)) return;
+          // ⋯ pressed again: the list closes, and Reddit's menu does not open in its place.
+          if (path.includes(menu)) globalThis.RTPostMenuDOM?.swallowPress?.(event, menu);
+          this.closeMuteChoices();
+        };
         const keys = event => { if (event.key === 'Escape') { event.preventDefault(); this.closeMuteChoices(); menu.querySelector('button')?.focus({ preventScroll: true }); } };
         const gone = () => this.closeMuteChoices();
         this.doc.addEventListener('pointerdown', outside, true);

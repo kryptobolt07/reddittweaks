@@ -151,7 +151,8 @@
         // The menu closes with this press; the choice opens where the ⋯ button is.
         MenuDOM?.closeSubmenu?.(false);
         // After this press is over: during it, Reddit's menu would take the closing press for part of it and stay.
-        setTimeout(() => { this.closePostMenu(menu); this.open(post, menu); }, 0);
+        const at = globalThis.RTPostMenuDOM?.panelRect?.(menu);
+        setTimeout(() => { this.closePostMenu(menu); this.open(post, menu, { at }); }, 0);
       };
       row.addEventListener('click', run, true);
       row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') run(e); }, true);
@@ -252,14 +253,24 @@
       document.body.append(menu);
       const place = () => {
         if (!anchor.isConnected || !post.isConnected) { this.close(false); return; }
+        const w = menu.offsetWidth || 240, h = Math.min(menu.offsetHeight || 240, innerHeight - 16);
+        // Opened from Reddit's menu: where that menu stood, as a submenu replacing it.
+        if (options.at && globalThis.RTPostMenuDOM?.placeAt) { globalThis.RTPostMenuDOM.placeAt(menu, options.at, w, h); options.at = null; options.placed = true; return; }
+        // Reddit's menu closes as the page scrolls; so does the list standing in its place.
+        if (options.placed) { this.close(false); return; }
         let box = anchor.getBoundingClientRect();
         if (!box.width) box = post.getBoundingClientRect();
-        const w = menu.offsetWidth || 240, h = Math.min(menu.offsetHeight || 240, innerHeight - 16);
         menu.style.left = Math.max(8, Math.min(box.left, innerWidth - w - 8)) + 'px';
         menu.style.top = (box.bottom + 4 + h <= innerHeight - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
       };
       const rows = [...ul.children];
-      const outside = event => { const path = event.composedPath?.() || []; if (!path.includes(menu) && !path.includes(anchor)) this.close(false); };
+      const outside = event => {
+        const path = event.composedPath?.() || [];
+        if (path.includes(menu)) return;
+        // ⋯ pressed again: the list closes, and Reddit's menu does not open in its place.
+        if (anchor.localName === 'shreddit-post-overflow-menu' && path.includes(anchor)) { globalThis.RTPostMenuDOM?.swallowPress?.(event, anchor); this.close(false); return; }
+        if (!path.includes(anchor)) this.close(false);
+      };
       const keys = event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(true); return; }
         const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
