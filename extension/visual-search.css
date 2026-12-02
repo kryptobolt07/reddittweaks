@@ -1239,6 +1239,16 @@ dialog.rt-vs-viewer::backdrop {
   height: 20px;
 }
 
+/* A long list of sites scrolls inside the menu, without a scrollbar of its own. */
+.rt-reverse-menu .rt-inline-menu-list {
+  max-height: min(60vh, 440px);
+  scrollbar-width: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-list::-webkit-scrollbar {
+  display: none;
+}
+
 /* Some of these icons are dark: they always stand on white. */
 img.rt-reverse-icon {
   display: block;

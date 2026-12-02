@@ -802,8 +802,8 @@
       if (!meta.author && !meta.subreddit) return;
 
       const author = Model.normalizeUsername(meta.author);
-      const ctxSub = contextSubredditFromPath(this.win.location?.pathname || '');
-      const sub = meta.subreddit && !ctxSub ? meta.subreddit : '';
+      // The community too where it is the one being browsed, or the post's own page: its rule applies everywhere else.
+      const sub = meta.subreddit || '';
       // One row; its list offers the person, the community and the rest.
       const inject = () => {
         const portal = this.doc.querySelector('#post-overflow-menu-bottom-sheet') || menu;
@@ -829,7 +829,10 @@
       if (sub) rows.push({ label: 'r/' + sub, note: 'Its posts', icon: 'sub', run: () => this.quickMute({ kind: 'subreddit', pattern: sub, targets: ['title'] }) });
       rows.push({ label: 'Words & filters…', icon: 'more', run: () => this.openMuteManager() });
       const F = this.win.RTFeedFilters || globalThis.RTFeedFilters, Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
-      const lead = row => row.icon === 'sub' && F?.communityIcon ? (() => { const s = F.communityIcon(sub, 20); F.loadIcon?.(s); return s; })()
+      // The person's and the community's own pictures (from the page, or their hover cards), placeholders until then.
+      const picture = name => { const s = F.communityIcon(name, 20); F.loadIcon?.(s); return s; };
+      const lead = row => row.icon === 'sub' && F?.communityIcon ? picture(sub)
+        : row.icon === 'user' && F?.communityIcon ? picture('u_' + author)
         : F?.svgIcon?.(row.icon === 'user' ? 'profile-fill' : 'filter', 20) || muteIconSvg(this.doc, 20);
       this.win.setTimeout(() => {
         const button = menu.querySelector('button[aria-expanded="true"]');
@@ -1326,7 +1329,15 @@
 
       const compose = make('section', 'rt-mute-compose');
       compose.setAttribute('aria-label', 'New rule');
-      compose.append(kindRow, entryRow, optionsBtn, options, status);
+      // Editing: said at the top of the form, with the rule's own picture and a way out.
+      const editing = make('div', 'rt-mute-editing');
+      editing.hidden = true;
+      const editingLead = make('span', 'rt-mute-editing-lead');
+      const editingText = make('span', 'rt-mute-editing-text');
+      const editingCancel = make('button', 'rt-mute-link', 'Cancel');
+      editingCancel.type = 'button';
+      editing.append(glyphSvg(this.doc, 'edit', 16), make('span', 'rt-mute-editing-label', 'Editing'), editingLead, editingText, editingCancel);
+      compose.append(editing, kindRow, entryRow, optionsBtn, options, status);
 
       // --- Rules ---
       const rulesPart = section('rt-mute-rules', 'Your rules');
@@ -1469,8 +1480,15 @@
         });
 
         compose.dataset.editing = String(Boolean(draft.editId));
+        editing.hidden = !draft.editId;
+        const edited = draft.editId && (this.store.rules || []).find(r => r.id === draft.editId);
+        if (edited) {
+          editingLead.replaceChildren(edited.kind === 'subreddit' ? subIcon(edited.pattern, 20) : edited.kind === 'user' && F?.communityIcon ? subIcon('u_' + edited.pattern, 20) : icon(KIND_ICON[edited.kind], 16));
+          editingText.textContent = edited.kind === 'keyword' || edited.kind === 'flair' ? (edited.matchMode === 'regex' ? `/${edited.pattern}/` : edited.pattern) : Model.reasonLabel(edited);
+        }
         saveRuleBtn.textContent = draft.editId ? 'Save' : 'Mute';
-        cancelEditBtn.hidden = !draft.editId;
+        // The banner above has Cancel.
+        cancelEditBtn.hidden = true;
         for (const [k, btn] of targetChips) btn.setAttribute('aria-pressed', String(draft.targets.has(k)));
         syncOptionsText();
       };
@@ -1502,7 +1520,7 @@
         unlessInput.value = rule.unless || '';
         syncDraftUI();
         setOptions(true);
-        setMsg(`Editing ${Model.reasonLabel(rule)}`);
+        setMsg('');
         renderRuleList();
         // The form is above the list: bring it back into view, keyboard or not.
         compose.scrollIntoView?.({ block: 'start' });
@@ -1537,6 +1555,7 @@
         if (rule.kind === 'flair') tag('Flair');
         if (rule.unless) tag(`Unless ${rule.unless}`);
         if (rule.expiresAt > 0) tag(timeLeft(rule.expiresAt), 'rt-mute-tag-time');
+        if (draft.editId === rule.id) tag('Editing', 'rt-mute-tag-editing');
         copy.append(meta);
         if (rule.scope !== 'everywhere' && rule.subreddits?.length) {
           const where = make('span', 'rt-mute-where');
@@ -1930,7 +1949,9 @@
         if (!phone()) patternInput.focus({ preventScroll: true });
       };
 
-      cancelEditBtn.addEventListener('click', () => { resetDraft(); setOptions(false); setMsg(''); renderRuleList(); });
+      const stopEditing = () => { resetDraft(); setOptions(false); setMsg(''); renderRuleList(); };
+      cancelEditBtn.addEventListener('click', stopEditing);
+      editingCancel.addEventListener('click', stopEditing);
       form.addEventListener('submit', e => { e.preventDefault(); handleSaveRule(); });
 
       importBtn.addEventListener('click', () => { importFile.value = ''; importFile.click(); });

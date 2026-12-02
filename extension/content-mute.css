@@ -260,6 +260,54 @@ shreddit-comment[data-rt-muted-comment="placeholder"] > [slot="actionRow"] {
   border-color: var(--color-brand-background, #d93900);
 }
 
+.rt-mute-editing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: -14px -14px 0;
+  padding: 8px 14px;
+  border-radius: 15px 15px 0 0;
+  background: color-mix(in srgb, var(--color-brand-background, #d93900) 12%, transparent);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rt-mute-editing > svg {
+  flex: none;
+  color: var(--color-brand-background, #d93900);
+}
+
+.rt-mute-editing-label {
+  flex: none;
+  font-weight: 700;
+}
+
+.rt-mute-editing-lead {
+  display: inline-flex;
+  flex: none;
+}
+
+.rt-mute-editing-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.rt-mute-editing .rt-mute-link {
+  flex: none;
+}
+
+.rt-mute-tag-editing {
+  background: color-mix(in srgb, var(--color-brand-background, #d93900) 16%, transparent);
+  color: color-mix(in srgb, var(--color-brand-background, #d93900) 75%, var(--color-neutral-content-strong, #181c1f));
+  font-weight: 700;
+}
+
 .rt-mute-kinds {
   display: flex;
   flex-wrap: wrap;
@@ -1065,6 +1113,10 @@ dialog.rt-mute-dialog input.rt-mute-switch:checked::after {
 @media (max-width: 639px) {
   .rt-mute-compose {
     padding: 12px;
+  }
+  .rt-mute-editing {
+    margin: -12px -12px 0;
+    padding: 8px 12px;
   }
   .rt-mute-kinds {
     flex-wrap: nowrap;

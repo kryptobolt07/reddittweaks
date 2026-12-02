@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if(globalThis.RTCommunityIcons)return;
-  const hoverCard='/svc/shreddit/community-hover-card/';
+  const hoverCard='/svc/shreddit/community-hover-card/',userCard='/svc/shreddit/user-hover-card/';
   const accept='text/vnd.reddit.partial+html, text/html;q=0.9';
   const owned=/(^|\.)(redditmedia\.com|redd\.it|redditstatic\.com)$/i;
   // Only https images on Reddit-owned hosts, never a community banner.
@@ -37,6 +37,13 @@
     if(glyph)return {url:null,color:colorOf(glyph)};
     const candidates=[...doc.querySelectorAll('img,faceplate-img')].map(img=>safeUrl(img.getAttribute('src') || (img.getAttribute('srcset') || '').split(/\s+/)[0])).filter(Boolean);
     return {url:candidates.find(url=>/communityIcon/i.test(url) && new URL(url).hostname==='styles.redditmedia.com') || candidates.find(url=>/communityIcon/i.test(url)) || candidates[0] || null,color:''};
+  }
+  // A person's hover card: their avatar (measured: img alt="u/name avatar", snoovatar or profile icon).
+  function readUserCard(html,Parser=globalThis.DOMParser){
+    if(!html || !Parser)return {url:null,color:''};
+    let doc;try{doc=new Parser().parseFromString(String(html),'text/html');}catch{return {url:null,color:''};}
+    const img=doc.querySelector('img[alt$=" avatar"]') || [...doc.querySelectorAll('img')].find(i=>/snoovatar|avatars|profileIcon/i.test(i.getAttribute('src') || ''));
+    return {url:safeUrl(img?.getAttribute('src') || '') || null,color:''};
   }
   function parseCard(html,Parser=globalThis.DOMParser){return readCard(html,Parser).url;}
   function create({fetch:fetcher=(...args)=>globalThis.fetch(...args),doc=()=>globalThis.document,Parser=()=>globalThis.DOMParser,hint=name=>globalThis.RTPostDiscovery?.avatarHint?.(name),
@@ -152,9 +159,10 @@
     async function run({name,key,resolve}){
       let value;
       try{
-        const response=await fetcher(hoverCard+encodeURIComponent(name),{headers:{Accept:accept},credentials:'same-origin'});
+        const user=/^u_./i.test(name);
+        const response=await fetcher(user?userCard+encodeURIComponent(name.slice(2)):hoverCard+encodeURIComponent(name),{headers:{Accept:accept},credentials:'same-origin'});
         if(response.status===429){pausedUntil=now()+pause;value=undefined;}
-        else if(response.ok){const card=readCard(await response.text(),Parser());value=card.url;tint(key,card.color);remember(key,card.url);}
+        else if(response.ok){const card=user?readUserCard(await response.text(),Parser()):readCard(await response.text(),Parser());value=card.url;tint(key,card.color);remember(key,card.url);}
         else if(response.status>=400 && response.status<500){value=null;remember(key,null);}
         else value=undefined;
       }catch{value=undefined;}
@@ -165,7 +173,6 @@
       const name=normalize(value);if(!name)return Promise.resolve(null);
       const key=name.toLowerCase(),known=peek(name);
       if(known!==undefined)return Promise.resolve(known);
-      if(/^u_./i.test(name))return Promise.resolve(null);
       if(pending.has(key))return pending.get(key);
       const promise=new Promise(resolve=>queue.push({name,key,resolve}));pending.set(key,promise);pump();return promise;
     }

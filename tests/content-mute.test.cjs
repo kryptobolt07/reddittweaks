@@ -701,3 +701,13 @@ test('the manager: communities by icon, filters and search once there are enough
   d.querySelector('[data-rt-mute-kind="user"]').click(); assert.ok(d.querySelector('.rt-mute-entry-slot .rt-mute-entry-input'));
   s.ctrl.destroy();
 });
+test('editing a rule says so at the top of the form, with Cancel, and on the rule itself',async()=>{
+  const s=live({url:'https://www.reddit.com/',html:'shreddit-feed'});await s.ctrl.ready;
+  s.ctrl.setStore({schema:1,rules:[{id:'k1',kind:'keyword',pattern:'spoilers',enabled:true,matchMode:'word',targets:['title'],scope:'everywhere',subreddits:[]}],allowlistSubreddits:[]},{scan:false});
+  s.ctrl.openMuteManager({edit:'k1'});
+  const d=s.document.querySelector('dialog[data-rt-ui="mute-manager"]'),banner=d.querySelector('.rt-mute-editing');
+  assert.equal(banner.hidden,false);assert.match(banner.textContent,/^Editingspoilers/);assert.equal(banner.parentElement.firstElementChild,banner,'first in the form');
+  assert.match(d.querySelector('.rt-mute-list-item').textContent,/Editing/);
+  banner.querySelector('.rt-mute-link').click();assert.equal(banner.hidden,true);assert.doesNotMatch(d.querySelector('.rt-mute-list-item').textContent,/Editing/);
+  s.ctrl.destroy();
+});

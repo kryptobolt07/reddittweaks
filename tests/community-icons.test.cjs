@@ -19,7 +19,13 @@ test('the page is the first source and only safe Reddit-hosted icons are accepte
   assert.equal(I.peek('gamma'),undefined);assert.equal(I.peek('delta'),undefined);assert.equal(I.peek('u_spez'),'https://www.redditstatic.com/avatars/defaults/v2/avatar_default_1.png');
   assert.equal(I.peek('u_nobody'),undefined);assert.equal(I.peek('bad name!'),null);
   let fetched=0;const api=I.create({fetch:async()=>{fetched++;return reply(200,'');},doc:()=>W.document,Parser:()=>W.DOMParser,hint:name=>name==='hinted'?'https://styles.redditmedia.com/t5_9/styles/communityIcon_h.png':'',setTimer:(fn)=>setTimeout(fn,0),gap:0});
-  return Promise.all([api.get('alpha'),api.get('hinted'),api.get('u_nobody')]).then(([a,h,u])=>{assert.match(a,/communityIcon_a/);assert.match(h,/communityIcon_h/);assert.equal(u,null);assert.equal(fetched,0,'page and hint sources need no request');});
+  return Promise.all([api.get('alpha'),api.get('hinted'),api.get('u_nobody')]).then(([a,h,u])=>{assert.match(a,/communityIcon_a/);assert.match(h,/communityIcon_h/);assert.equal(u,null);assert.equal(fetched,1,'page and hint sources need no request; a person not on the page is asked for once');});
+});
+test('a person’s picture comes from their hover card when the page has none',async()=>{
+  const {W,I}=load();const asked=[];
+  const api=I.create({fetch:async url=>{asked.push(url);return reply(200,'<div><img src="https://i.redd.it/snoovatar/avatars/abc.png" alt="u/Someone avatar"><img src="https://styles.redditmedia.com/t5_1/styles/communityIcon_x.png"></div>');},doc:()=>W.document,Parser:()=>W.DOMParser,setTimer:fn=>setTimeout(fn,0),gap:0});
+  assert.equal(await api.get('u_Someone'),'https://i.redd.it/snoovatar/avatars/abc.png');assert.deepEqual(asked,['/svc/shreddit/user-hover-card/Someone']);
+  assert.equal(api.peek('u_someone'),'https://i.redd.it/snoovatar/avatars/abc.png','and kept');W.close();
 });
 
 test('a burst shares DOM candidate scans and URL parsing without retaining the observer',async t=>{
