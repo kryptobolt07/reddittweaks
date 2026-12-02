@@ -40,7 +40,7 @@ function fallbackNormalizeSettings(raw){
     visualNsfw:raw?.visualNsfw===true,
     reverseImageSearch:raw?.reverseImageSearch===true,
     reverseLens:raw?.reverseLens!==false,
-    reverseCopyFrame:pick('reverseCopyFrame',['manual','auto','off'],'manual'),
+    reverseCopyFrame:raw?.reverseCopyFrame==='off'?'off':'manual',
     reverseGoogle:raw?.reverseGoogle!==false,
     reverseBing:raw?.reverseBing!==false,
     reverseYandex:raw?.reverseYandex!==false,

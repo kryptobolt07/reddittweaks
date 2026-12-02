@@ -259,6 +259,77 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
   flex: none;
 }
 
+.rt-vs-sites {
+  display: flex;
+  align-items: center;
+  flex: 1 1 100%;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rt-vs-sites::-webkit-scrollbar {
+  display: none;
+}
+
+.rt-vs-sites-label {
+  flex: none;
+  margin-inline-end: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-neutral-content-weak, #576f76);
+}
+
+.rt-vs-site {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--color-neutral-border-weak, #e5ebee);
+  border-radius: 999px;
+  background: var(--color-neutral-background, #fff);
+  color: var(--color-neutral-content-strong, #181c1f);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rt-vs-site:hover {
+  background: var(--color-neutral-background-hover, #e8edef);
+}
+
+.rt-vs-site:focus-visible {
+  outline: 2px solid var(--color-a-default, #216ba5);
+  outline-offset: 2px;
+}
+
+.rt-vs-site[data-busy] {
+  opacity: .6;
+  cursor: progress;
+}
+
+img.rt-vs-site-icon {
+  display: block;
+  flex: none;
+  margin: 0;
+  padding: 1px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  background: #fff;
+}
+
+@media (max-width: 767.98px) {
+  .rt-vs-site {
+    height: 40px;
+    font-size: 13px;
+  }
+}
+
 /* Related searches chip bar */
 .rt-vs-related {
   display: flex;

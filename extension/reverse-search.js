@@ -174,7 +174,7 @@
       // A video Reddit plays itself, or an embedded player whose frame the extension can ask for.
       const played = Boolean(Visual.playedVideo(post) || Visual.embedFrame?.(post)), frame = played ? Visual.captureFrame(post) : null;
       const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
-      const mode = played && globalThis.ClipboardItem && navigator.clipboard?.write ? this.settings.reverseCopyFrame || 'manual' : 'off';
+      const mode = played && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off' ? 'manual' : 'off';
       // The finished picture is handed over, not a promise of one: Firefox's clipboard takes only that. Its frame is read
       // when the list opens, so the copy still comes from the press.
       const copy = async () => {
@@ -196,17 +196,6 @@
       }
       for (const provider of providersFor(this.settings)) {
         list.push({ label: provider.name, note: provider.note || '', site: provider.key, run: async () => {
-          // Automatic: the site searches the frame itself, from a short-lived address of it. That takes longer than a
-          // press may wait to open a tab, so the extension opens it. Anything that fails gives the thumbnail instead.
-          if (mode === 'auto') {
-            this.say('Sending this frame to ' + provider.name + '…', 40000);
-            const at = location.href, address = await this.frameAddress(frame);
-            if (location.href !== at) return;
-            const image = address || media.fallbackImageUrl || await still.catch(() => '');
-            const opened = image && await this.send({ action: 'open-site', site: provider.key, image });
-            if (opened?.ok) { this.say(address ? 'Searching this frame on ' + provider.name + '.' : 'The frame could not be sent, so ' + provider.name + ' got the thumbnail.'); return; }
-            this.say('');
-          }
           const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
           // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
           if (media.fallbackImageUrl) go(media.fallbackImageUrl);
@@ -218,26 +207,9 @@
           this.say(await copy() ? 'Frame copied.' : 'This frame could not be copied.');
         } });
       }
-      const note = !played ? '' : mode === 'auto' ? (instance?.enabled ? 'The sites search the frame you are on.' : 'Sites get the thumbnail: searching a frame needs Visual search on.') : 'Sites outside Visual search get the video’s thumbnail.';
+      // A frame has no address of its own: Visual search uploads it, and its page then sends it to these sites too.
+      const note = !played ? '' : instance?.enabled && this.settings.visualSearch === true ? 'These sites get the thumbnail. To search the frame on them, use Visual search: this frame.' : 'Sites get the video’s thumbnail.';
       return { list, title: played ? 'Search this video' : 'Search this image', note };
-    }
-
-    // A public address of the frame for a few minutes: it is uploaded as Visual search uploads a picture, and infini.wtf
-    // gives its storage's signed address. Needs Visual search (its site access); '' otherwise or on any failure.
-    async frameAddress(frame) {
-      const found = await frame, instance = globalThis.RTVisualSearchInstance;
-      if (!found?.url || !instance?.enabled) return '';
-      try {
-        const up = await this.send({ action: 'upload-image', dataBase64: found.url.slice(found.url.indexOf(',') + 1), mimeType: 'image/jpeg' });
-        let uuid = up?.ok ? up.uuid : '';
-        for (let i = 0; !uuid && up?.ok && up.hash && i < 6; i++) {
-          await new Promise(resolve => setTimeout(resolve, 1200));
-          uuid = (await this.send({ action: 'check-image-query', hash: up.hash }))?.uuid || '';
-        }
-        if (!uuid) return '';
-        const at = await this.send({ action: 'upload-address', uuid, hash: up.hash });
-        return at?.ok && typeof at.url === 'string' ? at.url : '';
-      } catch { return ''; }
     }
 
     // Returns false when reverse search is off, so the lens goes on to Visual search by itself.

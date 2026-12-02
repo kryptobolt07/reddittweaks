@@ -88,7 +88,7 @@ test('a plain MP4 a canvas may not read is read through a second video at the sa
 test('the list on a playing video: this frame or the thumbnail, the frame as it was when the list opened',async()=>{
   const s=setup(),{v}=video(s),searched=[];s.W.RTVisualSearchInstance={enabled:true,searchFromPost:m=>searched.push(m)};
   s.controller.configure({reverseImageSearch:true,visualSearch:true});s.controller.open(s.post,s.post);
-  assert.deepEqual(s.rows().slice(0,2).map(r=>r.textContent),['Visual search: this frame','Visual search: thumbnail']);assert.match(s.menu().textContent,/get the video’s thumbnail/);
+  assert.deepEqual(s.rows().slice(0,2).map(r=>r.textContent),['Visual search: this frame','Visual search: thumbnail']);assert.match(s.menu().textContent,/get the thumbnail. To search the frame on them, use Visual search: this frame/);
   Object.defineProperty(v,'currentTime',{value:20,configurable:true});row(s,'this frame').click();await pause();
   assert.equal(searched[0].part,'f'+(12500).toString(36));
   s.controller.open(s.post,s.post);row(s,'thumbnail').click();assert.equal(searched[1].part,undefined);assert.match(searched[1].fallbackImageUrl,/clipposter12/);
@@ -113,7 +113,7 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
   const row=menu.querySelector('[slot="devvit-context-actions"] [data-rt-ui="reverse-menu-action"] [role=menuitem]');assert.ok(row);
   row.click();await pause();assert.equal(closed,1);assert.ok(s.menu());s.controller.close(false);
 });
-test('Video frames on these sites: automatic sends the frame and the site searches it; manual copies; off neither',async()=>{
+test('Copy this frame: offered unless off, and sites open at once with the thumbnail',async()=>{
   const run=async(mode,{still=false,visual=true,uploads=true}={})=>{
     const s=setup(),order=[];if(!still)video(s);
     s.W.ClipboardItem=class{constructor(items){this.items=items;}};
@@ -132,13 +132,10 @@ test('Video frames on these sites: automatic sends the frame and the site search
     return {site:await press('TinEye'),copy:await press('Copy this frame'),note:(c.open(s.post,s.post),s.menu()?.querySelector('.rt-reverse-note')?.textContent || '')};
   };
   for(const mode of [undefined,'manual']){const r=await run(mode);assert.deepEqual(r.site,{order:['opened tineye.com'],toast:''});assert.deepEqual(r.copy,{order:['copied'],toast:'Frame copied.'});}
-  const auto=await run('auto');
-  assert.deepEqual(auto.site.order,['upload-image','check-image-query','upload-address','open-site tineye ai-scroller-user-uploads.s3.us-west-2.amazonaws.com'],'the site gets the frame’s address, and the extension opens it');
-  assert.equal(auto.site.toast,'Searching this frame on TinEye.');assert.equal(auto.note,'The sites search the frame you are on.');
-  const failed=await run('auto',{uploads:false});assert.deepEqual(failed.site.order,['upload-image','open-site tineye preview.redd.it']);assert.match(failed.site.toast,/could not be sent, so TinEye got the thumbnail/);
-  const noVisual=await run('auto',{visual:false});assert.deepEqual(noVisual.site.order,['open-site tineye preview.redd.it'],'nothing is uploaded without Visual search');assert.match(noVisual.note,/needs Visual search on/);
+  const auto=await run('auto');assert.deepEqual(auto.site.order,['opened tineye.com'],'an old Automatic setting reads as On: nothing is uploaded, the site opens at once');assert.deepEqual(auto.copy.order,['copied']);
+  assert.match(auto.note,/thumbnail/);
   const off=await run('off');assert.deepEqual(off.site.order,['opened tineye.com']);assert.equal(off.copy,null);
-  const image=await run('auto',{still:true});assert.deepEqual(image.site.order,['opened tineye.com'],'a picture has its own address');
+  const image=await run('manual',{still:true});assert.deepEqual(image.site.order,['opened tineye.com'],'a picture has its own address');assert.equal(image.copy,null);
 });
 test('the worker opens only listed sites, at https addresses',()=>{
   const {R,W}=setup(),S=W.RTReverseSites;

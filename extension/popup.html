@@ -958,13 +958,12 @@
           <div class="setting-copy"><label for="reverse-lens">Lens for these sites</label><p id="reverse-lens-desc">A lens button on images and videos opens the list of sites. With Visual search’s lens on, the two share one.</p></div>
           <input class="switch" type="checkbox" id="reverse-lens" data-setting="reverseLens" data-count="exclude" aria-describedby="reverse-lens-desc">
         </div>
-        <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="copy frame video clipboard paste automatic manual">
-          <div class="setting-copy"><label for="reverse-copy-frame">Video frames on these sites</label><p id="reverse-copy-frame-desc">Automatic: a site searches the frame you are on. It is sent to infini.wtf for a short-lived address, so it needs Visual search on. Manual: sites get the thumbnail, and Copy this frame copies it to paste there.</p></div>
-          <button id="reverse-copy-frame" class="setting-choice" type="button" data-choice="reverseCopyFrame" data-default="manual" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="reverse-copy-frame-menu" aria-describedby="reverse-copy-frame-desc" disabled><span data-choice-value>Manual</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
-          <div id="reverse-copy-frame-menu" class="setting-menu" role="menu" aria-label="Video frames on these sites" hidden>
-            <button type="button" role="menuitemradio" data-value="manual" data-short="Manual" aria-checked="true">Manual: thumbnail, and Copy this frame</button>
-            <button type="button" role="menuitemradio" data-value="auto" data-short="Automatic" aria-checked="false">Automatic: search the frame</button>
-            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="false">Off: thumbnail only</button>
+        <div class="setting-row" data-requires="reverse-image-search" data-level="2" data-keywords="copy frame video clipboard paste">
+          <div class="setting-copy"><label for="reverse-copy-frame">Copy this frame</label><p id="reverse-copy-frame-desc">On a video that has played, the list offers to copy the frame, to paste it on a site. Sites themselves get the thumbnail; Visual search: this frame searches the frame, and its page sends it to these sites too.</p></div>
+          <button id="reverse-copy-frame" class="setting-choice" type="button" data-choice="reverseCopyFrame" data-default="manual" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="reverse-copy-frame-menu" aria-describedby="reverse-copy-frame-desc" disabled><span data-choice-value>On</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
+          <div id="reverse-copy-frame-menu" class="setting-menu" role="menu" aria-label="Copy this frame" hidden>
+            <button type="button" role="menuitemradio" data-value="manual" data-short="On" aria-checked="true">On: offer Copy this frame</button>
+            <button type="button" role="menuitemradio" data-value="off" data-short="Off" aria-checked="false">Off</button>
           </div>
         </div>
       </section>

@@ -691,6 +691,7 @@
       this.mediaChoice = { video: s.videoStart || 'default', gif: s.gifStart || 'default' };
       this.clickChoice = { visualClick: s.visualClick || 'post', clickAudio: s.clickAudio || 'muted', videoOpenPost: s.videoOpenPost || 'default' };
       if (this.hoveredPreview && !this.hoveredPreview.manual && this.previewMode(this.hoveredPreview.media) === 'none') this.stopVideoPreview();
+      this.reverseSettings = s;
       const nextLens = nextEnabled && s.visualSearchMediaButton === true;
       const nsfwChanged = (s.visualNsfw === true) !== this.nsfwDefault;
       this.nsfwDefault = s.visualNsfw === true;
@@ -1937,6 +1938,8 @@
         });
         actions.append(remove);
         banner.append(lead, actions);
+        const sites = this.buildSitesRow(parsed, st);
+        if (sites) banner.append(sites);
         return banner;
       }
 
@@ -1975,6 +1978,8 @@
           actions.append(openPost);
         }
         banner.append(lead, actions);
+        const sites = this.buildSitesRow(parsed, st);
+        if (sites) banner.append(sites);
         return banner;
       }
 
@@ -2008,6 +2013,40 @@
       }
 
       return null;
+    }
+
+    // The picture being searched, on the reverse image search sites too. Its address is ready by now: an upload has been
+    // analysed (its signed address lasts minutes, so it is asked for at the press), and a post's picture has its own.
+    buildSitesRow(parsed, st) {
+      const Sites = globalThis.RTReverseSites, settings = this.reverseSettings || {};
+      if (!Sites || settings.reverseImageSearch !== true) return null;
+      const sites = Sites.PROVIDERS.filter(p => typeof settings[p.setting] === 'boolean' ? settings[p.setting] : p.on);
+      const still = st.postSeed?.fallbackImageUrl || '';
+      const image = parsed.kind === 'upload' ? '' : (still.startsWith('https:') ? Sites.publicImage(still) : '');
+      if (!sites.length || !(parsed.kind === 'upload' && parsed.uploadUuid || image)) return null;
+      const row = make('div', 'rt-vs-sites');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', 'Search this picture on');
+      row.append(make('span', 'rt-vs-sites-label', 'Also search on'));
+      for (const site of sites) {
+        const btn = make('button', 'rt-vs-site');
+        btn.type = 'button';
+        btn.title = site.name + (site.note ? ' · ' + site.note : '');
+        const src = globalThis.RTSearchIcons?.[site.key];
+        if (src) { const img = make('img', 'rt-vs-site-icon'); img.src = src; img.alt = ''; img.width = img.height = 18; btn.append(img); }
+        btn.append(make('span', '', site.name));
+        btn.addEventListener('click', async () => {
+          if (btn.dataset.busy) return;
+          btn.dataset.busy = 'true';
+          try {
+            const address = image || (await this.send({ action: 'upload-address', uuid: parsed.uploadUuid }))?.url || '';
+            const opened = address ? await this.send({ action: 'open-site', site: site.key, image: address }) : null;
+            if (!opened?.ok) btn.title = 'This picture could not be sent to ' + site.name + '. Try again.';
+          } finally { delete btn.dataset.busy; }
+        });
+        row.append(btn);
+      }
+      return row;
     }
 
     // Reddit's Media tab placeholder row (measured 2026-11-24): per column a 128 px block, a 16 px line and a 40 px

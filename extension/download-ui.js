@@ -212,7 +212,10 @@
       wrapper.append(button,menu);
       const icon=make('span','rpl-cab--leading-icon flex items-center'),box=make('span','flex text-body-1');
       box.append(glyph('download',16));icon.append(box);button.append(icon);
-      button.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();this.toggle(post,wrapper,button,menu);},true);
+      // Reddit's dropdown closes itself when the focus leaves its panel, which a press on this button does before the
+      // click: whether it was open is read at the press, or the click would open it again.
+      button.addEventListener('pointerdown',()=>{this.pressedOpen=this.dropdown===wrapper && wrapper.hasAttribute('open');},true);
+      button.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();const open=this.pressedOpen;this.pressedOpen=null;this.toggle(post,wrapper,button,menu,open);},true);
       menu.addEventListener('keydown',event=>this.onPanelKey(event),true);
       return wrapper;
     }
@@ -228,8 +231,8 @@
       row.addEventListener('click',choose,true);row.addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' '){event.preventDefault();event.stopImmediatePropagation();choose(event);}},true);
       return li;
     }
-    toggle(post,dropdown,button,menu) {
-      if(this.dropdown===dropdown && dropdown.hasAttribute('open')){this.close(true);return;}
+    toggle(post,dropdown,button,menu,wasOpen) {
+      if(this.dropdown===dropdown && (wasOpen ?? dropdown.hasAttribute('open'))){this.close(true);return;}
       this.close();
       this.dropdown=dropdown;this.button=button;this.panel=menu;this.post=post;
       dropdown.setAttribute('open','');button.setAttribute('aria-expanded','true');

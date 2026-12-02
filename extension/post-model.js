@@ -254,7 +254,7 @@
       visualNsfw:raw?.visualNsfw===true,
       reverseImageSearch:raw?.reverseImageSearch===true,
       reverseLens:raw?.reverseLens!==false,
-      reverseCopyFrame:['manual','auto','off'].includes(raw?.reverseCopyFrame)?raw.reverseCopyFrame:'manual',
+      reverseCopyFrame:raw?.reverseCopyFrame==='off'?'off':'manual',
       reverseGoogle:raw?.reverseGoogle!==false,
       reverseBing:raw?.reverseBing!==false,
       reverseYandex:raw?.reverseYandex!==false,

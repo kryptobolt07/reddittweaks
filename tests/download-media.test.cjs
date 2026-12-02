@@ -324,3 +324,10 @@ test('downloadMedia toggle cleanly removes and remounts desktop action bars and 
     assert.equal(Boolean(mobile?D.querySelector('[data-rt-download="item"]'):shadow.querySelector('[data-rt-download="action"]')),true,'remounted cleanly on toggle back on');
   }
 });
+test('a second press on Download closes it, though Reddit’s dropdown closed itself as the press took the focus',async t=>{
+  const s=ui(t),action=s.action(),button=action.querySelector('button'),W=button.ownerDocument.defaultView;
+  const press=()=>{button.dispatchEvent(new W.Event('pointerdown',{bubbles:true}));if(action.hasAttribute('open'))action.removeAttribute('open');button.click();};
+  button.click();assert.equal(action.hasAttribute('open'),true);await waitOptions(s);
+  press();assert.equal(action.hasAttribute('open'),false,'closed, not opened again');assert.equal(button.getAttribute('aria-expanded'),'false');
+  press();assert.equal(action.hasAttribute('open'),true,'and the next press opens it');
+});

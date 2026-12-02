@@ -1775,3 +1775,24 @@ test('a frame is uploaded from the page itself: nothing is fetched for it, and l
   await late;
   assert.equal(went.length, 1, 'gone elsewhere while it was read');
 });
+
+test('the Visual search page sends the picture it searched to the chosen sites, an upload by its address at the press', async t => {
+  const { W, D, controller, sent } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vupload=Abcdefgh12345678',
+    settings: { visualSearch: true, reverseImageSearch: true, reverseBing: false, reverseTracemoe: true },
+    sendImpl: async m => m.action === 'upload-address' ? { ok: true, url: 'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300' } : m.action === 'open-site' ? { ok: true } : { ok: true, items: [] }
+  });
+  W.eval(read('reverse-sites.js'));
+  await controller.ready;
+  controller.renderHost();
+  const row = D.querySelector('.rt-vs-sites');
+  assert.ok(row, 'shown on an image search');
+  assert.deepEqual([...row.querySelectorAll('.rt-vs-site')].map(b => b.textContent), ['Google Lens', 'Yandex Images', 'TinEye', 'trace.moe'], 'the reader’s own sites');
+  [...row.querySelectorAll('.rt-vs-site')].find(b => b.textContent === 'TinEye').click();
+  await flush();
+  const asked = sent.filter(m => m.action === 'upload-address' || m.action === 'open-site').map(m => [m.action, m.site || '', m.image || m.uuid]);
+  assert.deepEqual(asked, [['upload-address', '', 'Abcdefgh12345678'], ['open-site', 'tineye', 'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300']]);
+  controller.applySettings({ visualSearch: true });
+  controller.renderHost();
+  assert.equal(D.querySelector('.rt-vs-sites'), null, 'nothing with reverse search off');
+});
