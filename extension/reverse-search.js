@@ -188,7 +188,7 @@
       };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
-        // Both rows say Visual search: the frame's mark is the lens in a frame of film, the thumbnail's the plain lens. Their
+        // Both rows say Visual search: the frame's mark is Copy frame's with the lens on it, the thumbnail's the plain lens. Their
         // names say which to screen readers and on hover.
         if (played) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
           const at = location.href, found = await frame;

@@ -99,21 +99,23 @@
   }
 
   // Visual search's mark: viewfinder corners around a lens, drawn with strokes so it stays crisp at 16–24 px. A video's
-  // frame is the lens in a frame of film, with its holes, so the frame row and the thumbnail row tell themselves apart.
+  // frame is Copy frame's mark (Reddit's stack of cards) with that viewfinder and lens on its front card.
+  const STACK = 'M17.5 8.56V7.08c0-1.17-.7-2.17-1.7-2.63V3.5A2.5 2.5 0 0013.3 1H6.7a2.5 2.5 0 00-2.5 2.5v.95c-1 .46-1.7 1.46-1.7 2.63v1.48c-.9.59-1.5 1.6-1.5 2.76v4.38C1 17.52 2.48 19 4.3 19h11.4c1.82 0 3.3-1.48 3.3-3.3v-4.38c0-1.16-.6-2.17-1.5-2.76ZM4.3 8.02v-.94c0-.61.49-1.1 1.1-1.1h9.2c.61 0 1.1.49 1.1 1.1v.94H4.3ZM6.7 2.8h6.6c.39 0 .7.31.7.7v.68H6V3.5c0-.39.31-.7.7-.7Zm10.5 12.9c0 .83-.67 1.5-1.5 1.5H4.3c-.83 0-1.5-.67-1.5-1.5v-4.38c0-.83.67-1.5 1.5-1.5h11.4c.83 0 1.5.67 1.5 1.5v4.38Z';
   function lensIcon(size = 20, inner = 'lens') {
     const svg = document.createElementNS(SVG, 'svg');
     const frame = inner === 'frame';
     for (const [k, v] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-rt-icon': frame ? 'lens-frame' : 'lens' })) {
       svg.setAttribute(k, v);
     }
-    const path = (d, width) => { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); if (width) p.setAttribute('stroke-width', width); svg.append(p); };
+    const add = (tag, attrs) => { const el = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); svg.append(el); };
     if (frame) {
-      path('M4.6 3.6h10.8a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2H4.6a2 2 0 0 1-2-2V5.6a2 2 0 0 1 2-2zM5.9 3.6v12.8M14.1 3.6v12.8');
-      path('M4.25 6.6h0M4.25 10h0M4.25 13.4h0M15.75 6.6h0M15.75 10h0M15.75 13.4h0', '1.6');
-    } else path('M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9');
-    const lens = document.createElementNS(SVG, 'circle');
-    for (const [k, v] of Object.entries({ cx: '10', cy: '10', r: frame ? '2.3' : '3.1' })) lens.setAttribute(k, v);
-    svg.append(lens);
+      add('path', { d: STACK, fill: 'currentColor', stroke: 'none' });
+      add('path', { d: 'M6 12.4v-.4a.8.8 0 0 1 .8-.8h.4M12.8 11.2h.4a.8.8 0 0 1 .8.8v.4M14 14.6v.4a.8.8 0 0 1-.8.8h-.4M7.2 15.8h-.4a.8.8 0 0 1-.8-.8v-.4', 'stroke-width': '1.2' });
+      add('circle', { cx: '10', cy: '13.5', r: '1.6', 'stroke-width': '1.5' });
+    } else {
+      add('path', { d: 'M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9' });
+      add('circle', { cx: '10', cy: '10', r: '3.1' });
+    }
     return svg;
   }
 
