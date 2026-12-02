@@ -466,10 +466,14 @@
   function frameFromSource(src, time) {
     return new Promise(resolve => {
       const video = document.createElement('video');
+      let finished = false;
       const done = url => {
+        if (finished) return;
+        finished = true;
         clearTimeout(timer);
         video.removeAttribute('src');
         try { video.load(); } catch {}
+        video.remove();
         resolve(url);
       };
       const timer = setTimeout(() => done(''), FRAME_WAIT_MS);
@@ -479,6 +483,15 @@
       video.addEventListener('error', () => done(''), { once: true });
       video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(time, Math.max(0, (video.duration || time) - 0.05)); }, { once: true });
       video.addEventListener('seeked', () => { try { done(drawFrame(video)); } catch { done(''); } }, { once: true });
+      // Firefox rejects the anonymous media load when src is set from its extension sandbox.
+      if (typeof globalThis.cloneInto === 'function' && document.body) {
+        video.hidden = true;
+        video.dataset.rtFrameSource = src;
+        document.body.append(video);
+        const handled = !video.dispatchEvent(new Event('rt-load-frame-source', { bubbles: true, cancelable: true }));
+        delete video.dataset.rtFrameSource;
+        if (handled) return;
+      }
       video.src = src;
     });
   }
@@ -3399,19 +3412,19 @@
       Overlay.loading(entry.overlay, false);
       delete entry.media.dataset.previewing;
       const cancel = () => {
-        for (const type of ['pointerup', 'keydown']) window.removeEventListener(type, retry, true);
+        for (const type of ['click', 'keydown']) window.removeEventListener(type, retry, true);
         entry.cancelActivation = null;
       };
       const retry = event => {
         if (!event.isTrusted && !globalThis.__rtVisualSearchTest) return;
         if (event.button > 0 || event.isPrimary === false || event.repeat ||
             event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (event.type === 'pointerup' && (event.composedPath?.() || []).some(node => node?.matches?.(UI_CONTROL_SEL))) return;
+        if ((event.composedPath?.() || []).some(node => node?.matches?.(UI_CONTROL_SEL))) return;
         cancel();
         if (!this.dead && this.hoveredPreview === entry && entry.media.isConnected) play();
       };
       entry.cancelActivation = cancel;
-      for (const type of ['pointerup', 'keydown']) window.addEventListener(type, retry, true);
+      for (const type of ['click', 'keydown']) window.addEventListener(type, retry, true);
     }
 
     // A clip that could not play: say so on its badge for a moment, then leave the tile as it was.

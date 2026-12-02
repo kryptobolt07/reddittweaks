@@ -367,19 +367,16 @@
     // Taps on the selected player or on header/search/dialog/button UI controls are left alone.
     const activationPath=event.composedPath();
     if(activationPath.some(node=>node.matches?.(MEDIA_NODES+','+ANY_EMBED)))return;
-    if(event.type==='pointerup' && activationPath.some(node=>node.matches?.(UI_CONTROL_SEL)))return;
-    if(!this.touch){
-     if(this.previewNeedsActivation){this.previewNeedsActivation=false;this.recheckPointer();}
-     return;
-    }
-    if(this.loopNeedsActivation || [...this.loops.values()].some(video=>video.paused) ||
-       this.previewNeedsActivation || this.viewing && this.video(this.hovered)?.paused){
-     this.previewNeedsActivation=false;
-     this.loopNeedsActivation=false;
-     this.pickInView(true,true);
-    }
+    if(activationPath.some(node=>node.matches?.(UI_CONTROL_SEL)))return;
+    const retryHover=this.previewNeedsActivation==='hover';
+    const retryInView=this.previewNeedsActivation==='view' || this.loopNeedsActivation ||
+      [...this.loops.values()].some(video=>video.paused) || this.viewing && this.video(this.hovered)?.paused;
+    this.previewNeedsActivation=false;
+    this.loopNeedsActivation=false;
+    if(retryInView)this.pickInView(true,true);
+    if(retryHover)this.recheckPointer();
     const preview=this.ePreview;
-    if(preview?.view && preview.active && !this.outsideViewport(preview.embed))this.retryEmbedPreview(preview);
+    if(preview?.active && (preview.view || preview.startedBeforeActivation) && !this.outsideViewport(preview.embed))this.retryEmbedPreview(preview);
    };
    this.onViewerState=()=>{
     if(this.doc.documentElement.hasAttribute('data-rt-vs-viewer')){
@@ -567,7 +564,8 @@
    if(this.active || this.dead)return;
    this.active=true;
    const doc=this.doc,win=this.win;
-   for(const type of ['pointerup','keydown'])win.addEventListener(type,this.onPreviewActivation,true);
+   // A click follows the browser's activation of the tap, and avoids retrying as a finger lifts after scrolling.
+   for(const type of ['click','keydown'])win.addEventListener(type,this.onPreviewActivation,true);
    for(const type of ['pointerdown','keydown','click'])doc.addEventListener(type,this.onGesture,true);
    doc.addEventListener('pointermove',this.onPointerMove,true);
    for(const type of ['pointerup','pointercancel'])win.addEventListener(type,this.onPointerEnd,true);
@@ -619,7 +617,7 @@
    this.releaseParkedEmbeds();
    for(const node of [...this.managedViewport])this.manageViewport(node,false);
    for(const type of ['pointerdown','keydown','click'])doc.removeEventListener(type,this.onGesture,true);
-   for(const type of ['pointerup','keydown'])win.removeEventListener(type,this.onPreviewActivation,true);
+   for(const type of ['click','keydown'])win.removeEventListener(type,this.onPreviewActivation,true);
    doc.removeEventListener('pointermove',this.onPointerMove,true);
    for(const type of ['pointerup','pointercancel'])win.removeEventListener(type,this.onPointerEnd,true);
    doc.removeEventListener('contextmenu',this.onContextMenu,true);
@@ -1355,7 +1353,7 @@
    });
   }
   failPreview(){
-   this.previewNeedsActivation=true;
+   this.previewNeedsActivation=this.viewing?'view':'hover';
    this.stopHover();
   }
   stopHover(){

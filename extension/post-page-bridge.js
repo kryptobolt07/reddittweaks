@@ -319,6 +319,13 @@
     event.preventDefault();
     Promise.resolve(player.play()).catch(()=>{});
   });
+  // Assign the fallback frame URL with Reddit's page origin so Firefox can make the ordinary anonymous CORS request.
+  document.addEventListener('rt-load-frame-source',event=>{
+    const video=event.target;
+    if(!video.matches?.('video[hidden][data-rt-frame-source]') || video.crossOrigin!=='anonymous')return;
+    video.src=video.dataset.rtFrameSource;
+    event.preventDefault();
+  });
   // The Media viewer advances the visible search's own continuation while its modal covers the page.
   const mediaContinuations=new WeakSet();
   document.addEventListener('rt-load-media-page',event=>{

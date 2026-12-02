@@ -87,11 +87,25 @@ test('a video that has played is searched with the frame it is on; before that, 
   const fresh=setup();video(fresh,{time:0});assert.equal(await fresh.V.captureFrame(fresh.post),null);assert.equal(fresh.V.extractPostMedia(fresh.post).fallbackImageUrl,'https://preview.redd.it/clipposter12.jpg?s=x');
 });
 test('a plain MP4 a canvas may not read is read through a second video at the same moment; failing that, the thumbnail',async()=>{
-  for(const works of [true,false]){
+  for(const [works,firefox] of [[true,false],[false,false],[true,true],[false,true]]){
     const s=setup(),{drawn}=video(s,{tainted:true}),made=[],create=s.D.createElement.bind(s.D);
+    let bridged = null;
+    if(firefox){
+      s.W.cloneInto=()=>{};
+      s.D.addEventListener('rt-load-frame-source',event=>{
+        bridged=event.target;
+        assert.equal(bridged.parentNode,s.D.body);
+        assert.equal(bridged.hidden,true);
+        assert.equal(bridged.crossOrigin,'anonymous');
+        event.preventDefault();
+        bridged.src=bridged.dataset.rtFrameSource;
+      });
+    }
     s.D.createElement=(tag,...rest)=>{const el=create(tag,...rest);if(tag==='video'){made.push(el);el.load=()=>{};Object.defineProperty(el,'videoWidth',{value:1280});Object.defineProperty(el,'videoHeight',{value:720});Object.defineProperty(el,'duration',{value:60});Object.defineProperty(el,'src',{set(u){el.from=u;setTimeout(()=>{if(!works){el.dispatchEvent(new s.W.Event('error'));return;}el.dispatchEvent(new s.W.Event('loadedmetadata'));el.dispatchEvent(new s.W.Event('seeked'));},0);}});}return el;};
     const frame=await s.V.captureFrame(s.post);
     assert.equal(made[0].crossOrigin,'anonymous');assert.equal(made[0].from,'https://packaged-media.redd.it/v1/pb/m2-res_480p.mp4');assert.equal(made[0].muted,true);
+    assert.equal(bridged,firefox ? made[0] : null);
+    assert.equal(made[0].isConnected,false,'temporary player is removed after capture or failure');
     if(works){assert.equal(made[0].currentTime,12.5);assert.equal(frame.url,'data:image/jpeg;base64,QUJD');assert.equal(drawn.at(-1)[0],made[0]);}else assert.equal(frame,null);
   }
 });
@@ -130,8 +144,14 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
 test('Copy frame: offered unless off, and sites open at once with the thumbnail',async()=>{
   const run=async(mode,{still=false,visual=true,uploads=true}={})=>{
     const s=setup(),order=[];if(!still)video(s);
+    let inClick=false;
     s.W.ClipboardItem=class{constructor(items){this.items=items;}};
-    Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async()=>{order.push('copied');}}});
+    Object.defineProperty(s.W.navigator,'clipboard',{configurable:true,value:{write:async ([item])=>{
+      assert.ok(inClick,'starts the write before the gesture ends');
+      const png=await item.items['image/png'];
+      assert.equal(png.type,'image/png');
+      order.push('copied');
+    }}});
     s.W.Image=class{set src(u){this.naturalWidth=4;this.naturalHeight=3;setTimeout(()=>this.onload?.(),0);}};s.W.HTMLCanvasElement.prototype.toBlob=function(done){done(new s.W.Blob(['x'],{type:'image/png'}));};
     s.W.RTVisualSearchInstance={enabled:visual,searchFromPost(){}};
     const send=async m=>{order.push(m.action+(m.site?' '+m.site:'')+(m.image?' '+new URL(m.image).hostname:''));
@@ -142,7 +162,7 @@ test('Copy frame: offered unless off, and sites open at once with the thumbnail'
     const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false,send,openTab:u=>order.push('opened '+new URL(u).hostname)});
     c.configure({reverseImageSearch:true,...(mode?{reverseCopyFrame:mode}:{})});
     const toast=()=>s.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '';
-    const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;r.click();await pause(1400);return {order:order.splice(0),toast:toast()};};
+    const press=async text=>{c.open(s.post,s.post);const r=row(s,text);if(!r)return null;inClick=true;r.click();inClick=false;await pause(1400);return {order:order.splice(0),toast:toast()};};
     return {site:await press('TinEye'),copy:await press('Copy frame')};
   };
   for(const mode of [undefined,'manual']){const r=await run(mode);assert.deepEqual(r.site,{order:['opened tineye.com'],toast:''});assert.deepEqual(r.copy,{order:['copied'],toast:'Frame copied.'});}
