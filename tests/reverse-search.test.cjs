@@ -89,10 +89,10 @@ test('the list on a playing video: this frame or the thumbnail, the frame as it 
   const s=setup(),{v}=video(s),searched=[];s.W.RTVisualSearchInstance={enabled:true,searchFromPost:m=>searched.push(m)};
   s.controller.configure({reverseImageSearch:true,visualSearch:true});s.controller.open(s.post,s.post);
   const two=s.rows().slice(0,2);
-  assert.deepEqual(two.map(r=>r.textContent),['Visual search','Visual search'],'one short name; the mark tells them apart');
+  assert.deepEqual(two.map(r=>r.textContent),['Visual search','Thumbnail']);
   assert.deepEqual(two.map(r=>r.getAttribute('aria-label')),['Visual search: this frame','Visual search: thumbnail']);
   assert.deepEqual(two.map(r=>r.querySelector('svg').dataset.rtIcon),['lens-frame','lens']);
-  assert.equal(s.menu().querySelector('.rt-reverse-note'),null,'no note in the list: the popup explains');assert.doesNotMatch(s.menu().textContent,/thumbnail|Art and manga/);
+  assert.equal(s.menu().querySelector('.rt-reverse-note'),null,'no note in the list: the popup explains');assert.doesNotMatch(s.menu().textContent,/Art and manga|get the thumbnail/);
   Object.defineProperty(v,'currentTime',{value:20,configurable:true});two[0].click();await pause();
   assert.equal(searched[0].part,'f'+(12500).toString(36));
   s.controller.open(s.post,s.post);s.rows()[1].click();assert.equal(searched[1].part,undefined);assert.match(searched[1].fallbackImageUrl,/clipposter12/);
@@ -172,4 +172,15 @@ test('opened from Reddit’s menu, the list stands where that menu was, and ⋯ 
   let reddit=0;for(const type of ['mousedown','click'])menu.addEventListener(type,()=>reddit++);
   const at=type=>{const e=new s.W.MouseEvent(type,{bubbles:true,cancelable:true,composed:true});menu.dispatchEvent(e);return e;};
   at('pointerdown');assert.equal(s.menu(),null,'closed');at('mousedown');at('click');assert.equal(reddit,0,'Reddit never saw the press');
+});
+test('the list grows from where Reddit’s menu met ⋯, the way that menu opened',()=>{
+  const s=setup(),M=(s.W.eval(read('post-menu-dom.js')),s.W.RTPostMenuDOM),el=s.D.createElement('div');
+  s.W.innerWidth=1200;s.W.innerHeight=800;
+  const place=(panel,button)=>{M.placeAt(el,{...panel,button},200,150);return [parseFloat(el.style.left),parseFloat(el.style.top)];};
+  // Below the button, its right edge on the button's: the list hangs from the same top and right.
+  assert.deepEqual(place({left:500,top:140,right:760,bottom:500},{left:728,top:100,right:760,bottom:132}),[560,140]);
+  // Above the button (no room below): the list stands on the same bottom edge and grows up.
+  assert.deepEqual(place({left:500,top:240,right:760,bottom:600},{left:728,top:608,right:760,bottom:640}),[560,450]);
+  // Opened to the right of a button near the left edge: its left edge.
+  assert.deepEqual(place({left:40,top:140,right:300,bottom:500},{left:40,top:100,right:72,bottom:132}),[40,140]);
 });

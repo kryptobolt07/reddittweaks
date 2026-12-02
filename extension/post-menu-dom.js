@@ -76,10 +76,14 @@
 
   // Where Reddit's open ⋯ menu stands (its panel, in the button's shadow root), read before it closes: a list that
   // replaces it opens in the same place.
+  // Reddit's open menu, and the ⋯ button it hangs from: a list that takes its place grows from the same point.
   function panelRect(menu){
     const r=menu?.shadowRoot?.querySelector('faceplate-menu')?.getBoundingClientRect?.();
-    return r && r.width && r.height?{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null;
+    if(!(r && r.width && r.height))return null;
+    const b=[menu.shadowRoot,menu].map(root=>root?.querySelector?.('button[aria-haspopup], button[aria-expanded], button')).find(Boolean)?.getBoundingClientRect?.();
+    return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height,button:b && b.width?{left:b.left,top:b.top,right:b.right,bottom:b.bottom}:null};
   }
+
   // A press on ⋯ that only closes a list of ours. Reddit must not see any of it, or its menu opens again.
   function swallowPress(event,target){
     event.preventDefault();event.stopImmediatePropagation();
@@ -90,10 +94,17 @@
     const timer=setTimeout(done,800);
   }
   // Where a list replacing the menu goes: at its panel, kept inside the window.
+  // The list stands where Reddit's menu met its ⋯ button and opens the way that menu did: down from its top edge when
+  // it opened below the button, up from its bottom edge when above; on the button's side, left or right.
   function placeAt(el,at,width,height){
-    const left=Math.max(8,Math.min(at.right-width,innerWidth-width-8)),top=Math.max(8,Math.min(at.top,innerHeight-height-8));
+    const b=at.button,mid=(lo,hi)=>(lo+hi)/2;
+    const down=!b || mid(at.top,at.bottom)>=mid(b.top,b.bottom);
+    const right=!b || Math.abs(at.right-b.right)<=Math.abs(at.left-b.left);
+    const left=Math.max(8,Math.min(right?at.right-width:at.left,innerWidth-width-8));
+    const top=Math.max(8,Math.min(down?at.top:at.bottom-height,innerHeight-height-8));
     el.style.left=Math.round(left)+'px';el.style.top=Math.round(top)+'px';
   }
+
 
   // Active flyout/sheet state for collapsed ">2 actions" Reddit Tweaks submenu.
   let activeSubmenu=null;

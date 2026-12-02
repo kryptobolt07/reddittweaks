@@ -711,3 +711,15 @@ test('editing a rule says so at the top of the form, with Cancel, and on the rul
   banner.querySelector('.rt-mute-link').click();assert.equal(banner.hidden,true);assert.doesNotMatch(d.querySelector('.rt-mute-list-item').textContent,/Editing/);
   s.ctrl.destroy();
 });
+test('Mute… lists the person and the community by name only; what each mutes is their accessible name', async () => {
+  const s = live({ url: 'https://www.reddit.com/', html: 'shreddit-feed' });
+  await s.ctrl.ready; s.ctrl.configure({ contentMuting: true });
+  const p = makePost(s.document, { id: 't3_m1', title: 'Hello', author: 'alice', sub: 'movies' }); s.tree.append(p.article);
+  const menu = s.document.createElement('shreddit-post-overflow-menu'); p.post.append(menu);
+  s.ctrl.openMuteChoices(menu, p.post, { author: 'alice', sub: 'movies' }); await pause(20);
+  const rows = [...s.document.querySelectorAll('[data-rt-ui="mute-choices"] [role=menuitem]')];
+  assert.deepEqual(rows.map(r => r.textContent), ['u/alice', 'r/movies', 'Words & filters…']);
+  assert.deepEqual(rows.slice(0, 2).map(r => r.getAttribute('aria-label')), ['Mute u/alice’s posts and comments', 'Mute posts in r/movies']);
+  assert.equal(s.document.querySelector('[data-rt-ui="mute-choices"] .rt-inline-menu-tail'), null);
+  s.ctrl.destroy();
+});

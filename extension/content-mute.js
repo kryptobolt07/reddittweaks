@@ -826,8 +826,8 @@
     openMuteChoices(menu, post, { author, sub }) {
       const at = globalThis.RTPostMenuDOM?.panelRect?.(menu);
       const rows = [];
-      if (author) rows.push({ label: 'u/' + author, note: 'Their posts and comments', icon: 'user', run: () => this.quickMute({ kind: 'user', pattern: author, targets: ['title', 'comment'] }) });
-      if (sub) rows.push({ label: 'r/' + sub, note: 'Its posts', icon: 'sub', run: () => this.quickMute({ kind: 'subreddit', pattern: sub, targets: ['title'] }) });
+      if (author) rows.push({ label: 'u/' + author, name: 'Mute u/' + author + '’s posts and comments', icon: 'user', run: () => this.quickMute({ kind: 'user', pattern: author, targets: ['title', 'comment'] }) });
+      if (sub) rows.push({ label: 'r/' + sub, name: 'Mute posts in r/' + sub, icon: 'sub', run: () => this.quickMute({ kind: 'subreddit', pattern: sub, targets: ['title'] }) });
       rows.push({ label: 'Words & filters…', icon: 'more', run: () => this.openMuteManager() });
       const F = this.win.RTFeedFilters || globalThis.RTFeedFilters, Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
       // The person's and the community's own pictures (from the page, or their hover cards), placeholders until then.
@@ -840,7 +840,7 @@
         if (button) button.click();
         else this.doc.querySelector('#post-overflow-menu-bottom-sheet button[aria-label^="Close" i]')?.click();
         if (isPhone(this.win) && Sheet) {
-          Sheet.open({ title: 'Mute', returnFocus: menu, build: (body, ui) => { for (const row of rows) ui.row({ label: row.label, subtitle: row.note || undefined, icon: lead(row), onSelect: row.run }); } });
+          Sheet.open({ title: 'Mute', returnFocus: menu, build: (body, ui) => { for (const row of rows) { const el = ui.row({ label: row.label, icon: lead(row), onSelect: row.run }); if (row.name) el?.setAttribute?.('aria-label', row.name); } } });
           return;
         }
         this.closeMuteChoices();
@@ -864,7 +864,8 @@
           label.textContent = row.label;
           left.append(lead(row), label);
           li.append(left);
-          if (row.note) { const tail = this.doc.createElement('span'); tail.className = 'rt-inline-menu-tail'; tail.textContent = row.note; li.append(tail); }
+          // What each choice mutes is said to screen readers and on hover, not as text in the list.
+          if (row.name) { li.setAttribute('aria-label', row.name); li.title = row.name; }
           const run = event => { event.preventDefault(); event.stopPropagation(); this.closeMuteChoices(); row.run(); };
           li.addEventListener('click', run);
           li.addEventListener('keydown', e => {
