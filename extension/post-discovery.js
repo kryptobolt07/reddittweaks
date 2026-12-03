@@ -315,8 +315,8 @@
     if(panel?.matches('faceplate-tabpanel'))panel.setAttribute('pageindex',index);
   }
   class Discovery {
-    constructor({reddit=redditRead,archive=archiveRead,readSettings=settingsRead,observe=true,autoDiscover=observe,nativeRenderer=null,timing={},removalCache=message=>chrome.runtime.sendMessage({scope:'rt-removal',...message}),viewedHistory=message=>chrome.runtime.sendMessage({scope:'rt-viewed',...message})}={}){
-      this.removalCache=removalCache;this.viewedHistory=viewedHistory;
+    constructor({reddit=redditRead,archive=archiveRead,readSettings=settingsRead,observe=true,autoDiscover=observe,nativeRenderer=null,timing={},removalCache=message=>chrome.runtime.sendMessage({scope:'rt-removal',...message}),removalChecker=()=>globalThis.RTOwnRemovalInstance?.checker,viewedHistory=message=>chrome.runtime.sendMessage({scope:'rt-viewed',...message})}={}){
+      this.removalCache=removalCache;this.removalChecker=removalChecker;this.viewedHistory=viewedHistory;
       this.nativeWaitMs=timing.nativeWaitMs ?? nativeWaitMs;this.retryUnitMs=timing.retryUnitMs ?? 1000;this.sourceWaitMs=timing.sourceWaitMs ?? sourceWaitMs;
       this.runtimeId=globalThis.chrome?.runtime?.id;this.navigationLease=crypto.randomUUID();this.parked=new Map();this.profileOwner=globalThis.RCSDirectory?.getOwner?.() || '';this.nativeRenderer=nativeRenderer;this.autoDiscover=autoDiscover;this.reddit=reddit;this.archive=archive;this.readSettings=readSettings;this.settings={postDiscovery:false,archiveDiscovery:false};this.settingsRevision=0;this.generation=0;this.controllers=new Set();this.nodes=new Map();this.host=null;
       this.settingsPending=true;this.syncProfileNotice();
@@ -1324,7 +1324,7 @@
       if(state && top!=null && state.loading && state.topLoaderSince==null)state.topLoaderSince=now;
       const fresh=state?.topLoaderSince!=null && now-state.topLoaderSince<limit;
       if(fresh && !this.topLoaderTimer)this.topLoaderTimer=setTimeout(()=>{this.topLoaderTimer=null;if(!this.dead && this.listState===state)this.updateProfileLoading();},limit-(now-state.topLoaderSince)+20);
-      const pending=fresh && Boolean(state?.loading) && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
+      const pending=fresh && Boolean(state?.loading) && !state.storeOpen && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
         || [...state.items.values()].some(post=>!post.removal && !post.saved && post.source!=='arctic-shift' && (Number(post.created) || 0)>top)
         || Boolean(state.historyPending) && ['post','comment'].some(kind=>(state.historyTail?.[kind] ?? Infinity)>top));
       let loader=feed.rtTopLoading;
@@ -1386,6 +1386,9 @@
       if(!resume){for(const node of this.nodes.values())node.remove();this.nodes.clear();}
       const state=this.listState,context=this.context,generation=this.generation;
       const current=()=>!this.dead && this.listState===state && generation===this.generation && pageRoute()?.key===context.key && this.host?.isConnected;
+      // The Removed section opens from the stored results (spec §35); the whole-profile walk runs only from Check everything.
+      if(context.section && context.list==='removed' && !state.fullWalk)return this.openRemovedFromStore(state,context,current,{resume});
+      this.stopRemovedRechecks();if(this.checkAll)this.checkAll.hidden=true;
       if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;state.historyTail={};state.historyPending=false;}
       if(this.listEmpty){this.listEmpty.hidden=true;this.listEmpty.rtNativeEmptyFailed=false;}this.discover.disabled=true;this.summarizeOwnList();this.updateProfileLoading();const cursors=new Set(resume && state.after?[state.after]:[]);
       // Saved, History and the other lists are Reddit listings that end at 1,000 items; Removed reads the whole profile.
@@ -1510,15 +1513,118 @@
       const lookup=archiveStatus==='ok'?candidates:[],waiting=new Set(lookup);
       classify(items.filter(post=>!waiting.has(post)),archives,()=>archiveStatus);
       if(lookup.length){
-        const task=this.archiveLookup(lookup,context,me).then(({archives:found,failed})=>{if(!current())return;classify(lookup,found,post=>failed.has(post.kind==='comment'?'comment':'post')?'failed':'ok');if(pool){this.mergeArchiveHistory();this.renderOwnList();}});
+        const task=this.archiveLookup(lookup,context,me).then(({archives:found,failed})=>{if(!current())return;classify(lookup,found,post=>failed.has(post.kind==='comment'?'comment':'post')?'failed':'ok');if(state.publicChecks && me)this.recordWalk(lookup.filter(post=>publicProofs.get(post.fullname)?.verified && publicProofs.get(post.fullname).source!=='cache'),me);if(pool){this.mergeArchiveHistory();this.renderOwnList();}});
         if(pool)(state.archiveLookups ||= []).push(task);else{this.flushArchiveLookups(state);await task;if(!current())return;}
       }
-      // Keep this batch's new signed-out results (status and time only) for the next visit.
+      // Keep this batch's verdicts (state, time and item facts; never text) in the account's item map (spec §35), which
+      // also serves as the next walk's signed-out cache. Pooled archive verdicts are recorded when they answer.
       if(state.publicChecks && me){
-        const dates=new Map(items.map(post=>[post.fullname,Number(post.created) || 0]));
-        const fresh=[];for(const [fullname,proof] of publicProofs)if(proof?.verified && proof.source!=='cache' && ['visible','removed','deleted'].includes(proof.status)){const value={fullname,status:proof.status,checkedAt:Number(proof.checkedAt) || Date.now(),...(dates.get(fullname)?{created:dates.get(fullname)}:{})};fresh.push(value);state.cache?.set(fullname,{status:value.status,checkedAt:value.checkedAt});}
-        for(let i=0;i<fresh.length;i+=500)Promise.resolve(this.removalCache({action:'proofs-save',owner:me.owner,username:me.username,proofs:fresh.slice(i,i+500)})).catch(()=>{});
+        const fresh=new Set([...publicProofs].filter(([,proof])=>proof?.verified && proof.source!=='cache').map(([fullname])=>fullname));
+        for(const [fullname,proof] of publicProofs)if(fresh.has(fullname))state.cache?.set(fullname,{status:proof.status,checkedAt:Number(proof.checkedAt) || Date.now()});
+        this.recordWalk(items.filter(post=>!waiting.has(post) && (fresh.has(post.fullname) || post.moderation?.category)),me);
       }
+    }
+    recordWalk(posts,me){
+      const t=Date.now(),records=posts.filter(post=>post.removal && post.removal.state!=='unknown').map(post=>({fullname:post.fullname,kind:post.kind==='comment'?'comment':'post',sub:post.subreddit || '',created:Number(post.created) || 0,permalink:post.permalink,state:post.removal.state,confidence:post.removal.confidence,why:post.removal.why || '',flags:(post.removal.flags || []).filter(flag=>!['deleted-later','gone'].includes(flag)),checkedAt:t,proof:'walk'}));
+      for(let i=0;i<records.length;i+=500)Promise.resolve(this.removalCache({action:'walk-record',owner:me.owner,username:me.username,records:records.slice(i,i+500)})).catch(()=>{});
+    }
+    /* Removed opens from the store (spec §35): the saved card facts and every stored removal draw at once, with no walk
+       and no top loader. A recent check runs on open (no 15-minute wait, same budgets), and removed cards whose result
+       is stale are rechecked as you scroll. */
+    async openRemovedFromStore(state,context,live,{resume=false}={}){
+      // Leaving mid-open (Back, another tab) parks the view; returning resumes it from the store without a new run.
+      const current=()=>{const ok=live();if(!ok && this.listState===state)state.interrupted=true;return ok;};
+      const me=globalThis.RTNativeRemoval?.identity(document);
+      if(!resume){state.items.clear();state.removalNotes=new Set();state.scanned=0;state.error='';state.capped=false;state.archiveHistory=new Map();state.liveTail={};state.historyTail={};state.historyPending=false;}
+      state.storeOpen=true;state.loading=false;state.done=true;state.native=true;state.publicChecks=Boolean(me);this.discover.disabled=false;
+      if(!me || me.username.toLowerCase()!==context.username.toLowerCase()){state.error='Could not verify the signed-in account for Removed.';this.renderOwnList();return;}
+      if(!resume || !state.items.size)await this.showSavedRemoved(state,context);if(!current())return;
+      let stored=null;try{stored=await this.removalCache({action:'lookup',owner:me.owner,username:me.username,removed:true});}catch{}if(!current())return;
+      const items=stored?.items || {};state.storeSince=Number(stored?.since) || 0;state.storeEmpty=!state.storeSince;
+      // The item map decides each verdict: a saved card whose item has since been approved or deleted goes.
+      for(const [key,post] of [...state.items]){if(post.source==='arctic-shift')continue;const known=items[post.fullname];if(known)this.applyStoredRemoval(post,known);else if(stored && post.saved && !state.storeEmpty){state.items.delete(key);this.dropCard(key);}}
+      for(const known of Object.values(items)){const post=this.storedRemovalPost(known,context);if(post && !state.items.has(itemKey(post)))state.items.set(itemKey(post),post);}
+      state.scanned=state.items.size;this.renderOwnList();this.syncCheckAll(state);
+      if(resume && state.opened)return this.startRemovedRechecks(state,context);
+      state.opened=true;state.checking=true;this.summarizeOwnList();
+      const checker=this.removalChecker?.();let run=null;
+      try{run=checker?await checker.runNow('open',{view:true}):null;}catch{}
+      if(!current())return;state.checking=false;
+      if(run?.granted===false)state.removalNotes.add(run.reason==='backoff'?'Reddit paused signed-out checks; showing stored results until '+new Date(run.retryAt).toLocaleTimeString()+'.':run.reason==='budget'?'This hour’s checks are used up; showing stored results.':'Another tab is checking; showing stored results.');
+      if(run?.unchecked)state.removalNotes.add(run.unchecked+' of your newest items wait for the next check.');
+      this.applyRemovalRecords(run?.records || [],context);this.startRemovedRechecks(state,context);
+    }
+    storedRemovalPost(known,context){
+      const R=globalThis.RTRemovalModel;if(!known?.fullname || !String(known.state).startsWith('removed-') || !R?.STATES[known.state])return null;
+      const id=known.fullname.slice(3),base={id,author:context.username,subreddit:known.sub || '',created_utc:known.created || 0,permalink:known.permalink || ''};
+      const post=known.kind==='comment' || known.fullname.startsWith('t1_')?M.normalizeComment({...base,body:'',link_id:'t3_'+(String(known.permalink || '').match(/\/comments\/([a-z0-9]+)\//i)?.[1] || '')}):M.normalizePost({...base,title:'',selftext:'',is_self:true});
+      if(!post)return null;post.factsUnknown=true;post.fromStore=true;this.applyStoredRemoval(post,known);return post;
+    }
+    applyStoredRemoval(post,known){
+      const R=globalThis.RTRemovalModel;if(!String(known.state).startsWith('removed-'))return;
+      post.removal={state:known.state,label:R.STATES[known.state].label,confidence:known.confidence,why:known.why || '',flags:[...(known.flags || [])],removed:true};post.checkedAt=known.checkedAt;post.checkFailedAt=known.failedAt || 0;
+      if(post.created==null || !post.created)post.created=known.created || 0;
+    }
+    // Fresh results from a run or a recheck: a removal updates or joins the list; an approval stays visible (with its
+    // own label) until you leave; a deletion leaves; a failed check keeps the old result and its age.
+    applyRemovalRecords(records,context=this.context){
+      const state=this.listState,R=globalThis.RTRemovalModel;if(!state || !R)return;let changed=false;
+      for(const rec of records){
+        const key=rec.fullname?.startsWith('t1_')?rec.fullname:rec.fullname?.slice(3),post=state.items.get(key);
+        if(rec.state==='unknown'){if(post){post.checkFailedAt=rec.checkedAt;this.refreshRemovalPill(post);}continue;}
+        if(rec.state.startsWith('removed-')){if(post){this.applyStoredRemoval(post,rec);post.approved=false;this.refreshRemovalPill(post);}else{const fresh=this.storedRemovalPost(rec,context);if(fresh){state.items.set(itemKey(fresh),fresh);changed=true;}}continue;}
+        if(!post || post.source==='arctic-shift')continue;
+        if(rec.state==='visible' && post.removal?.removed){post.approved=true;post.checkedAt=rec.checkedAt;this.refreshRemovalPill(post);}
+        else if(rec.state==='deleted'){state.items.delete(key);this.dropCard(key);changed=true;}
+      }
+      if(changed)this.renderOwnList();else this.summarizeOwnList();
+    }
+    refreshRemovalPill(post){
+      const node=this.nodes.get(itemKey(post));for(const pill of node?.querySelectorAll('.rt-removal-pill') || [])pill.replaceWith(this.removalPill(post.removal,post));
+    }
+    syncCheckAll(state){
+      if(!this.context?.section || this.context.list!=='removed' || !this.toolbar)return;
+      if(!this.checkAll){this.checkAll=button('Check everything',()=>this.checkEverything());this.checkAll.className='rt-posts-more rt-check-all';this.checkAll.dataset.rtUi='removed-check-all';this.checkAll.title='Read your whole profile now, signed in and as a signed-out visitor, at about one check a second. Results are kept for the next visit.';this.toolbar.append(this.checkAll);}
+      this.checkAll.hidden=!state?.storeOpen || Boolean(state.fullWalk);
+    }
+    // Check everything: today's full paced walk, on request only (spec §26-§33).
+    checkEverything(){
+      const state=this.listState;if(!state || state.loading || !this.context?.section)return;
+      this.stopRemovedRechecks();this.generation=++generationSeq;for(const c of this.controllers)c.abort();this.controllers.clear();
+      this.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null,fullWalk:true};return this.loadOwnList();
+    }
+    /* Scroll rechecks (spec §35): removed cards whose result is stale (removed within a week: after 1 h; older: after 24 h)
+       are rechecked when they come within one screen, those on screen first, about one a second, at most 30 per visit.
+       A card that leaves before its turn is skipped. Each card is unobserved once checked. */
+    startRemovedRechecks(state,context){
+      const R=globalThis.RTRemovalModel,W=globalThis;if(typeof W.IntersectionObserver!=='function' || !R)return;
+      const rechecks=state.rechecks ||= {done:0,limit:this.removedRecheckLimit ?? 30,near:new Map()};// near: card -> distance from the viewport; only cards within one screen
+      if(!this.recheckObserver){
+        this.recheckObserver=new W.IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){const r=e.boundingClientRect,h=W.innerHeight || 800;rechecks.near.set(e.target,r.bottom<0?-r.bottom:r.top>h?r.top-h:0);}else rechecks.near.delete(e.target);}this.pumpRemovedRechecks(state,context);},{rootMargin:'100% 0px'});
+      }
+      const t=Date.now();
+      for(const post of state.items.values()){if(post.source==='arctic-shift' || post.approved || !post.checkedAt || !R.viewStale({...post.removal,fullname:post.fullname,created:post.created,checkedAt:post.checkedAt},t))continue;const node=this.nodes.get(itemKey(post));if(node && !node.rtRecheckObserved){node.rtRecheckObserved=true;this.recheckObserver.observe(node);}}
+    }
+    stopRemovedRechecks(){this.recheckObserver?.disconnect();this.recheckObserver=null;clearTimeout(this.recheckTimer);this.recheckTimer=0;const state=this.listState;state?.rechecks?.near.clear();}
+    async pumpRemovedRechecks(state,context){
+      const rechecks=state.rechecks;if(!rechecks || rechecks.busy || this.recheckTimer)return;
+      const live=()=>!this.dead && this.listState===state && this.context===context;
+      rechecks.busy=true;
+      try{
+        while(live() && rechecks.near.size && rechecks.done<rechecks.limit && Date.now()>=(rechecks.pausedUntil || 0) && document.visibilityState!=='hidden'){
+          const [node]=[...rechecks.near].sort((a,b)=>a[1]-b[1])[0];rechecks.near.delete(node);this.recheckObserver?.unobserve(node);
+          const post=state.items.get(node.dataset.key);if(!post?.removal?.removed || post.approved || !node.isConnected)continue;
+          const checker=this.removalChecker?.();if(!checker)break;
+          post.checking=true;this.refreshRemovalPill(post);rechecks.done++;
+          let result;try{result=await checker.checkItem({fullname:post.fullname,kind:post.kind==='comment'?'comment':'post',created:post.created,subreddit:post.subreddit,permalink:post.permalink,knownState:post.removal.state,moderation:post.moderation},{view:true,stored:true});}catch{result={denied:{reason:'error'}};}
+          post.checking=false;if(!live())return;
+          if(result.denied){rechecks.done--;this.refreshRemovalPill(post);if(result.denied.reason==='busy'){rechecks.near.set(node,0);this.recheckObserver?.observe(node);await new Promise(r=>setTimeout(r,2000));continue;}rechecks.pausedUntil=result.denied.retryAt || Date.now()+60000;break;}
+          this.applyRemovalRecords([result.record],context);this.refreshRemovalPill(post);
+          if(result.refused){rechecks.pausedUntil=Date.now()+30*60000;break;}
+          await new Promise(r=>setTimeout(r,this.recheckGapMs ?? 1000));
+        }
+      }finally{rechecks.busy=false;}
+      if(live() && rechecks.done>=rechecks.limit){this.recheckObserver?.disconnect();this.recheckObserver=null;}
     }
     /* Removed, then deleted by you (spec §18 P3): your Arctic Shift history over the time the profile walk covered.
        Items no longer on your profile that the archive recorded as removed by moderators, Reddit or AutoModerator are
@@ -1636,11 +1742,20 @@
     }
     removedCounts(){
       const counts={checked:0,removed:0,unknownComments:0,unknownPosts:0,deleted:0,publicVisible:0,observed:0};
-      for(const post of this.listState?.items.values() || []){const r=post.removal;if(!r || !this.removedScope(post))continue;counts.observed++;if(r.removed)counts.removed++;if(r.state==='visible' && post.publicStatus==='visible')counts.publicVisible++;if(r.state==='deleted')counts.deleted++;if(r.state!=='unknown')counts.checked++;else if(post.kind==='comment')counts.unknownComments++;else counts.unknownPosts++;}
+      for(const post of this.listState?.items.values() || []){const r=post.removal;if(!r || !this.removedScope(post))continue;counts.observed++;if(r.removed && !post.approved)counts.removed++;if(r.state==='visible' && post.publicStatus==='visible')counts.publicVisible++;if(r.state==='deleted')counts.deleted++;if(r.state!=='unknown')counts.checked++;else if(post.kind==='comment')counts.unknownComments++;else counts.unknownPosts++;}
       return counts;
     }
     summarizeRemoved(error){
       const state=this.listState,counts=this.removedCounts(),n=value=>value.toLocaleString('en-US');if(this.context.section && this.discover)this.discover.hidden=!this.settingsError;
+      if(state.storeOpen && !state.fullWalk){
+        const scoped=globalThis.RTFeedFilters?.isActive?.(this.rtFilters);
+        this.setStatus(error || n(counts.removed)+' removed'+(scoped?' in this view':'')+(state.checking?' · Checking your newest items…':''),Boolean(error));
+        const notes=[...(state.removalNotes || [])],line=[];
+        if(state.storeEmpty)line.push('Only your newest items have been checked so far');
+        if(notes.length)line.push(notes[0]);
+        if(this.notice){this.notice.textContent=line.join(' · ');this.notice.title=['Removed shows the stored results of checks made while you browse Reddit: your newest items about every 15 minutes, one older window each time, and your items on screen. Each card says how old its result is. Check everything reads your whole profile now.',...notes].join('\n');this.notice.hidden=!line.length;}
+        this.status.title='Shows your posts and comments that others can’t see, as far as Reddit and the archive tell us. Nothing is edited or reported.';return;
+      }
       // On the Posts or Comments tab, or with filters, the counts describe only what that view lists.
       const type=this.context?.type || 'all',scoped=type!=='all' || globalThis.RTFeedFilters?.isActive?.(this.rtFilters),what=type==='posts'?'posts':type==='comments'?'comments':'posts and comments';
       this.setStatus(error || (state.native?'Observed ':'Checked your newest ')+n(scoped || state.native?counts.observed:state.scanned)+' '+what+(scoped && type==='all'?' in this view':'')+' · '+n(counts.removed)+' removed'+(state.publicChecks?' · '+n(counts.publicVisible)+' readable signed out':'')+(state.loading?' · Loading…':''),Boolean(error));
@@ -3645,10 +3760,13 @@
     }
     // One compact state pill with its evidence as the tooltip (spec §3, U1/U2).
     // A removal is one red ban icon, like the status icons of profile search; its wording is in the tooltip (spec §27).
-    removalPill(removal){
-      const pill=make('span','rt-removal-pill rt-post-indicator');pill.dataset.rtRemoval=removal.state;pill.dataset.rtConfidence=removal.confidence;pill.dataset.state=removal.state==='deleted'?'deleted':'removed';
-      const label=removal.label+(removal.flags?.includes('deleted-later')?', then deleted by you':removal.flags?.includes('gone')?', no longer on your profile':'')+(removal.confidence==='likely' && removal.state!=='removed-unknown'?' (likely)':''),why=[removal.why,removal.flags.includes('locked')?'Locked: no new replies.':'',removal.flags.includes('approved-after-auto')?'Approved after an automatic removal.':''].filter(Boolean).join(' ');
-      pill.dataset.rtLabel=label;pill.setAttribute('role','img');pill.setAttribute('aria-label',label+(why?'. '+why:''));pill.title=label+(why?'\n'+why:'');pill.tabIndex=0;
+    removalPill(removal,post=null){
+      const pill=make('span','rt-removal-pill rt-post-indicator');pill.dataset.rtRemoval=post?.approved?'approved':removal.state;pill.dataset.rtConfidence=removal.confidence;pill.dataset.state=removal.state==='deleted'?'deleted':post?.approved?'approved':'removed';
+      const label=post?.approved?'Approved — no longer removed':removal.label+(removal.flags?.includes('deleted-later')?', then deleted by you':removal.flags?.includes('gone')?', no longer on your profile':'')+(removal.confidence==='likely' && removal.state!=='removed-unknown'?' (likely)':''),why=post?.approved?'A fresh signed-out check shows it again.':[removal.why,removal.flags.includes('locked')?'Locked: no new replies.':'',removal.flags.includes('approved-after-auto')?'Approved after an automatic removal.':''].filter(Boolean).join(' ');
+      // How old the result is (spec §35): "checked 3 h ago"; a failed recheck keeps the old result and says so.
+      const ago=globalThis.RTRemovalModel?.checkedAgo,age=post?.checking?'Checking now…':post?.checkedAt && ago?ago(post.checkedAt)+(post.checkFailedAt>post.checkedAt?' (the latest check failed)':''):'';
+      if(post?.checking){pill.dataset.rtChecking='';pill.setAttribute('aria-busy','true');}
+      pill.dataset.rtLabel=label;pill.setAttribute('role','img');pill.setAttribute('aria-label',label+(why?'. '+why:'')+(age?'. '+age:''));pill.title=label+(why?'\n'+why:'')+(age?'\n'+age:'');pill.tabIndex=0;
       pill.append(glyph(removal.state==='deleted'?'deleted':'removed'));return pill;
     }
     // How far down Reddit's own New feed has paged: the oldest native date while a next page exists, -Infinity once
@@ -4186,7 +4304,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       if(this.context.section){
         this.repairReplyInfo(post,native);node.querySelector('[data-rt-source]')?.remove();for(const pill of node.querySelectorAll('.rt-removal-pill'))pill.remove();
         // One icon, right after the time, as profile search places its status icons.
-        if(post.removal){const pill=this.removalPill(post.removal),time=native.querySelector('faceplate-timeago');if(time)time.after(pill);else (native.querySelector('[slot="commentMeta"],[slot="credit-bar"]') || native).append(pill);}return;
+        if(post.removal){const pill=this.removalPill(post.removal,post),time=native.querySelector('faceplate-timeago');if(time)time.after(pill);else (native.querySelector('[slot="commentMeta"],[slot="credit-bar"]') || native).append(pill);}return;
       }
       // Public cards in the blocked view and native search results do not need
       // a hidden-activity label. Keep status cues for archived or removed items.
@@ -4244,7 +4362,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       else if(hasText)note.append(this.snapshot(archived.body));else note.append(make('p','rt-post-source','The archive has no original text for this post.'));
       this.results.append(note);this.setStatus(live?`${live.status==='deleted'?'Deleted':'Removed'} on Reddit · Separate archived snapshot`:'Archived snapshot · Current Reddit status unknown');
     });}
-    destroy(){this.dead=true;this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
+    destroy(){this.dead=true;this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
       // An orphaned script can no longer reach its extension's APIs.
       try{globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);}catch{}try{globalThis.chrome?.storage?.onChanged?.removeListener?.(this.onSettings);}catch{}
       document.documentElement.removeAttribute('data-rt-smooth-feed');window.removeEventListener('popstate',this.onRoute);if(this.onUserScroll)window.removeEventListener('scroll',this.onUserScroll);if(this.onFeedClick)document.removeEventListener('click',this.onFeedClick,true);clearTimeout(this.scrollDeferTimer);document.removeEventListener('reddit:route',this.onRoute);document.removeEventListener('keydown',this.onEmptyProfileSearch,true);this.reset({retainNavigation:false});globalThis.RTProfileNoticeGuard?.setEnabled(false);document.documentElement.removeAttribute('data-rt-profile-discovery');}

@@ -299,11 +299,7 @@
   noteOwnItem(item){if(this.settings.ownRemoval===true)this.checker.note(item);}
   destroy(){this.dead=true;this.generation++;this.watch(false);this.checker.destroy();globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.message);this.clearBadges();this.known.clear();this.queue.clear();}
  }
- // "checked 3 h ago": how old a stored result is, for tooltips here and in the Removed view.
- function checkedAgo(at,now=Date.now()){
-  if(!(at>0))return '';const m=Math.max(0,Math.round((now-at)/60000));
-  return 'Checked '+(m<1?'just now':m<60?m+' min ago':m<48*60?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago');
- }
+ const checkedAgo=(at,now)=>R.checkedAgo(at,now);
  globalThis.RTOwnRemoval=Object.freeze({Monitor,Checker,checkedAgo,authorVerdict});
  if(window.top===window && globalThis.chrome?.runtime?.id && location.hostname!=='old.reddit.com')globalThis.RTOwnRemovalInstance=new Monitor();
 })();

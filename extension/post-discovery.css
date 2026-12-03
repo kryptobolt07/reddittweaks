@@ -1013,3 +1013,10 @@ html[data-rt-text-selecting],html[data-rt-text-selecting] *{cursor:text!importan
 #profile-feed-tabgroup[data-rt-strip-placing]{visibility:hidden}
 /* The ⋯ menu: the extension's rows (and other apps') after Reddit's own, below a hairline. */
 :is(shreddit-post-overflow-menu,#post-overflow-menu-bottom-sheet) [slot="devvit-context-actions"]:has(> li){margin-top:4px;padding-top:4px;border-top:1px solid var(--color-neutral-border-weak,#e5ebee)}
+
+/* Removed (spec §35): a card being rechecked dims its status icon; approved cards keep a neutral icon until you leave. */
+.rt-removal-pill[data-rt-checking]{opacity:.45;animation:rt-removal-checking .8s ease-in-out infinite alternate}
+.rt-removal-pill[data-rt-removal="approved"]{color:var(--color-neutral-content-weak,#576f76)}
+@keyframes rt-removal-checking{to{opacity:.9}}
+@media (prefers-reduced-motion:reduce){.rt-removal-pill[data-rt-checking]{animation:none}}
+.rt-check-all[hidden]{display:none}

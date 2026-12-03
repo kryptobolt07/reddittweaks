@@ -143,5 +143,10 @@
     for(let i=items.length-1;i>=0;i--)if(items[i].state!=='deleted')return {anchor:items[i].fullname,ids:[],newest:Number(items[i].created) || 0,extend:true};
     return null;
   }
-  globalThis.RTRemovalModel=Object.freeze({AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion,FRESHNESS,uncheckable,dueAfter,isDue,screenStale,viewStale,chooseWindow});
+  // "Checked 3 h ago": how old a stored result is, for the tooltips of in-place badges and Removed cards.
+  function checkedAgo(at,now=Date.now()){
+    if(!(at>0))return '';const m=Math.max(0,Math.round((now-at)/60000));
+    return 'Checked '+(m<1?'just now':m<60?m+' min ago':m<48*60?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago');
+  }
+  globalThis.RTRemovalModel=Object.freeze({checkedAgo,AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion,FRESHNESS,uncheckable,dueAfter,isDue,screenStale,viewStale,chooseWindow});
 })();

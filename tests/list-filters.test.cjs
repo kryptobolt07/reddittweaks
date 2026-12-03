@@ -118,7 +118,8 @@ async function section(t,{path,items,settings={}}){
  d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false,...settings}}),
   reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username:'Example'};if(args.action==='own-list')return {posts,scanned:posts.length,hasMore:false,after:null,transport:'native'};if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};throw Error(args.action);},
   nativeRenderer:async(item,node)=>{node.innerHTML=item.kind==='comment'?'<shreddit-profile-comment comment-id="'+item.fullname+'"></shreddit-profile-comment>':'<shreddit-post id="'+item.fullname+'"></shreddit-post>';},
-  removalCache:async()=>({ok:true,proofs:{}}),viewedHistory:async()=>({ok:true,items:[]})});
+  // Removed opens from the stored results (spec §35): the items with a removal category are stored as removed.
+  removalCache:async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(posts.filter(p=>p.moderation?.category).map(p=>[p.fullname,{fullname:p.fullname,kind:'post',sub:p.subreddit,created:p.created,permalink:p.permalink,state:'removed-mod',confidence:'verified',why:'',flags:[],checkedAt:Date.now()}]))}:{ok:true,proofs:{}},viewedHistory:async()=>({ok:true,items:[]})});
  await d.ready;await flush();await d.refreshActivity();await flush();
  const shown=()=>[...d.nodes.values()].filter(n=>!n.hidden).sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1).map(n=>n.dataset.fullname);
  const pill=()=>D.querySelector('[data-rt-ui="list-filters"] [data-rt-list-filter]'),menu=()=>D.querySelector('[data-rt-ui="list-filter-menu"]');
@@ -140,7 +141,7 @@ test('History (ours): the Filter pill in Reddit’s View row filters the list it
  s.D.querySelector('[data-rt-ui="list-filter-chips"] [data-rt-filter-clear]').click();await flush();assert.deepEqual(s.shown(),['t3_h1','t3_h2','t3_h3']);
 });
 
-test('Removed: Filter sits beside the View pill; its communities are the removed items’, and a date never restarts the walk',async t=>{
+test('Removed: Filter sits beside the View pill; its communities are the removed items’, and a date never reads the profile',async t=>{
  const s=await section(t,{path:'/user/Example/hidden/?rt_view=removed',items:M=>{const list=[M.normalizePost(raw('gone',{subreddit:'Alpha'})),M.normalizePost(raw('gone2',{subreddit:'Gamma',created_utc:now-400*day})),M.normalizePost(raw('kept',{subreddit:'Delta'}))];for(const p of list.slice(0,2))p.moderation={native:true,category:'moderator',authorBody:p.body};return list;}});
  assert.equal(s.d.context?.list,'removed');assert.deepEqual(s.shown(),['t3_gone','t3_gone2']);const reads=s.reads();
  assert.equal(s.pill().closest('[data-rt-ui="list-filters"]').parentElement,s.D.querySelector('shreddit-async-loader>div.flex.h-xl'));
