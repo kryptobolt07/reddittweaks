@@ -127,6 +127,7 @@
         "community-icons.js",
         "removal-model.js",
         "native-removal.js",
+        "list-filters.js",
         "post-discovery.js",
         "download-ui.js",
         "profile-search.js",

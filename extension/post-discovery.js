@@ -454,11 +454,11 @@
       if(!detach)this.scopeSwitcher?.remove();this.scopeSwitcher=null;
       this.searchHidden=new Map();if(!detach){this.searchFeed?.remove();this.removedViewPill?.remove();this.removedViewPill=null;}this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
       // detach: stop all work but leave every change inside the retained feed.
-      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();}else this.detachActivityMenu();this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
+      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();this.sectionFilters?.destroy();}else{this.detachActivityMenu();this.sectionFilters?.close(false);}this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
         // Reddit still owns this placeholder and may restore its detached node.
         // Retire both without removing a slot from its virtualization stack.
         slot.dataset.rtRetired='true';node.dataset.rtRetired='true';node.replaceChildren();node.hidden=true;
-      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
+      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.sectionFilters=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
     // Leaving a profile parks its whole discovery state with its feed element.
     // Reddit keeps that element (cards included) and puts it back on Back with
     // its own scroll restore, so nothing is removed, copied or re-inserted:
@@ -876,6 +876,8 @@
       const seen=this.mountSeen;if(!seen?.main?.isConnected)return false;
       const {main,feed,dropdown,tabs}=seen;
       if(feed && (!feed.isConnected || !main.contains(feed)))return false;
+      // A section's Filter pill went with a row Reddit redrew, or Reddit's View row arrived after ours.
+      const own=this.sectionFilters;if(own && (!own.bar.isConnected || own.row && globalThis.RTListFilters?.viewRow(main)))return false;
       if(dropdown?!dropdown.isConnected || !main.contains(dropdown) || this.activityMain && !dropdown.contains(this.activityMain):this.context?.kind==='profile' && this.findDropdown(main))return false;
       return tabs?tabs.isConnected && main.contains(tabs):!main.querySelector('#profile-feed-tabgroup');
     }
@@ -1237,7 +1239,7 @@
       if(drawn && drawn!==pages){group.removeAttribute('pages');group.setAttribute('pages',String(pages));}
     }
     ownListDateRange(){
-      const f=globalThis.RTFeedFilters;if(!f || this.context?.section)return null;
+      const f=globalThis.RTFeedFilters;if(!f)return null;
       const ranges=[f.dateRange(this.rtFilters || f.empty())];if(this.context?.range && this.context.range!=='all')ranges.push(f.dateRange({date:{preset:this.context.range==='day'?'24h':this.context.range}}));
       const active=ranges.filter(Boolean);if(!active.length)return null;const upper=active.map(r=>r.before).filter(Number.isFinite);return {after:Math.max(...active.map(r=>r.after)),before:upper.length?Math.min(...upper):null};
     }
@@ -1670,7 +1672,9 @@
     effectiveSort(){return this.isSearch() || this.isOwnList()?(this.rtFilters?.sort || this.context.sort):this.context?.sort;}
     clientSearchOn(){return !this.archiveOnly && !this.oldSort() && !this.searchParsed?.invalid;}
     readFilters(context=this.context){
-      const f=globalThis.RTFeedFilters;if(!f)return null;if(context?.section)return f.empty();const state=f.read(location);
+      const f=globalThis.RTFeedFilters;if(!f)return null;const state=f.read(location);
+      // Removed and History filter the list they have read; they have no sort of ours.
+      if(context?.section){state.sort=null;return state;}
       if(context?.view!=='search')return state;
       const p=new URLSearchParams(location.search),sort=p.get('rt_sort');
       state.sort=(context.list?['list','new','old']:searchSorts).includes(sort) && (sort!=='relevance' || context.q)?sort:null;
@@ -2187,9 +2191,22 @@
       const refresh=this.activityMenu?.querySelector('[data-rt-ui="activity-refresh"]');
       if(refresh){ui.divider();ui.row({label:label(refresh),icon:icon(refresh),onSelect:()=>refresh.click()});}
     }
+    /* Your own lists take the profile's Date, Post type and Community filters (docs/feed-controls-ux-plan.md §18), in a
+       Filter pill beside Reddit's View pill, the only control Reddit puts on them. Removed and History (ours) only choose
+       among the items their walk has read. */
+    syncSectionFilters(){
+      const L=globalThis.RTListFilters,f=globalThis.RTFeedFilters;if(!L || !f || !this.context?.section || !this.host?.isConnected)return;
+      const c=this.sectionFilters ||= new L.Controls({read:()=>this.rtFilters || f.empty(),apply:next=>this.setFilters(next),communities:()=>this.subredditCounts(),dateLabel:'Filter your list by date'});
+      if(this.rtChips!==c.chips){this.rtChips?.remove();this.rtChips=c.chips;}
+      const main=this.feed?.closest('main');
+      // A Filter pill left by the list this page showed before (Saved, Hidden…) is not this view's.
+      for(const stale of main?.querySelectorAll('[data-rt-ui="list-filters"],[data-rt-ui="list-filter-row"]') || [])if(!c.owns(stale) && !stale.contains(c.bar))stale.remove();
+      const row=L.viewRow(main);if(row)c.place(row);else c.place(null,{parent:this.host});
+      L.carryParams(main,this.rtFilters);
+    }
     ensureActivityMenu(){
       if(this.context?.kind!=='profile' || !this.toolbar)return;
-      if(this.context.section){this.clearActivityMenu();this.syncRemovedChrome();return;}
+      if(this.context.section){this.clearActivityMenu();this.syncRemovedChrome();this.syncSectionFilters();return;}
       const main=this.feed?.closest('main'),dropdown=this.findDropdown(main);
       const menu=dropdown?.querySelector('.main-menu-container') || dropdown?.querySelector('rpl-menu');
       if(dropdown && this.controlsTarget?.isConnected && !this.controlsTarget.contains(dropdown)){this.controlsTarget.remove();this.controlsTarget=null;}
@@ -2484,6 +2501,7 @@
       this.rtSearch=location.search;const next=this.readFilters();if(!f.equal(next,this.rtFilters || f.empty()))this.setFilters(next,{write:false});
     }
     feedStart(){
+      const own=this.sectionFilters?.button,ownBox=own?.isConnected?own.getBoundingClientRect():null;if(ownBox && (ownBox.width || ownBox.height))return own;
       const button=this.activityDropdown?.isConnected?this.activityDropdown.querySelector(FEED_TRIGGER):null;
       const box=button?.getBoundingClientRect();
       return box && (box.width || box.height)?button:this.feed;
@@ -2515,8 +2533,10 @@
       });
     }
     setFilters(next,{write=true}={}){
-      const f=globalThis.RTFeedFilters;if(!f || this.context?.kind!=='profile' || this.context.section)return;
-      next=f.clone(next);next.subreddits=next.subreddits.slice(0,f.maxSubreddits);const prev=this.rtFilters || f.empty();if(f.equal(prev,next))return;
+      const f=globalThis.RTFeedFilters;if(!f || this.context?.kind!=='profile')return;
+      next=f.clone(next);next.subreddits=next.subreddits.slice(0,f.maxSubreddits);if(this.context.section)next.sort=null;const prev=this.rtFilters || f.empty();if(f.equal(prev,next))return;
+      // A section only chooses among what it has read (its walk has no date window); Removed's search reads its window again.
+      if(this.context.section){this.withFilterViewport(()=>{this.rtFilters=next;this.rtPred=null;if(write)f.write(next);this.rtSearch=location.search;this.renderOwnList();this.syncFilterMenu();});return;}
       if(this.isOwnList()){const dateChanged=this.context.list==='removed' && JSON.stringify(prev.date)!==JSON.stringify(next.date);this.rtFilters=next;this.rtPred=null;if(write){const url=new URL(location.href);for(const name of ['rt_date','rt_type','rt_sub','rt_sort'])url.searchParams.delete(name);for(const [name,value] of Object.entries(f.serialize(next)))url.searchParams.set(name,value);replaceUrl(url);}this.rtSearch=location.search;this.searchParkAt=this.searchParkKey();this.renderFilterChips();this.syncFilterMenu();if(dateChanged){this.generation=++generationSeq;for(const c of this.controllers)c.abort();this.controllers.clear();this.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null};this.loadOwnList();}else this.renderOwnList();return;}
       if(this.isSearch()){this.restartSearch(next,{write});return;}
       // Cards released while filtering are gone from the page; only Reddit can bring them back.
@@ -2553,7 +2573,7 @@
     }
     placeFilterChips(){
       this.relabelTrigger();
-      const chips=this.rtChips;if(!chips)return;
+      const chips=this.rtChips;if(!chips || this.sectionFilters?.chips===chips)return;
       for(const stale of document.querySelectorAll('[data-rt-ui="filter-chips"]'))if(stale!==chips)stale.remove();
       if(this.isSearch() && this.controlsTarget?.isConnected){const row=this.controlsTarget;row.className='flex items-center gap-xs my-md';if(chips.parentNode!==row)row.append(chips);chips.dataset.rtRail='true';return;}
       const up=node=>{const root=node.getRootNode();return node.parentNode===root && root!==document?root.host:node.parentElement;};
@@ -2566,7 +2586,9 @@
       delete chips.dataset.rtRail;if(this.host && chips.parentNode!==this.host)this.host.prepend(chips);
     }
     renderFilterChips(){
-      const f=globalThis.RTFeedFilters;if(!f || !this.rtChips)return;this.placeFilterChips();
+      const f=globalThis.RTFeedFilters;if(!f || !this.rtChips)return;
+      if(this.sectionFilters?.chips===this.rtChips){this.sectionFilters.sync();return;}
+      this.placeFilterChips();
       const shown={...(this.rtFilters || f.empty())};if(!this.oldSort())shown.sort=null;
       f.renderChips(this.rtChips,shown,{make,glyph,onChange:next=>this.setFilters(shown.sort?next:{...next,sort:this.rtFilters?.sort ?? null})});
       f.fitRail?.(this.rtChips,{badgeFor:this.activityDropdown?.querySelector?.(FEED_TRIGGER) || null});
@@ -2739,11 +2761,13 @@
       this.renderSubredditOptions();
     }
     renderSubredditOptions(){
+      this.sectionFilters?.refreshCommunities();
       const m=this.rtMenu,f=globalThis.RTFeedFilters;if(!m?.sub || !f)return;
       const {source,entries}=this.subredditCounts();
       m.sub.panel.render({entries,picked:this.rtFilters?.subreddits || [],source});
     }
     syncFilterMenu(){
+      if(this.sectionFilters){this.sectionFilters.sync();globalThis.RTListFilters?.carryParams(this.feed?.closest('main'),this.rtFilters);}
       const m=this.rtMenu,f=globalThis.RTFeedFilters;if(!m || !f)return;const state=this.rtFilters || f.empty(),fx=m.fx;
       const set=(el,on)=>el && f.markChecked(fx,el,on);
       set(m.date.get('any'),!state.date);for(const preset of [...(this.isSearch()?[{id:'hour'}]:[]),...f.presets])set(m.date.get(preset.id),state.date?.preset===preset.id);set(m.date.get('custom'),Boolean(state.date && !state.date.preset));

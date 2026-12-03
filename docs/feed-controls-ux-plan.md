@@ -182,3 +182,34 @@ Reddit loads its next page when its pager comes near the viewport; on an unfilte
 A page is noted in the mutation callback that delivers it (a new `faceplate-batch` or load-after pager, never a virtualization swap of one node for another), before Reddit's observer runs again. A page that brings a screen of matches pushes the pager away exactly as on Reddit. Clearing the filter, leaving the view or turning the feature off removes the attribute at once. Proof: `a filter paces Reddit's pager…` (feed-filters), `a filtered profile pauses Reddit's pager…` (post-discovery), `a feed with muted posts paces Reddit's pager…` (content-mute).
 
 Performance: per page one attribute toggle; layout (the feed's bottom) is read only on a reader move, at most every 150 ms, and when an idle timer fires. Not verified live yet.
+
+## 18. Filters on your own lists (2026-12-03)
+
+User request: "relevant filters should be present in saved, history, hidden, removed and others too like the primary three tabs". Overview, Posts and Comments had Date, Post type and Community; your own lists had none, and Removed ignored any in its address (own-removal spec §23).
+
+| View | Drawn by | Where the control sits |
+|---|---|---|
+| Removed (`?rt_view=removed`), History above 20 | Us (sections) | A **Filter** pill appended to Reddit's View row of the page (`shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl`, which Removed builds when Hidden serves it empty, own-removal §33), after Reddit's View pill, which keeps its place. Without that row, a row of ours (`h-xl my-xs`) first in our section |
+
+| Parity with the profile tabs | Here |
+|---|---|
+| Date: Any time, Past 24 hours / week / month / year, Custom… (the shared calendar) | Same; the date is when the post or comment was created, not when it was viewed (as on the profile) |
+| Post type: multi-select, Text / Media / Links sections | Same; a type filter leaves comments out, as on Overview |
+| Community: multi-select up to 8, search, icons and counts | Same panel; it lists the communities in this list: Removed counts its removed items, History its items. No archive aggregate |
+| Address: `rt_date`, `rt_type`, `rt_sub` | Same, so reload and Back keep them; Reddit's View links carry them. `rt_sort` is ignored (lists keep their own order, and there is no Sort row, hence the name **Filter**) |
+| Applied filters: count badge on the button, one summary chip in the row (computers), Applied filters in the phone sheet | Same (`RTFeedFilters.renderChips` / `fitRail` / `appliedRow`) |
+| Phones: Reddit's bottom sheet | `RTFeedSheet`: Applied filters, Date, Post type, Community |
+
+Sections (`post-discovery.js` `syncSectionFilters`, `list-filters.js` `RTListFilters.Controls`): filters only choose which of the items already read show. No list is read again; Removed's walk has no date window, so a date never restarts it (its search keeps the bounded date re-read, own-removal §29). Removed's counts then say "in this view". History reveals 25 matching cards at a time, as before. Filters never split the section's parked view (its key has no `rt_` parameters); returning applies the address's filters.
+
+| # | Transition | Expected |
+|---|---|---|
+| T1 | Direct load or reload with `rt_` parameters | Filtered in the first render, chip summary and badge with the pill |
+| T2 | Filter change | The list's start stays where the reader sees it (`keepFeedStart`); no read |
+| T5 | Leaving for a post, a profile tab or elsewhere | The pill parks with the view and stays with the outgoing page while it is shown; Back brings the parked view and its pill back |
+| T6 | Another view on the same page | A pill not made for this view is removed |
+| T7 | Feature off or account change | The pill goes with the section; Reddit's page is restored as before |
+
+Proof: `tests/list-filters.test.cjs` (History and Removed sections without re-reads, stale pills), `tests/removed-profile-section.test.cjs` (`Removed applies its address filters…`).
+
+Not verified live: no browser was used for this change. Placement in Reddit's View row on History and Hidden needs a read-only check, desktop and phone.

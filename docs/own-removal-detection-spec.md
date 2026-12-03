@@ -466,6 +466,8 @@ User clarifies the horizontal Removed entry must behave like History/Hidden/Upvo
 
 No Date/Subreddit/Post type/Sort/List filters or extra content tabs are mounted for this profile section. Ignore stale local query filters/sort and use original list order; filter state cannot split its cached view. Search remains independently filterable with Posts/Comments/Media and scoped Enter. Hide only profile-main composer/create/feed-control branches, preserving the profile header/tab bar, sidebar, global Create action and card actions. Restore original elements on opt-out/leave, reconcile late native controls/hydration without refetching, retain Back and native-card state. Keep coverage/partial/error notes; expose existing retry control on scan errors so removal of Feed options does not remove recovery.
 
+Superseded in part by §34 (2026-12-03): Removed now has Date, Post type and Community filters; a sort in the address is still ignored and filters still never change the cache key.
+
 Tests before code: own-list entry/path and ownership; canonical/legacy unified results; no control fetch/menu/chips, stale URL filters do not hide records or change cache key; main Create/composer/control row hidden with global/sidebar/card actions intact; host replacements reconcile; exact visibility restoration on opt-out; scoped search/three tabs unchanged; error retry remains reachable. T1/T5/T7 mount independent list and reconcile chrome, T2–T4 retain parked data, T6 loading unchanged, T8 no filter menus, T10 restores native branches, T11 account isolation, T12–T16 unchanged. Existing measured native list/profile markup and fixtures reused; no new styling family or browser session. Native visual parity remains installed-user review. No new network transport, API, permission or archive policy.
 
 ## 24. Recover removed-then-deleted history beyond live-profile coverage (2026-11-16)
@@ -571,3 +573,18 @@ Measured on the user's Removed view (read-only, one load): archive cards drew at
 Follow-up (2026-12-03, user report): two loaders showed at once at the start, and the top one could stay over finished results. It was re-checked only on render, so it outlived a load that ended without one, and newer items waiting on paced signed-out checks kept it up for minutes. Now one loader shows at a time (the bottom one waits while the top one shows), the top one is re-checked whenever loading changes, and it holds the top only for the first 10 s of a load; later arrivals slide in with the entrance animation (`Removed shows one loader at a time…`).
 
 Live after the change (fresh load, read-only): newest first from the first frame (2026-12-01), no card out of date order at any sample over 30 s, the top skeleton up until about 15 s, the pill present with `rt_view=removed` links, and the first card 57 px under the tabs, the row Reddit gives Saved. Not checked live: choosing Compact in a built pill.
+
+## 34. Removed takes the profile's filters (2026-12-03)
+
+User request: filters on Saved, History, Hidden, Removed and the other lists like the primary three tabs. Replaces §23's "no Date/Subreddit/Post type filters" for this section; the rest of §23 stands (no Feed options, no Create, no sub-tabs, no sort: `rt_sort` and `sort` are still ignored and the list keeps newest-first order).
+
+| Expectation | How |
+|---|---|
+| A **Filter** pill beside Reddit's View pill (the row §33 keeps or builds; first in the section otherwise), with Date, Post type and Community, chips and count badge, phone sheet | `syncSectionFilters`, `RTListFilters.Controls` (list-filters.js), feed-controls-ux-plan §18 |
+| `rt_date`, `rt_type`, `rt_sub` read from the address and written back on change; the View links carry them with `rt_view=removed` | `readFilters`, `setFilters`, `RTListFilters.carryParams` |
+| Filters only choose among items the walk has read: no new walk, no new archive or signed-out reads, also for a date (the section's walk has no date window; search keeps §29) | `setFilters` section branch; test `Removed: Filter sits beside the View pill…` |
+| Community lists only communities with removals in the walk, with counts | `subredditCounts` (removed items of the list) |
+| Counts and the status line describe the filtered view ("in this view") | `removedScope`, `summarizeRemoved` (unchanged) |
+| The section's parked view and cache key never split by filters; returning applies the address's filters | `searchParkKey`, `syncFiltersFromUrl` |
+
+Transitions follow feed-controls-ux-plan §18 (T1, T2, T5–T7). Leaving tears the pill down with the section (opt-out, account change) or parks it with the view (Back). Not verified live.
