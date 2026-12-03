@@ -82,6 +82,8 @@ Start with the outcome. Then the measured comparisons (native vs ours, with numb
 - **Caps must fit the workload.** A cap smaller than the producer's output, drained by a slower consumer, evicts items before their turn; pace them and keep entries small.
 - **Wrappers hold many items.** Judge each item, never a wrapper by its first child; re-measure native structure before relying on it.
 - **Shadow DOM retargets events.** Use `composedPath()`, cover keyboard paths, and prefer a robust proof over one fragile signal.
+- **Find a leak without a heap snapshot.** Remove the suspect elements, keep only `WeakRef`s to them, collect garbage, and count survivors; then search every script world's `Map`, `Set` and `Array` instances for them. The extension's own content-script world counts, not just the page's.
+- **Checking one object is not checking a module.** A leak can sit in any collection a module keeps; enumerate them all before declaring code clean.
 - **Heavy diagnostics crash real tabs.** Use cheap counters on the user's tabs and ask before anything heavy.
 - **Never stage files you didn't change.** The user often has their own work in progress.
 - **A judge panel is optional and off by default.** If the user asks for an independent review, the archived council in `.claude/skills-archived/council/` can still be used once (see that folder's README).

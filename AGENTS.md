@@ -34,6 +34,8 @@ Every new feature, edit, fix and audit starts from this list, not only from the 
 
 - **Bound everything that grows** with the page, the session or user activity (maps, queues, caches, parked or hidden nodes). State the bound, why it fits the workload and what happens at it. Size and pace it against its producers and consumers so nothing is evicted before it is used. Keep entries small (an id or hash, not full text or nodes).
 - **Hidden DOM still costs memory**, and hidden items take no space, so infinite scroll keeps loading behind a sparse filter. Plan for that growth.
+- **Records kept to undo a change must not keep the page alive.** A map from elements to their original state (to restore on clear or opt-out) holds every element it ever touched; key it weakly (`WeakMap`, plus `WeakRef`s if it must be walked) so an element the page drops is freed.
+- **Pace what you cause.** If hiding or reordering content makes the host page load more, its loader must wait for the reader as it would without the extension.
 - **Release on teardown:** disconnect observers, clear timers and listeners, and drop references to detached nodes when a view, route or setting ends.
 - **Never assume Reddit's markup shape.** Re-measure wrappers and nesting before relying on them; one wrapper may hold many unrelated items, so judge each item.
 - **Per-change work is proportional to what changed:** handle added nodes only, cache immutable per-element facts in a `WeakMap`, never rescan the page per mutation.
