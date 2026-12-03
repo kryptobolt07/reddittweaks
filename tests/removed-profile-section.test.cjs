@@ -180,3 +180,69 @@ test('turning profile search off while leaving Removed still restores Reddit’s
  s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();s.d.applySettings({postDiscovery:false,archiveDiscovery:false});
  assert.equal(D.querySelector('[data-rt-ui="removed-tab"]'),null);assert.equal(D.querySelector('#original-feed').hidden,false);
 });
+
+// Removed section order, top loader, urgent archive lookups and the View pill (synthetic items only).
+const synthRemoval={removed:true,state:'removed-mod',confidence:'verified',label:'Removed by moderators',why:'Synthetic removal',flags:[]};
+function livePost(s,id,created,{removed=true}={}){const p=s.W.RTPostModel.normalizePost({id,title:'Live '+id,selftext:'Live text',author:'Example',subreddit:'Alpha',created_utc:created,is_self:true});p.moderation={native:true,category:'moderator',authorBody:p.body};if(removed)p.removal={...synthRemoval};return p;}
+function archivePost(s,id,created){const p=s.W.RTPostModel.normalizePost({id,title:'Archived '+id,selftext:'Archived text',author:'Example',subreddit:'Alpha',created_utc:created},{source:'arctic-shift'});p.archiveDeletedLater=true;p.removal={...synthRemoval,flags:['deleted-later']};return p;}
+function deferRenders(s){const waiting=new Map();s.d.nativeRenderer=(post,node)=>new Promise(resolve=>waiting.set(post.fullname,()=>{node.innerHTML='<shreddit-post id="'+post.fullname+'"><span slot="credit-bar"></span><p>Live</p></shreddit-post>';resolve();}));return waiting;}
+const put=(s,...posts)=>{for(const p of posts)s.d.listState.items.set(p.kind==='comment'?p.fullname:p.id,p);},nodeOf=(s,fullname)=>[...s.d.nodes.values()].find(n=>n.dataset.fullname===fullname),held=node=>node.hasAttribute('data-rt-order-pending'),topLoader=s=>s.d.feed.querySelector('[data-rt-ui="removed-top-loading"]');
+
+test('a drawn archive card waits behind a newer live card above it until that card is drawn',async t=>{
+ const s=await setup(t),waiting=deferRenders(s);s.d.listState.done=true;put(s,livePost(s,'newlive',1800000000),archivePost(s,'oldarch',1600000000));s.d.renderOwnList();await flush();
+ const top=nodeOf(s,'t3_newlive'),below=nodeOf(s,'t3_oldarch');
+ assert.equal(top.dataset.rtNativeState,'loading');assert.equal(below.dataset.rtNativeState,'ready');
+ assert.equal(held(below),true,'the older archive card does not stand at the top before the live card above it');assert.equal(held(top),false);
+ assert.equal(s.d.loading.hidden,false,'a held card does not count as the first drawn card');
+ waiting.get('t3_newlive')();await flush();
+ assert.equal(top.dataset.rtNativeState,'ready');assert.equal(held(top),false);assert.equal(held(below),false,'both show once the card above is drawn');
+ assert.deepEqual([...s.d.feed.querySelectorAll(':scope > [data-rt-ui="activity-item"]')].filter(n=>!n.hidden).map(n=>n.dataset.fullname),['t3_newlive','t3_oldarch']);
+});
+test('a shown Removed card is never held again when a new undrawn card lands above it; a blocked renderer releases the rest',async t=>{
+ const s=await setup(t),waiting=deferRenders(s);s.d.listState.done=true;put(s,archivePost(s,'first',1600000000));s.d.renderOwnList();await flush();
+ const first=nodeOf(s,'t3_first');assert.equal(held(first),false);assert.equal(first.rtShown,true);
+ put(s,livePost(s,'above',1800000000),archivePost(s,'between',1700000000));s.d.renderOwnList();await flush();
+ const above=nodeOf(s,'t3_above'),between=nodeOf(s,'t3_between');
+ assert.equal(above.dataset.rtNativeState,'loading');assert.equal(held(between),true,'a card never shown waits behind the undrawn card');assert.equal(held(first),false,'a card once shown is not blanked');
+ s.d.nativeBatch.blocked=true;s.d.revealRemovedPrefix();assert.equal(held(between),false,'a blocked renderer releases every held card');
+ s.d.nativeBatch.blocked=false;waiting.get('t3_above')();await flush();for(const node of [above,between,first])assert.equal(held(node),false);
+});
+test('Removed keeps Reddit\'s loader above the first card while a newer live item is still being classified',async t=>{
+ const s=await setup(t),state=s.d.listState;state.loading=true;state.liveTail={overview:1600000000};
+ const unsettled=livePost(s,'unsettled',1800000000,{removed:false});put(s,archivePost(s,'shown',1700000000),unsettled);s.d.renderOwnList();
+ const loader=topLoader(s);assert.ok(loader);assert.equal(loader.hidden,false);assert.equal(s.d.feed.firstElementChild,loader,'the loader is the feed\'s first child');assert.ok(loader.querySelector('shreddit-feed-page-loading'),'it holds Reddit\'s own skeleton');
+ unsettled.removal={removed:false,state:'visible'};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'settled as not removed: nothing more can land above');
+ delete unsettled.removal;s.d.renderOwnList();assert.equal(topLoader(s).hidden,false);
+ state.loading=false;s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'hidden once loading ends');
+ state.loading=true;unsettled.removal={removed:false,state:'visible'};state.liveTail={overview:1800000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,false,'the walk has not yet reached the first card');
+ state.liveTail={overview:1650000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true);assert.equal(s.d.feed.querySelectorAll('[data-rt-ui="removed-top-loading"]').length,1);
+});
+test('Removed\'s top loader waits for archive history that may still be newer than the first card',async t=>{
+ const s=await setup(t),state=s.d.listState;state.loading=true;state.liveTail={overview:1600000000};put(s,archivePost(s,'shown',1700000000));
+ state.historyPending=true;state.historyTail={};s.d.renderOwnList();assert.equal(topLoader(s)?.hidden,false,'history has read nothing yet');
+ state.historyTail={post:1800000000,comment:-Infinity};s.d.renderOwnList();assert.equal(topLoader(s).hidden,false,'post history is still newer than the first card');
+ state.historyTail={post:1650000000,comment:-Infinity};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'both kinds have read past the first card');
+ state.historyTail={post:1800000000,comment:-Infinity};state.historyPending=false;s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'history finished');
+});
+test('an archive lookup for an item newer than the first Removed card is sent at once with the waiting batch',async t=>{
+ const s=await setup(t),archiveCalls=[];s.d.archive=async args=>{archiveCalls.push(args);return {posts:[]};};s.d.archiveBatchMs=60000;t.after(()=>s.W.clearTimeout(s.d.listState?.archivePool?.timer));
+ put(s,archivePost(s,'shown',1700000000));s.d.renderOwnList();
+ const older=livePost(s,'older',1600000000),newer=livePost(s,'newer',1800000000);let olderDone=false;
+ const a=s.d.archiveLookup([older],s.d.context,null).then(()=>{olderDone=true;});await flush();
+ assert.equal(archiveCalls.length,0,'an older item waits for the batch window');assert.ok(s.d.listState.archivePool.timer);assert.equal(olderDone,false);
+ const b=s.d.archiveLookup([newer],s.d.context,null);await flush();
+ assert.equal(archiveCalls.length,1,'sent without waiting for the window');await b;await a;assert.equal(olderDone,true);assert.deepEqual([...archiveCalls[0].ids].sort(),[newer.id,older.id].sort());assert.equal(s.d.listState.archivePool.timer,null,'the window timer is cleared');
+});
+test('Removed fills Reddit\'s empty View row with the View pill on this view, keeps a native pill and removes its own on reset',async t=>{
+ const s=await setup(t),D=s.W.document,main=D.querySelector('main'),row=()=>{const wrap=D.createElement('div');wrap.className='my-xs';wrap.innerHTML='<shreddit-async-loader bundlename="shreddit_sort_dropdown"><div class="flex h-xl"></div></shreddit-async-loader>';main.insertBefore(wrap,D.getElementById('original-feed'));return wrap;};
+ const views=pill=>[...pill.querySelectorAll('a[href]')].map(a=>new URL(a.getAttribute('href'),s.W.location.href));
+ const empty=row();s.d.syncRemovedChrome();const built=empty.querySelector('[data-rt-removed-view]');
+ assert.ok(built);assert.equal(empty.hidden,false);const dropdown=built.querySelector('shreddit-sort-dropdown[sort-event="layout-view-change"]');assert.ok(dropdown);assert.equal(dropdown.hidden,false);
+ const links=views(dropdown);assert.deepEqual(links.map(u=>u.searchParams.get('feedViewType')),['cardView','compactView']);assert.ok(links.every(u=>u.searchParams.get('rt_view')==='removed' && u.pathname==='/user/Example/hidden/'));
+ s.d.syncRemovedChrome();assert.equal(D.querySelectorAll('[data-rt-removed-view]').length,1,'built once');
+ s.d.reset();assert.equal(D.querySelector('[data-rt-removed-view]'),null,'reset removes our pill');empty.remove();
+ const s2=await setup(t),D2=s2.W.document,wrap=D2.createElement('div');wrap.className='my-xs';wrap.innerHTML='<shreddit-async-loader bundlename="shreddit_sort_dropdown"><div class="flex h-xl"><shreddit-layout-event-setter><shreddit-sort-dropdown sort-event="layout-view-change"><a href="?feedViewType=compactView">Compact</a></shreddit-sort-dropdown></shreddit-layout-event-setter></div></shreddit-async-loader>';D2.querySelector('main').insertBefore(wrap,D2.getElementById('original-feed'));
+ s2.d.syncRemovedChrome();const native=wrap.querySelector('shreddit-sort-dropdown');assert.equal(native.hidden,false,'Reddit\'s View pill stays');assert.equal(native.hasAttribute('data-rt-search-hidden'),false);assert.equal(wrap.querySelector('[data-rt-removed-view]'),null,'no second pill');
+ const url=new URL(native.querySelector('a').getAttribute('href'),s2.W.location.href);assert.equal(url.searchParams.get('rt_view'),'removed');assert.equal(url.searchParams.get('feedViewType'),'compactView');
+ s2.d.syncRemovedChrome();assert.equal(native.querySelector('a').getAttribute('href'),url.pathname+url.search,'re-linking is idempotent');
+});

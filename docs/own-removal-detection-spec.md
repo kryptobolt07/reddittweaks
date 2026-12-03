@@ -556,3 +556,16 @@ Measured on the user's Removed view (read-only): the walk read 2,100 items and 1
 Performance and memory: about 200 bytes per entry, so the 20,000 bound is a few MB; before, an entry carried the full body. Limits unchanged: Reddit can still refuse signed-out reads (HTTP 403/429), which stops the rest as before.
 
 Not verified live yet: a full Removed walk on the fixed build.
+
+## 33. Removed fills top-down, with a cue for newer items, and Reddit's View pill (2026-12-03)
+
+Measured on the user's Removed view (read-only, one load): archive cards drew at once while live cards waited for Reddit's renderer, so a card from April stood at the top for about 10 s while newer cards appeared above it one by one; then, at about 24 s, ten removals newer than everything shown appeared above the list with no cue (they waited on paced signed-out checks and the 8 s archive pool). The Hidden list this view reuses serves its View row empty when Hidden is empty, leaving a 56 px blank band under the tabs, and our chrome cleanup hid Reddit's View (Card / Compact) pill where it existed.
+
+| Expectation | How |
+|---|---|
+| The list fills top-down: a drawn card waits behind any undrawn card above it; a card once shown is never held again | `revealRemovedPrefix()` (`data-rt-order-pending`) |
+| While newer items than the first card can still arrive, Reddit's loading skeleton sits above the list; they replace it with the entrance animation | `syncRemovedTopLoader()`, from walk coverage, unclassified newer live items and the archive history tail |
+| Archive lookups for items newer than the first card go at once; the rest stay pooled (§31) | `archiveLookup` |
+| Reddit's View pill stays; an empty row gets one built in Reddit's markup (measured on Saved), its links kept on `rt_view=removed`; without its parts the empty row is hidden | `syncRemovedChrome`, `buildViewPill()` |
+
+Live after the change (fresh load, read-only): newest first from the first frame (2026-12-01), no card out of date order at any sample over 30 s, the top skeleton up until about 15 s, the pill present with `rt_view=removed` links, and the first card 57 px under the tabs, the row Reddit gives Saved. Not checked live: choosing Compact in a built pill.

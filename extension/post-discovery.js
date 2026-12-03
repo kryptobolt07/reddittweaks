@@ -452,7 +452,7 @@
       }else restore([...pendingLeave,...(this.searchHidden || [])]);
       // detach (a parked search): everything stays on screen until Reddit replaces the page.
       if(!detach)this.scopeSwitcher?.remove();this.scopeSwitcher=null;
-      this.searchHidden=new Map();if(!detach)this.searchFeed?.remove();this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
+      this.searchHidden=new Map();if(!detach){this.searchFeed?.remove();this.removedViewPill?.remove();this.removedViewPill=null;}this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
       // detach: stop all work but leave every change inside the retained feed.
       const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();}else this.detachActivityMenu();this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
         // Reddit still owns this placeholder and may restore its detached node.
@@ -1287,11 +1287,39 @@
       for(const [original,placeholder] of slots)if(placeholder.hidden!==original.hidden)placeholder.hidden=original.hidden;
       // Cards stay undrawn (display:none) until Reddit's card is ready, so a scroll watcher never sees them: queue them.
       if(this.context.section)for(const post of posts){const node=this.nodes.get(itemKey(post));if(node.dataset.rtNativeState==='idle')this.queueNative(node);}
-      this.renderedPosts=posts;this.live=new Map(state.items);this.more.hidden=true;this.renderFilterChips();this.renderSubredditOptions();this.summarizeOwnList();this.updateProfileLoading();
+      this.renderedPosts=posts;this.live=new Map(state.items);this.more.hidden=true;this.renderFilterChips();this.renderSubredditOptions();this.summarizeOwnList();this.syncRemovedTopLoader(posts);this.revealRemovedPrefix();this.updateProfileLoading();
       if(this.isSearch()){this.updateSearchEmpty(!posts.length && !state.loading && !state.error && !state.archiveHistoryError && !this.searchParsed.invalid && state.done);return;}
       if(!this.listEmpty){this.listEmpty=make('p','rt-posts-notice');this.listEmpty.dataset.rtUi='own-list-empty';this.feed.append(this.listEmpty);}
       this.listEmpty.hidden=posts.length>0 || state.loading || Boolean(state.error) || this.searchParsed.invalid || !state.done;
       this.listEmpty.textContent=this.context.list==='removed'?this.removedEmptyText():'No matches in the '+state.scanned.toLocaleString('en-US')+' '+this.context.list+' items Reddit returned.';
+    }
+    /* Removed section (spec §27): the list fills top-down like Reddit's feed. Archive cards draw at once while live cards
+       wait for Reddit's renderer, so a drawn card waits (data-rt-order-pending) behind the first undrawn card above it;
+       older items never stand at the top only to be pushed down. A card once shown is never held again, so a new item
+       inserted above (under the top loader) never blanks the cards below it. Cards that land above ones already shown get the
+       entrance animation. A blocked renderer releases everything (its notice says why). */
+    revealRemovedPrefix(){
+      if(!this.context?.section || !this.feed)return;
+      const release=Boolean(this.nativeBatch?.blocked),entering=[],shown=new Set();let blocked=false;
+      for(const post of this.renderedPosts || []){const node=this.nodes.get(itemKey(post));if(!node || node.hidden)continue;
+        const drawn=['ready','failed'].includes(node.dataset.rtNativeState),hold=blocked && drawn && !release && !node.rtShown;
+        if(node.hasAttribute('data-rt-order-pending')!==hold)node.toggleAttribute('data-rt-order-pending',hold);
+        if(drawn && !hold){if(node.rtShown)shown.add(node);else{node.rtShown=true;entering.push(node);}}
+        if(!drawn)blocked=true;}
+      if(entering.length && shown.size)this.animateEntrance(entering,shown);
+    }
+    /* Newer items than the first card can still arrive while the walk checks your newest pages and the archive history
+       reads its newest records: Reddit's loading skeleton holds their place above the first card until they are settled,
+       so nothing appears above what you are reading without a cue. */
+    syncRemovedTopLoader(posts){
+      const feed=this.feed;if(!this.context?.section || this.context.list!=='removed' || !feed)return;
+      const state=this.listState,top=posts.length?Number(posts[0].created) || 0:null;
+      const pending=Boolean(state?.loading) && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
+        || [...state.items.values()].some(post=>!post.removal && !post.saved && post.source!=='arctic-shift' && (Number(post.created) || 0)>top)
+        || Boolean(state.historyPending) && ['post','comment'].some(kind=>(state.historyTail?.[kind] ?? Infinity)>top));
+      let loader=feed.rtTopLoading;
+      if(pending && !loader){loader=feed.rtTopLoading=make('div','rt-post-loading');loader.dataset.rtUi='removed-top-loading';loader.setAttribute('aria-label','Checking newer items');loader.append(this.feedLoader());}
+      if(!loader)return;if(loader.hidden===pending)loader.hidden=!pending;if(pending && feed.firstElementChild!==loader)feed.prepend(loader);
     }
     /* Reddit's own no-results view (spec §30) ends every empty profile search: plain search, Removed and the other lists.
        Reddit's title is kept and names the actual query; Removed replaces the hint only while items remain unverified. */
@@ -1348,7 +1376,7 @@
       if(!resume){for(const node of this.nodes.values())node.remove();this.nodes.clear();}
       const state=this.listState,context=this.context,generation=this.generation;
       const current=()=>!this.dead && this.listState===state && generation===this.generation && pageRoute()?.key===context.key && this.host?.isConnected;
-      if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;}
+      if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;state.historyTail={};state.historyPending=false;}
       if(this.listEmpty){this.listEmpty.hidden=true;this.listEmpty.rtNativeEmptyFailed=false;}this.discover.disabled=true;this.summarizeOwnList();this.updateProfileLoading();const cursors=new Set(resume && state.after?[state.after]:[]);
       // Saved, History and the other lists are Reddit listings that end at 1,000 items; Removed reads the whole profile.
       const removed=context.list==='removed',cap=this.ownListCap ?? (removed?removedItemBound:1000);
@@ -1359,7 +1387,7 @@
       try{
         if(removed && !resume){await this.showSavedRemoved(state,context);if(!current())return;}
         // Arctic Shift history (removed, then deleted) doesn't depend on the profile walk, so it starts with it.
-        if(removed && !state.history)state.history=this.removedThenDeleted(context);
+        if(removed && !state.history){state.historyPending=true;state.history=this.removedThenDeleted(context).finally(()=>{state.historyPending=false;if(current())this.renderOwnList();});}
         do{
           const source=removed?state.source || 'overview':'overview',requested=state.after,reread=Boolean(requested) && state.confirmedEnd===source+':'+requested;
           const result=await this.request({action:'own-list',username:context.username,list:context.list,after:requested,...(source==='posts'?{source}:{})});if(!current())return;
@@ -1407,7 +1435,9 @@
       return new Promise(resolve=>{
         pool.queue.push({posts,context,me,resolve});
         const waiting=pool.queue.reduce((n,entry)=>n+entry.posts.length,0);
-        if(waiting>=archiveIdBatch)this.flushArchiveLookups(state);else if(!pool.timer)pool.timer=setTimeout(()=>this.flushArchiveLookups(state),this.archiveBatchMs ?? 8000);
+        // Items newer than the first Removed card decide what lands above it (and keep its loader up): ask at once.
+        const top=this.context?.section && this.renderedPosts?.length?Number(this.renderedPosts[0].created) || 0:Infinity,urgent=posts.some(post=>(Number(post.created) || 0)>top);
+        if(waiting>=archiveIdBatch || urgent)this.flushArchiveLookups(state);else if(!pool.timer)pool.timer=setTimeout(()=>this.flushArchiveLookups(state),this.archiveBatchMs ?? 8000);
       });
     }
     async flushArchiveLookups(state){
@@ -1558,12 +1588,15 @@
             if((item.kind==='comment'?'comment':'post')!==kind || item.author.toLowerCase()!==context.username.toLowerCase() || state.window && (item.created<state.window.after || state.window.before!=null && item.created>=state.window.before))continue;
             const key=itemKey(item);state.archiveHistory ||= new Map();if(!state.archiveHistory.has(key))state.archiveHistory.set(key,item);if(this.mergeArchiveItem(key))added++;
           }
+          if(found.length){state.historyTail ||= {};state.historyTail[kind]=Math.min(state.historyTail[kind] ?? Infinity,...found.map(item=>Number(item.created) || 0));}
           if(added)this.renderOwnList();
           if(state.window && found.some(item=>item.created<state.window.after) || floor!=null && found.some(item=>item.created<floor) || !result?.hasMore)break;
           if(result.cursorStalled || !found.length || !Number.isSafeInteger(result.before) || result.before<=0 || before!=null && result.before>=before || cursors.has(result.before)){complete=false;state.removalNotes.add('Archive pagination stalled for '+kind+' history; coverage is incomplete.');break;}
           if(page===historyPages-1){complete=false;state.removalNotes.add('Archive '+kind+' history stopped at '+historyPages+' pages; coverage is incomplete.');break;}
           before=result.before;cursors.add(before);
         }
+        // This kind has nothing more to add in this run.
+        (state.historyTail ||= {})[kind]=-Infinity;
       }
       state.historyComplete=complete && floor==null && !state.window && !state.archiveHistoryError;state.historyStartedAt=startedAt;
       if(added)this.renderOwnList();
@@ -1650,13 +1683,40 @@
       if(!this.context?.section)return;const main=this.feed?.closest('main');if(!main)return;
       const protectedNode=node=>node===main || node.matches('aside,#right-sidebar-container') || node.closest('shreddit-feed,aside,[data-rt-ui]') || node.contains(this.feed) || node.contains(this.host) || node.querySelector('#profile-feed-tabgroup,h1,[data-testid="profile-display-name"]');
       const hidden=new Set(),hide=node=>{if(!node || protectedNode(node))return false;this.searchHidden ||= new Map();if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');hidden.add(node);return true;};
-      for(const node of main.querySelectorAll('create-post-entry-point-wrapper,shreddit-composer,[data-testid="create-post"],a[href$="/submit"],a[href$="/submit/"],a[href*="/submit?"],button[aria-label="Create post" i],rpl-dropdown:has(button[aria-label="Feed options"]),rpl-dropdown:has(button[data-rt-feed-trigger]),shreddit-sort-dropdown,shreddit-layout-switcher,[data-testid="feed-view-toggle"]'))hide(node);
+      for(const node of main.querySelectorAll('create-post-entry-point-wrapper,shreddit-composer,[data-testid="create-post"],a[href$="/submit"],a[href$="/submit/"],a[href*="/submit?"],button[aria-label="Create post" i],rpl-dropdown:has(button[aria-label="Feed options"]),rpl-dropdown:has(button[data-rt-feed-trigger]),shreddit-sort-dropdown:not([sort-event="layout-view-change"]),shreddit-layout-switcher,[data-testid="feed-view-toggle"]'))hide(node);
       // Remove empty wrapper space as well, without touching the profile heading, tab strip, sidebar or card actions.
       for(const start of [...hidden])for(let parent=start.parentElement;parent && !protectedNode(parent);parent=parent.parentElement){
         const text=[...parent.childNodes].some(n=>n.nodeType===3 && n.textContent.trim());
         if(text || ![...parent.children].every(child=>child.hidden || child.matches('script,style') || !child.childElementCount && !child.textContent.trim()))break;
         if(!hide(parent))break;
       }
+      // Reddit's lists keep a View (Card / Compact) pill in the row under the tabs (measured on Saved 2026-12-03:
+      // div.my-xs > shreddit-async-loader[bundlename=shreddit_sort_dropdown] > div.flex.h-xl > shreddit-layout-event-setter
+      // > shreddit-sort-dropdown[sort-event=layout-view-change]). The Hidden shell serves that row empty when Hidden is
+      // empty: a blank 48 px band and no pill. Fill it with Reddit's own dropdown, its links kept on this view; without
+      // the pill parts, hide the empty row instead.
+      if(this.context.list!=='removed')return;
+      const row=[...main.querySelectorAll('shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl')].find(node=>!protectedNode(node) && !node.closest('[data-rt-search-hidden]'));if(!row)return;
+      let pill=row.querySelector('shreddit-sort-dropdown[sort-event="layout-view-change"]');
+      if(!pill && !row.childElementCount){const setter=this.removedViewPill?.isConnected?null:this.buildViewPill();if(setter){row.append(setter);this.removedViewPill=setter;pill=setter.firstElementChild;}else if(!this.removedViewPill?.isConnected)hide(row.closest('div.my-xs') || row);}
+      for(const link of pill?.querySelectorAll('a[href]') || []){const url=new URL(link.getAttribute('href'),location.href);if(url.searchParams.get('rt_view')==='removed')continue;url.searchParams.set('rt_view','removed');link.setAttribute('href',url.pathname+url.search);}
+    }
+    // Reddit's View dropdown, in the markup Reddit serves on Saved (2026-12-03), for a list row Reddit left empty.
+    buildViewPill(){
+      const F=globalThis.RTFeedFilters;if(!F?.parsedElement || !F.svgIcon)return null;
+      const current=new URLSearchParams(location.search).get('feedViewType')==='compactView'?'compactView':'cardView';
+      const setter=F.parsedElement('shreddit-layout-event-setter'),dropdown=F.parsedElement('shreddit-sort-dropdown','nd:block nd:max-h-[32px] nd:h-xl nd:invisible nd:w-[54px]');
+      setter.setAttribute('cookie-domain','.reddit.com');setter.dataset.rtRemovedView='';
+      for(const [k,v] of Object.entries({'header-text':'View','button-aria-label':'View: '+(current==='compactView'?'Compact':'Card'),'selected-item-display-type':'icon','sort-event':'layout-view-change','telemetry-source':'layout_switch','tooltip-placement':'bottom'}))dropdown.setAttribute(k,v);
+      const selected=make('div');selected.slot='selected-item';selected.append(F.svgIcon(current==='compactView'?'classic':'card',16));
+      const tip=make('div','','Change post view');tip.slot='tooltip-content';const items=make('div');items.slot='dropdown-items';
+      for(const [value,label,icon] of [['cardView','Card','card'],['compactView','Compact','classic']]){
+        const on=value===current,data=make('data');data.value=value;const li=make('li','relative list-none mt-0');li.setAttribute('rpl','');li.setAttribute('role','presentation');if(on)li.setAttribute('rpl-selected','');
+        const a=make('a','flex justify-between relative px-md gap-xs text-secondary-plain '+(on?'bg-neutral-background-selected hover:bg-neutral-background-selected':'hover:text-secondary-plain-hover active:bg-interactive-pressed')+' hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-xs -outline-offset-1 no-underline');a.setAttribute('href','?feedViewType='+value);a.style.paddingInlineEnd='16px';
+        const lead=make('span','flex items-center gap-xs min-w-0 shrink'),box=make('span','flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4'),text=make('span','flex flex-col justify-center min-w-0 shrink py-[0.375rem]'),tail=make('span','flex items-center shrink-0');
+        box.append(F.svgIcon(icon,16));text.append(make('span','text-body-2',label),make('span','text-caption-1 text-secondary-plain-weak'));lead.append(box,text);tail.append(make('span','flex items-center justify-center h-lg'));a.append(lead,tail);li.append(a);data.append(li);items.append(data);
+      }
+      dropdown.append(selected,tip,items);setter.append(dropdown);return setter;
     }
     mountRemovedFeed(main){
       const native=main.querySelector('shreddit-feed:not([data-rt-ui])');if(!native && !document.querySelector('#profile-feed-tabgroup'))return null;
@@ -3449,7 +3509,7 @@
       if(this.isOwnList()){
         // The list is read in one go; its cards are then drawn by Reddit two or three at a time, and stay undrawn until
         // ready. Until the first one shows, the page is still loading.
-        const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && ['ready','failed'].includes(node.dataset.rtNativeState));
+        const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && !node.hasAttribute('data-rt-order-pending') && ['ready','failed'].includes(node.dataset.rtNativeState));
         const hidden=!this.listState?.loading && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
       if(!this.feed || !this.loading)return;
       const pending=this.batchedProfile && this.pendingProfilePosts().length>0,more=this.hasMoreProfile();
@@ -3989,7 +4049,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
           const retry=button('Retry',()=>{this.nativeRetries.delete(node);node.dataset.rtNativeState='idle';this.queueNative(node);});retry.className='button button-small button-bordered';retry.title=error?.message || 'Reddit could not load this card.';fallback.append(retry);node.append(fallback);this.ensureCardRule(node);
         }).finally(()=>{batch.active--;
           // A render from a parked or replaced view must not reconcile the current one.
-          if(batch!==this.nativeBatch)return;this.reconcileFeed();this.drainNative(batch);this.updateProfileLoading();});
+          if(batch!==this.nativeBatch)return;this.reconcileFeed();this.revealRemovedPrefix();this.drainNative(batch);this.updateProfileLoading();});
       }
     }
     forgetRecoveredBodies(){this.replyPatches=new Map();this.recoveredTitles=new Map();this.recoveredMedia=new Set();this.recoveredBodies=new Map();this.nativeDecorations=new Set();}
