@@ -1686,6 +1686,19 @@ test('a sparse profile filter keeps only the newest filtered-out cards and reloa
   assert.equal(reloads,1);assert.match(W.location.search,/rt_sub=Beta/);assert.equal(d.releasedNative,0);
 });
 
+test('a filtered profile pauses Reddit\'s pager after the pages a reader move allows, and never without a filter',async t=>{
+  const {W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;d.deduplicate();d.feedPresentationObserver?.disconnect();d.feedPresentationObserver=null;d.observeFeedPresentation();
+  // What the feed observer receives when Reddit appends a page (its records, handed over at once).
+  const page=()=>{const batch=W.document.createElement('faceplate-batch');batch.append(W.document.createElement('article'));d.feed.insertBefore(batch,d.loading);const pager=W.document.createElement('faceplate-partial');pager.setAttribute('slot','load-after');d.feed.insertBefore(pager,d.loading);d.notePageArrival(d.feedPresentationObserver.takeRecords());};
+  page();assert.equal(d.pagerPacer.left,1);assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),true,'no page follows another at once');
+  page();assert.equal(d.pagerPacer.left,0);assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),true,'the pager stays hidden until the reader asks for more');
+  // A virtualization swap (one node for another) is not a page.
+  const slot=W.document.createElement('div');slot.className='virtualized-placeholder';const batch=d.feed.querySelector('faceplate-batch');d.feed.replaceChild(slot,batch);d.feed.replaceChild(batch,slot);d.notePageArrival(d.feedPresentationObserver.takeRecords());assert.equal(d.pagerPacer.left,0);
+  W.document.querySelector('[data-rt-filter-clear]').click();assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),false,'clearing the filter lets Reddit load as usual');
+  page();assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),false);
+  d.reset();assert.equal(d.feed?.hasAttribute('data-rt-filter-paced') ?? false,false);
+});
+
 test('native cards that fail the filters are hidden and chips restore them',async t=>{
   const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_type=image&rt_sub=Alpha');await d.ready;
   const ok=addNative(W,d,'t3_ok',{ts:now-60,type:'image',sub:'alpha'}),wrongType=addNative(W,d,'t3_text',{ts:now-60,type:'text',sub:'alpha'}),wrongSub=addNative(W,d,'t3_sub',{ts:now-60,type:'image',sub:'beta'});

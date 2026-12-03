@@ -285,6 +285,7 @@
               for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
             }
             if (added.length || removed.length) this.onMutations(added, removed);
+            this.notePageArrival(records);
           });
           this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
         }
@@ -2099,7 +2100,26 @@
       }));
     }
 
+    // Muted posts take no space either, so a broad rule can leave Reddit's next pager in view and it loads page after
+    // page. The same pacer as the feed filters (RTFeedFilters.createPagerPacer) runs while a feed holds a muted post.
+    notePageArrival(records) {
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
+      if (!F?.createPagerPacer || this.dead) return;
+      let arrived = false;
+      const seen = this.seenPages ||= new WeakSet();
+      for (const r of records) for (const n of r.addedNodes) {
+        if (n.nodeType !== 1 || seen.has(n) || !n.matches('faceplate-batch,faceplate-partial[slot="load-after"]') || !n.parentElement?.closest('shreddit-feed') || n.closest('[data-rt-ui]')) continue;
+        seen.add(n);
+        if (r.removedNodes.length !== 1) arrived = true;
+      }
+      if (!arrived) return;
+      const feed = () => this.doc.querySelector('shreddit-feed');
+      this.pagerPacer ||= F.createPagerPacer({ win: this.win, scope: feed, active: () => Boolean(feed()?.querySelector('[data-rt-muted="true"]')), attr: 'data-rt-mute-paced' });
+      this.pagerPacer.page();
+    }
+
     destroy() {
+      this.pagerPacer?.destroy();
       this.dead = true;
       if (this.scanFrame && this.win.cancelAnimationFrame) this.win.cancelAnimationFrame(this.scanFrame);
       for (const unsub of this.unsubs.splice(0)) unsub();

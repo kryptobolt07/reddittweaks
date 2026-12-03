@@ -141,3 +141,26 @@ test('a filter change with the feed start on screen keeps that start exactly whe
   top=-1200;moves.length=0;F.keepFeedStart(row,()=>{top-=300;});
   assert.deepEqual(moves,[-1564]);assert.equal(top,64);
 });
+
+test('a filter paces Reddit\'s pager: pages per reader move, a gap between pages, slow idle refills at the end, off when unfiltered',async t=>{
+  const {W,F}=load();t.after(()=>W.close());
+  const feed=W.document.createElement('shreddit-feed');W.document.body.append(feed);let on=true,bottom=500;
+  Object.defineProperty(W,'innerHeight',{value:800,configurable:true});feed.getBoundingClientRect=()=>({bottom});
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),paced=()=>feed.hasAttribute('data-rt-filter-paced');
+  const p=F.createPagerPacer({win:W,scope:()=>feed,active:()=>on,budget:2,gapMs:30,idleMs:40,idleRefills:2});t.after(()=>p.destroy());
+  p.page();assert.equal(paced(),true,'no page follows another at once');await wait(50);assert.equal(paced(),false);
+  p.page();assert.equal(p.left,0);await wait(10);assert.equal(paced(),true,'the budget is spent');
+  // The end of the feed is on screen and the reader is still: one page after 40 ms, the next after 80 ms, then it waits.
+  await wait(45);assert.equal(p.left,1);assert.equal(paced(),false);
+  p.page();await wait(95);assert.equal(p.left,1,'second idle refill');p.page();await wait(400);assert.equal(p.left,0,'idle refills stop');assert.equal(paced(),true);
+  // Far from the end, a wheel does nothing; near it, the budget comes back.
+  bottom=5000;W.dispatchEvent(new W.WheelEvent('wheel',{deltaY:100}));assert.equal(p.left,0);
+  bottom=1500;await wait(160);W.dispatchEvent(new W.WheelEvent('wheel',{deltaY:100}));assert.equal(p.left,2);
+  await wait(40);assert.equal(paced(),false);
+  // Typing in a field is not a request for more.
+  p.page();p.page();const input=W.document.createElement('input');W.document.body.append(input);await wait(160);
+  input.dispatchEvent(new W.KeyboardEvent('keydown',{key:' ',bubbles:true}));assert.equal(p.left,0);
+  W.document.body.dispatchEvent(new W.KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));assert.equal(p.left,2);
+  // Without a filter nothing is paced.
+  p.page();p.page();on=false;p.sync();assert.equal(paced(),false);assert.equal(p.left,2);
+});

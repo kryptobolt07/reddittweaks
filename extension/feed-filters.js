@@ -503,5 +503,47 @@
     }
   }
   const iconNames=Object.freeze([...Object.keys(iconPaths),'gif']);
-  globalThis.RTFeedFilters=Object.freeze({params:Object.freeze({...params}),types,typeLabels,typeIcons,typeSections,presets,hourPreset,allPresets,sorts,maxSubreddits,empty,clone,parse,serialize,isActive,equal,applyToSearch,write,read,dateRange,predicate,normalizeType,inferType,countSubreddits,mergeCounts,dateLabel,dateShort,subLabel,valueLabels,chipList,renderChips,fitRail,appliedRow,openApplied:openRailList,appliedCount:container=>appliedPills(container).length,pill,parsedElement,menuOption,markChecked,plainContext,sectionLabel,typeOptions,submenuHeader,subredditPanel,communityIcon,loadIcon,svgIcon,iconNames,subName,pastFeedStart,toFeedStart,keepFeedStart});
+  /* Paced native paging under a filter (docs/feed-controls-ux-plan.md §17). Reddit loads its next page when its pager
+     comes near the viewport. Filtered-out cards take no space, so a page that adds little leaves the next pager in view
+     and Reddit loads again at once, page after page, while the reader does nothing. Here a reader's move toward the end
+     (wheel, touch, paging keys, scrolling down) near the end allows `budget` pages; each page that arrives uses one, and
+     none follows another sooner than `gapMs`. With none left, `attr` on the scope hides its pager (CSS), so Reddit's
+     observer has nothing to see. If the end of the feed is on screen and the reader stays still, one more page comes
+     after 1, 2, 4 and 8 s, then it waits for the reader. Pages that bring a screen of matches push the pager away
+     exactly as on Reddit. `scope()` is the element holding the pager; `active()` says whether a filter hides cards. */
+  function createPagerPacer({win=globalThis.window,scope,active,budget=2,gapMs=700,attr='data-rt-filter-paced',near=1.5,idleRefills=4,idleMs=1000}={}){
+    let left=budget,last=-Infinity,gapTimer=0,idleTimer=0,dead=false,checkedAt=-Infinity,refills=0,lastY=win.scrollY || 0;
+    const now=()=>win.performance?.now?.() ?? Date.now(),height=()=>win.innerHeight || 800;
+    const bottom=()=>{const el=scope();return el?.isConnected?el.getBoundingClientRect().bottom:Infinity;};
+    const stop=()=>{clearTimeout(gapTimer);clearTimeout(idleTimer);gapTimer=idleTimer=0;};
+    // Cheap enough for every filter pass: layout is read only when the idle timer fires.
+    const sync=()=>{
+      const el=scope();if(!el)return;
+      if(dead || !active()){stop();left=budget;refills=0;el.removeAttribute(attr);return;}
+      const gap=gapMs-(now()-last),wait=left<=0 || gap>0;
+      if(el.hasAttribute(attr)!==wait)el.toggleAttribute(attr,wait);
+      if(left>0 && gap>0 && !gapTimer)gapTimer=win.setTimeout(()=>{gapTimer=0;sync();},gap+5);
+      if(left<=0 && refills<idleRefills && !idleTimer)idleTimer=win.setTimeout(()=>{idleTimer=0;if(dead || left>0 || !active() || bottom()>height())return;refills++;left=1;sync();},idleMs*2**refills);
+    };
+    const ask=event=>{
+      if(dead || !active())return;
+      if(event.type==='wheel' && !(event.deltaY>0))return;
+      if(event.type==='keydown' && (!['PageDown','End',' ','ArrowDown'].includes(event.key) || event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;
+      if(event.type==='scroll'){const y=win.scrollY || 0,down=y>lastY;lastY=y;if(!down)return;}
+      if(left>=budget && refills===0)return;
+      const t=now();if(t-checkedAt<150)return;checkedAt=t;
+      if(bottom()>height()*(1+near))return;
+      clearTimeout(idleTimer);idleTimer=0;left=budget;refills=0;sync();
+    };
+    const types=['wheel','touchmove','keydown','scroll'];
+    for(const type of types)win.addEventListener(type,ask,{capture:true,passive:true});
+    return Object.freeze({
+      // A new native page arrived (call it in the mutation callback that sees it, before Reddit's observer runs again).
+      page(){if(dead || !active())return;left=Math.max(0,left-1);last=now();sync();},
+      sync,
+      get left(){return left;},
+      destroy(){dead=true;stop();for(const type of types)win.removeEventListener(type,ask,{capture:true});scope()?.removeAttribute(attr);}
+    });
+  }
+  globalThis.RTFeedFilters=Object.freeze({createPagerPacer,params:Object.freeze({...params}),types,typeLabels,typeIcons,typeSections,presets,hourPreset,allPresets,sorts,maxSubreddits,empty,clone,parse,serialize,isActive,equal,applyToSearch,write,read,dateRange,predicate,normalizeType,inferType,countSubreddits,mergeCounts,dateLabel,dateShort,subLabel,valueLabels,chipList,renderChips,fitRail,appliedRow,openApplied:openRailList,appliedCount:container=>appliedPills(container).length,pill,parsedElement,menuOption,markChecked,plainContext,sectionLabel,typeOptions,submenuHeader,subredditPanel,communityIcon,loadIcon,svgIcon,iconNames,subName,pastFeedStart,toFeedStart,keepFeedStart});
 })();
