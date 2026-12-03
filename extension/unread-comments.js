@@ -2170,7 +2170,7 @@
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
         } catch { return {}; }
       };

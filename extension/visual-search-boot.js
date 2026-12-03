@@ -59,8 +59,8 @@
     return btn;
   }
   const HOSTS = 'reddit-search-large, reddit-search-small, prominent-search';
-  function attach() {
-    for (const host of document.querySelectorAll(HOSTS)) {
+  function attach(hosts=document.querySelectorAll(HOSTS)) {
+    for (const host of hosts) {
       const root = host.shadowRoot || host;
       const field = root.querySelector?.('faceplate-search-input[name="q"]');
       if (field) {
@@ -84,33 +84,49 @@
       for (const root of [host.shadowRoot, host]) root?.querySelectorAll?.('[data-rt-ui="visual-search-trigger"]').forEach(el => el.remove());
     }
   }
-  // Coalesce DOM mutations into one microtask + frame check so rapid taps/input clears never thrash shadow-root queries.
-  let queued = false, microQueued = false, observer = null;
-  const watched = new WeakSet();
-  const check = () => {
-    queued = false;
-    microQueued = false;
-    if (!lens.on) return;
-    for (const host of document.querySelectorAll(HOSTS)) {
-      if (host.shadowRoot && !watched.has(host.shadowRoot)) { watched.add(host.shadowRoot); observer?.observe(host.shadowRoot, { childList: true, subtree: true }); }
+  let frame=0,timer=0,observer=null;
+  let watched=new WeakSet();
+  const check=()=>{
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;
+    clearTimeout(timer);
+    timer=0;
+    if(!lens.on)return;
+    const hosts=document.querySelectorAll(HOSTS);
+    for(const host of hosts)if(host.shadowRoot && !watched.has(host.shadowRoot)){
+      watched.add(host.shadowRoot);
+      observer?.observe(host.shadowRoot,{childList:true,subtree:true});
     }
-    attach();
+    attach(hosts);
   };
-  const schedule = () => {
-    if (!microQueued) { microQueued = true; queueMicrotask(check); }
-    if (!queued) { queued = true; requestAnimationFrame(check); }
+  const schedule=()=>{
+    if(frame || timer)return;
+    if(document.hidden)timer=setTimeout(check,0);
+    else frame=requestAnimationFrame(check);
   };
-  const lens = globalThis.RTVisualLens = {
-    on: false, pending: null, attach, detach, icon: lensIcon,
-    set(enabled) {
-      lens.on = Boolean(enabled);
-      if (!lens.on) { detach(); observer?.disconnect(); observer = null; return; }
-      if (!observer && typeof MutationObserver === 'function') {
-        observer = new MutationObserver(schedule);
-        observer.observe(document.documentElement || document, { childList: true, subtree: true });
+  const isTrigger=node=>node.matches?.('[data-rt-ui="visual-search-trigger"]');
+  const concern=record=>{
+    const target=record.target;
+    if(target.getRootNode?.().host?.matches(HOSTS) || target.closest?.(HOSTS)){
+      return record.removedNodes.length>0 || [...record.addedNodes].some(node=>!isTrigger(node));
+    }
+    return [...record.addedNodes].some(node=>node.matches?.(HOSTS) || node.firstElementChild && node.querySelector(HOSTS));
+  };
+  const lens=globalThis.RTVisualLens={
+    on:false,pending:null,attach,detach,icon:lensIcon,
+    set(enabled){
+      enabled=Boolean(enabled);
+      if(lens.on===enabled)return;
+      lens.on=enabled;
+      if(!enabled){
+        observer?.disconnect();observer=null;watched=new WeakSet();
+        check();detach();
+        return;
       }
+      observer=new MutationObserver(records=>{if(records.some(concern))schedule();});
+      observer.observe(document,{childList:true,subtree:true});
       check();
-      if (!queued) { queued = true; requestAnimationFrame(check); }
+      schedule(); // Native shadow roots may hydrate after their host connects.
     }
   };
   if (enabledInSession()) lens.set(true);
@@ -118,7 +134,7 @@
   else {
     try {
       const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
-      Promise.resolve(runtime?.sendMessage?.({ scope: 'rt-posts', action: 'get-settings' })).then(res => {
+      Promise.resolve((globalThis.RTCore?.settings.getResponse() || runtime?.sendMessage?.({ scope: 'rt-posts', action: 'get-settings' }))).then(res => {
         if (res?.ok && res.settings?.visualSearch === true && !globalThis.RTVisualSearchInstance) lens.set(true);
       }, () => {});
     } catch {}

@@ -39,39 +39,30 @@
       Array.prototype.every.call(removedNodes,node=>node.matches?.(overlay));
   }
 
-  // Coalesced placement recalculation so dynamic extension rows never clip below viewport.
-  let resizeFrame=0;
-  function scheduleResize(){
-    if(resizeFrame)return;
-    const raf=globalThis.requestAnimationFrame || (fn=>setTimeout(fn,0));
-    resizeFrame=raf(()=>{
-      resizeFrame=0;
-      try{window.dispatchEvent(new Event('resize'));}catch{}
-    });
-  }
-
-  // Inject viewport fallback clamp into Reddit's shadow-DOM overflow menu dropdown.
+  const clampCss='faceplate-menu, rpl-dropdown [slot="content"], [role="menu"] { max-height: calc(100vh - 80px) !important; overflow-y: auto !important; overscroll-behavior: contain; }';
+  let clampSheet;
   function clampMenu(menu){
-    if(!menu)return;
-    const root=menu.shadowRoot;
-    if(root && !root.querySelector('style[data-rt-menu-clamp]')){
-      const style=document.createElement('style');
-      style.dataset.rtMenuClamp='true';
-      style.textContent='faceplate-menu, rpl-dropdown [slot="content"], [role="menu"] { max-height: calc(100vh - 80px) !important; overflow-y: auto !important; overscroll-behavior: contain; }';
-      root.append(style);
-    }
+    const root=menu?.shadowRoot;
+    if(!root)return;
+    try{
+      if(typeof CSSStyleSheet?.prototype.replaceSync==='function' && Array.isArray(root.adoptedStyleSheets)){
+        if(!clampSheet){clampSheet=new CSSStyleSheet();clampSheet.replaceSync(clampCss);}
+        if(!root.adoptedStyleSheets.includes(clampSheet))root.adoptedStyleSheets=[...root.adoptedStyleSheets,clampSheet];
+        return;
+      }
+    }catch{}
+    if(root.querySelector('style[data-rt-menu-clamp]'))return;
+    const style=document.createElement('style');
+    style.dataset.rtMenuClamp='true';
+    style.textContent=clampCss;
+    root.append(style);
   }
-  function menuIsOpen(node){
-    const menu=node?.closest?.(inline) || (node?.matches?.(inline)?node:null);
-    if(menu){
-      if(menu.querySelector('button[aria-expanded="true"]'))return true;
-      if(menu.shadowRoot?.querySelector('[open], [aria-expanded="true"]'))return true;
-    }
-    return Boolean(node?.closest?.(sheet));
+  function menuIsOpen(menu){
+    return Boolean(menu.querySelector('button[aria-expanded="true"]') ||
+      menu.shadowRoot?.querySelector('[open], [aria-expanded="true"]'));
   }
   function prepareOpen(menu){
-    clampMenu(menu);
-    scheduleResize();
+    if(menu?.querySelector('[data-rt-menu-action], [data-rt-menu-group="trigger"]'))clampMenu(menu);
   }
 
   // Where Reddit's open ⋯ menu stands (its panel, in the button's shadow root), read before it closes: a list that
@@ -209,7 +200,15 @@
       const next=event.key==='Home'?0:event.key==='End'?list.length-1:i<0?(event.key==='ArrowUp'?list.length-1:0):(i+(event.key==='ArrowUp'?-1:1)+list.length)%list.length;
       list[next]?.focus({preventScroll:true});
     };
-    const onReposition=()=>{if(!trigger.isConnected)closeSubmenu(false);else positionFlyout(row,panel);};
+    const onReposition=()=>{
+      const state=activeSubmenu;
+      if(state?.panel!==panel || state.frame)return;
+      state.frame=requestAnimationFrame(()=>{
+        state.frame=0;
+        if(activeSubmenu!==state)return;
+        if(!trigger.isConnected)closeSubmenu(false);else positionFlyout(row,panel);
+      });
+    };
     panel.addEventListener('pointerenter',()=>{if(activeSubmenu?.panel===panel)clearTimeout(activeSubmenu.hoverTimer);});
     panel.addEventListener('pointerleave',()=>{if(activeSubmenu?.panel===panel)activeSubmenu.hoverTimer=setTimeout(()=>closeSubmenu(false),220);});
     activeSubmenu={trigger,row,bucket,panel,hidden:[],onOutside,onKeydown,onReposition,hoverTimer:0};
@@ -276,7 +275,6 @@
     const slot=target.matches?.('[slot="devvit-context-actions"]')?target:target.querySelector?.(':scope > [slot="devvit-context-actions"]');
     if(!slot)return;
     const menu=slot.closest?.(inline);
-    if(menu)clampMenu(menu);
     const {trigger,bucket,ordered:found}=collectActions(slot);
     // Always the same order, whichever feature added its row first.
     const rank=item=>{const at=ORDER.indexOf(item.dataset.rtMenuAction || '');return at<0?ORDER.length:at;};
@@ -296,7 +294,7 @@
       for(const item of ordered)slot.append(item);
       trigger.remove();
     }
-    if(menuIsOpen(slot))scheduleResize();
+    if(menu && ordered.length && menuIsOpen(menu))clampMenu(menu);
   }
 
   function retainAction(portal,selector){
@@ -318,13 +316,16 @@
     reconcile(keep);
   }
 
-  document.addEventListener('pointerdown',event=>{
+  function prepareFromEvent(event){
+    if(event.type==='keydown' && event.key!=='Enter' && event.key!==' ')return;
     const menu=event.composedPath?.().find(node=>node?.tagName==='SHREDDIT-POST-OVERFLOW-MENU');
     if(menu)prepareOpen(menu);
-  },true);
+  }
+  document.addEventListener('pointerdown',prepareFromEvent,true);
+  document.addEventListener('keydown',prepareFromEvent,true);
 
   globalThis.RTPostMenuDOM=Object.freeze({
-    inline,sheet,holds,glyph,panelRect,swallowPress,placeAt,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,scheduleResize,closeSubmenu,
+    inline,sheet,holds,glyph,panelRect,swallowPress,placeAt,isMenuMutation,retainAction,reconcile,clampMenu,prepareOpen,closeSubmenu,
     onlyMenuChanges:records=>records.length>0 && records.every(isMenuMutation)
   });
 })();

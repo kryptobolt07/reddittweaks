@@ -632,23 +632,33 @@
   // The item's own notice paragraph: only the first non-empty paragraph of its own
   // body counts, so user text that is exactly "[removed]" in a later paragraph (or
   // in a nested reply) is never mistaken for Reddit's notice.
+  const itemSelector='shreddit-comment,shreddit-profile-comment,shreddit-post';
+  const isComment=node=>node?.matches?.('shreddit-comment,shreddit-profile-comment');
+  function* ownElements(node,selector,skip=''){
+    const blocked=skip?itemSelector+',#comment-children,[slot="children"],'+skip:itemSelector+',#comment-children,[slot="children"]';
+    const pending=[node?.firstElementChild];
+    while(pending.length){
+      const element=pending.pop();
+      if(!element)continue;
+      if(element.nextElementSibling)pending.push(element.nextElementSibling);
+      if(element.matches(blocked))continue;
+      if(element.matches(selector))yield element;
+      if(element.firstElementChild)pending.push(element.firstElementChild);
+    }
+  }
   function noticeParagraph(node){
-    if(!node?.querySelectorAll)return null;
-    const owner='shreddit-comment,shreddit-profile-comment,shreddit-post';
-    for(const p of node.querySelectorAll('p')){
-      if((p.closest(owner) || node)!==node || p.closest('summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]') || !p.textContent.trim())continue;
-      return noticeStatus(p.textContent)?p:null;
+    for(const p of ownElements(node,'p','summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]')){
+      const text=p.textContent.trim();
+      if(text)return noticeStatus(text)?p:null;
     }
     return null;
   }
-  function domStatus(node){
+  function domStatus(node,paragraph=noticeParagraph(node)){
     if(!node?.querySelectorAll)return '';
     const flag=name=>node.hasAttribute(name) && node.getAttribute(name)!=='false',state=(node.getAttribute('item-state') || '').toLowerCase(),title=noticeStatus(node.getAttribute('post-title'));
-    const owner='shreddit-comment,shreddit-profile-comment,shreddit-post';
-    const notice=noticeStatus(noticeParagraph(node)?.textContent);
-    // Reddit uses the same banner slot for both cases; only its wording differs
-    // ("deleted by the person who originally posted it" vs "removed by the moderators").
-    const bannerText=[...node.querySelectorAll('[slot="post-removed-banner"]')].filter(el=>(el.closest(owner) || node)===node).map(el=>el.textContent.replace(/\s+/g,' ').trim()).join(' ');
+    const notice=noticeStatus(paragraph?.textContent);
+    // The post banner has different wording for author and moderator deletion.
+    const bannerText=isComment(node)?'':[...ownElements(node,'[slot="post-removed-banner"]')].map(el=>el.textContent.replace(/\s+/g,' ').trim()).join(' ');
     const banner=bannerText?(/\bdeleted\b/i.test(bannerText) && !/\bremoved\b/i.test(bannerText)?'deleted':'removed'):'';
     if((flag('deleted') || flag('is-comment-deleted')) && notice!=='removed' || state==='deleted' || notice==='deleted' || title==='deleted' || banner==='deleted')return 'deleted';
     if(flag('removed') || state==='removed' || banner==='removed' || notice==='removed' || title==='removed')return 'removed';
@@ -742,7 +752,9 @@
   function surfaceOn(settings,prefix,surface){
     const key=prefix+surface[0].toUpperCase()+surface.slice(1);
     if(Object.hasOwn(SETTINGS_DEFAULTS,key))return settings?.[key] ?? SETTINGS_DEFAULTS[key];
-    return Object.keys(SETTINGS_DEFAULTS).some(name=>new RegExp('^'+prefix+'(?:Home|Subreddits|Profiles|Search)$').test(name) && (settings?.[name] ?? SETTINGS_DEFAULTS[name]));
+    return ['Home','Subreddits','Profiles','Search'].some(surface=>{
+      const name=prefix+surface;return Object.hasOwn(SETTINGS_DEFAULTS,name) && (settings?.[name] ?? SETTINGS_DEFAULTS[name]);
+    });
   }
-  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
+  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,ownElements,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
 })();

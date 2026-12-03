@@ -1,4 +1,5 @@
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   document.addEventListener('rcs-traffic-request',async event=>{
     let value;try{value=JSON.parse(event.detail);}catch{return;}
     if(typeof value?.id!=='string' || value.id.length>100 || !['traffic-acquire','traffic-renew','traffic-release','traffic-cooldown'].includes(value.action))return;

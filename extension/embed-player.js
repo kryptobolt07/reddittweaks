@@ -2,7 +2,9 @@
 (() => {
   'use strict';
   const {redditOrigins,wrapperOrigin,playerOrigin}=globalThis.RTEmbedHosts;
-  if(window.parent===window || !playerOrigin(location.href))return;
+  const ancestors=location.ancestorOrigins,top=ancestors?.length?ancestors[ancestors.length-1]:'';
+  if(window.parent===window || !playerOrigin(location.href) ||
+    ancestors?.length && !redditOrigins.includes(top))return;
   const wrapper=location.origin===wrapperOrigin;
   const parents=window.parent===window.top?redditOrigins:[wrapperOrigin];
   // The worker checks the browser-supplied tab URL and returns {authorized, holdFeed} (or bare true in unit tests).
@@ -38,7 +40,6 @@
   // A player that starts by itself (RedGIFs) waits on its first frame until the Reddit page says play or pause, so an
   // idle feed card shows the real first frame instead of an image or a blank box. Without an answer within 3 s — or
   // immediately when holdFeed is false (passive default) — it plays as it would have; viewer input is never held back.
-  const ancestors=location.ancestorOrigins,top=ancestors?.length?ancestors[ancestors.length-1]:'';
   let eligible=ancestors?redditOrigins.includes(top):true,acted=false,instructed=false,heldOnce=false,soundRevision=0;
   // YouTube's embed UI (ytdVolumeControlsMuteIconButton) draws the unmuted speaker icon while a muted video is still
   // loading/buffering and flips to the muted icon only after playback starts (measured in Chrome 2026-12-03). Calling

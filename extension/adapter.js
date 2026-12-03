@@ -1,5 +1,6 @@
 /* DOM adapter: deliberately scoped to Reddit's chat custom elements. */
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   const selectors = {
     list: 'rs-rooms-nav, rs-room-list, rs-room-list-panel, [data-testid="chat-room-list"]',
     row: 'rs-rooms-nav-room, rs-room-list-item, [data-testid="chat-room-list-item"]',

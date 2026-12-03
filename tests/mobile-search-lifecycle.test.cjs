@@ -9,7 +9,7 @@ async function setup(t,{detach=false,resize=false}={}){
   w.TextEncoder=TextEncoder;w.HTMLElement.prototype.scrollIntoView=function(){};
   if(resize)w.ResizeObserver=class{constructor(callback){this.callback=callback;this.targets=new Set();}observe(target){this.targets.add(target);}unobserve(target){this.targets.delete(target);}disconnect(){this.targets.clear();}};
   const load=file=>w.eval(fs.readFileSync(path.join(__dirname,'..',file),'utf8'));
-  for(const file of ['search-core','adapter','date-picker','message-store'])load('extension/'+file+'.js');load('demo/fixture.js');
+  for(const file of ['search-core','adapter','date-picker','message-store-shared','message-store'])load('extension/'+file+'.js');load('demo/fixture.js');
   const api=w.ChatFixture.build(w.document.body),parent=api.nav.parentNode,records=w.ChatFixture.conversations.map(record=>({...record,type:'direct',timestamp:1791432000000}));
   const store=new w.RCSMessageStore.Store({indexedDB:null});let owner='@t2_me:reddit.com';
   for(const [roomId,events]of api.remoteMessages)await store.ingest({owner,roomId,events});

@@ -759,14 +759,19 @@
     loadIcons(rules.filter(rule => rule.kind === 'subreddit').map(rule => rule.pattern));
   }
 
+  let ready;
   async function loadRules() {
     if (!listEl) return;
     const res = await sendMutes({ action: 'get' });
     if (res?.ok && res.store) {
       currentStore = res.store;
       renderRules();
+      return true;
     }
+    return false;
   }
+
+  const open=()=>ready ||= loadRules().then(loaded=>{if(!loaded)ready=null;});
 
   async function handleSaveRule() {
     const kind = kindView?.value || 'keyword';
@@ -938,9 +943,9 @@
     }
   });
 
-  globalThis.RTPopupMutes = Object.freeze({ reload: loadRules, closeMenus: closeAllMuteMenus });
+  globalThis.RTPopupMutes = Object.freeze({ open, reload: loadRules, closeMenus: closeAllMuteMenus });
 
   initSubPicker();
   syncFormVisibility();
-  loadRules();
+  if(document.getElementById('mute-rules-drawer')?.dataset.open==='true')open();
 })();

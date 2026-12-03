@@ -1008,7 +1008,7 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
    over the card steps aside so the text itself is under the pointer. */
 html:is([data-rt-text-selecting],[data-rt-text-selected]) :is(a[slot="full-post-link"],shreddit-profile-comment a.absolute.inset-0,[data-testid^="search-"] a.absolute.inset-0){pointer-events:none!important}
 html:is([data-rt-text-selecting],[data-rt-text-selected]) a[slot="text-body"]{pointer-events:auto!important}
-html[data-rt-text-selecting],html[data-rt-text-selecting] *{cursor:text!important}
+html[data-rt-text-selecting]{cursor:text!important}
 /* A new profile tab strip, until it is scrolled to where the old one was (post-discovery.js, syncTabStrip). */
 #profile-feed-tabgroup[data-rt-strip-placing]{visibility:hidden}
 /* The ⋯ menu: the extension's rows (and other apps') after Reddit's own, below a hairline. */

@@ -146,3 +146,7 @@ When the existing raffle is unverified and the Reddit account is the post's auth
 ### Opening the rules dialog
 
 Selecting the raffle row shows its loading skeleton before Chrome activates the modal. The modal opens with the post title, Close, and a loading skeleton in the same tab. The rules replace the skeleton in that same modal after paint, and the first screen keeps focus on its heading. Close and Escape cancel a pending open. Opening the modal checks Raffler status but does not scan comments. Hover, focus and press share a pending status request and update each menu row only when its text changes.
+
+## Performance update (2026-12-03)
+
+A disabled raffle has no post-menu mutation observer or pointer handlers. When enabled, checks follow changed menus. Closing a draw disconnects its excerpt measurement.

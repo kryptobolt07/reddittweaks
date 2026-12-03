@@ -323,14 +323,14 @@ test('archive profile reads support the dedicated Removed list shell without ope
 
 test('cache-broker reports rt-embed-player holdFeed from embedStart and gates chat indexing on chatSearch while preserving stats and clear',async()=>{
  const {indexedDB,IDBKeyRange}=require('fake-indexeddb');
- const listeners=[],localStore={},sessionStore={};let granted=true;
+ const listeners=[],changes=[],localStore={},sessionStore={};let granted=true;
  const ctx=vm.createContext({
   URL,AbortController,Date,console,setTimeout,clearTimeout,TextEncoder,TextDecoder,indexedDB,IDBKeyRange,crypto,
   importScripts(...files){for(const file of files)vm.runInContext(fs.readFileSync('extension/'+file,'utf8'),ctx);},
   chrome:{
    runtime:{id:'own',getURL:p=>'chrome-extension://own/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listeners.push(fn);}}},
    storage:{
-    onChanged:{addListener(){}},
+    onChanged:{addListener(fn){changes.push(fn);}},
     local:{setAccessLevel(){},async get(keys){if(keys==null)return {...localStore};if(typeof keys==='string')return {[keys]:localStore[keys]};const out={};for(const k of keys)out[k]=localStore[k];return out;},async set(values){Object.assign(localStore,values);},async remove(keys){for(const k of Array.isArray(keys)?keys:[keys])delete localStore[k];}},
     session:{async get(keys){if(keys==null)return {...sessionStore};if(typeof keys==='string')return {[keys]:sessionStore[keys]};const out={};for(const k of keys)out[k]=sessionStore[k];return out;},async set(values){Object.assign(sessionStore,values);},async remove(keys){for(const k of Array.isArray(keys)?keys:[keys])delete sessionStore[k];}}
    },
@@ -348,27 +348,28 @@ test('cache-broker reports rt-embed-player holdFeed from embedStart and gates ch
   }
   resolve(undefined);
  });
+ const setSettings=newValue=>{localStore['rt-settings-v1']=newValue;for(const fn of changes)fn({'rt-settings-v1':{newValue}},'local');};
  // 1. rt-embed-player holdFeed reflects embedStart !== 'default'
  const embedSender={id:'own',frameId:2,url:'https://www.redgifs.com/ifr/demo',tab:{url:'https://www.reddit.com/r/test/'}};
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},embedSender))),{authorized:true,holdFeed:false});
- localStore['rt-settings-v1']={embedStart:'play'};
+ setSettings({embedStart:'play'});
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},embedSender))),{authorized:true,holdFeed:true});
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},{...embedSender,tab:{url:'https://evil.test/'}}))),{authorized:false,holdFeed:false});
  granted=false;
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},embedSender))),{authorized:false,holdFeed:false},'a script left in a running player may not act without access');
  granted=true;
  // Stay paused for a post opened directly also holds a self-starting player from document start.
- localStore['rt-settings-v1']={videoDirectOpen:'paused'};
+ setSettings({videoDirectOpen:'paused'});
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},embedSender))),{authorized:true,holdFeed:true});
- localStore['rt-settings-v1']={videoDirectOpen:'muted'};
+ setSettings({videoDirectOpen:'muted'});
  assert.deepEqual(JSON.parse(JSON.stringify(await dispatch({scope:'rt-embed-player'},embedSender))),{authorized:true,holdFeed:false});
- localStore['rt-settings-v1']={embedStart:'play'};
+ setSettings({embedStart:'play'});
  // 2. chatSearch: false blocks chat writes while keeping stats and clear available
  const owner='@alice:reddit.com',redditSender={id:'own',frameId:0,url:'https://www.reddit.com/chat/',tab:{id:1,url:'https://www.reddit.com/chat/'}},popupSender={id:'own',frameId:0,url:'chrome-extension://own/popup.html'};
- localStore['rt-settings-v1']={chatSearch:true};
+ setSettings({chatSearch:true});
  const saved=await dispatch({scope:'rcs-messages',action:'ingest',owner,roomId:'!r:reddit.com',events:[{event_id:'$1',room_id:'!r:reddit.com',type:'m.room.message',sender:owner,origin_server_ts:1000,content:{body:'hello'}}]},redditSender);
  assert.equal(saved.ok,true);assert.equal(saved.changed,true);
- localStore['rt-settings-v1']={chatSearch:false};
+ setSettings({chatSearch:false});
  const blocked=await dispatch({scope:'rcs-messages',action:'ingest',owner,roomId:'!r:reddit.com',events:[{event_id:'$2',room_id:'!r:reddit.com',type:'m.room.message',sender:owner,origin_server_ts:2000,content:{body:'ignored'}}]},redditSender);
  assert.equal(blocked.ok,true);assert.equal(blocked.changed,false);assert.equal(blocked.disabled,true);
  const blockedDir=await dispatch({scope:'rcs-directory',action:'identity-state',owner,states:[]},redditSender);

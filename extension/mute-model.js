@@ -326,7 +326,7 @@
     }
     if (rule.matchMode === 'contains') {
       const needle = rule.caseSensitive ? rule.pattern : rule.pattern.toLowerCase();
-      return text => (rule.caseSensitive ? text : text.toLowerCase()).includes(needle);
+      return (text,lower) => (rule.caseSensitive ? text : lower).includes(needle);
     }
     const rx = buildWordRegex(rule.pattern, rule.caseSensitive);
     return text => rx.test(text);
@@ -335,7 +335,10 @@
   function compileRules(store, now = Date.now()) {
     const normalized = normalizeStore(store, { pruneExpired: true, now });
     const allowlist = new Set(normalized.allowlistSubreddits);
-    const active = [];
+    const active = [],postChecks=[],commentChecks=[];
+    const postExact={user:new Map(),subreddit:new Map(),domain:new Map()};
+    const commentExact={user:new Map(),subreddit:new Map()};
+    let hasCommentBodyRules=false,hasFlairRules=false,needsFold=false;
     for (const rule of normalized.rules) {
       if (!rule.enabled) continue;
       const subSet = rule.subreddits.length ? new Set(rule.subreddits) : null;
@@ -346,21 +349,40 @@
         if (!testText) continue;
         testUnless = compileUnlessMatcher(rule.unless, rule.caseSensitive);
       }
-      active.push({
-        rule,
-        subSet,
-        targets: new Set(rule.targets),
-        testText,
-        testUnless
-      });
+      const item={rule,subSet,targets:new Set(rule.targets),testText,testUnless,order:active.length};
+      active.push(item);
+      const exact=rule.scope==='everywhere';
+      const onPosts=rule.kind==='domain' || rule.kind==='flair' || item.targets.has('title') || item.targets.has('body');
+      const onComments=item.targets.has('comment') && ['user','subreddit','keyword'].includes(rule.kind);
+      if(onPosts){
+        const index=exact && postExact[rule.kind];
+        if(index && (rule.kind==='domain' || item.targets.has('title'))){
+          if(!index.has(rule.pattern))index.set(rule.pattern,item);
+        }else postChecks.push(item);
+      }
+      if(onComments){
+        const index=exact && commentExact[rule.kind];
+        if(index){
+          if(!index.has(rule.pattern))index.set(rule.pattern,item);
+        }else commentChecks.push(item);
+      }
+      hasCommentBodyRules ||= onComments && rule.kind==='keyword';
+      hasFlairRules ||= onPosts && rule.kind==='flair';
+      needsFold ||= Boolean(testText && rule.matchMode==='contains' && !rule.caseSensitive);
     }
-    return { allowlist, active, totalActive: active.length };
+    const hasCommentRules=commentChecks.length>0 || commentExact.user.size>0 || commentExact.subreddit.size>0;
+    return {allowlist,active,totalActive:active.length,postChecks,postExact,commentChecks,commentExact,hasCommentRules,hasCommentBodyRules,hasFlairRules,needsFold};
   }
 
-  function scopeAllows(compiledRule, subreddit) {
+  const firstOf=(a,b)=>!a || b && b.order<a.order?b:a;
+  const hitOf=item=>item?{rule:item.rule,reason:reasonLabel(item.rule)}:null;
+  function matchText(item,text,lower){
+    return text && item.testText(text,lower) && (!item.testUnless || !item.testUnless(text));
+  }
+
+  function scopeAllows(compiledRule, sub) {
     const { scope } = compiledRule.rule;
     if (scope === 'everywhere') return true;
-    const sub = normalizeSubreddit(subreddit);
     if (scope === 'onlyOn') return Boolean(sub && compiledRule.subSet?.has(sub));
     if (scope === 'everywhereBut') return !sub || !compiledRule.subSet?.has(sub);
     return true;
@@ -407,81 +429,50 @@
     const body = includeBody ? String(meta.body || '').slice(0, MAX_SCAN_CHARS) : '';
     const flair = String(meta.flair || '').slice(0, 500);
 
-    for (const item of compiled.active) {
-      const { rule } = item;
-      if (!scopeAllows(item, postSub || ctxSub)) continue;
-
-      if (rule.kind === 'user') {
-        // Their own profile is opened on purpose; hiding all of it would also keep its feed loading forever.
-        if (item.targets.has('title') && author && author === rule.pattern && author !== normalizeUsername(contextUser)) {
-          return { rule, reason: reasonLabel(rule) };
-        }
-        continue;
-      }
-      if (rule.kind === 'subreddit') {
-        if (item.targets.has('title') && postSub && postSub === rule.pattern && postSub !== ctxSub) {
-          return { rule, reason: reasonLabel(rule) };
-        }
-        continue;
-      }
-      if (rule.kind === 'domain') {
-        if (domain && (domain === rule.pattern || domain.endsWith('.' + rule.pattern))) {
-          return { rule, reason: reasonLabel(rule) };
-        }
-        continue;
-      }
-      if (rule.kind === 'flair') {
-        if (flair && item.testText(flair) && (!item.testUnless || !item.testUnless(flair))) {
-          return { rule, reason: reasonLabel(rule) };
-        }
-        continue;
-      }
-      if (rule.kind === 'keyword') {
-        if (item.targets.has('title') && title && item.testText(title)) {
-          if (!item.testUnless || !item.testUnless(title)) {
-            return { rule, reason: reasonLabel(rule) };
-          }
-        }
-        if (includeBody && item.targets.has('body') && body && item.testText(body)) {
-          if (!item.testUnless || !item.testUnless(body)) {
-            return { rule, reason: reasonLabel(rule) };
-          }
-        }
-      }
+    const own=normalizeUsername(contextUser);
+    const {postExact,postChecks,needsFold}=compiled;
+    let exact=firstOf(author!==own && postExact.user.get(author),postSub!==ctxSub && postExact.subreddit.get(postSub));
+    for(let suffix=domain;suffix;){
+      exact=firstOf(exact,postExact.domain.get(suffix));
+      const dot=suffix.indexOf('.');
+      if(dot<0)break;
+      suffix=suffix.slice(dot+1);
     }
-    return null;
+    const lowerTitle=needsFold?title.toLowerCase():title;
+    const lowerBody=needsFold?body.toLowerCase():body;
+    const lowerFlair=needsFold?flair.toLowerCase():flair;
+    for(const item of postChecks){
+      if(exact && exact.order<item.order)break;
+      const {rule,targets}=item;
+      if(!scopeAllows(item,postSub || ctxSub))continue;
+      if(rule.kind==='user' && targets.has('title') && author===rule.pattern && author!==own ||
+        rule.kind==='subreddit' && targets.has('title') && postSub===rule.pattern && postSub!==ctxSub ||
+        rule.kind==='domain' && (domain===rule.pattern || domain.endsWith('.'+rule.pattern)) ||
+        rule.kind==='flair' && matchText(item,flair,lowerFlair) ||
+        rule.kind==='keyword' && (targets.has('title') && matchText(item,title,lowerTitle) ||
+          includeBody && targets.has('body') && matchText(item,body,lowerBody)))return hitOf(item);
+    }
+    return hitOf(exact);
   }
 
   function matchComment(compiled, meta, { contextSubreddit = '', contextUser = '' } = {}) {
-    if (!compiled?.active?.length || !meta) return null;
-    const sub = normalizeSubreddit(meta.subreddit || contextSubreddit);
-    if (sub && compiled.allowlist.has(sub)) return null;
-
-    const author = normalizeUsername(meta.author || '');
-    const body = String(meta.body || '').slice(0, MAX_SCAN_CHARS);
-
-    for (const item of compiled.active) {
-      const { rule } = item;
-      if (!item.targets.has('comment')) continue;
-      if (!scopeAllows(item, sub)) continue;
-
-      if (rule.kind === 'user') {
-        if (author && author === rule.pattern && author !== normalizeUsername(contextUser)) return { rule, reason: reasonLabel(rule) };
-        continue;
-      }
-      if (rule.kind === 'subreddit') {
-        if (sub && sub === rule.pattern && sub !== normalizeSubreddit(contextSubreddit)) return { rule, reason: reasonLabel(rule) };
-        continue;
-      }
-      if (rule.kind === 'keyword') {
-        if (body && item.testText(body)) {
-          if (!item.testUnless || !item.testUnless(body)) {
-            return { rule, reason: reasonLabel(rule) };
-          }
-        }
-      }
+    if(!compiled?.hasCommentRules || !meta)return null;
+    const ctxSub=normalizeSubreddit(contextSubreddit),sub=normalizeSubreddit(meta.subreddit || contextSubreddit);
+    if(sub && compiled.allowlist.has(sub))return null;
+    const author=normalizeUsername(meta.author || ''),own=normalizeUsername(contextUser);
+    const {commentExact,commentChecks,hasCommentBodyRules,needsFold}=compiled;
+    const exact=firstOf(author!==own && commentExact.user.get(author),sub!==ctxSub && commentExact.subreddit.get(sub));
+    const body=hasCommentBodyRules?String(meta.body || '').slice(0,MAX_SCAN_CHARS):'';
+    const lower=needsFold?body.toLowerCase():body;
+    for(const item of commentChecks){
+      if(exact && exact.order<item.order)break;
+      const {rule}=item;
+      if(!scopeAllows(item,sub))continue;
+      if(rule.kind==='user' && author===rule.pattern && author!==own ||
+        rule.kind==='subreddit' && sub===rule.pattern && sub!==ctxSub ||
+        rule.kind==='keyword' && matchText(item,body,lower))return hitOf(item);
     }
-    return null;
+    return hitOf(exact);
   }
 
   // Import RES filteReddit JSON backup (.resbackup or extracted filteReddit section).

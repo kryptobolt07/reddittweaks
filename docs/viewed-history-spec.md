@@ -88,3 +88,7 @@ Measured: `recent-posts[user-id][recent-post-ids]`, rows in `[slot="posts"]` (ea
 | R7 | History off, Recent Posts on | Kept and shown there only; at 20 History is Reddit's own |
 
 Limits: Reddit shows no Recent Posts on phones or when its own list is empty, so neither do we. Counts are as of the view.
+
+## Performance update (2026-12-03)
+
+The History recorder observes post hydration only while a visit is pending. After it records the visit, it watches the active Reddit account marker and route changes for the next visit.

@@ -22,11 +22,21 @@
   const GO_HOME = /^(?:no,?\s*)?(?:take me (?:to )?home|go home)$/i;
   const BROWSER = /^(?:google chrome|chrome|firefox|samsung internet|web browser|browser)$/i;
   const BUTTON = 'button, [role="button"], a[href]';
+  const OBSERVER_ATTRS = ['open', 'blocking', 'dialog-id', 'blurred', 'reason', 'role', 'aria-modal', 'aria-label', 'aria-hidden', 'hidden', 'disabled', 'aria-disabled', 'data-testid', 'bundlename'];
   const handled = new WeakSet();
-  const observed = new WeakSet();
+  let observed = new WeakSet();
+  const clearedDialogs = new WeakSet();
   const pendingPromotions = new WeakSet();
   let hideMatureOverlay;
   let revealNsfwPostMedia = false;
+  let observingDoc = false;
+  const pendingDialogs = new Set();
+  const pendingScans = new Set();
+  let flushQueued = false;
+  let flushFrame = 0;
+
+  const anyEnabled = () => hideMatureOverlay === true || revealNsfwPostMedia === true;
+  const isExtensionUi = node => Boolean(node?.closest?.('[data-rt-ui]') || node?.getRootNode?.()?.host?.closest?.('[data-rt-ui]'));
 
   function normalized(value) {
     return (value || '').replace(/[\s\u00a0]+/g, ' ').trim().replace(/[.!?]+$/, '');
@@ -118,7 +128,7 @@
   }
 
   function inspect(dialog) {
-    if (handled.has(dialog) || !dialog.isConnected) return;
+    if (!anyEnabled() || handled.has(dialog) || !dialog.isConnected || isExtensionUi(dialog)) return;
     if (dialog.matches(APP_ONLY)) {
       // Disconnect the promotion owner before its asynchronous showModal can mount the blocking dialog.
       if (hideMatureOverlay === true) removePromo(dialog.parentElement);
@@ -136,7 +146,7 @@
       revealPostMedia(dialog);
       return;
     }
-    if (hideMatureOverlay !== true) return;
+    if (hideMatureOverlay !== true || clearedDialogs.has(dialog)) return;
     if (dialog.shadowRoot) observe(dialog.shadowRoot);
     const roots = dialog.shadowRoot ? [dialog, dialog.shadowRoot] : [dialog];
     const allRoots = [...roots];
@@ -146,7 +156,8 @@
     const title = normalized(dialog.getAttribute('aria-label'));
     const allHeadings = allRoots.flatMap(root => [...root.querySelectorAll(HEADING)]);
     const allButtons = allRoots.flatMap(root => [...root.querySelectorAll(BUTTON)]);
-    if ((UNREVIEWED_TITLE.test(title) || allHeadings.some(node => UNREVIEWED_TITLE.test(label(node)))) &&
+    const isUnreviewed = UNREVIEWED_TITLE.test(title) || allHeadings.some(node => UNREVIEWED_TITLE.test(label(node)));
+    if (isUnreviewed &&
       allButtons.some(button => APP.test(label(button)) && !WEB.test(label(button))) &&
       !allButtons.some(button => WEB.test(label(button))) &&
       (dialog.hasAttribute('blocking') || allButtons.some(button => GO_HOME.test(label(button))) || allRoots.some(root => root.querySelector(APP_LINK)))) {
@@ -157,7 +168,14 @@
       return;
     }
     const headings = roots.flatMap(root => [...root.querySelectorAll(HEADING)]);
-    if (!TITLE.test(title) && !headings.some(node => TITLE.test(label(node)))) return;
+    const isPromoTitle = TITLE.test(title) || headings.some(node => TITLE.test(label(node)));
+    if (!isPromoTitle) {
+      // Cache non-promo dialogs (e.g. search modal) once hydrated and visible so typing does not re-scan them.
+      if (!isUnreviewed && visible(dialog) && (allHeadings.length || allButtons.length || roots.some(root => root.querySelector('input, textarea, form')))) {
+        clearedDialogs.add(dialog);
+      }
+      return;
+    }
     const buttons = roots.flatMap(root => [...root.querySelectorAll(BUTTON)]);
     if (!buttons.some(button => APP.test(label(button)) && !WEB.test(label(button)))) return;
     const browser = buttons.find(button => safeAction(button) &&
@@ -169,30 +187,90 @@
   }
 
   function scan(root) {
+    if (!anyEnabled() || !root || isExtensionUi(root)) return;
     if (root.matches?.(CANDIDATE)) inspect(root);
     for (const dialog of root.querySelectorAll?.(CANDIDATE) || []) inspect(dialog);
   }
 
+  function flushPending() {
+    flushQueued = false;
+    flushFrame = 0;
+    if (!anyEnabled()) {
+      pendingDialogs.clear();
+      pendingScans.clear();
+      return;
+    }
+    const dialogs = [...pendingDialogs];
+    const scans = [...pendingScans];
+    pendingDialogs.clear();
+    pendingScans.clear();
+    for (const dialog of dialogs) if (dialog.isConnected) inspect(dialog);
+    for (const node of scans) if (node.isConnected) scan(node);
+  }
+
+  function queueFlush() {
+    if (flushQueued) return;
+    flushQueued = true;
+    if (typeof requestAnimationFrame === 'function' && document.visibilityState !== 'hidden') {
+      flushFrame = requestAnimationFrame(flushPending);
+    } else {
+      queueMicrotask(flushPending);
+    }
+  }
+
+  function clearPending() {
+    if (flushFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(flushFrame);
+    flushFrame = 0;
+    flushQueued = false;
+    pendingDialogs.clear();
+    pendingScans.clear();
+  }
+
   const observer = new MutationObserver(records => {
+    if (!anyEnabled()) return;
+    let queued = false;
     for (const record of records) {
       const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      if (target && isExtensionUi(target)) continue;
       const root = record.target.getRootNode();
       const dialog = target?.closest(CANDIDATE) || root.host?.closest?.(CANDIDATE);
-      if (dialog) inspect(dialog);
-      for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) scan(node);
+      if (dialog && !handled.has(dialog)) {
+        if (record.type === 'attributes' && target === dialog) clearedDialogs.delete(dialog);
+        if (!clearedDialogs.has(dialog)) {
+          pendingDialogs.add(dialog);
+          queued = true;
+        }
+      }
+      for (const node of record.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE && !isExtensionUi(node)) {
+          pendingScans.add(node);
+          queued = true;
+        }
+      }
     }
+    if (queued) queueFlush();
   });
 
   function observe(root) {
-    if (observed.has(root)) return;
+    if (!anyEnabled() || observed.has(root)) return;
     observed.add(root);
-    observer.observe(root, {subtree:true, childList:true, characterData:true, attributes:true,
-      attributeFilter:['open', 'blocking', 'dialog-id', 'blurred', 'reason', 'role', 'aria-modal', 'aria-label', 'aria-hidden', 'hidden', 'disabled', 'aria-disabled', 'data-testid', 'bundlename']});
+    observer.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:OBSERVER_ATTRS});
+    if (root === document) observingDoc = true;
     scan(root);
   }
 
-  observe(document);
-  window.addEventListener('pageshow', () => scan(document));
+  function syncObserver() {
+    if (anyEnabled()) {
+      if (!observingDoc) observe(document);
+    } else if (observingDoc) {
+      observer.disconnect();
+      observingDoc = false;
+      observed = new WeakSet();
+      clearPending();
+    }
+  }
+
+  window.addEventListener('pageshow', () => { if (anyEnabled()) scan(document); });
   const revealCurrentPost = () => {
     if (revealNsfwPostMedia) for (const gate of document.querySelectorAll(MEDIA)) inspect(gate);
   };
@@ -200,6 +278,7 @@
     for (const promo of document.querySelectorAll(POST_PROMO)) inspect(promo);
   };
   const refreshPost = () => {
+    if (!anyEnabled()) return;
     refreshPostPromotions();
     revealCurrentPost();
   };
@@ -210,14 +289,18 @@
     const enabled = settings?.hideMatureOverlay !== false;
     const changed = hideMatureOverlay !== enabled;
     hideMatureOverlay = enabled;
-    if (changed) {
-      if (enabled) for (const dialog of document.querySelectorAll(APP_ONLY + ', ' + PAGE_FADE + ', ' + SHEET + ', ' + DIALOG)) inspect(dialog);
-      refreshPostPromotions();
-    }
     const reveal = settings?.revealNsfwPostMedia === true;
-    if (revealNsfwPostMedia === reveal) return;
+    const revealChanged = revealNsfwPostMedia !== reveal;
     revealNsfwPostMedia = reveal;
-    revealCurrentPost();
+    const wasObserving = observingDoc;
+    syncObserver();
+    if (changed) {
+      if (enabled && wasObserving) {
+        for (const dialog of document.querySelectorAll(APP_ONLY + ', ' + PAGE_FADE + ', ' + SHEET + ', ' + DIALOG)) inspect(dialog);
+      }
+      for (const promo of document.querySelectorAll(POST_PROMO)) updatePostPromotion(promo);
+    }
+    if (revealChanged && reveal && wasObserving) revealCurrentPost();
   }
   const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
   if (globalThis.RTCore?.settings) {
@@ -232,7 +315,7 @@
   });
   // The worker owns local storage. Reuse the document-start settings request when present.
   Promise.resolve().then(() => globalThis.RTProfileNoticeGuard?.settings ||
-    runtime.sendMessage({scope:'rt-posts', action:'get-settings'})).then(response => {
+    (globalThis.RTCore?.settings.getResponse() || runtime.sendMessage({scope:'rt-posts', action:'get-settings'}))).then(response => {
     if (hideMatureOverlay === undefined && response?.ok) applyPreferences(response.settings);
   }, () => {});
 })();

@@ -132,7 +132,7 @@ test('malformed stored data is ignored when read',async()=>{
 function broker() {
   const local=storage(),handlers=[];
   const chrome={storage:{local,session:storage()},tabs:{query:async()=>[],sendMessage:async()=>{}},runtime:{id:'test-extension',getURL:path=>'chrome-extension://test-extension/'+path,onMessage:{addListener(fn){handlers.push(fn);}}}};
-  const context=vm.createContext({chrome,crypto:require('node:crypto').webcrypto,Date,Map,Promise,TextEncoder});
+  const context=vm.createContext({chrome,crypto:require('node:crypto').webcrypto,Date,Map,Promise,TextEncoder,setTimeout,clearTimeout});
   context.importScripts=(...files)=>{for(const file of files)vm.runInContext(source('extension/'+file),context);};
   vm.runInContext(source('extension/cache-broker.js'),context);
   const send=(message,from)=>new Promise(resolve=>{for(const handler of handlers)handler({scope:'rcs-messages',...message},from,resolve);});

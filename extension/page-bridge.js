@@ -1,6 +1,7 @@
 /* Runs in Reddit's page world. Narrow read operations reuse its authenticated client.
  * Access tokens, cookies, and arbitrary URLs are never sent across this bridge. */
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   if(window.credentialless===true)return;
   const requestEvent = 'rcs-v2-request';
   const responseEvent = 'rcs-v2-response';
@@ -74,6 +75,7 @@
     }
     return roots;
   }
+  let matrixHint;
   function context() {
     const direct = document.querySelector('rs-app');
     const isShell=element=>element.shadowRoot?.querySelector('#resizable, button[aria-label="Maximize chat view"]');
@@ -82,12 +84,9 @@
     for (const scope of [...(direct ? [direct] : []), ...shells]) roots.push(...descendants(scope, rsHosts, rootSet, hostSet));
     const all = selector => [...new Set(roots.flatMap(root => [...root.querySelectorAll(selector)]))];
     const find = selector => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return undefined; };
-    let matrix = rsHosts.find(host => host.localName === 'rs-matrix-client') || find('rs-matrix-client');
-    if(!matrix){
-      // Older layouts can mount the floating shell below an extra wrapper.
-      for(const shell of document.querySelectorAll('div'))if(!shells.includes(shell) && isShell(shell))roots.push(...descendants(shell, rsHosts, rootSet, hostSet));
-      matrix = rsHosts.find(host => host.localName === 'rs-matrix-client') || find('rs-matrix-client');
-    }
+    const connectedMatrix=matrixHint?.deref();
+    const matrix=rsHosts.find(host=>host.localName==='rs-matrix-client') || find('rs-matrix-client') || direct?.querySelector('rs-matrix-client') || document.querySelector('rs-matrix-client') ||
+      (connectedMatrix?.isConnected?connectedMatrix:null);
     const userHosts = rsHosts.filter(host => userHostTags.has(host.localName));
     const users = userHosts.flatMap(host=>[host.users,host.usersController,host.roomController?.users])
       .find(controller=>typeof controller?.getRedditUserById==='function');
@@ -1871,7 +1870,7 @@
   });
   // While a native client is attached, only validate the host and check its cache readiness.
   // A connecting native component wakes discovery; the heartbeat covers delayed hydration.
-  let chatSeen=false,observeTicks=1,skipTicks=0;
+  let chatSeen=false,observeTicks=1,skipTicks=0,discoveryTimer=0,discoveryUntil=0,discoveryQueued=false;
   const observeNativeClient=(discover=false)=>{
     let present=false,steady=false;
     try{
@@ -1886,10 +1885,35 @@
     // Back off once attached or absent; disconnectedCallback/connectedCallback wake discovery immediately.
     observeTicks=present && !steady ? 1 : Math.min(observeTicks*2,20);skipTicks=observeTicks-1;
   };
-  const noteChat=name=>{
-    if(!chatSeen){chatSeen=true;document.dispatchEvent(new CustomEvent('rcs-chat-present'));}
-    else if(name!=='rs-matrix-client')return;
-    observeTicks=1;skipTicks=0;setTimeout(()=>observeNativeClient(true),0);
+  // The matrix lifecycle wakes discovery. Only a connecting or attached chat
+  // gets a heartbeat. Keep a short window for the client's delayed hydration.
+  function tickDiscovery(){
+    if(!document.hidden){
+      if(skipTicks>0)skipTicks--;else observeNativeClient();
+    }
+    if(!watchedHost?.isConnected && !matrixHint?.deref()?.isConnected && Date.now()>=discoveryUntil){
+      clearInterval(discoveryTimer);
+      discoveryTimer=0;
+    }
+  }
+  function wakeDiscovery(){
+    discoveryUntil=Date.now()+4500;
+    observeTicks=1;skipTicks=0;
+    if(discoveryQueued)return;
+    discoveryQueued=true;
+    setTimeout(()=>{
+      discoveryQueued=false;
+      observeNativeClient(true);
+      if(!document.hidden)discoveryTimer ||= setInterval(tickDiscovery,1500);
+    },0);
+  }
+  const noteChat=(name,host)=>{
+    if(name==='rs-matrix-client')matrixHint=new WeakRef(host);
+    if(!chatSeen || name==='rs-app' || name==='rs-matrix-client'){
+      chatSeen=true;
+      document.dispatchEvent(new CustomEvent('rcs-chat-present'));
+      wakeDiscovery();
+    }
   };
   if(globalThis.customElements?.define) {
     const define=customElements.define;
@@ -1898,7 +1922,7 @@
         const proto=name.startsWith('rs-') && constructor?.prototype,original=proto && proto.connectedCallback;
         if(typeof original==='function' && !Object.hasOwn(proto,'__rcsChatSeen')) {
           Object.defineProperty(proto,'__rcsChatSeen',{value:true});
-          proto.connectedCallback=function(...args){noteChat(name);return original.apply(this,args);};
+          proto.connectedCallback=function(...args){noteChat(name,this);return original.apply(this,args);};
         }
         if(name==='rs-matrix-client' && proto){
           const disconnected=proto.disconnectedCallback;
@@ -1911,10 +1935,12 @@
       return define.call(this,name,constructor,...args);
     };
   }
-  setTimeout(observeNativeClient,0);
-  setInterval(()=>{if(document.hidden)return;if(skipTicks>0)skipTicks--;else observeNativeClient();},1500);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden && !liveClient()){observeTicks=1;skipTicks=0;observeNativeClient();}});
-  document.addEventListener('rcs-chat-starting',()=>{chatSeen=true;if(!liveClient()){observeTicks=1;skipTicks=0;observeNativeClient(true);}});
+  if(document.querySelector('rs-app, rs-matrix-client') || globalThis.customElements?.get('rs-matrix-client') || /^\/chat(?:\/|$)/.test(location.pathname))wakeDiscovery();
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){clearInterval(discoveryTimer);discoveryTimer=0;}
+    else if(chatSeen || watchedHost)wakeDiscovery();
+  });
+  document.addEventListener('rcs-chat-starting',()=>{if(!liveClient())observeNativeClient(true);wakeDiscovery();});
   document.addEventListener(requestEvent,async event => {
     let request;
     try { request=JSON.parse(event.detail); } catch { return; }

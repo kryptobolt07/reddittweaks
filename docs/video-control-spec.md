@@ -563,3 +563,6 @@ Live check: in the Playwright test browser the page counts as already interacted
 | A9 Only Reddit's lite-youtube takes the YouTube path | A YouTube playlist comes through Embedly as an ordinary frame and previews through it. |
 | A10 A muted YouTube embed keeps the muted icon while loading | YouTube's `ytdVolumeControlsMuteIconButton` draws the unmuted speaker icon while a muted video is still loading/buffering and flips to the muted icon only after playback starts (and calling `mute()` or `syncVolume()` in that window inverts YouTube's internal UI toggle). With Direct embed controls, `embed-player.js` masks the button's icon to YouTube's muted glyph via `html[data-rt-yt-muted="1"]` whenever the player is genuinely muted (from startup when `?mute=1`, cleared immediately on unmute or detach), completes an unmute click if YouTube's out-of-sync button only flipped its label during loading, sends `preview` ahead of `volume`/`mute`/`play`, and leaves Embedly-wrapped YouTube players muted at preview end. |
 
+## Performance update (2026-12-03)
+
+Provider permission checks share a cached grant snapshot. Dynamic registration is updated after permission changes. Player frames with a known non-Reddit top ancestor return before binding controls, and detached embeds release their local mutation observers.

@@ -4,6 +4,7 @@
   if(!globalThis.RTPostModel)importScripts('post-model.js');
   // limit is the profile page size (API maximum 100); ID lookups are bounded separately by their validated input.
   const Model=globalThis.RTPostModel,limit=100,ttl=30000,timeoutMs=12000;
+  const readSettings=()=>globalThis.RTWorkerSettings?.get() || chrome.storage.local.get('rt-settings-v1').then(saved=>Model.normalizeSettings(saved['rt-settings-v1']));
   // Comment parent titles: in-memory only, keyed by post ID, shared across profiles.
   const titleTtl=600000,titleMax=2000,titleTimeoutMs=6000;
   const archiveInit={credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'};
@@ -73,7 +74,7 @@
   backoffLoaded=loadBackoff();
   function fail(message,code='archive-error',extra={}){return {ok:false,error:message,code,incomplete:true,...extra};}
   async function enabled(requireRestoration=false,monitor=false){
-    const stored=await chrome.storage.local.get('rt-settings-v1'),settings=Model.normalizeSettings(stored['rt-settings-v1']);
+    const settings=await readSettings();
     const allowed=(monitor?settings.ownRemoval:settings.postDiscovery) && settings.archiveDiscovery;if(!allowed){cache.clear();titles.clear();commentContexts.clear();}return allowed && (!requireRestoration || settings.restoreDeletedContent);
   }
   const disabled=()=>fail('Enable archive discovery in Reddit Tweaks settings.','disabled');
@@ -473,7 +474,7 @@
       const redditHost=typeof u?.hostname==='string' && /^(?:[a-z0-9-]+\.)*reddit\.com$/i.test(u.hostname);
       if(sender?.id!==chrome.runtime.id || !validFrame || u?.protocol!=='https:' || !redditHost || u.port || sender.origin && sender.origin!==u.origin)return fail('Settings require a Reddit page.','forbidden');
       if(Number.isInteger(sender.tab?.id)){if(subscribers.size>=30)subscribers.delete(subscribers.values().next().value);subscribers.add(sender.tab.id);}
-      const stored=await chrome.storage.local.get('rt-settings-v1');return {ok:true,settings:Model.normalizeSettings(stored['rt-settings-v1'])};
+      return {ok:true,settings:await readSettings()};
     }
     if(message.action==='archive-parents')return archiveParents(message,sender);
     if(message.action==='archive-recover')return archiveRecover(message,sender);

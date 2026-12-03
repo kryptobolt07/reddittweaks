@@ -68,7 +68,13 @@
   constructor({send:transport=send,reconnected=false}={}){
    this.send=transport;this.lists=new WeakMap();this.panels=new WeakMap();this.queued=false;this.dead=false;this.reconnected=reconnected;
    this.observer=new MutationObserver(records=>{
-    if(!globalThis.RTPostMenuDOM?.onlyMenuChanges(records))this.schedule();
+    const selector=MENUS+',#expand-user-drawer-button,shreddit-app';
+    for(const record of records){
+     if(record.type==='attributes' && record.target.localName==='shreddit-app'){this.schedule();return;}
+     if(record.target.closest?.(MENUS+',#expand-user-drawer-button') &&
+       !record.target.closest('[data-rt-ui]') && [...record.addedNodes,...record.removedNodes].some(node=>!node.matches?.('[data-rt-ui]'))){this.schedule();return;}
+     if([...record.addedNodes].some(node=>node.matches?.(selector) || node.firstElementChild && node.querySelector(selector))){this.schedule();return;}
+    }
    });
    this.observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id']});
    // Opening Reddit's menu again always starts from its own view.
@@ -148,8 +154,8 @@
   }
   schedule(){if(this.queued || this.dead)return;this.queued=true;queueMicrotask(()=>{this.queued=false;if(!this.dead)this.scan();});}
   scan(){
-   if(!this.remembering && (!this.remembered || this.reported!==signedIn()) && signedIn()!==null)this.remember().then(reported=>{if(reported && !this.dead)this.schedule();});
    const owner=signedIn(),menus=[...document.querySelectorAll(MENUS)];
+   if(!this.remembering && owner!==null && (!this.remembered || this.reported!==owner))this.remember().then(reported=>{if(reported && !this.dead)this.schedule();});
    if(!this.remembering && owner && this.awaitingIdentity===owner){
     const account=this.nativeAccount(owner);
     const stale=!this.captureAttempted || this.captureAttempted.owner!==owner || this.captureAttempted.username!==account?.username || Date.now()-(this.captureAttempted.at || 0)>3000;

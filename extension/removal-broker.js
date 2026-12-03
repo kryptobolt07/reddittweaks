@@ -6,7 +6,7 @@
  if(globalThis.RTRemovalBroker)return;
  const R=globalThis.RTRemovalModel,store=globalThis.RTRemovalStore.create({storage:chrome.storage.local}),bindings=new Map();// tabId -> {owner,username}; dropped with the tab
  let cachedSettings=null;
- const settings=async()=>cachedSettings ||= ((await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {});
+ const settings=async()=>globalThis.RTWorkerSettings?.get() || (cachedSettings ||= ((await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {}));
  const purposeSetting={'open':'removalCheckOnOpen','item':'removalCheckBrowsing','scroll':'removalCheckOnScroll','follow-up':'removalFollowUps'};
  function allowed(cfg,purpose){
   if(purpose==='manual')return true;
@@ -14,7 +14,12 @@
   return Object.hasOwn(purposeSetting,purpose) && R.checkEnabled(cfg,purposeSetting[purpose]);
  }
  const reddit=sender=>{try{const u=new URL(sender.url);return sender.id===chrome.runtime.id && (sender.frameId==null || sender.frameId===0) && Number.isInteger(sender.tab?.id) && u.protocol==='https:' && !u.port && ['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com'].includes(u.hostname);}catch{return false;}};
- const badge=async(tabId,text)=>{await chrome.action?.setBadgeText?.({tabId,text});};
+ const badgeText=new Map();
+ const badge=async(tabId,text)=>{
+  if(badgeText.get(tabId)===text)return;
+  await chrome.action?.setBadgeText?.({tabId,text});
+  if(bindings.has(tabId))badgeText.set(tabId,text);else badgeText.delete(tabId);
+ };
  async function context(tabId){
   const me=await chrome.tabs.sendMessage(tabId,{scope:'rt-removal',action:'context'},{frameId:0}).catch(()=>null);
   if(!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')){const previous=bindings.get(tabId);bindings.delete(tabId);if(previous)await store.release({...previous,tabId});await badge(tabId,'');throw Error('Open a signed-in Reddit tab to view your removal checks.');}
@@ -25,7 +30,10 @@
   const me=await context(sender.tab.id);return me.username.toLowerCase()===username?.toLowerCase()?me:null;
  }
  async function update(owner,value){
-  const cfg=await settings();for(const [tabId,known] of [...bindings])if(known.owner===owner){try{const current=await context(tabId);if(current.owner!==owner)continue;await badge(tabId,cfg.ownRemoval===true && cfg.removalNotifications===true && value.unread?String(Math.min(99,value.unread)):'');}catch{}}
+  const cfg=await settings(),text=cfg.ownRemoval===true && cfg.removalNotifications===true && value.unread?String(Math.min(99,value.unread)):'';
+  await Promise.all([...bindings].filter(([tabId,known])=>known.owner===owner && badgeText.get(tabId)!==text).map(async ([tabId])=>{
+   try{if((await context(tabId)).owner===owner)await badge(tabId,text);}catch{}
+  }));
  }
  /* One notification per run, summarising what changed: "Your comment in r/X was removed by moderators (likely)" or
     "3 removals". Clicking it opens Removed on your profile. Never for the seeding run or for individual scroll checks while you look
@@ -201,6 +209,6 @@
   for(const tab of await chrome.tabs.query({url:['https://reddit.com/*','https://www.reddit.com/*','https://new.reddit.com/*','https://sh.reddit.com/*']}))if(Number.isInteger(tab.id))await badge(tab.id,'');
  });
  // A closed tab frees the account's lease at once instead of after its 2 minutes.
- chrome.tabs?.onRemoved?.addListener(id=>{const bound=bindings.get(id);bindings.delete(id);if(bound)store.release({...bound,tabId:id}).catch(()=>{});});
+ chrome.tabs?.onRemoved?.addListener(id=>{const bound=bindings.get(id);bindings.delete(id);badgeText.delete(id);if(bound)store.release({...bound,tabId:id}).catch(()=>{});});
  globalThis.RTRemovalBroker=Object.freeze({verify,notificationText});
 })();

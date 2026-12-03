@@ -189,14 +189,18 @@
         ? new win.IntersectionObserver(entries => this.onMoreIntersect(entries), { rootMargin: '400px 0px' })
         : null;
 
-      this.onScroll = () => this.syncPillVisibility();
-      this.onFocusChange = () => this.syncPillVisibility();
+      this.onScroll = () => {
+        const beyondTop=(win.scrollY || 0)>300;
+        if(beyondTop===this.beyondTop)return;
+        this.beyondTop=beyondTop;
+        this.syncPillVisibility();
+      };
+      this.onFocusChange = () => {if(this.pill && !this.pill.hidden)this.syncPillVisibility();};
       this.onKeyDown = event => this.handleShortcut(event);
       this.onRouteChange = () => this.onRoute();
       this.onVisibility = () => { if (!this.doc.hidden) this.pumpMoreLoader(); };
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
 
-      win.addEventListener('scroll', this.onScroll, { passive: true });
       doc.addEventListener('focusin', this.onFocusChange, true);
       doc.addEventListener('focusout', this.onFocusChange, true);
       doc.addEventListener('fullscreenchange', this.onFocusChange);
@@ -247,7 +251,17 @@
       if (prev.collapseAutoMod && !next.collapseAutoMod) {
         this.autoModHandled = new WeakSet();
       }
+      if(prev.backToTop!==next.backToTop){
+        if(next.backToTop)this.win.addEventListener('scroll',this.onScroll,{passive:true});
+        else this.win.removeEventListener('scroll',this.onScroll);
+      }
+      this.beyondTop=(this.win.scrollY || 0)>300;
       if (!next.autoLoadMoreComments) {
+        if(prev.autoLoadMoreComments){
+          this.moreIo?.disconnect();
+          this.moreWatched=new WeakSet();
+          this.moreObserved.clear();
+        }
         clearTimeout(this.moreTimer);
         this.moreTimer = 0;
         this.moreVisible.clear();
@@ -273,7 +287,9 @@
         clearTimeout(this.moreTimer);
         this.moreTimer = 0;
         this.moreVisible.clear();
+        this.moreIo?.disconnect();
         this.moreObserved.clear();
+        this.moreWatched=new WeakSet();
         this.childAutoCollapsed.clear();
       }
       this.syncPill();
@@ -356,6 +372,7 @@
       toTop.hidden = !showTop;
       sep.hidden = !(showJump && showTop);
       this.pill.hidden = !(showJump || showTop);
+      if(this.pill.hidden)return;
       const suppress = isEditable(deepActiveElement(this.doc)) || modalOrFullscreenOpen(this.doc);
       if (suppress) this.pill.setAttribute('data-rt-jump-hidden', 'true');
       else this.pill.removeAttribute('data-rt-jump-hidden');
@@ -570,24 +587,22 @@
     refreshVisibleMoreButtons() {
       for (const btn of this.moreObserved) {
         if (!btn.isConnected || this.moreClicked.has(btn)) {
+          this.moreIo?.unobserve(btn);
           this.moreObserved.delete(btn);
           this.moreVisible.delete(btn);
           continue;
         }
-        if (this.isNearViewport(btn)) this.moreVisible.add(btn);
+        if (!this.moreIo && this.isNearViewport(btn)) this.moreVisible.add(btn);
       }
     }
 
     maybeWatchMoreButton(btn) {
-      if (this.moreWatched.has(btn) || !this.isMoreButton(btn)) return;
+      if (this.moreWatched.has(btn)) return;
+      if (!this.isMoreButton(btn)) return;
       this.moreWatched.add(btn);
       this.moreObserved.add(btn);
       if (this.moreIo) {
         this.moreIo.observe(btn);
-        if (this.isNearViewport(btn)) {
-          this.moreVisible.add(btn);
-          this.pumpMoreLoader();
-        }
       } else {
         this.moreVisible.add(btn);
         this.pumpMoreLoader();
@@ -596,6 +611,7 @@
 
     onMoreIntersect(entries) {
       for (const entry of entries) {
+        if(!this.moreObserved.has(entry.target))continue;
         if (entry.isIntersecting) this.moreVisible.add(entry.target);
         else this.moreVisible.delete(entry.target);
       }
@@ -788,7 +804,7 @@
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
         } catch { return {}; }
       };

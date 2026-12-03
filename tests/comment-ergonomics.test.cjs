@@ -326,6 +326,7 @@ test('Auto-load more comments skips invisible/loading buttons, respects closed d
   d1.open = true;
   d1.setAttribute('open', '');
   d1.dispatchEvent(new W.Event('toggle'));
+  intersect([hiddenBtn],true);
   assert.deepEqual(clicked, ['top1-vis', 'top2-vis', 'nested-vis', 'hidden-in-closed']);
 });
 

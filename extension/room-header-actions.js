@@ -1,6 +1,7 @@
 /* Compact only native actions whose accessible purpose is known. */
 (() => {
   'use strict';
+  if(globalThis.window?.credentialless===true)return;
   const settings=/^(?:(?:conversation|chat)\s+)?settings(?:\s+(?:for\s+)?(?:this\s+)?(?:conversation|chat))?$/i;
   const popout=/^(?:pop[ -]?out(?:\s+(?:chat|conversation))?|open\s+(?:(?:chat|conversation)\s+)?in\s+(?:a\s+)?new\s+(?:window|tab)|open\s+chat\s+new\s+tab)$/i;
   function attach(container,{adapter=globalThis.RCSAdapter}={}){

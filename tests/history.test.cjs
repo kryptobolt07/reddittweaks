@@ -12,7 +12,7 @@ function setup(t,{content=false}={}) {
   for(const file of ['demo/fixture.js','extension/directory-model.js','extension/search-core.js','extension/adapter.js','extension/history-store.js','extension/native-identities.js','extension/page-bridge.js','extension/data-client.js'])W.eval(source(file));
   const api=W.ChatFixture.build(W.document.body),client=api.app.querySelector('rs-matrix-client').client,listeners=new Map();
   client.on=(type,fn)=>listeners.set(type,fn);client.off=type=>listeners.delete(type);
-  if(content){for(const file of ['extension/message-store.js','extension/media-preview.js','extension/date-picker.js','extension/content.js'])W.eval(source(file));}
+  if(content){for(const file of ['extension/message-store-shared.js','extension/message-store.js','extension/media-preview.js','extension/date-picker.js','extension/content.js'])W.eval(source(file));}
   return {W,api,client,listeners};
 }
 test('native replies update only their thread and restore verified coverage when their root is complete',t=>{

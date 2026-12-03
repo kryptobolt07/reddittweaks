@@ -17,18 +17,20 @@
   const NOTES=Object.freeze({modqueue:'From your mod queue',archive:'From Arctic Shift · last 7 days'});
   const feedRoute=(path=location.pathname)=>path.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/(?:hot|new|top|rising|best))?\/?$/i)?.[1] || null;
   const requested=()=>new URLSearchParams(location.search).get(PARAM)===VALUE;
-  // Reddit's custom elements reject createElement once defined; parse them instead (contract F7).
-  const make=(tag,cls,text)=>{let el;if(tag.includes('-')){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag))throw Error('Invalid custom element name.');const parsed=new DOMParser().parseFromString('<'+tag+'></'+tag+'>','text/html');el=document.adoptNode(parsed.body.firstElementChild);}else el=document.createElement(tag);if(cls)el.className=cls;if(text!=null && text!=='')el.textContent=text;return el;};
+  // Reddit's custom elements reject createElement once defined; parse once and clone an inert prototype (contract F7).
+  const customPrototypes=new Map();
+  const make=(tag,cls,text)=>{let el;if(tag.includes('-')){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag))throw Error('Invalid custom element name.');let proto=customPrototypes.get(tag);if(!proto){proto=new DOMParser().parseFromString('<'+tag+'></'+tag+'>','text/html').body.firstElementChild;customPrototypes.set(tag,proto);}el=document.adoptNode(proto.cloneNode(false));}else el=document.createElement(tag);if(cls)el.className=cls;if(text!=null && text!=='')el.textContent=text;return el;};
   const link=(text,href,cls)=>{const a=make('a',cls,text);a.href=href;return a;};
   const glyph=kind=>globalThis.RTFeedFilters?.svgIcon?.(kind,16) || globalThis.RTPostDiscovery?.glyph?.(kind) || document.createElementNS('http://www.w3.org/2000/svg','svg');
-  const number=n=>new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(Number(n) || 0);
+  const compactNumber=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
+  const number=n=>compactNumber.format(Number(n) || 0);
   function setParam(on){
     const url=new URL(location.href);if(on)url.searchParams.set(PARAM,VALUE);else url.searchParams.delete(PARAM);
     // Reddit's router reloads on a replaceState to the unchanged address (contract F3).
     const next=url.pathname+url.search+url.hash;if(next===location.pathname+location.search+location.hash)return;
     try{history.replaceState(history.state,'',next);}catch{}
   }
-  async function defaultSettings(){const response=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});if(!response?.ok)throw Error('Settings unavailable.');return response.settings;}
+  async function defaultSettings(){const response=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));if(!response?.ok)throw Error('Settings unavailable.');return response.settings;}
   // The worker's archive path (post-broker.js archive-search): its slot, cooldown, backoff and opt-in check apply.
   async function defaultArchive(message){let timer;try{return await Promise.race([chrome.runtime.sendMessage({scope:'rt-posts',...message,pageUrl:location.href}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Arctic Shift took too long. Try again.')),16000);})]);}finally{clearTimeout(timer);}}
   const defaultReddit=(...args)=>{const read=globalThis.RTPostDiscovery?.redditRead;if(!read)return Promise.reject(Error('Reddit Tweaks is still starting. Try again.'));return read(...args);};
@@ -40,18 +42,44 @@
       // The page bridge answers "deferred" while it is busy; wait and ask again (bounded).
       this.reddit=async args=>{for(let attempt=0;;attempt++){const result=await reddit(args);if(!result?.deferred || attempt>=20)return result;await new Promise(resolve=>setTimeout(resolve,Math.min(2000,Number(result.retryAfterMs) || 250)));}};
       this.readSettings=readSettings;this.archive=archive;this.now=now;this.status=new Map();this.enabled=false;this.archiveOn=false;this.menu=Boolean(menu);this.listeners=new Set();this.snapshot='';
-      this.dead=false;this.view=null;this.button=null;this.generation=0;primary=this;
+      this.dead=false;this.view=null;this.button=null;this.generation=0;this.observeEnabled=Boolean(observe);this.observing=false;primary=this;
       this.onRoute=()=>this.sync();
+      const useCoreSettings=readSettings===defaultSettings && Boolean(globalThis.RTCore?.settings);
       if(observe){
-        this.observer=new MutationObserver(()=>{if(!this.queued){this.queued=true;queueMicrotask(()=>{this.queued=false;this.sync();});}});
-        this.observer.observe(document.documentElement,{childList:true,subtree:true});
+        this.observer=new MutationObserver(records=>{
+          if(globalThis.RTPostMenuDOM?.onlyMenuChanges(records))return;
+          if(!this.queued){this.queued=true;queueMicrotask(()=>{this.queued=false;this.sync();});}
+        });
         addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);
-        this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1'])this.loadSettings();};
-        this.onSettingsMessage=message=>{if(message?.scope==='rt-posts' && message.action==='settings-changed')this.loadSettings();};
-        try{chrome.storage?.onChanged?.addListener(this.onSettings);}catch{}
-        try{chrome.runtime?.onMessage?.addListener(this.onSettingsMessage);}catch{}
+        window.navigation?.addEventListener?.('currententrychange',this.onRoute);
+        if(!useCoreSettings){
+          this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1']?.newValue)this.applySettings(changes['rt-settings-v1'].newValue);};
+          this.onSettingsMessage=message=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && message.settings)this.applySettings(message.settings);};
+          try{chrome.storage?.onChanged?.addListener(this.onSettings);}catch{}
+          try{chrome.runtime?.onMessage?.addListener(this.onSettingsMessage);}catch{}
+        }
       }
-      this.ready=this.loadSettings();
+      if(useCoreSettings){
+        let resolveReady;this.ready=new Promise(resolve=>{resolveReady=resolve;});
+        this.unsubSettings=globalThis.RTCore.settings.subscribe((raw,meta)=>{
+          if(this.dead)return;
+          if(raw)this.applySettings(raw);
+          else if(!meta?.sync){this.applySettings({});}
+          if(!meta?.sync || meta.source==='worker' || meta.source==='cache')resolveReady?.();
+        });
+      }else this.ready=this.loadSettings();
+    }
+    applySettings(raw){
+      if(this.dead)return;
+      const settings=M.normalizeSettings(raw);
+      this.enabled=Boolean(settings.modUnapprovedFilter);
+      this.archiveOn=settings.archiveDiscovery===true;
+      this.sync();
+    }
+    updateObserver(active){
+      if(!this.observer)return;
+      if(active && !this.observing){this.observer.observe(document.documentElement,{childList:true,subtree:true});this.observing=true;}
+      else if(!active && this.observing){this.observer.disconnect();this.observing=false;}
     }
     // A failed settings read keeps the default and retries with backoff, instead of disabling the filter for the page.
     async loadSettings(attempt=0){
@@ -62,7 +90,9 @@
       this.sync();
     }
     destroy(){
-      this.dead=true;clearTimeout(this.settingsRetry);this.observer?.disconnect();removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
+      this.dead=true;clearTimeout(this.settingsRetry);this.updateObserver(false);this.unsubSettings?.();
+      removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
+      window.navigation?.removeEventListener?.('currententrychange',this.onRoute);
       try{chrome.storage?.onChanged?.removeListener(this.onSettings);}catch{}try{chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}
       this.unmount();this.removeButton();this.listeners.clear();if(primary===this)primary=null;
     }
@@ -125,12 +155,16 @@
     sync(){
       if(this.dead)return;
       const name=this.enabled?feedRoute():null;
-      if(!name){this.unmount();this.removeButton();this.emit(null);return;}
+      if(!name){this.updateObserver(false);this.unmount();this.removeButton();this.emit(null);return;}
       if(this.view && this.view.name.toLowerCase()!==name.toLowerCase())this.unmount();
       const source=this.source(name);
+      const active=requested();
+      const menuOn=this.menuActive();
+      // Only observe subreddit DOM mutations when maintaining the standalone button or the mounted unapproved list.
+      this.updateObserver(Boolean(active || (source==='modqueue' && !menuOn)));
       // The standalone button is for moderators only, and only while no feed menu offers the filter (B2).
-      if(source==='modqueue' && !this.menuActive())this.ensureButton(name);else this.removeButton();
-      if(source && requested())this.mount(name,source);else this.unmount();
+      if(source==='modqueue' && !menuOn)this.ensureButton(name);else this.removeButton();
+      if(source && active)this.mount(name,source);else this.unmount();
       this.emit(name);
     }
     ensureButton(name){
@@ -163,7 +197,7 @@
       // Archive state: the 7-day cutoff, Arctic Shift cursor, pages read, posts read but not yet checked with Reddit,
       // IDs seen, why the check stopped short of 7 days ('cap' or 'stalled'), and posts Reddit didn't answer for.
       const cutoff=Math.floor(this.now()/60000)*60-ARCHIVE_DAYS*86400;
-      this.view={name,source,feed,root,summary,note,list,more,retry,items:new Map(),after:null,cursors:new Set(),loading:false,done:false,error:'',generation,
+      this.view={name,source,feed,root,summary,note,list,more,retry,items:new Map(),renderedIds:new Set(),after:null,cursors:new Set(),loading:false,done:false,error:'',generation,
         cutoff,cursor:null,pages:0,pending:[],seen:new Set(),last:false,partial:'',unchecked:0};
       more.addEventListener('click',()=>this.load());retry.addEventListener('click',()=>this.load());
       this.load();
@@ -250,7 +284,14 @@
     render(){
       const view=this.view;if(!view)return;
       const count=view.items.size,label=count.toLocaleString('en-US')+' '+(count===1?'post':'posts');
-      for(const post of view.items.values())if(!view.list.querySelector('[data-rt-unapproved-id="'+post.id+'"]'))view.list.append(this.row(post));
+      let frag=null;
+      for(const post of view.items.values()){
+        if(view.renderedIds.has(post.id))continue;
+        view.renderedIds.add(post.id);
+        if(!frag)frag=document.createDocumentFragment();
+        frag.append(this.row(post));
+      }
+      if(frag)view.list.append(frag);
       if(view.source==='archive'){
         view.summary.textContent=this.archiveSummary(view,count,label);if(view.error)view.summary.dataset.error='true';else delete view.summary.dataset.error;
         view.more.hidden=true;view.retry.hidden=!view.error || view.loading;view.root.setAttribute('aria-busy',String(view.loading));return;

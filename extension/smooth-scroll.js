@@ -107,7 +107,7 @@
    if(sync)smooth.configure(sync);
    globalThis.RTCore.settings.subscribe((s,meta)=>{if(!meta?.sync && s)smooth.configure(s);});
   }else if(globalThis.chrome?.runtime?.id){
-   const read=async()=>{const r=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return r?.ok?r.settings:{};};
+   const read=async()=>{const r=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));return r?.ok?r.settings:{};};
    const smooth=new Smooth({readSettings:read});
    chrome.runtime.onMessage.addListener((message,sender)=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && sender?.id===chrome.runtime.id)smooth.configure(message.settings);});
   }

@@ -1,6 +1,7 @@
 /* Extension-owned message storage (v2). O(batch) writes, verified coverage spans, and in-memory column search projection. */
 (() => {
-  const ownerOK=value=>typeof value==='string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(value);
+  'use strict';
+  const {ownerOK,previewURL}=globalThis.RCSMessageShared;
   const str=(value,max=1000)=>typeof value==='string'?value.slice(0,max):'';
   const serverRecord=record=>!record.id.startsWith('~') && !record.bodyEvent?.startsWith('~');
   const HANDLED_TYPES=new Set(['m.room.message','m.sticker','m.room.redaction']);
@@ -16,13 +17,6 @@
   const MEDIA_BITS={image:1,gif:2,link:4,video:8,audio:16,file:32};
   const emptyMediaCounts=()=>({image:0,gif:0,video:0,audio:0,file:0,link:0});
 
-  function previewURL(value){
-    if(typeof value!=='string' || !value || value.length>2000)return '';
-    try{const url=new URL(value);if(url.protocol!=='https:' || url.username || url.password || url.hash)return '';
-      for(const key of url.searchParams.keys())if(/token|auth|signature|credential|password|(?:^|[_-])key(?:$|[_-])/i.test(key))return '';
-      return url.href;
-    }catch{return '';}
-  }
   function parseSeq(seqId){
     if(typeof seqId==='number')return Number.isSafeInteger(seqId) && seqId>=0?{p:'',s:seqId}:null;
     if(typeof seqId!=='string' || !seqId || seqId.length>200)return null;
@@ -1099,7 +1093,7 @@
             if(Number.isInteger(spanInput.unknownDelta) && spanInput.unknownDelta>0){
               room.unknownCount=(room.unknownCount || 0)+spanInput.unknownDelta;
               acc.unknownEvents=(acc.unknownEvents || 0)+spanInput.unknownDelta;
-              roomDirty=true;coverageChanged=true;
+              roomDirty=true;
             }
             const scope=str(spanInput.p || '',200);
             const existingSpans=await this._getSpans(tx,a,n,scope);
@@ -1235,9 +1229,17 @@
       if(!acc)return {owner,rooms:{}};
       const a=acc.a;
       const roomList=Array.isArray(roomIds)?(await Promise.all(roomIds.map(id=>this._getRoomById(tx,a,id)))).filter(Boolean):await this._getAllRooms(tx,a);
-      const out={};
+      const spansByRoom=new Map();
+      if(tx && !Array.isArray(roomIds)){
+        const spans=await request(tx.objectStore('spans').getAll(IDBKeyRange.bound([a,0],[a,Number.MAX_SAFE_INTEGER,[]])));
+        for(const span of spans){
+          if(!spansByRoom.has(span.n))spansByRoom.set(span.n,[]);
+          spansByRoom.get(span.n).push(span);
+        }
+      }
+      const bulk=tx && !Array.isArray(roomIds),out={};
       for(const rm of roomList){
-        const spanList=await this._getSpans(tx,a,rm.n);
+        const spanList=bulk?spansByRoom.get(rm.n) || []:await this._getSpans(tx,a,rm.n);
         const byScope={};
         for(const sp of spanList){
           if(!byScope[sp.p])byScope[sp.p]=[];
@@ -1331,6 +1333,9 @@
         // Dropped meanwhile (cleared, migrated): the snapshot answers its own callers but is not kept.
         if(!projection || log.dropped)return projection;
         for(const patch of log)patch(projection);
+        // Only the last searched account's full column projection stays warm.
+        // Readers already using another snapshot can finish with that snapshot.
+        this.projections.clear();
         this.projections.set(owner,projection);
         return projection;
       },error=>{if(this.projectionLogs.get(owner)===log)this.projectionLogs.delete(owner);throw error;});
@@ -1479,7 +1484,7 @@
       proj.compactTail({onlyDeleted:!(timeActive || hasMin)});
       const {t,room,senderIdx,flags,folded,count,ids}=proj;
       const effStart=hasMin?Math.max(tStart,minTimeExclusive):tStart;
-      const needles=plan.requiredNeedles,needleCount=needles.length;
+      const needles=plan.requiredNeedles,needleCount=plan.structured?needles.length:0;
       const reqMask=plan.requiredMediaMask;
       const {matchFinal}=plan;
       const wordAt=RCSCore.wordAt;
@@ -1568,7 +1573,7 @@
       const {start:tStart,end:tEnd,active:timeActive}=plan.timeRange;
       proj.compactTail({onlyDeleted:!timeActive});
       const {t,room,senderIdx,flags,folded,ids,count}=proj;
-      const needles=plan.requiredNeedles,needleCount=needles.length;
+      const needles=plan.requiredNeedles,needleCount=plan.structured?needles.length:0;
       const reqMask=plan.requiredMediaMask;
       const {matchIgnoreMedia,matchFinal}=plan;
       const wordAt=RCSCore.wordAt;

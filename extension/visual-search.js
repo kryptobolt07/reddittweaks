@@ -167,7 +167,7 @@
   async function defaultReadSettings() {
     const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
     if (!runtime?.sendMessage) return null;
-    const response = await runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+    const response = await (globalThis.RTCore?.settings.getResponse() || runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     return response?.ok ? response.settings : null;
   }
 
@@ -801,7 +801,7 @@
       this.nativeTabBackup = new WeakMap();
       this.nativeTabLinks = new WeakMap();
       this.parks = new Map();
-      this.urlParks = new Map();
+      this.uploadPreviews = new Map();
       this.outgoing = null;
       this.waitingForReplacedMain = null;
       this.waitingTimer = 0;
@@ -916,7 +916,6 @@
 
       if (observe) {
         this.observer = new MutationObserver(records => this.handleMutations(records));
-        this.observer.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, attributeFilter: ['blurred'] });
 
         const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
         const storage = (globalThis.browser || globalThis.chrome)?.storage;
@@ -977,6 +976,7 @@
         this.teardownActive();
         return;
       }
+      this.syncObserver();
       if (!nextMenu) this.teardownPostMenus();
       if (!nextLens) this.teardownMediaLenses();
       if (changed) this.sync();
@@ -1000,6 +1000,13 @@
           this.settingsRetry = setTimeout(() => this.loadSettings(attempt + 1), Math.min(30_000, 1000 * 2 ** attempt));
         }
       }
+    }
+
+    syncObserver() {
+      if(!this.observer || this.observing===this.enabled)return;
+      this.observing=this.enabled;
+      if(this.enabled)this.observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['blurred']});
+      else this.observer.disconnect();
     }
 
     handleMutations(records) {
@@ -1026,7 +1033,7 @@
         if (record.target?.closest?.('[data-rt-ui]') || MenuDOM?.isMenuMutation?.(record)) continue;
         const nodes = [...record.addedNodes, ...record.removedNodes];
         if (!nodes.length) continue;
-        if (nodes.every(n => n.nodeType === 1 && n.dataset?.rtUi && !n.dataset.rtUi.startsWith('visual-'))) continue;
+        if (nodes.every(n => n.nodeType === 1 && n.dataset?.rtUi)) continue;
         urgent = true;
         break;
       }
@@ -1429,6 +1436,11 @@
 
     suppressNativeInMain(main) {
       if (!main) return;
+      for(const [node,wasHidden] of this.hiddenNodes)if(!node.isConnected){
+        node.hidden=Boolean(wasHidden);
+        node.removeAttribute('data-rt-visual-hidden');
+        this.hiddenNodes.delete(node);
+      }
       for (const child of [...main.children]) {
         if (child === this.host || child.matches?.('[data-rt-ui="visual-search"], #search-results-page-tabgroup')) continue;
         if (child.querySelector?.('#search-results-page-tabgroup')) continue;
@@ -1440,10 +1452,8 @@
 
     restoreHiddenNodes() {
       for (const [node, wasHidden] of this.hiddenNodes) {
-        if (node.isConnected) {
-          node.hidden = Boolean(wasHidden);
-          node.removeAttribute('data-rt-visual-hidden');
-        }
+        node.hidden=Boolean(wasHidden);
+        node.removeAttribute('data-rt-visual-hidden');
       }
       this.hiddenNodes.clear();
     }
@@ -1451,7 +1461,6 @@
     isHostParked(host) {
       if (!host) return false;
       for (const p of this.parks.values()) if (p.host === host) return true;
-      for (const p of this.urlParks.values()) if (p.host === host) return true;
       return false;
     }
 
@@ -1620,31 +1629,33 @@
       };
       this.parks.delete(entry);
       this.parks.set(entry, park);
-      this.urlParks.delete(key);
-      this.urlParks.set(key, park);
       while (this.parks.size > MAX_PARKS) {
         const oldKey = this.parks.keys().next().value;
         this.parks.delete(oldKey);
       }
-      while (this.urlParks.size > MAX_PARKS) {
-        const oldKey = this.urlParks.keys().next().value;
-        this.urlParks.delete(oldKey);
-      }
+      this.expireParks();
       return park;
     }
 
+    expireParks() {
+      clearTimeout(this.parkExpiry);
+      this.parkExpiry=0;
+      const now=Date.now();
+      for(const [entry,park] of this.parks)if(now-park.parkedAt>=PARK_TTL_MS)this.parks.delete(entry);
+      const oldest=this.parks.values().next().value;
+      if(oldest)this.parkExpiry=setTimeout(()=>this.expireParks(),Math.max(1,PARK_TTL_MS-(now-oldest.parkedAt)));
+    }
+
     takePark(entryKey, currentUrl) {
-      let park = this.parks.get(entryKey);
-      if (park && park.urlKey !== currentUrl) park = null;
-      if (!park) park = this.urlParks.get(currentUrl);
-      if (!park) return null;
-      if (Date.now() - park.parkedAt > PARK_TTL_MS) {
-        this.parks.delete(entryKey);
-        this.urlParks.delete(currentUrl);
-        return null;
+      this.expireParks();
+      let park=this.parks.get(entryKey);
+      if(park?.urlKey!==currentUrl){
+        const entry=[...this.parks].reverse().find(([,value])=>value.urlKey===currentUrl);
+        if(!entry)return null;
+        [entryKey,park]=entry;
       }
       this.parks.delete(entryKey);
-      this.urlParks.delete(currentUrl);
+      this.expireParks();
       return park;
     }
 
@@ -1686,7 +1697,8 @@
         this.moreIO?.disconnect();
         this.finishProgress();
         if (out.host === this.host) this.host = null;
-        if (out.main?.isConnected) this.restoreHiddenNodes();
+        this.restoreHiddenNodes();
+        this.state=null;
         out.host?.remove();
         this.mountedMain = null;
         this.activeKey = '';
@@ -1710,6 +1722,7 @@
       this.closeDropdown();
       this.host?.remove();
       this.host = null;
+      this.state=null;
       this.mountedMain = null;
       this.activeKey = '';
       this.activeSpecKey = '';
@@ -3237,7 +3250,7 @@
       if (this.videoFetches.has(videoUrl)) return this.videoFetches.get(videoUrl);
       const job = this.send({ action: 'fetch-video', url: videoUrl }).then(res => {
         if (!res?.ok || !res.base64) throw Error(res?.error || 'Video preview unavailable.');
-        if (this.dead) throw Error('Visual search stopped.');
+        if(this.dead || !this.enabled || this.videoFetches.get(videoUrl)!==job)throw Error('Visual search stopped.');
         const objUrl = URL.createObjectURL(base64ToBlob(res.base64, res.mimeType || 'video/mp4'));
         this.videoBlobs.set(videoUrl, objUrl);
         while (this.videoBlobs.size > MAX_VIDEO_BLOBS) {
@@ -3247,7 +3260,7 @@
           URL.revokeObjectURL(oldUrl);
         }
         return objUrl;
-      }).finally(() => this.videoFetches.delete(videoUrl));
+      }).finally(() => {if(this.videoFetches.get(videoUrl)===job)this.videoFetches.delete(videoUrl);});
       this.videoFetches.set(videoUrl, job);
       return job;
     }
@@ -3437,7 +3450,7 @@
     }
 
     handlePointerOver(event) {
-      if (!this.enabled || this.lightbox || event.pointerType !== 'mouse' || event.buttons) return;
+      if (!this.enabled || !this.host?.isConnected && !this.nativePosterPreviews || this.lightbox || event.pointerType !== 'mouse' || event.buttons) return;
       const wrap = event.target?.closest?.('[data-rt-ui="visual-search"] .rt-vs-media-wrap');
       const media = wrap?.querySelector?.(PREVIEW_TILE) || event.target?.closest?.('[data-rt-native-video]');
       if (!media || this.hoveredPreview?.media === media || this.previewMode(media, true) !== 'hover') return;
@@ -3507,10 +3520,7 @@
       try { cur.dialog?.close?.(); } catch {}
       cur.dialog?.remove();
       const root = document.documentElement;
-      root.setAttribute('data-rt-vs-closing', '');
       root.removeAttribute('data-rt-vs-viewer');
-      void root.offsetWidth;
-      root.removeAttribute('data-rt-vs-closing');
       if (restoreFocus) {
         const tile = cur.nativeTile?.();
         tile?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
@@ -4159,7 +4169,6 @@
       const Lens = globalThis.RTVisualLens;
       if (Lens) {
         Lens.set(true);
-        Lens.attach();
         const pending = Lens.pending;
         Lens.pending = null;
         if (pending?.isConnected) this.openUploadUi(pending);
@@ -4271,7 +4280,6 @@
       }
       slot.append(this.buildPostMenuItem(post));
       MenuDOM?.reconcile?.(slot);
-      MenuDOM?.clampMenu?.(menu);
     }
 
     buildPostMenuItem(post) {
@@ -4480,6 +4488,8 @@
       if (released) {
         this.suppressClickUntil = performance.now() + 500;
         this.suppressClickTarget = hold.media.closest(NATIVE_MEDIA_TILE) || this.host;
+        clearTimeout(this.suppressClickTimer);
+        this.suppressClickTimer=setTimeout(()=>{this.suppressClickTarget=null;this.suppressClickTimer=0;},500);
       }
     }
 
@@ -4659,28 +4669,40 @@
 
     saveUploadPreview(uuid, url) {
       if (!uuid || !url) return;
-      try { sessionStorage.setItem(UPLOAD_META_PREFIX + uuid, url); } catch {}
+      this.uploadPreviews.delete(uuid);
+      this.uploadPreviews.set(uuid,url);
+      while(this.uploadPreviews.size>8)this.uploadPreviews.delete(this.uploadPreviews.keys().next().value);
+      if(url.startsWith('data:image/') && url.length<=40_000)this.writeSessionEntry(UPLOAD_META_PREFIX,UPLOAD_META_PREFIX+uuid,url,8);
     }
 
     readUploadPreview(key) {
       if (!key) return '';
       try {
-        const val = sessionStorage.getItem(UPLOAD_META_PREFIX + key) || '';
+        const val = this.uploadPreviews.get(key) || sessionStorage.getItem(UPLOAD_META_PREFIX + key) || '';
         if (val.startsWith('data:image/')) return val;
         return val.startsWith('blob:') && this.localPreviewUrls.has(val) ? val : '';
       } catch { return ''; }
     }
 
+    writeSessionEntry(prefix,key,value,limit){
+      try{
+        sessionStorage.removeItem(key);
+        sessionStorage.setItem(key,value);
+        const keys=Object.keys(sessionStorage).filter(name=>name.startsWith(prefix) && name!==key);
+        while(keys.length>=limit)sessionStorage.removeItem(keys.shift());
+      }catch{}
+    }
+
     savePostSeed(media) {
       try {
-        sessionStorage.setItem(seedKey(media), JSON.stringify({
+        this.writeSessionEntry(POST_SEED_PREFIX,seedKey(media),JSON.stringify({
           subreddit: media.subreddit,
           postId: media.postId,
           ...(media.part ? { part: media.part } : {}),
           title: media.title,
-          fallbackImageUrl: media.fallbackImageUrl,
+          fallbackImageUrl: media.fallbackImageUrl?.length<=2048?media.fallbackImageUrl:'',
           autoUpload: media.autoUpload === true
-        }));
+        }),4);
       } catch {}
     }
 
@@ -4698,6 +4720,7 @@
     // media gets none.
     syncMediaLenses() {
       if (!this.mediaLensEnabled) return;
+      const remove=[],add=[];
       for (const post of document.querySelectorAll('shreddit-post')) {
         const type = String(post.getAttribute('post-type') || '').toLowerCase();
         const slot = post.querySelector('[slot="post-media-container"]');
@@ -4706,17 +4729,21 @@
         const blurred = Boolean(post.querySelector('shreddit-blurred-container[blurred]'));
         const embedded = Boolean(slot?.querySelector('shreddit-embed'));
         if (!(SUPPORTED_POST_TYPES.has(type) || embedded) || !box || blurred) {
-          if (existing) {
-            existing.remove();
-            if (box && !box.querySelector(':scope > .rt-vs-media-lens')) delete box.dataset.rtLensHost;
-          }
+          if(existing)remove.push({existing,box});
           continue;
         }
         if (existing) continue;
         const media = extractPostMedia(post);
         // Embeds always get one: a still the page doesn't have is read from the post's data on the Visual tab.
         if (!media.postId || !media.subreddit || !(media.fallbackImageUrl || media.embed)) continue;
-        if (getComputedStyle(box).position === 'static') box.dataset.rtLensHost = '';
+        add.push({box,post,position:getComputedStyle(box).position});
+      }
+      for(const {existing,box} of remove){
+        existing.remove();
+        if(!box.querySelector(':scope > .rt-vs-media-lens'))delete box.dataset.rtLensHost;
+      }
+      for(const {box,post,position} of add){
+        if(position==='static')box.dataset.rtLensHost='';
         box.append(this.buildMediaLens(post));
       }
     }
@@ -4904,6 +4931,7 @@
     }
 
     teardownActive() {
+      this.syncObserver();
       this.gen++;
       this.cancelRestore();
       this.leavingToVisual = '';
@@ -4933,9 +4961,13 @@
       this.teardownMediaLenses();
       this.teardownNativeMediaViewer();
       this.parks.clear();
-      this.urlParks.clear();
+      clearTimeout(this.parkExpiry);this.parkExpiry=0;
+      clearTimeout(this.suppressClickTimer);this.suppressClickTimer=0;
+      this.suppressClickTarget=null;
+      this.uploadPreviews.clear();
       for (const objUrl of this.videoBlobs.values()) URL.revokeObjectURL(objUrl);
       this.videoBlobs.clear();
+      this.videoFetches.clear();
       for (const objUrl of this.localPreviewUrls) URL.revokeObjectURL(objUrl);
       this.localPreviewUrls.clear();
       if (document.documentElement?.hasAttribute('data-rt-visual-active')) {

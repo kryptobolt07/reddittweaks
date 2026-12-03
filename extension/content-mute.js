@@ -105,9 +105,9 @@
     return { id, title, body, author, subreddit, domain, url, flair };
   }
 
-  function extractCommentMeta(comment, contextSubreddit) {
+  function extractCommentMeta(comment, contextSubreddit, includeBody = true) {
     const author = comment.getAttribute('author') || '';
-    const bodyEl = ownCommentSlot(comment);
+    const bodyEl = includeBody ? ownCommentSlot(comment) : null;
     const body = bodyEl?.textContent || '';
     const permalink = comment.getAttribute('permalink') || '';
     const permSub = contextSubredditFromPath(permalink);
@@ -488,8 +488,9 @@
     }
 
     applyComment(comment, { ctxSub, permCid }) {
-      const meta = extractCommentMeta(comment, ctxSub);
-      const hit = this.here && Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
+      const meta = this.here && this.compiled.hasCommentRules &&
+        extractCommentMeta(comment,ctxSub,this.compiled.hasCommentBodyRules);
+      const hit = meta && Model.matchComment(this.compiled,meta,{contextSubreddit:ctxSub});
       if (!hit || this.revealedComments.has(comment)) {
         // Most comments match nothing and carry nothing of ours: there is nothing to look for in them.
         return this.applied.has(comment) ? this.restoreComment(comment) : false;
@@ -2157,7 +2158,7 @@
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
         } catch { return {}; }
       };

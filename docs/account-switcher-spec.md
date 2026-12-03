@@ -81,3 +81,7 @@ User report (phones and private windows): switching or restoring an account alwa
 - When the popup finds a signed-in session the worker has not saved, the worker asks that cookie store's Reddit tabs to report (`report` message) and answers `unsaved`; the popup says it is checking and retries up to three times (0.7 s, 1.4 s, 2.1 s) before showing the message.
 - On phones the popup opens as a tab: it now acts on the cookie store of the tab it was opened from (`openerTabId`), so a popup opened from a private tab manages that private window.
 - Limits: a browser that gives the popup tab no opener falls back to the popup tab's own store. Not verified on a physical phone.
+
+## Performance update (2026-12-03)
+
+A worker-session index contains only the active Add account tab IDs and cookie-store IDs. Once the index is loaded, closing an unrelated tab does not read saved accounts or session storage. Repeated account reports skip rewriting the saved snapshot when the session, profile details and state match.

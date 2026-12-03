@@ -12,7 +12,7 @@ async function setup(t,{large=false,deferSearch=false,scope='all',nativeFonts=fa
   let clock=0,id=0;const timers=new Map();w.setTimeout=(fn,ms=0)=>{timers.set(++id,{fn,at:clock+ms});return id;};w.clearTimeout=value=>timers.delete(value);w.requestAnimationFrame=fn=>w.setTimeout(fn,0);w.cancelAnimationFrame=w.clearTimeout;
   const tick=async ms=>{const end=clock+ms;for(;;){const next=[...timers].filter(([,timer])=>timer.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;clock=next[1].at;timers.delete(next[0]);next[1].fn();await settle();}clock=end;await settle();};
   const load=file=>w.eval(fs.readFileSync(path.join(__dirname,'..',file),'utf8'));
-  load('extension/search-core.js');load('extension/adapter.js');load('extension/date-picker.js');load('extension/message-store.js');load('demo/fixture.js');
+  load('extension/search-core.js');load('extension/adapter.js');load('extension/date-picker.js');load('extension/message-store-shared.js');load('extension/message-store.js');load('demo/fixture.js');
   const fixture=w.ChatFixture.build(w.document.body),cache=new Map(w.ChatFixture.conversations.map((record,index)=>[record.id,{id:record.id,name:record.name,type:index===1?'group':'direct',membership:index===2?'invite':'join',timestamp:1791432000000,unreadCount:index===0?3:0,avatar:'https://example.invalid/avatar/'+record.id+'.png'}]));
   const store=new w.RCSMessageStore.Store({indexedDB:null});let owner='@t2_me:reddit.com';
   for(const [roomId,events]of fixture.remoteMessages)await store.ingest({owner,roomId,events,identities:[{id:'@t2_'+roomId+':reddit.com',name:cache.get(roomId)?.name || roomId}]});

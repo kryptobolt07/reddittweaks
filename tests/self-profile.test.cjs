@@ -28,7 +28,7 @@ test('identity context exposes a safe native self avatar without reading profile
 function harness(t,{store}={}){
   const dom=new JSDOM('',{url:'https://www.reddit.com/chat/',runScripts:'outside-only'}),W=dom.window;
   t.after(()=>W.close());W.TextEncoder=TextEncoder;
-  for(const file of ['search-core.js','message-store.js'])W.eval(source(file));
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js'])W.eval(source(file));
   store ||= new W.RCSMessageStore.Store({indexedDB:null});
   let active=owner,native={id:owner,avatar},changed;
   W.RCSData={request(method){return {promise:Promise.resolve(method==='identity-context'?{owner:active,selfIdentity:native}:{available:false})};}};

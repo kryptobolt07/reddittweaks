@@ -89,7 +89,7 @@
     try{history.replaceState(history.state,'',next);}catch{}
   }
   async function defaultSettings(){
-    const response=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});
+    const response=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));
     const s=response?.settings;return {enabled:response?.ok===true && s?.postDiscovery!==false && s?.archiveDiscovery===true && s?.subredditArchive===true,automatic:s?.subredditArchiveAutomatic===true};
   }
   // Reddit's own search page for a community: /r/<name>/search/?q=…&type=…&sort=…&t=…

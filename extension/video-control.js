@@ -1011,6 +1011,10 @@
   scan(){
    if(!this.active || this.dead)return;
    for(const node of this.posterNodes)if(!node.isConnected)this.posterNodes.delete(node);
+   for(const node of this.managedViewport)if(!node.isConnected)this.manageViewport(node,false);
+   for(const [embed,observer] of this.watchedEmbeds)if(!embed.isConnected){
+    observer.disconnect();this.watchedEmbeds.delete(embed);
+   }
    for(const node of this.posterDeferred)if(!node.isConnected)this.stopDeferringPoster(node);
    for(const embed of this.feedSoundEmbeds)if(!embed.isConnected || !this.feedEmbed(embed))this.stopWatchingFeedSound(embed);
    for(const embed of this.feedEmbeds)if(!embed.isConnected || this.isDetailEmbed(embed)){
@@ -1973,7 +1977,8 @@
   watchEmbed(embed){
    if(!embed.shadowRoot || this.watchedEmbeds.has(embed))return;
    const root=embed.shadowRoot;
-   const observer=new this.win.MutationObserver(()=>{
+   const observer=new this.win.MutationObserver(records=>{
+    if(records.every(record=>[...record.addedNodes,...record.removedNodes].every(node=>node.matches?.('[data-rt-ui],[data-rt-pre-still],[data-rt-parked-still]'))))return;
     if(this.dead || !this.configured || !this.feedEmbed(embed) || this.ePreview?.embed===embed || this.embedPending?.source===embed || embed.dataset.rtEmbedUsed==='1')return;
     const frame=controlFrame(embed);
     if(frame && root.querySelector('[data-rt-pre-still]'))this.awaitDraw(frame);
@@ -3586,7 +3591,7 @@
  }
  globalThis.RTVideoControl=Object.freeze({Videos,readAutoplayDisabled});
  if(globalThis.chrome?.runtime?.id && !globalThis.__rtVideoControlTest){
-  const read=async()=>{const r=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return r?.ok?r.settings:{};};
+  const read=async()=>{const r=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));return r?.ok?r.settings:{};};
   const direct=()=>chrome.runtime.sendMessage({scope:'rt-embed-direct'}).then(value=>value,()=>null);
   const videos=new Videos({readSettings:read,readDirect:direct});
   globalThis.RTVideoControlInstance=videos;

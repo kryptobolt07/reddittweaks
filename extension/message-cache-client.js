@@ -1,12 +1,14 @@
 /* Isolated-world client. Page event account claims are checked against native identity. */
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   const subscribers=new Set(),initializations=new Map(),preparing=new Set(),imports=new Map(),importRequests=new Map(),attachments=new Map(),clearedAccounts=new Set(),captureGaps=new Set(),pending=[];
   const dimensionPatches=new Map();let dimensionTimer=null,dimensionsRunning=false;
   const cacheErrors=new Map(),cacheProgress=new Map(),cacheActivity=new Map();
   const MAX_BATCHES=500,MAX_EVENTS=10000,MAX_BYTES=8*1024*1024;
   let contextError=null,healthProbe=null;
   let owner=null,selfIdentity=null,nativeSelfIdentity=null,readRevision=0,queue=Promise.resolve(),draining=false,writeError=null,overflowError=null,chatSearchEnabled=true;
-  const runtime=globalThis.chrome?.runtime,memory=!runtime?.sendMessage?new RCSMessageStore.Store({indexedDB:null}):null;
+  const runtime=globalThis.chrome?.runtime,memory=!runtime?.sendMessage?globalThis.RCSMessageStore && new RCSMessageStore.Store({indexedDB:null}):null;
+  const {ownerOK}=globalThis.RCSMessageShared;
   const notify=value=>{if(owner && value.owner && value.owner!==owner)return;for(const listener of subscribers)try{listener(value);}catch{}};
   function discard(account){for(let i=pending.length-1;i>=0;i--)if(!account || pending[i].batch.owner===account)pending.splice(i,1);for(const [key,item]of dimensionPatches)if(!account || item.owner===account){dimensionPatches.delete(key);item.resolve({changed:false});}}
   function setEnabled(next){
@@ -34,7 +36,7 @@
   async function context() {
     if(contextError)throw contextError;
     const value=await RCSData.request('identity-context').promise;
-    if(!RCSMessageStore.ownerOK(value?.owner))throw Error('Authenticated Reddit account unavailable');
+    if(!ownerOK(value?.owner))throw Error('Authenticated Reddit account unavailable');
     if(owner!==value.owner){if(owner){discard(owner);preparing.delete(owner);initializations.delete(owner);}owner=value.owner;selfIdentity=null;nativeSelfIdentity=null;readRevision++;writeError=null;if(overflowError?.account!==owner)overflowError=null;notify({owner,accountChanged:true});}
     const person=value.selfIdentity;
     nativeSelfIdentity=person?.id===owner ? {id:owner,name:'You',self:true,avatar:typeof person.avatar==='string' && /^https:\/\//i.test(person.avatar)?person.avatar:''} : null;
@@ -123,7 +125,7 @@
     }
     return schedule();
   }
-  document.addEventListener('rcs-message-cache-batch',event=>{if(!chatSearchEnabled)return;let batch;try{batch=JSON.parse(event.detail);}catch{return;}if(batch && RCSMessageStore.ownerOK(batch.owner))enqueue(batch,typeof event.detail==='string'?event.detail.length*2:undefined).catch(()=>{});});
+  document.addEventListener('rcs-message-cache-batch',event=>{if(!chatSearchEnabled)return;let batch;try{batch=JSON.parse(event.detail);}catch{return;}if(batch && ownerOK(batch.owner))enqueue(batch,typeof event.detail==='string'?event.detail.length*2:undefined).catch(()=>{});});
   runtime?.onMessage?.addListener((message,sender)=>{
     if(message?.scope==='rt-posts' && message.action==='settings-changed' && (!sender?.id || !runtime?.id || sender.id===runtime.id)){
       setEnabled(message.settings?.chatSearch!==false);
@@ -142,7 +144,7 @@
   // Narrow page-world bridge for coverage reads, head updates, inaccessible flags, and backfill lease coordination.
   document.addEventListener('rcs-store-control-request',async event=>{
     let value;try{value=JSON.parse(event.detail);}catch{return;}
-    if(!RCSMessageStore.ownerOK(value?.owner) || typeof value.id!=='string' || !value.id || value.id.length>100)return;
+    if(!ownerOK(value?.owner) || typeof value.id!=='string' || !value.id || value.id.length>100)return;
     if(!['coverage','mark-inaccessible','update-heads','backfill-lease','search-count'].includes(value.action))return;
     let reply;
     try{
@@ -156,7 +158,7 @@
   async function flush({barrier=false}={}){if(contextError)throw contextError;await queue;if(pending.length)await schedule();if(writeError)throw writeError;if(overflowError && (!owner || overflowError.account===owner) && !barrier)throw overflowError;}
   document.addEventListener('rcs-message-cache-flush',async event=>{
     let value;try{value=JSON.parse(event.detail);}catch{return;}
-    if(!RCSMessageStore.ownerOK(value?.owner) || typeof value.id!=='string' || !value.id || value.id.length>100)return;
+    if(!ownerOK(value?.owner) || typeof value.id!=='string' || !value.id || value.id.length>100)return;
     let reply;try{if(await context()!==value.owner)throw Error('Reddit account changed. Please retry.');await flush({barrier:true});if(await context()!==value.owner)throw Error('Reddit account changed. Please retry.');reply={ok:true};}catch(error){reply={ok:false,error:error.message};}
     document.dispatchEvent(new CustomEvent('rcs-message-cache-flushed',{detail:JSON.stringify({...reply,owner:value.owner,id:value.id})}));
   });
@@ -191,7 +193,7 @@
     if(!chatSearchEnabled)return;
     document.dispatchEvent(new CustomEvent('rcs-message-cache-listening'));
     let value;try{value=JSON.parse(event.detail);}catch{return;}
-    if(!RCSMessageStore.ownerOK(value?.owner) || typeof value.attachment!=='string' || value.attachment.length>100)return;
+    if(!ownerOK(value?.owner) || typeof value.attachment!=='string' || value.attachment.length>100)return;
     try {
       const active=await context();if(!chatSearchEnabled || active!==value.owner || clearedAccounts.has(active))return;
       const previous=attachments.get(active);attachments.set(active,value.attachment);
@@ -229,7 +231,7 @@
     finally{dimensionsRunning=false;if(dimensionPatches.size)dimensionTimer=setTimeout(saveDimensionPatches,100);}
   }
   function rememberImageDimensions(patch){
-    if(!chatSearchEnabled || !RCSMessageStore.ownerOK(patch?.owner))return Promise.resolve({changed:false});
+    if(!chatSearchEnabled || !ownerOK(patch?.owner))return Promise.resolve({changed:false});
     return new Promise(resolve=>{
       const key=JSON.stringify([patch.owner,patch.roomId,patch.eventId]),old=dimensionPatches.get(key);old?.resolve({changed:false});dimensionPatches.delete(key);
       if(dimensionPatches.size>=100){const first=dimensionPatches.keys().next().value;dimensionPatches.get(first).resolve({changed:false});dimensionPatches.delete(first);}

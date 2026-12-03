@@ -192,11 +192,12 @@
   const pendingAdded = new Set();
   const pendingRemoved = new Set();
   let rootObserver = null;
-  let flushScheduled = false;
+  let flushFrame = 0;
   let hiddenFlush = 0;
 
   function flushObserver() {
-    flushScheduled = false;
+    if(flushFrame)(globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
+    flushFrame = 0;
     clearTimeout(hiddenFlush);
     hiddenFlush = 0;
     const added = [];
@@ -233,7 +234,7 @@
         }
       }
       if (!pendingAdded.size && !pendingRemoved.size) return;
-      if (!flushScheduled) { flushScheduled = true; raf(flushObserver); }
+      flushFrame ||= raf(flushObserver);
       // A hidden tab runs no frames: waiting for one would keep every node removed meanwhile.
       if (document.hidden) hiddenFlush ||= setTimeout(flushObserver, 250);
     });
@@ -248,7 +249,10 @@
     }
     pendingAdded.clear();
     pendingRemoved.clear();
-    flushScheduled = false;
+    if(flushFrame)(globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
+    flushFrame = 0;
+    clearTimeout(hiddenFlush);
+    hiddenFlush = 0;
   }
 
   function subscribeObserver(fn) {
@@ -378,10 +382,11 @@
   let navPushAt = 0, userAt = 0, userY = 0;
   const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
   const onUserInput = event => {
+    if (!navPushAt) return;
     if (event.type === 'keydown' && (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))) return;
     userAt = performance.now();
   };
-  const onUserScroll = () => { if (performance.now() - userAt < 600) userY = scrollY; };
+  const onUserScroll = () => { if (navPushAt && performance.now() - userAt < 600) userY = scrollY; };
   function keepReaderPlace() {
     if (!navPushAt || userAt < navPushAt || userY < 40) return;
     const restore = () => { if (scrollY < userY - 30) scrollTo({ top: userY, behavior: 'instant' }); };
@@ -411,13 +416,14 @@
   let settledFor = '';
   const onNavSuccess = () => {
     keepReaderPlace();
+    navPushAt=0;
     if (!navBar || Date.now() - navBarStartedAt >= NAV_SETTLE_MS) finishTraverseBar();
     const key = pathAndSearch(location.href);
     if (key === settledFor && location.href === lastHref) return;
     settledFor = key;
     notifyRoute({ force: true, navType: 'settled' });
   };
-  const onNavError = () => finishTraverseBar();
+  const onNavError = () => { navPushAt = 0; finishTraverseBar(); };
   const onPopState = () => {
     if (pathAndSearch(location.href) !== pathAndSearch(lastHref)) {
       startTraverseBar();

@@ -1,5 +1,5 @@
 /* Directory coordination and saved-message storage. Reddit credentials stay in the page. */
-importScripts('directory-model.js');
+importScripts('directory-model.js','post-model.js','worker-settings.js');
 const Model=RCSDirectoryModel;
 const cachePrefix='rcs-directory-v2:';
 const oldPrefix='rcs-directory-v1:';
@@ -23,8 +23,13 @@ chrome.storage.local.setAccessLevel?.({accessLevel:'TRUSTED_CONTEXTS'});
 // The action opens as a tab in some phone browsers. Match the actual popup document in either host.
 const isPopup=sender=>(sender.frameId ?? 0)===0 && sender.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL('popup.html');
 async function chatSearchEnabled() {
-  try{const stored=await chrome.storage?.local?.get?.('rt-settings-v1');return stored?.['rt-settings-v1']?.chatSearch!==false;}
+  try{return (await RTWorkerSettings.get()).chatSearch!==false;}
   catch{return true;}
+}
+// Firefox and older Chromium builds may not expose getKeys.
+async function localKeys() {
+  const storage=chrome.storage.local;
+  return storage.getKeys ? storage.getKeys() : Object.keys(await storage.get(null) || {});
 }
 const directoryCache=new Map();
 function cacheDirectory(owner,entry) {
@@ -69,8 +74,8 @@ async function handle(message,sender) {
     const only=message.owner;
     if(only!==undefined && (typeof only!=='string' || !/^@[^:\s]{1,200}:[^\s]{1,200}$/.test(only)))throw Error('Invalid account');
     const keyOf=prefix=>key=>only?key===prefix+only:key.startsWith(prefix);
-    const all=await chrome.storage.local.get(null);
-    await chrome.storage.local.remove(Object.keys(all).filter(key=>[cachePrefix,oldPrefix,cooldownPrefix].some(prefix=>keyOf(prefix)(key))));
+    const keys=await localKeys();
+    await chrome.storage.local.remove(keys.filter(key=>[cachePrefix,oldPrefix,cooldownPrefix].some(prefix=>keyOf(prefix)(key))));
     if(only)directoryCache.delete(only);else directoryCache.clear();
     const session=await withBackfillLeases(async()=>{
       const saved=await chrome.storage.session.get(null);
@@ -202,7 +207,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
 });
 
 /* Independent write queue: directory refreshes cannot block saved-message searches. */
-importScripts('search-core.js','message-store.js','message-accounts.js');
+importScripts('search-core.js','message-store-shared.js','message-store.js','message-accounts.js');
 const messageStatsKey='rcs-message-stats-v2';
 const oldMessageStatsKey='rcs-message-stats-v1';
 let messageStatsCache=undefined;
@@ -294,8 +299,34 @@ chrome.runtime.onInstalled?.addListener(()=>{messages.resume({recheck:true}).cat
 chrome.runtime.onStartup?.addListener(()=>{messages.resume().catch(()=>{});});
 let messageQueue=Promise.resolve();
 async function notifyMessageTabs(owner,cleared=false,roomIds,coverageChanged=false) {
-  const tabs=await chrome.tabs.query({});
-  await Promise.all(tabs.map(tab=>chrome.tabs.sendMessage(tab.id,{scope:'rcs-messages-changed',owner,cleared,...(roomIds?{roomIds}:{}),...(coverageChanged?{coverageChanged:true}:{})}).catch(()=>{})));
+  const tabs=await chrome.tabs.query({url:['https://reddit.com/*','https://*.reddit.com/*']});
+  for(const tab of tabs)void chrome.tabs.sendMessage(tab.id,{scope:'rcs-messages-changed',owner,cleared,...(roomIds?{roomIds}:{}),...(coverageChanged?{coverageChanged:true}:{})}).catch(()=>{});
+}
+// A burst of native events shares one broadcast. An unspecified room list means refresh the account.
+const pendingMessageNotices=new Map();
+let messageNoticeTimer=0, messageNoticeWork=Promise.resolve();
+function flushMessageNotices() {
+  if(messageNoticeTimer)clearTimeout(messageNoticeTimer);
+  messageNoticeTimer=0;
+  if(!pendingMessageNotices.size)return messageNoticeWork;
+  const notices=[...pendingMessageNotices];
+  pendingMessageNotices.clear();
+  messageNoticeWork=messageNoticeWork.then(()=>Promise.all(notices.map(([owner,notice])=>
+    notifyMessageTabs(owner,false,notice.rooms?[...notice.rooms]:undefined,notice.coverageChanged).catch(()=>{})
+  )));
+  return messageNoticeWork;
+}
+function queueMessageNotice(owner,roomIds,coverageChanged) {
+  const notice=pendingMessageNotices.get(owner) || {rooms:new Set(),coverageChanged:false};
+  if(!roomIds)notice.rooms=null;
+  if(notice.rooms)for(const id of roomIds){
+    notice.rooms.add(id);
+    if(notice.rooms.size>100){notice.rooms=null;break;}
+  }
+  notice.coverageChanged ||= coverageChanged;
+  pendingMessageNotices.set(owner,notice);
+  if(pendingMessageNotices.size>=20)void flushMessageNotices();
+  else messageNoticeTimer ||= setTimeout(flushMessageNotices,100);
 }
 async function handleBackfillLease(message,sender) {
   const owner=message.owner;
@@ -333,16 +364,16 @@ async function handleMessages(message,sender,sendRoomRecords) {
     // Profile and subreddit recents (rt-recent-v1:) are cleared the same way, for every scope.
     // Profile and subreddit recents use the bare t2_ id; chat uses @t2_…:reddit.com.
     if(message.owner)await chrome.storage.local.remove([recentPrefix+message.owner,scopedRecentPrefix+message.owner,scopedRecentPrefix+message.owner.slice(1).split(':')[0]]);
-    else {const all=await chrome.storage.local.get(null);await chrome.storage.local.remove(Object.keys(all).filter(key=>key.startsWith(recentPrefix) || key.startsWith(scopedRecentPrefix)));}
-    await notifyMessageTabs(message.owner || null,true);return {cleared:true};
+    else {const keys=await localKeys();await chrome.storage.local.remove(keys.filter(key=>key.startsWith(recentPrefix) || key.startsWith(scopedRecentPrefix)));}
+    await flushMessageNotices();await notifyMessageTabs(message.owner || null,true);return {cleared:true};
   }
   if(message.action==='stats' && popup)return message.owner?messages.stats(message.owner,{committed:true}):globalMessageStats();
   if(!RCSMessageStore.ownerOK(message.owner))throw Error('Invalid account');
   if(message.action==='backfill-lease')return withBackfillLeases(()=>handleBackfillLease(message,sender));
   if(message.action==='coverage')return messages.coverage(message.owner,message.roomIds);
-  if(message.action==='mark-inaccessible'){if(!await chatSearchEnabled())return {disabled:true};const result=await messages.markInaccessible(message.owner,message.roomId,message.status);await notifyMessageTabs(message.owner,false,[message.roomId],true);return result;}
+  if(message.action==='mark-inaccessible'){if(!await chatSearchEnabled())return {disabled:true};const result=await messages.markInaccessible(message.owner,message.roomId,message.status);queueMessageNotice(message.owner,[message.roomId],true);return result;}
   if(message.action==='update-heads'){if(!await chatSearchEnabled())return {disabled:true};return messages.updateHeads(message.owner,message.heads);}
-  if(message.action==='ingest') {if(!await chatSearchEnabled())return {changed:false,disabled:true};const result=await messages.ingest(message);if(result.changed!==false || result.coverageChanged)await notifyMessageTabs(message.owner,false,result.roomIds,Boolean(result.coverageChanged));return result;}
+  if(message.action==='ingest') {if(!await chatSearchEnabled())return {changed:false,disabled:true};const result=await messages.ingest(message);if(result.changed!==false || result.coverageChanged)queueMessageNotice(message.owner,result.roomIds,Boolean(result.coverageChanged));return result;}
   // Layout hints do not broadcast message changes or restart active searches.
   if(message.action==='image-dimensions')return await chatSearchEnabled()?messages.rememberDimensions(message):{changed:false,disabled:true};
   if(message.action==='mark-native-import-complete'){if(!await chatSearchEnabled())return {nativeImportComplete:false,disabled:true};await messages.importState(message.owner,true);return {nativeImportComplete:true};}

@@ -105,7 +105,7 @@
     // The document_start guard already asked the worker; reuse that answer once.
     const early=!earlySettingsUsed && globalThis.RTProfileNoticeGuard?.settings;earlySettingsUsed=true;
     if(early){try{const response=await early;if(response?.ok && response.settings)return {[key]:response.settings};}catch{}}
-    const response=await archiveRead({action:'get-settings'});
+    const response=await (globalThis.RTCore?.settings.getResponse() || archiveRead({action:'get-settings'}));
     return {[key]:response.settings};
   }
   // Reddit's current deletion notices, plus the legacy bracket placeholders.
@@ -465,7 +465,8 @@
       if(!detach)this.scopeSwitcher?.remove();this.scopeSwitcher=null;
       this.searchHidden=new Map();if(!detach){this.searchFeed?.remove();this.removedViewPill?.remove();this.removedViewPill=null;}this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
       // detach: stop all work but leave every change inside the retained feed.
-      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();this.sectionFilters?.destroy();}else{this.detachActivityMenu();this.sectionFilters?.close(false);}this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
+      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();this.sectionFilters?.destroy();}else{this.detachActivityMenu();this.sectionFilters?.close(false);}this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;
+if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
         // Reddit still owns this placeholder and may restore its detached node.
         // Retire both without removing a slot from its virtualization stack.
         slot.dataset.rtRetired='true';node.dataset.rtRetired='true';node.replaceChildren();node.hidden=true;
@@ -600,7 +601,13 @@
       finally{for(const key of Object.keys(this))if(!sharedKeys.has(key) && !(key in current))delete this[key];Object.assign(this,current);this.profileNavigation=navigation;
         if(state.archiveNotice && this.archiveNotice===state.archiveNotice && this.archiveShell?.isConnected)this.archiveNotice.setAttribute('data-rt-archive-notice','true');}
     }
-    discardAllParked(){this.clearProfileHandoff();this.profileReturnKey=null;this.profileScrollRestore?.abort();const states=[...this.parked.values()];this.parked.clear();for(const state of states)this.discardParked(state);}
+    discardAllParked(){
+      this.clearProfileHandoff();this.profileReturnKey=null;this.profileScrollRestore?.abort();
+      this.profileClickScroll=null;
+      const states=[...this.parked.values(),...[...(this.searchParks?.values() || [])].map(park=>park.state)];
+      this.parked.clear();this.searchParks?.clear();
+      for(const state of states)this.discardParked(state);
+    }
     observeBatchTail(){
       this.batchObserver?.disconnect();this.batchObserver=null;
       if(this.context?.kind!=='profile' || !this.loading || typeof IntersectionObserver!=='function')return;
@@ -1916,7 +1923,10 @@
       return feed;
     }
     suppressSearchPage(){
-      if(!this.isSearch() || this.archiveOnly)return;
+      if(!this.isSearch() || this.archiveOnly || !this.feed)return;
+      for(const [node,hidden] of this.searchHidden || [])if(!node.isConnected){
+        node.hidden=hidden;node.removeAttribute('data-rt-search-hidden');this.searchHidden.delete(node);
+      }
       const hide=node=>{if(!node || node.matches('main,body,html,#search-results-page-tabgroup') || node.closest('[data-rt-ui],#search-results-page-tabgroup') || node.querySelector('[data-rt-ui],#search-results-page-tabgroup'))return;
         this.searchHidden ||= new Map();if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');};
       const main=this.feed.closest('main');
@@ -1926,7 +1936,15 @@
       if(switcher && !this.scopeSwitcher?.isConnected){const copy=switcher.cloneNode(true);copy.dataset.rtUi='search-scope-switcher';copy.removeAttribute('data-testid');this.feed.before(copy);this.scopeSwitcher=copy;}
       // Keep the feedback actions and border with the question. Only climb
       // through an isolated banner branch, never through other search content.
-      for(const el of main?.querySelectorAll('*') || [])if([...el.childNodes].some(n=>n.nodeType===3 && /did you find what you were looking for\?/i.test(n.textContent))){
+      const feedbackNodes=main && document.createTreeWalker(main,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+        acceptNode:node=>{
+          if(node.nodeType===1)return node.matches('[data-rt-ui],[data-rt-search-hidden],#search-results-page-tabgroup')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
+          return /did you find what you were looking for\?/i.test(node.data)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
+        }
+      });
+      const feedback=[];
+      while(feedbackNodes?.nextNode())feedback.push(feedbackNodes.currentNode.parentElement);
+      for(const el of feedback){
         let box=el.closest('div,section,aside') || el;
         while(box.parentElement && box.parentElement!==main){
           const parent=box.parentElement;
@@ -3030,8 +3048,13 @@
       if(this.isOwnList())return;
       if(this.isSearch() || this.context?.kind!=='profile' || !this.settings.archiveDiscovery || !this.settings.restoreDeletedContent || this.archiveOnly || this.recoveryTimer || this.recoveryActive || this.sourceRetries?.get('recovery')?.timer)return;
       const candidates=new Map();
-      for(const post of this.renderedPosts || [])if(this.recoveryInView(this.nodes.get(itemKey(post))) && ['deleted','removed'].includes(this.verifiedStatus(post,this.nodes.get(itemKey(post))?.querySelector('shreddit-post,shreddit-profile-comment'))) && !post.archivedBody && !this.archived.has(itemKey(post)) && !this.recoveryChecked.has(post.fullname))candidates.set(post.fullname,{id:post.id,node:this.nodes.get(itemKey(post)),kind:post.kind==='comment'?'comment':'post',status:this.verifiedStatus(post,this.nodes.get(itemKey(post))?.querySelector('shreddit-post,shreddit-profile-comment'))});
-      for(const entry of this.nativeEntries()){const original=this.virtualOriginal(entry.node),native=original.matches('shreddit-post,shreddit-profile-comment')?original:original.querySelector('shreddit-post,shreddit-profile-comment'),kind=native?.matches('shreddit-profile-comment')?'comment':'post',status=this.verifiedStatus({fullname:entry.fullname,kind,status:'unknown'},native);if(this.recoveryInView(entry.node) && ['deleted','removed'].includes(status) && !this.recoveryChecked.has(entry.fullname) && !this.archived.has(kind==='comment'?entry.fullname:entry.fullname?.replace(/^t3_/,'')))candidates.set(entry.fullname,{id:entry.fullname?.replace(/^t[13]_/,''),kind,status,node:entry.node});}
+      for(const post of this.renderedPosts || []){
+        const key=itemKey(post);
+        if(post.archivedBody || this.archived.has(key) || this.recoveryChecked.has(post.fullname))continue;
+        const node=this.nodes.get(key),status=this.verifiedStatus(post,node?.querySelector('shreddit-post,shreddit-profile-comment'));
+        if(['deleted','removed'].includes(status) && this.recoveryInView(node))candidates.set(post.fullname,{id:post.id,node,kind:post.kind==='comment'?'comment':'post',status});
+      }
+      for(const entry of this.nativeEntries()){const original=this.virtualOriginal(entry.node),native=original.matches('shreddit-post,shreddit-profile-comment')?original:original.querySelector('shreddit-post,shreddit-profile-comment'),kind=native?.matches('shreddit-profile-comment')?'comment':'post',status=this.verifiedStatus({fullname:entry.fullname,kind,status:'unknown'},native);if(['deleted','removed'].includes(status) && !this.recoveryChecked.has(entry.fullname) && !this.archived.has(kind==='comment'?entry.fullname:entry.fullname?.replace(/^t3_/,'')) && this.recoveryInView(entry.node))candidates.set(entry.fullname,{id:entry.fullname?.replace(/^t[13]_/,''),kind,status,node:entry.node});}
       if(!candidates.size)return;
       const generation=this.generation,context=this.context;this.recoveryTimer=setTimeout(async()=>{this.recoveryTimer=null;if(generation!==this.generation)return;this.recoveryActive=true;this.updateProfileLoading();
         const current=()=>generation===this.generation && pageRoute()?.key===context.key && this.settings.archiveDiscovery && this.settings.restoreDeletedContent;
@@ -4186,9 +4209,10 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
         // Viewport preservation writes and restores these inline feed styles.
         // Observing our own transaction would enqueue another transaction in
         // every mutation microtask and starve rendering/input indefinitely.
-        if(this.loading && records.some(r=>!(r.type==='attributes' && r.attributeName==='style' && r.target===feed) && !this.ownsMutation(r)))this.updateProfileLoading();
+        if(this.loading && records.some(r=>!this.ownsMutation(r) &&
+          !(r.type==='attributes' && r.target===feed && r.attributeName==='style')))this.updateProfileLoading();
       });
-      for(const root of roots)this.nativeLoadingObserver.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','style']});
+      for(const root of roots)this.nativeLoadingObserver.observe(root,{childList:true,subtree:root!==feed,attributes:true,attributeFilter:['hidden','class','style']});
     }
     nativeFeedLoading(){
       const visible=node=>{
@@ -4423,7 +4447,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       else if(hasText)note.append(this.snapshot(archived.body));else note.append(make('p','rt-post-source','The archive has no original text for this post.'));
       this.results.append(note);this.setStatus(live?`${live.status==='deleted'?'Deleted':'Removed'} on Reddit · Separate archived snapshot`:'Archived snapshot · Current Reddit status unknown');
     });}
-    destroy(){this.dead=true;this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
+    destroy(){this.dead=true;if(this.onOwnListLink)window.removeEventListener('click',this.onOwnListLink,true);this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
       // An orphaned script can no longer reach its extension's APIs.
       try{globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);}catch{}try{globalThis.chrome?.storage?.onChanged?.removeListener?.(this.onSettings);}catch{}
       document.documentElement.removeAttribute('data-rt-smooth-feed');window.removeEventListener('popstate',this.onRoute);if(this.onUserScroll)window.removeEventListener('scroll',this.onUserScroll);if(this.onFeedClick)document.removeEventListener('click',this.onFeedClick,true);clearTimeout(this.scrollDeferTimer);document.removeEventListener('reddit:route',this.onRoute);document.removeEventListener('keydown',this.onEmptyProfileSearch,true);this.reset({retainNavigation:false});globalThis.RTProfileNoticeGuard?.setEnabled(false);document.documentElement.removeAttribute('data-rt-profile-discovery');}

@@ -64,3 +64,7 @@ A comment added while others were deleted can be missed by Reddit's count. Comme
 - **Popup:** rule rows and chips take icons from `community-icons` (an open Reddit tab, at most 40 names, each once); a placeholder otherwise.
 - **Community icons:** `community-icons.js` refuses a person's picture for a community (`/avatars/`, `/snoovatar/`, `profileIcon`), from cards, hints and the stored cache.
 - Measured: offline at 320, 360, 412 and 1280 px, light and dark, nothing outside the dialog; live on r/linux (signed in): menu item present with muting on and gone with it off, toast, Undo, Edit, manager 520 × 752 px. Not checked: the browser's own menu drawn on screen, a real touch selection, Firefox's menu.
+
+## Performance update (2026-12-03)
+
+Exact user, community and domain mutes use indexed lookups. Scoped and text rules keep their precedence, and comment text is read only if a comment rule can use it.

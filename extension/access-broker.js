@@ -7,15 +7,26 @@
   // Settings that wait for access. Only these can be turned on this way.
   const WANTS={visualSearch:['https://infini.wtf/*','https://video.infini.wtf/*','https://i.redd.it/*','https://preview.redd.it/*','https://cf.preview.redd.it/*','https://external-preview.redd.it/*','https://i.ytimg.com/*']};
   // One at a time: overlapping changes would register and unregister the same scripts. Null: unknown, change nothing.
-  let work=Promise.resolve();
-  const sync=()=>work=work.then(()=>Hosts.sync(api)).catch(()=>null);
+  let work=Promise.resolve(),cached=null;
+  function sync(){
+    if(cached)return cached;
+    const task=work.then(()=>Hosts.sync(api)).catch(()=>null);
+    work=task;
+    cached=task;
+    task.then(result=>{if(!result && cached===task)cached=null;});
+    return task;
+  }
+  function refresh(){
+    cached=null;
+    return sync();
+  }
   async function tellPages(access){
     if(!access)return;
     let tabs=[];try{tabs=await api.tabs?.query?.({url:['https://*.reddit.com/*','https://reddit.com/*']}) || [];}catch{}
     for(const tab of tabs)if(Number.isInteger(tab.id))Promise.resolve(api.tabs.sendMessage(tab.id,{scope:'rt-embed-direct',action:'changed',...access},{frameId:0})).catch(()=>{});
   }
-  const embed=changed=>(changed?.origins || []).some(origin=>Hosts.allOrigins.includes(origin));
-  const changed=what=>embed(what)?sync().then(tellPages):Promise.resolve();
+  const embed=changed=>(changed?.origins || []).some(origin=>Hosts.allOrigins.includes(origin) || origin==='<all_urls>' || /^\*:\/\/|:\/\/\*/.test(origin));
+  const changed=what=>embed(what)?refresh().then(tellPages):Promise.resolve();
 
   async function finishWant(){
     const want=(await api.storage.session.get(WANT))[WANT],origins=Object.hasOwn(WANTS,want?.setting || '')?WANTS[want.setting]:null;
@@ -30,7 +41,7 @@
     if(message?.scope!=='rt-access')return;
     if(!fromOwnPage(sender)){respond({ok:false});return;}
     const done=()=>respond({ok:true}),failed=()=>respond({ok:false});
-    if(message.action==='sync')sync().then(access=>respond(access?{ok:true,...access}:{ok:false}));
+    if(message.action==='sync')refresh().then(access=>respond(access?{ok:true,...access}:{ok:false}));
     else if(message.action==='want' && Object.hasOwn(WANTS,message.setting || ''))api.storage.session.set({[WANT]:{setting:message.setting,at:Date.now()}}).then(finishWant).then(done,failed);
     else if(message.action==='cancel')api.storage.session.remove(WANT).then(done,failed);
     else{failed();return;}
@@ -39,8 +50,8 @@
   api.permissions?.onAdded?.addListener(what=>{changed(what);finishWant().catch(()=>{});});
   api.permissions?.onRemoved?.addListener(changed);
   // Chrome drops dynamic scripts when an unpacked extension reloads. Access that is still granted restores them.
-  api.runtime.onInstalled?.addListener(sync);
-  api.runtime.onStartup?.addListener(sync);
+  api.runtime.onInstalled?.addListener(refresh);
+  api.runtime.onStartup?.addListener(refresh);
 
   // A Reddit page asks what it may control: {core, origins}. A page expects a frame to drive itself only where its
   // provider is granted.
@@ -59,9 +70,9 @@
     if(sender.id!==api.runtime.id || !(sender.frameId>0) || !player || !Hosts.redditOrigins.includes(origin)){respond({authorized:false,holdFeed:false});return;}
     Promise.resolve(api.permissions?.contains?api.permissions.contains({origins:[player+'/*']}):false).then(async granted=>{
       if(!granted)return {authorized:false,holdFeed:false};
-      const stored=await Promise.resolve(api.storage?.local?.get?.('rt-settings-v1')).catch(()=>null);
-      const settings=globalThis.RTPostModel?.normalizeSettings?.(stored?.['rt-settings-v1']);
-      return {authorized:true,holdFeed:Boolean(stored && settings && (settings.embedStart!=='default' || settings.videoDirectOpen==='paused'))};
+      const settings=await (globalThis.RTWorkerSettings?.get() ||
+        Promise.resolve(api.storage?.local?.get?.('rt-settings-v1')).then(stored=>globalThis.RTPostModel?.normalizeSettings?.(stored?.['rt-settings-v1']))).catch(()=>null);
+      return {authorized:true,holdFeed:Boolean(settings && (settings.embedStart!=='default' || settings.videoDirectOpen==='paused'))};
     }).then(respond,()=>respond({authorized:false,holdFeed:false}));
     return true;
   });

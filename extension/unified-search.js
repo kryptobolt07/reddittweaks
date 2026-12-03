@@ -1,6 +1,7 @@
 /* Unified local search. Credentials and native history remain in Reddit's page world. */
 (() => {
   'use strict';
+  if(globalThis.window?.credentialless===true)return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
   const safeSvgParts=new Map();
   function appendSvgParts(target,markup){

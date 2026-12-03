@@ -496,6 +496,7 @@ for(const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]')){
       if(open)inner.removeAttribute('inert');
       else inner.setAttribute('inert','');
     }
+    if(open && body.id==='mute-rules-drawer')globalThis.RTPopupMutes?.open();
     settled();
   };
   drawerControllers.set(body.id,{toggle,body,setDrawer,isOpen:()=>toggle.getAttribute('aria-expanded')==='true'});
@@ -520,8 +521,10 @@ function askAccess(origins,{missing=true,want=''}={}){
 
 // Direct embed controls: one switch that shows what the browser has granted. An older grant without the newer players
 // counts as on, and one line offers the rest.
-let directEmbedAvailable=false;
+let directEmbedAvailable=false,directEmbedLoaded=false;
 async function loadDirectEmbedControls(){
+  if(directEmbedLoaded)return;
+  directEmbedLoaded=true;
   const api=extensionApi,hosts=globalThis.RTEmbedHosts;
   const toggle=document.getElementById('direct-embed-controls'),status=document.getElementById('direct-embed-status');
   const more=document.getElementById('direct-embed-more'),heading=document.getElementById('embed-controls-heading');
@@ -1097,8 +1100,10 @@ const searchEmpty=document.getElementById('settings-search-empty');
 const searchReset=document.getElementById('settings-search-reset');
 const settingsPanel=document.getElementById('panel-settings');
 const preSearchDrawerState=new Map();
+const searchTextByRow=new WeakMap();
 
 function rowSearchText(row){
+  if(searchTextByRow.has(row))return searchTextByRow.get(row);
   const parts=[];
   const cardHeading=row.closest('.card')?.querySelector('.card-heading h2')?.textContent;
   if(cardHeading)parts.push(cardHeading);
@@ -1113,7 +1118,9 @@ function rowSearchText(row){
     const view=choiceViews.get(choiceBtn.dataset.choice);
     if(view)for(const opt of view.options)parts.push(opt.textContent,opt.dataset.short || '');
   }
-  return parts.join(' ').toLowerCase();
+  const text=parts.join(' ').toLowerCase();
+  searchTextByRow.set(row,text);
+  return text;
 }
 function isRowPlatformHidden(row){
   if(isDeviceHidden(row))return true;
@@ -1349,7 +1356,7 @@ function showTab(name,{focus=false}={}){
   if(statusBar)statusBar.dataset.inactive=String(tab.dataset.tab!=='settings' && !statusBar.classList.contains('error'));
   if(focus)tab.focus({preventScroll:true});
   if(tab.dataset.tab==='data' && !messageStatsRead)updateDataTab();
-  if(tab.dataset.tab==='settings')loadRemovalAccount();
+  if(tab.dataset.tab==='settings'){loadDirectEmbedControls();loadRemovalAccount();}
   settled();
 }
 function syncFade(panel){if(!panel)return;const room=panel.scrollHeight-panel.clientHeight,top=panel.scrollTop;panel.dataset.more=room<=1?'none':top<=1?'end':top>=room-1?'start':'both';}
@@ -1404,7 +1411,6 @@ document.getElementById('clear-removal-history')?.addEventListener('click',async
 
 initChoices();
 readVisualAccess();
-loadDirectEmbedControls();
 loadSettings();
 // Always opens on Home. Versions up to 0.69.0 kept the last tab.
 try{localStorage.removeItem('rt-popup-tab');}catch{}

@@ -2,7 +2,9 @@
    embed links (html[data-rt-block-links], set by embed-player.js), the player cannot open its own site in a new tab. */
 (() => {
   'use strict';
-  if(window.parent===window)return;
+  const ancestors=location.ancestorOrigins;
+  const topOrigin=ancestors?.length?ancestors[ancestors.length-1]:'';
+  if(window.parent===window || topOrigin && !/^https:\/\/(?:(?:www|new|sh)\.)?reddit\.com$/.test(topOrigin))return;
   const open=window.open;
   window.open=function(...args){
     if(document.documentElement.hasAttribute('data-rt-block-links'))return null;

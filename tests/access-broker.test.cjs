@@ -69,6 +69,8 @@ test('a Reddit page is told what it may control; other senders are not; a failur
  assert.equal(await w.send({scope:'rt-embed-direct'},{...page,url:'https://evil.test/'}),false);
  assert.equal(await w.send({scope:'rt-embed-direct'},{...page,frameId:3}),false);
  w.access.has=()=>{throw Error('browser is shutting down');};
+ assert.deepEqual(await w.send({scope:'rt-embed-direct'},page),{core:true,origins:[]},'a page reuses settled grants');
+ assert.deepEqual(await w.send({scope:'rt-access',action:'sync'},popup),{ok:false},'explicit refresh discovers the failure');
  assert.equal(await w.send({scope:'rt-embed-direct'},page),null);
 });
 test('a player’s script may act only while its own site is granted',async()=>{

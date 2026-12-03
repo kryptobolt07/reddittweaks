@@ -1,22 +1,63 @@
 /* Content-side archive search helper (isolated world). Talks to the background archive client; persists nothing. */
 (() => {
   'use strict';
-  const ttl=600000,maxEntries=50,cache=new Map();
+  const ttl=600000,maxEntries=50,maxBytes=4*1024*1024,cache=new Map(),inflightBySend=new WeakMap();
+  let cacheBytes=0;
+  function estimateBytes(response){
+    let bytes=256;
+    if(Array.isArray(response?.posts)){
+      for(const p of response.posts){
+        bytes+=256+(p?.title?.length || 0)*2+(p?.body?.length || 0)*2+(p?.bodyHtml?.length || 0)*2+(p?.selftext?.length || 0)*2+(p?.selftext_html?.length || 0)*2+(p?.body_html?.length || 0)*2;
+      }
+    }else if(Array.isArray(response?.buckets)){
+      bytes+=response.buckets.length*64;
+    }else if(response?.subreddit){
+      bytes+=(response.subreddit.description?.length || 0)*2+512;
+    }
+    return bytes;
+  }
+  function dropCacheEntry(id,entry){cache.delete(id);cacheBytes=Math.max(0,cacheBytes-(entry?.bytes || 0));}
   // Same message scope and 16 s guard as post-discovery's archive reads.
   function defaultSend(message){
     let timer;
     return Promise.race([chrome.runtime.sendMessage({scope:'rt-posts',...message,pageUrl:location.href}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Archive request took too long. Try again.'),{code:'timeout'})),16000);})]).finally(()=>clearTimeout(timer));
   }
   const clean=message=>Object.fromEntries(Object.entries(message).filter(([,value])=>value!=null));
-  // Per-tab, in memory, 10 minutes, bounded. Only successful answers are kept.
-  async function ask(send,message){
+  // Per-tab, in memory, 10 minutes, bounded by count and byte budget. Only successful, non-aborted answers are kept.
+  async function ask(send,message,signal){
+    if(signal?.aborted)return null;
     message=clean(message);const key=JSON.stringify(Object.keys(message).sort().map(name=>[name,message[name]])),now=Date.now();
-    for(const [id,entry] of cache)if(entry.expires<=now)cache.delete(id);
+    for(const [id,entry] of cache)if(entry.expires<=now)dropCacheEntry(id,entry);
     const saved=cache.get(key);if(saved)return saved.value;
-    const response=await (send || defaultSend)(message);
-    if(!response?.ok)throw Object.assign(Error(response?.error || 'Archive unavailable.'),{code:response?.code,retryAt:response?.retryAt});
-    if(cache.size>=maxEntries)cache.delete(cache.keys().next().value);
-    cache.set(key,{value:response,expires:now+ttl});return response;
+    const sender=send || defaultSend;
+    let pendingMap=inflightBySend.get(sender);
+    if(!pendingMap){pendingMap=new Map();inflightBySend.set(sender,pendingMap);}
+    let flight=pendingMap.get(key);
+    if(!flight){
+      const signals=[];
+      const promise=Promise.resolve().then(()=>sender(message)).then(response=>{
+        if(!response?.ok)throw Object.assign(Error(response?.error || 'Archive unavailable.'),{code:response?.code,retryAt:response?.retryAt});
+        const anyActive=!signals.length || signals.some(s=>!s?.aborted);
+        if(anyActive){
+          const bytes=estimateBytes(response);
+          if(bytes<=maxBytes/2){
+            const ts=Date.now();
+            const prev=cache.get(key);if(prev)dropCacheEntry(key,prev);
+            while(cache.size>=maxEntries || (cacheBytes+bytes>maxBytes && cache.size>0)){
+              const oldest=cache.entries().next().value;
+              dropCacheEntry(oldest[0],oldest[1]);
+            }
+            cache.set(key,{value:response,expires:ts+ttl,bytes});
+            cacheBytes+=bytes;
+          }
+        }
+        return response;
+      }).finally(()=>{if(pendingMap.get(key)===flight)pendingMap.delete(key);});
+      flight={promise,signals};
+      pendingMap.set(key,flight);
+    }
+    if(signal)flight.signals.push(signal);
+    return flight.promise;
   }
   // WS1 (search-core) provides toArchiveQuery/matchesText. Until it lands, fall back to a plain case-insensitive AND of words.
   const words=text=>[...String(text || '').toLowerCase().matchAll(/"([^"]+)"|(\S+)/g)].map(match=>match[1] || match[2]).filter(word=>word && word!=='or' && !word.startsWith('-'));
@@ -90,13 +131,13 @@
       const params={...baseParams};if(local)for(const key of ['title','selftext','body','link_flair_text'])delete params[key];
       const message={action:'archive-search',kind,...params,...(titles && kind==='comment'?{titles:true}:{}),author:author ?? params.author,subreddit:subreddit ?? params.subreddit,sort,after:asc?position:after,before:asc?before:position,query:local?undefined:query||undefined};
       let response;
-      try{response=await ask(send,message);}
+      try{response=await ask(send,message,signal);}
       catch(error){
         // A very active scope can time out on text (in the broker, or past this helper's own guard): scan without it and match locally within the page budget.
         if(['text-search-unavailable','timeout'].includes(error.code) && (query || ['title','selftext','body','link_flair_text'].some(key=>baseParams[key])) && !local){local=true;continue;}
         throw error;
       }
-      if(signal?.aborted)return;
+      if(signal?.aborted || !response)return;
       pages++;
       const posts=response.posts || [],times=posts.map(post=>post.created);
       if(times.length)reached=asc?Math.max(...times):Math.min(...times);
@@ -109,8 +150,8 @@
       position=response.cursor;
     }
   }
-  function aggregate({kind,author,subreddit,by,after,before,send}={}){return ask(send,{action:'archive-aggregate',kind,author,subreddit,by,after,before});}
-  const subreddit=(name,send)=>ask(send,{action:'archive-subreddit',name});
-  const clear=()=>cache.clear();
+  function aggregate({kind,author,subreddit,by,after,before,send,signal}={}){return ask(send,{action:'archive-aggregate',kind,author,subreddit,by,after,before},signal);}
+  const subreddit=(name,send,signal)=>ask(send,{action:'archive-subreddit',name},signal);
+  const clear=()=>{cache.clear();cacheBytes=0;};
   globalThis.RTArchiveQuery=Object.freeze({search,aggregate,subreddit,clear});
 })();

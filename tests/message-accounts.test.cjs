@@ -5,7 +5,7 @@ const {IDBFactory,IDBKeyRange}=require('fake-indexeddb');
 const A='@t2_alice:reddit.com',B='@t2_bob:reddit.com',C='@t2_cara:reddit.com';
 function env(idb){
   const ctx=vm.createContext({indexedDB:idb,IDBKeyRange,TextEncoder,console,setTimeout,clearTimeout,crypto});
-  for(const file of ['search-core.js','message-store.js','message-accounts.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../extension',file),'utf8'),ctx);
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js','message-accounts.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../extension',file),'utf8'),ctx);
   return {Store:ctx.RCSMessageStore.Store,M:ctx.RCSMessageStore,Accounts:ctx.RCSMessageAccounts.Accounts};
 }
 const msg=(id,room,body,time=1000,extra={})=>({event_id:id,room_id:room,type:'m.room.message',sender:A,origin_server_ts:time,content:{body},...extra});

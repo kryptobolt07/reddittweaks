@@ -77,7 +77,7 @@
   }
   // Reddit Raffler requests run in the extension worker (raffler-broker.js), which holds the host permission.
   async function defaultRaffler(message){const response=await chrome.runtime.sendMessage({scope:'rt-raffler',...message});if(!response?.ok)throw Object.assign(Error(response?.error || 'Reddit Raffler request failed.'),{code:response?.code});return response;}
-  async function defaultSettings(){const response=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});if(!response?.ok)throw Error('Settings unavailable.');return response.settings;}
+  async function defaultSettings(){const response=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));if(!response?.ok)throw Error('Settings unavailable.');return response.settings;}
   // Reddit's default avatars, chosen the way Reddit does for users without one (0–7).
   const defaultAvatar=name=>'https://www.redditstatic.com/avatars/defaults/v2/avatar_default_'+([...String(name)].reduce((h,ch)=>(h*31+ch.charCodeAt(0))>>>0,7)%8)+'.png';
   const wait=(ms,signal)=>new Promise((resolve,reject)=>{const t=setTimeout(resolve,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);reject(Error('Request cancelled.'));},{once:true});});
@@ -95,16 +95,22 @@
       this.read=read;this.raffler=raffler;this.readSettings=readSettings;this.random=random;this.enabled=false;this.dead=false;this.dialog=null;
       if(observe){
         this.observer=new MutationObserver(records=>{
-          const dom=globalThis.RTPostMenuDOM;
-          if(dom?.onlyMenuChanges(records)){
-            for(const menu of new Set(records.map(record=>record.target.closest?.(dom.inline)).filter(Boolean)))this.syncMenu(menu);
-            this.dedupe();
-          }else if(!this.queued){
-            this.queued=true;
-            queueMicrotask(()=>{this.queued=false;this.sync();});
+          if(!this.enabled)return;
+          const menus=new Set();
+          let portalChanged=false;
+          for(const record of records){
+            const menu=record.target.closest?.('shreddit-post-overflow-menu');
+            if(menu)menus.add(menu);
+            if(record.target.closest?.('#post-overflow-menu-bottom-sheet'))portalChanged=true;
+            for(const node of record.addedNodes){
+              if(node.matches?.('shreddit-post-overflow-menu'))menus.add(node);
+              else if(node.firstElementChild)for(const menu of node.querySelectorAll('shreddit-post-overflow-menu'))menus.add(menu);
+              if(node.id==='post-overflow-menu-bottom-sheet')portalChanged=true;
+            }
           }
+          for(const menu of menus)this.syncMenu(menu);
+          if(menus.size || portalChanged)this.dedupe();
         });
-        this.observer.observe(document.documentElement,{childList:true,subtree:true});
         this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1'])this.loadSettings();};
         this.onSettingsMessage=message=>{if(message?.scope==='rt-posts' && message.action==='settings-changed')this.loadSettings();};
         try{chrome.storage?.onChanged?.addListener(this.onSettings);}catch{}try{chrome.runtime?.onMessage?.addListener(this.onSettingsMessage);}catch{}
@@ -115,10 +121,8 @@
         const menu=event.composedPath?.().find(node=>node?.tagName==='SHREDDIT-POST-OVERFLOW-MENU');
         if(menu){this.syncMenu(menu);this.menuStatus(menu);globalThis.RTPostMenuDOM?.prepareOpen?.(menu);}
       };
-      document.addEventListener('pointerdown',this.onPress,true);document.addEventListener('keydown',this.onPress,true);
       // Fetch the Reddit Raffler status as ⋯ is hovered or focused, so the menu usually opens with it already known.
       this.onNear=event=>{if(!this.enabled)return;const target=event.target;let menu=target?.tagName==='SHREDDIT-POST-OVERFLOW-MENU'?target:target?.closest?.('shreddit-post-overflow-menu');if(!menu && target?.shadowRoot)menu=event.composedPath?.().find(node=>node?.tagName==='SHREDDIT-POST-OVERFLOW-MENU');if(menu)this.menuStatus(menu);};
-      document.addEventListener('pointerover',this.onNear,true);document.addEventListener('focusin',this.onNear,true);
       this.ready=this.loadSettings();
     }
     /* Settings decide whether the item shows. A failed read (the worker waking, or just reloaded) must not change that
@@ -126,9 +130,18 @@
     async loadSettings(attempt=0){
       clearTimeout(this.settingsRetry);let settings=null;try{settings=M.normalizeSettings(await this.readSettings());}catch{}
       if(this.dead)return;
-      if(settings)this.enabled=Boolean(settings.raffles);
+      if(settings){
+        const enabled=settings.raffles===true;
+        if(enabled!==this.enabled){this.enabled=enabled;this.watch(enabled);this.sync();}
+      }
       else{if(attempt<6)this.settingsRetry=setTimeout(()=>this.loadSettings(attempt+1),Math.min(30000,1000*2**attempt));}
-      this.sync();
+    }
+    watch(enabled){
+      const action=enabled?'addEventListener':'removeEventListener';
+      for(const type of ['pointerdown','keydown'])document[action](type,this.onPress,true);
+      for(const type of ['pointerover','focusin'])document[action](type,this.onNear,true);
+      if(enabled)this.observer?.observe(document,{childList:true,subtree:true});
+      else this.observer?.disconnect();
     }
     destroy(){this.dead=true;clearTimeout(this.settingsRetry);document.removeEventListener('pointerdown',this.onPress,true);document.removeEventListener('keydown',this.onPress,true);document.removeEventListener('pointerover',this.onNear,true);document.removeEventListener('focusin',this.onNear,true);this.observer?.disconnect();try{chrome.storage?.onChanged?.removeListener(this.onSettings);}catch{}try{chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}this.close(true);const slots=new Set();for(const item of document.querySelectorAll('[data-rt-raffle="item"]')){const slot=item.closest?.('[slot="devvit-context-actions"]');if(slot)slots.add(slot);item.remove();}for(const slot of slots)globalThis.RTPostMenuDOM?.reconcile?.(slot);}
 
@@ -151,7 +164,6 @@
       if(!slot){slot=make('div');slot.setAttribute('slot','devvit-context-actions');menu.append(slot);}
       slot.append(this.menuItem(menu));
       globalThis.RTPostMenuDOM?.reconcile?.(slot);
-      globalThis.RTPostMenuDOM?.clampMenu?.(menu);
     }
     dedupe(){
       const portal=document.getElementById('post-overflow-menu-bottom-sheet');if(!portal)return;
@@ -412,7 +424,7 @@
       if(!force && state.chat?.sending){this.setNote('Messages are still sending. Wait for them to finish.',{alert:true});return;}
       this.closeUsers(false);this.dialog=null;state.controller.abort();state.media?.removeEventListener?.('change',state.onMedia);
       if(state.onSignInReturn)window.removeEventListener('focus',state.onSignInReturn);
-      try{state.dialog.close();}catch{}state.dialog.remove();
+      this.clearExcerptMeasurement();try{state.dialog.close();}catch{}state.dialog.remove();
       if(state.trigger?.isConnected)state.trigger.focus({preventScroll:true});
     }
     rules(){const state=this.dialog,raw={};for(const el of state.form.elements)if(el.name && el.type!=='checkbox' && el.type!=='button')raw[el.name]=el.value;raw.topLevelOnly=state.form.elements.topLevelOnly.checked;raw.excludeAuthor=state.form.elements.excludeAuthor.checked;return R.normalizeRules(raw);}
@@ -807,10 +819,31 @@
         toggle.hidden=!(text.length>140 || text.includes('\n'));
       }
     }
+    clearExcerptMeasurement(){
+      if(this.excerptFrame)cancelAnimationFrame(this.excerptFrame);
+      this.excerptFrame=0;
+      this.excerptObserver?.disconnect();this.excerptObserver=null;
+    }
     measureExcerpts(list){
-      const measure=()=>{for(const li of list.querySelectorAll('.rt-raffle-winner')){const excerpt=li.querySelector('.rt-raffle-excerpt'),toggle=li.querySelector('.rt-raffle-more');if(!excerpt.clientHeight || toggle.dataset.rtGuess!=='true' || excerpt.dataset.rtClamped!=='true')continue;toggle.hidden=excerpt.scrollHeight<=excerpt.clientHeight+1;}};
-      requestAnimationFrame?.(()=>requestAnimationFrame(measure));
-      if(globalThis.ResizeObserver){const observer=new ResizeObserver(measure);requestAnimationFrame?.(()=>{if(list.isConnected)observer.observe(list);});}
+      this.clearExcerptMeasurement();
+      const measure=()=>{
+        this.excerptFrame=0;
+        if(!list.isConnected)return;
+        const changes=[];
+        for(const li of list.querySelectorAll('.rt-raffle-winner')){
+          const excerpt=li.querySelector('.rt-raffle-excerpt'),toggle=li.querySelector('.rt-raffle-more');
+          if(toggle.dataset.rtGuess!=='true' || excerpt.dataset.rtClamped!=='true')continue;
+          const height=excerpt.clientHeight;
+          if(height)changes.push([toggle,excerpt.scrollHeight<=height+1]);
+        }
+        for(const [toggle,hidden] of changes)if(toggle.hidden!==hidden)toggle.hidden=hidden;
+      };
+      const schedule=()=>{this.excerptFrame ||= requestAnimationFrame(measure);};
+      schedule();
+      if(globalThis.ResizeObserver){
+        this.excerptObserver=new ResizeObserver(schedule);
+        this.excerptObserver.observe(list);
+      }
     }
     avatarEl(winner,size){
       const avatar=make('span','rt-raffle-avatar');avatar.dataset.rtAvatarFor=winner.author;const img=make('img');img.alt='';img.width=size;img.height=size;img.decoding='async';img.referrerPolicy='no-referrer';

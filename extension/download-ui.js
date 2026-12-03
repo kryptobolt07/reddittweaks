@@ -43,7 +43,7 @@
     });
   }
   async function defaultSettings() {
-    const response=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});
+    const response=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));
     if(!response?.ok)throw Error('Settings unavailable.');
     return response.settings;
   }
@@ -56,26 +56,9 @@
       this.onViewport=()=>{if(this.dead)return;this.close();this.sync();};
       document.addEventListener('click',this.onClick,true);document.addEventListener('keydown',this.onKeydown,true);
       if(this.mobile.addEventListener)this.mobile.addEventListener('change',this.onViewport);else this.mobile.addListener?.(this.onViewport);
-      if(observe){
-        this.observer=new MutationObserver(records=>{
-          if(!this.enabled)return;
-          const dom=globalThis.RTPostMenuDOM;
-          if(dom?.onlyMenuChanges(records)){
-            if(this.sheetItem && !this.sheetItem.isConnected)this.close();
-            if(this.mobile.matches){
-              for(const menu of new Set(records.map(record=>record.target.closest?.(dom.inline)).filter(Boolean))){
-                const post=menu.closest('shreddit-post');
-                if(post && menu.isConnected)this.syncMenu(menu,post);
-              }
-              this.dedupe();
-            }
-          }else if(!this.queued){
-            this.queued=true;
-            queueMicrotask(()=>{this.queued=false;this.sync();});
-          }
-        });
-        this.observer.observe(document.documentElement,{childList:true,subtree:true});
-      }
+      this.dirtyPosts=new Set();
+      if(observe)this.observer=new MutationObserver(records=>this.postsChanged(records));
+      if(this.enabled)this.startObserver();
       if(observe || this.readSettings){
         this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1'])this.loadSettings();};
         this.onSettingsMessage=(message,sender)=>{
@@ -87,6 +70,7 @@
         try{chrome.storage?.onChanged?.addListener(this.onSettings);}catch{}
         try{chrome.runtime?.onMessage?.addListener(this.onSettingsMessage);}catch{}
       }
+      if(this.enabled && observe)this.sync();
       this.ready=this.readSettings?this.loadSettings():Promise.resolve();
     }
     applySettings(settings) {
@@ -107,10 +91,43 @@
       }
     }
     setEnabled(next) {
-      if(this.dead)return;
+      if(this.dead || this.enabled===Boolean(next))return;
       this.enabled=Boolean(next);
-      if(!this.enabled)this.teardownUI();
-      else this.sync();
+      if(!this.enabled){this.stopObserver();this.teardownUI();}
+      else {this.startObserver();this.sync();}
+    }
+    startObserver() {
+      this.observer?.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['post-type']});
+    }
+    stopObserver() {
+      this.observer?.disconnect();
+      clearTimeout(this.scanTimer);this.scanTimer=0;
+      this.dirtyPosts.clear();
+    }
+    postsChanged(records) {
+      if(!this.enabled)return;
+      const dom=globalThis.RTPostMenuDOM;
+      if(this.sheetItem && !this.sheetItem.isConnected || this.dropdown && !this.dropdown.isConnected)this.close();
+      for(const record of records){
+        if(dom?.isMenuMutation(record)){
+          if(this.mobile.matches && record.target.closest?.(dom.sheet))this.dedupe();
+          continue;
+        }
+        const post=record.target.closest?.('shreddit-post');
+        if(post)this.dirtyPosts.add(post);
+        for(const node of record.addedNodes){
+          if(node.matches?.('shreddit-post'))this.dirtyPosts.add(node);
+          else if(node.firstElementChild)for(const post of node.querySelectorAll('shreddit-post'))this.dirtyPosts.add(post);
+        }
+      }
+      if(this.dirtyPosts.size && !this.scanTimer){
+        this.scanTimer=setTimeout(()=>{
+          this.scanTimer=0;
+          const posts=[...this.dirtyPosts];
+          this.dirtyPosts.clear();
+          this.sync(posts);
+        },16);
+      }
     }
     teardownUI() {
       this.close();
@@ -127,19 +144,19 @@
       }
     }
     destroy() {
-      this.dead=true;clearTimeout(this.settingsRetry);this.observer?.disconnect();
+      this.dead=true;clearTimeout(this.settingsRetry);this.stopObserver();
       document.removeEventListener('click',this.onClick,true);document.removeEventListener('keydown',this.onKeydown,true);
       if(this.mobile.removeEventListener)this.mobile.removeEventListener('change',this.onViewport);else this.mobile.removeListener?.(this.onViewport);
       if(this.onSettings)try{chrome.storage?.onChanged?.removeListener(this.onSettings);}catch{}
       if(this.onSettingsMessage)try{chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}
       this.teardownUI();
     }
-    sync() {
+    sync(posts=null) {
       if(this.dead)return;
       if(!this.enabled){this.teardownUI();return;}
       if(this.dropdown && !this.dropdown.isConnected)this.close();
       if(this.sheetItem && !this.sheetItem.isConnected)this.close();
-      if(!this.mobile.matches){
+      if(!posts && !this.mobile.matches){
         const slots=new Set();
         for(const item of document.querySelectorAll('[data-rt-download="item"]')){
           const slot=item.closest?.('[slot="devvit-context-actions"]');
@@ -148,8 +165,11 @@
         }
         for(const slot of slots)globalThis.RTPostMenuDOM?.reconcile?.(slot);
       }
-      for(const post of document.querySelectorAll('shreddit-post')){
-        const type=String(post.getAttribute('post-type') || '').toLowerCase(),root=post.shadowRoot;
+      for(const post of posts || document.querySelectorAll('shreddit-post')){
+        if(!post.isConnected)continue;
+        const type=String(post.getAttribute('post-type') || '').toLowerCase();
+        if(!SUPPORTED.has(type) && !this.handledPosts?.has(post))continue;
+        const root=post.shadowRoot;
         const fallbackRow=post.querySelector(':scope > [data-rt-ui="archive-action-row"]');
         if(this.mobile.matches){
           root?.querySelector('[data-rt-download="action"]')?.remove();
@@ -160,8 +180,15 @@
         }else{
           const row=root?.querySelector('rpl-action-bar [data-testid="action-row"]') || fallbackRow;
           let action=row?.querySelector('[data-rt-download="action"]') || root?.querySelector('[data-rt-download="action"]') || fallbackRow?.querySelector('[data-rt-download="action"]');
-          if(!SUPPORTED.has(type) || !row){action?.remove();continue;}
-          if(!action){if(!M.hasMediaSource(post,type))continue;action=this.action(post);}
+          if(!SUPPORTED.has(type) || !row){
+            action?.remove();
+            if(SUPPORTED.has(type) && post.updateComplete && !this.awaitedPosts?.has(post)){
+              (this.awaitedPosts ||= new WeakSet()).add(post);
+              Promise.resolve(post.updateComplete).then(()=>{if(this.enabled && post.isConnected)this.sync([post]);},()=>{});
+            }
+            continue;
+          }
+          if(!action){if(!M.hasMediaSource(post,type))continue;action=this.action(post);(this.handledPosts ||= new WeakSet()).add(post);}
           const share=row.querySelector(':scope > slot[name="share-button"], :scope > .rt-sra-share');
           if(action.parentElement!==row){
             if(share)share.after(action);
@@ -184,7 +211,6 @@
       if(!slot){slot=make('div');slot.setAttribute('slot','devvit-context-actions');menu.append(slot);}
       slot.append(this.menuItem(menu,post));
       globalThis.RTPostMenuDOM?.reconcile?.(slot);
-      globalThis.RTPostMenuDOM?.clampMenu?.(menu);
     }
     dedupe() {
       const portal=document.getElementById('post-overflow-menu-bottom-sheet');

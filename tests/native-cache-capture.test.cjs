@@ -108,6 +108,7 @@ test('native callbacks fail open and switching client/account detaches watchers 
 test('native client listeners and discovery follow fullscreen, floating, minimized and unmounted chat',async t=>{
   let heartbeat;
   const env=setup((_client,W)=>{
+    Object.defineProperty(W.document,'hidden',{value:false});
     const setInterval=W.setInterval.bind(W);
     W.setInterval=(callback,ms,...args)=>{
       if(ms===1500)heartbeat=callback;
@@ -118,6 +119,7 @@ test('native client listeners and discovery follow fullscreen, floating, minimiz
   const {W,client,handlers}=env;
   W.customElements.define('rs-matrix-client',class extends W.HTMLElement{connectedCallback(){}});
   await W.RCSData.request('identity-context').promise;
+  await wait(20); // First announced chat arms its own discovery heartbeat.
   const count=watchers=>[...watchers.values()].reduce((total,group)=>total+group.size,0);
   const before=count(handlers),stale=handlers.get('event').values().next().value;
   assert.equal(before,15);

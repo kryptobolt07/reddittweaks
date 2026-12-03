@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const {indexedDB,IDBKeyRange}=require('fake-indexeddb');
 const {JSDOM}=require('jsdom');
-function model(){const ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console});for(const file of ['search-core.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);return ctx.RCSMessageStore;}
+function model(){const ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console});for(const file of ['search-core.js','message-store-shared.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);return ctx.RCSMessageStore;}
 const owner='@alice:reddit.com',other='@bob:reddit.com',roomId='!room:reddit.com';
 const event=(id,body,time=1000,extras={})=>({event_id:id,room_id:roomId,type:'m.room.message',sender:owner,origin_server_ts:time,content:{body},...extras});
 const batch=(events,extra={})=>({owner,roomId,events,...extra});
@@ -104,7 +104,7 @@ test('local reconciliation skips unchanged room and identity writes while persis
 });
 test('isolated client reads committed batches for the native account and forwards cross-tab changes',async()=>{
   const dom=new JSDOM('',{runScripts:'outside-only'}),win=dom.window;win.TextEncoder=TextEncoder;
-  for(const file of ['search-core.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
   let active=owner,changed;win.RCSData={request(){return {promise:Promise.resolve({owner:active})};}};
   const store=new win.RCSMessageStore.Store({indexedDB:null});
   win.chrome={runtime:{onMessage:{addListener(fn){changed=fn;}},async sendMessage(msg){if(msg.action==='stats')return {ok:true,...await store.stats(msg.owner),nativeImportComplete:true};if(msg.action==='search')return {ok:true,...await store.search(msg.owner,msg)};if(msg.action==='ingest')return {ok:true,...await store.ingest(msg)};}}};
@@ -122,7 +122,7 @@ test('IndexedDB write failure aborts transaction and preserves preceding saved d
   assert.equal((await store.search(owner)).total,1);
 });
 test('broker validates origins, restricts clearing to popup, aggregates stats and broadcasts changes',async()=>{
-  const listeners=[],connections=[],broadcast=[],ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console,crypto});
+  const listeners=[],connections=[],broadcast=[],ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console,crypto,setTimeout,clearTimeout});
   ctx.chrome={runtime:{id:'extension',getURL:path=>'chrome-extension://extension/'+path,onMessage:{addListener:fn=>listeners.push(fn)},onConnect:{addListener:fn=>connections.push(fn)}},tabs:{query:async()=>[{id:1},{id:2}],sendMessage:async(id,value)=>broadcast.push({id,value})},storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{},setAccessLevel:()=>{}},session:{get:async()=>({}),set:async()=>{},remove:async()=>{}}}};
   ctx.importScripts=(...files)=>files.forEach(file=>vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx));
   vm.runInContext(fs.readFileSync('extension/cache-broker.js','utf8'),ctx);
@@ -143,6 +143,7 @@ test('broker validates origins, restricts clearing to popup, aggregates stats an
   const refused=await stream({...tab,url:'https://example.test/'});
   assert.equal(refused.length,1);assert.equal(refused[0].ok,false);
   const stats=await send({action:'stats'},popup);assert.equal(stats.ok,true);assert.equal(stats.accounts>=1,true);assert.equal(stats.stats.messages>=1,true);
+  await new Promise(resolve=>setTimeout(resolve,150));
   assert.equal(broadcast.length,2);
   assert.equal((await send({action:'clear'},tab)).ok,false);
   assert.equal((await send({action:'stats',owner},{...tab,url:'https://evil.test/'})).ok,false);
@@ -189,13 +190,13 @@ test('saved room streams bounded packets from a consistent snapshot with exact o
 });
 test('search estimates sum cached bytes without encoding saved messages again',async()=>{
   let encodings=0;class CountingEncoder extends TextEncoder {encode(value){encodings++;return super.encode(value);}}
-  const ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder:CountingEncoder});for(const file of ['search-core.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
+  const ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder:CountingEncoder});for(const file of ['search-core.js','message-store-shared.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
   const store=new ctx.RCSMessageStore.Store({name:crypto.randomUUID()});await store.ingest(batch([event('$a','saved text')]));encodings=0;
   await store.search(owner);await store.search(owner,{roomId});await store.stats(owner);assert.equal(encodings,0);
 });
 function clientHarness({store,nativeImport,marked=false,ingestGate,readGate,health=()=>({ok:true})}={}){
   const dom=new JSDOM('',{runScripts:'outside-only'}),win=dom.window;win.TextEncoder=TextEncoder;
-  for(const file of ['search-core.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
   store ||= new win.RCSMessageStore.Store({indexedDB:null});let active=owner,changed,failures=0,imports=0,marks=0;const calls=[],nativeArgs=[];
   const emit=value=>win.document.dispatchEvent(new win.CustomEvent('rcs-message-cache-batch',{detail:JSON.stringify(value)}));
   win.RCSData={request(method,parameters,onProgress){if(method==='identity-context')return {promise:Promise.resolve({owner:active})};if(method==='cache-native-history'){nativeArgs.push(parameters);imports++;return {promise:Promise.resolve().then(()=>nativeImport?.(emit,onProgress)).then(result=>result?.available===false?result:{available:true})};}throw Error('Unexpected native method');}};
@@ -433,7 +434,7 @@ test('native connection starts reconciliation without a search and a late databa
 test('popup global stats are cached persistently and updated incrementally without rescanning IndexedDB',async()=>{
   const storeValues={};
   const makeBroker=()=>{
-    const listeners=[],ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console,crypto});
+    const listeners=[],ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console,crypto,setTimeout,clearTimeout});
     ctx.chrome={
       runtime:{id:'extension',getURL:path=>'chrome-extension://extension/'+path,onMessage:{addListener:fn=>listeners.push(fn)}},
       tabs:{query:async()=>[],sendMessage:async()=>{}},

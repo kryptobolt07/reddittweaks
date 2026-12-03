@@ -161,3 +161,7 @@ Every such setting has the same list, closed, under it: *Choose surfaces*, how m
 - Where the browser gives no caret (something lies over the text), the line's letters are measured. Ads (`shreddit-ad-post`, `delegated-link`) count as cards.
 - Eight ways to begin (middle, left edge, between lines, above, after the end, fast, on the selection, downwards) on Home, Popular and compact view: all select on posts. In ads all but the blank after a compact ad's title, which is Reddit's own behaviour there. Firefox 161 with the built extension: the five tried, on title and body.
 - Measured live in Chrome (signed in): feed title, search title and snippet, searched comment title and body, profile comment; a plain click still opened the post. Firefox 161 (made-up page): same selection, right click and click. Not measured: pen.
+
+## Performance update (2026-12-03)
+
+The Home tab does not read optional player permissions or load mute rules. Opening Settings reads the grants. Opening the Mute rules drawer loads the rules. Settings search caches the searchable text of each row.

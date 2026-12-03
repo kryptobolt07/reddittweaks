@@ -6,7 +6,7 @@
 (() => {
  'use strict';
  if(globalThis.RTAccountBroker)return;
- const KEY='rt-accounts-v1',LOGIN='https://www.reddit.com/login/',MAX=20;
+ const KEY='rt-accounts-v1',ADDING_TABS_KEY='rt-accounts-adding-tabs-v1',LOGIN='https://www.reddit.com/login/',MAX=20;
  // Measured 2026-11-17: the signed-in session lives in these cookies; everything else is device or analytics state.
  const SESSION=['reddit_session','token_v2','loid','csrf_token','session_tracker'];
  const ownerOK=value=>/^t2_[a-z0-9]{1,13}$/i.test(value || ''),nameOK=value=>/^[\w-]{1,20}$/.test(value || '');
@@ -48,9 +48,18 @@
    }
   }
   if(sender?.tab)return jarForTab(sender.tab);
-  // Desktop popup (or Firefox for Android popup view where sender.tab is absent and chrome.windows is unavailable).
-  let win=null;try{win=await chrome.windows?.getLastFocused?.({populate:true});}catch{}
-  let tab=(win?.tabs || []).find(t=>t.active) || win?.tabs?.[0];
+  // Desktop popup: query only the single active tab in the last focused window instead of populating every tab.
+  let tab=null;
+  try{
+   const tabs=await chrome.tabs?.query?.({active:true,lastFocusedWindow:true});
+   tab=(tabs || []).find(t=>t && t.active===true && !popupPage({url:t.url})) || null;
+  }catch{}
+  if(tab)return jarForTab(tab);
+  let win=null;try{win=await chrome.windows?.getLastFocused?.({populate:false});}catch{}
+  if(win?.tabs?.length){
+   tab=win.tabs.find(t=>t.active) || win.tabs[0];
+   return jarForTab({...tab,windowId:tab?.windowId ?? win.id,incognito:tab?.incognito ?? win.incognito});
+  }
   if(!tab)tab=await activeTab();
   if(!tab && !win)return jarForTab({});
   return jarForTab({...tab,windowId:tab?.windowId ?? win?.id,incognito:tab?.incognito ?? win?.incognito});
@@ -68,6 +77,62 @@
   return {id,private:priv,windowId:tab.windowId};
  }
  const scoped=(jar,details)=>jar?.id==null?details:{...details,storeId:jar.id};
+
+ // ---- Active sign-in tab index: prevents tabs.onRemoved from scanning session/local storage on unrelated tab closes. ----
+ let addingTabs=null;
+ let addingTabsLoading=null;
+ function persistAddingTabs(){
+  if(!chrome.storage?.session)return;
+  if(!addingTabs || !addingTabs.size){
+   return Promise.resolve(chrome.storage.session.remove?.(ADDING_TABS_KEY)).catch(()=>{});
+  }
+  const payload=Object.fromEntries([...addingTabs].map(([id,jar])=>[String(id),{id:jar.id ?? null,private:Boolean(jar.private)}]));
+  return Promise.resolve(chrome.storage.session.set?.({[ADDING_TABS_KEY]:payload})).catch(()=>{});
+ }
+ async function ensureAddingTabs(){
+  if(addingTabs)return addingTabs;
+  if(!addingTabsLoading){
+   addingTabsLoading=(async()=>{
+    const map=new Map();
+    if(chrome.storage?.session?.get){
+     try{
+      const saved=(await chrome.storage.session.get(ADDING_TABS_KEY))?.[ADDING_TABS_KEY];
+      if(saved && typeof saved==='object'){
+       for(const [k,jar] of Object.entries(saved)){
+        const tabId=Number(k);
+        if(Number.isInteger(tabId) && jar && typeof jar==='object')map.set(tabId,{id:jar.id ?? undefined,private:jar.private===true});
+       }
+      }
+     }catch{}
+    }else{
+     try{
+      const local=(await chrome.storage.local.get(KEY))?.[KEY];
+      if(Number.isInteger(local?.adding?.tab))map.set(local.adding.tab,{id:undefined,private:false});
+     }catch{}
+    }
+    if(!addingTabs)addingTabs=map;
+    return addingTabs;
+   })().finally(()=>{addingTabsLoading=null;});
+  }
+  return addingTabsLoading;
+ }
+ async function trackAdding(jar,tabId){
+  await ensureAddingTabs();
+  let changed=false;
+  const jarKey=jar?.private?(jar.id || ''):'';
+  for(const [id,entry] of addingTabs){
+   const entryKey=entry.private?(entry.id || ''):'';
+   if(entryKey===jarKey && id!==tabId){addingTabs.delete(id);changed=true;}
+  }
+  if(Number.isInteger(tabId)){
+   const cur=addingTabs.get(tabId);
+   if(!cur || cur.private!==Boolean(jar?.private) || cur.id!==jar?.id){
+    addingTabs.set(tabId,{id:jar?.id,private:Boolean(jar?.private)});
+    changed=true;
+   }
+  }
+  if(changed)await persistAddingTabs();
+ }
 
  // ---- State: one record for normal windows (local storage), one per private cookie store (session storage). ----
  const privateMemory=new Map();
@@ -87,6 +152,7 @@
  }
  async function save(s){
   const {jar,shared,...value}=s;
+  await trackAdding(jar,value.adding?.tab ?? null);
   if(!jar?.private)return chrome.storage.local.set({[KEY]:value});
   const key=privateKey(jar);
   if(chrome.storage.session)try{await chrome.storage.session.set({[key]:value});privateMemory.delete(key);return;}catch{}
@@ -98,6 +164,17 @@
   const all=await chrome.cookies.getAll(scoped(jar,{domain:'reddit.com'}));
   return all.filter(c=>SESSION.includes(c.name)).map(c=>({name:c.name,value:c.value,domain:c.domain,path:c.path || '/',secure:c.secure,httpOnly:c.httpOnly,sameSite:c.sameSite,hostOnly:c.hostOnly,session:c.session,expirationDate:c.expirationDate}));
  }
+ function cookiesEqual(a,b){
+  if(!Array.isArray(a) || !Array.isArray(b) || a.length!==b.length)return false;
+  const keyOf=c=>c.name+'\0'+(c.domain || '')+'\0'+(c.path || '/');
+  const map=new Map(a.map(c=>[keyOf(c),c]));
+  if(map.size!==b.length)return false;
+  for(const c of b){
+   const prev=map.get(keyOf(c));
+   if(!prev || prev.value!==c.value || prev.secure!==c.secure || prev.httpOnly!==c.httpOnly || prev.sameSite!==c.sameSite || prev.hostOnly!==c.hostOnly || prev.session!==c.session || prev.expirationDate!==c.expirationDate)return false;
+  }
+  return true;
+ }
  const cookieUrl=c=>'https://'+String(c.domain || 'reddit.com').replace(/^\./,'')+(c.path || '/');
  // Signing out locally removes only the sign-in cookies: Reddit's sign-in form needs the device's csrf_token and loid.
  const AUTH=['reddit_session','token_v2'];
@@ -106,21 +183,46 @@
   await clearSession(jar);
   for(const c of cookies){const details={url:cookieUrl(c),name:c.name,value:c.value,path:c.path || '/',secure:c.secure!==false,httpOnly:Boolean(c.httpOnly)};if(['lax','strict','no_restriction'].includes(c.sameSite))details.sameSite=c.sameSite;if(!c.hostOnly)details.domain=c.domain;if(!c.session && Number.isFinite(c.expirationDate))details.expirationDate=c.expirationDate;await chrome.cookies.set(scoped(jar,details));}
  }
- const signedIn=async jar=>(await snapshot(jar)).some(c=>c.name==='reddit_session');
+ async function signedIn(jar){
+  if(typeof chrome.cookies?.get==='function'){
+   try{return Boolean(await chrome.cookies.get(scoped(jar,{url:'https://www.reddit.com/',name:'reddit_session'})));}catch{}
+  }
+  return (await snapshot(jar)).some(c=>c.name==='reddit_session');
+ }
  // Saving (or refreshing) the account this cookie store is signed into now.
  async function store(s,{owner,username,avatar}){
-  const cookies=await snapshot(s.jar);if(!cookies.some(c=>c.name==='reddit_session'))return false;
+  const cookies=await snapshot(s.jar);if(!cookies.some(c=>c.name==='reddit_session'))return {saved:false,changed:false};
   const now=Date.now(),existing=s.accounts.find(a=>a.owner===owner),shared=s.shared.find(a=>a.owner===owner);
-  if(existing){existing.cookies=cookies;existing.savedAt=now;existing.expired=false;if(nameOK(username))existing.username=username;if(avatar)existing.avatar=avatarOf(avatar) || existing.avatar;}
-  else{const name=nameOK(username)?username:shared?.username;if(!nameOK(name))return false;s.accounts.push({owner,username:name,avatar:avatarOf(avatar) || shared?.avatar || '',savedAt:now,expired:false,cookies});if(s.accounts.length>MAX)s.accounts.shift();}
-  return true;
+  if(existing){
+   const nextName=nameOK(username)?username:existing.username;
+   const nextAvatar=avatar?(avatarOf(avatar) || existing.avatar):existing.avatar;
+   if(existing.expired===false && existing.username===nextName && existing.avatar===nextAvatar && cookiesEqual(existing.cookies,cookies)){
+    return {saved:true,changed:false};
+   }
+   existing.cookies=cookies;existing.savedAt=now;existing.expired=false;existing.username=nextName;existing.avatar=nextAvatar;
+   return {saved:true,changed:true};
+  }
+  const name=nameOK(username)?username:shared?.username;if(!nameOK(name))return {saved:false,changed:false};
+  s.accounts.push({owner,username:name,avatar:avatarOf(avatar) || shared?.avatar || '',savedAt:now,expired:false,cookies});
+  if(s.accounts.length>MAX)s.accounts.shift();
+  return {saved:true,changed:true};
  }
  // A signed-in session the switcher has not saved would be lost by clearing or replacing cookies.
  async function unsavedSession(s,owner){return await signedIn(s.jar) && !(ownerOK(owner) && known(s,owner));}
  const UNSAVED='Reddit hasn’t reported the account you’re signed in to yet. Reload a Reddit tab, then try again.';
- // Asks the Reddit tabs of this cookie store to report who is signed in (they answer through 'remember' and
- // 'save-current', queued after the current action), so the popup can retry instead of failing.
- async function askToReport(jar){for(const tab of await redditTabs(jar))chrome.tabs.sendMessage?.(tab.id,{scope:'rt-accounts',action:'report'})?.catch?.(()=>{});}
+ // Ask one Reddit tab first when detecting on popup open to avoid bursting every Reddit tab simultaneously.
+ async function askToReport(jar,{one=false}={}){
+  const tabs=await redditTabs(jar);
+  if(!tabs.length)return;
+  if(!one){
+   for(const tab of tabs)chrome.tabs.sendMessage?.(tab.id,{scope:'rt-accounts',action:'report'})?.catch?.(()=>{});
+   return;
+  }
+  const ordered=[...tabs].sort((a,b)=>Number(Boolean(b.active))-Number(Boolean(a.active)));
+  for(const tab of ordered){
+   try{await chrome.tabs.sendMessage?.(tab.id,{scope:'rt-accounts',action:'report'});return;}catch{}
+  }
+ }
  const unsaved=jar=>{askToReport(jar).catch(()=>{});return {ok:false,error:UNSAVED,unsaved:true};};
  const view=(s,current)=>{
   const own=s.accounts.map(a=>({...a,private:Boolean(s.jar?.private) && !s.shared.some(b=>b.owner===a.owner)})),rest=s.shared.filter(a=>!s.accounts.some(b=>b.owner===a.owner)).map(a=>({...a,private:false}));
@@ -149,26 +251,32 @@
    const signedOut=!await signedIn(jar) || redditPage(sender) && !ownerOK(owner);
    const current=signedOut || s.anonymous?'':redditPage(sender)?owner:s.current;
    const detecting=Boolean(popupPage(sender) && !signedOut && !s.anonymous && !(ownerOK(current) && known(s,current)));
-   if(detecting)askToReport(jar).catch(()=>{});
+   if(detecting)askToReport(jar,{one:true}).catch(()=>{});
    return {ok:true,accounts:view(s,current),current,signedOut,anonymous:s.anonymous,private:Boolean(jar.private),...(detecting?{detecting:true}:{})};
   }
   if(message.action==='remember'){
    // A page reports who is signed in now. A switch that did not land on its target means that session expired.
-   let now=ownerOK(owner)?owner:'';if(s.anonymous && now){if(await signedIn(jar))s.anonymous=false;else now='';}
+   const prevCurrent=s.current,prevPending=s.pending,prevAnonymous=s.anonymous,prevAdding=s.adding;
+   let dirty=false;
+   let now=ownerOK(owner)?owner:'';
+   if(s.anonymous && now){if(await signedIn(jar)){s.anonymous=false;dirty=true;}else now='';}
    // Right after a switch, a tab that loaded before it can still report the old account while the jar already holds
    // the new one: saving then would file the new session under the old account. Such reports wait out the reloads.
    if(now && s.pending && s.pending!==now && Date.now()-s.pendingAt<SWITCH_SETTLE_MS)return {ok:true,save:false,current:s.current,anonymous:s.anonymous};
-   if(s.pending && s.pending!==now){const target=s.accounts.find(a=>a.owner===s.pending);if(target)target.expired=true;}
+   if(s.pending && s.pending!==now){const target=s.accounts.find(a=>a.owner===s.pending);if(target && target.expired!==true){target.expired=true;dirty=true;}}
    s.pending='';
    const fromSignIn=s.adding && (s.adding.tab==null || sender.tab?.id===s.adding.tab || Date.now()-s.adding.at>600000);
    if(fromSignIn && !now && !authPage(sender.url) && redditPage(sender))return {ok:true,restored:await restore(s)};
    s.current=now;
-   const saved=Boolean(now && known(s,now) && await store(s,{owner:now,username:message.username,avatar:message.avatar}));
+   const storeResult=now && known(s,now)?await store(s,{owner:now,username:message.username,avatar:message.avatar}):{saved:false,changed:false};
+   if(storeResult.changed)dirty=true;
    if(now)s.adding=null;
-   // Any signed-in account not saved yet is saved now: the page reads its own name from Reddit and sends it back.
-   await save(s);return {ok:true,save:Boolean(now) && !saved,current:s.current,anonymous:s.anonymous};
+   if(s.current!==prevCurrent || s.pending!==prevPending || s.anonymous!==prevAnonymous || Boolean(s.adding)!==Boolean(prevAdding))dirty=true;
+   // Skip no-op disk rewrites when session cookies and state flags are unchanged.
+   if(dirty)await save(s);
+   return {ok:true,save:Boolean(now) && !storeResult.saved,current:s.current,anonymous:s.anonymous};
   }
-  if(message.action==='save-current'){if(!redditPage(sender) || !ownerOK(owner))throw Error('Open Reddit signed in to save this account.');if(!await store(s,{owner,username:message.username,avatar:message.avatar}))throw Error('Reddit’s session was not found.');s.current=owner;s.anonymous=false;await save(s);return {ok:true,accounts:view(s,owner),current:owner,anonymous:false};}
+  if(message.action==='save-current'){if(!redditPage(sender) || !ownerOK(owner))throw Error('Open Reddit signed in to save this account.');if(!(await store(s,{owner,username:message.username,avatar:message.avatar})).saved)throw Error('Reddit’s session was not found.');s.current=owner;s.anonymous=false;await save(s);return {ok:true,accounts:view(s,owner),current:owner,anonymous:false};}
   if(message.action==='save-permanent'){
    if(!jar.private)throw Error('This account is already saved permanently.');
    if(!ownerOK(owner))throw Error('Unknown account.');
@@ -254,12 +362,25 @@
   }));
  });
  // Closing the sign-in tab while still signed out also ends Add account (normal windows and each private store).
- chrome.tabs?.onRemoved?.addListener(tabId=>serial(async()=>{try{
-  const jars=[{id:undefined,private:false}];
-  const keys=new Set(privateMemory.keys());
-  try{for(const key of Object.keys(await chrome.storage.session?.get(null) || {}))keys.add(key);}catch{}
-  for(const key of keys)if(key.startsWith(KEY+':')){const id=key.slice(KEY.length+1);if(id && id!=='private' && !normalId(id))jars.push({id,private:true});}
-  for(const jar of jars){const s=await state(jar);if(!s.adding || s.adding.tab!==tabId)continue;if(await signedIn(jar))continue;await restore(s);}
- }catch{}}));
+ chrome.tabs?.onRemoved?.addListener(tabId=>{
+  if(addingTabs!==null && !addingTabs.has(tabId))return;
+  return (async()=>{
+   try{
+    const map=await ensureAddingTabs();
+    const jar=map.get(tabId);
+    if(!jar)return;
+    await serial(async()=>{
+     const currentJar=addingTabs?.get(tabId);
+     if(!currentJar)return;
+     addingTabs.delete(tabId);
+     persistAddingTabs();
+     const s=await state(currentJar);
+     if(!s.adding || s.adding.tab!==tabId)return;
+     if(await signedIn(currentJar))return;
+     await restore(s);
+    });
+   }catch{}
+  })();
+ });
  globalThis.RTAccountBroker=Object.freeze({handle,SESSION});
 })();

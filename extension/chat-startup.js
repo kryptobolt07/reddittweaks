@@ -1,5 +1,6 @@
 /* One bounded presentation hold; Reddit still owns the list, focus, scroll and sync. */
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   const A=globalThis.RCSAdapter;if(!A)return;
   globalThis.RCSChatStartup?.stop();
   let used=false,active=null;
@@ -110,6 +111,7 @@
   const onSyncReady=()=>document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings',{detail:fasterChatSync}));
   document.addEventListener('rcs-chat-sync-ready',onSyncReady);
   function getSettings(){
+    if(globalThis.RTCore)return RTCore.settings.getResponse();
     if(settingsResponse)return Promise.resolve(settingsResponse);
     if(!settingsRequest && globalThis.chrome?.runtime?.sendMessage){
       settingsRequest=Promise.resolve().then(()=>chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'})).then(response=>settingsResponse ||= response);

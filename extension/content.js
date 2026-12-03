@@ -1,4 +1,5 @@
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
   const safeSvgParts=new Map();
   function appendSvgParts(target,markup){
@@ -918,10 +919,16 @@
     if (idle && Date.now()<probeAt) return;
     const roots = A.chatRoots();
     globalThis.RCSChatStartup?.check(roots);
-    if (!roots.length && !controls.size && !observed.size && !retainedLists.size && !collapsedControl && !openListRequested) {
+    const restoreSelector='button[aria-label="Maximize chat view"]';
+    const chatSelector='rs-app, rs-rooms-nav, [data-testid="chat-room-list"], rs-room, '+restoreSelector;
+    const hasChat=roots.some(root=>root.matches?.(chatSelector) || root.querySelector?.(chatSelector));
+    if (!hasChat && !controls.size && !observed.size && !collapsedControl && !openListRequested) {
+      if(hydrateUntil>Date.now())startHeartbeat();else stopHeartbeat();
       idle=true;probeAt=Date.now()+probeDelay;probeDelay=Math.min(probeDelay*2,maxProbeDelay);return;
     }
     idle=false;probeDelay=1800;
+    if(!documentObserved){observer.observe(document,{childList:true,subtree:true});documentObserved=true;}
+    startHeartbeat();
     const observedRoots = A.structuralChatRoots ? A.structuralChatRoots(roots) : roots;
     const liveRoots = new Set(observedRoots);
     for (const [root, observer] of observed) if (!liveRoots.has(root)) { observer.disconnect(); root.removeEventListener('scroll',nativeScroll,true); observed.delete(root); }
@@ -956,7 +963,7 @@
       }else{const control=controls.get(container);if(control.suspended)control.resume(container);else control.sync();}
     }
     // The minimized bar lives in a separate shadow root from rs-app.
-    const restore = roots.flatMap(root => [...root.querySelectorAll('button[aria-label="Maximize chat view"]')]).find(A.visible);
+    const restore = roots.flatMap(root => [...root.querySelectorAll(restoreSelector)]).find(A.visible);
     if (collapsedControl && (!collapsedControl.host.isConnected || !restore || collapsedControl.restore !== restore)) {
       collapsedControl.host.remove(); collapsedControl = null;
     }
@@ -972,7 +979,8 @@
       const list = [...controls.values()].find(control => control.kind === 'list');
       if (list) { list.open(); openListRequested = false; }
     }
-    if(!globalThis.RCSDirectory?.getStartup?.().pending)globalThis.RCSNativeLabels?.update(directory,index,globalThis.RCSDirectory?.getOwner(),[...controls.values()].some(c=>c.kind==='list' && c.loading));
+    if(!hasChat && !controls.size && !collapsedControl){stopHeartbeat();observer.disconnect();documentObserved=false;}
+    if(controls.size && !globalThis.RCSDirectory?.getStartup?.().pending)globalThis.RCSNativeLabels?.update(directory,index,globalThis.RCSDirectory?.getOwner(),[...controls.values()].some(c=>c.kind==='list' && c.loading));
   }
   function teardownChatUI() {
     clearTimeout(refreshTimer);refreshTimer=null;cancelAnimationFrame(navigationFrame);navigationFrame=0;
@@ -992,29 +1000,35 @@
     if(!value)globalThis.RCSChatStartup?.stop?.();
     if(chatEnabled===value)return;
     chatEnabled=value;
-    if(!chatEnabled){teardownChatUI();return;}
+    if(!chatEnabled){stopHeartbeat();observer.disconnect();documentObserved=false;teardownChatUI();return;}
     if(stopped)return;
     wakeProbe();
     refresh();
   }
-  // Shadow roots attached after an element is inserted don't emit DOM mutations.
-  // A modest discovery heartbeat covers delayed Lit hydration; once chat is mounted and healthy it skips redundant work.
-  let steadyTicks=0;
-  const heartbeat = setInterval(()=>{
-    if(!chatEnabled || document.hidden)return;
-    if(controls.size && [...controls.values()].every(c=>c.container.isConnected && c.host.isConnected)){
-      if(++steadyTicks<10)return;
-      steadyTicks=0;
-    }else steadyTicks=0;
-    if(scrollActive())schedule();else refresh();
-  },1800);
-  const observer = new MutationObserver(records => {
-    if (chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) mutationsChanged(records);
+  // A chat announces itself as it connects. Bound retries while its
+  // shadow roots hydrate, then rely on mutations within the active roots.
+  let heartbeat=0,hydrateUntil=0,documentObserved=false;
+  function stopHeartbeat(){clearTimeout(heartbeat);heartbeat=0;}
+  function startHeartbeat(){
+    if(heartbeat || document.hidden)return;
+    heartbeat=setTimeout(()=>{
+      heartbeat=0;
+      if(!stopped && chatEnabled && !document.hidden)refresh();
+    }, controls.size?18000:1800);
+  }
+  const observer=new MutationObserver(records=>{
+    if(chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records))mutationsChanged(records);
   });
-  observer.observe(document,{childList:true,subtree:true});
-  document.addEventListener('visibilitychange',schedule);
-  // Reddit's page world announces chat components as they connect.
-  for(const name of ['rcs-chat-present','rcs-chat-starting'])document.addEventListener(name,()=>{if(!chatEnabled)return;wakeProbe();schedule();});
+  function chatAppeared(){
+    if(!chatEnabled || stopped)return;
+    hydrateUntil=Date.now()+4500;
+    wakeProbe();schedule();
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)stopHeartbeat();
+    else if(observed.size || controls.size || hydrateUntil>Date.now())chatAppeared();
+  });
+  for(const name of ['rcs-chat-present','rcs-chat-starting'])document.addEventListener(name,chatAppeared);
   let onChatSettings=null,fasterChatSync=false;
   const publishChatSync=value=>{
     fasterChatSync=value===true;
@@ -1040,12 +1054,13 @@
   globalThis.RCSContent=Object.freeze({setEnabled:setChatEnabled,isEnabled:()=>chatEnabled});
   window.addEventListener('pagehide',event => {
     if (event.persisted) return;
-    stopped = true; clearInterval(heartbeat);observer.disconnect();
+    stopped = true;stopHeartbeat();observer.disconnect();documentObserved=false;
     document.removeEventListener('rcs-chat-sync-ready',onChatSyncReady);
     if(onChatSettings)try{chrome.runtime?.onMessage?.removeListener(onChatSettings);}catch{}
     teardownChatUI();
     index.clear();
     directory.clear();completeRooms.clear();
   });
+  if(!globalThis.chrome?.runtime?.id){observer.observe(document,{childList:true,subtree:true});documentObserved=true;}
   refresh();
 })();

@@ -89,6 +89,7 @@ test('raffle menu press and download/raffle sheet updates do not rescan every po
 
   feed.insertAdjacentHTML('beforeend',card('def'));
   await flush();
+  await new Promise(resolve=>setTimeout(resolve,25));
   assert.ok(D.querySelector('#t3_def [data-rt-raffle="item"]'));
   assert.ok(D.querySelector('#t3_def [data-rt-download="item"]'));
 });
@@ -150,7 +151,7 @@ test('a late native action slot does not discard the sole download and raffle ro
   assert.equal(portal.querySelectorAll('[data-rt-ui$="menu-item"]').length,2);
 });
 
-test('overflow menu clamps shadow dropdowns, coalesces resize recalculations, and collapses more than four extension actions into Reddit Tweaks ›',async t=>{
+test('overflow menu clamps shadow dropdowns, avoids dispatching a window resize, and collapses more than four extension actions into Reddit Tweaks ›',async t=>{
   const {W,D,cleanup}=setup(t,['post-model.js','feed-filters.js','raffle-model.js','raffle-ui.js','download-model.js','download-ui.js']);
   const menu=D.querySelector('shreddit-post-overflow-menu');
   const shadow=menu.attachShadow({mode:'open'});
@@ -164,7 +165,7 @@ test('overflow menu clamps shadow dropdowns, coalesces resize recalculations, an
   await new Promise(resolve=>setTimeout(resolve,20));
   assert.ok(shadow.querySelector('style[data-rt-menu-clamp]'),'viewport clamp injected into shadowRoot');
   assert.match(shadow.querySelector('style[data-rt-menu-clamp]').textContent,/max-height:\s*calc\(100vh - 80px\)/);
-  assert.ok(resizes>=1,'coalesced resize fired for open overflow menu');
+  assert.equal(resizes,0,'opening a menu never dispatches a window resize');
 
   const slot=menu.querySelector('[slot="devvit-context-actions"]');
   assert.equal(slot.querySelector('[data-rt-menu-group="trigger"]'),null,'a few actions render directly');

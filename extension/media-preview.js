@@ -3,7 +3,7 @@
   const label=record=>record.attachmentMime==='image/gif'?'GIF':'Image';
   const make=(tag,className,text)=>{const el=document.createElement(tag);el.className=className;if(text)el.textContent=text;return el;};
   function sourceURL(value){
-    const safe=globalThis.RCSMessageStore?.previewURL(value);if(!safe)return '';
+    const safe=globalThis.RCSMessageShared?.previewURL(value);if(!safe)return '';
     const url=new URL(safe);
     // Upgrade already-saved native thumbnail references without rereading
     // history. Arbitrary CDN URLs and native download URLs remain untouched.
