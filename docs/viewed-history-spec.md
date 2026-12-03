@@ -23,6 +23,7 @@ Post pages carry `shreddit-app[logged-in-user-id]` but no username (the user-dra
 - List → History search and the profile History tab show Reddit's own recent views first, in Reddit's order, then recorded views newest first, without repeats, up to the limit in total. Recorded rows use the stored facts; search matches them by title.
 - Above 20, `/user/<you>/history/` is drawn by the extension like Removed (section `list:'history'`), hiding Reddit's feed; History stays the selected tab (Removed is never painted selected). Cards are Reddit's own, drawn 25 at a time as you scroll (each card is a Reddit read).
 - At 20, nothing recorded is read and History is Reddit's own page and list, as before.
+- Filters (2026-12-03, feed-controls-ux-plan §18): a Filter pill beside Reddit's View pill offers the profile's Date, Post type and Community filters (`rt_date`, `rt_type`, `rt_sub`) on both. Above 20 they choose among the items already read (no read again; matches are still revealed 25 at a time); at 20 they judge Reddit's own cards. Date is the post's creation date, not the time of the view.
 - Changing the limit on the History page swaps between Reddit's tab and the extension's at once.
 
 ## Transitions
@@ -87,3 +88,11 @@ Measured: `recent-posts[user-id][recent-post-ids]`, rows in `[slot="posts"]` (ea
 | R7 | History off, Recent Posts on | Kept and shown there only; at 20 History is Reddit's own |
 
 Limits: Reddit shows no Recent Posts on phones or when its own list is empty, so neither do we. Counts are as of the view.
+
+## Performance update (2026-12-03)
+
+The History recorder observes post hydration only while a visit is pending. After it records the visit, it watches the active Reddit account marker and route changes for the next visit.
+
+## Performance update (2026-12-04)
+
+Recent Posts reads from an account-scoped index of actual NSFW visits. Upgrading an older History database preserves all entries and excludes seeded and SFW entries from the new index.

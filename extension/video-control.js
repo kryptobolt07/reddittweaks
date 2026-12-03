@@ -367,19 +367,16 @@
     // Taps on the selected player or on header/search/dialog/button UI controls are left alone.
     const activationPath=event.composedPath();
     if(activationPath.some(node=>node.matches?.(MEDIA_NODES+','+ANY_EMBED)))return;
-    if(event.type==='pointerup' && activationPath.some(node=>node.matches?.(UI_CONTROL_SEL)))return;
-    if(!this.touch){
-     if(this.previewNeedsActivation){this.previewNeedsActivation=false;this.recheckPointer();}
-     return;
-    }
-    if(this.loopNeedsActivation || [...this.loops.values()].some(video=>video.paused) ||
-       this.previewNeedsActivation || this.viewing && this.video(this.hovered)?.paused){
-     this.previewNeedsActivation=false;
-     this.loopNeedsActivation=false;
-     this.pickInView(true,true);
-    }
+    if(activationPath.some(node=>node.matches?.(UI_CONTROL_SEL)))return;
+    const retryHover=this.previewNeedsActivation==='hover';
+    const retryInView=this.previewNeedsActivation==='view' || this.loopNeedsActivation ||
+      [...this.loops.values()].some(video=>video.paused) || this.viewing && this.video(this.hovered)?.paused;
+    this.previewNeedsActivation=false;
+    this.loopNeedsActivation=false;
+    if(retryInView)this.pickInView(true,true);
+    if(retryHover)this.recheckPointer();
     const preview=this.ePreview;
-    if(preview?.view && preview.active && !this.outsideViewport(preview.embed))this.retryEmbedPreview(preview);
+    if(preview?.active && (preview.view || preview.startedBeforeActivation) && !this.outsideViewport(preview.embed))this.retryEmbedPreview(preview);
    };
    this.onViewerState=()=>{
     if(this.doc.documentElement.hasAttribute('data-rt-vs-viewer')){
@@ -567,7 +564,8 @@
    if(this.active || this.dead)return;
    this.active=true;
    const doc=this.doc,win=this.win;
-   for(const type of ['pointerup','keydown'])win.addEventListener(type,this.onPreviewActivation,true);
+   // A click follows the browser's activation of the tap, and avoids retrying as a finger lifts after scrolling.
+   for(const type of ['click','keydown'])win.addEventListener(type,this.onPreviewActivation,true);
    for(const type of ['pointerdown','keydown','click'])doc.addEventListener(type,this.onGesture,true);
    doc.addEventListener('pointermove',this.onPointerMove,true);
    for(const type of ['pointerup','pointercancel'])win.addEventListener(type,this.onPointerEnd,true);
@@ -619,7 +617,7 @@
    this.releaseParkedEmbeds();
    for(const node of [...this.managedViewport])this.manageViewport(node,false);
    for(const type of ['pointerdown','keydown','click'])doc.removeEventListener(type,this.onGesture,true);
-   for(const type of ['pointerup','keydown'])win.removeEventListener(type,this.onPreviewActivation,true);
+   for(const type of ['click','keydown'])win.removeEventListener(type,this.onPreviewActivation,true);
    doc.removeEventListener('pointermove',this.onPointerMove,true);
    for(const type of ['pointerup','pointercancel'])win.removeEventListener(type,this.onPointerEnd,true);
    doc.removeEventListener('contextmenu',this.onContextMenu,true);
@@ -716,7 +714,7 @@
     }
    }
   }
-  get touch(){return Boolean(this.win.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches);}
+  get touch(){this.touchQuery ||= this.win.matchMedia?.('(hover: none) and (pointer: coarse)');return this.touchQuery?.matches===true;}
   startMode(kind,settings=this.choice){return settings[kind+'Start'];}
   // Whether a start Reddit makes by itself is stopped. Autoplay and Preview choose among feed and comment media only,
   // so a post's own video or GIF keeps Reddit's start there (blocking it left it paused for good, measured
@@ -1013,6 +1011,10 @@
   scan(){
    if(!this.active || this.dead)return;
    for(const node of this.posterNodes)if(!node.isConnected)this.posterNodes.delete(node);
+   for(const node of this.managedViewport)if(!node.isConnected)this.manageViewport(node,false);
+   for(const [embed,observer] of this.watchedEmbeds)if(!embed.isConnected){
+    observer.disconnect();this.watchedEmbeds.delete(embed);
+   }
    for(const node of this.posterDeferred)if(!node.isConnected)this.stopDeferringPoster(node);
    for(const embed of this.feedSoundEmbeds)if(!embed.isConnected || !this.feedEmbed(embed))this.stopWatchingFeedSound(embed);
    for(const embed of this.feedEmbeds)if(!embed.isConnected || this.isDetailEmbed(embed)){
@@ -1355,7 +1357,7 @@
    });
   }
   failPreview(){
-   this.previewNeedsActivation=true;
+   this.previewNeedsActivation=this.viewing?'view':'hover';
    this.stopHover();
   }
   stopHover(){
@@ -1975,7 +1977,8 @@
   watchEmbed(embed){
    if(!embed.shadowRoot || this.watchedEmbeds.has(embed))return;
    const root=embed.shadowRoot;
-   const observer=new this.win.MutationObserver(()=>{
+   const observer=new this.win.MutationObserver(records=>{
+    if(records.every(record=>[...record.addedNodes,...record.removedNodes].every(node=>node.matches?.('[data-rt-ui],[data-rt-pre-still],[data-rt-parked-still]'))))return;
     if(this.dead || !this.configured || !this.feedEmbed(embed) || this.ePreview?.embed===embed || this.embedPending?.source===embed || embed.dataset.rtEmbedUsed==='1')return;
     const frame=controlFrame(embed);
     if(frame && root.querySelector('[data-rt-pre-still]'))this.awaitDraw(frame);
@@ -3463,16 +3466,19 @@
    if(unhandled && !directSent)return false;
    if(this.active && this.startMode('embed')!=='default')this.watchEmbed(embed);
    if(this.active && this.startMode('embed')==='preview' && this.feedEmbed(embed))this.ensureShield(embed);
+   let timer;
    const restore={
     post,url,disposed:false,
     dispose:()=>{
      if(restore.disposed)return;restore.disposed=true;
+     this.win.clearTimeout(timer);
      if(this.postRestores.get(post)===restore)this.postRestores.delete(post);
      this.activeRestores.delete(restore);
     }
    };
    this.postRestores.set(post,restore);
    this.activeRestores.add(restore);
+   timer=this.win.setTimeout(()=>restore.dispose(),4500);
    return true;
   }
   restoreEmbedPost(post,embed,{time,wantPaused,wantMuted,url}){
@@ -3588,7 +3594,7 @@
  }
  globalThis.RTVideoControl=Object.freeze({Videos,readAutoplayDisabled});
  if(globalThis.chrome?.runtime?.id && !globalThis.__rtVideoControlTest){
-  const read=async()=>{const r=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return r?.ok?r.settings:{};};
+  const read=async()=>{const r=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));return r?.ok?r.settings:{};};
   const direct=()=>chrome.runtime.sendMessage({scope:'rt-embed-direct'}).then(value=>value,()=>null);
   const videos=new Videos({readSettings:read,readDirect:direct});
   globalThis.RTVideoControlInstance=videos;

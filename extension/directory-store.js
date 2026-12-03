@@ -1,4 +1,5 @@
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   const listeners=new Set();
   const classifySent=new Map();
   let currentOwner='',inFlight=null,chatSearchEnabled=true;

@@ -34,16 +34,39 @@
     rail.removeAttribute('data-rcs-fit');
     if(!rail.isConnected || rail.hidden)return;
     const pills=pillsOf(rail);
-    if(!pills.length || rail.scrollWidth<=rail.clientWidth+1)return;
+    const available=rail.clientWidth;
+    if(!pills.length || rail.scrollWidth<=available+1)return;
     const more=make('button','rcs-rail-more');more.type='button';more.setAttribute('aria-haspopup','dialog');more.setAttribute('aria-expanded','false');
     more.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();toggleList(rail,more);});
     // Beside the add-sender button when it ends the rail, so the chip follows the pills it stands for.
     const add=rail.querySelector(':scope > .global-filter-add,:scope > .room-add-sender');
     if(add && !add.nextElementSibling)add.before(more);else rail.append(more);
-    let shown=pills.length;
-    const label=()=>{const hidden=pills.length-shown;more.textContent=shown?'+'+hidden:pills.length+' filters';more.setAttribute('aria-label',(shown?hidden+' more filters':pills.length+' filters applied')+'. Show all applied filters');};
-    while(shown>0 && (label(),rail.scrollWidth>rail.clientWidth+1)){shown--;pills[shown].setAttribute('data-rcs-fit-hidden','');}
-    label();
+    const label=shown=>{
+      const hidden=pills.length-shown;
+      more.textContent=shown?'+'+hidden:pills.length+' filters';
+      more.setAttribute('aria-label',(shown?hidden+' more filters':pills.length+' filters applied')+'. Show all applied filters');
+    };
+    more.textContent='+'+'8'.repeat(String(pills.length).length);
+    const sizes=pills.map(pill=>pill.offsetWidth);
+    let shown=0;
+    if(sizes.every(size=>size>0)){
+      const style=getComputedStyle(rail),gap=parseFloat(style.columnGap || style.gap) || 0;
+      const padding=(parseFloat(style.paddingLeft) || 0)+(parseFloat(style.paddingRight) || 0);
+      let occupied=padding+more.offsetWidth;
+      if(add?.offsetWidth)occupied+=gap+add.offsetWidth;
+      for(const size of sizes){
+        occupied+=size+gap;
+        if(occupied>available+1)break;
+        shown++;
+      }
+      for(const pill of pills.slice(shown))pill.setAttribute('data-rcs-fit-hidden','');
+    }else{
+      // The rail can be mounted before it has rendered boxes. Keep the
+      // existing measurement fallback until ResizeObserver can fit it.
+      shown=pills.length;
+      while(shown>0 && (label(shown),rail.scrollWidth>available+1))pills[--shown].setAttribute('data-rcs-fit-hidden','');
+    }
+    label(shown);
     rail.setAttribute('data-rcs-fit',shown?'partial':'collapsed');
   }
   function toggleList(rail,anchor){

@@ -45,3 +45,7 @@ User report (screenshots): opening Reddit chat after a while or after a browser 
 ## Limits
 
 The first list paint is delayed by up to 300 ms on a warm open in exchange for never showing the bottom-up churn. Reddit's data and order are unchanged; when Reddit itself takes longer than 4.5 s, the remaining churn is visible as before.
+
+## Performance update (2026-12-03)
+
+Top-level settings share the page bootstrap read. Credentialless frames do not start chat discovery. After startup, the page-world chat lifecycle wakes discovery and the connection heartbeat runs only while chat is connecting or attached. The saved-message database remains in the background worker.

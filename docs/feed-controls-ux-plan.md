@@ -147,3 +147,83 @@ On Home, Reddit renders `prominent-search` inside `reddit-header-small`: when `p
 - **Loading vs paused vs empty states (`live-subreddit-filters.js`, `post-discovery.css`):** While an active pager (`faceplate-partial[slot="load-after"]` or search pager) is still present and fewer than two continuations returned empty, a zero-match filter shows `.rt-community-state[data-state="loading"]` ("Looking for matching posts…", checked count, spinner, skeleton if no native loader is mounted, and **Clear filters**). After two empty continuations or a 12 s stall timeout without a new page, it switches to `data-state="paused"` with **Load more** and **Clear filters**. Only when no pager exists on a search/feed page does it show `data-state="empty"`.
 - **In-feed recommendations hidden while filtered:** Reddit’s `<in-feed-community-recommendations>` modules ("Suggested communities" in communities, "Recommended for you" on Home) and trailing `<hr>` separators are hidden together with promoted ads whenever feed filters are active, never hiding wrappers that hold a `shreddit-post` or the feed’s `load-after` pager.
 - **Reddit’s ~1,000-post listing cap (`syncFeedEnd` & Arctic Shift continuation):** When Reddit’s native pager disconnects without a successor, `syncFeedEnd` states plainly that Reddit caps each feed listing at about 1,000 posts (showing the checked post count and oldest date reached on **New** sort, never claiming results are complete). Actions offer **Continue in Arctic Shift** (when `Use the archive` is on, querying `RTArchiveQuery.search` with `before = oldestSec + 1` on chronological **New** sort, deduplicating against seen feed IDs, applying post-type/flair/NSFW filters locally, rendering `RTPostDiscovery.archiveCard`, and marking partial coverage), a scoped **Search r/…** link (`sort=new&t=all`, plus `type=media` when only media types are selected), and alternative sorts (**New**, **Top**).
+
+## 16. Profile filters judge every card in Reddit's page batches (2026-12-03)
+
+Measured on a signed-in profile's Comments tab with `rt_sub` set (Brave, read-only): after the first page, Reddit appends each page as one `faceplate-batch` of about 25 items, some wrapped in `shreddit-feed-load-more-observer`. The filter treated each batch as one card named by its first item, so a batch led by a match showed up to 24 comments from other communities, and a batch led by anything else hid its matches.
+
+| Expectation | Proof |
+|---|---|
+| Every card inside a batch is its own entry for filtering, ordering, rules and dedupe; a batch is never hidden as a whole | `a filter judges every card inside Reddit's page batches…` (fails on the old code) |
+| Our cards are inserted before the feed child that holds the anchor card, never inside Reddit's batch | same test, and the existing merge tests |
+| Archive or search matches older than the oldest native card, while Reddit's New feed still has a next page, say "Reddit's profile feed hasn't loaded this far yet" (archive or search icon), not "Not shown in this profile feed" (eye-slash). Once the feed has passed their date or ended, a missing item is labelled as left out | `archive matches older than Reddit's loaded feed are not labelled…` |
+| A momentary pager swap (no continuation for under 1.5 s) does not count as the feed ending | same test |
+
+Transitions: a later page arriving while a filter is on (each new card judged in the same mutation pass); filter cleared (every batched card restored); Reddit virtualizing a batched card (placeholder carries the card's state, as before).
+
+Performance and memory: per mutation the entry pass reads each card's attributes; the time searched for inside a comment card (it has no date attribute) is cached in a `WeakMap` keyed by the card. Relabelling runs only when Reddit's feed reach changes (once per native page), over the cards on screen. Measured idle on the filtered Comments tab: 130,201 nodes over 80 s, no growth. Growth comes from scrolling: hidden cards take no space, so Reddit keeps loading pages, and every loaded comment stays in the DOM at about 950 nodes (shadow roots and Lit markers included); 623 comments were loaded for about 50 matches. Removed cards were not freed, and the holder was ours: `filteredNative`, the record of each card's own hidden state that the filter restores on opt-out, was a plain Map never pruned, so every card a filter had touched lived as long as the page (found by removing 158 cards in a test tab, keeping only `WeakRef`s, and searching every script world's Maps, Sets and Arrays: one Map in the extension's world held all 119 survivors). It is now a weak record (a `WeakMap` plus `WeakRef`s to walk for undo), so a card Reddit drops is freed. A heap snapshot to find this crashed a 220 MB tab and is not to be repeated on a live tab; the WeakRef search is the cheap method. Hiding matches wholesale made Reddit load more pages to fill the screen; that part is fixed. A loader `<style>` per native page (left in `nativeLoadingStyles` after Reddit discarded the loader) is now dropped with it.
+
+With nothing of ours holding them, filtered-out cards can be let go. Only the newest 15 filtered-out cards Reddit loaded stay on the page (the subreddit feed's cap; they only need to cover the cards near the reader); older ones are removed with their rule (they had no height, so nothing moves). Never released: matches, cards Reddit has virtualized, the card holding focus, and the pager Reddit continues from. Changing the filter after a release reloads the page once with the new filter, since only Reddit can bring the released cards back (`a sparse profile filter keeps only the newest filtered-out cards…`). Turning discovery off after a release leaves those cards away until the next load. Activity filters (Hidden, Deleted) and Old never release.
+
+## 17. Paced loading behind filters and mutes (2026-12-03)
+
+Reddit loads its next page when its pager comes near the viewport; on an unfiltered feed each page adds a few screens, so loading stops until the reader scrolls on. Cards a filter or a mute rule hides take no space, so after a sparse page the next pager is already in view and Reddit loads again at once, page after page, while the reader does nothing (measured on a filtered profile: 623 comments loaded to show about 50).
+
+`RTFeedFilters.createPagerPacer` (feed-filters.js) paces that pager wherever our code hides Reddit's cards: profile filters and activity filters (post-discovery.js), community, type, flair, NSFW and search date filters (live-subreddit-filters.js), and feeds holding a muted post (content-mute.js, its own attribute so the two never undo each other).
+
+| Rule | Value |
+|---|---|
+| Pages per reader move near the end (wheel or scroll down, touch, PageDown/End/Space/↓ outside fields), when the feed's end is within 1.5 screens below the viewport | 2 |
+| Shortest time between two pages | 700 ms |
+| Reader still with the feed's end on screen | one more page after 1, 2, 4 and 8 s, then it waits for the reader |
+| While paused | `data-rt-filter-paced` / `data-rt-mute-paced` on the feed hides Reddit's pager and its spinner (post-discovery.css), so Reddit's observer has nothing to see |
+| No filter, no muted post, Old sort, lists we draw (Removed, History, list searches), search lists | not paced (Reddit's own Saved, Hidden, Upvoted, Downvoted and History are paced while filtered, §18) |
+
+A page is noted in the mutation callback that delivers it (a new `faceplate-batch` or load-after pager, never a virtualization swap of one node for another), before Reddit's observer runs again. A page that brings a screen of matches pushes the pager away exactly as on Reddit. Clearing the filter, leaving the view or turning the feature off removes the attribute at once. Proof: `a filter paces Reddit's pager…` (feed-filters), `a filtered profile pauses Reddit's pager…` (post-discovery), `a feed with muted posts paces Reddit's pager…` (content-mute).
+
+Performance: per page one attribute toggle; layout (the feed's bottom) is read only on a reader move, at most every 150 ms, and when an idle timer fires. Not verified live yet.
+
+## 18. Filters on your own lists (2026-12-03)
+
+User request: "relevant filters should be present in saved, history, hidden, removed and others too like the primary three tabs". Overview, Posts and Comments had Date, Post type and Community; your own lists had none, and Removed ignored any in its address (own-removal spec §23).
+
+| View | Drawn by | Where the control sits |
+|---|---|---|
+| Saved, Hidden, Upvoted, Downvoted; History at Reddit's 20 | Reddit (`view:'list-tab'`) | A **Filter** pill appended to Reddit's View row (`shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl`), after Reddit's View pill, which keeps its place. Without that row, a row of ours (`h-xl my-xs`) right before the feed |
+| Removed (`?rt_view=removed`), History above 20 | Us (sections) | The same pill in the View row of the page (Removed builds one when Hidden serves it empty, own-removal §33); without it, first in our section |
+
+| Parity with the profile tabs | Here |
+|---|---|
+| Date: Any time, Past 24 hours / week / month / year, Custom… (the shared calendar) | Same; the date is when the post or comment was created, not when it was saved, voted on or viewed (as on the profile) |
+| Post type: multi-select, Text / Media / Links sections | Same; a type filter leaves comments out, as on Overview |
+| Community: multi-select up to 8, search, icons and counts | Same panel; it lists the communities in this list: Reddit's lists count their cards on the page plus cards let go (below); Removed counts its removed items; History its items. No archive aggregate |
+| Address: `rt_date`, `rt_type`, `rt_sub` | Same, so reload and Back keep them; `rt_sort` is ignored (lists keep their own order, and there is no Sort row, hence the name **Filter**) |
+| Applied filters: count badge on the button, one summary chip in the row (computers), Applied filters in the phone sheet | Same (`RTFeedFilters.renderChips` / `fitRail` / `appliedRow`) |
+| Phones: Reddit's bottom sheet | `RTFeedSheet`: Applied filters, Date, Post type, Community |
+
+Reddit's own lists (`list-filters.js` `NativeList`, driven by `post-discovery.js` `syncListFilters`):
+- Every card is judged: each child of the feed and each child of every `faceplate-batch` page that holds a `shreddit-post` or `shreddit-profile-comment` (§16). A filtered-out card gets `data-rt-list-filtered` (CSS hides it and the rule after it). Per mutation only the feed's and its batches' added children are judged; each card's kind, date, community and type are kept in a `WeakMap` with the card.
+- While a filter is on, Reddit's pager is paced (§17); its page is noted in the same mutation callback.
+- At most 15 filtered-out cards stay (as on profiles, §16); older ones leave with their rule and their community is tallied for the Community list. Never released: the card holding focus and one holding Reddit's pager. Changing the filter after a release writes the address and reloads once.
+- Reddit's View links carry the filter parameters, so Card / Compact keeps them; turning off removes them again.
+- No request of ours: no discovery, archive, search or aggregate (test `Saved: a Filter pill…` counts zero).
+
+Sections (`post-discovery.js` `syncSectionFilters`, `RTListFilters.Controls`): filters only choose which of the items already read show. No list is read again; Removed's walk has no date window, so a date never restarts it (its search keeps the bounded date re-read, own-removal §29). Removed's counts then say "in this view". History reveals 25 matching cards at a time, as before. Filters never split the section's parked view (its key has no `rt_` parameters); returning applies the address's filters.
+
+| # | Transition | Expected |
+|---|---|---|
+| T1 | Direct load or reload with `rt_` parameters | Filtered in the first pass, chip summary and badge with the pill |
+| T2 | Filter change | The list's start stays where the reader sees it (`keepFeedStart`); Reddit's lists: one pass over the list; after a release: one reload |
+| T3 | Reddit's next page arrives | Its cards judged in that mutation callback; pager paced |
+| T4 | Reddit's list → another of Reddit's lists (same feed still on screen) | The outgoing list keeps its filter while shown, at most 6 s (lifecycle F1); then the arriving list is judged from its own address |
+| T5 | Leaving for a post, a profile tab or elsewhere | Work stops (observer, pacer, menu) and nothing of the list is held; its marks, paced pager and pill stay with the outgoing page while it is shown. Back to a page Reddit kept shows it filtered in its first frame with the same pill, then it is judged again. A pill left on a live page whose feed Reddit replaced is removed |
+| T6 | Section ↔ Reddit's list on one page (Hidden ↔ Removed) | Each removes the other's pill; the section's parked view brings its own back |
+| T7 | Feature off | Marks, pacing attribute, pill and View-link parameters go; sections restore as before |
+| T8 | Account change | The list is no longer yours: work stops (T5) |
+| T9 | Empty list | Reddit serves no feed: no pill on Reddit's lists; sections keep theirs |
+
+Memory: filtered-out cards are recorded in a `WeakElementMap` (insertion order, weak keys), at most 15 plus one arriving page between passes; the released-community tally holds one entry per community, bounded by Reddit's 1,000-item listings; seen pages and card facts are `WeakSet` / `WeakMap`. Leaving drops all of them; the outgoing pill is kept only through `WeakRef`s.
+
+Proof: `tests/list-filters.test.cjs` (pill in the View row, every batched card judged, chips, address, clear; Post type and Date; pacing, the 15-card release and the reload; leaving, Back with the same pill, opt-out; the F1 hold; phone sheet; History and Removed sections without re-reads; stale pills), `tests/removed-profile-section.test.cjs` (`Removed applies its address filters…`).
+
+Not verified live: no browser was used for this change. Reddit's own list markup is assumed to match the profile feed (`article > shreddit-post`, `shreddit-profile-comment`, `faceplate-batch` pages, `hr` rules) and to keep the View row measured on Saved; both need a read-only check on Saved, Upvoted and Hidden, desktop and phone.

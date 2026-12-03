@@ -54,16 +54,24 @@
   const isExtra=origin=>{try{return Object.hasOwn(extraPaths,new URL(origin).hostname);}catch{return false;}};
   // {core, hosts}: the original grant, and the extra provider hosts granted so far.
   async function access(api){
-    if(!api?.permissions?.contains)return {core:false,hosts:[]};
-    const core=await api.permissions.contains({origins});
-    const hosts=[];
-    for(const host of Object.keys(extraPaths))if(await api.permissions.contains({origins:[hostOrigin(host)]}))hosts.push(host);
-    return {core,hosts};
+    const permissions=api?.permissions;
+    if(!permissions)return {core:false,hosts:[]};
+    if(permissions.getAll){
+      const granted=new Set((await permissions.getAll()).origins || []);
+      // The extension requests exact origins. Check via contains if a broader
+      // browser grant could also cover an origin.
+      if(![...granted].some(origin=>origin==='<all_urls>' || /^\*:\/\/|:\/\/\*/.test(origin))){
+        return {core:origins.every(origin=>granted.has(origin)),hosts:Object.keys(extraPaths).filter(host=>granted.has(hostOrigin(host)))};
+      }
+    }
+    if(!permissions.contains)return {core:false,hosts:[]};
+    const checks=await Promise.all([permissions.contains({origins}),...Object.keys(extraPaths).map(host=>permissions.contains({origins:[hostOrigin(host)]}))]);
+    return {core:checks[0],hosts:Object.keys(extraPaths).filter((host,i)=>checks[i+1])};
   }
   const missingProviders=granted=>[...new Set(Object.keys(extraPaths).filter(host=>!granted.includes(host)).map(host=>providerNames[host] || host))];
-  async function ensureScripts(api){
+  async function ensureScripts(api,grant){
     if(!api.scripting?.getRegisteredContentScripts)return false;
-    const {core,hosts}=await access(api);
+    const {core,hosts}=grant || await access(api);
     if(!core)return false;
     const scriptMatches=[...matches,...hosts.flatMap(hostMatches)];
     const scripts=[
@@ -94,8 +102,9 @@
   }
   // Makes the registered scripts match what is granted now, removing them when nothing is. {core, origins} for the page.
   async function sync(api){
-    if(await ensureScripts(api)){
-      const {hosts}=await access(api);
+    const grant=await access(api);
+    if(await ensureScripts(api,grant)){
+      const {hosts}=grant;
       return {core:true,origins:hosts.map(host=>'https://'+host)};
     }
     for(const id of ['rt-embed-player','rt-embed-player-main'])try{await api.scripting?.unregisterContentScripts?.({ids:[id]});}catch{ /* Not registered. */ }

@@ -98,7 +98,7 @@ function mountFullStack(t,{idb,dbName,owner='@me:reddit.com',homeserver,leaseSto
   for(const file of [
     'extension/search-core.js',
     'extension/global-search-model.js',
-    'extension/message-store.js',
+    'extension/message-store-shared.js','extension/message-store.js',
     'extension/chat-ownership.js',
     'extension/history-store.js',
     'extension/native-identities.js',

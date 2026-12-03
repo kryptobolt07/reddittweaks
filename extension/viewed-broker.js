@@ -6,7 +6,7 @@
  const store=globalThis.RTViewedStore.create({indexedDB:globalThis.indexedDB}),key='rt-settings-v1';
  const reddit=sender=>{try{const u=new URL(sender.url);return (sender.frameId==null || sender.frameId===0) && Number.isInteger(sender.tab?.id) && u.protocol==='https:' && !u.port && ['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com'].includes(u.hostname);}catch{return false;}};
  const popup=sender=>(sender?.frameId ?? 0)===0 && sender?.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL?.('popup.html');
- const rulesOf=async()=>{const settings=globalThis.RTPostModel.normalizeSettings((await chrome.storage.local.get(key))?.[key]);return settings.postDiscovery?{limit:settings.historyLimit,nsfw:settings.historyNsfw,tab:settings.historyNsfwTab,recent:settings.historyNsfw && settings.historyNsfwRecent}:{limit:20,nsfw:false,tab:false,recent:false};};
+ const rulesOf=async()=>{const settings=await (globalThis.RTWorkerSettings?.get() || chrome.storage.local.get(key).then(saved=>globalThis.RTPostModel.normalizeSettings(saved?.[key])));return settings.postDiscovery?{limit:settings.historyLimit,nsfw:settings.historyNsfw,tab:settings.historyNsfwTab,recent:settings.historyNsfw && settings.historyNsfwRecent}:{limit:20,nsfw:false,tab:false,recent:false};};
  // Reddit's 20 keeps nothing but NSFW posts, and those only while they are asked for; a longer History leaves them out otherwise.
  const kept=(item,{limit,nsfw})=>item?.over18===true?nsfw:limit!==20;
  // NSFW posts are kept once, and shown where they are chosen to be.

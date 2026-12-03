@@ -73,7 +73,7 @@ test('chatSearch toggle cleanly stops startup hold, chat UI, and local capture w
    return {ok:true};
   }
  }};
- for(const file of ['adapter.js','chat-startup.js','directory-model.js','search-core.js','data-client.js','directory-store.js','message-store.js','message-cache-client.js','date-picker.js','global-search-model.js','unified-search-styles.js','unified-search.js','content.js']){
+ for(const file of ['adapter.js','chat-startup.js','directory-model.js','search-core.js','data-client.js','directory-store.js','message-store-shared.js','message-store.js','message-cache-client.js','date-picker.js','global-search-model.js','unified-search-styles.js','unified-search.js','content.js']){
   W.eval(fs.readFileSync('extension/'+file,'utf8'));
  }
  await new Promise(r=>setTimeout(r,20));

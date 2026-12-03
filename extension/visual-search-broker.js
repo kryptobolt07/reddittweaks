@@ -55,6 +55,7 @@
 
   async function featureEnabled() {
     try {
+      if(globalThis.RTWorkerSettings)return (await RTWorkerSettings.get()).visualSearch;
       const stored = await api()?.storage?.local?.get?.('rt-settings-v1');
       const raw = stored?.['rt-settings-v1'];
       if (PostModel?.normalizeSettings) return PostModel.normalizeSettings(raw).visualSearch;
@@ -234,6 +235,7 @@
   }
 
   function bytesToBase64(bytes) {
+    if(typeof bytes.toBase64==='function')return bytes.toBase64();
     const chunk = 0x8000;
     let binary = '';
     for (let i = 0; i < bytes.length; i += chunk) {
@@ -243,6 +245,7 @@
   }
 
   function base64ToBytes(b64) {
+    if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(b64);
     const clean = String(b64 || '').replace(/^data:[^;]+;base64,/, '').trim();
     if (!clean || clean.length > Math.ceil(MAX_IMAGE_BYTES * 1.4)) return null;
     const binary = atob(clean);
@@ -259,7 +262,7 @@
 
   async function fetchInfini(url, init = {}, { timeoutMs = QUERY_TIMEOUT_MS, force = false, maxBytes } = {}) {
     await backoffLoaded;
-    await loadBackoff();
+
     const now = Date.now();
     if (cooldownUntil > now) return { early: fail('infini.wtf rate limit reached. Try again shortly.', 'rate-limited', { retryAt: cooldownUntil }) };
     if (unavailableUntil > now && !force) return { early: fail('infini.wtf is temporarily unavailable.', 'unavailable', { retryAt: unavailableUntil }) };
@@ -353,12 +356,12 @@
         }
       }
 
-      const parsed = Model.parseGridCells(text);
+      const parsed = Model.parseGridCells(text,page);
       let items = parsed.items;
       if (filters.mediaType === 'videos') items = items.filter(it => it.isVideo && !it.isGif);
       else if (filters.mediaType === 'gifs') items = items.filter(it => it.isGif);
       else if (filters.mediaType === 'images') items = items.filter(it => !it.isVideo);
-      const paging = Model.parseNextPage ? Model.parseNextPage(text, page) : { hasMore: false, nextPage: 0 };
+      const paging={hasMore:parsed.hasMore,nextPage:parsed.nextPage};
       const result = {
         ok: true,
         items,
@@ -523,12 +526,17 @@
   async function uploadAddress(message) {
     const uuid = String(message.uuid || ''), hash = String(message.hash || '').toLowerCase();
     if (!Model.UUID_RE.test(uuid)) return fail('Invalid upload.', 'invalid-request');
+    return dedupeRead('upload-address:'+uuid+':'+hash,()=>readUploadAddress(uuid,hash));
+  }
+
+  async function readUploadAddress(uuid,hash) {
     // The page exists once infini.wtf has analysed the picture (measured: 4 to 10 s); until then it sends you home.
     if (Model.HASH_RE.test(hash)) {
       for (let i = 0; i < ADDRESS_POLLS; i++) {
         const check = await fetchInfini(Model.buildEndpoint({ kind: 'image-query', hash }), { method: 'GET', headers: { Accept: 'application/json' } }, { force: true, maxBytes: 100_000 });
+        if(check.early)return check.early;
         let ready = false;
-        try { ready = !check.early && check.response.ok && JSON.parse(check.text || '')?.has_embedding === true; } catch {}
+        try { ready = check.response.ok && JSON.parse(check.text || '')?.has_embedding === true; } catch {}
         if (ready) break;
         await new Promise(resolve => setTimeout(resolve, 1500));
       }

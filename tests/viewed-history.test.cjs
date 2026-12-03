@@ -23,6 +23,26 @@ test('the store keeps viewed posts newest first per account, moving a re-viewed 
  const first=(await store.load({...me,limit:0}))[0];assert.equal(first.title,'Viewed a1');assert.equal(first.viewedAt,clock.now);assert.equal(first.owner,undefined,'no account fields in results');
 });
 
+test('Recent Posts indexes older genuine NSFW views by owner during upgrade',async()=>{
+ const {ctx,store}=storeContext(),owner='t2_self';
+ const request=ctx.indexedDB.open('rt-viewed-history',1);
+ request.onupgradeneeded=()=>{
+  const rows=request.result.createObjectStore('views',{keyPath:['owner','fullname']});
+  rows.createIndex('owner_time',['owner','viewedAt']);
+  rows.put({...item('a1',{over18:true}),owner,viewedAt:10});
+  rows.put({...item('b2',{over18:true}),owner,viewedAt:20,seeded:true});
+  rows.put({...item('c3'),owner,viewedAt:30});
+  rows.put({...item('d4',{over18:true}),owner:'t2_other',viewedAt:40});
+ };
+ const db=await new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+ db.close();
+ const recent=await store.recent({owner,ids:['t3_b2','t3_c3'],after:0});
+ assert.deepEqual(Array.from(recent.items,row=>row.fullname),['t3_a1']);
+ assert.deepEqual({...recent.opened},{t3_c3:30});
+ assert.equal(recent.items[0].recentNsfwOwner,undefined);
+ assert.equal((await store.recent({owner,after:10})).items.length,0);
+ assert.equal((await store.load({owner})).length,3);
+});
 test('the store rejects malformed items and bounds their text',async()=>{
  const {store}=storeContext(),me={owner:'t2_self',username:'Example'};
  for(const bad of [{fullname:'t1_abc',id:'abc'},item('ok',{permalink:'https://evil.example/x'}),item('ok2',{created:-1}),{...item('ok3'),fullname:'t3_other'}])assert.equal(await store.record({...me,item:bad,limit:0}),false);

@@ -105,9 +105,9 @@
     return { id, title, body, author, subreddit, domain, url, flair };
   }
 
-  function extractCommentMeta(comment, contextSubreddit) {
+  function extractCommentMeta(comment, contextSubreddit, includeBody = true) {
     const author = comment.getAttribute('author') || '';
-    const bodyEl = ownCommentSlot(comment);
+    const bodyEl = includeBody ? ownCommentSlot(comment) : null;
     const body = bodyEl?.textContent || '';
     const permalink = comment.getAttribute('permalink') || '';
     const permSub = contextSubredditFromPath(permalink);
@@ -254,42 +254,16 @@
       this.onPointerDownMenu = event => this.handleMenuOpen(event);
       this.onRuntimeMessage = (message, sender, respond) => this.handleBrokerMessage(message, sender, respond);
 
-      doc.addEventListener('toggle', this.onDetailsToggle, true);
-      doc.addEventListener('pointerdown', this.onPointerDownMenu, true);
       win.addEventListener('hashchange', this.onHashChange);
       this.onVisible = () => { if (!this.doc.hidden && this.hiddenPending) { this.hiddenPending = false; this.scheduleScan(); } };
       // A page kept for Back missed every change to the rules while it was away.
       this.onPageShow = event => { if (event?.persisted && this.settings.contentMuting) this.loadStore(true).then(() => this.scheduleScan()); };
-      doc.addEventListener('visibilitychange', this.onVisible);
-      win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
       }
 
-      if (globalThis.RTCore?.routes && doc === document) {
-        this.unsubs.push(globalThis.RTCore.routes.subscribe(this.onRouteChange));
-      } else {
-        win.addEventListener('popstate', this.onRouteChange);
-        doc.addEventListener('reddit:route', this.onRouteChange);
-      }
-
-      if (observe) {
-        if (globalThis.RTCore?.observer && doc === document) {
-          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => this.onMutations(added, removed)));
-        } else if (typeof win.MutationObserver === 'function') {
-          this.mo = new win.MutationObserver(records => {
-            const added = [], removed = [];
-            for (const r of records) {
-              for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) added.push(n);
-              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
-            }
-            if (added.length || removed.length) this.onMutations(added, removed);
-          });
-          this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
-        }
-      }
-
+      this.observe=observe;
       const loadSettings = readSettings ? Promise.resolve(readSettings()).catch(() => ({})) : Promise.resolve({});
       this.ready = loadSettings.then(async s => {
         const configured = this.configure(s || {});
@@ -326,11 +300,57 @@
       this.nextExpiry = this.store.rules.reduce((soonest, r) => r.expiresAt > 0 && (!soonest || r.expiresAt < soonest) ? r.expiresAt : soonest, 0);
     }
 
+    watchDom(enabled) {
+      if(this.watchingDom===enabled)return;
+      this.watchingDom=enabled;
+      const {doc,win}=this;
+      if(!enabled){
+        for(const unsubscribe of this.unsubs.splice(0))unsubscribe();
+        this.mo?.disconnect();
+        win.removeEventListener('popstate',this.onRouteChange);
+        doc.removeEventListener('reddit:route',this.onRouteChange);
+        doc.removeEventListener('toggle', this.onDetailsToggle, true);
+        doc.removeEventListener('pointerdown', this.onPointerDownMenu, true);
+        doc.removeEventListener('visibilitychange', this.onVisible);
+        win.removeEventListener('pageshow', this.onPageShow);
+        return;
+      }
+      doc.addEventListener('toggle', this.onDetailsToggle, true);
+      doc.addEventListener('pointerdown', this.onPointerDownMenu, true);
+      doc.addEventListener('visibilitychange', this.onVisible);
+      win.addEventListener('pageshow', this.onPageShow);
+      if (globalThis.RTCore?.routes && doc === document) {
+        this.unsubs.push(globalThis.RTCore.routes.subscribe(this.onRouteChange));
+      } else {
+        win.addEventListener('popstate', this.onRouteChange);
+        doc.addEventListener('reddit:route', this.onRouteChange);
+      }
+
+      if (this.observe) {
+        if (globalThis.RTCore?.observer && doc === document) {
+          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => this.onMutations(added, removed)));
+        } else if (typeof win.MutationObserver === 'function') {
+          this.mo ||= new win.MutationObserver(records => {
+            const added = [], removed = [];
+            for (const r of records) {
+              for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) added.push(n);
+              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
+            }
+            if (added.length || removed.length) this.onMutations(added, removed);
+            this.notePageArrival(records);
+          });
+          this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
+        }
+      }
+
+    }
+
     configure(raw) {
       if (this.dead) return this.settings;
       const prev = this.settings;
       const next = normalizeSettings(raw || {});
       this.settings = next;
+      this.watchDom(next.contentMuting);
 
       this.watchSelection(next.contentMuting && next.muteSelection && this.touchOnly());
 
@@ -487,8 +507,9 @@
     }
 
     applyComment(comment, { ctxSub, permCid }) {
-      const meta = extractCommentMeta(comment, ctxSub);
-      const hit = this.here && Model.matchComment(this.compiled, meta, { contextSubreddit: ctxSub });
+      const meta = this.here && this.compiled.hasCommentRules &&
+        extractCommentMeta(comment,ctxSub,this.compiled.hasCommentBodyRules);
+      const hit = meta && Model.matchComment(this.compiled,meta,{contextSubreddit:ctxSub});
       if (!hit || this.revealedComments.has(comment)) {
         // Most comments match nothing and carry nothing of ours: there is nothing to look for in them.
         return this.applied.has(comment) ? this.restoreComment(comment) : false;
@@ -2099,23 +2120,33 @@
       }));
     }
 
+    // Muted posts take no space either, so a broad rule can leave Reddit's next pager in view and it loads page after
+    // page. The same pacer as the feed filters (RTFeedFilters.createPagerPacer) runs while a feed holds a muted post.
+    notePageArrival(records) {
+      const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
+      if (!F?.createPagerPacer || this.dead) return;
+      let arrived = false;
+      const seen = this.seenPages ||= new WeakSet();
+      for (const r of records) for (const n of r.addedNodes) {
+        if (n.nodeType !== 1 || seen.has(n) || !n.matches('faceplate-batch,faceplate-partial[slot="load-after"]') || !n.parentElement?.closest('shreddit-feed') || n.closest('[data-rt-ui]')) continue;
+        seen.add(n);
+        if (r.removedNodes.length !== 1) arrived = true;
+      }
+      if (!arrived) return;
+      const feed = () => this.doc.querySelector('shreddit-feed');
+      this.pagerPacer ||= F.createPagerPacer({ win: this.win, scope: feed, active: () => Boolean(feed()?.querySelector('[data-rt-muted="true"]')), attr: 'data-rt-mute-paced' });
+      this.pagerPacer.page();
+    }
+
     destroy() {
+      this.pagerPacer?.destroy();
       this.dead = true;
       if (this.scanFrame && this.win.cancelAnimationFrame) this.win.cancelAnimationFrame(this.scanFrame);
-      for (const unsub of this.unsubs.splice(0)) unsub();
-      this.mo?.disconnect();
+      this.watchDom(false);
       this.watchSelection(false);
-      this.doc.removeEventListener('toggle', this.onDetailsToggle, true);
-      this.doc.removeEventListener('pointerdown', this.onPointerDownMenu, true);
       this.win.removeEventListener('hashchange', this.onHashChange);
-      this.doc.removeEventListener('visibilitychange', this.onVisible);
-      this.win.removeEventListener('pageshow', this.onPageShow);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
-      }
-      if (!globalThis.RTCore?.routes || this.doc !== document) {
-        this.win.removeEventListener('popstate', this.onRouteChange);
-        this.doc.removeEventListener('reddit:route', this.onRouteChange);
       }
       this.teardownAll();
     }
@@ -2137,7 +2168,7 @@
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
         } catch { return {}; }
       };

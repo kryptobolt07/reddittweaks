@@ -217,18 +217,8 @@
       let resolvedFrame = null;
       const frame = canFrame ? Visual.captureFrame(post).then(found => (resolvedFrame = found)) : null;
       const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
-      const mode = canFrame && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off' ? 'manual' : 'off';
+      const canCopy = canFrame && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off';
       const snapWith = found => Visual.mergeSnap ? Visual.mergeSnap(snap, found) : snap;
-      // The finished picture is handed over, not a promise of one: Firefox's clipboard takes only that. Its frame is read
-      // when the list opens, so the copy still comes from the press.
-      const copy = async () => {
-        try {
-          const found = await frame;
-          if (!found?.url) return false;
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': await toPng(found.url) })]);
-          return true;
-        } catch { return false; }
-      };
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
         // The frame's mark is Copy frame's with Visual search's viewfinder and lens on it; the thumbnail keeps the plain lens. Their full
@@ -248,9 +238,21 @@
           else still.then(go, () => this.fail());
         } });
       }
-      if (mode !== 'off') {
+      if (canCopy) {
         list.push({ label: 'Copy frame', copy: true, run: async () => {
-          this.say(await copy() ? 'Frame copied.' : 'This frame could not be copied.');
+          // Start the write in the click. An embed reply or the PNG encoder can outlast the browser's activation.
+          const png = frame.then(found => {
+            if (!found?.url) throw Error('No frame');
+            return toPng(found.url);
+          });
+          // The browser can deny the write before it consumes the image promise.
+          png.catch(() => {});
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+            this.say('Frame copied.');
+          } catch {
+            this.say('This frame could not be copied.');
+          }
         } });
       }
       // A frame has no address of its own, so the sites get the thumbnail; the popup says so, not the list.
@@ -407,8 +409,12 @@
         const canvas = document.createElement('canvas');
         canvas.width = img.naturalWidth;
         canvas.height = img.naturalHeight;
-        canvas.getContext('2d').drawImage(img, 0, 0);
-        canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('No image')), 'image/png');
+        try {
+          canvas.getContext('2d').drawImage(img, 0, 0);
+          canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('No image')), 'image/png');
+        } catch (error) {
+          reject(error);
+        }
       };
       img.onerror = () => reject(Error('No image'));
       img.src = url;

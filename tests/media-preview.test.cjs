@@ -5,7 +5,7 @@ const path=require('node:path');
 const {JSDOM}=require('jsdom');
 function setup(t){
   const dom=new JSDOM('<body></body>',{runScripts:'outside-only'}),w=dom.window;t.after(()=>w.close());
-  for(const file of ['message-store','media-preview'])w.eval(fs.readFileSync(path.join(__dirname,'../extension/'+file+'.js'),'utf8'));
+  for(const file of ['message-store-shared','media-preview'])w.eval(fs.readFileSync(path.join(__dirname,'../extension/'+file+'.js'),'utf8'));
   const style=w.document.createElement('style');style.textContent=w.RCSMediaPreview.styles;w.document.head.append(style);
   return w;
 }
@@ -72,7 +72,7 @@ test('image resize captures the old placeholder before changing geometry or reve
 
 test('a thumbnail that fails once is tried again before it shows as unavailable',async()=>{
   const {JSDOM}=require('jsdom');const W=new JSDOM('<body></body>',{runScripts:'outside-only'}).window;
-  W.RCSMessageStore={previewURL:value=>value};W.eval(fs.readFileSync(path.join(__dirname,'../extension/media-preview.js'),'utf8'));
+  W.RCSMessageShared={previewURL:value=>value};W.eval(fs.readFileSync(path.join(__dirname,'../extension/media-preview.js'),'utf8'));
   const view=new W.RCSMediaPreview.View({onDimensions:()=>{}});
   const node=view.render({roomId:'!r',id:'$e',attachmentType:'image',attachmentPreview:'https://example.com/a.png',attachmentWidth:10,attachmentHeight:10});
   const img=node.querySelector('img'),thumb=node.querySelector('.media-thumb');

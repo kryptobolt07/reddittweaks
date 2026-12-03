@@ -723,3 +723,20 @@ test('Mute… lists the person and the community by name only; what each mutes i
   assert.equal(s.document.querySelector('[data-rt-ui="mute-choices"] .rt-inline-menu-tail'), null);
   s.ctrl.destroy();
 });
+
+test('a feed with muted posts paces Reddit\'s pager like a filtered feed, and only then', async () => {
+  const { dom, window, document } = createEnv({ url: 'https://www.reddit.com/' });
+  vm.runInContext(fs.readFileSync(path.join(EXT, 'feed-filters.js'), 'utf8'), dom.getInternalVMContext());
+  const ctrl = new window.RTContentMute.Controller({ win: window, doc: document, observe: false, readSettings: async () => ({ contentMuting: false }), send: async () => ({ ok: true }) });
+  await ctrl.ready;
+  const feed = document.createElement('shreddit-feed'); document.querySelector('main').append(feed);
+  const page = () => { const batch = document.createElement('faceplate-batch'); feed.append(batch); ctrl.notePageArrival([{ addedNodes: [batch], removedNodes: [] }]); };
+  page(); page();
+  assert.equal(feed.hasAttribute('data-rt-mute-paced'), false, 'nothing muted: Reddit loads as usual');
+  const post = document.createElement('shreddit-post'); post.setAttribute('data-rt-muted', 'true'); feed.append(post);
+  page(); page();
+  assert.equal(feed.hasAttribute('data-rt-mute-paced'), true, 'with muted posts the pager waits for the reader');
+  post.remove(); ctrl.pagerPacer.sync();
+  assert.equal(feed.hasAttribute('data-rt-mute-paced'), false);
+  ctrl.destroy(); assert.equal(feed.hasAttribute('data-rt-mute-paced'), false);
+});

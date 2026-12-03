@@ -42,6 +42,10 @@ One open-ended repeat, runs of spaces between words, and a bounded number of way
 
 With no new comment loaded: Reddit's own "more comments" buttons, the thread's pages first, then replies; five per request, one at a time, stopping at the first new comment. Not on a single-comment page, in a hidden tab, before the thread's comments are there, or when Reddit's count says nothing is new. Stop, Show all, another cutoff and leaving end it at once. A parent it opened and you closed stays closed.
 
+## Your own replies (2026-12-03)
+
+With *Ignore my own comments* on, a reply you write is credited to the thread's saved count, so it is neither highlighted nor counted as new on return. The credit no longer depends on catching the send: with your name known, a comment by you whose time falls inside the current view of the thread (from opening it, 5 s of clock leeway) is credited, once per page view, so a reload never credits it again. The send is still detected for accounts without a known name: the submit button is found through the event's composed path (Reddit draws it inside shadow roots, where a document listener sees only the host), and Ctrl/Cmd+Enter in a composer counts. With the setting off nothing is credited and your replies count like anyone's. Other people's comments cost one attribute read; only yours have their time read. Proof: `your own reply is credited when the send was not seen…`. Not verified live (posting is out of bounds for checks).
+
 ## Limits
 
 A comment added while others were deleted can be missed by Reddit's count. Comments Reddit won't load can't be found. The profile and list tabs show no marks beyond feed badges.
@@ -60,3 +64,11 @@ A comment added while others were deleted can be missed by Reddit's count. Comme
 - **Popup:** rule rows and chips take icons from `community-icons` (an open Reddit tab, at most 40 names, each once); a placeholder otherwise.
 - **Community icons:** `community-icons.js` refuses a person's picture for a community (`/avatars/`, `/snoovatar/`, `profileIcon`), from cards, hints and the stored cache.
 - Measured: offline at 320, 360, 412 and 1280 px, light and dark, nothing outside the dialog; live on r/linux (signed in): menu item present with muting on and gone with it off, toast, Undo, Edit, manager 520 × 752 px. Not checked: the browser's own menu drawn on screen, a real touch selection, Firefox's menu.
+
+## Performance update (2026-12-03)
+
+Exact user, community and domain mutes use indexed lookups. Scoped and text rules keep their precedence, and comment text is read only if a comment rule can use it.
+
+## Performance update (2026-12-04)
+
+Disabled unread and mute features release their page observers and interaction listeners. New unread or visited data updates registered cards for those post IDs. Mobile unread toolbar fitting runs at most once per animation frame.

@@ -193,6 +193,28 @@ test('v1 cache migration retains aliases and strips private fields while perform
   assert.equal(JSON.stringify(entry).includes('secret message body'),false);assert.equal(JSON.stringify(entry).includes('secret auth credential'),false);
   assert.equal(entry.conversations.find(r=>r.id==='alex').name,'');assert.equal(env.api.calls.filter(c=>c.method==='rooms').length,1);
 });
+test('traffic grants proceed independently of a stalled directory read and keep warm storage reads bounded',async()=>{
+  const cache=broker(),pausedOwner='@t2_paused:reddit.com';
+  const read=cache.local.get;
+  let entered,resume,localTrafficReads=0;
+  const waiting=new Promise(resolve=>{entered=resolve;});
+  const stalled=new Promise(resolve=>{resume=resolve;});
+  cache.local.get=async keys=>{
+    if(Array.isArray(keys) && keys.includes('rcs-directory-v2:'+pausedOwner)){entered();await stalled;}
+    if(keys==='rcs-request-cooldown-v1:'+owner)localTrafficReads++;
+    return read(keys);
+  };
+  const directory=cache.send({action:'read',owner:pausedOwner});
+  await waiting;
+  try{
+    const grant=await Promise.race([cache.send({action:'traffic-acquire',owner}),tick(500).then(()=>null)]);
+    assert.ok(grant?.token,'directory reads are on a separate queue');
+    assert.equal((await cache.send({action:'traffic-renew',owner,token:grant.token})).ok,true);
+    assert.equal((await cache.send({action:'traffic-release',owner,token:grant.token})).ok,true);
+    assert.equal(localTrafficReads,1);
+  }finally{resume();await directory;}
+});
+
 test('request coordination allows one background batch and one interactive request and preserves server cooldown across restart',async()=>{
   const cache=broker();const a=await cache.send({action:'traffic-acquire',owner,priority:'background'});assert.ok(a.token);
   assert.equal((await cache.send({action:'traffic-acquire',owner,priority:'background'},cache.sender(2))).busy,true);

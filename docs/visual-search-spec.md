@@ -223,3 +223,11 @@ The lens appeared only on embed posts whose player had already drawn (4 of 12 on
 - **A frame on these sites** (revised the same day). Automatic upload from the post's list is gone: it waited 4 to 10 s for infini.wtf, and on a slow day (93 s measured for one upload) far longer. A frame reaches the sites from the Visual search page instead, where it is already uploaded and analysed: a row of the reader's sites (`buildSitesRow`) asks `upload-address` at the press (its signed S3 address lasts 300 s) and the worker opens the site (`open-site`). A post's own picture goes as its public address. `reverseCopyFrame` is now on (`manual`, the default; an old `auto` reads as on) or `off`.
 - **Entry points.** A row in the ⋯ menu (image, gallery, video, GIF and embed posts, not blurred ones), and the lens: Visual search's own when it is on (it asks `RTReverseSearch.open` first), otherwise one drawn here (`reverseLens`). The list is a menu at the button, a sheet on phones. Tabs open with `noopener,noreferrer` (checked live: no opener, no referrer).
 - Not checked: Firefox, a real phone, the copied frame pasted into another site.
+
+## Performance update (2026-12-03)
+
+The extension keeps up to six parked views for 15 minutes, four saved search seeds and eight upload previews. Full-size frame data stays in memory. Closing the viewer no longer forces a full-document style recalculation.
+
+## Performance update (2026-12-04)
+
+The broker reads result cells and pagination in one HTML pass and skips parsing unrelated tag attributes. Leaving Reddit’s search tabs disconnects their shadow-root observer.

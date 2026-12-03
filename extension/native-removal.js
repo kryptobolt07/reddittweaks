@@ -4,6 +4,8 @@
  if(globalThis.RTNativeRemoval)return;
  const M=globalThis.RTPostModel;
  const ownerOK=value=>/^t2_[a-z0-9]{1,13}$/i.test(value || '');
+ const challenged=doc=>Boolean(doc.querySelector('form[action*="challenge"],#challenge-form') ||
+  /prove your humanity|whoa there|blocked by network security/i.test(doc.querySelector('title,h1')?.textContent || ''));
  const closestCard=node=>node?.closest?.('shreddit-post,shreddit-profile-comment,shreddit-comment');
  const ownQuery=(card,selector)=>[...card.querySelectorAll(selector)].find(n=>closestCard(n)===card);
  function bodyOf(card){
@@ -13,6 +15,14 @@
  function identity(doc=globalThis.document){
   const app=doc.querySelector('shreddit-app'),owner=app?.getAttribute('logged-in-user-id');
   if(app?.getAttribute('user-logged-in')!=='true' || !ownerOK(owner))return null;
+  // The rendered View Profile row is account-specific. The partial's username parameter is not.
+  for(const menu of doc.querySelectorAll('#user-drawer-content,#hui-user-drawer-bottom-sheet')){
+   for(const link of menu.querySelectorAll('li > a[href^="/user/"]')){
+    if(link.closest('[data-rt-ui]'))continue;
+    const name=/^\/user\/([\w-]{1,20})\/?$/i.exec(link.getAttribute('href'))?.[1];
+    if(M.validateUsername(name))return {owner:owner.toLowerCase(),username:name};
+   }
+  }
   const names=new Map(),add=name=>{if(M.validateUsername(name))names.set(name.toLowerCase(),name);};
   // A name counts only when Reddit pairs it with the logged-in account ID. The account-menu loader's username names the
   // page's profile, not the signed-in account (live 2026-11-17: /user/<other>/ carries username=<other>), so it is unused.
@@ -63,6 +73,7 @@
    nativeRemoved,visibilityKnown:state==='APPROVED',native:true};return value;
  }
  function listing(doc,me,source='overview',{continuation=false}={}){
+  if(challenged(doc))throw Error('Reddit returned a challenge.');
   const feed=doc.querySelector('main shreddit-feed,shreddit-feed') || doc,posts=[],seen=new Set();let unreadable=0,scanned=0;
   for(const card of feed.querySelectorAll('shreddit-post,shreddit-profile-comment')){
    if(card.closest('[data-rt-ui]'))continue;scanned++;const value=item(card,me);if(!value){unreadable++;continue;}
@@ -84,6 +95,7 @@
     native continuation. The page is your own profile, so a card counts when its author name is yours; viewer-only
     markers (author IDs on menus) may be absent signed out. */
  function publicListing(doc,me,{continuation=false,source='overview'}={}){
+  if(challenged(doc))throw Error('Reddit returned a challenge.');
   // Overview, or the Posts tab, which reaches older posts than Overview's newest 1,000 items.
   if(!ownerOK(me?.owner) || !M.validateUsername(me?.username) || !['overview','posts'].includes(source))throw Error('Invalid own signed-out profile read.');
   const feed=doc.querySelector('main shreddit-feed,shreddit-feed') || doc,items=[],seen=new Set();let scanned=0;
@@ -107,6 +119,7 @@
  }
  function publicItem(doc,expected){
   const fullname=expected?.fullname,comment=/^t1_/.test(fullname || ''),unknown=why=>({fullname,status:'unknown',verified:false,source:'signed-out-native',why});
+  if(challenged(doc))return unknown('Reddit returned a challenge.');
   if(!(comment?M.validateCommentId(fullname):M.validateId(fullname)) || !M.validateUsername(expected?.username))return unknown('Invalid public item identity.');
   const cards=[...doc.querySelectorAll(comment?'shreddit-profile-comment,shreddit-comment':'shreddit-post')].filter(n=>[n.id,n.getAttribute('comment-id'),n.getAttribute('thingid')].includes(fullname));
   if(cards.length!==1)return unknown('The signed-out response did not contain one exact matching item.');

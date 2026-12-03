@@ -60,8 +60,13 @@
   }
 
   // Before the address changes: a press, Reddit's own navigation, and Back or Forward.
-  document.addEventListener('click', () => note(true), true);
-  document.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') note(true); }, true);
+  const linkIn=event=>(event.composedPath?.() || []).some(node=>node.matches?.('a[href],delegated-link[href]'));
+  document.addEventListener('click',event=>{if(linkIn(event))note(true);},true);
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Enter' || event.metaKey || event.ctrlKey || event.altKey)return;
+    if(event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
+    if(linkIn(event))note(true);
+  },true);
   window.navigation?.addEventListener?.('navigate', () => note(true));
   globalThis.RTPageArrival = Object.freeze({ note, leaving });
 })();

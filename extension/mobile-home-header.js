@@ -20,14 +20,26 @@
     return '';
   };
 
+  const hasDirectChild = (parent, tagName) => {
+    if (!parent) return false;
+    for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+      if (child.localName === tagName) return true;
+    }
+    return false;
+  };
+
   class HomeHeader {
     constructor({settings = null} = {}) {
       this.mobile = matchMedia('(max-width: 767.98px)');
       this.modes = {...NAV_DEFAULTS};
+      this.observing = false;
+      this.touchBound = false;
+      this.lastVisibleHeight = null;
+      this.lastAttrState = undefined;
       this.onTouchStart = event => { this.pullFrom = Math.max(scrollY,0) <= 0 && event.touches?.length === 1 ? event.touches[0].clientY : null; };
       this.onTouchMove = event => {
         if (this.pullFrom == null || this.mode !== 'hidden' || !this.header) return;
-        if ((event.touches?.[0]?.clientY ?? 0) - this.pullFrom >= PULL) { this.pullFrom = null; this.shown = true; this.edge = Math.max(scrollY,0); this.header.setAttribute(this.state,'shown'); }
+        if ((event.touches?.[0]?.clientY ?? 0) - this.pullFrom >= PULL) { this.pullFrom = null; this.shown = true; this.edge = Math.max(scrollY,0); this.setAttrState('shown'); }
       };
       this.onTouchEnd = () => { this.pullFrom = null; };
       this.onRoute = () => this.sync();
@@ -35,7 +47,7 @@
         if (!this.header?.hasAttribute(this.state) || !event.composedPath()[0]?.matches?.(':focus-visible')) return;
         this.shown = true;
         this.edge = Math.max(scrollY,0);
-        this.header.setAttribute(this.state,'shown');
+        this.setAttrState('shown');
       };
       this.onScroll = () => {
         if (this.frame) return;
@@ -46,25 +58,59 @@
       };
       this.observer = new MutationObserver(() => {
         const route = this.activeRoute();
-        const wantedState = this.isHomeHeader(route) ? homeState : postState;
-        if (this.header?.isConnected && this.row?.parentElement === this.header && route === this.route && this.state === wantedState) {
-          if (this.state === homeState && !this.search?.isConnected) this.addSearch();
-          return;
+        if (!route) { this.sync(); return; }
+        if (this.header?.isConnected && this.row?.parentElement === this.header && route === this.route) {
+          const home = navKey(route) === 'navHome' && hasDirectChild(this.header, 'prominent-search');
+          const wantedState = home ? homeState : postState;
+          if (this.state === wantedState) {
+            if (home && !this.search?.isConnected) this.addSearch();
+            return;
+          }
         }
-        if (this.header || route) this.sync();
+        this.sync();
       });
-      this.observer.observe(document, {childList:true,subtree:true});
       this.mobile.addEventListener('change',this.onRoute);
       document.addEventListener('reddit:route',this.onRoute);
       window.addEventListener('popstate',this.onRoute);
       window.addEventListener('pageshow',this.onRoute);
       window.navigation?.addEventListener('currententrychange',this.onRoute);
-      window.addEventListener('touchstart',this.onTouchStart,{passive:true});
-      window.addEventListener('touchmove',this.onTouchMove,{passive:true});
-      window.addEventListener('touchend',this.onTouchEnd,{passive:true});
-      window.addEventListener('touchcancel',this.onTouchEnd,{passive:true});
       this.sync();
       if (settings) Promise.resolve(settings).then(value => this.setModes(value),() => {});
+    }
+    updateObserver(active) {
+      if (active && !this.observing) {
+        this.observer.observe(document, {childList:true,subtree:true});
+        this.observing = true;
+      } else if (!active && this.observing) {
+        this.observer.disconnect();
+        this.observing = false;
+      }
+    }
+    setTouchListeners(active) {
+      if (active === this.touchBound) return;
+      this.touchBound = active;
+      if (active) {
+        window.addEventListener('touchstart',this.onTouchStart,{passive:true});
+        window.addEventListener('touchmove',this.onTouchMove,{passive:true});
+        window.addEventListener('touchend',this.onTouchEnd,{passive:true});
+        window.addEventListener('touchcancel',this.onTouchEnd,{passive:true});
+      } else {
+        window.removeEventListener('touchstart',this.onTouchStart);
+        window.removeEventListener('touchmove',this.onTouchMove);
+        window.removeEventListener('touchend',this.onTouchEnd);
+        window.removeEventListener('touchcancel',this.onTouchEnd);
+      }
+    }
+    setVisibleHeight(px) {
+      if (this.lastVisibleHeight === px) return;
+      this.lastVisibleHeight = px;
+      document.documentElement.style.setProperty('--rt-visible-header-height', px + 'px');
+    }
+    setAttrState(next) {
+      if (!this.header || this.lastAttrState === next) return;
+      this.lastAttrState = next;
+      if (next === null) this.header.removeAttribute(this.state);
+      else this.header.setAttribute(this.state, next);
     }
     setModes(value) {
       const next = {...NAV_DEFAULTS};
@@ -74,8 +120,14 @@
       this.route = undefined;this.detach();this.sync();
     }
     modeFor(path) { const key = navKey(path); return key ? this.modes[key] || 'default' : 'default'; }
-    isHomeHeader(route) {
-      return Boolean(route) && navKey(route) === 'navHome' && Boolean(document.querySelector('reddit-header-small:has(> prominent-search)'));
+    findHeader(route) {
+      if (!route) return {header:null,home:false};
+      if (navKey(route) !== 'navHome') return {header:document.querySelector('reddit-header-small'),home:false};
+      const headers = document.querySelectorAll('reddit-header-small');
+      for (const el of headers) {
+        if (hasDirectChild(el, 'prominent-search')) return {header:el,home:true};
+      }
+      return {header:headers[0] || null,home:false};
     }
     activeRoute() {
       if (!this.mobile.matches) return null;
@@ -84,9 +136,9 @@
     }
     sync() {
       const route = this.activeRoute();
-      const home = this.isHomeHeader(route);
+      this.updateObserver(Boolean(route));
+      const {header,home} = this.findHeader(route);
       const wantedState = home ? homeState : postState;
-      const header = route ? document.querySelector(home ? 'reddit-header-small:has(> prominent-search)' : 'reddit-header-small') : null;
       const row = header?.querySelector(':scope > header') ?? null;
       const sameRoute = route === this.route;
       if (header === this.header && row === this.row && sameRoute && this.state === wantedState) {
@@ -102,6 +154,7 @@
       this.mode = this.modeFor(route);
       this.state = wantedState;
       this.header.toggleAttribute('data-rt-nav-hidden', this.mode === 'hidden');
+      this.setTouchListeners(this.mode === 'hidden');
       row.addEventListener('focusin',this.onFocus);
       if (home || this.edge === undefined || this.mode === 'hidden') {
         this.edge = Math.max(scrollY,0);
@@ -134,6 +187,7 @@
     measure() {
       const home = this.state === homeState;
       const height = this.row?.offsetHeight || (home ? 56 : 48);
+      if (this.height === height) return;
       this.height = height;
       this.header?.style.setProperty(home ? '--rt-home-nav-height' : '--rt-post-nav-height',height+'px');
     }
@@ -144,16 +198,15 @@
       if (this.mode === 'hidden') {
         // Shown only after a pull at the top (or keyboard focus), until the reader scrolls on.
         if (this.shown && y - this.edge >= 24) this.shown = false;
-        const next = this.shown ? 'shown' : 'hidden';
-        if (this.header.getAttribute(this.state) !== next) this.header.setAttribute(this.state,next);
-        document.documentElement.style.setProperty('--rt-visible-header-height', (this.shown ? this.height : 0) + 'px');
+        this.setAttrState(this.shown ? 'shown' : 'hidden');
+        this.setVisibleHeight(this.shown ? this.height : 0);
         return;
       }
       if (home && y < this.height) {
         this.shown = false;
         this.edge = y;
-        this.header.removeAttribute(this.state);
-        document.documentElement.style.setProperty('--rt-visible-header-height', this.height + 'px');
+        this.setAttrState(null);
+        this.setVisibleHeight(this.height);
         return;
       }
       if (y === 0) {
@@ -168,35 +221,35 @@
           this.edge = y;
         }
       }
-      const next = this.shown ? 'shown' : 'hidden';
-      if (this.header.getAttribute(this.state) !== next) this.header.setAttribute(this.state,next);
-      document.documentElement.style.setProperty('--rt-visible-header-height', (this.shown ? this.height : 0) + 'px');
+      this.setAttrState(this.shown ? 'shown' : 'hidden');
+      this.setVisibleHeight(this.shown ? this.height : 0);
     }
     detach() {
       if (this.frame) cancelAnimationFrame(this.frame);
       this.frame = 0;
       this.resize?.disconnect();
+      this.resize = null;
+      this.setTouchListeners(false);
       window.removeEventListener('scroll',this.onScroll);
       this.header?.removeAttribute(this.state);
       this.header?.removeAttribute('data-rt-nav-hidden');
       this.header?.style.removeProperty(this.state === homeState ? '--rt-home-nav-height' : '--rt-post-nav-height');
-      document.documentElement.style.removeProperty('--rt-visible-header-height');
+      if (this.lastVisibleHeight !== null) document.documentElement.style.removeProperty('--rt-visible-header-height');
+      this.lastVisibleHeight = null;
+      this.lastAttrState = undefined;
+      this.height = undefined;
       this.row?.removeEventListener('focusin',this.onFocus);
       this.search?.remove();
       this.header = this.row = this.search = null;
     }
     destroy() {
       this.detach();
-      this.observer.disconnect();
+      this.updateObserver(false);
       this.mobile.removeEventListener('change',this.onRoute);
       document.removeEventListener('reddit:route',this.onRoute);
       window.removeEventListener('popstate',this.onRoute);
       window.removeEventListener('pageshow',this.onRoute);
       window.navigation?.removeEventListener('currententrychange',this.onRoute);
-      window.removeEventListener('touchstart',this.onTouchStart);
-      window.removeEventListener('touchmove',this.onTouchMove);
-      window.removeEventListener('touchend',this.onTouchEnd);
-      window.removeEventListener('touchcancel',this.onTouchEnd);
     }
   }
 
@@ -213,7 +266,7 @@
     });
   } else if (globalThis.chrome?.runtime?.id) {
     let read;
-    try { read = chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}).then(answer => answer?.settings || null); } catch { read = Promise.resolve(null); }
+    try { read = (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'})).then(answer => answer?.settings || null); } catch { read = Promise.resolve(null); }
     const header = new HomeHeader({settings:read});
     const update = value => header.setModes(value && typeof value === 'object' ? value : {});
     try {

@@ -1,5 +1,6 @@
 /* Presentation only. Stable room/sender bindings come from the native client. */
 (() => {
+  if(globalThis.window?.credentialless===true)return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
   const safeSvgParts=new Map();
   function appendSvgParts(target,markup){

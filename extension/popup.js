@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
-  ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
+  ownRemoval:false,removalCheckRecent:true,removalCheckOlder:true,removalFollowUps:true,removalCheckBrowsing:true,removalCheckOnOpen:true,removalCheckOnScroll:true,removalShowCardStatus:true,removalNotifications:false,removalNotify:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
 };
@@ -98,7 +98,15 @@ function fallbackNormalizeSettings(raw){
     raffles:raw?.raffles===true,
     downloadMedia:raw?.downloadMedia!==false,
     ownRemoval:raw?.ownRemoval===true,
+    removalCheckRecent:raw?.removalCheckRecent!==false,
+    removalCheckOlder:raw?.removalCheckOlder!==false,
+    removalFollowUps:raw?.removalFollowUps!==false,
+    removalCheckBrowsing:raw?.removalCheckBrowsing!==false,
+    removalCheckOnOpen:raw?.removalCheckOnOpen!==false,
+    removalCheckOnScroll:raw?.removalCheckOnScroll!==false,
+    removalShowCardStatus:raw?.removalShowCardStatus!==false,
     removalNotifications:raw?.removalNotifications===true,
+    removalNotify:raw?.removalNotify===true,
     historyLimit:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
     historyNsfw:typeof raw?.historyNsfw==='boolean'?raw.historyNsfw:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit!==20,
     historyNsfwTab:raw?.historyNsfwTab!==false,
@@ -411,6 +419,17 @@ function saveSetting(control){
       setStatus('Visual search needs access to infini.wtf and image hosts. Turn it on again and choose Allow.',{error:true});
     });
   }
+  // Notify me (spec §35): the browser asks for the notifications permission from this click; without it, the switch stays off.
+  if(key==='removalNotify' && next){
+    control.disabled=true;
+    let ask;try{ask=Promise.resolve(extensionApi?.permissions?.request?.({permissions:['notifications']}));}catch{ask=Promise.resolve(false);}
+    return ask.catch(()=>false).then(granted=>{
+      control.disabled=false;
+      if(granted===true && document.getElementById('own-removal')?.checked)return writeSetting(control,key,next);
+      control.checked=false;syncDependencies();syncSummary();settled();
+      setStatus('Notifications need your permission. Turn “Notify me” on again and choose Allow.',{error:true});
+    });
+  }
   return writeSetting(control,key,next);
 }
 function writeSetting(control,key,next){
@@ -477,6 +496,7 @@ for(const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]')){
       if(open)inner.removeAttribute('inert');
       else inner.setAttribute('inert','');
     }
+    if(open && body.id==='mute-rules-drawer')globalThis.RTPopupMutes?.open();
     settled();
   };
   drawerControllers.set(body.id,{toggle,body,setDrawer,isOpen:()=>toggle.getAttribute('aria-expanded')==='true'});
@@ -501,8 +521,10 @@ function askAccess(origins,{missing=true,want=''}={}){
 
 // Direct embed controls: one switch that shows what the browser has granted. An older grant without the newer players
 // counts as on, and one line offers the rest.
-let directEmbedAvailable=false;
+let directEmbedAvailable=false,directEmbedLoaded=false;
 async function loadDirectEmbedControls(){
+  if(directEmbedLoaded)return;
+  directEmbedLoaded=true;
   const api=extensionApi,hosts=globalThis.RTEmbedHosts;
   const toggle=document.getElementById('direct-embed-controls'),status=document.getElementById('direct-embed-status');
   const more=document.getElementById('direct-embed-more'),heading=document.getElementById('embed-controls-heading');
@@ -1078,8 +1100,10 @@ const searchEmpty=document.getElementById('settings-search-empty');
 const searchReset=document.getElementById('settings-search-reset');
 const settingsPanel=document.getElementById('panel-settings');
 const preSearchDrawerState=new Map();
+const searchTextByRow=new WeakMap();
 
 function rowSearchText(row){
+  if(searchTextByRow.has(row))return searchTextByRow.get(row);
   const parts=[];
   const cardHeading=row.closest('.card')?.querySelector('.card-heading h2')?.textContent;
   if(cardHeading)parts.push(cardHeading);
@@ -1094,7 +1118,9 @@ function rowSearchText(row){
     const view=choiceViews.get(choiceBtn.dataset.choice);
     if(view)for(const opt of view.options)parts.push(opt.textContent,opt.dataset.short || '');
   }
-  return parts.join(' ').toLowerCase();
+  const text=parts.join(' ').toLowerCase();
+  searchTextByRow.set(row,text);
+  return text;
 }
 function isRowPlatformHidden(row){
   if(isDeviceHidden(row))return true;
@@ -1159,7 +1185,7 @@ function applySearchFilter({fromSync=false}={}){
     }
     for(const sub of card.querySelectorAll('.sub-heading')){
       let hasVisible=false;
-      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !(el.classList.contains('drawer-section') && !el.dataset.surfaces);el=el.nextElementSibling){
+      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !(el.classList.contains('drawer-section') && !el.dataset.surfaces && !el.hasAttribute('data-triggers'));el=el.nextElementSibling){
         if((el.classList.contains('setting-row') || el.dataset.surfaces) && !el.hidden){hasVisible=true;break;}
       }
       sub.hidden=!hasVisible;
@@ -1260,8 +1286,8 @@ function syncSummary(){
     }
   }
 
-  // Every Choose surfaces drawer: how many of its surfaces are on, or (choices) differ from the default.
-  for(const drawer of document.querySelectorAll('.drawer-section[data-surfaces]')){
+  // Count enabled switches in surface and check-trigger drawers, or choices that differ from their defaults.
+  for(const drawer of document.querySelectorAll('.drawer-section:is([data-surfaces],[data-triggers])')){
     const badge=drawer.querySelector('.drawer-title .badge'),own=[...drawer.querySelectorAll('.drawer-body [data-setting], .drawer-body .setting-choice[data-choice]')];
     const active=own.filter(isControlActive).length;
     badge.hidden=!own.length;
@@ -1330,7 +1356,7 @@ function showTab(name,{focus=false}={}){
   if(statusBar)statusBar.dataset.inactive=String(tab.dataset.tab!=='settings' && !statusBar.classList.contains('error'));
   if(focus)tab.focus({preventScroll:true});
   if(tab.dataset.tab==='data' && !messageStatsRead)updateDataTab();
-  if(tab.dataset.tab==='settings')loadRemovalAccount();
+  if(tab.dataset.tab==='settings'){loadDirectEmbedControls();loadRemovalAccount();}
   settled();
 }
 function syncFade(panel){if(!panel)return;const room=panel.scrollHeight-panel.clientHeight,top=panel.scrollTop;panel.dataset.more=room<=1?'none':top<=1?'end':top>=room-1?'start':'both';}
@@ -1385,7 +1411,6 @@ document.getElementById('clear-removal-history')?.addEventListener('click',async
 
 initChoices();
 readVisualAccess();
-loadDirectEmbedControls();
 loadSettings();
 // Always opens on Home. Versions up to 0.69.0 kept the last tab.
 try{localStorage.removeItem('rt-popup-tab');}catch{}

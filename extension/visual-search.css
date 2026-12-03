@@ -905,12 +905,6 @@ html[data-rt-vs-viewer] {
   overflow: hidden !important;
 }
 
-/* Closing the viewer gives the page its scrollbar back: Reddit's columns return at once, without sliding into place. */
-html[data-rt-vs-closing],
-html[data-rt-vs-closing] * {
-  transition: none !important;
-}
-
 dialog.rt-vs-viewer {
   position: fixed;
   inset: 0;

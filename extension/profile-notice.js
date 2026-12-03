@@ -59,7 +59,23 @@
   const isNotice=text=>globalThis.RTPostModel?.noticeStatus?Boolean(globalThis.RTPostModel.noticeStatus(text)):noticePattern.test(String(text || '').trim());
   // A comment's own notice is its first non-empty own body paragraph; a later "[removed]"
   // paragraph is user text.
-  const ownNotice=comment=>{for(const p of comment.querySelectorAll('p')){if(p.closest('shreddit-comment')!==comment || p.closest('summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]') || !p.textContent.trim())continue;return isNotice(p.textContent)?p:null;}return null;};
+  const ownNotice=comment=>{
+    if(globalThis.RTPostModel)return RTPostModel.noticeParagraph(comment);
+    const skip='shreddit-comment,#comment-children,[slot="children"],summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]';
+    const nodes=[comment.firstElementChild];
+    while(nodes.length){
+      const node=nodes.pop();
+      if(!node)continue;
+      if(node.nextElementSibling)nodes.push(node.nextElementSibling);
+      if(node.matches(skip))continue;
+      if(node.tagName==='P'){
+        const text=node.textContent.trim();
+        if(text)return isNotice(text)?node:null;
+      }
+      if(node.firstElementChild)nodes.push(node.firstElementChild);
+    }
+    return null;
+  };
   // Mark a comment's own removal notice in the mutation microtask, before
   // paint and before the slower document_idle restorer or its 200ms scan.
   function prepareComments(doc,records){
@@ -69,7 +85,7 @@
     for(const comment of candidates){if(comment.closest('[data-rt-ui="archive-subreddit"]') || comment.hasAttribute('data-rt-settled') || comment.getAttribute('postid') && comment.getAttribute('postid').toLowerCase()!=='t3_'+post)continue;
       const notice=ownNotice(comment);if(!notice)continue;
       notice.dataset.rtNotice='true';notice.dataset.rtHold='';comment.setAttribute('data-rt-pending','');
-      if([...comment.querySelectorAll('[data-rt-skeleton]')].some(n=>n.closest('shreddit-comment')===comment))continue;
+      if(notice.nextElementSibling?.hasAttribute('data-rt-skeleton'))continue;
       const skeleton=doc.createElement('div');skeleton.className='rt-skeleton';skeleton.dataset.rtSkeleton='true';skeleton.setAttribute('aria-hidden','true');
       const reduced=doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       for(const width of [86,55]){const line=doc.createElement(reduced?'span':'faceplate-shimmer');line.className='rt-skeleton-line'+(reduced?' rt-skeleton-fallback':'');if(!reduced)line.setAttribute('shape','pill');line.style.width=width+'%';skeleton.append(line);}notice.after(skeleton);
@@ -108,18 +124,33 @@
   let archiveOn=true,communityOn=false,automatic=false,holdExpired=false,holdTimer=0,holdRoute='';
   const holdAttr='data-rt-subreddit-hold',mountedAttr='data-rt-subreddit-mounted',modalWording=/\bis (?:banned|private)\.?$/i;
   function releaseModal(modal){if(modal.hasAttribute(mountedAttr))return;modal.removeAttribute(holdAttr);modal.style.removeProperty('display');}
-  function holdModals(doc,loc){
-    const held=[...doc.querySelectorAll('guard-community-modal['+holdAttr+']')];
+  const heldModals=new Set();
+  const modalSelector='guard-community-modal[subredditname]';
+  function holdModals(doc,loc,records){
     const path=loc?.pathname || '',match=path.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i);
     if(holdRoute!==path){clearTimeout(holdTimer);holdTimer=0;holdExpired=false;holdRoute=path;}
     const requested=new URLSearchParams(loc?.search || '').get('rt_view')==='archive' || /\/comments\//i.test(path);
     const wanted=!holdExpired && Boolean(match) && (!settingsKnown || enabled && archiveOn && communityOn && (automatic || requested));
     doc.documentElement?.toggleAttribute('data-rt-community-pending',wanted);
-    if(!wanted){for(const modal of held)releaseModal(modal);return;}
-    for(const modal of doc.querySelectorAll('guard-community-modal[subredditname]')){
+    for(const modal of heldModals)if(!wanted || !modal.isConnected){releaseModal(modal);heldModals.delete(modal);}
+    if(!wanted)return;
+    const candidates=new Set(heldModals);
+    if(!Array.isArray(records)){
+      for(const modal of doc.querySelectorAll(modalSelector))candidates.add(modal);
+    }else for(const record of records){
+      const parent=record.target.closest?.(modalSelector);
+      if(parent)candidates.add(parent);
+      for(const node of record.addedNodes){
+        if(node.matches?.(modalSelector))candidates.add(node);
+        else if(node.firstElementChild && !node.closest('[data-rt-ui]'))for(const modal of node.querySelectorAll(modalSelector))candidates.add(modal);
+      }
+    }
+    for(const modal of candidates){
+      if(!modal.isConnected)continue;
       // The title may not have been parsed yet: hold first, and let go once it names another state (e.g. quarantine).
       const title=modal.querySelector('[slot="title"]')?.textContent.replace(/\s+/g,' ').trim() || '';
-      if(modal.getAttribute('subredditname')?.toLowerCase()!==match[1].toLowerCase() || title && !modalWording.test(title)){if(modal.hasAttribute(holdAttr))releaseModal(modal);continue;}
+      if(modal.getAttribute('subredditname')?.toLowerCase()!==match[1].toLowerCase() || title && !modalWording.test(title)){if(modal.hasAttribute(holdAttr))releaseModal(modal);heldModals.delete(modal);continue;}
+      heldModals.add(modal);
       if(!modal.hasAttribute(holdAttr)){modal.setAttribute(holdAttr,'true');modal.style.setProperty('display','none','important');}
     }
     if(!holdTimer)holdTimer=setTimeout(()=>{holdExpired=true;refresh([]);},10000);
@@ -127,7 +158,7 @@
   function refresh(records){
     const doc=globalThis.document || window.document;if(!doc)return;
     const loc=window.location || globalThis.location;
-    holdModals(doc,loc);
+    holdModals(doc,loc,records);
     updateBlockedHold(doc,loc);
     if(enabled && settingsKnown)linkSuspendedCards(doc,records);
     const profile=/^\/user\/[\w-]{1,20}(?:\/(?:submitted|comments|search))?\/?$/i.test(loc?.pathname || '');
@@ -142,7 +173,9 @@
       // notice back into that off-document view before releasing our anchor.
       if(anchor.parentNode)anchor.replaceWith(notice);notices.delete(notice);
     }
-    const underlying=doc.querySelector('#profile-feed-tabgroup,[data-rt-ui="archive-profile"]'),active=enabled && Boolean(profile || underlying || notices.size);
+    const underlying=doc.getElementById('profile-feed-tabgroup') ||
+      (doc.documentElement?.hasAttribute('data-rt-profile-discovery') && doc.querySelector('[data-rt-ui="archive-profile"]'));
+    const active=enabled && Boolean(profile || underlying || notices.size);
     doc.documentElement?.toggleAttribute('data-rt-profile-discovery',active);
     // Saved, History and the other lists are Reddit's own, with no halo of ours: their loading bars stay.
     doc.documentElement?.toggleAttribute('data-rt-profile-list',active && /^\/user\/[\w-]{1,20}\/(?:saved|history|hidden|upvoted|downvoted)\/?$/i.test(loc?.pathname || ''));
@@ -177,7 +210,7 @@
     }
   }
   function unavailableNotice(){for(const [notice,anchor] of notices)if(anchor.isConnected){const state=notice.querySelector('img[alt="Deleted user"]')?'deleted':notice.id==='shreddit-forbidden'?'banned':'';if(state)return {notice,anchor,state};}return null;}
-  function notFoundNotice(doc=globalThis.document || window.document){return doc?.querySelector(notFoundSelector) || null;}
+  function notFoundNotice(doc=globalThis.document || window.document){const node=doc?.getElementById('shreddit-forbidden');return node?.matches(notFoundSelector)?node:null;}
   function setEnabled(value,showBlocked=value){revision++;enabledApplied=true;const next=value===true,changed=next!==enabled;enabled=next;blockedOn=showBlocked===true;refresh(changed?undefined:[]);}
   function syncEnabled(value,showBlocked){
     // Known once our own settings read or discovery has applied a value.

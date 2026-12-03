@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-function environment(){const context=vm.createContext({TextEncoder,URL});for(const file of ['search-core.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),context);return context;}
+function environment(){const context=vm.createContext({TextEncoder,URL});for(const file of ['search-core.js','message-store-shared.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),context);return context;}
 const owner='@alice:reddit.com',sender='@bob:reddit.com',room='!media:reddit.com';
 const event=(id,msgtype,body='',info)=>({event_id:id,room_id:room,type:'m.room.message',sender,origin_server_ts:1000,content:{msgtype,body,...(info?{info}:{})}});
 const ids=result=>Array.from(result.records,record=>record.id).sort();

@@ -307,7 +307,7 @@
 
   // Linear, quote-aware opening tag scanner: avoids regex backtracking and prevents '>' inside quoted
   // attributes like data-sub-html="<div ...>" from splitting an element tag early.
-  function scanTags(html, onTag) {
+  function scanTags(html, onTag, wantsTag = null) {
     const text = String(html || '');
     const len = text.length;
     let i = 0;
@@ -335,7 +335,7 @@
       }
       if (pos >= len) break;
       const rawTag = text.slice(lt + 1, pos);
-      const attrs = parseAttributes(rawTag);
+      const attrs = !wantsTag || wantsTag(rawTag) ? parseAttributes(rawTag) : null;
       if (attrs && onTag(attrs, pos + 1, lt, text) === false) break;
       i = pos + 1;
     }
@@ -427,39 +427,44 @@
     return { width, height, aspectRatio };
   }
 
-  function parseNextPage(html, currentPage = 1) {
-    const raw = String(html || '');
-    const cur = normalizePage(currentPage);
-    if (!raw) return { hasMore: false, nextPage: 0 };
-    let nextPage = 0;
-    scanTags(raw, ({ attrs }) => {
-      const val = attrs['data-infinite-scroll-url-value'];
-      if (!val) return;
-      try {
-        const url = new URL(decodeEntities(val), BASE);
-        if (url.origin !== BASE) return;
-        const p = Number.parseInt(url.searchParams.get('page') || '', 10);
-        if (Number.isInteger(p) && p > cur && p <= MAX_PAGE) {
-          nextPage = p;
-          return false;
-        }
-      } catch {}
-    });
-    return { hasMore: nextPage > cur, nextPage };
+  const pagingTag=raw=>/data-infinite-scroll-url-value/i.test(raw);
+  const gridTag=raw=>/grid-cell|data-uuid/i.test(raw) || raw.includes('&') && /class\s*=/i.test(raw);
+  const gridAndPagingTag=raw=>gridTag(raw) || pagingTag(raw);
+
+  function nextPageIn(attrs,current) {
+    const value=attrs['data-infinite-scroll-url-value'];
+    if(!value)return 0;
+    try{
+      const url=new URL(decodeEntities(value),BASE);
+      const page=Number.parseInt(url.searchParams.get('page') || '',10);
+      if(url.origin===BASE && Number.isInteger(page) && page>current && page<=MAX_PAGE)return page;
+    }catch{}
+    return 0;
   }
 
-  function parseGridCells(html) {
-    const raw = String(html || '');
-    if (!raw) return { items: [], skippedCount: 0 };
-    const cells = [];
-    scanTags(raw, ({ attrs }, afterTag, tagStart) => {
-      const cls = attrs.class ? ' ' + attrs.class + ' ' : '';
-      const hasClass = /\sgrid-cell\s/i.test(cls);
-      const hasUuid = Boolean(attrs['data-uuid'] && UUID_RE.test(attrs['data-uuid'].trim()));
-      if (hasClass || (hasUuid && (attrs['data-src'] || attrs['data-poster'] || attrs['data-video'] || attrs['data-sub-html']))) {
-        cells.push({ attrs, start: afterTag, tagStart });
+  function parseNextPage(html,currentPage=1) {
+    const current=normalizePage(currentPage);
+    let nextPage=0;
+    scanTags(html,({attrs})=>{
+      nextPage=nextPageIn(attrs,current);
+      if(nextPage)return false;
+    },pagingTag);
+    return {hasMore:nextPage>current,nextPage};
+  }
+
+  function parseGridCells(html,currentPage) {
+    const raw=String(html || '');
+    const current=currentPage===undefined?null:normalizePage(currentPage);
+    let nextPage=0;
+    const cells=[];
+    scanTags(raw,({attrs},afterTag,tagStart)=>{
+      if(current!==null && !nextPage)nextPage=nextPageIn(attrs,current);
+      const hasClass=/\sgrid-cell\s/i.test(' '+(attrs.class || '')+' ');
+      const hasUuid=Boolean(attrs['data-uuid'] && UUID_RE.test(attrs['data-uuid'].trim()));
+      if(hasClass || (hasUuid && (attrs['data-src'] || attrs['data-poster'] || attrs['data-video'] || attrs['data-sub-html']))){
+        cells.push({attrs,start:afterTag,tagStart});
       }
-    });
+    },current===null?gridTag:gridAndPagingTag);
 
     const items = [];
     const seen = new Set();
@@ -531,7 +536,7 @@
       });
     }
 
-    return { items, skippedCount };
+    return {items,skippedCount,...(current===null?{}:{hasMore:nextPage>current,nextPage})};
   }
 
   function cleanSuggestionLabel(value) {

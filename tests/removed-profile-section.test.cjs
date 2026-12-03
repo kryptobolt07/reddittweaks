@@ -2,13 +2,13 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const read=f=>fs.readFileSync('extension/'+f,'utf8'),controls=fs.readFileSync('tests/fixtures/native-profile-controls.html','utf8'),flush=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));};
 const tabs=['','submitted/','comments/','saved/','history/','hidden/','upvoted/','downvoted/'];
 function shell(){return '<header><a id="global-create" href="/submit">Create</a></header><shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><div id="user-drawer-content"><faceplate-partial src="/svc/shreddit/partial/X/user-drawer-menu?params=username%3DExample"></faceplate-partial></div><reddit-page-data data="{&quot;profile&quot;:{&quot;id&quot;:&quot;t2_self&quot;,&quot;name&quot;:&quot;Example&quot;}}"></reddit-page-data><main><faceplate-tabgroup id="profile-feed-tabgroup">'+tabs.map((p,i)=>'<a slot="page-'+(i+1)+'" href="/user/Example/'+p+'" class="button button-plain'+(i?'':' tab-selected bg-secondary-background-selected')+'">'+(p || 'Overview')+'</a>').join('')+'</faceplate-tabgroup><div id="profile-tools"><create-post-entry-point-wrapper id="profile-create"><a href="/submit" aria-label="Create post">Create post</a></create-post-entry-point-wrapper>'+controls+'</div><aside id="right-sidebar-container"><a id="sidebar-create" href="/submit">Sidebar action</a></aside><shreddit-feed id="original-feed"><shreddit-post id="t3_original">Native overview content</shreddit-post></shreddit-feed></main>';}
-async function setup(t,{path='/user/Example/hidden/?rt_view=removed',username='Example',listError=''}={}){
+async function setup(t,{path='/user/Example/hidden/?rt_view=removed',username='Example',listError='',stored=null,checker=null,settings={ownRemoval:Boolean(checker)}}={}){
  const dom=new JSDOM(shell(),{url:'https://www.reddit.com'+path,runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window,calls=[],renders=[],urls=[];let d;t.after(()=>{d?.destroy();W.close();});
  if(username!=='Example'){W.document.querySelector('#user-drawer-content faceplate-partial').setAttribute('src','/svc/shreddit/partial/X/user-drawer-menu?params=username%3D'+username);W.document.querySelector('reddit-page-data').setAttribute('data',JSON.stringify({profile:{id:'t2_self',name:username}}));}
  W.customElements.define('faceplate-tabgroup',class extends W.HTMLElement{get pages(){return Number(this.getAttribute('pages')) || undefined;}set pages(v){this.setAttribute('pages',String(v));}get pageIndex(){return Number(this.getAttribute('pageindex')) || 1;}set pageIndex(v){this.setAttribute('pageindex',String(v));}});
- for(const f of ['search-core.js','post-model.js','native-removal.js','removal-model.js','feed-filters.js','post-discovery.js'])W.eval(read(f));
+ for(const f of ['search-core.js','post-model.js','native-removal.js','removal-model.js','feed-filters.js','list-filters.js','post-discovery.js'])W.eval(read(f));
  const M=W.RTPostModel,items=[M.normalizePost({id:'gone',title:'Removed post',selftext:'My post',author:'Example',subreddit:'Alpha',created_utc:1700000000,is_self:true}),M.normalizeComment({id:'reply',body:'My comment',author:'Example',subreddit:'Alpha',link_id:'t3_parent',created_utc:1700000000})];if(new URLSearchParams(W.location.search).get('type')==='media')items[0].postType='image';for(const p of items)p.moderation={native:true,category:'moderator',authorBody:p.body};
- d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false}}),reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username};if(args.action==='own-list'){if(listError)throw Error(listError);return {posts:items,scanned:2,hasMore:false,after:null,transport:'native'};}if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};if(args.action==='render-controls'){W.document.getElementById(args.target).innerHTML=controls;return {rendered:true};}throw Error(args.action);},nativeRenderer:async(post,node)=>{renders.push(post.fullname);node.innerHTML=post.kind==='comment'?'<shreddit-profile-comment comment-id="'+post.fullname+'"><span slot="commentMeta"></span><p>My comment</p></shreddit-profile-comment>':'<shreddit-post id="'+post.fullname+'" view-type="'+(new URLSearchParams(W.location.search).get('feedViewType') || 'cardView')+'"><span slot="credit-bar"></span><p>My post</p></shreddit-post>';},removalCache:async()=>({ok:true,proofs:{}})});
+ d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false,...settings}}),reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username};if(args.action==='own-list'){if(listError)throw Error(listError);return {posts:items,scanned:2,hasMore:false,after:null,transport:'native'};}if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};if(args.action==='render-controls'){W.document.getElementById(args.target).innerHTML=controls;return {rendered:true};}throw Error(args.action);},nativeRenderer:async(post,node)=>{renders.push(post.fullname);node.innerHTML=post.kind==='comment'?'<shreddit-profile-comment comment-id="'+post.fullname+'"><span slot="commentMeta"></span><p>My comment</p></shreddit-profile-comment>':'<shreddit-post id="'+post.fullname+'" view-type="'+(new URLSearchParams(W.location.search).get('feedViewType') || 'cardView')+'"><span slot="credit-bar"></span><p>My post</p></shreddit-post>';},removalCache:async m=>{calls.push({cache:m.action});if(m.action==='lookup')return {ok:true,since:1,items:stored || Object.fromEntries(items.map(p=>[p.fullname,{fullname:p.fullname,kind:p.kind==='comment'?'comment':'post',sub:p.subreddit,created:p.created,permalink:p.permalink,state:'removed-mod',confidence:'verified',why:'Reddit marks this as removed by moderators.',flags:[],checkedAt:Date.now()-60000}]))};return {ok:true,proofs:{}};},removalChecker:()=>checker});
  W.document.addEventListener('click',event=>{const a=event.target.closest?.('a');if(a){event.preventDefault();urls.push(new URL(a.href));}},true);await d.ready;await flush();return {W,d,calls,renders,urls,items};
 }
 for(const tab of ['saved','history','hidden','upvoted','downvoted'])test('Removed remains in the own profile tab bar on '+tab+' without fetching activity',async t=>{
@@ -19,7 +19,7 @@ for(const type of ['all','posts','comments','media'])test('Removed profile secti
  const shown=[...s.d.nodes.values()].filter(n=>!n.hidden);assert.deepEqual(shown.map(n=>n.dataset.fullname),['t3_gone','t1_reply']);assert.ok(shown.every(n=>n.querySelector('shreddit-post,shreddit-profile-comment')));for(const n of shown)if(n.querySelector('shreddit-post'))assert.equal(n.querySelector('shreddit-post').getAttribute('view-type'),'compactView');assert.equal(s.d.feed.querySelector('[data-testid="search-post-unit"],[data-testid="search-comment-content"]'),null);assert.equal(s.W.document.querySelector('#original-feed').hidden,true);
  const removed=s.W.document.querySelector('[data-rt-ui="removed-tab"]');assert.equal(removed.getAttribute('aria-current'),'page');assert.match(removed.className,/tab-selected/);assert.ok(shown.every(n=>n.querySelector('.rt-removal-pill')));
  assert.equal(s.W.document.querySelector('[data-rt-ui="own-list-tabs"]'),null,'the profile feed has no search content sub-tabs');assert.equal(s.d.context.type,'all');
- assert.equal(s.d.activityDropdown,null);assert.equal(s.W.document.querySelector('#profile-tools').hidden,true);assert.equal(s.d.rtChips,null);
+ assert.equal(s.d.activityDropdown,null);assert.equal(s.W.document.querySelector('#profile-tools').hidden,true);assert.ok(s.W.document.querySelector('[data-rt-ui="list-filters"] [data-rt-list-filter]'),'the Filter pill, not Reddit’s Feed options');assert.equal(s.d.rtChips.hidden,true,'no filter applied');
  s.d.applySettings({postDiscovery:false,archiveDiscovery:false});assert.equal(s.W.document.querySelector('#original-feed').hidden,false);assert.equal(s.W.document.querySelector('[data-rt-ui="removed-feed"]'),null);assert.equal(s.W.document.querySelector('[data-rt-ui="removed-tab"]'),null);assert.equal(s.W.document.querySelector('#profile-feed-tabgroup').pageIndex,1);
 });
 test('Removed section is own-only and its header Enter opens the scoped search view',async t=>{
@@ -36,9 +36,13 @@ test('Removed section survives hydration and Back without rescanning or losing n
  s.d.applySettings({postDiscovery:false,archiveDiscovery:false});assert.equal(s.W.document.querySelector('#original-feed').hidden,false);
 });
 
-test('Removed ignores stale feed filters and sort, with no filter controls or control requests',async t=>{
+test('Removed applies its address filters, ignores a sort, and asks Reddit for no controls',async t=>{
  const s=await setup(t,{path:'/user/Example/hidden/?rt_view=removed&sort=old&rt_date=2020-01-01..2020-01-02&rt_sub=Other&rt_type=video&rt_sort=old'});await s.d.refreshActivity();await flush();
- assert.equal(s.d.context?.section,true);assert.equal(s.d.effectiveSort(),'list');assert.deepEqual([...s.d.nodes.values()].filter(n=>!n.hidden).map(n=>n.dataset.fullname),['t3_gone','t1_reply']);assert.equal(s.d.activityDropdown,null);assert.equal(s.d.rtMenu,null);assert.equal(s.W.document.querySelector('[data-rt-ui="filter-chips"]'),null);assert.equal(s.calls.filter(c=>c.action==='render-controls').length,0);
+ const shown=()=>[...s.d.nodes.values()].filter(n=>!n.hidden).map(n=>n.dataset.fullname),reads=s.calls.filter(c=>c.action==='own-list').length;
+ assert.equal(s.d.context?.section,true);assert.equal(s.d.effectiveSort(),'list');assert.equal(s.d.rtFilters.sort,null);assert.deepEqual(shown(),[],'2023 items are outside a 2020 date filter');assert.equal(s.d.activityDropdown,null);assert.equal(s.d.rtMenu,null);
+ assert.equal(s.W.document.querySelector('[data-rt-ui="list-filter-chips"]').hidden,false);assert.equal(s.calls.filter(c=>c.action==='render-controls').length,0);
+ s.W.document.querySelector('[data-rt-ui="list-filter-chips"] [data-rt-filter-clear]').click();await flush();
+ assert.deepEqual(shown(),['t3_gone','t1_reply']);assert.equal(/rt_(date|type|sub|sort)/.test(s.W.location.search),false);assert.equal(s.calls.filter(c=>c.action==='own-list').length,reads,'filters never read the list again');
  const route=s.W.RTPostDiscovery.pageRoute;assert.equal(s.d.context.key,route('/user/Example/hidden/','?rt_view=removed').key);assert.equal(s.d.searchParkKey(),route('/user/Example/hidden/','?rt_view=removed').key);
 });
 test('Removed restores its tab selection, original controls and own data on sign-out',async t=>{
@@ -66,7 +70,7 @@ test('Removed hides only profile list chrome, reconciles replacements and restor
  s.d.applySettings({postDiscovery:false,archiveDiscovery:false});assert.equal(replacement.hidden,false);assert.equal(D.getElementById('late-create').hidden,false);assert.equal(D.querySelector('shreddit-layout-event-setter').hidden,false);assert.equal(D.getElementById('original-feed').hidden,false);
 });
 test('Removed scan failure says how to retry without a refresh button or filter menus',async t=>{
- const s=await setup(t,{listError:'Synthetic unavailable listing'});await s.d.refreshActivity();assert.match(s.d.status.textContent,/Synthetic unavailable/);assert.equal(s.d.discover.hidden,true,'Removed has no refresh button');assert.match(s.d.notice.title,/Reload the page to retry/);assert.equal(s.d.activityDropdown,null);
+ const s=await setup(t,{listError:'Synthetic unavailable listing'});await s.d.refreshActivity();await flush();await s.d.checkEverything();await flush();assert.match(s.d.status.textContent,/Synthetic unavailable/);assert.equal(s.d.discover.hidden,true,'Removed has no refresh button');assert.match(s.d.notice.title,/Reload the page to retry/);assert.equal(s.d.activityDropdown,null);
 });
 test('Removed historical deleted cards use archived text instead of requesting live placeholders',async t=>{
  const s=await setup(t),M=s.W.RTPostModel;s.d.listState.done=true;
@@ -79,7 +83,7 @@ test('Removed mounts independently when the native hidden list has no feed',asyn
  s.d.applySettings({postDiscovery:false,archiveDiscovery:false});assert.equal(empty.hidden,false);assert.equal(s.W.document.querySelector('[data-rt-ui="removed-feed"]'),null);
 });
 test('archive recovery failures are reported in the plain Removed list without a refresh button',async t=>{
- const s=await setup(t);s.d.settings.archiveDiscovery=true;s.d.archive=async()=>{throw Error('Synthetic archive failure');};await s.d.refreshActivity();assert.match(s.d.notice.title,/Synthetic archive failure/);assert.equal(s.d.discover.hidden,true,'Removed has no refresh button');assert.equal(s.d.activityDropdown,null);
+ const s=await setup(t);s.d.settings.archiveDiscovery=true;s.d.archive=async()=>{throw Error('Synthetic archive failure');};await s.d.refreshActivity();await flush();await s.d.checkEverything();await flush();assert.match(s.d.notice.title,/Synthetic archive failure/);assert.equal(s.d.discover.hidden,true,'Removed has no refresh button');assert.equal(s.d.activityDropdown,null);
 });
 test('Removed merges recovered archive cards into newest-first unified order',async t=>{
  const s=await setup(t);await s.d.refreshActivity();const p=s.W.RTPostModel.normalizePost({id:'newpast',title:'Recovered newest',selftext:'Archived newest text',author:'Example',subreddit:'Alpha',created_utc:1800000000},{source:'arctic-shift'});p.archiveDeletedLater=true;p.removal={removed:true,state:'removed-mod',confidence:'verified',label:'Removed by moderators',why:'Archive captured removal',flags:['deleted-later']};s.d.listState.items.set(p.id,p);s.d.renderOwnList();await flush();assert.deepEqual([...s.d.feed.querySelectorAll(':scope > [data-rt-ui="activity-item"]')].filter(n=>!n.hidden).map(n=>n.dataset.fullname),['t3_newpast','t3_gone','t1_reply']);
@@ -179,4 +183,142 @@ test('turning profile search off while leaving Removed still restores Reddit’s
  const s=await setup(t),D=s.W.document;await s.d.refreshActivity();await flush();
  s.W.history.pushState({},'','/user/Example/downvoted/');s.d.scan();s.d.applySettings({postDiscovery:false,archiveDiscovery:false});
  assert.equal(D.querySelector('[data-rt-ui="removed-tab"]'),null);assert.equal(D.querySelector('#original-feed').hidden,false);
+});
+
+// Removed section order, top loader, urgent archive lookups and the View pill (synthetic items only).
+const synthRemoval={removed:true,state:'removed-mod',confidence:'verified',label:'Removed by moderators',why:'Synthetic removal',flags:[]};
+function livePost(s,id,created,{removed=true}={}){const p=s.W.RTPostModel.normalizePost({id,title:'Live '+id,selftext:'Live text',author:'Example',subreddit:'Alpha',created_utc:created,is_self:true});p.moderation={native:true,category:'moderator',authorBody:p.body};if(removed)p.removal={...synthRemoval};return p;}
+function archivePost(s,id,created){const p=s.W.RTPostModel.normalizePost({id,title:'Archived '+id,selftext:'Archived text',author:'Example',subreddit:'Alpha',created_utc:created},{source:'arctic-shift'});p.archiveDeletedLater=true;p.removal={...synthRemoval,flags:['deleted-later']};return p;}
+function deferRenders(s){const waiting=new Map();s.d.nativeRenderer=(post,node)=>new Promise(resolve=>waiting.set(post.fullname,()=>{node.innerHTML='<shreddit-post id="'+post.fullname+'"><span slot="credit-bar"></span><p>Live</p></shreddit-post>';resolve();}));return waiting;}
+const put=(s,...posts)=>{for(const p of posts)s.d.listState.items.set(p.kind==='comment'?p.fullname:p.id,p);},nodeOf=(s,fullname)=>[...s.d.nodes.values()].find(n=>n.dataset.fullname===fullname),held=node=>node.hasAttribute('data-rt-order-pending'),topLoader=s=>s.d.feed.querySelector('[data-rt-ui="removed-top-loading"]');
+
+test('a drawn archive card waits behind a newer live card above it until that card is drawn',async t=>{
+ const s=await setup(t),waiting=deferRenders(s);s.d.listState.done=true;put(s,livePost(s,'newlive',1800000000),archivePost(s,'oldarch',1600000000));s.d.renderOwnList();await flush();
+ const top=nodeOf(s,'t3_newlive'),below=nodeOf(s,'t3_oldarch');
+ assert.equal(top.dataset.rtNativeState,'loading');assert.equal(below.dataset.rtNativeState,'ready');
+ assert.equal(held(below),true,'the older archive card does not stand at the top before the live card above it');assert.equal(held(top),false);
+ assert.equal(s.d.loading.hidden,false,'a held card does not count as the first drawn card');
+ waiting.get('t3_newlive')();await flush();
+ assert.equal(top.dataset.rtNativeState,'ready');assert.equal(held(top),false);assert.equal(held(below),false,'both show once the card above is drawn');
+ assert.deepEqual([...s.d.feed.querySelectorAll(':scope > [data-rt-ui="activity-item"]')].filter(n=>!n.hidden).map(n=>n.dataset.fullname),['t3_newlive','t3_oldarch']);
+});
+test('a shown Removed card is never held again when a new undrawn card lands above it; a blocked renderer releases the rest',async t=>{
+ const s=await setup(t),waiting=deferRenders(s);s.d.listState.done=true;put(s,archivePost(s,'first',1600000000));s.d.renderOwnList();await flush();
+ const first=nodeOf(s,'t3_first');assert.equal(held(first),false);assert.equal(first.rtShown,true);
+ put(s,livePost(s,'above',1800000000),archivePost(s,'between',1700000000));s.d.renderOwnList();await flush();
+ const above=nodeOf(s,'t3_above'),between=nodeOf(s,'t3_between');
+ assert.equal(above.dataset.rtNativeState,'loading');assert.equal(held(between),true,'a card never shown waits behind the undrawn card');assert.equal(held(first),false,'a card once shown is not blanked');
+ s.d.nativeBatch.blocked=true;s.d.revealRemovedPrefix();assert.equal(held(between),false,'a blocked renderer releases every held card');
+ s.d.nativeBatch.blocked=false;waiting.get('t3_above')();await flush();for(const node of [above,between,first])assert.equal(held(node),false);
+});
+test('Removed keeps Reddit\'s loader above the first card while a newer live item is still being classified',async t=>{
+ const s=await setup(t),state=s.d.listState;state.loading=true;state.liveTail={overview:1600000000};
+ const unsettled=livePost(s,'unsettled',1800000000,{removed:false});put(s,archivePost(s,'shown',1700000000),unsettled);s.d.renderOwnList();
+ const loader=topLoader(s);assert.ok(loader);assert.equal(loader.hidden,false);assert.equal(s.d.feed.firstElementChild,loader,'the loader is the feed\'s first child');assert.ok(loader.querySelector('shreddit-feed-page-loading'),'it holds Reddit\'s own skeleton');
+ unsettled.removal={removed:false,state:'visible'};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'settled as not removed: nothing more can land above');
+ delete unsettled.removal;s.d.renderOwnList();assert.equal(topLoader(s).hidden,false);
+ state.loading=false;s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'hidden once loading ends');
+ state.loading=true;unsettled.removal={removed:false,state:'visible'};state.liveTail={overview:1800000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,false,'the walk has not yet reached the first card');
+ state.liveTail={overview:1650000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true);assert.equal(s.d.feed.querySelectorAll('[data-rt-ui="removed-top-loading"]').length,1);
+});
+test('Removed shows one loader at a time, drops the top one when loading ends without a render, and never holds it past the first settle',async t=>{
+ const s=await setup(t),state=s.d.listState;s.d.topLoaderMs=60;state.loading=true;state.liveTail={overview:1600000000};
+ put(s,archivePost(s,'shown',1700000000),livePost(s,'unsettled',1800000000,{removed:false}));s.d.renderOwnList();
+ assert.equal(topLoader(s).hidden,false);assert.equal(s.d.loading.hidden,true,'the bottom loader waits while the top one shows');
+ state.loading=false;s.d.updateProfileLoading();assert.equal(topLoader(s).hidden,true,'loading ended: the top loader goes without another render');
+ state.loading=true;s.d.updateProfileLoading();assert.equal(topLoader(s).hidden,false);
+ await new Promise(r=>setTimeout(r,120));assert.equal(topLoader(s).hidden,true,'past the first settle it never sits over finished results');assert.equal(s.d.loading.hidden,false,'the walk goes on below');
+});
+test('Removed\'s top loader waits for archive history that may still be newer than the first card',async t=>{
+ const s=await setup(t),state=s.d.listState;state.loading=true;state.liveTail={overview:1600000000};put(s,archivePost(s,'shown',1700000000));
+ state.historyPending=true;state.historyTail={};s.d.renderOwnList();assert.equal(topLoader(s)?.hidden,false,'history has read nothing yet');
+ state.historyTail={post:1800000000,comment:-Infinity};s.d.renderOwnList();assert.equal(topLoader(s).hidden,false,'post history is still newer than the first card');
+ state.historyTail={post:1650000000,comment:-Infinity};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'both kinds have read past the first card');
+ state.historyTail={post:1800000000,comment:-Infinity};state.historyPending=false;s.d.renderOwnList();assert.equal(topLoader(s).hidden,true,'history finished');
+});
+test('an archive lookup for an item newer than the first Removed card is sent at once with the waiting batch',async t=>{
+ const s=await setup(t),archiveCalls=[];s.d.archive=async args=>{archiveCalls.push(args);return {posts:[]};};s.d.archiveBatchMs=60000;t.after(()=>s.W.clearTimeout(s.d.listState?.archivePool?.timer));
+ put(s,archivePost(s,'shown',1700000000));s.d.renderOwnList();
+ const older=livePost(s,'older',1600000000),newer=livePost(s,'newer',1800000000);let olderDone=false;
+ const a=s.d.archiveLookup([older],s.d.context,null).then(()=>{olderDone=true;});await flush();
+ assert.equal(archiveCalls.length,0,'an older item waits for the batch window');assert.ok(s.d.listState.archivePool.timer);assert.equal(olderDone,false);
+ const b=s.d.archiveLookup([newer],s.d.context,null);await flush();
+ assert.equal(archiveCalls.length,1,'sent without waiting for the window');await b;await a;assert.equal(olderDone,true);assert.deepEqual([...archiveCalls[0].ids].sort(),[newer.id,older.id].sort());assert.equal(s.d.listState.archivePool.timer,null,'the window timer is cleared');
+});
+test('Removed fills Reddit\'s empty View row with the View pill on this view, keeps a native pill and removes its own on reset',async t=>{
+ const s=await setup(t),D=s.W.document,main=D.querySelector('main'),row=()=>{const wrap=D.createElement('div');wrap.className='my-xs';wrap.innerHTML='<shreddit-async-loader bundlename="shreddit_sort_dropdown"><div class="flex h-xl"></div></shreddit-async-loader>';main.insertBefore(wrap,D.getElementById('original-feed'));return wrap;};
+ const views=pill=>[...pill.querySelectorAll('a[href]')].map(a=>new URL(a.getAttribute('href'),s.W.location.href));
+ const empty=row();s.d.syncRemovedChrome();const built=empty.querySelector('[data-rt-removed-view]');
+ assert.ok(built);assert.equal(empty.hidden,false);const dropdown=built.querySelector('shreddit-sort-dropdown[sort-event="layout-view-change"]');assert.ok(dropdown);assert.equal(dropdown.hidden,false);
+ const links=views(dropdown);assert.deepEqual(links.map(u=>u.searchParams.get('feedViewType')),['cardView','compactView']);assert.ok(links.every(u=>u.searchParams.get('rt_view')==='removed' && u.pathname==='/user/Example/hidden/'));
+ s.d.syncRemovedChrome();assert.equal(D.querySelectorAll('[data-rt-removed-view]').length,1,'built once');
+ s.d.reset();assert.equal(D.querySelector('[data-rt-removed-view]'),null,'reset removes our pill');empty.remove();
+ const s2=await setup(t),D2=s2.W.document,wrap=D2.createElement('div');wrap.className='my-xs';wrap.innerHTML='<shreddit-async-loader bundlename="shreddit_sort_dropdown"><div class="flex h-xl"><shreddit-layout-event-setter><shreddit-sort-dropdown sort-event="layout-view-change"><a href="?feedViewType=compactView">Compact</a></shreddit-sort-dropdown></shreddit-layout-event-setter></div></shreddit-async-loader>';D2.querySelector('main').insertBefore(wrap,D2.getElementById('original-feed'));
+ s2.d.syncRemovedChrome();const native=wrap.querySelector('shreddit-sort-dropdown');assert.equal(native.hidden,false,'Reddit\'s View pill stays');assert.equal(native.hasAttribute('data-rt-search-hidden'),false);assert.equal(wrap.querySelector('[data-rt-removed-view]'),null,'no second pill');
+ const url=new URL(native.querySelector('a').getAttribute('href'),s2.W.location.href);assert.equal(url.searchParams.get('rt_view'),'removed');assert.equal(url.searchParams.get('feedViewType'),'compactView');
+ s2.d.syncRemovedChrome();assert.equal(native.querySelector('a').getAttribute('href'),url.pathname+url.search,'re-linking is idempotent');
+});
+
+// Incremental checks (spec §35): Removed opens from the store; a recent check runs on open; stale cards recheck on scroll.
+const storedEntry=(p,extra={})=>({fullname:p.fullname,kind:p.kind==='comment'?'comment':'post',sub:p.subreddit,created:p.created,permalink:p.permalink,state:'removed-mod',confidence:'verified',why:'Reddit marks this as removed by moderators.',flags:[],checkedAt:Date.now()-60000,...extra});
+function ioMock(W){const io={observers:[]};W.IntersectionObserver=class{constructor(cb){this.cb=cb;this.targets=new Set();io.observers.push(this);}observe(n){this.targets.add(n);}unobserve(n){this.targets.delete(n);}disconnect(){this.targets.clear();}};io.fire=(node,isIntersecting,top=0)=>{for(const o of io.observers)if(o.targets.has(node))o.cb([{target:node,isIntersecting,boundingClientRect:{top,bottom:top+100}}]);};io.observed=()=>io.observers.flatMap(o=>[...o.targets]);return io;}
+test('Removed opens from the store with no profile walk, runs one recent check, adds new removals and marks approvals until you leave',async t=>{
+ const runs=[],checker={async runNow(purpose,options){runs.push([purpose,options?.view]);return {granted:true,records:[{fullname:'t1_new',kind:'comment',sub:'Alpha',created:1700000100,permalink:'/r/Alpha/comments/parent/x/new/',state:'removed-auto',confidence:'verified',why:'Reddit marks this comment as removed automatically.',flags:[],checkedAt:Date.now(),proof:'fragment'},{fullname:'t3_gone',state:'visible',confidence:'verified',why:'',flags:[],checkedAt:Date.now(),proof:'fragment'}]};},async checkItem(){return {denied:{reason:'budget'}};}};
+ const s=await setup(t,{checker});await s.d.refreshActivity();await flush();
+ assert.equal(s.calls.filter(c=>['own-list','removal-public-profile','removal-public'].includes(c.action)).length,0,'no walk and no signed-out read from the view itself');
+ assert.deepEqual(runs,[['open',true]]);
+ const shown=[...s.d.nodes.values()].filter(n=>!n.hidden).map(n=>n.dataset.fullname);assert.ok(shown.includes('t1_new'));
+ const approved=[...s.d.nodes.values()].find(n=>n.dataset.fullname==='t3_gone').querySelector('.rt-removal-pill');assert.equal(approved.dataset.rtLabel,'Approved — no longer removed');
+ assert.match(s.d.status.textContent,/^2 removed/);assert.equal(s.d.feed.querySelector('[data-rt-ui="removed-top-loading"]:not([hidden])'),null,'no top loader for a walk');
+ const pill=[...s.d.nodes.values()].find(n=>n.dataset.fullname==='t1_reply').querySelector('.rt-removal-pill');assert.match(pill.title,/Checked 1 min ago/,'each card says how old its result is');
+});
+test('Check everything runs the paced whole-profile walk on request only',async t=>{
+ const s=await setup(t);await s.d.refreshActivity();await flush();assert.equal(s.calls.filter(c=>c.action==='own-list').length,0);
+ const button=s.W.document.querySelector('[data-rt-ui="removed-check-all"]');assert.ok(button);assert.equal(button.hidden,false);
+ button.click();await flush();await flush();assert.ok(s.calls.filter(c=>c.action==='own-list').length>=1);assert.equal(button.hidden,true);
+});
+test('scroll rechecks: only stale removed cards, on screen first, at most the visit’s limit, skipping cards that leave before their turn',async t=>{
+ const checks=[];let release;const gate=new Promise(r=>release=r);
+ const checker={async runNow(){return {granted:true,records:[]};},async checkItem(p,options){checks.push([p.fullname,options.view,options.stored]);if(checks.length===1)await gate;return {record:{fullname:p.fullname,state:'removed-mod',confidence:'verified',why:'Still removed.',flags:[],checkedAt:Date.now(),proof:'fragment'}};}};
+ const s0=await setup(t,{checker,stored:{}});const io=ioMock(s0.W);s0.d.removedRecheckLimit=2;s0.d.recheckGapMs=0;
+ const M=s0.W.RTPostModel,mk=(id,hours)=>{const p=M.normalizeComment({id,body:'x',author:'Example',subreddit:'Alpha',link_id:'t3_parent',created_utc:Math.floor(Date.now()/1000)-86400});return storedEntry(p,{checkedAt:Date.now()-hours*3600000});};
+ const entries=[mk('stale1',2),mk('stale2',3),mk('stale3',4),mk('fresh',0.5)];s0.d.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null};
+ s0.d.removalCache=async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(entries.map(e=>[e.fullname,e]))}:{ok:true,items:[]};
+ await s0.d.refreshActivity();await flush();
+ const node=id=>[...s0.d.nodes.values()].find(n=>n.dataset.fullname===id);
+ assert.deepEqual(io.observed().map(n=>n.dataset.fullname).sort(),['t1_stale1','t1_stale2','t1_stale3'],'the fresh card is not watched');
+ io.fire(node('t1_stale2'),true,1200);io.fire(node('t1_stale1'),true,0);await flush();
+ assert.deepEqual(checks.map(c=>c[0]),['t1_stale2'],'the first to arrive starts at once');assert.ok(node('t1_stale2').querySelector('.rt-removal-pill[data-rt-checking]'),'a card being checked shows it');
+ io.fire(node('t1_stale3'),true,600);io.fire(node('t1_stale3'),false);release();await new Promise(r=>setTimeout(r,30));
+ assert.deepEqual(checks.map(c=>c[0]),['t1_stale2','t1_stale1'],'on-screen first; a card that left is skipped; the visit stops at its limit');
+ assert.deepEqual(checks[0].slice(1),[true,true]);assert.equal(node('t1_stale2').querySelector('[data-rt-checking]'),null);
+ io.fire(node('t1_stale3'),true,0);await new Promise(r=>setTimeout(r,30));assert.equal(checks.length,2,'no more than the limit per visit');
+});
+test('a failed recheck keeps the old result and says how old it is',async t=>{
+ const checker={async runNow(){return {granted:true,records:[{fullname:'t1_reply',state:'unknown',confidence:'unknown',why:'Couldn’t check',flags:[],checkedAt:Date.now()}]};}};
+ const s=await setup(t,{checker});await s.d.refreshActivity();await flush();const pill=[...s.d.nodes.values()].find(n=>n.dataset.fullname==='t1_reply').querySelector('.rt-removal-pill');
+ assert.equal(pill.dataset.rtRemoval,'removed-mod');assert.match(pill.title,/Checked 1 min ago \(the latest check failed\)/);
+});
+
+test('Removed open and scroll checks can each be paused on a mounted view without interrupting the other',async t=>{
+ let signal,finish;const reads=[];
+ const checker={runNow(_purpose,options){signal=options.signal;return new Promise(resolve=>{finish=resolve;});},async checkItem(p){reads.push(p.fullname);return {record:{fullname:p.fullname,state:'removed-mod',checkedAt:Date.now()}};}};
+ const settings={ownRemoval:true,postDiscovery:true,archiveDiscovery:false,removalCheckOnScroll:false};
+ const s=await setup(t,{checker,settings});
+ const io=ioMock(s.W),items=s.items.map(p=>storedEntry(p,{checkedAt:Date.now()-25*3600000}));
+ s.d.removalCache=async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(items.map(e=>[e.fullname,e]))}:{ok:true,items:[]};
+ const opening=s.d.refreshActivity();await flush();
+ assert.ok(signal);assert.equal(signal.aborted,false);assert.equal(io.observers.length,0);
+ s.d.applySettings({...s.d.settings,removalCheckOnOpen:false,removalCheckOnScroll:false});
+ assert.equal(signal.aborted,true);
+ finish({granted:true,records:[]});await opening;await flush();
+ const button=s.W.document.querySelector('[data-rt-ui="removed-check-all"]');
+ assert.ok(button && !button.hidden);assert.equal(s.d.nodes.size,2);
+ s.d.applySettings({...s.d.settings,removalCheckOnScroll:true});
+ assert.equal(io.observed().length,2);
+ const cards=io.observed();
+ s.d.applySettings({...s.d.settings,removalCheckOnOpen:false,removalCheckOnScroll:false});
+ assert.equal(io.observed().length,0);
+ for(const card of cards)io.fire(card,true);
+ assert.deepEqual(reads,[]);assert.equal(s.d.nodes.size,2);
 });

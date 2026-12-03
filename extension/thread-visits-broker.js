@@ -26,6 +26,7 @@
 
   async function readSettings() {
     try {
+      if(globalThis.RTWorkerSettings) return await RTWorkerSettings.get();
       const stored = await chrome.storage.local.get(SETTINGS_KEY);
       return globalThis.RTPostModel ? globalThis.RTPostModel.normalizeSettings(stored?.[SETTINGS_KEY]) : (stored?.[SETTINGS_KEY] || {});
     } catch {

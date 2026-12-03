@@ -1632,6 +1632,73 @@ test('filters add Date, Post type and Subreddit groups with Reddit-style checked
   row('text').click();assert.equal(W.location.search,'?rt_date=week&rt_type=image,text');assert.equal(row('text').getAttribute('aria-checked'),'true');
   row('all').click();assert.equal(W.location.search,'?rt_date=week');
 });
+test('a filter judges every card inside Reddit\'s page batches, not the batch by its first card',async t=>{
+  // Measured 2026-12-03: each later profile page arrives as one faceplate-batch of ~25 articles and pager-wrapped articles.
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;
+  const card=(id,sub,wrap)=>{const article=W.document.createElement('article'),post=W.document.createElement('shreddit-post');post.id=id;post.setAttribute('created-timestamp',new Date((now-60)*1000).toISOString());post.setAttribute('subreddit-name',sub);article.append(post);if(!wrap)return article;const pager=W.document.createElement('shreddit-feed-load-more-observer');pager.setAttribute('cursor','x');pager.append(article);return pager;};
+  const leads=W.document.createElement('faceplate-batch'),trails=W.document.createElement('faceplate-batch');
+  const a1=card('t3_a1','alpha'),b1=card('t3_b1','beta'),a2=card('t3_a2','alpha',true),b2=card('t3_b2','beta'),a3=card('t3_a3','alpha'),b3=card('t3_b3','beta',true);
+  leads.append(a1,b1,a2);trails.append(b2,a3,b3);d.feed.insertBefore(leads,d.loading);d.feed.insertBefore(trails,d.loading);
+  d.deduplicate();
+  for(const batch of [leads,trails])assert.equal(batch.hasAttribute('data-rt-filter-hidden'),false,'a batch is never hidden as a whole');
+  assert.deepEqual([a1,a2,a3].map(n=>n.hasAttribute('data-rt-filter-hidden')),[false,false,false],'matching cards show wherever they sit in a batch');
+  assert.deepEqual([b1,b2,b3].map(n=>n.hasAttribute('data-rt-filter-hidden')),[true,true,true],'other communities never leak through a batch led by a match');
+  W.document.querySelector('[data-rt-filter-clear]').click();
+  assert.deepEqual([a1,b1,a2,b2,a3,b3].map(n=>n.hasAttribute('data-rt-filter-hidden') || n.hidden),[false,false,false,false,false,false],'clearing the filter restores every batched card');
+});
+
+test('archive matches older than Reddit\'s loaded feed are not labelled as left out of the profile',async t=>{
+  const {d}=filtered(t,'?rt_sub=Alpha');await d.ready;assert.equal(d.context.sort,'new');
+  const archived={fullname:'t1_x',kind:'comment',source:'arctic-shift',status:'available'},searched={fullname:'t1_y',kind:'comment',source:'reddit',status:'available'};
+  d.updateNativeReach({},[{timestamp:1000.5},{timestamp:2000}]);assert.equal(d.nativeReach,1000);
+  const older=d.indicator({...archived,created:900});assert.equal(older.dataset.state,'pending');assert.match(older.title,/^Arctic Shift snapshot · Reddit’s profile feed hasn’t loaded this far yet$/);
+  assert.match(d.indicator({...searched,created:900}).title,/^Found through public Reddit search · .*hasn’t loaded/);
+  assert.match(d.indicator({...archived,created:1500}).title,/^Not shown in this profile feed/,'inside the loaded range, a missing item is left out');
+  assert.match(d.indicator({...archived,created:900,status:'deleted'}).title,/^Deleted on Reddit/,'a proven status always wins');
+  d.updateNativeReach(null,[]);assert.equal(d.nativeReach,1000,'a pager swap does not end the feed at once');
+  d.continuationSeenAt=Date.now()-2000;d.updateNativeReach(null,[]);assert.equal(d.nativeReach,-Infinity);
+  assert.match(d.indicator({...archived,created:900}).title,/^Not shown in this profile feed/,'once Reddit\'s feed ended, a missing item is left out');
+});
+
+test('the record of cards a filter changed never keeps a card alive, and still undoes every change',async t=>{
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;
+  assert.equal(d.filteredNative instanceof W.Map || d.filteredNative instanceof Map,false,'not a strong Map of nodes');
+  const kept=addNative(W,d,'t3_kept',{ts:now-60,sub:'beta'}),dropped=addNative(W,d,'t3_dropped',{ts:now-60,sub:'beta'});d.deduplicate();
+  const ids=()=>[...d.filteredNative].map(([node])=>node.id).filter(id=>/kept|dropped/.test(id)).sort();assert.deepEqual(ids(),['t3_dropped','t3_kept']);
+  dropped.remove();d.filteredNative.delete(dropped);assert.deepEqual(ids(),['t3_kept']);
+  W.document.querySelector('[data-rt-filter-clear]').click();
+  assert.equal(kept.hidden,false);assert.equal(kept.hasAttribute('data-rt-filter-hidden'),false);
+});
+
+test('a sparse profile filter keeps only the newest filtered-out cards and reloads when the filter changes after a release',async t=>{
+  const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;d.nativeKeepLimit=5;for(const n of [...d.feed.children])if(n!==d.loading && !n.dataset.rtUi)n.remove();
+  const batch=W.document.createElement('faceplate-batch'),cards=[],rules=[];
+  for(let i=0;i<9;i++){const article=W.document.createElement('article'),post=W.document.createElement('shreddit-post');post.id='t3_b'+i;post.setAttribute('created-timestamp',new Date((now-60-i)*1000).toISOString());post.setAttribute('subreddit-name',i===4?'alpha':'beta');article.append(post);const hr=W.document.createElement('hr');hr.className='border-0 border-b-sm border-solid border-b-neutral-border-weak';batch.append(article,hr);cards.push(article);rules.push(hr);}
+  d.feed.insertBefore(batch,d.loading);d.deduplicate();
+  const left=cards.filter(c=>c.isConnected);
+  assert.equal(cards[4].isConnected,true,'a match is never released');
+  assert.equal(left.filter(c=>c.hasAttribute('data-rt-filter-hidden')).length,5,'only the newest-loaded filtered-out cards stay');
+  assert.deepEqual(cards.slice(0,4).map(c=>c.isConnected),[false,false,false,true],'the oldest-loaded go first');
+  assert.equal(rules.slice(0,3).some(r=>r.isConnected),false,'with their rules');
+  assert.equal(d.releasedNative,3);
+  let reloads=0;d.reloadPage=()=>{reloads++;};
+  const next=W.RTFeedFilters.clone(d.rtFilters);next.subreddits=['Beta'];d.setFilters(next);
+  assert.equal(reloads,1);assert.match(W.location.search,/rt_sub=Beta/);assert.equal(d.releasedNative,0);
+});
+
+test('a filtered profile pauses Reddit\'s pager after the pages a reader move allows, and never without a filter',async t=>{
+  const {W,d}=filtered(t,'?rt_sub=Alpha');await d.ready;d.deduplicate();d.feedPresentationObserver?.disconnect();d.feedPresentationObserver=null;d.observeFeedPresentation();
+  // What the feed observer receives when Reddit appends a page (its records, handed over at once).
+  const page=()=>{const batch=W.document.createElement('faceplate-batch');batch.append(W.document.createElement('article'));d.feed.insertBefore(batch,d.loading);const pager=W.document.createElement('faceplate-partial');pager.setAttribute('slot','load-after');d.feed.insertBefore(pager,d.loading);d.notePageArrival(d.feedPresentationObserver.takeRecords());};
+  page();assert.equal(d.pagerPacer.left,1);assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),true,'no page follows another at once');
+  page();assert.equal(d.pagerPacer.left,0);assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),true,'the pager stays hidden until the reader asks for more');
+  // A virtualization swap (one node for another) is not a page.
+  const slot=W.document.createElement('div');slot.className='virtualized-placeholder';const batch=d.feed.querySelector('faceplate-batch');d.feed.replaceChild(slot,batch);d.feed.replaceChild(batch,slot);d.notePageArrival(d.feedPresentationObserver.takeRecords());assert.equal(d.pagerPacer.left,0);
+  W.document.querySelector('[data-rt-filter-clear]').click();assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),false,'clearing the filter lets Reddit load as usual');
+  page();assert.equal(d.feed.hasAttribute('data-rt-filter-paced'),false);
+  d.reset();assert.equal(d.feed?.hasAttribute('data-rt-filter-paced') ?? false,false);
+});
+
 test('native cards that fail the filters are hidden and chips restore them',async t=>{
   const now=Math.floor(Date.now()/1000),{W,d}=filtered(t,'?rt_type=image&rt_sub=Alpha');await d.ready;
   const ok=addNative(W,d,'t3_ok',{ts:now-60,type:'image',sub:'alpha'}),wrongType=addNative(W,d,'t3_text',{ts:now-60,type:'text',sub:'alpha'}),wrongSub=addNative(W,d,'t3_sub',{ts:now-60,type:'image',sub:'beta'});

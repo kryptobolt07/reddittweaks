@@ -895,7 +895,9 @@ test('a blocked Visual clip retries in the same player during the next page gest
       frameSays(W, player, { type: 'blocked', paused: true });
     }
     const before = attempts;
-    const gesture = () => D.body.dispatchEvent(new W.Event('pointerup', { bubbles: true }));
+    const gesture = () => D.body.dispatchEvent(new W.Event('click', { bubbles: true }));
+    D.body.dispatchEvent(new W.Event('pointerup', { bubbles: true }));
+    assert.equal(attempts, before, 'lifting the pointer does not request a retry');
     W.__rtVisualSearchTest = false;
     gesture();
     assert.equal(attempts, before, 'an untrusted event cannot retry');

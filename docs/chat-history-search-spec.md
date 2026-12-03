@@ -98,3 +98,11 @@ Every record is scoped by integer account ordinal `a` (and per-account room ordi
 - On **People** they are not applied (names match with the operators left out: "alex has:image" lists Alex, and a bare operator lists every chat), not counted as active filters, not shown in the applied-filter rail, not offered as suggestions or in Search tips, and `from:` does not open the sender picker.
 - The People rows inside **All** keep the earlier rule: a query with a message operator shows no people rows, so a bare `has:image` doesn't list every chat.
 - Chat type, status and sort apply on every tab (sort choices follow the tab).
+
+## Performance update (2026-12-03)
+
+The worker keeps one warm account projection. Searches already using an evicted snapshot can finish. Coverage across the whole account reads IndexedDB spans in one range. A selected set of rooms still uses targeted reads.
+
+## Performance update (2026-12-04)
+
+Room snapshots group unknown sender lookups by 256-record batch and keep up to 1,024 identity entries warm per stream. Traffic grants have a separate queue and are durable across worker restarts. The worker caches the derived Data tab counts and writes bursts together. An interrupted pending update causes the next worker to rebuild the counts from saved messages.

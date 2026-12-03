@@ -116,7 +116,7 @@
   }
   async function handle(message,sender){
     if(!senderOK(sender))return fail('Raffles must start from a Reddit page.','forbidden');
-    const settings=globalThis.RTPostModel?.normalizeSettings?.((await chrome.storage.local.get('rt-settings-v1'))['rt-settings-v1']);
+    const settings=await (globalThis.RTWorkerSettings?.get() || chrome.storage.local.get('rt-settings-v1').then(saved=>globalThis.RTPostModel?.normalizeSettings?.(saved['rt-settings-v1'])));
     if(settings && !settings.raffles)return fail('Raffles are turned off in Reddit Tweaks.','disabled');
     if(message.action!=='session' && !postIdOK.test(message.postId || ''))return fail('Invalid post.','invalid-request');
     try{

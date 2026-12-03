@@ -6,7 +6,7 @@ const {buildOracleMessages,oracleSearch}=require('./search-oracle-helper.cjs');
 
 function makeEnv(idbFactory){
   const ctx=vm.createContext({indexedDB:idbFactory,IDBKeyRange,TextEncoder,URL,console,crypto});
-  for(const file of ['search-core.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
   return {C:ctx.RCSCore,M:ctx.RCSMessageStore};
 }
 

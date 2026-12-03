@@ -131,6 +131,11 @@ shreddit-feed[data-rt-loading-owner="native"]>[data-rt-ui="profile-loading"]{min
 /* Publish a combined date prefix; retain native objects behind the shared halo. */
 [data-rt-order-pending]{display:none!important}
 [data-rt-rule-collapsed]{display:none!important}
+/* A filter's paced pager (feed-filters.js createPagerPacer): hidden pagers are never seen by Reddit's observer. */
+:is([data-rt-filter-paced],[data-rt-mute-paced]) shreddit-feed-load-more-observer:not(:has(shreddit-post,shreddit-profile-comment,shreddit-ad-post)):not([data-rt-ui] *),
+:is([data-rt-filter-paced],[data-rt-mute-paced]) faceplate-partial[slot="load-after"]:not(:has(shreddit-post,shreddit-profile-comment)):not([data-rt-ui] *),
+:is([data-rt-filter-paced],[data-rt-mute-paced]) faceplate-partial[loading="lazy"][src*="/search/"]:not([data-rt-ui] *),
+:is([data-rt-filter-paced],[data-rt-mute-paced]) shreddit-feed-page-loading:not([data-rt-ui] *){display:none!important}
 shreddit-feed[data-rt-merge-waiting] shreddit-feed-load-more-observer:not(:has(shreddit-post,shreddit-profile-comment)):not([data-rt-ui] *),
 shreddit-feed[data-rt-merge-waiting] faceplate-partial[slot="load-after"]:not(:has(shreddit-post,shreddit-profile-comment)):not([data-rt-ui] *),
 shreddit-feed[data-rt-merge-waiting] shreddit-feed-page-loading:not([data-rt-ui] *){display:none!important}
@@ -943,6 +948,13 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
 .rt-community-flair-form{display:flex;gap:8px;padding:8px 16px 12px}
 .rt-community-flair-form input{flex:1;min-width:0;margin:0;padding:8px 12px;border:1px solid var(--color-neutral-border,#ccd2d4);border-radius:999px;background:var(--color-neutral-background,#fff);color:inherit;font:inherit}
 .rt-community-flair-form button{background:var(--color-secondary-background,#e5ebee)}
+/* Your own lists (docs/feed-controls-ux-plan.md §18): Filter beside Reddit's View pill, in its row (or one of ours with
+   the same height when the page has none); filtered-out cards of Reddit's own lists and their rule take no space. */
+[data-rt-list-filtered],[data-rt-list-filtered]+hr{display:none!important}
+.rt-list-filter-bar{display:contents}
+.rt-list-filter-bar>.rt-list-filter-button{margin-inline-start:8px}
+.rt-list-filter-row{display:flex;align-items:center;min-width:0;max-width:100%;box-sizing:border-box}
+.rt-list-filter-row>.rt-list-filter-bar>.rt-list-filter-button{margin-inline-start:0}
 .rt-community-in-search-rail{display:contents}
 .rt-community-in-feed-rail{display:contents}
 .rt-community-controls [hidden]{display:none!important}
@@ -996,8 +1008,15 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
    over the card steps aside so the text itself is under the pointer. */
 html:is([data-rt-text-selecting],[data-rt-text-selected]) :is(a[slot="full-post-link"],shreddit-profile-comment a.absolute.inset-0,[data-testid^="search-"] a.absolute.inset-0){pointer-events:none!important}
 html:is([data-rt-text-selecting],[data-rt-text-selected]) a[slot="text-body"]{pointer-events:auto!important}
-html[data-rt-text-selecting],html[data-rt-text-selecting] *{cursor:text!important}
+html[data-rt-text-selecting]{cursor:text!important}
 /* A new profile tab strip, until it is scrolled to where the old one was (post-discovery.js, syncTabStrip). */
 #profile-feed-tabgroup[data-rt-strip-placing]{visibility:hidden}
 /* The ⋯ menu: the extension's rows (and other apps') after Reddit's own, below a hairline. */
 :is(shreddit-post-overflow-menu,#post-overflow-menu-bottom-sheet) [slot="devvit-context-actions"]:has(> li){margin-top:4px;padding-top:4px;border-top:1px solid var(--color-neutral-border-weak,#e5ebee)}
+
+/* Removed (spec §35): a card being rechecked dims its status icon; approved cards keep a neutral icon until you leave. */
+.rt-removal-pill[data-rt-checking]{opacity:.45;animation:rt-removal-checking .8s ease-in-out infinite alternate}
+.rt-removal-pill[data-rt-removal="approved"]{color:var(--color-neutral-content-weak,#576f76)}
+@keyframes rt-removal-checking{to{opacity:.9}}
+@media (prefers-reduced-motion:reduce){.rt-removal-pill[data-rt-checking]{animation:none}}
+.rt-check-all[hidden]{display:none}

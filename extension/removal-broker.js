@@ -1,22 +1,130 @@
-/* Metadata-only monitoring storage. Account identity is rechecked in the current Reddit tab. */
+/* Own-removal worker broker (docs/own-removal-detection-spec.md §35). Account identity is rechecked in the sending
+   Reddit tab; the store keeps metadata only. It grants one run at a time per account (the lease), keeps the request
+   budget and backoff, records results and changes, and shows the toolbar count and the optional notifications. */
 (() => {
  'use strict';
  if(globalThis.RTRemovalBroker)return;
- const store=globalThis.RTRemovalStore.create({storage:chrome.storage.local}),bindings=new Map();
- const settings=async()=>((await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {});
+ const R=globalThis.RTRemovalModel,store=globalThis.RTRemovalStore.create({storage:chrome.storage.local}),bindings=new Map();// tabId -> {owner,username}; dropped with the tab
+ let cachedSettings=null;
+ const settings=async()=>globalThis.RTWorkerSettings?.get() || (cachedSettings ||= ((await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {}));
+ const purposeSetting={'open':'removalCheckOnOpen','item':'removalCheckBrowsing','scroll':'removalCheckOnScroll','follow-up':'removalFollowUps'};
+ function allowed(cfg,purpose){
+  if(purpose==='manual')return true;
+  if(purpose==='recent')return R.checkEnabled(cfg,'removalCheckRecent') || R.checkEnabled(cfg,'removalCheckOlder');
+  return Object.hasOwn(purposeSetting,purpose) && R.checkEnabled(cfg,purposeSetting[purpose]);
+ }
  const reddit=sender=>{try{const u=new URL(sender.url);return sender.id===chrome.runtime.id && (sender.frameId==null || sender.frameId===0) && Number.isInteger(sender.tab?.id) && u.protocol==='https:' && !u.port && ['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com'].includes(u.hostname);}catch{return false;}};
- const badge=async(tabId,text)=>{await chrome.action?.setBadgeText?.({tabId,text});};
+ const badgeText=new Map();
+ const badge=async(tabId,text)=>{
+  if(badgeText.get(tabId)===text)return;
+  await chrome.action?.setBadgeText?.({tabId,text});
+  if(bindings.has(tabId))badgeText.set(tabId,text);else badgeText.delete(tabId);
+ };
  async function context(tabId){
   const me=await chrome.tabs.sendMessage(tabId,{scope:'rt-removal',action:'context'},{frameId:0}).catch(()=>null);
-  if(!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')){bindings.delete(tabId);await badge(tabId,'');throw Error('Open a signed-in Reddit tab to view your removal checks.');}
-  if(bindings.get(tabId)?.owner!==me.owner)await badge(tabId,'');bindings.set(tabId,me);return me;
+  if(!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')){const previous=bindings.get(tabId);bindings.delete(tabId);if(previous)await store.release({...previous,tabId});await badge(tabId,'');throw Error('Open a signed-in Reddit tab to view your removal checks.');}
+  const previous=bindings.get(tabId);if(previous?.owner!==me.owner){if(previous)await store.release({...previous,tabId});await badge(tabId,'');}bindings.set(tabId,{owner:me.owner,username:me.username});return me;
  }
  async function verify(sender,username){
   if(!reddit(sender))return null;
   const me=await context(sender.tab.id);return me.username.toLowerCase()===username?.toLowerCase()?me:null;
  }
  async function update(owner,value){
-  const cfg=await settings();for(const [tabId,known] of [...bindings])if(known.owner===owner){try{const current=await context(tabId);if(current.owner!==owner)continue;await badge(tabId,cfg.ownRemoval===true && cfg.removalNotifications===true && value.unread?String(Math.min(99,value.unread)):'');}catch{}}
+  const cfg=await settings(),text=cfg.ownRemoval===true && cfg.removalNotifications===true && value.unread?String(Math.min(99,value.unread)):'';
+  await Promise.all([...bindings].filter(([tabId,known])=>known.owner===owner && badgeText.get(tabId)!==text).map(async ([tabId])=>{
+   try{if((await context(tabId)).owner===owner)await badge(tabId,text);}catch{}
+  }));
+ }
+ /* One notification per run, summarising what changed: "Your comment in r/X was removed by moderators (likely)" or
+    "3 removals". Clicking it opens Removed on your profile. Never for the seeding run or for individual scroll checks while you look
+    at Removed. */
+ const phrase={'removed-admin':'removed by Reddit','removed-filter':'removed by Reddit’s filters','removed-auto':'removed automatically','removed-mod':'removed by moderators','removed-unknown':'removed (moderators or automatic)'};
+ function notificationText(changes){
+  if(changes.length===1){
+   const c=changes[0],what=(c.kind==='post'?'post':'comment')+(c.sub?' in r/'+c.sub:'');
+   if(c.type==='removed')return 'Your '+what+' was '+(phrase[c.state] || 'removed')+(c.confidence==='likely' && c.state!=='removed-unknown'?' (likely)':'');
+   return 'Your '+what+' was '+(c.type==='approved'?'approved: others can see it again':c.type);
+  }
+  const counts={};for(const c of changes)counts[c.type]=(counts[c.type] || 0)+1;
+  const name={removed:['removal','removals'],approved:['approval','approvals'],locked:['lock','locks'],unlocked:['unlock','unlocks']};
+  return Object.entries(counts).map(([type,n])=>n+' '+name[type][n===1?0:1]).join(', ');
+ }
+ async function notify(me,fresh,cfg){
+  if(!fresh?.length || cfg.ownRemoval!==true || cfg.removalNotify!==true || typeof chrome.notifications?.create!=='function')return false;
+  fresh=fresh.filter(change=>change.type==='removed' || change.type==='approved');if(!fresh.length)return false;
+  const id='rt-removal:'+me.username+':'+Date.now().toString(36);
+  try{await chrome.notifications.create(id,{type:'basic',iconUrl:chrome.runtime.getURL('icons/128.png'),title:'Reddit Tweaks',message:notificationText(fresh),priority:0});return true;}catch{return false;}
+ }
+ function openNotification(id){
+  const name=/^rt-removal:([\w-]{1,20}):[a-z0-9]+$/.exec(id)?.[1];if(!name)return;
+  chrome.notifications?.clear(id);chrome.tabs.create({url:'https://www.reddit.com/user/'+encodeURIComponent(name)+'/hidden/?rt_view=removed'});
+ }
+ const listenForNotifications=()=>{const clicked=chrome.notifications?.onClicked;if(clicked && !clicked.hasListener?.(openNotification))clicked.addListener(openNotification);};
+ listenForNotifications();chrome.permissions?.onAdded?.addListener(permissions=>{if(permissions.permissions?.includes('notifications'))listenForNotifications();});
+ async function recordAndTell(me,records,{view=false,browser=!view}={}){
+  const cfg=await settings(),value=await store.record({...me,records,includeItems:false,notify:!view && cfg.removalNotifications===true,queueFollowUps:R.checkEnabled(cfg,'removalFollowUps')});
+  await update(me.owner.toLowerCase(),value);if(browser && !value.bootstrap)await notify(me,value.fresh,cfg);return value;
+ }
+ // Only this worker path accepts a stored cursor or stored fragment. Page events can request native items
+ // the bridge has observed, but cannot vouch for an arbitrary fullname with a caller-supplied boolean.
+ async function readStored(message,sender,me){
+  const tabId=sender.tab.id,ticket={...me,tabId,leaseId:message.leaseId};
+  const kind=message.kind,fullname=message.fullname;
+  if(!['own-window','visitor-window','fragment'].includes(kind) || typeof fullname!=='string' || !/^t[13]_[a-z0-9]{1,32}$/.test(fullname))throw Error('Invalid stored removal request.');
+  const purpose=await store.activePurpose(ticket),cfg=await settings();
+  if(!allowed(cfg,purpose) || (kind!=='fragment' && (purpose!=='recent' || !R.checkEnabled(cfg,'removalCheckOlder'))))throw Error('This removal check is no longer active.');
+  const {items}=await store.lookup(me.owner,me.username,{fullnames:[fullname]}),known=items[fullname];
+  // A follow-up may precede the first completed check. The bounded queue contains observations of our own fresh items.
+  const queued=kind==='fragment' && !known && (await store.budget(me.owner,me.username)).queue.some(item=>item.fullname===fullname);
+  if(!known && !queued || known?.state==='deleted' || kind==='fragment' && known && R.uncheckable(known))throw Error('This item was not found in your own check history.');
+  const options={target:{tabId,frameIds:[0]},world:'MAIN',args:[me,kind,fullname,typeof message.template==='string'?message.template.slice(0,4096):'',message.leaseId],
+   func:async(me,kind,fullname,template,leaseId)=>{
+    const native=globalThis.RTNativeRemoval,path=location.href;
+    const current=()=>{const user=native?.identity(document);return document.visibilityState!=='hidden' && location.href===path && user?.owner===me.owner && user.username.toLowerCase()===me.username.toLowerCase();};
+    if(!current())return {error:'The signed-in account or page changed.'};
+    const controller=new AbortController();
+    const stop=()=>controller.abort(),timer=setTimeout(stop,20000),cancel=event=>{if(event.detail===leaseId)stop();};
+    document.addEventListener('rt-removal-stored-cancel',cancel);
+    addEventListener('pagehide',stop,{once:true});document.addEventListener('visibilitychange',stop,{once:true});
+    try{
+     const continuation='/svc/shreddit/profiles/profile_overview-more-posts/new/';
+     let url;
+     if(kind==='fragment'){
+      url=new URL('/svc/shreddit/'+(fullname.startsWith('t1_')?'comment/':'partial-feed-post/')+fullname,location.origin);
+      url.searchParams.set('isProfile','true');
+     }else{
+      url=new URL(template || continuation,location.origin);
+      if(url.origin!==location.origin || url.pathname!==continuation || url.username || url.password ||
+        template && url.searchParams.get('name')?.toLowerCase()!==me.username.toLowerCase())throw Error('Invalid native profile continuation.');
+      url.searchParams.set('name',me.username);url.searchParams.set('after',btoa(fullname).replace(/=+$/,''));
+      if(!template)url.searchParams.set('sort','new');
+     }
+     let html;
+     if(kind==='own-window'){
+      const response=await fetch(url.href,{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers:{Accept:'text/vnd.reddit.partial+html, text/html;q=0.9'},signal:controller.signal});
+      if(!response.ok)throw Error('Reddit could not load your native profile (HTTP '+response.status+').');
+      const reader=response.body?.getReader();
+      if(!reader)throw Error('Reddit returned an empty profile window.');
+      const decoder=new TextDecoder();let bytes=0;html='';
+      try{for(;;){const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.length;if(bytes>6000000){await reader.cancel();throw Error('Reddit returned an oversized profile window.');}html+=decoder.decode(chunk.value,{stream:true});}html+=decoder.decode();}
+      finally{reader.releaseLock();}
+     }else{
+      if(!globalThis.RTPublicBrowser)throw Error('Reddit blocked logged-out checks (HTTP 403).');
+      html=await RTPublicBrowser.read(url.href,{signal:controller.signal,refresh:kind==='fragment'});
+     }
+     if(!current() || controller.signal.aborted)throw Error('The signed-in account or page changed.');
+     const doc=new DOMParser().parseFromString(html,'text/html');
+     if(kind==='fragment')return {proof:native.publicItem(doc,{...me,fullname,expectsBody:fullname.startsWith('t1_')})};
+     if(kind==='visitor-window')return native.publicListing(doc,me,{continuation:true});
+     return native.listing(doc,me,'overview',{continuation:true});
+    }catch(error){return {error:error.message || 'Reddit removal check failed.'};}
+    finally{clearTimeout(timer);document.removeEventListener('rt-removal-stored-cancel',cancel);removeEventListener('pagehide',stop);document.removeEventListener('visibilitychange',stop);}
+   }
+  };
+  const [injected]=await chrome.scripting.executeScript(options);
+  if(injected?.result?.error)throw Error(injected.result.error);
+  if(!injected?.result)throw Error('Reddit removal check did not finish.');
+  return {ok:true,...injected.result};
  }
  async function handle(message,sender){
   if(sender.id!==chrome.runtime.id)throw Error('Invalid extension sender.');
@@ -41,19 +149,55 @@
    await update(me.owner,value);if((await context(message.tabId)).owner!==me.owner)throw Error('The signed-in account changed. Reopen Reddit Tweaks.');return {ok:true,value};
   }
   if(!reddit(sender))throw Error('Monitoring requires a top-level Reddit page.');
-  if(message.action==='reset'){bindings.delete(sender.tab.id);await badge(sender.tab.id,'');return {ok:true};}
+  const tabId=sender.tab.id;
+  if(message.action==='reset'){const bound=bindings.get(tabId);if(bound)await store.release({...bound,tabId}).catch(()=>{});bindings.delete(tabId);await badge(tabId,'');return {ok:true};}
   const me=await verify(sender,message.username);
   if(!me || me.owner!==message.owner)throw Error('The signed-in account changed.');
-  // The Removed view's signed-out result cache serves that view whether or not monitoring is on.
+  const cfg=await settings();
+  // The Removed view works whether or not automatic checks are on: it is opened on purpose.
   if(message.action==='proofs-load')return {ok:true,proofs:await store.readProofs(me.owner,me.username)};
-  if(message.action==='proofs-save'){await store.saveProofs({...me,proofs:message.proofs});return {ok:true};}
   if(message.action==='list-load')return {ok:true,...await store.readList(me.owner,me.username)};
   if(message.action==='list-save'){await store.saveList({...me,items:message.items,historyAt:message.historyAt});return {ok:true};}
   // Opening Removed on your profile is where you review removals, so it acknowledges new changes and clears the toolbar count.
   if(message.action==='list-seen'){await update(me.owner,await store.seen(me.owner,me.username));return {ok:true};}
-  const cfg=await settings();if(cfg.ownRemoval!==true)throw Error('Removal monitoring is off.');
-  const value=message.action==='load'?await store.read(me.owner,me.username):message.action==='record'?await store.record({...me,records:message.records,notify:cfg.removalNotifications===true}):null;
-  if(!value)throw Error('Unknown monitoring action.');await update(me.owner,value);return {ok:true,value};
+  if(message.action==='lookup'){const value=await store.lookup(me.owner,me.username,{fullnames:Array.isArray(message.fullnames)?message.fullnames:null,removed:message.removed===true});return {ok:true,...value};}
+  if(message.action==='release'){await store.release({...me,tabId,leaseId:message.leaseId});return {ok:true};}
+  if(message.action==='walk-record'){const value=await recordAndTell(me,message.records,{view:true});return {ok:true,unread:value.unread};}
+  if(message.action==='stored-read')return readStored(message,sender,me);
+  if(message.action==='lease'){
+   const purpose=message.purpose;
+   if(!allowed(cfg,purpose))return {ok:true,granted:false,reason:'off'};
+   const checkRecent=purpose==='open' || R.checkEnabled(cfg,'removalCheckRecent');
+   const checkOlder=purpose==='recent' && R.checkEnabled(cfg,'removalCheckOlder');
+   const queueFollowUps=purpose!=='open' && R.checkEnabled(cfg,'removalFollowUps');
+   return {ok:true,...await store.lease({...me,tabId,purpose,checkRecent,checkOlder,queueFollowUps})};
+  }
+  if(message.action==='report'){
+   const ticket={...me,tabId,leaseId:message.leaseId};
+   const purpose=await store.activePurpose(ticket);
+   if(!purpose)return {ok:false,error:'This removal check is no longer active.'};
+   const enabled=allowed(cfg,purpose),view=['open','scroll','manual'].includes(purpose);
+   let value=null,budget;
+   try{
+    if(enabled && Array.isArray(message.records) && message.records.length)value=await recordAndTell(me,message.records,{view,browser:!view || purpose==='open'});
+   }finally{
+    const completed=enabled && (value || !message.records?.length);
+    budget=await store.report({...ticket,requests:message.requests,refused:message.refused===true,success:message.success!==false,
+     shownSubs:enabled?message.shownSubs:[],done:completed && R.checkEnabled(cfg,'removalFollowUps')?message.done:[],
+     end:completed?message.end:null,skipAnchor:enabled?message.skipAnchor:''});
+   }
+   return {ok:budget.ok && enabled,backoffUntil:budget.backoffUntil,changes:value?.fresh?.length || 0,nextFollowUp:budget.nextFollowUp};
+  }
+  if(message.action==='enqueue'){
+   if(!R.checkEnabled(cfg,'removalFollowUps'))return {ok:true,queued:0,nextFollowUp:0};
+   return {ok:true,...await store.enqueue({...me,items:message.items})};
+  }
+  if(message.action==='record'){
+   if(!R.checkEnabled(cfg,'removalCheckBrowsing'))throw Error('Removal checks while browsing are off.');
+   const value=await recordAndTell(me,message.records),schedule=await store.budget(me.owner,me.username);
+   return {ok:true,value:{unread:value.unread,changes:value.fresh?.length || 0},nextFollowUp:schedule.queue[0]?.at || 0};
+  }
+  throw Error('Unknown monitoring action.');
  }
  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(message?.scope!=='rt-removal' || ['context','cleared'].includes(message.action))return;
@@ -61,9 +205,10 @@
  });
  chrome.storage.onChanged?.addListener(async(changes,area)=>{
   if(area!=='local' || !changes['rt-settings-v1'])return;
-  const cfg=changes['rt-settings-v1'].newValue || {};if(cfg.ownRemoval===true && cfg.removalNotifications===true)return;
+  const cfg=cachedSettings=changes['rt-settings-v1'].newValue || {};if(cfg.ownRemoval===true && cfg.removalNotifications===true)return;
   for(const tab of await chrome.tabs.query({url:['https://reddit.com/*','https://www.reddit.com/*','https://new.reddit.com/*','https://sh.reddit.com/*']}))if(Number.isInteger(tab.id))await badge(tab.id,'');
  });
- chrome.tabs?.onRemoved?.addListener(id=>bindings.delete(id));
- globalThis.RTRemovalBroker=Object.freeze({verify});
+ // A closed tab frees the account's lease at once instead of after its 2 minutes.
+ chrome.tabs?.onRemoved?.addListener(id=>{const bound=bindings.get(id);bindings.delete(id);badgeText.delete(id);if(bound)store.release({...bound,tabId:id}).catch(()=>{});});
+ globalThis.RTRemovalBroker=Object.freeze({verify,notificationText});
 })();

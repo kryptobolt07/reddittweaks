@@ -14,9 +14,11 @@ Measured before the change (Firefox 161, real popup and prompt on a private disp
 | Settings → Videos & Embeds | Unchanged order | |
 | Settings → Mobile Web | Unchanged, touch only | |
 | Settings → Chat | Chat search, Faster chat updates | They were in Data, away from every other switch |
-| Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: checks and counts | What concerns a profile or your own activity |
+| Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: automatic check triggers, card status, toolbar counts and optional browser notifications | What concerns a profile or your own activity |
 | Settings → Archive, Visual Search | Unchanged | Outside services, last |
 | Data | What is stored, by account (chats, thread visits, viewed posts, removal checks), clearing one kind for everyone, settings and mute rules backup, search tips | Only what is stored |
+
+**Your removed content.** The off-by-default **Check my posts and comments** switch pauses all automatic checks. **Choose when to check** offers independent switches for recent activity, older activity, follow-ups, own cards on screen, opening Removed and scrolling Removed. The choices default to on under the master and are kept when it is switched off. Card indicators, toolbar counts and browser notifications have separate switches. Saved results and **Check everything** in Removed remain available with monitoring off. See [the removal checks spec](own-removal-detection-spec.md#35-incremental-checks-and-notifications-0720-2026-12-03).
 
 Every setting keeps its ID, stored value, dependencies and search words. No setting appears twice.
 
@@ -159,3 +161,7 @@ Every such setting has the same list, closed, under it: *Choose surfaces*, how m
 - Where the browser gives no caret (something lies over the text), the line's letters are measured. Ads (`shreddit-ad-post`, `delegated-link`) count as cards.
 - Eight ways to begin (middle, left edge, between lines, above, after the end, fast, on the selection, downwards) on Home, Popular and compact view: all select on posts. In ads all but the blank after a compact ad's title, which is Reddit's own behaviour there. Firefox 161 with the built extension: the five tried, on title and body.
 - Measured live in Chrome (signed in): feed title, search title and snippet, searched comment title and body, profile comment; a plain click still opened the post. Firefox 161 (made-up page): same selection, right click and click. Not measured: pen.
+
+## Performance update (2026-12-03)
+
+The Home tab does not read optional player permissions or load mute rules. Opening Settings reads the grants. Opening the Mute rules drawer loads the rules. Settings search caches the searchable text of each row.

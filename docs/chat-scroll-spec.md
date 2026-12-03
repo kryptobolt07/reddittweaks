@@ -24,3 +24,7 @@ Only native elements matching the adapter's scroller selectors start the quiet p
 `tests/mobile-search-lifecycle.test.cjs` exercises deferred reconciliation, the maximum wait during continuous scrolling, and immediate route changes while scrolling, along with existing mobile restoration and unload tests. Before implementation the deferral test failed with two repeated synchronizations; it passed after implementation.
 
 In matched visible live captures after packaging, 30 synthetic wheel events again moved the list from 133 to 4,000 px. Scheduled callback time fell from 268.91 ms to 72.80 ms inclusive; calls over 1 ms fell from 16 to 4. Heartbeat callbacks fell from 45.31 ms to 0.15 ms in those captures. The longest remaining scheduled callback was 19.26 ms. These short traces include scrolling and one second afterward; they do not establish performance for physical input, message-pane scrolling, all device sizes, or native Reddit without the extension.
+
+## Performance update (2026-12-04)
+
+The chat filter rail reads pill widths together once it has layout and writes visibility once. The fallback keeps the same controls reachable before they have rendered.

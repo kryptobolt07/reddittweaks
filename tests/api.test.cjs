@@ -323,6 +323,10 @@ test('identity reads use the watched native client without rescanning Reddit\'s 
   for(let i=0;i<3;i++)assert.equal((await W.RCSData.request('identity-context').promise).owner,first.owner);
   assert.equal(scans,0,'no full scan while the client\'s element is still on the page');
   W.document.querySelector('rs-matrix-client').remove();
-  await W.RCSData.request('identity-context').promise.catch(()=>{});
-  assert.ok(scans>0,'a detached client falls back to the scan');
+  const cancelled=W.RCSData.request('identity-context');
+  const pending=cancelled.promise.catch(()=>{});
+  await new Promise(resolve=>setTimeout(resolve,50));
+  cancelled.cancel();
+  await pending;
+  assert.equal(scans,0,'rediscovery stays scoped after the client detaches');
 });

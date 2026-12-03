@@ -37,9 +37,11 @@
     for(const [k,v] of Object.entries({fill:'currentColor',width:String(size),height:String(size),viewBox:'0 0 20 20','aria-hidden':'true'}))svg.setAttribute(k,v);
     const p=doc.createElementNS(SVG,'path');p.setAttribute('d',ICON_PATHS[name] || '');svg.append(p);return svg;
   }
+  const activeLightboxes=new WeakMap();
   function openLightbox(url,{alt='',items=null,index=0,trigger=null,doc=globalThis.document}={}){
     const list=(Array.isArray(items) && items.length?items:[{url,alt}]).map(item=>({url:imageUrl(item?.url || item),alt:String(item?.alt ?? alt)})).filter(item=>item.url);
     if(!list.length)return null;
+    activeLightboxes.get(doc)?.({restoreFocus:false});
     doc.querySelector('[data-rt-ui="archive-lightbox"]')?.remove();
     let current=Math.max(0,Math.min(list.length-1,Number(index) || 0));
     const dialog=doc.createElement('div');dialog.className='rt-lightbox';dialog.dataset.rtUi='archive-lightbox';dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Image preview');
@@ -47,14 +49,20 @@
     const stage=doc.createElement('div');stage.className='rt-lightbox-stage';
     const img=doc.createElement('img');img.className='rt-lightbox-img';img.referrerPolicy='no-referrer';img.decoding='async';
     stage.append(img);
-    let prevBtn=null,nextBtn=null,counter=null;
+    let prevBtn=null,nextBtn=null,counter=null,closed=false;
     const sync=()=>{
       const item=list[current];img.src=item.url;img.alt=item.alt || alt;
       if(counter)counter.textContent=(current+1)+' / '+list.length;
       if(prevBtn){prevBtn.disabled=current<=0;prevBtn.hidden=current<=0;}
       if(nextBtn){nextBtn.disabled=current>=list.length-1;nextBtn.hidden=current>=list.length-1;}
     };
-    const cleanup=()=>{doc.removeEventListener('keydown',onKey,true);dialog.remove();if(trigger?.isConnected)trigger.focus?.({preventScroll:true});};
+    const cleanup=({restoreFocus=true}={})=>{
+      if(closed)return;closed=true;
+      if(activeLightboxes.get(doc)===cleanup)activeLightboxes.delete(doc);
+      doc.removeEventListener('keydown',onKey,true);dialog.remove();
+      if(restoreFocus && trigger?.isConnected)trigger.focus?.({preventScroll:true});
+    };
+    activeLightboxes.set(doc,cleanup);
     const onKey=event=>{
       if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();cleanup();return;}
       if(list.length>1 && event.key==='ArrowLeft' && current>0){event.preventDefault();current--;sync();}
@@ -84,10 +92,52 @@
     const replace=()=>{const note=doc.createElement('div');note.className='rt-media-unavailable'+(compact?' rt-media-unavailable-compact':'');note.dataset.rtRecoveredText='true';note.setAttribute('role','img');note.setAttribute('aria-label','Image no longer available');note.textContent=compact?'No image':'Image no longer available';frame.replaceChildren(note);frame.classList.add('rt-media-unavailable-frame');};
     img.addEventListener('error',replace,{once:true});img.addEventListener('load',()=>{if(isRemovedPlaceholder(img))replace();},{once:true});
   }
+  const backdropUrls=new WeakMap(),hlsCheckMap=new WeakMap(),hlsObservers=new WeakMap();
+  function hydrateBackdrop(stage,doc){
+    const url=backdropUrls.get(stage);
+    if(!url)return;
+    backdropUrls.delete(stage);
+    const backdrop=doc.createElement('img');
+    backdrop.className='absolute top-1/2 -translate-y-1/2 start-0 w-full h-full opacity-30 object-cover scale-[1.2] post-background-image-filter rt-media-backdrop';
+    backdrop.alt='';backdrop.setAttribute('role','presentation');
+    backdrop.src=url;backdrop.loading='lazy';backdrop.decoding='async';backdrop.referrerPolicy='no-referrer';
+    stage.prepend(backdrop);
+  }
+  function hydrateBackdrops(root,doc=root?.ownerDocument || globalThis.document){
+    if(!root?.querySelectorAll)return;
+    for(const stage of root.querySelectorAll('.media-lightbox-img')){
+      if(!backdropUrls.has(stage))continue;
+      const slide=stage.closest?.('.rt-gallery-slide');
+      if(slide && slide.hidden)continue;
+      hydrateBackdrop(stage,doc);
+    }
+  }
+  function observeHls(loader,doc,check){
+    const view=doc.defaultView || globalThis;
+    if(typeof view.IntersectionObserver!=='function'){
+      Promise.resolve().then(check);
+      return;
+    }
+    let io=hlsObservers.get(doc);
+    if(!io){
+      io=new view.IntersectionObserver(entries=>{
+        for(const entry of entries){
+          if(!entry.isIntersecting)continue;
+          const run=hlsCheckMap.get(entry.target);
+          io.unobserve(entry.target);
+          hlsCheckMap.delete(entry.target);
+          run?.();
+        }
+      },{rootMargin:'400px 0px'});
+      hlsObservers.set(doc,io);
+    }
+    hlsCheckMap.set(loader,check);
+    io.observe(loader);
+  }
   // Mirrors Reddit's image-post media (2026-10): rounded frame with a hairline
   // border, an aspect-ratio box (at least 220px, capped to the viewport), a
   // blurred dimmed copy behind, and the contained image on black.
-  function image(url,{alt='',width=0,height=0,doc=globalThis.document}={}){
+  function image(url,{alt='',width=0,height=0,sensitive=false,deferBackdrop=false,doc=globalThis.document}={}){
     url=imageUrl(url);if(!url)return null;
     const make=(tag,cls)=>{const el=doc.createElement(tag);if(cls)el.className=cls;return el;};
     const root=make('div','relative overflow-hidden pointer-cursor isolate bg-neutral-background xs:rounded-4 rt-archived-media');root.dataset.rtRecoveredText='true';
@@ -100,9 +150,17 @@
     ratio.style.minHeight='min(220px, var(--rt-archive-media-max-height, 220px))';
     ratio.style.maxHeight=mediaMaxHeight;
     const fill=make('div','absolute inset-0 h-full w-full'),stage=make('div','media-lightbox-img max-h-[100vw] h-full w-full object-contain overflow-hidden relative bg-black');
-    const backdrop=make('img','absolute top-1/2 -translate-y-1/2 start-0 w-full h-full opacity-30 object-cover scale-[1.2] post-background-image-filter rt-media-backdrop');backdrop.alt='';backdrop.setAttribute('role','presentation');
     const main=make('img','i18n-post-media-img preview-img media-lightbox-img max-h-[100vw] h-full w-full object-contain relative');main.alt=alt;
-    for(const img of [backdrop,main]){img.src=url;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';}
+    main.src=url;main.loading='lazy';main.decoding='async';main.referrerPolicy='no-referrer';
+    // Skip blurred 24px backdrop inside unrevealed sensitive frames or inactive gallery slides.
+    if(sensitive || deferBackdrop){
+      backdropUrls.set(stage,url);
+      stage.append(main);
+    }else{
+      const backdrop=make('img','absolute top-1/2 -translate-y-1/2 start-0 w-full h-full opacity-30 object-cover scale-[1.2] post-background-image-filter rt-media-backdrop');backdrop.alt='';backdrop.setAttribute('role','presentation');
+      backdrop.src=url;backdrop.loading='lazy';backdrop.decoding='async';backdrop.referrerPolicy='no-referrer';
+      stage.append(backdrop,main);
+    }
     // Use the image's own proportions once known, like Reddit's aspect box.
     main.addEventListener('load',()=>{if(isRemovedPlaceholder(main))return;if(valid(main.naturalWidth) && valid(main.naturalHeight))ratio.style.aspectRatio=main.naturalWidth+' / '+main.naturalHeight;},{once:true});
     main.addEventListener('click',event=>{
@@ -117,20 +175,20 @@
       }else openLightbox(url,{alt,trigger:main,doc});
     });
     watchUnavailable(main,root,doc,false);
-    stage.append(backdrop,main);fill.append(stage);ratio.append(fill);root.append(ratio);
+    fill.append(stage);ratio.append(fill);root.append(ratio);
     return root;
   }
   // A video the archive can't play: its preview in the image frame (no play button) with a clear label,
   // or a plain note when there's no preview either.
-  function videoUnavailable(poster,{alt='',width=0,height=0,doc=globalThis.document}={}){
+  function videoUnavailable(poster,{alt='',width=0,height=0,sensitive=false,doc=globalThis.document}={}){
     const label='Original video isn’t available';
-    const view=poster?image(poster,{alt,width,height,doc}):null;
+    const view=poster?image(poster,{alt,width,height,sensitive,doc}):null;
     if(view){const badge=doc.createElement('span');badge.className='rt-media-badge';badge.textContent=label;view.append(badge);view.dataset.rtVideoUnavailable='true';return view;}
     const note=doc.createElement('div');note.className='rt-media-unavailable';note.dataset.rtRecoveredText='true';note.dataset.rtVideoUnavailable='true';note.setAttribute('role','img');note.setAttribute('aria-label',label);note.textContent=label+' in the archive';return note;
   }
   // An archive can provide full gallery images, a link preview, or only a
   // small thumbnail. Link previews use the compact thumbnail treatment.
-  function media(items,{alt='',compact=false,postId='',href='',thread=false,doc=globalThis.document}={}){
+  function media(items,{alt='',compact=false,postId='',href='',thread=false,sensitive=false,doc=globalThis.document}={}){
     if(!Array.isArray(items))return null;
     const valid=items.slice(0,20).filter(item=>item?.kind==='video'?imageUrl(item.poster) || globalThis.RTPostModel?.videoUrl(item.hls,'m3u8'):['image','preview','thumbnail'].includes(item?.kind) && imageUrl(item.url));
     if(!valid.length)return null;
@@ -170,7 +228,7 @@
       const track=doc.createElement('ul');track.className='rt-gallery-track';track.setAttribute('role','region');track.setAttribute('aria-label','Image gallery');
       const slides=[];
       for(const [index,item] of valid.entries()){
-        const view=image(item.url,{alt:alt+' ('+(index+1)+'/'+valid.length+')',width:item.width,height:item.height,doc});
+        const view=image(item.url,{alt:alt+' ('+(index+1)+'/'+valid.length+')',width:item.width,height:item.height,sensitive,deferBackdrop:index>0,doc});
         if(!view)continue;
         const slide=doc.createElement('li');slide.className='rt-gallery-slide';slide.dataset.rtSlideIndex=String(slides.length);
         slide.append(view);track.append(slide);slides.push(slide);
@@ -195,6 +253,10 @@
           slide.toggleAttribute('data-rt-slide-active',active);
           slide.setAttribute('aria-hidden',String(!active));
         });
+        if(!root.closest?.('.rt-sensitive:not(.rt-revealed)')){
+          const stage=slides[current]?.querySelector('.media-lightbox-img');
+          if(stage)hydrateBackdrop(stage,doc);
+        }
         dotButtons.forEach((dot,i)=>{
           const active=i===current;
           dot.setAttribute('aria-pressed',String(active));
@@ -224,16 +286,21 @@
         const width=Number(item.width),height=Number(item.height);
         const mp4=videoMp4Url(item.fallback);
         const videoEntry=mp4?[{kind:'video',url:mp4,...(Number.isInteger(width)&&width>0&&Number.isInteger(height)&&height>0?{width,height}:{})}]:[];
-        if(!hls){const unavail=videoUnavailable(poster,{alt,width,height,doc});if(videoEntry.length)registerSources(unavail,videoEntry);root.append(unavail);continue;}
+        if(!hls){const unavail=videoUnavailable(poster,{alt,width,height,sensitive,doc});if(videoEntry.length)registerSources(unavail,videoEntry);root.append(unavail);continue;}
         // The poster is absolutely positioned until the player hydrates: keep it inside this box (relative),
         // never over the post's header, and cap the height like Reddit's media frames.
         const loader=doc.createElement('shreddit-async-loader');loader.setAttribute('bundlename','shreddit_player_loader');
         const sized=Number.isInteger(width) && width>0 && width<=20000 && Number.isInteger(height) && height>0 && height<=20000;
         loader.style.cssText='display: block; position: relative; overflow: hidden; width: 100%; aspect-ratio: '+(sized?width+' / '+height:'16 / 9')+';';
         loader.style.maxHeight=mediaMaxHeight;
-        // Archived video files are often gone: check the playlist and swap in the unavailable view if so.
+        // Archived video files are often gone: check the playlist once near the viewport and swap in the unavailable view if so.
         const fetcher=doc.defaultView?.fetch || globalThis.fetch;
-        if(typeof fetcher==='function')Promise.resolve().then(()=>fetcher.call(doc.defaultView || globalThis,hls,{cache:'force-cache',credentials:'omit'})).then(response=>{if(!response?.ok && loader.isConnected)loader.replaceWith(videoUnavailable(poster,{alt,width,height,doc}));},()=>{if(loader.isConnected)loader.replaceWith(videoUnavailable(poster,{alt,width,height,doc}));});
+        if(typeof fetcher==='function'){
+          observeHls(loader,doc,()=>{
+            if(!loader.isConnected)return;
+            Promise.resolve(fetcher.call(doc.defaultView || globalThis,hls,{cache:'force-cache',credentials:'omit'})).then(response=>{if(!response?.ok && loader.isConnected)loader.replaceWith(videoUnavailable(poster,{alt,width,height,sensitive,doc}));},()=>{if(loader.isConnected)loader.replaceWith(videoUnavailable(poster,{alt,width,height,sensitive,doc}));});
+          });
+        }
         const player=doc.createElement('shreddit-player');player.setAttribute('src',hls);player.className='block h-full w-full max-h-full max-w-full nd:visible';player.setAttribute('data-post-click-location','video-player');player.setAttribute('single-playback','');player.setAttribute('player-type',thread?'post_detail_screen':'in_feed_player');player.setAttribute('post-domain','v.redd.it');player.setAttribute('post-type','video');player.setAttribute('post-title',alt);player.setAttribute('priority','auto');
         if(globalThis.RTPostModel?.validateId(postId))player.setAttribute('post-id','t3_'+postId.replace(/^t3_/i,'').toLowerCase());
         if(poster){player.setAttribute('poster',poster);const img=doc.createElement('img');img.slot='poster';img.className='preview-image h-full w-full ease absolute inset-0 object-contain bg-black';img.setAttribute('objectfit','contain');img.src=poster;img.alt='media poster';img.loading='lazy';img.referrerPolicy='no-referrer';player.append(img);}
@@ -241,7 +308,7 @@
         if(videoEntry.length)registerSources(player,videoEntry);
         loader.append(player);root.append(loader);
       }else if(item.kind==='image'){
-        const view=image(item.url,{alt:valid.length>1?alt+' ('+(index+1)+'/'+valid.length+')':alt,width:item.width,height:item.height,doc});if(view)root.append(view);
+        const view=image(item.url,{alt:valid.length>1?alt+' ('+(index+1)+'/'+valid.length+')':alt,width:item.width,height:item.height,sensitive,doc});if(view)root.append(view);
       }else{
         const preview=thumbnail(item.url);if(preview)root.append(preview);
       }
@@ -259,5 +326,5 @@
     for(let i=0;i<lines;i++){const line=doc.createElement(native?'faceplate-shimmer':'span');line.className='rt-skeleton-line skeleton-shimmer'+(native?'':' rt-skeleton-fallback');if(native)line.setAttribute('shape','pill');line.style.width=widths[i % widths.length]+'%';box.append(line);}
     return box;
   }
-  globalThis.RTArchiveView=Object.freeze({image,imageUrl,media,mediaSources,openLightbox,skeleton,videoUnavailable});
+  globalThis.RTArchiveView=Object.freeze({image,imageUrl,media,mediaSources,openLightbox,skeleton,videoUnavailable,hydrateBackdrops});
 })();

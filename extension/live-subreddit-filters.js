@@ -451,9 +451,10 @@
       this.onScroll = () => this.resumeWhenScrolled();
       this.observer = new MutationObserver(records => {
         if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
+        this.notePageArrival(records);
         if (this.departure?.opened && !this.departure.feed.isConnected && postId(location.pathname) === this.departure.id) {
-          this.toolbar?.remove();this.chips?.remove();
-          this.note?.remove();
+          this.releaseDeparture();
+          this.clear();
           return;
         }
         let relevant = false, urgent = false;
@@ -700,6 +701,28 @@
       if (this.feed?.isConnected) this.refresh();
     }
 
+    // While a filter hides Reddit's cards its pager is paced (RTFeedFilters.createPagerPacer), as on profiles: a new page
+    // is noted in the mutation callback that delivers it, before Reddit's observer can see the next pager.
+    pacingActive() {
+      const scope = this.feed || this.main;
+      if (!this.enabled || !scope?.isConnected) return false;
+      return this.filtering() || Boolean(!this.feed && this.url?.searchParams.get('t'));
+    }
+
+    notePageArrival(records) {
+      if (!filters?.createPagerPacer) return;
+      this.pagerPacer ||= filters.createPagerPacer({scope:() => this.feed || this.main,active:() => this.pacingActive()});
+      const seen = this.seenPages ||= new WeakSet();
+      let arrived = false;
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType !== 1 || seen.has(node) || node.closest?.('[data-rt-ui]') ||
+          !node.matches('faceplate-batch,faceplate-partial[slot="load-after"],faceplate-partial[loading="lazy"][src*="/search/"]')) continue;
+        seen.add(node);
+        if (record.removedNodes.length !== 1) arrived = true;
+      }
+      if (arrived) this.pagerPacer.page();
+    }
+
     filtering() {
       return Boolean(this.selectedTypes().length || this.activeNsfw() || this.scope?.owner && this.activeFlair() || this.communityState().names.length);
     }
@@ -765,8 +788,9 @@
       // The outgoing feed stays on screen, still filtered, until Reddit replaces it: F1, and rules 6 and 7 of
       // docs/interaction-lifecycle-contract.md. Hiding it here left a blank page for as long as the post took to load.
       if (!state.feed.isConnected) {
-        this.toolbar?.remove();this.chips?.remove();
-        this.note?.remove();
+        this.releaseDeparture();
+        this.clear();
+        return false;
       }
       return true;
     }
@@ -870,7 +894,8 @@
       this.endNote?.remove();
       this.clearArchiveContinuation();
       this.feedPagination = null;
-      this.toolbar = this.note = this.feed = this.main = this.scope = null;
+      (this.feed || this.main)?.removeAttribute('data-rt-filter-paced');
+      this.toolbar = this.options = this.chips = this.note = this.endNote = this.feed = this.main = this.scope = null;
       this.clearHidden();
       this.setReplacedSorts([]);
       this.setNativeSorts([]);
@@ -946,6 +971,7 @@
       const bar = this.toolbar = make('div','rt-community-controls');
       bar.dataset.rtUi = 'community-filters';
       this.chips = make('div','rt-community-chips rt-filter-chips');
+      this.chips.dataset.rtUi='community-chips';
       if (this.feed) {
         // Same name as the profile's menu, which this toolbar mirrors (docs/feed-controls-ux-plan.md, 1).
         const options = this.options = make('button','rt-search-inline-filter rt-community-button',menuLabel);
@@ -1420,6 +1446,7 @@
       const community = this.communityState();
       const subs = community.names.length ? {hide:community.mode === 'hide',names:new Set(community.names.map(fold))} : null;
       const active = Boolean(types.length || nsfw || flair || subs);
+      this.pagerPacer?.sync();
       const parkKey = this.feed && active ? JSON.stringify([types,Boolean(nsfw),flair,community]) : '';
       if (this.feedReload) {
         if (this.feedReload.feed === this.feed && this.feedReload.sentinel.isConnected) {
@@ -2028,6 +2055,9 @@
       const nsfw = this.activeNsfw();
       const flair = this.feed && this.scope.owner && this.url.searchParams.get('f');
       const community = this.feed ? this.communityState() : {names:[]};
+      const hasFilters=this.feed?types || nsfw || flair || community.names.length:
+        types || this.url.searchParams.has('sort') || this.url.searchParams.has('t');
+      if(!hasFilters && !this.links.size)return;
       const candidates = this.feed
         ? document.querySelectorAll(this.scope.global ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a' : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a')
         : document.querySelectorAll('#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]');
@@ -2610,6 +2640,7 @@
       document.documentElement?.removeAttribute(sortBoot);
       document.documentElement?.removeAttribute('data-rt-unapproved-menu');
       this.observer.disconnect();
+      this.pagerPacer?.destroy();
       this.rootObserver?.disconnect();
       window.removeEventListener('popstate',this.onHistory);
       window.navigation?.removeEventListener('navigate',this.onNavigate);

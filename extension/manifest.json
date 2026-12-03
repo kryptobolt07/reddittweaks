@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "111",
   "name": "Reddit Tweaks",
-  "version": "0.71.0",
+  "version": "0.72.0",
   "description": "Better feeds, media playback, account switching, downloads, raffles, chat search and profile archives for Reddit.",
   "content_scripts": [
     {
@@ -29,13 +29,14 @@
       "all_frames": true,
       "run_at": "document_start",
       "js": [
+        "rt-core.js",
         "adapter.js",
         "chat-startup.js",
         "directory-model.js",
         "search-core.js",
         "data-client.js",
         "directory-store.js",
-        "message-store.js",
+        "message-store-shared.js",
         "message-cache-client.js"
       ]
     },
@@ -84,7 +85,6 @@
       ],
       "run_at": "document_start",
       "js": [
-        "rt-core.js",
         "page-scrollbar.js",
         "post-menu-dom.js",
         "profile-notice.js",
@@ -127,6 +127,7 @@
         "community-icons.js",
         "removal-model.js",
         "native-removal.js",
+        "list-filters.js",
         "post-discovery.js",
         "download-ui.js",
         "profile-search.js",
@@ -184,10 +185,13 @@
     "downloads",
     "contextMenus"
   ],
+  "optional_permissions": [
+    "notifications"
+  ],
   "background": {
     "service_worker": "cache-broker.js"
   },
-  "version_name": "0.71.0 preview",
+  "version_name": "0.72.0 preview",
   "optional_host_permissions": [
     "https://i.redd.it/*",
     "https://preview.redd.it/*",

@@ -213,7 +213,7 @@ test('the cache import holds foreign rooms, takes proven ones, and never calls t
 test('a saved-messages client does not mark an import with held rooms as complete',async t=>{
   for(const held of [2,undefined]){
     const dom=new JSDOM('<!doctype html><body></body>',{url:'https://www.reddit.com/chat/',runScripts:'outside-only'}),W=dom.window,calls=[];t.after(()=>W.close());
-    W.TextEncoder=TextEncoder;W.eval(source('extension/search-core.js'));W.eval(source('extension/message-store.js'));
+    W.TextEncoder=TextEncoder;W.eval(source('extension/search-core.js'));W.eval(source('extension/message-store-shared.js'));W.eval(source('extension/message-store.js'));
     W.RCSData={request:method=>({promise:Promise.resolve(method==='identity-context'?{owner:ME}:{available:true,imported:3,...(held?{held}:{})}),cancel(){}})};
     W.chrome={runtime:{id:'x',sendMessage:async m=>{calls.push(m.action);return {ok:true,owner:ME,settings:{}};},onMessage:{addListener(){}}}};
     W.eval(source('extension/message-cache-client.js'));

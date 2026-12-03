@@ -140,7 +140,7 @@
     }
     function peek(value){
       const name=normalize(value);if(!name)return null;const key=name.toLowerCase();
-      if(cache.has(key)){const hit=cache.get(key);remember(key,hit);return hit;}
+      if(cache.has(key)){const hit=cache.get(key);cache.delete(key);cache.set(key,hit);return hit;}
       const url=fromPage(name);if(url){remember(key,url);return url;}
       return undefined;
     }

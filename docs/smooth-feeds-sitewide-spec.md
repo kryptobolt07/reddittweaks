@@ -54,3 +54,6 @@ A 45 s recording of the user flicking through the feed: the page's main thread w
 - Not changed: analytics events themselves (a privacy choice left to the user), Sentry's error wrapper, the 98 document `pointermove` listeners (one cheap early-returning handler each).
 - YouTube's phone feed for comparison: about 4,600 elements against 73,000, no shadow roots, 24 scripts against 694, 23.7 fps; it does not shape scrolling (no snap, overscroll or touch-action rules, no blocking touch handlers).
 
+## Performance update (2026-12-04)
+
+Smooth scrolling subscribes to the shared mutation observer only in an enabled area. A hidden tab still releases removed targets even if animation frames pause.

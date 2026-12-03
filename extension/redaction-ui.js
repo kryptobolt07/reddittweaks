@@ -9,7 +9,7 @@
   const SOURCES=[['overview','new'],['submitted','top'],['submitted','controversial'],['comments','top'],['comments','controversial']];
   const operations={'overwrite-delete':'Overwrite, then delete',overwrite:'Overwrite text',delete:'Delete'};
   const operationIcons={'overwrite-delete':'collection',overwrite:'text-post',delete:'close'};
-  const settingsRead=async()=>{const result=await chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'});return result?.ok?result.settings:{};};
+  const settingsRead=async()=>{const result=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));return result?.ok?result.settings:{};};
   const make=(tag,cls,text)=>{let el;if(tag.includes('-')){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag))throw Error('Invalid custom element name.');const parsed=new DOMParser().parseFromString('<'+tag+'></'+tag+'>','text/html');el=document.adoptNode(parsed.body.firstElementChild);}else el=document.createElement(tag);if(cls)el.className=cls;if(text!=null && text!=='')el.textContent=text;return el;};
   const n=value=>Number(value).toLocaleString('en-US');
   const dateText=seconds=>new Date(seconds*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});

@@ -1,6 +1,7 @@
 /* Pure state and matching shared by the global search interface. */
 (() => {
   'use strict';
+  const alphaCollator=new Intl.Collator(undefined,{sensitivity:'base'});
   const core = () => globalThis.RCSCore;
   const mediaTypes = Object.freeze(['image','file','video','gif','audio','link']);
   const mediaLabels = {image:'Images',file:'Files',video:'Videos',gif:'GIFs',audio:'Audio',link:'Links'};
@@ -125,7 +126,7 @@
     const matches=peoplePredicate(draft,{wholeWord,ignoreFields});
     const newest=(a,b)=>timestamp(b)-timestamp(a);
     const compare=typeof sort==='function'?sort:sort==='oldest'?(a,b)=>timestamp(a)-timestamp(b)
-      :sort==='alphabetical'?(a,b)=>String(a.name || '').localeCompare(String(b.name || ''),undefined,{sensitivity:'base'}) || newest(a,b)
+      :sort==='alphabetical'?(a,b)=>alphaCollator.compare(String(a.name || ''),String(b.name || '')) || newest(a,b)
       :sort==='unread'?(a,b)=>Number(unread(b))-Number(unread(a)) || newest(a,b):newest;
     return recordList(records).filter(record=>legacyRoomAllowed(record,filter) && roomAllowed(record,{chatType,status}) && matches(record)).sort(compare);
   }

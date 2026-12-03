@@ -4,7 +4,7 @@
 (() => {
  'use strict';
  if(globalThis.RTViewedStore)return;
- const DB='rt-viewed-history',STORE='views',INDEX='owner_time';
+ const DB='rt-viewed-history',STORE='views',INDEX='owner_time',RECENT='recent_nsfw';
  const ownerOK=value=>/^t2_[a-z0-9]{1,13}$/i.test(value || ''),nameOK=value=>/^[\w-]{1,20}$/.test(value || '');
  function clean(raw){
   const fullname=String(raw?.fullname || '').toLowerCase(),id=fullname.slice(3);
@@ -19,13 +19,44 @@
  }
  function create({indexedDB=globalThis.indexedDB,now=()=>Date.now()}={}){
   let opening=null;
-  const open=()=>opening ||= new Promise((resolve,reject)=>{const request=indexedDB.open(DB,1);
-   request.onupgradeneeded=()=>{const store=request.result.createObjectStore(STORE,{keyPath:['owner','fullname']});store.createIndex(INDEX,['owner','viewedAt']);};
-   request.onsuccess=()=>resolve(request.result);request.onerror=()=>{opening=null;reject(request.error);};});
+  const open=()=>{
+   if(opening)return opening;
+   opening=new Promise((resolve,reject)=>{
+    const request=indexedDB.open(DB,2);
+    let blocked=false;
+    request.onupgradeneeded=event=>{
+     const store=event.oldVersion===0?request.result.createObjectStore(STORE,{keyPath:['owner','fullname']}):request.transaction.objectStore(STORE);
+     if(event.oldVersion===0)store.createIndex(INDEX,['owner','viewedAt']);
+     store.createIndex(RECENT,['recentNsfwOwner','viewedAt']);
+     if(event.oldVersion===1){
+      const cursor=store.openCursor();
+      cursor.onsuccess=()=>{
+       const row=cursor.result;
+       if(!row)return;
+       const value=row.value;
+       if(value.over18 && !value.seeded)row.update({...value,recentNsfwOwner:value.owner});
+       row.continue();
+      };
+     }
+    };
+    request.onsuccess=()=>{
+     const db=request.result;
+     if(blocked){db.close();return;}
+     db.onversionchange=()=>{db.close();opening=null;};
+     resolve(db);
+    };
+    request.onerror=()=>{if(!blocked)opening=null;reject(request.error);};
+    request.onblocked=()=>{
+     blocked=true;opening=null;
+     reject(Error('Viewed history is open in another extension context.'));
+    };
+   });
+   return opening;
+  };
   const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(tx.error);});
-  const range=owner=>globalThis.IDBKeyRange.bound([owner,-Infinity],[owner,Infinity]);
+  const range=(owner,after=-Infinity)=>globalThis.IDBKeyRange.bound([owner,after],[owner,Infinity],after!==-Infinity);
   // Walks one account's views newest first; visit returns false to stop.
-  const walk=(index,owner,visit)=>new Promise((resolve,reject)=>{const request=index.openCursor(range(owner),'prev');request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor || visit(cursor)===false)resolve();else cursor.continue();};});
+  const walk=(index,owner,visit,after)=>new Promise((resolve,reject)=>{const request=index.openCursor(range(owner,after),'prev');request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor || visit(cursor)===false)resolve();else cursor.continue();};});
   function trimOwner(store,owner,limit){
    if(!(limit>0))return;
    return new Promise((resolve,reject)=>{
@@ -41,7 +72,7 @@
   async function record({owner,item,limit}){
    const value=clean(item);if(!value || !ownerOK(owner))return false;owner=owner.toLowerCase();
    const db=await open(),tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),finished=done(tx);
-   store.put({...value,owner,viewedAt:now()});
+   store.put({...value,owner,viewedAt:now(),...(value.over18?{recentNsfwOwner:owner}:{})});
    await Promise.all([finished,trimOwner(store,owner,limit)]);return true;
   }
   async function seed({owner,items,limit}){
@@ -55,14 +86,14 @@
   }
   async function load({owner,limit}){
    if(!ownerOK(owner))return [];owner=owner.toLowerCase();const db=await open(),tx=db.transaction(STORE,'readonly'),items=[];
-   await walk(tx.objectStore(STORE).index(INDEX),owner,cursor=>{const {owner:_o,...value}=cursor.value;items.push(value);return !(limit>0 && items.length>=limit);});
+   await walk(tx.objectStore(STORE).index(INDEX),owner,cursor=>{const {owner:_o,recentNsfwOwner:_n,...value}=cursor.value;items.push(value);return !(limit>0 && items.length>=limit);});
    return items;
   }
   // The newest NSFW views, and when the given posts were last opened (a seeded row carries no real time).
   async function recent({owner,ids=[],count=5,after=0}){
    if(!ownerOK(owner))return {items:[],opened:{}};owner=owner.toLowerCase();const db=await open(),tx=db.transaction(STORE,'readonly'),views=tx.objectStore(STORE),items=[],opened={};
    const times=ids.map(id=>new Promise((resolve,reject)=>{const r=views.get([owner,id]);r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(r.result && !r.result.seeded)opened[id]=r.result.viewedAt;resolve();};}));
-   await Promise.all([...times,walk(views.index(INDEX),owner,cursor=>{const {owner:_o,...value}=cursor.value;if(!(value.viewedAt>after))return false;if(value.over18 && !value.seeded)items.push(value);return items.length<count;})]);
+   await Promise.all([...times,walk(views.index(RECENT),owner,cursor=>{const {owner:_o,recentNsfwOwner:_n,...value}=cursor.value;items.push(value);return items.length<count;},after)]);
    return {items,opened};
   }
   async function trimAll(limit){

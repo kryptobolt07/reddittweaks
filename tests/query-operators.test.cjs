@@ -4,7 +4,7 @@ const assert={...strict,deepEqual:(a,b,m)=>strict.deepEqual(JSON.parse(JSON.stri
 const fs=require('node:fs'),vm=require('node:vm');
 const {indexedDB,IDBKeyRange}=require('fake-indexeddb');
 const ctx=vm.createContext({indexedDB,IDBKeyRange,TextEncoder,console});
-for(const file of ['search-core.js','message-store.js','global-search-model.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
+for(const file of ['search-core.js','message-store-shared.js','message-store.js','global-search-model.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),ctx);
 const C=ctx.RCSCore,{Store}=ctx.RCSMessageStore;
 const hit=(query,text,options)=>C.matchesQuery({text},query,options);
 const owner='@alice:reddit.com',roomId='!room:reddit.com';

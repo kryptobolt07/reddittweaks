@@ -134,7 +134,7 @@
         if (slot) return slot;
       }
     }
-    for (const el of comment.querySelectorAll('[slot="comment"], [slot="comment-body"]')) {
+    for (const el of (PostModel?.ownElements?.(comment,'[slot="comment"], [slot="comment-body"]') || comment.querySelectorAll('[slot="comment"], [slot="comment-body"]'))) {
       if (el.closest('shreddit-comment') === comment) return el;
     }
     return null;
@@ -145,7 +145,7 @@
     const summary = details?.querySelector(':scope > summary');
     const inSummary = summary?.querySelector('[slot="commentMeta"], [slot="comment-header"]');
     if (inSummary) return inSummary;
-    for (const el of comment.querySelectorAll('[slot="commentMeta"], [slot="comment-header"]')) {
+    for (const el of (PostModel?.ownElements?.(comment,'[slot="commentMeta"], [slot="comment-header"]') || comment.querySelectorAll('[slot="commentMeta"], [slot="comment-header"]'))) {
       if (el.closest('shreddit-comment') === comment) return el;
     }
     return null;
@@ -236,6 +236,8 @@
       this.pillsPending = false;
       this.highlighted = false;
       this.pendingLookupIds = new Set();
+      this.feedCardsById=new Map();
+      this.feedCardRefs=new WeakMap();
       this.lookupTimer = 0;
       this.shadowRetryCounts = new WeakMap();
       this.retryTimers = new Set();
@@ -269,28 +271,56 @@
         if (event?.persisted) { this.entryCache.clear(); this.visitRequestedFor = ''; this.routeKey = ''; this.traversed = true; }
         this.onRoute();
       };
-      this.onResize = () => this.fitBar();
+      this.onResize = () => this.scheduleFit();
       this.onVisible = () => {
         if (this.doc.hidden || this.dead || !this.settings.unreadComments) return;
         this.scheduleScan();
       };
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
       this.onComposerSubmit = event => this.handlePossibleSubmit(event);
-      this.onMutesApplied = () => { this.fitBar(); this.scheduleScan(); };
+      this.onMutesApplied = () => { this.scheduleFit(); this.scheduleScan(); };
       this.onRuntimeMessage = (message, sender) => this.handleBrokerBroadcast(message, sender);
 
-      doc.addEventListener('toggle', this.onDetailsToggle, true);
-      doc.addEventListener('submit', this.onComposerSubmit, true);
-      doc.addEventListener('click', this.onComposerSubmit, true);
-      doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
-      doc.addEventListener('visibilitychange', this.onVisible);
-      win.addEventListener('resize', this.onResize);
-      win.addEventListener('pageshow', this.onPageShow);
 
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
       }
 
+      this.observe=observe;
+      if (readSettings) {
+        this.ready = Promise.resolve(readSettings()).then(s => this.configure(s || {}), () => this.configure({}));
+      } else {
+        this.ready = Promise.resolve(this.settings);
+      }
+    }
+
+    watchDom(enabled) {
+      if(this.watchingDom===enabled)return;
+      this.watchingDom=enabled;
+      const {doc,win}=this;
+      if(!enabled){
+        for(const unsubscribe of this.unsubs.splice(0))unsubscribe();
+        this.mo?.disconnect();
+        win.removeEventListener('popstate',this.onRouteChange);
+        doc.removeEventListener('reddit:route',this.onRouteChange);
+        doc.removeEventListener('toggle', this.onDetailsToggle, true);
+        doc.removeEventListener('submit', this.onComposerSubmit, true);
+        doc.removeEventListener('click', this.onComposerSubmit, true);
+        doc.removeEventListener('keydown', this.onComposerSubmit, true);
+        doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
+        doc.removeEventListener('visibilitychange', this.onVisible);
+        win.removeEventListener('resize', this.onResize);
+        win.removeEventListener('pageshow', this.onPageShow);
+        return;
+      }
+      doc.addEventListener('toggle', this.onDetailsToggle, true);
+      doc.addEventListener('submit', this.onComposerSubmit, true);
+      doc.addEventListener('click', this.onComposerSubmit, true);
+      doc.addEventListener('keydown', this.onComposerSubmit, true);
+      doc.addEventListener('rt:mutes-applied', this.onMutesApplied);
+      doc.addEventListener('visibilitychange', this.onVisible);
+      win.addEventListener('resize', this.onResize);
+      win.addEventListener('pageshow', this.onPageShow);
       if (globalThis.RTCore?.routes && doc === document) {
         this.unsubs.push(globalThis.RTCore.routes.subscribe(this.onRouteChange));
       } else {
@@ -298,11 +328,11 @@
         doc.addEventListener('reddit:route', this.onRouteChange);
       }
 
-      if (observe) {
+      if (this.observe) {
         if (globalThis.RTCore?.observer && doc === document) {
           this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => this.onMutations(added, removed)));
         } else if (typeof win.MutationObserver === 'function') {
-          this.mo = new win.MutationObserver(records => {
+          this.mo ||= new win.MutationObserver(records => {
             const added = [];
             const removed = [];
             for (const r of records) {
@@ -315,11 +345,6 @@
         }
       }
 
-      if (readSettings) {
-        this.ready = Promise.resolve(readSettings()).then(s => this.configure(s || {}), () => this.configure({}));
-      } else {
-        this.ready = Promise.resolve(this.settings);
-      }
     }
 
     configure(raw) {
@@ -327,6 +352,7 @@
       const prev = this.settings;
       const next = normalizeSettings(raw || {});
       this.settings = next;
+      this.watchDom(next.unreadComments);
 
       if (!next.unreadComments) {
         if (prev.unreadComments) this.teardownAll();
@@ -360,6 +386,7 @@
         this.owner = nextOwner;
         this.entryCache.clear();
         this.pendingLookupIds.clear();
+        this.feedCardsById.clear();this.feedCardRefs=new WeakMap();
         this.visitRequestedFor = '';
         this.selfUsername = null;
         if (this.session && this.session.owner !== nextOwner) {
@@ -376,6 +403,8 @@
       if (this.dead || !this.settings.unreadComments) return;
       const key = (this.win.location?.pathname || '') + (this.win.location?.search || '');
       if (key === this.routeKey) { this.scheduleScan(); return; }
+      this.feedCardsById.clear();
+      this.feedCardRefs=new WeakMap();
       this.routeKey = key;
       this.traversed = detail?.navType === 'traverse' || detail?.type === 'popstate' || (this.traversed && detail === undefined);
       this.syncRouteAndScan();
@@ -425,6 +454,7 @@
         this.routeGen++;
         this.teardownThread();
         this.activePostId = postId;
+        this.viewStartedAt = Date.now();
       }
 
       this.ensureThreadSession();
@@ -467,9 +497,9 @@
         if (this.activePostId) for (const comment of root.querySelectorAll('shreddit-comment')) comments.add(comment);
       }
       if (this.activePostId) {
-        if (this.pendingSelfSubmitUntil > Date.now()) for (const comment of comments) this.maybeCreditSelfComment(comment);
+        if (this.settings.unreadSkipOwn) for (const comment of comments) this.maybeCreditSelfComment(comment);
         if (!this.session || this.visitRequestedFor !== `${this.owner}|${this.activePostId}`) this.ensureThreadSession();
-        if (!this.bar?.isConnected || comments.size) this.mountOrUpdateBar();
+        if (!this.bar?.isConnected) this.mountOrUpdateBar();
         if (comments.size) this.applyThreadHighlights(comments);
         else if (this.highlighted) {
           // A comment's own parts arriving after it: its body, or the header a "+N new" pill sits in.
@@ -537,6 +567,38 @@
       return (postId === this.activePostId || postId === Model.postIdFromPath(this.win.location?.pathname || '')) && !card.closest('shreddit-feed');
     }
 
+    rememberFeedCard(id,card) {
+      const previous=this.feedCardRefs.get(card);
+      let refs=this.feedCardsById.get(id);
+      if(previous?.id===id && refs?.has(previous.ref))return;
+      if(previous)this.feedCardsById.get(previous.id)?.delete(previous.ref);
+      if(!refs){
+        refs=new Set();
+        this.feedCardsById.set(id,refs);
+        if(this.feedCardsById.size>MAX_ENTRY_CACHE)this.feedCardsById.delete(this.feedCardsById.keys().next().value);
+      }
+      const ref=new WeakRef(card);
+      this.feedCardRefs.set(card,{id,ref});
+      refs.add(ref);
+      // Usually one card per post. Allow duplicate feed/search appearances with a fixed bound.
+      while(refs.size>8)refs.delete(refs.values().next().value);
+    }
+
+    feedCardsFor(ids) {
+      const cards=new Set();
+      for(const id of ids){
+        const refs=this.feedCardsById.get(id);
+        if(!refs)continue;
+        for(const ref of refs){
+          const card=ref.deref();
+          if(!card?.isConnected || readCardPostId(card)!==id)refs.delete(ref);
+          else cards.add(card);
+        }
+        if(!refs.size)this.feedCardsById.delete(id);
+      }
+      return cards;
+    }
+
     scanFeedCards(only) {
       if (this.dead || !this.settings.unreadComments) return;
       const feedStyle = this.feedStyle(), badges = this.badgesOn();
@@ -552,6 +614,7 @@
         if (!card.isConnected) continue;
         const postId = readCardPostId(card);
         if (!postId) continue;
+        this.rememberFeedCard(postId,card);
 
         // Never count, dim or accent the post you are reading.
         if (this.isOpenPost(card, postId)) {
@@ -598,10 +661,11 @@
       // Refused or unavailable: asked again later, not on every change to the page.
       if (!res?.ok) { this.retryAt = Date.now() + RETRY_MS; return; }
 
+      const historyChanged=this.noHistory!==(res.incognitoSkipped===true);
       this.noHistory = res.incognitoSkipped === true;
       const entries = res.entries || {};
       for (const id of batch) this.rememberEntry(id, entries[id] || null);
-      this.scanFeedCards();
+      this.scanFeedCards(historyChanged?undefined:this.feedCardsFor(batch));
     }
 
     renderFeedBadge(card, postId, entry) {
@@ -1756,7 +1820,7 @@
 
     updateBarStats() {
       this.paintBarStats();
-      this.fitBar();
+      this.scheduleFit();
     }
 
     paintBarStats() {
@@ -1823,6 +1887,15 @@
           this.emptyNotice.remove();
         }
       }
+    }
+
+    scheduleFit(){
+      if(this.fitFrame || this.dead || !this.bar?.isConnected)return;
+      if(typeof this.win.requestAnimationFrame!=='function'){this.fitBar();return;}
+      this.fitFrame=this.win.requestAnimationFrame(()=>{
+        this.fitFrame=0;
+        if(!this.dead)this.fitBar();
+      });
     }
 
     // Phones: every control says what it is, on one line. Words are left out only while the row truly doesn't fit, in
@@ -2002,32 +2075,48 @@
     }
 
     handlePossibleSubmit(event) {
-      if (this.dead || !this.settings.unreadComments || !this.activePostId) return;
+      if (this.dead || !this.settings.unreadComments || !this.settings.unreadSkipOwn || !this.activePostId) return;
+      // Reddit's composer draws its button inside shadow roots, where a document listener only sees the host:
+      // read the composed path, and take Ctrl/Cmd+Enter, which sends without a click.
+      const path = event.composedPath?.() || [event.target];
+      const find = selector => path.find(node => node?.matches?.(selector)) || null;
+      const composer = 'shreddit-composer, shreddit-simple-composer, comment-composer-host';
       if (event.type === 'click') {
-        const btn = event.target?.closest?.('button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button');
+        const btn = find('button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button');
         if (!btn || btn.disabled) return;
-        if (!btn.closest?.('shreddit-composer, shreddit-simple-composer, comment-composer-host')) return;
+        if (!find(composer) && !btn.closest?.(composer)) return;
+      } else if (event.type === 'keydown') {
+        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || !find(composer)) return;
       } else if (event.type === 'submit') {
-        if (!event.target?.closest?.('shreddit-composer, shreddit-simple-composer, comment-composer-host')) return;
+        if (!find(composer)) return;
       }
       this.pendingSelfSubmitUntil = Date.now() + 12000;
     }
 
+    // Your own comment written while this thread is open (here, or in another tab at the same time) is never new to
+    // you. With your name known, its author and a creation time inside this view are proof enough, so a send the click
+    // listener missed is still credited; a reload starts a new view, so an earlier credit is never repeated.
     maybeCreditSelfComment(comment) {
-      if (!comment || !this.activePostId || this.pendingSelfSubmitUntil <= Date.now()) return;
+      if (!comment || !this.activePostId || !this.settings.unreadSkipOwn) return;
       const thingId = (comment.getAttribute('thingid') || comment.id || '').toLowerCase();
       if (!thingId || this.creditedSelfIds.has(thingId)) return;
-      const selfUser = detectSelfUsername(this.doc);
+      const selfUser = this.ownName();
       const author = (comment.getAttribute('author') || '').trim();
-      const createdMs = Model.parseCreatedMs(comment.getAttribute('created') || '');
+      const sent = this.pendingSelfSubmitUntil > Date.now();
+      // Someone else's comment, or no send and no name to know it by: nothing more is read.
+      if (selfUser ? author.toLowerCase() !== selfUser.toLowerCase() : !sent) return;
+      const createdMs = this.writtenAt(comment);
       const isFresh = createdMs > 0 && Math.abs(Date.now() - createdMs) < 30000;
+      const duringView = createdMs > 0 && createdMs >= (this.viewStartedAt || Infinity) - 5000;
       // Without a known name, only one fresh comment per reply sent can be ours.
-      const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() : isFresh;
+      const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() && (sent || duringView) : sent && isFresh;
       if (matchesSelf && !selfUser) this.pendingSelfSubmitUntil = 0;
       if (!matchesSelf) return;
 
       this.creditedSelfIds.add(thingId);
       comment.setAttribute('data-rt-self-submitted', 'true');
+      // Your own new comment: removal checks follow it up about 2 and 60 minutes after posting (own-removal.js, spec §35).
+      if (selfUser && /^t1_[a-z0-9]{1,32}$/.test(thingId) && createdMs > 0) globalThis.RTOwnRemovalInstance?.noteOwnItem?.({ fullname: thingId, created: Math.floor(createdMs / 1000) });
       const postId = this.activePostId;
       const owner = this.owner;
       const postEl = this.findActivePostElement(postId);
@@ -2067,8 +2156,8 @@
 
       if (message.action === 'updated' && message.owner === this.owner && message.postId && message.entry) {
         this.rememberEntry(message.postId, message.entry);
-        if (this.settings.unreadComments && (this.settings.unreadFeedBadge || (this.settings.unreadDimVisited && this.settings.unreadDimVisited !== 'off'))) {
-          this.scheduleScan();
+        if(this.settings.unreadComments && (this.badgesOn() || this.feedStyle()!=='off')){
+          this.scanFeedCards(this.feedCardsFor([message.postId]));
         }
       }
     }
@@ -2080,6 +2169,8 @@
         this.saveThreadUiState(this.session);
       }
       this.clearHydrationRetries();
+      if(this.fitFrame)this.win.cancelAnimationFrame(this.fitFrame);
+      this.fitFrame=0;
       this.endSearch(true);
       this.closeCutoffMenu(false);
       this.activePostId = '';
@@ -2103,6 +2194,7 @@
       clearTimeout(this.lookupTimer);
       this.lookupTimer = 0;
       this.pendingLookupIds.clear();
+      this.feedCardsById.clear();this.feedCardRefs=new WeakMap();
       for (const t of this.retryTimers) clearTimeout(t);
       this.retryTimers.clear();
       this.teardownThread();
@@ -2114,21 +2206,9 @@
     destroy() {
       this.dead = true;
       if (this.scanFrame && this.win.cancelAnimationFrame) this.win.cancelAnimationFrame(this.scanFrame);
-      for (const unsub of this.unsubs.splice(0)) unsub();
-      this.mo?.disconnect();
-      this.doc.removeEventListener('toggle', this.onDetailsToggle, true);
-      this.doc.removeEventListener('submit', this.onComposerSubmit, true);
-      this.doc.removeEventListener('click', this.onComposerSubmit, true);
-      this.doc.removeEventListener('rt:mutes-applied', this.onMutesApplied);
-      this.doc.removeEventListener('visibilitychange', this.onVisible);
-      this.win.removeEventListener('resize', this.onResize);
-      this.win.removeEventListener('pageshow', this.onPageShow);
+      this.watchDom(false);
       if (globalThis.chrome?.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
-      }
-      if (!globalThis.RTCore?.routes || this.doc !== document) {
-        this.win.removeEventListener('popstate', this.onRouteChange);
-        this.doc.removeEventListener('reddit:route', this.onRouteChange);
       }
       this.teardownAll();
     }
@@ -2151,7 +2231,7 @@
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' });
+          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
         } catch { return {}; }
       };

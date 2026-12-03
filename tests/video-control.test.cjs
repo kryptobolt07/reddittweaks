@@ -2108,11 +2108,28 @@ test('phone preview retries a refused native start synchronously on the next pag
  };
  controller.pickInView(true);await flush();
  assert.equal(attempts,1);assert.equal(p.video.paused,true);
- pointer(p,'pointerup','touch');
+ pointer(p,'click','touch');
  assert.equal(attempts,1,'tapping media is left to its own controls');
  inGesture=true;
- pointer(p,'pointerup','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
  inGesture=false;
+ assert.equal(attempts,2);assert.equal(p.video.paused,false);
+});
+test('desktop autoplay recovers after the page click that unlocks muted playback',async t=>{
+ const p=page(t);phone(p,false,130);
+ const controller=await hoverController(p,{videoStart:'autoplay'});
+ let attempts=0,allowed=false;
+ p.video.play=()=>{
+  attempts++;assert.equal(p.video.muted,true);
+  if(!allowed)return Promise.reject(new p.W.DOMException('Autoplay blocked','NotAllowedError'));
+  p.start();return Promise.resolve();
+ };
+ controller.pickInView(true);await flush();
+ assert.equal(attempts,1);assert.equal(p.video.paused,true);
+ pointer(p,'pointerup','mouse',{target:p.d.body});
+ assert.equal(attempts,1,'lifting the pointer does not request a retry');
+ allowed=true;
+ pointer(p,'click','mouse',{target:p.d.body});
  assert.equal(attempts,2);assert.equal(p.video.paused,false);
 });
 test('a blocked phone GIF retries muted on a page tap with or without an active embed',async t=>{
@@ -2131,7 +2148,7 @@ test('a blocked phone GIF retries muted on a page tap with or without an active 
   assert.equal(attempts,1);assert.equal(p.video.paused,true);
   if(e)e.node.dispatchEvent(new p.W.Event('rt-embed-playing',{bubbles:true}));
   inGesture=true;
-  pointer(p,'pointerup','touch',{target:p.d.body});
+  pointer(p,'click','touch',{target:p.d.body});
   inGesture=false;
   assert.equal(attempts,2);assert.equal(p.video.paused,false);
   if(e){assert.equal(controller.ePreview.embed,e.node);assert.deepEqual(e.calls,['rt-embed-preview']);}
@@ -2144,10 +2161,10 @@ test('phone preview retries an unconfirmed embed in place and leaves playing emb
  const controller=await hoverController(p);
  controller.pickInView(true);
  assert.deepEqual(e.calls,['rt-embed-preview']);
- pointer(p,'pointerup','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
  assert.deepEqual(e.calls,['rt-embed-preview','rt-embed-preview']);
  e.node.dispatchEvent(new p.W.Event('rt-embed-playing',{bubbles:true}));
- pointer(p,'pointerup','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
  assert.deepEqual(e.calls,['rt-embed-preview','rt-embed-preview']);
 });
 test('a flag-only phone preview gets one muted retry after its first page activation',async t=>{
@@ -2159,8 +2176,8 @@ test('a flag-only phone preview gets one muted retry after its first page activa
  const loads=[],setAttribute=e.frame.setAttribute.bind(e.frame);
  e.frame.setAttribute=(name,value)=>{if(name==='src')loads.push(value);setAttribute(name,value);};
  activate(p,{hasBeenActive:true,isActive:true});
- pointer(p,'pointerup','touch',{target:p.d.body});
- pointer(p,'pointerup','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
  assert.equal(loads.length,1);
  assert.equal(new URL(loads[0]).searchParams.get('muted'),'1');
 });
@@ -2178,7 +2195,7 @@ test('slow iframe protocols receive the muted start again after readiness',async
  const before=c.commands().length;
  p.W.dispatchEvent(new p.W.MessageEvent('message',{data:JSON.stringify({context:'player.js',event:'ready'}),source:c.frame.contentWindow}));
  assert.deepEqual(c.commands().slice(before),['mute','play']);
- pointer(p,'pointerup','touch',{target:p.d.body});
+ pointer(p,'click','touch',{target:p.d.body});
  assert.deepEqual(c.commands().slice(before),['mute','play','mute','play']);
 });
 test('an extra provider’s frame is expected to drive itself only once that provider is granted',async t=>{
@@ -2529,7 +2546,7 @@ test('phone preview activation skips taps on header/search buttons so first tap 
  assert.equal(attempts,1);
  const btn=p.d.createElement('button');btn.id='expand-user-drawer-button';p.d.body.append(btn);
  inGesture=true;
- pointer(p,'pointerup','touch',{target:btn});
+ pointer(p,'click','touch',{target:btn});
  inGesture=false;
  assert.equal(attempts,1,'tapping profile/cancel button does not trigger background preview activation');
 });

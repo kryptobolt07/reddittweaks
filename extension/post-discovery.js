@@ -105,13 +105,27 @@
     // The document_start guard already asked the worker; reuse that answer once.
     const early=!earlySettingsUsed && globalThis.RTProfileNoticeGuard?.settings;earlySettingsUsed=true;
     if(early){try{const response=await early;if(response?.ok && response.settings)return {[key]:response.settings};}catch{}}
-    const response=await archiveRead({action:'get-settings'});
+    const response=await (globalThis.RTCore?.settings.getResponse() || archiveRead({action:'get-settings'}));
     return {[key]:response.settings};
   }
   // Reddit's current deletion notices, plus the legacy bracket placeholders.
   const deletionNotice=text=>Boolean(M.noticeStatus(text));
   const itemKey=post=>post.kind==='comment'?post.fullname:post.id;
   // HTMLCollection iteration is slow in jsdom and allocates in browsers; walk siblings.
+  // A per-node record that never keeps a node alive, yet can still be walked to undo our changes. Reddit drops cards
+  // (and keeps some itself); a plain Map of every card a filter touched held each one, with its ~950 nodes, for the
+  // page's life (measured 2026-12-03: every removed card of a filtered profile survived garbage collection through it).
+  function weakNodeRecord(){
+    const map=new WeakMap();let refs=new Set(),added=0;
+    const sweep=()=>{for(const ref of refs){const node=ref.deref();if(!node || !map.has(node))refs.delete(ref);}};
+    return {
+      has:node=>map.has(node),get:node=>map.get(node),
+      set(node,value){if(!map.has(node)){refs.add(new WeakRef(node));if(++added%256===0)sweep();}map.set(node,value);return this;},
+      delete:node=>map.delete(node),
+      get size(){sweep();return refs.size;},
+      *[Symbol.iterator](){const seen=new Set();for(const ref of [...refs]){const node=ref.deref();if(!node || !map.has(node)){refs.delete(ref);continue;}if(seen.has(node))continue;seen.add(node);yield [node,map.get(node)];}}
+    };
+  }
   function elementChildren(element){const out=[];for(let node=element?.firstElementChild;node;node=node.nextElementSibling)out.push(node);return out;}
   const cardSelector='shreddit-post[id],shreddit-profile-comment[comment-id],[data-testid="post-container"][data-fullname]';
   // Community artwork found on the page, kept per subreddit (a miss expires quickly).
@@ -201,7 +215,25 @@
   // The navigation column while Reddit's navigation loads: like a native page's own nav before its rows
   // arrive, an empty column with the nav's border and width, never placeholder rows.
   function navSkeleton(){const box=make('div','rt-nav-reserve h-screen-without-header xs:sticky xs:top-[56px] border-0 border-solid s:border-e-sm border-e-neutral-border');box.setAttribute('aria-hidden','true');return box;}
-  function clipFade(content,fade){const check=()=>{fade.hidden=!(content.scrollHeight>content.clientHeight+1);};check();if(typeof ResizeObserver==='function' && !fade.rtWatched){fade.rtWatched=true;new ResizeObserver(check).observe(content);}return fade;}
+  const commentFades=new WeakMap();
+  let commentFadeObserver;
+  function clipFade(content,fade){
+    fade.hidden=content.scrollHeight<=content.clientHeight+1;
+    if(typeof ResizeObserver==='function'){
+      commentFadeObserver ||= new ResizeObserver(entries=>{
+        const changes=[];
+        for(const {target} of entries){
+          const element=commentFades.get(target);
+          if(!target.isConnected || !element?.isConnected){commentFadeObserver.unobserve(target);continue;}
+          changes.push([element,target.scrollHeight<=target.clientHeight+1]);
+        }
+        for(const [element,hide] of changes)if(element.hidden!==hide)element.hidden=hide;
+      });
+      commentFades.set(content,fade);
+      commentFadeObserver.observe(content);
+    }
+    return fade;
+  }
   function sensitive(content,label,{media=true}={}){
     const box=make('div','relative overflow-hidden rt-sensitive'+(media?' rt-sensitive-media':''));content.classList.add('rt-sensitive-content');box.append(content);
     if(media && label==='View NSFW content')box.dataset.rtNsfwMedia='';
@@ -280,7 +312,7 @@
       if(tipsCard){event.preventDefault();closeTips(true);return;}const target=tipsTarget(event);if(!target)return;event.preventDefault();event.stopPropagation();openTips(target);},true);}
   function link(text,url,cls){const a=make('a',cls,text);a.href=url;a.rel='noopener noreferrer';return a;}
   // Instance fields that belong to the extension, not to one profile view.
-  const sharedKeys=new Set(['arrivalAgain','holdKey','holdSince','holdTimer','listTab','stripGroup','stripLeft','stripUser','removedTabWrites','settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight']),parkLimit=4;let generationSeq=0;
+  const sharedKeys=new Set(['arrivalAgain','holdKey','holdSince','holdTimer','listTab','stripGroup','stripLeft','stripUser','removedTabWrites','settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight','listFilters']),parkLimit=4;let generationSeq=0;
   const publishedProfileCard=':scope > [data-rt-ui="activity-item"][data-rt-native-state="ready"]:not([hidden])';
   const profileHandoffMs=12000;
   const pageMain=()=>document.querySelector('main:not([data-rt-profile-handoff] main)');
@@ -301,8 +333,8 @@
     if(panel?.matches('faceplate-tabpanel'))panel.setAttribute('pageindex',index);
   }
   class Discovery {
-    constructor({reddit=redditRead,archive=archiveRead,readSettings=settingsRead,observe=true,autoDiscover=observe,nativeRenderer=null,timing={},removalCache=message=>chrome.runtime.sendMessage({scope:'rt-removal',...message}),viewedHistory=message=>chrome.runtime.sendMessage({scope:'rt-viewed',...message})}={}){
-      this.removalCache=removalCache;this.viewedHistory=viewedHistory;
+    constructor({reddit=redditRead,archive=archiveRead,readSettings=settingsRead,observe=true,autoDiscover=observe,nativeRenderer=null,timing={},removalCache=message=>chrome.runtime.sendMessage({scope:'rt-removal',...message}),removalChecker=()=>globalThis.RTOwnRemovalInstance?.checker,viewedHistory=message=>chrome.runtime.sendMessage({scope:'rt-viewed',...message})}={}){
+      this.removalCache=removalCache;this.removalChecker=removalChecker;this.viewedHistory=viewedHistory;
       this.nativeWaitMs=timing.nativeWaitMs ?? nativeWaitMs;this.retryUnitMs=timing.retryUnitMs ?? 1000;this.sourceWaitMs=timing.sourceWaitMs ?? sourceWaitMs;
       this.runtimeId=globalThis.chrome?.runtime?.id;this.navigationLease=crypto.randomUUID();this.parked=new Map();this.profileOwner=globalThis.RCSDirectory?.getOwner?.() || '';this.nativeRenderer=nativeRenderer;this.autoDiscover=autoDiscover;this.reddit=reddit;this.archive=archive;this.readSettings=readSettings;this.settings={postDiscovery:false,archiveDiscovery:false};this.settingsRevision=0;this.generation=0;this.controllers=new Set();this.nodes=new Map();this.host=null;
       this.settingsPending=true;this.syncProfileNotice();
@@ -367,6 +399,17 @@
     applySettings(next){
       if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','blockedProfiles'],historyChanged=ownHistoryKey(previous)!==ownHistoryKey(next),signedOut=['signedOutSearch','signedOutOverview','signedOutComments'].some(name=>previous?.[name]!==next?.[name]);
       if(!fresh && !historyChanged && names.every(name=>previous[name]===next[name])){
+        const beforeOpen=this.removedCheckOn('removalCheckOnOpen',previous),beforeScroll=this.removedCheckOn('removalCheckOnScroll',previous);
+        this.settings=next;
+        const state=this.listState;
+        if(this.context?.list==='removed' && state?.storeOpen){
+          if(beforeOpen && !this.removedCheckOn('removalCheckOnOpen')){
+            state.openCheck?.abort();state.checking=false;this.summarizeOwnList();
+          }
+          const scroll=this.removedCheckOn('removalCheckOnScroll');
+          if(beforeScroll && !scroll)this.stopRemovedRechecks();
+          if(!beforeScroll && scroll && state.opened && !state.checking)this.startRemovedRechecks(state,this.context);
+        }
         if(!signedOut)return;
         // A view kept for Back was loaded under the old choice. The open one reloads only if its own tab is affected.
         const affected=this.context?.kind==='profile' && !this.blockedProfile && !this.isSearch() && !this.isOwnList() && this.kinds().includes('comment') && this.signedOutOn(previous)!==this.signedOutOn(next);
@@ -419,7 +462,7 @@
     ownsMutation(record){if(this.host?.contains(record.target) || record.target.closest?.('[data-rt-ui=activity-item],[data-rt-ui=activity-slot],[data-rt-profile-handoff]'))return true;const nodes=[...record.addedNodes,...record.removedNodes];return nodes.length>0 && nodes.every(n=>n.nodeType===1 && Boolean(n.dataset?.rtUi));}
     // cheap: a page-level mutation, which only needs a full pass if the mounted page changed.
     schedule(cheap=false){if(this.dead)return;if(!cheap)this.scanFull=true;if(this.timer)return;this.timer=setTimeout(()=>{this.timer=null;const full=this.scanFull;this.scanFull=false;this.scan({cheap:!full});},60);}
-    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
+    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.stopRemovedRechecks();this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;clearTimeout(this.topLoaderTimer);this.topLoaderTimer=null;this.nativeReach=undefined;this.continuationSeenAt=undefined;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
       const undoTabs=()=>{for(const [tab,state] of tabs || []){tab.setAttribute('href',state.href);tab.toggleAttribute('faceplate-tab-selected',state.selected);if(state.current==null)tab.removeAttribute('aria-current');else tab.setAttribute('aria-current',state.current);tab.removeEventListener('click',state.click,true);}tabShell?.remove();};
       // A parked list search keeps its tabs on screen; whatever Reddit didn't replace is put back after its page loads.
       if(!detach || !this.parkingVisible || this.leaveRestoreMs===0 || !tabs)undoTabs();else setTimeout(()=>{const now=pageRoute();if(!(now?.kind==='profile' && now.view==='search') || !tabShell?.isConnected)undoTabs();},this.leaveRestoreMs ?? 5000);
@@ -438,13 +481,14 @@
       }else restore([...pendingLeave,...(this.searchHidden || [])]);
       // detach (a parked search): everything stays on screen until Reddit replaces the page.
       if(!detach)this.scopeSwitcher?.remove();this.scopeSwitcher=null;
-      this.searchHidden=new Map();if(!detach)this.searchFeed?.remove();this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
+      this.searchHidden=new Map();if(!detach){this.searchFeed?.remove();this.removedViewPill?.remove();this.removedViewPill=null;}this.searchFeed=null;this.searchResumeMenu=null;this.searchRestoringMenu=false;
       // detach: stop all work but leave every change inside the retained feed.
-      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();}else this.detachActivityMenu();this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=new Map();this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
+      const undo=!detach;if(undo)for(const node of this.collapsedNativeRules || [])node.removeAttribute('data-rt-rule-collapsed');this.collapsedNativeRules=new Set();if(undo){for(const node of this.mergePendingNodes || [])node.removeAttribute('data-rt-order-pending');this.feed?.removeAttribute('data-rt-merge-waiting');}this.mergePendingNodes=new Set();this.publishedNative=new WeakSet();if(undo){this.feed?.removeAttribute('data-rt-activity');this.feed?.removeAttribute('data-rt-loading-owner');}this.feedPresentationObserver?.disconnect();this.feedPresentationObserver=null;this.feed?.removeAttribute('data-rt-filter-paced');this.pacedOn=false;if(undo)for(const style of this.nativeLoadingStyles || [])style.remove();this.nativeLoadingStyles=new Set();if(undo)for(const [node,hidden] of this.filteredNative || []){node.hidden=hidden;node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');const original=this.virtualOriginal(node);if(original!==node){original.hidden=hidden;original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}}if(undo){this.clearActivityMenu();this.controlsTarget?.remove();this.sectionFilters?.destroy();}else{this.detachActivityMenu();this.sectionFilters?.close(false);}this.controlsTarget=null;if(this.commentSort && undo){this.commentSort.node.hidden=this.commentSort.hidden;this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');this.commentSort=null;}this.commentSort=null;this.activityArchiveAttempted=false;if(undo)this.activityEmpty?.remove();this.activityEmpty=null;this.activityFilter='all';this.filteredNative=weakNodeRecord();this.releasedNative=0;this.postStatuses=new Map();if(undo){this.restoreRecoveredBodies();this.profileNavigation?.remove();}else this.forgetRecoveredBodies();if(!retainNavigation){this.profileNavigation=null;this.navigationLease=crypto.randomUUID();}else if(this.profileNavigation?.dataset.state==='loading')this.profileNavigation.dataset.state='idle';if(undo){this.archiveNotice?.removeAttribute('data-rt-archive-notice');this.archiveShell?.remove();document.querySelector('[data-rt-ui="blocked-unsupported"]')?.remove();}this.archiveNotice=this.archiveNoticeAnchor=this.archiveShell=this.archiveMain=this.archiveStats=this.mobileArchiveStats=this.avatarSlot=this.avatarPlaceholder=null;this.profileOverlay=false;this.profileTransition=false;this.presentedFeedNodes=null;this.archiveOnly=false;this.blockedProfile=false;this.blockedUseSearch=false;this.blockedListed=new Set();this.accountState='';this.generation=++generationSeq;this.recoveryObserver?.disconnect();this.recoveryObserver=null;this.recoveryObserved=new WeakSet();clearTimeout(this.recoveryTimer);this.recoveryTimer=null;clearTimeout(this.nativeResumeTimer);this.nativeObserver?.disconnect();this.batchObserver?.disconnect();this.batchObserver=null;this.nativeLoadingObserver?.disconnect();this.nativeLoadingObserver=null;this.nativeLoadingRoot=null;
+if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;this.activeProfileBatch=null;this.replyEnrichment=null;this.publishedCards=new Set();this.batchedProfile=false;this.batchInView=false;this.batchAutoPaused=false;this.forceProfileBatch=false;this.nativeBatch={active:0,queue:[]};this.nativeRetries=new WeakMap();this.postMetadata=new Map();this.replyContexts=new Map();this.replyAuthors=new Map();this.replyArchiveChecked=new Set();for(const c of this.controllers)c.abort();this.controllers.clear();if(this.emptyFeed && undo){this.emptyFeed.hidden=this.emptyWasHidden;this.emptyFeed.removeAttribute('data-rt-empty-suppressed');}this.emptyFeed=null;if(undo && !keepCards)for(const node of this.nodes.values()){const slot=this.feedSlot(node);if(slot!==node){
         // Reddit still owns this placeholder and may restore its detached node.
         // Retire both without removing a slot from its virtualization stack.
         slot.dataset.rtRetired='true';node.dataset.rtRetired='true';node.replaceChildren();node.hidden=true;
-      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
+      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.sectionFilters=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
     // Leaving a profile parks its whole discovery state with its feed element.
     // Reddit keeps that element (cards included) and puts it back on Back with
     // its own scroll restore, so nothing is removed, copied or re-inserted:
@@ -471,6 +515,11 @@
     parkSearch({keepVisible=false}={}){
       const route=pageRoute();if(this.blockedProfile || !this.searchParkAt || this.context?.view!=='search' || !this.host || !this.feed || this.dead || this.settingsError || !this.settings.postDiscovery || route?.key===this.context.key && this.host.isConnected || !this.listState && !this.nodes.size)return false;
       const clicked=this.profileClickScroll?.key===this.context.key && Date.now()-this.profileClickScroll.at<5000?this.profileClickScroll:null;
+      if(this.listState?.storeOpen){
+        this.stopRemovedRechecks();
+        for(const [key,post] of this.listState.items)if(post.approved){this.listState.items.delete(key);this.dropCard(key);}
+        this.listState.opened=false;this.listState.interrupted=true;this.listState.rechecks=null;
+      }
       this.flushVirtualization();const state=this.viewState();state.parkedAt=Date.now();state.scrollY=clicked?clicked.y:window.scrollY;state.scrollAnchor=clicked?.anchor || this.captureFeedViewport();
       for(const node of this.nodes.values())node.classList.remove('rt-native-enter','rt-native-inserted');
       this.searchParks ||= new Map();const key=this.searchParkAt;
@@ -551,7 +600,9 @@
     resumeWork(generation,interrupted,retries,firstLoad){
       if(generation!==this.generation || !this.host?.isConnected)return;
       // Resume incomplete lists; returning to History refreshes recent views and locally recorded visits.
-      if(this.isOwnList() && this.listState){const list=this.listState;if(this.context.list==='history' && list.done){list.loading=false;this.loadOwnList();return;}if(!list.done && !list.error){list.loading=false;this.loadOwnList({resume:true});}this.renderOwnList();this.updateProfileLoading();return;}
+      if(this.isOwnList() && this.listState){const list=this.listState;
+        if(list.storeOpen){this.loadOwnList({resume:true});return;}
+        list.walkPaused=null;list.pausedReads=0;if(this.context.list==='history' && list.done){list.loading=false;this.loadOwnList();return;}if(!list.done && !list.error){list.loading=false;this.loadOwnList({resume:true});}this.renderOwnList();this.updateProfileLoading();return;}
       for(const [key,entry] of retries){this.sourceRetries.set(key,entry);entry.timer=setTimeout(()=>{entry.timer=null;if(generation!==this.generation || !this.host?.isConnected)return;this.retrySource(key);},Math.max(0,(entry.at || 0)-Date.now()));}
       if(firstLoad){if((interrupted.size || this.autoDiscover) && this.context?.kind==='profile'){if(this.archiveOnly){if(this.settings.archiveDiscovery)this.loadArchive();}else this.refreshActivity();}}
       else{
@@ -568,7 +619,13 @@
       finally{for(const key of Object.keys(this))if(!sharedKeys.has(key) && !(key in current))delete this[key];Object.assign(this,current);this.profileNavigation=navigation;
         if(state.archiveNotice && this.archiveNotice===state.archiveNotice && this.archiveShell?.isConnected)this.archiveNotice.setAttribute('data-rt-archive-notice','true');}
     }
-    discardAllParked(){this.clearProfileHandoff();this.profileReturnKey=null;this.profileScrollRestore?.abort();const states=[...this.parked.values()];this.parked.clear();for(const state of states)this.discardParked(state);}
+    discardAllParked(){
+      this.clearProfileHandoff();this.profileReturnKey=null;this.profileScrollRestore?.abort();
+      this.profileClickScroll=null;
+      const states=[...this.parked.values(),...[...(this.searchParks?.values() || [])].map(park=>park.state)];
+      this.parked.clear();this.searchParks?.clear();
+      for(const state of states)this.discardParked(state);
+    }
     observeBatchTail(){
       this.batchObserver?.disconnect();this.batchObserver=null;
       if(this.context?.kind!=='profile' || !this.loading || typeof IntersectionObserver!=='function')return;
@@ -862,6 +919,8 @@
       const seen=this.mountSeen;if(!seen?.main?.isConnected)return false;
       const {main,feed,dropdown,tabs}=seen;
       if(feed && (!feed.isConnected || !main.contains(feed)))return false;
+      // A section's Filter pill went with a row Reddit redrew, or Reddit's View row arrived after ours.
+      const own=this.sectionFilters;if(own && (!own.bar.isConnected || own.row && globalThis.RTListFilters?.viewRow(main)))return false;
       if(dropdown?!dropdown.isConnected || !main.contains(dropdown) || this.activityMain && !dropdown.contains(this.activityMain):this.context?.kind==='profile' && this.findDropdown(main))return false;
       return tabs?tabs.isConnected && main.contains(tabs):!main.querySelector('#profile-feed-tabgroup');
     }
@@ -889,8 +948,9 @@
       if(this.holdsListTab(context))return;
       this.releaseStrayHidden(context);
       // Our own History and Removed are kept for Back; a tab Reddit draws itself has nothing of ours to keep.
-      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});this.listTab={feed:pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null,path:location.pathname+location.search,user:context.username.toLowerCase(),since:0};return;}
-      this.listTab=null;
+      // Its filters are ours, though (docs/feed-controls-ux-plan.md §18): judged on Reddit's cards, read from nowhere.
+      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});const feed=pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null;this.listTab={feed,path:location.pathname+location.search,user:context.username.toLowerCase(),since:0};this.syncListFilters(feed);return;}
+      this.listTab=null;this.listFilters?.leave();this.listFilters?.sweep();
       if(!this.isSearch() && this.settings.postDiscovery && (context?.kind==='post' || context?.kind!=='profile' && !/^\/user\//i.test(location.pathname)) && this.presentedProfileVisible()){this.profileOverlay=true;return;}
       if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;this.resumeOwnList();if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();}
       // Post pages belong to the thread module when it is loaded; it follows the URL
@@ -1223,7 +1283,7 @@
       if(drawn && drawn!==pages){group.removeAttribute('pages');group.setAttribute('pages',String(pages));}
     }
     ownListDateRange(){
-      const f=globalThis.RTFeedFilters;if(!f || this.context?.section)return null;
+      const f=globalThis.RTFeedFilters;if(!f)return null;
       const ranges=[f.dateRange(this.rtFilters || f.empty())];if(this.context?.range && this.context.range!=='all')ranges.push(f.dateRange({date:{preset:this.context.range==='day'?'24h':this.context.range}}));
       const active=ranges.filter(Boolean);if(!active.length)return null;const upper=active.map(r=>r.before).filter(Number.isFinite);return {after:Math.max(...active.map(r=>r.after)),before:upper.length?Math.min(...upper):null};
     }
@@ -1273,11 +1333,46 @@
       for(const [original,placeholder] of slots)if(placeholder.hidden!==original.hidden)placeholder.hidden=original.hidden;
       // Cards stay undrawn (display:none) until Reddit's card is ready, so a scroll watcher never sees them: queue them.
       if(this.context.section)for(const post of posts){const node=this.nodes.get(itemKey(post));if(node.dataset.rtNativeState==='idle')this.queueNative(node);}
-      this.renderedPosts=posts;this.live=new Map(state.items);this.more.hidden=true;this.renderFilterChips();this.renderSubredditOptions();this.summarizeOwnList();this.updateProfileLoading();
+      this.renderedPosts=posts;this.live=new Map(state.items);this.more.hidden=true;this.renderFilterChips();this.renderSubredditOptions();this.summarizeOwnList();this.syncRemovedTopLoader(posts);this.revealRemovedPrefix();this.updateProfileLoading();
       if(this.isSearch()){this.updateSearchEmpty(!posts.length && !state.loading && !state.error && !state.archiveHistoryError && !this.searchParsed.invalid && state.done);return;}
       if(!this.listEmpty){this.listEmpty=make('p','rt-posts-notice');this.listEmpty.dataset.rtUi='own-list-empty';this.feed.append(this.listEmpty);}
       this.listEmpty.hidden=posts.length>0 || state.loading || Boolean(state.error) || this.searchParsed.invalid || !state.done;
       this.listEmpty.textContent=this.context.list==='removed'?this.removedEmptyText():'No matches in the '+state.scanned.toLocaleString('en-US')+' '+this.context.list+' items Reddit returned.';
+    }
+    /* Removed section (spec §27): the list fills top-down like Reddit's feed. Archive cards draw at once while live cards
+       wait for Reddit's renderer, so a drawn card waits (data-rt-order-pending) behind the first undrawn card above it;
+       older items never stand at the top only to be pushed down. A card once shown is never held again, so a new item
+       inserted above (under the top loader) never blanks the cards below it. Cards that land above ones already shown get the
+       entrance animation. A blocked renderer releases everything (its notice says why). */
+    revealRemovedPrefix(){
+      if(!this.context?.section || !this.feed)return;
+      const release=Boolean(this.nativeBatch?.blocked),entering=[],shown=new Set();let blocked=false;
+      for(const post of this.renderedPosts || []){const node=this.nodes.get(itemKey(post));if(!node || node.hidden)continue;
+        const drawn=['ready','failed'].includes(node.dataset.rtNativeState),hold=blocked && drawn && !release && !node.rtShown;
+        if(node.hasAttribute('data-rt-order-pending')!==hold)node.toggleAttribute('data-rt-order-pending',hold);
+        if(drawn && !hold){if(node.rtShown)shown.add(node);else{node.rtShown=true;entering.push(node);}}
+        if(!drawn)blocked=true;}
+      if(entering.length && shown.size)this.animateEntrance(entering,shown);
+    }
+    /* Newer items than the first card can still arrive while the walk checks your newest pages and the archive history
+       reads its newest records: Reddit's loading skeleton holds their place above the first card until they are settled,
+       so nothing appears above what you are reading without a cue. */
+    // It holds the top only while the list first settles (topLoaderMs, 10 s): newer items can wait minutes on paced
+    // signed-out checks, and a loader that long sat over finished results. Later arrivals slide in with the entrance
+    // animation (revealRemovedPrefix). It is re-checked whenever loading changes (updateProfileLoading), not only on
+    // render, so it never outlives the load. While it shows, the bottom loader does not: one loader at a time.
+    syncRemovedTopLoader(posts=this.renderedPosts || []){
+      const feed=this.feed;if(!this.context?.section || this.context.list!=='removed' || !feed)return false;
+      const state=this.listState,top=posts.length?Number(posts[0].created) || 0:null,now=Date.now(),limit=this.topLoaderMs ?? 10000;
+      if(state && top!=null && state.loading && state.topLoaderSince==null)state.topLoaderSince=now;
+      const fresh=state?.topLoaderSince!=null && now-state.topLoaderSince<limit;
+      if(fresh && !this.topLoaderTimer)this.topLoaderTimer=setTimeout(()=>{this.topLoaderTimer=null;if(!this.dead && this.listState===state)this.updateProfileLoading();},limit-(now-state.topLoaderSince)+20);
+      const pending=fresh && Boolean(state?.loading) && !state.walkPaused && !state.storeOpen && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
+        || [...state.items.values()].some(post=>!post.removal && !post.saved && post.source!=='arctic-shift' && (Number(post.created) || 0)>top)
+        || Boolean(state.historyPending) && ['post','comment'].some(kind=>(state.historyTail?.[kind] ?? Infinity)>top));
+      let loader=feed.rtTopLoading;
+      if(pending && !loader){loader=feed.rtTopLoading=make('div','rt-post-loading');loader.dataset.rtUi='removed-top-loading';loader.setAttribute('aria-label','Checking newer items');loader.append(this.feedLoader());}
+      if(!loader)return false;if(loader.hidden===pending)loader.hidden=!pending;if(pending && feed.firstElementChild!==loader)feed.prepend(loader);return pending;
     }
     /* Reddit's own no-results view (spec §30) ends every empty profile search: plain search, Removed and the other lists.
        Reddit's title is kept and names the actual query; Removed replaces the hint only while items remain unverified. */
@@ -1331,10 +1426,13 @@
     async loadOwnList({resume=false}={}){
       if(!this.isOwnList() || !this.listState || this.listState.loading)return;
       if(this.searchParsed.invalid){this.summarizeOwnList();return;}
-      if(!resume){for(const node of this.nodes.values())node.remove();this.nodes.clear();}
+      if(!resume){this.stopRemovedRechecks();for(const node of this.nodes.values())node.remove();this.nodes.clear();}
       const state=this.listState,context=this.context,generation=this.generation;
       const current=()=>!this.dead && this.listState===state && generation===this.generation && pageRoute()?.key===context.key && this.host?.isConnected;
-      if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;}
+      // The Removed section opens from the stored results (spec §35); the whole-profile walk runs only from Check everything.
+      if(context.section && context.list==='removed' && !state.fullWalk)return this.openRemovedFromStore(state,context,current,{resume});
+      this.stopRemovedRechecks();if(this.checkAll)this.checkAll.hidden=true;
+      if(resume)state.loading=true;else{state.interrupted=false;state.items.clear();state.removalNotes=new Set();state.scanned=0;state.done=false;state.capped=false;state.error='';state.loading=true;state.after=null;state.source='overview';state.postsScanned=0;state.history=null;state.archiveHistory=new Map();state.visitors={};state.liveTail={};state.liveDone=false;state.confirmedEnd=null;state.historyTail={};state.historyPending=false;}
       if(this.listEmpty){this.listEmpty.hidden=true;this.listEmpty.rtNativeEmptyFailed=false;}this.discover.disabled=true;this.summarizeOwnList();this.updateProfileLoading();const cursors=new Set(resume && state.after?[state.after]:[]);
       // Saved, History and the other lists are Reddit listings that end at 1,000 items; Removed reads the whole profile.
       const removed=context.list==='removed',cap=this.ownListCap ?? (removed?removedItemBound:1000);
@@ -1345,7 +1443,7 @@
       try{
         if(removed && !resume){await this.showSavedRemoved(state,context);if(!current())return;}
         // Arctic Shift history (removed, then deleted) doesn't depend on the profile walk, so it starts with it.
-        if(removed && !state.history)state.history=this.removedThenDeleted(context);
+        if(removed && !state.history){state.historyPending=true;state.history=this.removedThenDeleted(context).finally(()=>{state.historyPending=false;if(current())this.renderOwnList();});}
         do{
           const source=removed?state.source || 'overview':'overview',requested=state.after,reread=Boolean(requested) && state.confirmedEnd===source+':'+requested;
           const result=await this.request({action:'own-list',username:context.username,list:context.list,after:requested,...(source==='posts'?{source}:{})});if(!current())return;
@@ -1393,7 +1491,9 @@
       return new Promise(resolve=>{
         pool.queue.push({posts,context,me,resolve});
         const waiting=pool.queue.reduce((n,entry)=>n+entry.posts.length,0);
-        if(waiting>=archiveIdBatch)this.flushArchiveLookups(state);else if(!pool.timer)pool.timer=setTimeout(()=>this.flushArchiveLookups(state),this.archiveBatchMs ?? 8000);
+        // Items newer than the first Removed card decide what lands above it (and keep its loader up): ask at once.
+        const top=this.context?.section && this.renderedPosts?.length?Number(this.renderedPosts[0].created) || 0:Infinity,urgent=posts.some(post=>(Number(post.created) || 0)>top);
+        if(waiting>=archiveIdBatch || urgent)this.flushArchiveLookups(state);else if(!pool.timer)pool.timer=setTimeout(()=>this.flushArchiveLookups(state),this.archiveBatchMs ?? 8000);
       });
     }
     async flushArchiveLookups(state){
@@ -1421,7 +1521,8 @@
       if(state.cache)for(const post of items){const cached=state.cache.get(post.fullname);if(cached)publicProofs.set(post.fullname,{fullname:post.fullname,status:cached.status,verified:true,source:'cache',checkedAt:cached.checkedAt});}
       // Spec §18: compare with your profile as a signed-out visitor sees it (bulk, page by page). Only items the visitor
       // didn't see get a direct signed-out check, paced.
-      const uncached=items.filter(post=>!publicProofs.has(post.fullname));
+      const allowed=post=>!['private','employees_only','gold_restricted'].includes(post.moderation?.subredditType) && !post.moderation?.quarantined && !/^\[deleted\]$/i.test((post.moderation?.authorBody ?? post.body ?? '').trim()) && !['deleted','author'].includes(post.moderation?.category);
+      const uncached=items.filter(post=>!publicProofs.has(post.fullname) && allowed(post));
       const visitor=state.publicChecks && uncached.length?await this.visitorPages(uncached,me,source):null;if(state.publicChecks && !current())return;
       state.directChecks ||= 0;state.hiddenChecks ||= 0;
       // Communities a visitor never sees on your profile are hidden by your profile settings (Reddit's profile
@@ -1429,7 +1530,7 @@
       const shownSub=post=>!visitor || visitor.failed || !visitor.subs.size || visitor.subs.has(String(post.subreddit || '').toLowerCase());
       if(visitor)for(const post of uncached)if(visitor.seen.has(post.fullname))publicProofs.set(post.fullname,{fullname:post.fullname,status:'visible',verified:true,source:'signed-out-profile'});
       // Verify current visibility before asking the archive. Missing profile entries may simply be curated or stale.
-      const unseen=items.filter(post=>!publicProofs.has(post.fullname));
+      const unseen=uncached.filter(post=>!publicProofs.has(post.fullname));
       const ordered=[...unseen.filter(shownSub),...unseen.filter(post=>!shownSub(post))];
       if(me && me.username.toLowerCase()===context.username.toLowerCase())for(const post of ordered){
         if(!current())return;if(globalThis.RTNativeRemoval.identity(document)?.owner!==me.owner)throw Error('The signed-in account changed.');
@@ -1456,15 +1557,149 @@
       const lookup=archiveStatus==='ok'?candidates:[],waiting=new Set(lookup);
       classify(items.filter(post=>!waiting.has(post)),archives,()=>archiveStatus);
       if(lookup.length){
-        const task=this.archiveLookup(lookup,context,me).then(({archives:found,failed})=>{if(!current())return;classify(lookup,found,post=>failed.has(post.kind==='comment'?'comment':'post')?'failed':'ok');if(pool){this.mergeArchiveHistory();this.renderOwnList();}});
+        const task=this.archiveLookup(lookup,context,me).then(({archives:found,failed})=>{if(!current())return;classify(lookup,found,post=>failed.has(post.kind==='comment'?'comment':'post')?'failed':'ok');if(state.publicChecks && me)this.recordWalk(lookup.filter(post=>publicProofs.get(post.fullname)?.verified && publicProofs.get(post.fullname).source!=='cache'),me);if(pool){this.mergeArchiveHistory();this.renderOwnList();}});
         if(pool)(state.archiveLookups ||= []).push(task);else{this.flushArchiveLookups(state);await task;if(!current())return;}
       }
-      // Keep this batch's new signed-out results (status and time only) for the next visit.
+      // Keep this batch's verdicts (state, time and item facts; never text) in the account's item map (spec §35), which
+      // also serves as the next walk's signed-out cache. Pooled archive verdicts are recorded when they answer.
       if(state.publicChecks && me){
-        const dates=new Map(items.map(post=>[post.fullname,Number(post.created) || 0]));
-        const fresh=[];for(const [fullname,proof] of publicProofs)if(proof?.verified && proof.source!=='cache' && ['visible','removed','deleted'].includes(proof.status)){const value={fullname,status:proof.status,checkedAt:Number(proof.checkedAt) || Date.now(),...(dates.get(fullname)?{created:dates.get(fullname)}:{})};fresh.push(value);state.cache?.set(fullname,{status:value.status,checkedAt:value.checkedAt});}
-        for(let i=0;i<fresh.length;i+=500)Promise.resolve(this.removalCache({action:'proofs-save',owner:me.owner,username:me.username,proofs:fresh.slice(i,i+500)})).catch(()=>{});
+        const fresh=new Set([...publicProofs].filter(([,proof])=>proof?.verified && proof.source!=='cache').map(([fullname])=>fullname));
+        for(const [fullname,proof] of publicProofs)if(fresh.has(fullname))state.cache?.set(fullname,{status:proof.status,checkedAt:Number(proof.checkedAt) || Date.now()});
+        this.recordWalk(items.filter(post=>!waiting.has(post) && (fresh.has(post.fullname) || post.moderation?.category)),me);
       }
+    }
+    recordWalk(posts,me){
+      const t=Date.now(),records=posts.filter(post=>post.removal && post.removal.state!=='unknown').map(post=>({fullname:post.fullname,kind:post.kind==='comment'?'comment':'post',sub:post.subreddit || '',created:Number(post.created) || 0,permalink:post.permalink,state:post.removal.state,confidence:post.removal.confidence,why:post.removal.why || '',flags:(post.removal.flags || []).filter(flag=>!['deleted-later','gone'].includes(flag)),checkedAt:t,proof:'walk'}));
+      for(let i=0;i<records.length;i+=500)Promise.resolve(this.removalCache({action:'walk-record',owner:me.owner,username:me.username,records:records.slice(i,i+500)})).catch(()=>{});
+    }
+    /* Removed opens from the store (spec §35): the saved card facts and every stored removal draw at once, with no walk
+       and no top loader. A recent check runs on open (no 15-minute wait, same budgets), and removed cards whose result
+       is stale are rechecked as you scroll. */
+    async openRemovedFromStore(state,context,live,{resume=false}={}){
+      // Leaving mid-open (Back, another tab) parks the view; returning resumes it from the store without a new run.
+      const current=()=>{const ok=live();if(!ok && this.listState===state)state.interrupted=true;return ok;};
+      const me=globalThis.RTNativeRemoval?.identity(document);
+      if(!resume){state.items.clear();state.removalNotes=new Set();state.scanned=0;state.error='';state.capped=false;state.archiveHistory=new Map();state.liveTail={};state.historyTail={};state.historyPending=false;}
+      state.storeOpen=true;state.loading=false;state.done=true;state.native=true;state.publicChecks=Boolean(me);this.discover.disabled=false;
+      if(!me || me.username.toLowerCase()!==context.username.toLowerCase()){state.error='Could not verify the signed-in account for Removed.';this.renderOwnList();return;}
+      if(!resume || !state.items.size)await this.showSavedRemoved(state,context);if(!current())return;
+      let stored=null;try{stored=await this.removalCache({action:'lookup',owner:me.owner,username:me.username,removed:true});}catch{}if(!current())return;
+      const items=stored?.items || {};state.storeSince=Number(stored?.since) || 0;state.storeEmpty=!state.storeSince;
+      // The item map decides each verdict: a saved card whose item has since been approved or deleted goes.
+      for(const [key,post] of [...state.items]){if(post.source==='arctic-shift')continue;const known=items[post.fullname];if(known)this.applyStoredRemoval(post,known);else if(stored?.ok!==false && stored && !state.storeEmpty){state.items.delete(key);this.dropCard(key);}}
+      for(const known of Object.values(items)){const post=this.storedRemovalPost(known,context);if(post && !state.items.has(itemKey(post)))state.items.set(itemKey(post),post);}
+      state.scanned=state.items.size;this.renderOwnList();this.syncCheckAll(state);
+      if(resume && state.opened)return this.startRemovedRechecks(state,context);
+      state.opened=true;
+      if(!this.removedCheckOn('removalCheckOnOpen'))return this.startRemovedRechecks(state,context);
+      state.checking=true;this.summarizeOwnList();
+      const checker=this.removalChecker?.();let run=null;
+      const controller=state.openCheck=new AbortController();this.controllers.add(controller);
+      try{run=checker?await checker.runNow('open',{view:true,signal:controller.signal}):null;}catch{}
+      finally{this.controllers.delete(controller);if(state.openCheck===controller)state.openCheck=null;}
+      if(!current())return;state.checking=false;
+      if(controller.signal.aborted)return this.startRemovedRechecks(state,context);
+      state.storeEmpty=state.storeEmpty && !run?.records?.length;
+      if(run?.granted===false && run.reason!=='off')state.removalNotes.add(run.reason==='backoff'?'Reddit paused signed-out checks; showing stored results until '+new Date(run.retryAt).toLocaleTimeString()+'.':run.reason==='budget'?'This hour’s checks are used up; showing stored results.':'Another tab is checking; showing stored results.');
+      if(run?.refused)state.removalNotes.add('Reddit paused checks. Showing the results we already have.');
+      if(run?.unchecked)state.removalNotes.add(run.unchecked+' items read in this check still need verification.');
+      this.applyRemovalRecords(run?.records || [],context);this.startRemovedRechecks(state,context);
+    }
+    storedRemovalPost(known,context){
+      const R=globalThis.RTRemovalModel;if(!known?.fullname || !String(known.state).startsWith('removed-') || !R?.STATES[known.state])return null;
+      const id=known.fullname.slice(3),base={id,author:context.username,subreddit:known.sub || '',created_utc:known.created || 0,permalink:known.permalink || ''};
+      const post=known.kind==='comment' || known.fullname.startsWith('t1_')?M.normalizeComment({...base,body:'',link_id:'t3_'+(String(known.permalink || '').match(/\/comments\/([a-z0-9]+)\//i)?.[1] || '')}):M.normalizePost({...base,title:'',selftext:'',is_self:true});
+      if(!post)return null;post.factsUnknown=true;post.fromStore=true;this.applyStoredRemoval(post,known);return post;
+    }
+    applyStoredRemoval(post,known){
+      const R=globalThis.RTRemovalModel;if(!String(known.state).startsWith('removed-'))return;
+      post.removal={state:known.state,label:R.STATES[known.state].label,confidence:known.confidence,why:known.why || '',flags:[...(known.flags || [])],removed:true};post.checkedAt=known.checkedAt;post.checkFailedAt=known.failedAt || 0;
+      if(post.created==null || !post.created)post.created=known.created || 0;
+    }
+    // Fresh results from a run or a recheck: a removal updates or joins the list; an approval stays visible (with its
+    // own label) until you leave; a deletion leaves; a failed check keeps the old result and its age.
+    applyRemovalRecords(records,context=this.context){
+      const state=this.listState,R=globalThis.RTRemovalModel;if(!state || !R)return;let changed=false;
+      for(const rec of records){
+        const key=rec.fullname?.startsWith('t1_')?rec.fullname:rec.fullname?.slice(3),post=state.items.get(key);
+        if(rec.state==='unknown'){if(post){post.checkFailedAt=rec.checkedAt;this.refreshRemovalPill(post);}continue;}
+        if(rec.state.startsWith('removed-')){if(post){this.applyStoredRemoval(post,rec);post.approved=false;this.refreshRemovalPill(post);}else{const fresh=this.storedRemovalPost(rec,context);if(fresh){state.items.set(itemKey(fresh),fresh);changed=true;}}continue;}
+        if(!post || post.source==='arctic-shift')continue;
+        if(rec.state==='visible' && rec.proof!=='author' && rec.proof!=='visitor' && post.removal?.removed){post.approved=true;post.checkedAt=rec.checkedAt;this.refreshRemovalPill(post);}
+        else if(rec.state==='deleted'){state.items.delete(key);this.dropCard(key);changed=true;}
+      }
+      if(changed)this.renderOwnList();else this.summarizeOwnList();
+    }
+    refreshRemovalPill(post){
+      const node=this.nodes.get(itemKey(post));for(const pill of node?.querySelectorAll('.rt-removal-pill') || [])pill.replaceWith(this.removalPill(post.removal,post));
+    }
+    syncCheckAll(state){
+      if(!this.context?.section || this.context.list!=='removed' || !this.toolbar)return;
+      if(!this.checkAll){this.checkAll=button('Check everything',()=>this.checkEverything());this.checkAll.className='rt-posts-more rt-check-all';this.checkAll.dataset.rtUi='removed-check-all';this.checkAll.title='Read your profile and verify items in order. Checks pause when Reddit refuses a request or the hourly limit is reached.';this.toolbar.append(this.checkAll);}
+      this.checkAll.hidden=!state?.storeOpen || Boolean(state.fullWalk);
+    }
+    // Check everything: today's full paced walk, on request only (spec §26-§33).
+    checkEverything(){
+      const state=this.listState;if(!state || state.loading || !this.context?.section)return;
+      this.stopRemovedRechecks();this.generation=++generationSeq;for(const c of this.controllers)c.abort();this.controllers.clear();
+      this.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null,fullWalk:true};return this.loadOwnList();
+    }
+    /* Scroll rechecks (spec §35): removed cards whose result is stale (removed within a week: after 1 h; older: after 24 h)
+       are rechecked when they come within one screen, those on screen first, about one a second, at most 30 per visit.
+       A card that leaves before its turn is skipped. Each card is unobserved once checked. */
+    removedCheckOn(key,settings=this.settings){return globalThis.RTRemovalModel?.checkEnabled(settings,key)===true;}
+    startRemovedRechecks(state,context){
+      if(typeof IntersectionObserver!=='function' || !this.removedCheckOn('removalCheckOnScroll'))return;
+      const R=globalThis.RTRemovalModel;
+      // Keep at most 100 cards nearest the viewport, which is enough for a 30-check visit.
+      const rechecks=state.rechecks ||= {done:0,limit:this.removedRecheckLimit ?? 30,near:new Map(),observed:new WeakSet()};
+      if(rechecks.done>=rechecks.limit)return;
+      if(!this.recheckObserver){
+        const observer=this.recheckObserver=new IntersectionObserver(entries=>{if(this.recheckObserver!==observer)return;for(const e of entries){if(e.isIntersecting){const key=e.target.dataset.key;if(rechecks.near.size<100 || rechecks.near.has(key))rechecks.near.set(key,new WeakRef(e.target));}else rechecks.near.delete(e.target.dataset.key);}this.pumpRemovedRechecks(state,context);},{rootMargin:'100% 0px'});
+      }
+      const t=Date.now();
+      for(const post of state.items.values()){if(post.source==='arctic-shift' || post.approved || !post.checkedAt || !R.viewStale({...post.removal,fullname:post.fullname,created:post.created,checkedAt:post.checkedAt},t))continue;const node=this.nodes.get(itemKey(post));if(node && !rechecks.observed.has(node)){rechecks.observed.add(node);this.recheckObserver.observe(node);}}
+    }
+    stopRemovedRechecks(){
+      this.recheckObserver?.disconnect();this.recheckObserver=null;clearTimeout(this.recheckTimer);this.recheckTimer=0;
+      const checks=this.listState?.rechecks;if(!checks)return;
+      checks.controller?.abort();checks.near.clear();checks.observed=new WeakSet();
+      if(checks.post){checks.post.checking=false;this.refreshRemovalPill(checks.post);}
+    }
+    scheduleRemovedRechecks(state,context,delay){
+      clearTimeout(this.recheckTimer);this.recheckTimer=setTimeout(()=>{this.recheckTimer=0;this.pumpRemovedRechecks(state,context);},delay);
+    }
+    async pumpRemovedRechecks(state,context){
+      const checks=state.rechecks,generation=this.generation;
+      if(!checks || checks.busy || this.recheckTimer || !this.recheckObserver || document.visibilityState==='hidden')return;
+      const observer=this.recheckObserver;
+      const live=()=>!this.dead && this.listState===state && this.context===context && this.generation===generation && this.recheckObserver===observer;
+      if(checks.pausedUntil>Date.now()){this.scheduleRemovedRechecks(state,context,checks.pausedUntil-Date.now());return;}
+      // Measure candidates together before painting the checking pill. IntersectionObserver updates eligibility.
+      const near=[...checks.near.values()].map(ref=>ref.deref()).filter(node=>node?.isConnected).map(node=>{
+        const rect=node.getBoundingClientRect(),height=globalThis.innerHeight || 800;
+        return {node,distance:rect.bottom<0?-rect.bottom:rect.top>height?rect.top-height:0};
+      }).sort((a,b)=>a.distance-b.distance);
+      const next=near.find(({node})=>{const post=state.items.get(node.dataset.key);return !node.hidden && post?.removal?.removed && !post.approved;});
+      const checker=this.removalChecker?.();if(!next || !checker || checks.done>=checks.limit)return;
+      const {node}=next,post=state.items.get(node.dataset.key),controller=checks.controller=new AbortController();
+      checks.busy=true;checks.post=post;post.checking=true;this.refreshRemovalPill(post);
+      let result;try{
+        result=await checker.checkItem({fullname:post.fullname,kind:post.kind==='comment'?'comment':'post',created:post.created,subreddit:post.subreddit,permalink:post.permalink,knownState:post.removal.state,flags:post.removal.flags,moderation:post.moderation},{view:true,stored:true,signal:controller.signal});
+      }catch{result={denied:{reason:'error'}};}
+      checks.busy=false;checks.controller=null;checks.post=null;post.checking=false;
+      if(!live()){
+        if(this.listState===state && this.context===context && this.recheckObserver && checks.near.size)this.scheduleRemovedRechecks(state,context,1000);
+        return;
+      }
+      if(result?.denied?.reason==='busy'){this.refreshRemovalPill(post);this.scheduleRemovedRechecks(state,context,1000);return;}
+      if(result?.denied?.retryAt){checks.pausedUntil=result.denied.retryAt;this.refreshRemovalPill(post);this.scheduleRemovedRechecks(state,context,Math.max(1000,checks.pausedUntil-Date.now()));return;}
+      checks.near.delete(node.dataset.key);this.recheckObserver.unobserve(node);
+      if(result?.record){checks.done++;this.applyRemovalRecords([result.record],context);}
+      this.refreshRemovalPill(post);
+      if(checks.done>=checks.limit){this.stopRemovedRechecks();return;}
+      if(result?.refused)checks.pausedUntil=result.retryAt || Date.now()+30*60000;
+      if(checks.near.size)this.scheduleRemovedRechecks(state,context,Math.max(this.recheckGapMs ?? 1000,(checks.pausedUntil || 0)-Date.now()));
     }
     /* Removed, then deleted by you (spec §18 P3): your Arctic Shift history over the time the profile walk covered.
        Items no longer on your profile that the archive recorded as removed by moderators, Reddit or AutoModerator are
@@ -1514,7 +1749,7 @@
       Promise.resolve(this.removalCache({action:'list-save',owner:me.owner,username:me.username,items,historyAt:state.historyComplete?state.historyStartedAt:state.historyFloor!=null && !state.archiveHistoryError?state.savedHistoryAt:0})).catch(()=>{});
     }
     // The card was drawn for a different record of this item (live or archived); the next render draws a new one.
-    dropCard(key){const node=this.nodes.get(key);if(!node)return;this.nativeObserver?.unobserve?.(node);node.remove();this.nodes.delete(key);this.postMetadata?.delete(key);}
+    dropCard(key){const node=this.nodes.get(key);if(!node)return;this.nativeObserver?.unobserve?.(node);this.recheckObserver?.unobserve(node);this.listState?.rechecks?.near.delete(key);node.remove();this.nodes.delete(key);this.postMetadata?.delete(key);}
     mergeArchiveHistory(){let merged=0;for(const key of this.listState?.archiveHistory?.keys() || [])if(this.mergeArchiveItem(key))merged++;return merged;}
     async removedThenDeleted(context){
       const state=this.listState,R=globalThis.RTRemovalModel;if(!state || !R?.afterDeletion)return;const generation=this.generation,current=()=>!this.dead && this.listState===state && this.context===context && this.generation===generation && pageRoute()?.key===context.key;const me=globalThis.RTNativeRemoval?.identity(document);
@@ -1544,12 +1779,15 @@
             if((item.kind==='comment'?'comment':'post')!==kind || item.author.toLowerCase()!==context.username.toLowerCase() || state.window && (item.created<state.window.after || state.window.before!=null && item.created>=state.window.before))continue;
             const key=itemKey(item);state.archiveHistory ||= new Map();if(!state.archiveHistory.has(key))state.archiveHistory.set(key,item);if(this.mergeArchiveItem(key))added++;
           }
+          if(found.length){state.historyTail ||= {};state.historyTail[kind]=Math.min(state.historyTail[kind] ?? Infinity,...found.map(item=>Number(item.created) || 0));}
           if(added)this.renderOwnList();
           if(state.window && found.some(item=>item.created<state.window.after) || floor!=null && found.some(item=>item.created<floor) || !result?.hasMore)break;
           if(result.cursorStalled || !found.length || !Number.isSafeInteger(result.before) || result.before<=0 || before!=null && result.before>=before || cursors.has(result.before)){complete=false;state.removalNotes.add('Archive pagination stalled for '+kind+' history; coverage is incomplete.');break;}
           if(page===historyPages-1){complete=false;state.removalNotes.add('Archive '+kind+' history stopped at '+historyPages+' pages; coverage is incomplete.');break;}
           before=result.before;cursors.add(before);
         }
+        // This kind has nothing more to add in this run.
+        (state.historyTail ||= {})[kind]=-Infinity;
       }
       state.historyComplete=complete && floor==null && !state.window && !state.archiveHistoryError;state.historyStartedAt=startedAt;
       if(added)this.renderOwnList();
@@ -1579,14 +1817,23 @@
     }
     removedCounts(){
       const counts={checked:0,removed:0,unknownComments:0,unknownPosts:0,deleted:0,publicVisible:0,observed:0};
-      for(const post of this.listState?.items.values() || []){const r=post.removal;if(!r || !this.removedScope(post))continue;counts.observed++;if(r.removed)counts.removed++;if(r.state==='visible' && post.publicStatus==='visible')counts.publicVisible++;if(r.state==='deleted')counts.deleted++;if(r.state!=='unknown')counts.checked++;else if(post.kind==='comment')counts.unknownComments++;else counts.unknownPosts++;}
+      for(const post of this.listState?.items.values() || []){const r=post.removal;if(!r || !this.removedScope(post))continue;counts.observed++;if(r.removed && !post.approved)counts.removed++;if(r.state==='visible' && post.publicStatus==='visible')counts.publicVisible++;if(r.state==='deleted')counts.deleted++;if(r.state!=='unknown')counts.checked++;else if(post.kind==='comment')counts.unknownComments++;else counts.unknownPosts++;}
       return counts;
     }
     summarizeRemoved(error){
       const state=this.listState,counts=this.removedCounts(),n=value=>value.toLocaleString('en-US');if(this.context.section && this.discover)this.discover.hidden=!this.settingsError;
+      if(state.storeOpen && !state.fullWalk){
+        const scoped=globalThis.RTFeedFilters?.isActive?.(this.rtFilters);
+        this.setStatus(error || n(counts.removed)+' removed'+(scoped?' in this view':'')+(state.checking?' · Checking your newest items…':''),Boolean(error));
+        const notes=[...(state.removalNotes || [])],line=[];
+        if(state.storeEmpty)line.push('No saved checks yet');
+        if(notes.length)line.push(notes[0]);
+        if(this.notice){this.notice.textContent=line.join(' · ');this.notice.title=['Removed shows the stored results of checks made while you browse Reddit: your newest items about every 15 minutes, one older window each time, and your items on screen. Each card says how old its result is. Check everything reads through your profile within the same request limits.',...notes].join('\n');this.notice.hidden=!line.length;}
+        this.status.title='Shows your posts and comments that others can’t see, as far as Reddit and the archive tell us. Nothing is edited or reported.';return;
+      }
       // On the Posts or Comments tab, or with filters, the counts describe only what that view lists.
       const type=this.context?.type || 'all',scoped=type!=='all' || globalThis.RTFeedFilters?.isActive?.(this.rtFilters),what=type==='posts'?'posts':type==='comments'?'comments':'posts and comments';
-      this.setStatus(error || (state.native?'Observed ':'Checked your newest ')+n(scoped || state.native?counts.observed:state.scanned)+' '+what+(scoped && type==='all'?' in this view':'')+' · '+n(counts.removed)+' removed'+(state.publicChecks?' · '+n(counts.publicVisible)+' readable signed out':'')+(state.loading?' · Loading…':''),Boolean(error));
+      this.setStatus(error || (state.native?'Observed ':'Checked your newest ')+n(scoped || state.native?counts.observed:state.scanned)+' '+what+(scoped && type==='all'?' in this view':'')+' · '+n(counts.removed)+' removed'+(state.publicChecks?' · '+n(counts.publicVisible)+' readable signed out':'')+(state.walkPaused?' · Checks paused until '+new Date(state.walkPaused.retryAt).toLocaleTimeString():state.loading?' · Loading…':''),Boolean(error));
       const notes=[];if(this.searchParsed.invalid)notes.push(error);
       if(counts.unknownComments)notes.push(n(counts.unknownComments)+' '+(counts.unknownComments===1?'comment':'comments')+(state.publicChecks?' couldn’t be checked: the signed-out item view was unavailable or unreadable':' couldn’t be checked: a signed-out item check is unavailable'+(this.settings.archiveDiscovery?'':'. Turn on “Use the archive” to catch removals the archive saw')));
       if(counts.unknownPosts)notes.push(counts.unknownPosts.toLocaleString('en-US')+' '+(counts.unknownPosts===1?'post':'posts')+(state.publicChecks?' couldn’t be checked: the signed-out item view was unavailable or unreadable':' couldn’t be checked: native metadata does not establish public visibility'));
@@ -1616,7 +1863,9 @@
     effectiveSort(){return this.isSearch() || this.isOwnList()?(this.rtFilters?.sort || this.context.sort):this.context?.sort;}
     clientSearchOn(){return !this.archiveOnly && !this.oldSort() && !this.searchParsed?.invalid;}
     readFilters(context=this.context){
-      const f=globalThis.RTFeedFilters;if(!f)return null;if(context?.section)return f.empty();const state=f.read(location);
+      const f=globalThis.RTFeedFilters;if(!f)return null;const state=f.read(location);
+      // Removed and History filter the list they have read; they have no sort of ours.
+      if(context?.section){state.sort=null;return state;}
       if(context?.view!=='search')return state;
       const p=new URLSearchParams(location.search),sort=p.get('rt_sort');
       state.sort=(context.list?['list','new','old']:searchSorts).includes(sort) && (sort!=='relevance' || context.q)?sort:null;
@@ -1636,13 +1885,40 @@
       if(!this.context?.section)return;const main=this.feed?.closest('main');if(!main)return;
       const protectedNode=node=>node===main || node.matches('aside,#right-sidebar-container') || node.closest('shreddit-feed,aside,[data-rt-ui]') || node.contains(this.feed) || node.contains(this.host) || node.querySelector('#profile-feed-tabgroup,h1,[data-testid="profile-display-name"]');
       const hidden=new Set(),hide=node=>{if(!node || protectedNode(node))return false;this.searchHidden ||= new Map();if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');hidden.add(node);return true;};
-      for(const node of main.querySelectorAll('create-post-entry-point-wrapper,shreddit-composer,[data-testid="create-post"],a[href$="/submit"],a[href$="/submit/"],a[href*="/submit?"],button[aria-label="Create post" i],rpl-dropdown:has(button[aria-label="Feed options"]),rpl-dropdown:has(button[data-rt-feed-trigger]),shreddit-sort-dropdown,shreddit-layout-switcher,[data-testid="feed-view-toggle"]'))hide(node);
+      for(const node of main.querySelectorAll('create-post-entry-point-wrapper,shreddit-composer,[data-testid="create-post"],a[href$="/submit"],a[href$="/submit/"],a[href*="/submit?"],button[aria-label="Create post" i],rpl-dropdown:has(button[aria-label="Feed options"]),rpl-dropdown:has(button[data-rt-feed-trigger]),shreddit-sort-dropdown:not([sort-event="layout-view-change"]),shreddit-layout-switcher,[data-testid="feed-view-toggle"]'))hide(node);
       // Remove empty wrapper space as well, without touching the profile heading, tab strip, sidebar or card actions.
       for(const start of [...hidden])for(let parent=start.parentElement;parent && !protectedNode(parent);parent=parent.parentElement){
         const text=[...parent.childNodes].some(n=>n.nodeType===3 && n.textContent.trim());
         if(text || ![...parent.children].every(child=>child.hidden || child.matches('script,style') || !child.childElementCount && !child.textContent.trim()))break;
         if(!hide(parent))break;
       }
+      // Reddit's lists keep a View (Card / Compact) pill in the row under the tabs (measured on Saved 2026-12-03:
+      // div.my-xs > shreddit-async-loader[bundlename=shreddit_sort_dropdown] > div.flex.h-xl > shreddit-layout-event-setter
+      // > shreddit-sort-dropdown[sort-event=layout-view-change]). The Hidden shell serves that row empty when Hidden is
+      // empty: a blank 48 px band and no pill. Fill it with Reddit's own dropdown, its links kept on this view; without
+      // the pill parts, hide the empty row instead.
+      if(this.context.list!=='removed')return;
+      const row=[...main.querySelectorAll('shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl')].find(node=>!protectedNode(node) && !node.closest('[data-rt-search-hidden]'));if(!row)return;
+      let pill=row.querySelector('shreddit-sort-dropdown[sort-event="layout-view-change"]');
+      if(!pill && !row.childElementCount){const setter=this.removedViewPill?.isConnected?null:this.buildViewPill();if(setter){row.append(setter);this.removedViewPill=setter;pill=setter.firstElementChild;}else if(!this.removedViewPill?.isConnected)hide(row.closest('div.my-xs') || row);}
+      for(const link of pill?.querySelectorAll('a[href]') || []){const url=new URL(link.getAttribute('href'),location.href);if(url.searchParams.get('rt_view')==='removed')continue;url.searchParams.set('rt_view','removed');link.setAttribute('href',url.pathname+url.search);}
+    }
+    // Reddit's View dropdown, in the markup Reddit serves on Saved (2026-12-03), for a list row Reddit left empty.
+    buildViewPill(){
+      const F=globalThis.RTFeedFilters;if(!F?.parsedElement || !F.svgIcon)return null;
+      const current=new URLSearchParams(location.search).get('feedViewType')==='compactView'?'compactView':'cardView';
+      const setter=F.parsedElement('shreddit-layout-event-setter'),dropdown=F.parsedElement('shreddit-sort-dropdown','nd:block nd:max-h-[32px] nd:h-xl nd:invisible nd:w-[54px]');
+      setter.setAttribute('cookie-domain','.reddit.com');setter.dataset.rtRemovedView='';
+      for(const [k,v] of Object.entries({'header-text':'View','button-aria-label':'View: '+(current==='compactView'?'Compact':'Card'),'selected-item-display-type':'icon','sort-event':'layout-view-change','telemetry-source':'layout_switch','tooltip-placement':'bottom'}))dropdown.setAttribute(k,v);
+      const selected=make('div');selected.slot='selected-item';selected.append(F.svgIcon(current==='compactView'?'classic':'card',16));
+      const tip=make('div','','Change post view');tip.slot='tooltip-content';const items=make('div');items.slot='dropdown-items';
+      for(const [value,label,icon] of [['cardView','Card','card'],['compactView','Compact','classic']]){
+        const on=value===current,data=make('data');data.value=value;const li=make('li','relative list-none mt-0');li.setAttribute('rpl','');li.setAttribute('role','presentation');if(on)li.setAttribute('rpl-selected','');
+        const a=make('a','flex justify-between relative px-md gap-xs text-secondary-plain '+(on?'bg-neutral-background-selected hover:bg-neutral-background-selected':'hover:text-secondary-plain-hover active:bg-interactive-pressed')+' hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-xs -outline-offset-1 no-underline');a.setAttribute('href','?feedViewType='+value);a.style.paddingInlineEnd='16px';
+        const lead=make('span','flex items-center gap-xs min-w-0 shrink'),box=make('span','flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4'),text=make('span','flex flex-col justify-center min-w-0 shrink py-[0.375rem]'),tail=make('span','flex items-center shrink-0');
+        box.append(F.svgIcon(icon,16));text.append(make('span','text-body-2',label),make('span','text-caption-1 text-secondary-plain-weak'));lead.append(box,text);tail.append(make('span','flex items-center justify-center h-lg'));a.append(lead,tail);li.append(a);data.append(li);items.append(data);
+      }
+      dropdown.append(selected,tip,items);setter.append(dropdown);return setter;
     }
     mountRemovedFeed(main){
       const native=main.querySelector('shreddit-feed:not([data-rt-ui])');if(!native && !document.querySelector('#profile-feed-tabgroup'))return null;
@@ -1665,7 +1941,10 @@
       return feed;
     }
     suppressSearchPage(){
-      if(!this.isSearch() || this.archiveOnly)return;
+      if(!this.isSearch() || this.archiveOnly || !this.feed)return;
+      for(const [node,hidden] of this.searchHidden || [])if(!node.isConnected){
+        node.hidden=hidden;node.removeAttribute('data-rt-search-hidden');this.searchHidden.delete(node);
+      }
       const hide=node=>{if(!node || node.matches('main,body,html,#search-results-page-tabgroup') || node.closest('[data-rt-ui],#search-results-page-tabgroup') || node.querySelector('[data-rt-ui],#search-results-page-tabgroup'))return;
         this.searchHidden ||= new Map();if(!this.searchHidden.has(node))this.searchHidden.set(node,node.hidden);node.hidden=true;node.setAttribute('data-rt-search-hidden','');};
       const main=this.feed.closest('main');
@@ -1675,7 +1954,15 @@
       if(switcher && !this.scopeSwitcher?.isConnected){const copy=switcher.cloneNode(true);copy.dataset.rtUi='search-scope-switcher';copy.removeAttribute('data-testid');this.feed.before(copy);this.scopeSwitcher=copy;}
       // Keep the feedback actions and border with the question. Only climb
       // through an isolated banner branch, never through other search content.
-      for(const el of main?.querySelectorAll('*') || [])if([...el.childNodes].some(n=>n.nodeType===3 && /did you find what you were looking for\?/i.test(n.textContent))){
+      const feedbackNodes=main && document.createTreeWalker(main,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+        acceptNode:node=>{
+          if(node.nodeType===1)return node.matches('[data-rt-ui],[data-rt-search-hidden],#search-results-page-tabgroup')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
+          return /did you find what you were looking for\?/i.test(node.data)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
+        }
+      });
+      const feedback=[];
+      while(feedbackNodes?.nextNode())feedback.push(feedbackNodes.currentNode.parentElement);
+      for(const el of feedback){
         let box=el.closest('div,section,aside') || el;
         while(box.parentElement && box.parentElement!==main){
           const parent=box.parentElement;
@@ -2106,9 +2393,28 @@
       const refresh=this.activityMenu?.querySelector('[data-rt-ui="activity-refresh"]');
       if(refresh){ui.divider();ui.row({label:label(refresh),icon:icon(refresh),onSelect:()=>refresh.click()});}
     }
+    /* Your own lists take the profile's Date, Post type and Community filters (docs/feed-controls-ux-plan.md §18), in a
+       Filter pill beside Reddit's View pill, the only control Reddit puts on them. Removed and History (ours) only choose
+       among the items their walk has read; Reddit's own lists are judged card by card (list-filters.js NativeList). */
+    syncSectionFilters(){
+      const L=globalThis.RTListFilters,f=globalThis.RTFeedFilters;if(!L || !f || !this.context?.section || !this.host?.isConnected)return;
+      const c=this.sectionFilters ||= new L.Controls({read:()=>this.rtFilters || f.empty(),apply:next=>this.setFilters(next),communities:()=>this.subredditCounts(),dateLabel:'Filter your list by date'});
+      if(this.rtChips!==c.chips){this.rtChips?.remove();this.rtChips=c.chips;}
+      const main=this.feed?.closest('main');
+      // A Filter pill left by the list this page showed before (Saved, Hidden…) is not this view's.
+      for(const stale of main?.querySelectorAll('[data-rt-ui="list-filters"],[data-rt-ui="list-filter-row"]') || [])if(!c.owns(stale) && !stale.contains(c.bar))stale.remove();
+      const row=L.viewRow(main);if(row)c.place(row);else c.place(null,{parent:this.host});
+      L.carryParams(main,this.rtFilters);
+    }
+    syncListFilters(feed){
+      const L=globalThis.RTListFilters;if(!L)return;
+      if(this.dead || !this.settings.postDiscovery || this.settingsPending || this.settingsError){this.listFilters?.detach();return;}
+      this.listFilters ||= new L.NativeList({reload:()=>this.reloadPage(),holdMs:this.outgoingHoldMs ?? 6000});
+      if(feed)this.listFilters.attach({feed,main:pageMain()});
+    }
     ensureActivityMenu(){
       if(this.context?.kind!=='profile' || !this.toolbar)return;
-      if(this.context.section){this.clearActivityMenu();this.syncRemovedChrome();return;}
+      if(this.context.section){this.clearActivityMenu();this.syncRemovedChrome();this.syncSectionFilters();return;}
       const main=this.feed?.closest('main'),dropdown=this.findDropdown(main);
       const menu=dropdown?.querySelector('.main-menu-container') || dropdown?.querySelector('rpl-menu');
       if(dropdown && this.controlsTarget?.isConnected && !this.controlsTarget.contains(dropdown)){this.controlsTarget.remove();this.controlsTarget=null;}
@@ -2403,6 +2709,7 @@
       this.rtSearch=location.search;const next=this.readFilters();if(!f.equal(next,this.rtFilters || f.empty()))this.setFilters(next,{write:false});
     }
     feedStart(){
+      const own=this.sectionFilters?.button,ownBox=own?.isConnected?own.getBoundingClientRect():null;if(ownBox && (ownBox.width || ownBox.height))return own;
       const button=this.activityDropdown?.isConnected?this.activityDropdown.querySelector(FEED_TRIGGER):null;
       const box=button?.getBoundingClientRect();
       return box && (box.width || box.height)?button:this.feed;
@@ -2434,10 +2741,14 @@
       });
     }
     setFilters(next,{write=true}={}){
-      const f=globalThis.RTFeedFilters;if(!f || this.context?.kind!=='profile' || this.context.section)return;
-      next=f.clone(next);next.subreddits=next.subreddits.slice(0,f.maxSubreddits);const prev=this.rtFilters || f.empty();if(f.equal(prev,next))return;
+      const f=globalThis.RTFeedFilters;if(!f || this.context?.kind!=='profile')return;
+      next=f.clone(next);next.subreddits=next.subreddits.slice(0,f.maxSubreddits);if(this.context.section)next.sort=null;const prev=this.rtFilters || f.empty();if(f.equal(prev,next))return;
+      // A section only chooses among what it has read (its walk has no date window); Removed's search reads its window again.
+      if(this.context.section){this.withFilterViewport(()=>{this.rtFilters=next;this.rtPred=null;if(write)f.write(next);this.rtSearch=location.search;this.renderOwnList();this.syncFilterMenu();});return;}
       if(this.isOwnList()){const dateChanged=this.context.list==='removed' && JSON.stringify(prev.date)!==JSON.stringify(next.date);this.rtFilters=next;this.rtPred=null;if(write){const url=new URL(location.href);for(const name of ['rt_date','rt_type','rt_sub','rt_sort'])url.searchParams.delete(name);for(const [name,value] of Object.entries(f.serialize(next)))url.searchParams.set(name,value);replaceUrl(url);}this.rtSearch=location.search;this.searchParkAt=this.searchParkKey();this.renderFilterChips();this.syncFilterMenu();if(dateChanged){this.generation=++generationSeq;for(const c of this.controllers)c.abort();this.controllers.clear();this.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null};this.loadOwnList();}else this.renderOwnList();return;}
       if(this.isSearch()){this.restartSearch(next,{write});return;}
+      // Cards released while filtering are gone from the page; only Reddit can bring them back.
+      if(this.releasedNative){this.releasedNative=0;f.write(next);this.reloadPage();return;}
       this.withFilterViewport(()=>{
         this.rtFilters=next;this.rtPred=null;if(write){f.write(next);}this.rtSearch=location.search;
         this.applyFilters(prev);
@@ -2470,7 +2781,7 @@
     }
     placeFilterChips(){
       this.relabelTrigger();
-      const chips=this.rtChips;if(!chips)return;
+      const chips=this.rtChips;if(!chips || this.sectionFilters?.chips===chips)return;
       for(const stale of document.querySelectorAll('[data-rt-ui="filter-chips"]'))if(stale!==chips)stale.remove();
       if(this.isSearch() && this.controlsTarget?.isConnected){const row=this.controlsTarget;row.className='flex items-center gap-xs my-md';if(chips.parentNode!==row)row.append(chips);chips.dataset.rtRail='true';return;}
       const up=node=>{const root=node.getRootNode();return node.parentNode===root && root!==document?root.host:node.parentElement;};
@@ -2483,7 +2794,9 @@
       delete chips.dataset.rtRail;if(this.host && chips.parentNode!==this.host)this.host.prepend(chips);
     }
     renderFilterChips(){
-      const f=globalThis.RTFeedFilters;if(!f || !this.rtChips)return;this.placeFilterChips();
+      const f=globalThis.RTFeedFilters;if(!f || !this.rtChips)return;
+      if(this.sectionFilters?.chips===this.rtChips){this.sectionFilters.sync();return;}
+      this.placeFilterChips();
       const shown={...(this.rtFilters || f.empty())};if(!this.oldSort())shown.sort=null;
       f.renderChips(this.rtChips,shown,{make,glyph,onChange:next=>this.setFilters(shown.sort?next:{...next,sort:this.rtFilters?.sort ?? null})});
       f.fitRail?.(this.rtChips,{badgeFor:this.activityDropdown?.querySelector?.(FEED_TRIGGER) || null});
@@ -2656,11 +2969,13 @@
       this.renderSubredditOptions();
     }
     renderSubredditOptions(){
+      this.sectionFilters?.refreshCommunities();
       const m=this.rtMenu,f=globalThis.RTFeedFilters;if(!m?.sub || !f)return;
       const {source,entries}=this.subredditCounts();
       m.sub.panel.render({entries,picked:this.rtFilters?.subreddits || [],source});
     }
     syncFilterMenu(){
+      if(this.sectionFilters){this.sectionFilters.sync();globalThis.RTListFilters?.carryParams(this.feed?.closest('main'),this.rtFilters);}
       const m=this.rtMenu,f=globalThis.RTFeedFilters;if(!m || !f)return;const state=this.rtFilters || f.empty(),fx=m.fx;
       const set=(el,on)=>el && f.markChecked(fx,el,on);
       set(m.date.get('any'),!state.date);for(const preset of [...(this.isSearch()?[{id:'hour'}]:[]),...f.presets])set(m.date.get(preset.id),state.date?.preset===preset.id);set(m.date.get('custom'),Boolean(state.date && !state.date.preset));
@@ -2751,8 +3066,13 @@
       if(this.isOwnList())return;
       if(this.isSearch() || this.context?.kind!=='profile' || !this.settings.archiveDiscovery || !this.settings.restoreDeletedContent || this.archiveOnly || this.recoveryTimer || this.recoveryActive || this.sourceRetries?.get('recovery')?.timer)return;
       const candidates=new Map();
-      for(const post of this.renderedPosts || [])if(this.recoveryInView(this.nodes.get(itemKey(post))) && ['deleted','removed'].includes(this.verifiedStatus(post,this.nodes.get(itemKey(post))?.querySelector('shreddit-post,shreddit-profile-comment'))) && !post.archivedBody && !this.archived.has(itemKey(post)) && !this.recoveryChecked.has(post.fullname))candidates.set(post.fullname,{id:post.id,node:this.nodes.get(itemKey(post)),kind:post.kind==='comment'?'comment':'post',status:this.verifiedStatus(post,this.nodes.get(itemKey(post))?.querySelector('shreddit-post,shreddit-profile-comment'))});
-      for(const entry of this.nativeEntries()){const original=this.virtualOriginal(entry.node),native=original.matches('shreddit-post,shreddit-profile-comment')?original:original.querySelector('shreddit-post,shreddit-profile-comment'),kind=native?.matches('shreddit-profile-comment')?'comment':'post',status=this.verifiedStatus({fullname:entry.fullname,kind,status:'unknown'},native);if(this.recoveryInView(entry.node) && ['deleted','removed'].includes(status) && !this.recoveryChecked.has(entry.fullname) && !this.archived.has(kind==='comment'?entry.fullname:entry.fullname?.replace(/^t3_/,'')))candidates.set(entry.fullname,{id:entry.fullname?.replace(/^t[13]_/,''),kind,status,node:entry.node});}
+      for(const post of this.renderedPosts || []){
+        const key=itemKey(post);
+        if(post.archivedBody || this.archived.has(key) || this.recoveryChecked.has(post.fullname))continue;
+        const node=this.nodes.get(key),status=this.verifiedStatus(post,node?.querySelector('shreddit-post,shreddit-profile-comment'));
+        if(['deleted','removed'].includes(status) && this.recoveryInView(node))candidates.set(post.fullname,{id:post.id,node,kind:post.kind==='comment'?'comment':'post',status});
+      }
+      for(const entry of this.nativeEntries()){const original=this.virtualOriginal(entry.node),native=original.matches('shreddit-post,shreddit-profile-comment')?original:original.querySelector('shreddit-post,shreddit-profile-comment'),kind=native?.matches('shreddit-profile-comment')?'comment':'post',status=this.verifiedStatus({fullname:entry.fullname,kind,status:'unknown'},native);if(['deleted','removed'].includes(status) && !this.recoveryChecked.has(entry.fullname) && !this.archived.has(kind==='comment'?entry.fullname:entry.fullname?.replace(/^t3_/,'')) && this.recoveryInView(entry.node))candidates.set(entry.fullname,{id:entry.fullname?.replace(/^t[13]_/,''),kind,status,node:entry.node});}
       if(!candidates.size)return;
       const generation=this.generation,context=this.context;this.recoveryTimer=setTimeout(async()=>{this.recoveryTimer=null;if(generation!==this.generation)return;this.recoveryActive=true;this.updateProfileLoading();
         const current=()=>generation===this.generation && pageRoute()?.key===context.key && this.settings.archiveDiscovery && this.settings.restoreDeletedContent;
@@ -2795,7 +3115,7 @@
     observeFeedPresentation(){
       if(this.feedPresentationObserver || !this.feed)return;const feed=this.feed;
       this.feedPresentationObserver=new MutationObserver(records=>{
-        if(this.feed!==feed)return;this.trackVirtualization(records);if(this.context?.key!==pageRoute()?.key){this.scan();return;}
+        if(this.feed!==feed)return;this.notePageArrival(records);this.trackVirtualization(records);if(this.context?.key!==pageRoute()?.key){this.scan();return;}
         // Scrolling swaps cards for placeholders constantly. Those swaps carry our
         // state over in trackVirtualization, so they need no reconciliation pass.
         const swap=r=>r.type==='childList' && r.addedNodes.length===1 && r.removedNodes.length===1 && [r.addedNodes[0],r.removedNodes[0]].some(n=>n.nodeType===1 && n.matches('.virtualized-placeholder'));
@@ -2808,13 +3128,43 @@
       });
       this.feedPresentationObserver.observe(feed,{childList:true,subtree:true,attributes:true,attributeFilter:['item-state','deleted','removed','hidden','data-feed-element-id','comment-id','id','created-timestamp']});
     }
+    // While a filter hides Reddit's cards, its pager is paced (RTFeedFilters.createPagerPacer): seen here, in the same
+    // mutation callback that delivers a page, before Reddit's observer can see the next pager.
+    pacingActive(){return this.context?.kind==='profile' && !this.isSearch() && !this.isOwnList() && !this.context.section && !this.oldSort() && (this.rtActive() || this.activityFilter!=='all') && Boolean(this.feed?.isConnected);}
+    notePageArrival(records){
+      const f=globalThis.RTFeedFilters;if(!f?.createPagerPacer)return;
+      this.pagerPacer ||= f.createPagerPacer({scope:()=>this.feed,active:()=>this.pacingActive()});
+      const seen=this.seenPages ||= new WeakSet();let arrived=false;
+      for(const record of records)for(const node of record.addedNodes){
+        if(node.nodeType!==1 || seen.has(node) || node.closest?.('[data-rt-ui]') || !node.matches('faceplate-batch,faceplate-partial[slot="load-after"]'))continue;
+        seen.add(node);if(record.removedNodes.length!==1)arrived=true;
+      }
+      if(arrived)this.pagerPacer.page();
+    }
     filterNativeEntries(entries){
+      const paced=this.pacingActive();if(paced!==this.pacedOn){this.pacedOn=paced;this.pagerPacer?.sync();}
       const rt=this.rtActive(),predicate=rt?this.rtPredicate():null,old=this.oldSort(),activity=this.activityFilter!=='all';
       for(const entry of entries){const node=entry.node,original=this.virtualOriginal(node),native=original.matches('shreddit-post,shreddit-profile-comment')?original:original.querySelector('shreddit-post,shreddit-profile-comment'),kind=native?.matches('shreddit-profile-comment')?'comment':'post',post={fullname:entry.fullname,kind,status:'unknown',source:'reddit'};
         if(!activity && !rt){if(this.filteredNative.has(node)){const hidden=this.filteredNative.get(node);node.hidden=hidden;if(original!==node)original.hidden=hidden;this.filteredNative.delete(node);}node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');if(original!==node){original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}continue;}if(!this.filteredNative.has(node))this.filteredNative.set(node,node.hidden);
         // Old replaces the feed with the archive's list; date, type and subreddit hide what does not match.
         let hidden=activity && (this.activityFilter==='hidden' || !['deleted','removed'].includes(this.verifiedStatus(post,native)));if(!hidden && rt)hidden=old || !predicate(this.nativeItem(native,entry));
         if(node.hidden!==hidden)node.hidden=hidden;node.toggleAttribute('data-rt-filter-hidden',hidden);node.toggleAttribute('data-rt-activity-match',activity && !hidden);if(original!==node){original.toggleAttribute('data-rt-filter-hidden',hidden);original.toggleAttribute('data-rt-activity-match',activity && !hidden);}}
+      if(rt && !activity && !old)this.releaseHiddenNative(entries);
+    }
+    /* A sparse filter hides most of what Reddit loads, and hidden cards take no space, so Reddit keeps loading: each
+       comment kept costs about 950 nodes. Only the newest nativeKeepLimit filtered-out cards stay; older ones leave the
+       page with their rule (nothing shifts: they had no height). Changing the filter after a release reloads once, as
+       the subreddit feed does, because those cards are gone. Cards Reddit has virtualized, the card holding focus and
+       the pager Reddit continues from are never touched. */
+    reloadPage(){location.reload();}
+    releaseHiddenNative(entries){
+      const limit=this.nativeKeepLimit ?? 15,continuation=this.nativeContinuation(),active=document.activeElement;
+      const hidden=entries.filter(({node})=>node.isConnected && this.virtualOriginal(node)===node && node.hasAttribute('data-rt-filter-hidden') && node!==continuation && !node.contains(continuation) && !node.contains(active));
+      if(hidden.length<=limit)return;
+      for(const {node} of hidden.slice(0,hidden.length-limit)){
+        const rule=node.nextElementSibling;if(rule?.matches('hr.border-0.border-b-sm.border-solid.border-b-neutral-border-weak'))rule.remove();
+        node.remove();this.filteredNative.delete(node);this.releasedNative=(this.releasedNative || 0)+1;
+      }
     }
     updateArchiveSummary(){if(!this.archiveStats)return;const posts=this.renderedPosts || [],times=posts.map(p=>p.created),date=value=>new Date(value*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});const set=(key,value)=>{if(this.archiveStats[key].textContent!==value)this.archiveStats[key].textContent=value;if(this.mobileArchiveStats?.[key] && this.mobileArchiveStats[key].textContent!==value)this.mobileArchiveStats[key].textContent=value;};set('posts',String(posts.filter(p=>p.kind!=='comment').length));set('comments',String(posts.filter(p=>p.kind==='comment').length));set('oldest',times.length?date(Math.min(...times)):'—');set('newest',times.length?date(Math.max(...times)):'—');}
     retrySettings(){this.reset();return this.loadSettings();}
@@ -2898,16 +3248,26 @@
     nativeEntries(){
       if(!this.feed)return [];
       this.flushVirtualization();
-      const entries=[];
+      // Reddit appends each later profile page as one faceplate-batch of about 25 cards (measured 2026-12-03). Every
+      // card in it is its own entry: judging a batch by its first card let a filter show 24 other cards with it, or
+      // hide matching ones. `top` is the feed child that holds the card, the only valid anchor for our own nodes.
+      const entries=[],cache=this.entryFacts ||= new WeakMap();
+      const add=(slot,top)=>{
+        const node=this.virtualOriginal(slot);
+        if(node.hasAttribute('data-rt-ui'))return;
+        const content=node.matches('shreddit-post,shreddit-profile-comment')?node:node.querySelector('shreddit-post,shreddit-profile-comment');
+        if(!content)return;
+        // Attributes are cheap to read; a comment card has no date attribute, and the search inside it for its time
+        // runs on every feed mutation, so the time found there is kept (WeakMap: it goes with the card).
+        const fullname=content.getAttribute('comment-id') || content.getAttribute('data-feed-element-id') || content.id,stamp=content.getAttribute('created-timestamp');
+        let timestamp=stamp?Date.parse(stamp)/1000:cache.get(content);if(timestamp===undefined){timestamp=Date.parse(content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts'))/1000;if(Number.isFinite(timestamp))cache.set(content,timestamp);}
+        const rawScore=content.getAttribute('score') ?? content.querySelector('shreddit-comment-action-row[score]')?.getAttribute('score') ?? content.querySelector('faceplate-number[number]')?.getAttribute('number');
+        entries.push({node:slot,top,fullname,timestamp,score:rawScore==null?NaN:Number(rawScore),pinned:content.hasAttribute('stickied')});
+      };
       for(const slot of elementChildren(this.feed)){
         const node=this.virtualOriginal(slot);
-        if(node.hasAttribute('data-rt-ui'))continue;
-        const content=node.matches('shreddit-post,shreddit-profile-comment')?node:node.querySelector('shreddit-post,shreddit-profile-comment');
-        if(!content)continue;
-        const fullname=content.getAttribute('comment-id') || content.getAttribute('data-feed-element-id') || content.id;
-        const timestamp=Date.parse(content.getAttribute('created-timestamp') || content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts'))/1000;
-        const rawScore=content.getAttribute('score') ?? content.querySelector('shreddit-comment-action-row[score]')?.getAttribute('score') ?? content.querySelector('faceplate-number[number]')?.getAttribute('number');
-        entries.push({node:slot,fullname,timestamp,score:rawScore==null?NaN:Number(rawScore),pinned:content.hasAttribute('stickied')});
+        if(node.localName==='faceplate-batch'){for(const child of elementChildren(node))add(child,slot);continue;}
+        add(slot,slot);
       }
       return entries;
     }
@@ -2972,6 +3332,7 @@
       this.syncNativeOrder(entries);
       const continuation=this.nativeContinuation();
       const horizon=this.freeMerge()?-Infinity:continuation && sort!=='hot'?(normal.length?normal.reduce((min,entry)=>Math.min(min,sort==='top'?entry.score:Math.floor(entry.timestamp)),Infinity):sort==='new'?Infinity:-Infinity):-Infinity;
+      this.updateNativeReach(continuation,normal);
       const nativeTail=continuation?(()=>{let n=continuation;while(n.parentElement && n.parentElement!==this.feed)n=n.parentElement;return n.parentElement===this.feed?n:null;})():null;
       // Our sentinel is also a real tail. Using null here appended stable
       // cards past it on every scan, then moved the sentinel back again. Those
@@ -2984,7 +3345,7 @@
       const insertionPoints=[];
       if(!oldMode)for(const entry of normal){
         const value=sort==='top'?entry.score:sort==='hot'?-rank.get(entry.fullname):entry.timestamp;
-        if(value<(insertionPoints.at(-1)?.value ?? Infinity))insertionPoints.push({node:entry.node,value});
+        if(value<(insertionPoints.at(-1)?.value ?? Infinity))insertionPoints.push({node:entry.top,value});
       }
       for(const post of this.renderedPosts || []){
         const node=this.nodes.get(itemKey(post));if(!node)continue;
@@ -3057,9 +3418,20 @@
       this.status.textContent=text;this.status.dataset.error=String(error);
     }
     async request(parameters){const controller=new AbortController(),identity=parameters.action==='own-list-identity';let started=Date.now(),timeoutRetries=0,responseRetries=0;if(identity)this.ownIdentityController=controller;else this.controllers.add(controller);try{
+      const removalWalk=this.context?.list==='removed' && this.listState && !this.listState.storeOpen &&
+        ['own-list','removal-public','removal-public-profile'].includes(parameters.action);
+      const checker=removalWalk?this.removalChecker?.():null,walkState=this.listState;
+      const onPause=grant=>{
+        if(this.listState!==walkState || controller.signal.aborted)return;
+        walkState.pausedReads=Math.max(0,(walkState.pausedReads || 0)+(grant?1:-1));walkState.walkPaused=walkState.pausedReads?grant || walkState.walkPaused:null;
+        this.summarizeOwnList();this.updateProfileLoading();
+      };
       for(;;){
         if(Date.now()-started>=10000)throw Error('Reddit requests are paused. Please try again shortly.');
-        let result;try{result=await this.reddit(parameters,controller.signal);}catch(error){
+        let result;try{
+          if(checker?.itemRead){result=await checker.itemRead(parameters,{signal:controller.signal,manual:true,wait:true,read:this.reddit,onPause});started=Date.now();}
+          else result=await this.reddit(parameters,controller.signal);
+        }catch(error){
           // A continuation can receive transient HTML without search markup.
           // Retry that cursor once, never treating it as history exhaustion.
           if(parameters.action==='profile' && !controller.signal.aborted && timeoutRetries<1 && /^(Reddit request timed out\. Try again\.|Public posts took too long to load\. Try again\.)$/.test(error.message)){timeoutRetries++;started=Date.now();continue;}
@@ -3392,8 +3764,8 @@
       if(this.isOwnList()){
         // The list is read in one go; its cards are then drawn by Reddit two or three at a time, and stay undrawn until
         // ready. Until the first one shows, the page is still loading.
-        const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && ['ready','failed'].includes(node.dataset.rtNativeState));
-        const hidden=!this.listState?.loading && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
+        const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && !node.hasAttribute('data-rt-order-pending') && ['ready','failed'].includes(node.dataset.rtNativeState));
+        const top=this.syncRemovedTopLoader(),hidden=top || (!this.listState?.loading || this.listState.walkPaused) && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
       if(!this.feed || !this.loading)return;
       const pending=this.batchedProfile && this.pendingProfilePosts().length>0,more=this.hasMoreProfile();
       const paused=this.nativeBatch.blocked || (this.batchAutoPaused || this.primaryFailure()) && !pending && !this.activeProfileBatch;
@@ -3458,7 +3830,7 @@
       // content behind a whole-page barrier or reorder the feed on completion.
       // Native cards already on screen before this publish; only insertions above
       // one of them are animated.
-      const shown=new Set(this.nativeEntries().filter(e=>!e.node.hidden && !e.node.hasAttribute('data-rt-order-pending') && !e.node.hasAttribute('data-rt-filter-hidden')).map(e=>e.node));
+      const shown=new Set(this.nativeEntries().filter(e=>!e.node.hidden && !e.node.hasAttribute('data-rt-order-pending') && !e.node.hasAttribute('data-rt-filter-hidden')).map(e=>e.top));
       const entering=group.nodes.splice(0,ready);for(const node of entering)this.publishedCards.add(node.dataset.key);
       if(!group.nodes.length){group.enriching=true;this.activeProfileBatch=null;const current=()=>group.generation===this.generation && pageRoute()?.key===this.context?.key && this.host?.isConnected;this.replyEnrichment=Promise.resolve(this.replyEnrichment).catch(()=>{}).then(()=>current()?this.enrichReplyContexts(group.posts,current):undefined);}
       const staging=this.profileHandoff?.stage;
@@ -3490,13 +3862,32 @@
     }
     // One compact state pill with its evidence as the tooltip (spec §3, U1/U2).
     // A removal is one red ban icon, like the status icons of profile search; its wording is in the tooltip (spec §27).
-    removalPill(removal){
-      const pill=make('span','rt-removal-pill rt-post-indicator');pill.dataset.rtRemoval=removal.state;pill.dataset.rtConfidence=removal.confidence;pill.dataset.state=removal.state==='deleted'?'deleted':'removed';
-      const label=removal.label+(removal.flags?.includes('deleted-later')?', then deleted by you':removal.flags?.includes('gone')?', no longer on your profile':'')+(removal.confidence==='likely' && removal.state!=='removed-unknown'?' (likely)':''),why=[removal.why,removal.flags.includes('locked')?'Locked: no new replies.':'',removal.flags.includes('approved-after-auto')?'Approved after an automatic removal.':''].filter(Boolean).join(' ');
-      pill.dataset.rtLabel=label;pill.setAttribute('role','img');pill.setAttribute('aria-label',label+(why?'. '+why:''));pill.title=label+(why?'\n'+why:'');pill.tabIndex=0;
+    removalPill(removal,post=null){
+      const pill=make('span','rt-removal-pill rt-post-indicator');pill.dataset.rtRemoval=post?.approved?'approved':removal.state;pill.dataset.rtConfidence=removal.confidence;pill.dataset.state=removal.state==='deleted'?'deleted':post?.approved?'approved':'removed';
+      const label=post?.approved?'Approved — no longer removed':removal.label+(removal.flags?.includes('deleted-later')?', then deleted by you':removal.flags?.includes('gone')?', no longer on your profile':'')+(removal.confidence==='likely' && removal.state!=='removed-unknown'?' (likely)':''),why=post?.approved?'A fresh signed-out check shows it again.':[removal.why,removal.flags.includes('locked')?'Locked: no new replies.':'',removal.flags.includes('approved-after-auto')?'Approved after an automatic removal.':''].filter(Boolean).join(' ');
+      // How old the result is (spec §35): "checked 3 h ago"; a failed recheck keeps the old result and says so.
+      const ago=globalThis.RTRemovalModel?.checkedAgo,age=post?.checking?'Checking now…':post?.checkedAt && ago?ago(post.checkedAt)+(post.checkFailedAt>post.checkedAt?' (the latest check failed)':''):'';
+      if(post?.checking){pill.dataset.rtChecking='';pill.setAttribute('aria-busy','true');}
+      pill.dataset.rtLabel=label;pill.setAttribute('role','img');pill.setAttribute('aria-label',label+(why?'. '+why:'')+(age?'. '+age:''));pill.title=label+(why?'\n'+why:'')+(age?'\n'+age:'');pill.tabIndex=0;
       pill.append(glyph(removal.state==='deleted'?'deleted':'removed'));return pill;
     }
+    // How far down Reddit's own New feed has paged: the oldest native date while a next page exists, -Infinity once
+    // it ended. A pager swap can leave no continuation for a moment, so its loss counts only after 1.5 s.
+    updateNativeReach(continuation,normal){
+      if(this.context?.sort!=='new' || this.isSearch() || this.context.section){this.nativeReach=-Infinity;return;}
+      const now=Date.now();let reach;
+      if(continuation){this.continuationSeenAt=now;reach=normal.reduce((min,entry)=>Math.min(min,Math.floor(entry.timestamp)),Infinity);}
+      else if(now-(this.continuationSeenAt ?? -Infinity)<1500){reach=this.nativeReach ?? Infinity;this.scheduleGate(1600);}
+      else reach=-Infinity;
+      if(reach===this.nativeReach)return;this.nativeReach=reach;
+      // Relabel only the cards on screen; the label changes once per native page, not per mutation.
+      for(const post of this.renderedPosts || []){const node=this.nodes.get(itemKey(post));if(node && !node.hidden && node.dataset.rtNativeState==='ready')this.decorateNative(post,node);}
+    }
+    // With a filter on New, archive and search matches show before Reddit's own feed has paged down to their date.
+    // Until it has, nothing says the profile leaves them out, so they get a source label, not "Not shown" (eye-slash).
+    notReachedYet(post){return !['deleted','removed'].includes(post.status) && (post.source!=='arctic-shift' || post.status==='available') && this.context?.kind==='profile' && !this.isSearch() && !this.context.section && Number(post.created)<(this.nativeReach ?? -Infinity);}
     indicator(post){
+      if(this.notReachedYet(post)){const label=(post.source==='arctic-shift'?'Arctic Shift snapshot':'Found through public Reddit search')+' · Reddit’s profile feed hasn’t loaded this far yet',badge=make('span','rt-post-indicator');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.title=label;badge.dataset.state='pending';badge.append(glyph(post.source==='arctic-shift'?'archive':'search'));return badge;}
       const removed=['deleted','removed'].includes(post.status),label=removed?`${post.status==='deleted'?'Deleted':'Removed'} on Reddit`:post.source==='arctic-shift'?(post.status==='available'?(this.isSearch()?'Not shown in Reddit’s loaded search results · Available on Reddit · Arctic Shift snapshot':'Not shown in this profile feed · Available on Reddit · Arctic Shift snapshot'):'Arctic Shift snapshot · Current Reddit status unknown'):'Not shown in this profile feed · Found through public Reddit search';
       const badge=make('span','rt-post-indicator');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.title=label;badge.dataset.state=post.status;// One icon per real state: trash (deleted), ban (removed by moderators),
       // eye-slash (available but hidden from the profile). Archive-only items
@@ -3824,6 +4215,8 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       // The native feed/continuation can render a linear progress track as
       // well as its Snoo halo. Keep only the halo; never style card/media roots.
       const loaders=this.shellQuery('shreddit-feed-page-loading',{deep:true}),own=this.loading?.querySelector('shreddit-feed-page-loading');
+      // Reddit discards a loader once its page arrives; forget our style with it, or each page leaves one behind.
+      for(const style of this.nativeLoadingStyles)if(!style.isConnected && style.dataset.rtUi==='loading-style')this.nativeLoadingStyles.delete(style);
       for(const root of [feed.shadowRoot,...(own?[...loaders,own]:loaders).map(node=>node.shadowRoot)].filter(Boolean)){
         if([...this.nativeLoadingStyles].some(style=>style.parentNode===root))continue;
         const style=make('style');style.dataset.rtUi='loading-style';style.textContent='faceplate-progress,progress{display:none!important}';root.append(style);this.nativeLoadingStyles.add(style);
@@ -3834,9 +4227,10 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
         // Viewport preservation writes and restores these inline feed styles.
         // Observing our own transaction would enqueue another transaction in
         // every mutation microtask and starve rendering/input indefinitely.
-        if(this.loading && records.some(r=>!(r.type==='attributes' && r.attributeName==='style' && r.target===feed) && !this.ownsMutation(r)))this.updateProfileLoading();
+        if(this.loading && records.some(r=>!this.ownsMutation(r) &&
+          !(r.type==='attributes' && r.target===feed && r.attributeName==='style')))this.updateProfileLoading();
       });
-      for(const root of roots)this.nativeLoadingObserver.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','style']});
+      for(const root of roots)this.nativeLoadingObserver.observe(root,{childList:true,subtree:root!==feed,attributes:true,attributeFilter:['hidden','class','style']});
     }
     nativeFeedLoading(){
       const visible=node=>{
@@ -3914,7 +4308,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
           const retry=button('Retry',()=>{this.nativeRetries.delete(node);node.dataset.rtNativeState='idle';this.queueNative(node);});retry.className='button button-small button-bordered';retry.title=error?.message || 'Reddit could not load this card.';fallback.append(retry);node.append(fallback);this.ensureCardRule(node);
         }).finally(()=>{batch.active--;
           // A render from a parked or replaced view must not reconcile the current one.
-          if(batch!==this.nativeBatch)return;this.reconcileFeed();this.drainNative(batch);this.updateProfileLoading();});
+          if(batch!==this.nativeBatch)return;this.reconcileFeed();this.revealRemovedPrefix();this.drainNative(batch);this.updateProfileLoading();});
       }
     }
     forgetRecoveredBodies(){this.replyPatches=new Map();this.recoveredTitles=new Map();this.recoveredMedia=new Set();this.recoveredBodies=new Map();this.nativeDecorations=new Set();}
@@ -4013,7 +4407,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       if(this.context.section){
         this.repairReplyInfo(post,native);node.querySelector('[data-rt-source]')?.remove();for(const pill of node.querySelectorAll('.rt-removal-pill'))pill.remove();
         // One icon, right after the time, as profile search places its status icons.
-        if(post.removal){const pill=this.removalPill(post.removal),time=native.querySelector('faceplate-timeago');if(time)time.after(pill);else (native.querySelector('[slot="commentMeta"],[slot="credit-bar"]') || native).append(pill);}return;
+        if(post.removal){const pill=this.removalPill(post.removal,post),time=native.querySelector('faceplate-timeago');if(time)time.after(pill);else (native.querySelector('[slot="commentMeta"],[slot="credit-bar"]') || native).append(pill);}return;
       }
       // Public cards in the blocked view and native search results do not need
       // a hidden-activity label. Keep status cues for archived or removed items.
@@ -4071,7 +4465,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       else if(hasText)note.append(this.snapshot(archived.body));else note.append(make('p','rt-post-source','The archive has no original text for this post.'));
       this.results.append(note);this.setStatus(live?`${live.status==='deleted'?'Deleted':'Removed'} on Reddit · Separate archived snapshot`:'Archived snapshot · Current Reddit status unknown');
     });}
-    destroy(){this.dead=true;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
+    destroy(){this.dead=true;if(this.onOwnListLink)window.removeEventListener('click',this.onOwnListLink,true);this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
       // An orphaned script can no longer reach its extension's APIs.
       try{globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);}catch{}try{globalThis.chrome?.storage?.onChanged?.removeListener?.(this.onSettings);}catch{}
       document.documentElement.removeAttribute('data-rt-smooth-feed');window.removeEventListener('popstate',this.onRoute);if(this.onUserScroll)window.removeEventListener('scroll',this.onUserScroll);if(this.onFeedClick)document.removeEventListener('click',this.onFeedClick,true);clearTimeout(this.scrollDeferTimer);document.removeEventListener('reddit:route',this.onRoute);document.removeEventListener('keydown',this.onEmptyProfileSearch,true);this.reset({retainNavigation:false});globalThis.RTProfileNoticeGuard?.setEnabled(false);document.documentElement.removeAttribute('data-rt-profile-discovery');}

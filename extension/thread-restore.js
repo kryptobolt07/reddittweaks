@@ -37,18 +37,22 @@
   // moves when it resolves. Only ever removed to show the restored author or Reddit's plain [deleted].
   const pendingAuthor='data-rt-author-pending';
   const unmarkAuthor=label=>label?.removeAttribute(pendingAuthor);
-  async function readSettings(){return (await send({action:'get-settings'})).settings;}
+  async function readSettings(){return (await (globalThis.RTCore?.settings.getResponse() || send({action:'get-settings'}))).settings;}
   const signedIn=()=>{const app=document.querySelector('shreddit-app');return Boolean(app && app.getAttribute('user-logged-in')!=='false' && (app.getAttribute('user-logged-in')==='true' || app.hasAttribute('logged-in-user-id')));};
   // An account that blocked the reader looks deleted on a post page; Reddit's signed-out view shows it.
   const blockedLabel=author=>'u/'+author+' has blocked you · Shown from Reddit’s signed-out view';
   class ThreadRestore {
     constructor({archive=send,reddit=(...args)=>globalThis.RTPostDiscovery?.redditRead?.(...args),settings=readSettings,observe=true,retryMs=15000,pendingMs=5000}={}){
-      this.reddit=reddit;this.avatars=new Map();this.sharePatches=new Map();this.shareComments=new WeakSet();this.retryAt=0;this.archive=archive;this.retryMs=retryMs;this.settings=null;this.postId='';this.patches=new Map();this.requested=new Set();this.queue=new Set();this.attempts=new Map();this.timer=null;this.pendingMs=pendingMs;this.records=new Map();this.done=new Set();this.shown=new Set();this.holdTimers=new Set();this.timed=new WeakSet();this.checked=new WeakSet();this.postAuthors=new Map();this.signedOutQueue=new Set();this.signedOutAsked=new Set();this.signedOutPending=new Set();
+      this.reddit=reddit;this.avatars=new Map();this.sharePatches=new M.WeakElementMap();this.shareComments=new WeakSet();this.sharePatched=new WeakSet();this.retryAt=0;this.archive=archive;this.retryMs=retryMs;this.settings=null;this.postId='';this.patches=new M.WeakElementMap();this.requested=new Set();this.queue=new Set();this.attempts=new Map();this.timer=null;this.pendingMs=pendingMs;this.records=new Map();this.done=new Set();this.shown=new Set();this.holdTimers=new Set();this.timed=new WeakSet();this.checked=new WeakSet();this.postAuthors=new Map();this.signedOutQueue=new Set();this.signedOutAsked=new Set();this.signedOutPending=new Set();
+      this.observe=observe;
       if(observe){
         // Only added elements can bring new comments or a new post.
-        this.observer=new MutationObserver(records=>{if(records.some(r=>r.type==='attributes'?(r.target.matches('shreddit-post') || r.attributeName==='data-rt-community-filtered'):!this.ownsMutation(r) && [...r.addedNodes].some(node=>node.nodeType===1)))this.schedule();});
-        this.observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['author','is-author-deleted','data-rt-community-filtered']});
-        this.onRoute=()=>this.schedule();window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);
+        this.observer=new MutationObserver(records=>{
+          if(records.some(r=>r.type==='attributes' ||
+            !this.ownsMutation(r) && r.addedNodes.length && [...r.addedNodes].some(node=>node.nodeType===1)))this.schedule();
+        });
+        this.onRoute=()=>{this.syncObserver();this.schedule();};
+        window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);
         this.onMessage=(message,sender)=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && sender?.id===chrome.runtime.id)this.setSettings(message.settings);};chrome.runtime.onMessage?.addListener(this.onMessage);
       }
       this.ready=Promise.resolve().then(settings).then(value=>this.setSettings(value),()=>this.setSettings(null));
@@ -58,7 +62,15 @@
       // Off while the archive stays on: what the signed-out view showed goes back, and the archive is asked afresh.
       if(signedOut && !this.signedOutEnabled() && this.active()){this.restoreAll();this.requested.clear();this.attempts.clear();this.signedOutPending.clear();this.signedOutQueue.clear();this.signedOutAsked.clear();this.postState=null;}
       if(!this.active()){this.restoreAll();this.requested.clear();this.queue.clear();this.postAuthors.clear();this.signedOutQueue.clear();this.signedOutAsked.clear();}
-      this.syncRootFlag();this.scan();
+      this.syncObserver();this.syncRootFlag();this.scan();
+    }
+    syncObserver(){
+      if(!this.observe)return;
+      const active=Boolean(this.active() && (postIdOf() || this.enabled() && M.filteredCommunity(new URL(location.href))));
+      if(active===this.observing)return;
+      this.observing=active;
+      if(active)this.observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['author','is-author-deleted','user-logged-in','logged-in-user-id','data-rt-community-filtered']});
+      else{this.observer.disconnect();clearTimeout(this.timer);this.timer=null;}
     }
     // Lets CSS show a skeleton (instead of Reddit's removal title) before scripts finish.
     syncRootFlag(){if(globalThis.RTProfileNoticeGuard?.setRestoreEnabled)RTProfileNoticeGuard.setRestoreEnabled(this.active());else document.documentElement.toggleAttribute('data-rt-restore',this.active() && Boolean(postIdOf()));}
@@ -72,7 +84,7 @@
       if(this.enabled()){this.queue.add(id);return true;}
       return false;
     }
-    ownsMutation(record){return [...record.addedNodes,...record.removedNodes].every(node=>node.nodeType===1 && (node.dataset?.rtRecoveredText || node.dataset?.rtSource)) && record.addedNodes.length+record.removedNodes.length>0;}
+    ownsMutation(record){return [...record.addedNodes,...record.removedNodes].every(node=>node.nodeType===1 && (node.matches('[data-rt-recovered-text],[data-rt-source],[data-rt-skeleton],[data-rt-archived-author]'))) && record.addedNodes.length+record.removedNodes.length>0;}
     schedule(){if(this.timer)return;this.timer=setTimeout(()=>{this.timer=null;this.scan();},200);}
     scan(){
       const postId=postIdOf();
@@ -81,6 +93,7 @@
       if(!postId)return this.enabled()?this.scanFeedAuthors():undefined;
       this.restorePost();
       for(const comment of document.querySelectorAll('main shreddit-comment[thingid]')){
+        if(this.checked.has(comment))continue;
         // Archived reader text is a snapshot, not current Reddit deletion evidence.
         if(comment.closest('[data-rt-ui="archive-thread-comment"],[data-rt-ui="archive-subreddit"]'))continue;
         const id=comment.getAttribute('thingid').toLowerCase(),post=comment.getAttribute('postid')?.toLowerCase();
@@ -89,16 +102,16 @@
         if(post && post!=='t3_'+postId){comment.setAttribute('data-rt-settled','');continue;}
         if(this.shareComments.has(comment) || this.requested.has(id))this.restoreShare(comment,id);
         // Reddit can re-create an answered comment: restore it again from the kept record, with no new request.
-        if(this.done.has(id)){if(!this.checked.has(comment)){this.reapply(id,comment);this.settleNode(comment);}continue;}
+        if(this.done.has(id)){this.reapply(id,comment);this.settleNode(comment);continue;}
         // Asked of the signed-out view and not answered yet: the archive must not answer first.
-        if(this.requested.has(id) || this.signedOutQueue.has(id) || this.signedOutPending.has(id) || this.checked.has(comment)){
+        if(this.requested.has(id) || this.signedOutQueue.has(id) || this.signedOutPending.has(id)){
           // Re-created by Reddit while its author is still being asked: the same skeleton, within the same limit.
-          if(!this.checked.has(comment) && !this.noticeParagraph(comment) && authorGone(comment)){this.holdAuthor(comment,id);this.checked.add(comment);}
+          if(authorGone(comment) && !this.noticeParagraph(comment)){this.holdAuthor(comment,id);this.checked.add(comment);}
           continue;
         }
-        if(M.domStatus(comment)){this.shareComments.add(comment);this.restoreShare(comment,id);}
-        // Skeleton instead of Reddit's notice while the archive is asked.
         const notice=this.noticeParagraph(comment);
+        if(M.domStatus(comment,notice)){this.shareComments.add(comment);this.restoreShare(comment,id);}
+        // Skeleton instead of Reddit's notice while the archive is asked.
         if(!notice){
           // A deleted account keeps its text but shows [deleted] as the author: ask for the author only (same
           // batched request). The text is already there, so only the author slot shows a skeleton.
@@ -109,7 +122,7 @@
         // Already waited the visible limit once: show Reddit's notice, keep trying quietly.
         if(this.shown.has(id)){this.settleNode(comment);continue;}
         notice.dataset.rtNotice='true';notice.dataset.rtHold='';comment.setAttribute('data-rt-pending','');
-        if(![...comment.querySelectorAll('[data-rt-skeleton]')].some(n=>n.closest('shreddit-comment')===comment)){const skeleton=globalThis.RTArchiveView?.skeleton({lines:2});if(skeleton)notice.after(skeleton);}
+        if(!M.ownElements(comment,'[data-rt-skeleton]').next().value){const skeleton=globalThis.RTArchiveView?.skeleton({lines:2});if(skeleton)notice.after(skeleton);}
         if(!this.timed.has(comment)){this.timed.add(comment);this.later(()=>{if(comment.hasAttribute('data-rt-pending') && !this.done.has(id)){this.shown.add(id);this.settleNode(comment);}});}
       }
       this.flushSignedOut();
@@ -298,9 +311,10 @@
     // Keep Reddit's native share menu; restore only its missing identity and
     // disabled trigger. The action row stays disabled for votes and replies.
     restoreShare(comment,id){
+      if(this.sharePatched.has(comment))return;
       const prefix=location.pathname.match(/^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/[a-z0-9]{1,10}/i)?.[0];if(!prefix)return;
-      for(const share of comment.querySelectorAll('shreddit-comment-share-button')){
-        if(share.closest('shreddit-comment')!==comment)continue;
+      for(const share of M.ownElements(comment,'shreddit-comment-share-button')){
+        this.sharePatched.add(comment);
         const save=(node,names)=>{if(!this.sharePatches.has(node))this.sharePatches.set(node,names.map(name=>[name,node.getAttribute(name)]));};
         save(share,['permalink','source-id','disabled']);const permalink=prefix+'/comment/'+id.slice(3)+'/';if(share.getAttribute('permalink')!==permalink)share.setAttribute('permalink',permalink);if(share.getAttribute('source-id')!==id)share.setAttribute('source-id',id);if(share.hasAttribute('disabled'))share.removeAttribute('disabled');
         for(const button of share.querySelectorAll('button[disabled],button[aria-disabled="true"]')){save(button,['disabled','aria-disabled']);button.removeAttribute('disabled');button.removeAttribute('aria-disabled');}
@@ -488,7 +502,7 @@
         state.patches.delete(post);
       }
       for(const post of feed.querySelectorAll('shreddit-post[id^="t3_"]')){
-        if(!this.feedPostVisible(post) || state.patches.has(post) || !postAuthorLabel(post))continue;
+        if(state.watching.has(post) || state.patches.has(post) || !this.feedPostVisible(post) || !postAuthorLabel(post))continue;
         const name=post.getAttribute('subreddit-name') || post.getAttribute('subreddit-prefixed-name');
         if(name && name.replace(/^r\//i,'').toLowerCase()!==subreddit)continue;
         const id=post.id.slice(3).toLowerCase();if(!M.validateId(id))continue;
@@ -534,7 +548,7 @@
     }
     restoreAll(){
       this.clearFeedAuthors();
-      clearTimeout(this.retryTimer);this.retryAt=0;for(const timer of this.holdTimers)clearTimeout(timer);this.holdTimers.clear();this.timed=new WeakSet();this.checked=new WeakSet();this.records.clear();this.done.clear();this.shown.clear();for(const [node,attrs] of this.sharePatches){for(const [name,value] of attrs)if(value===null)node.removeAttribute(name);else node.setAttribute(name,value);}this.sharePatches.clear();this.shareComments=new WeakSet();
+      clearTimeout(this.retryTimer);this.retryAt=0;for(const timer of this.holdTimers)clearTimeout(timer);this.holdTimers.clear();this.timed=new WeakSet();this.checked=new WeakSet();this.records.clear();this.done.clear();this.shown.clear();for(const [node,attrs] of this.sharePatches){for(const [name,value] of attrs)if(value===null)node.removeAttribute(name);else node.setAttribute(name,value);}this.sharePatches.clear();this.shareComments=new WeakSet();this.sharePatched=new WeakSet();
       this.postState?.reserved?.remove();const post=this.postState?.patch;if(post){for(const node of post.added)node.remove();if(post.title)post.title.node.replaceChildren(...post.title.original);if(post.author?.link.isConnected)post.author.link.replaceWith(post.author.label);}
       if(this.postState?.native){this.postState.native.removeAttribute('data-rt-pending');this.postState.native.removeAttribute('data-rt-settled');}this.postState=null;
       for(const [body,patch] of this.patches){if(!patch.authorOnly && (body.isConnected || patch.original.length))body.replaceChildren(...patch.original);patch.badge?.remove();if(patch.opened)patch.opened.open=false;if(patch.author?.trigger?.isConnected)patch.author.trigger.replaceWith(patch.author.link);if(patch.author?.link.isConnected)patch.author.link.replaceWith(patch.author.label);if(patch.author?.attribute)patch.author.attribute.comment.setAttribute('author',patch.author.attribute.value);if(patch.avatar)patch.avatar.slot.replaceChildren(...patch.avatar.original);}

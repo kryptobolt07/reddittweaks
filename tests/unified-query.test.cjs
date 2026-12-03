@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const {JSDOM}=require('jsdom');
-function environment(){const context=vm.createContext({TextEncoder,console});for(const file of ['search-core.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),context);return context;}
+function environment(){const context=vm.createContext({TextEncoder,console});for(const file of ['search-core.js','message-store-shared.js','message-store.js'])vm.runInContext(fs.readFileSync(`extension/${file}`,'utf8'),context);return context;}
 const plain=value=>JSON.parse(JSON.stringify(value));
 const owner='@alice:reddit.com',them='@bob:reddit.com',room='!one:reddit.com';
 function event(id,text,time,sender=them,roomId=room){return {event_id:id,room_id:roomId,type:'m.room.message',sender,origin_server_ts:time,content:{body:text}};}
@@ -95,7 +95,7 @@ test('lightweight summaries use materialized edits, exclude redactions, and isol
 
 test('summary client reads honor identity changes without waiting for catch-up',async()=>{
   const dom=new JSDOM('',{runScripts:'outside-only'}),win=dom.window;win.TextEncoder=TextEncoder;
-  for(const file of ['search-core.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
+  for(const file of ['search-core.js','message-store-shared.js','message-store.js'])win.eval(fs.readFileSync(`extension/${file}`,'utf8'));
   let active=owner,finish;
   win.RCSData={request:action=>({promise:action==='identity-context'?Promise.resolve({owner:active}):new Promise(()=>{})})};
   win.chrome={runtime:{sendMessage:message=>message.action==='summaries'?new Promise(resolve=>{finish=resolve;}):Promise.resolve({ok:true}),onMessage:{addListener(){}}}};

@@ -8,7 +8,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate){const deadline=Date.now()+3000;while(!predicate()){if(Date.now()>deadline)throw Error('Timed out waiting for saved search results');await wait(10);}}
 function worker(t,idb=new IDBFactory()){
   const listeners=[],tabs=new Map();
-  const context=vm.createContext({indexedDB:idb,IDBKeyRange,TextEncoder,crypto,URL});
+  const context=vm.createContext({indexedDB:idb,IDBKeyRange,TextEncoder,crypto,URL,setTimeout,clearTimeout});
   const local={get:async()=>({}),set:async()=>{},remove:async()=>{},setAccessLevel(){}};
   context.chrome={runtime:{id:'test-extension',getURL:path=>'chrome-extension://test-extension/'+path,onMessage:{addListener:fn=>listeners.push(fn)}},storage:{local,session:local},tabs:{query:async()=>[...tabs.keys()].map(id=>({id})),sendMessage:async(id,message)=>tabs.get(id)?.(message)}};
   context.importScripts=(...files)=>files.forEach(file=>vm.runInContext(source('extension/'+file),context));
@@ -27,7 +27,7 @@ function page(t,broker,id,owner='@t2_me:reddit.com',configure=()=>{},{deferConsu
   const handlers=new Map();client.on=(type,fn)=>{if(!handlers.has(type))handlers.set(type,new Set());handlers.get(type).add(fn);};client.off=(type,fn)=>handlers.get(type)?.delete(fn);
   const emit=event=>{for(const fn of handlers.get('event') || [])fn({event});};client.emitSync=()=>{for(const fn of handlers.get('sync') || [])fn();};
   // Register the isolated listener before native watchers start, as document_start does.
-  for(const file of ['extension/data-client.js','extension/message-store.js'])W.eval(source(file));
+  for(const file of ['extension/data-client.js','extension/message-store-shared.js','extension/message-store.js'])W.eval(source(file));
   const attachConsumer=()=>W.eval(source('extension/message-cache-client.js'));
   if(!deferConsumer)attachConsumer();W.eval(source('extension/page-bridge.js'));
   return {W,api,client,emit,attachConsumer};
@@ -212,6 +212,7 @@ test('native image capture reuses the client media URL conversion without profil
 test('decoded layout hints batch across images, survive reload, and do not announce message changes',async t=>{
   const broker=worker(t),env=page(t,broker,21);await env.W.RCSMessages.ready();
   for(const id of ['$one-image','$two-image'])env.emit(event(id,'image.jpeg',{content:{body:'image.jpeg',msgtype:'m.image',url:'https://example.invalid/'+id}}));await env.W.RCSMessages.flush();
+  await wait(120); // Let the coalesced notices for the two ingests finish.
   const updates=[];env.W.RCSMessages.subscribe(value=>updates.push(value));const calls=[],send=broker.send;broker.send=(message,sender)=>{calls.push(message);return send(message,sender);};
   const save=id=>env.W.RCSMessages.rememberImageDimensions({owner:'@t2_me:reddit.com',roomId:'alex',eventId:id,preview:'https://example.invalid/'+id,width:400,height:800});
   await Promise.all([save('$one-image'),save('$two-image')]);assert.equal(calls.filter(call=>call.action==='image-dimensions').length,1);assert.equal(updates.length,0,'layout hints do not restart saved-message queries');

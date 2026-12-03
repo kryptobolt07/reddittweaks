@@ -26,7 +26,7 @@ async function view(t,{children,settings={postDiscovery:true,archiveDiscovery:fa
   if(args.action==='own-list'){assert.equal(args.list,'removed');const posts=children.map(([kind,data])=>{const item=kind==='t3'?M.normalizePost(data):M.normalizeComment(data);item.moderation={category:data.removed_by_category ?? null,removalReason:Boolean(data.removal_reason),locked:data.locked===true,subredditType:data.subreddit_type || 'public',quarantined:false,authorBody:kind==='t3'?data.selftext:data.body,...(data.native?{native:true}:{})};return item;});return {posts,scanned:posts.length,hasMore:false,after:null};}
   throw Error('Unexpected request: '+args.action);
  };
- d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,removalCache:async message=>{if(message.action==='proofs-load')return {ok:true,proofs:cache || {}};if(message.action==='list-seen'){seen.push(message);return {ok:true};}if(message.action==='list-load')return {ok:true,items:list,savedAt:1,historyAt:listHistoryAt};if(message.action==='list-save'){listSaved.push(message.items);listSaves.push(message);return {ok:true};}saved.push(...message.proofs);return {ok:true};},reddit,archive:async args=>{archives.push(args);if(!archive)throw Error('No archive expected');return archive(args,W);},readSettings:async()=>({'rt-settings-v1':settings})});
+ d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,removalCache:async message=>{if(message.action==='proofs-load')return {ok:true,proofs:cache || {}};if(message.action==='list-seen'){seen.push(message);return {ok:true};}if(message.action==='list-load')return {ok:true,items:list,savedAt:1,historyAt:listHistoryAt};if(message.action==='list-save'){listSaved.push(message.items);listSaves.push(message);return {ok:true};}if(message.action==='walk-record'){saved.push(...message.records);return {ok:true};}throw Error('Unexpected removal message: '+message.action);},reddit,archive:async args=>{archives.push(args);if(!archive)throw Error('No archive expected');return archive(args,W);},readSettings:async()=>({'rt-settings-v1':settings})});
  d.removalGapMs=0;d.archiveRetryMs=0;await d.ready;await flush();await before?.(d);await d.refreshActivity();await flush();
  const shown=[...d.nodes.values()].filter(n=>!n.hidden).map(n=>n.dataset.fullname);
  const pill=name=>[...d.nodes.values()].find(n=>n.dataset.fullname===name)?.querySelector('.rt-removal-pill');
@@ -224,12 +224,12 @@ test('Removed search uses Reddit’s Posts, Comments and Media tabs with Posts s
  assert.deepEqual(tabs().filter(a=>a.getAttribute('aria-current')==='page').map(a=>a.textContent.trim()),['Posts']);assert.ok(tabs().every(a=>new URL(a.href).searchParams.get('rt_list')==='removed'));
  s.d.context.type='comments';s.d.syncOwnListTabs();assert.deepEqual(tabs().filter(a=>a.getAttribute('aria-current')==='page').map(a=>a.textContent.trim()),['Comments']);
 });
-test('cached signed-out results skip the visitor walk and direct checks; new results are saved without text',async t=>{
+test('cached signed-out results skip the visitor walk and direct checks; new verdicts are recorded in the item map without text',async t=>{
  const calls=[],saved=[],now=Date.now();
  const s=await view(t,{children:[['t1',comment('cached',{created_utc:created})],['t1',comment('fresh',{created_utc:created-60})]],publicProofs:{t1_fresh:{status:'removed',verified:true}},visitor:pages([]),calls,cache:{t1_cached:{status:'visible',checkedAt:now-60000}},saved});
  assert.equal(calls.filter(c=>c.action==='removal-public' && c.fullname==='t1_cached').length,0,'cached: no signed-out request');
  assert.equal(calls.filter(c=>c.action==='removal-public' && c.fullname==='t1_fresh').length,1);
- assert.deepEqual(JSON.parse(JSON.stringify(saved.map(p=>[p.fullname,p.status]))),[['t1_fresh','removed']],'only new verified results are saved');assert.equal(Object.keys(saved[0]).sort().join(),'checkedAt,created,fullname,status','status, time and item date only');
+ assert.deepEqual(JSON.parse(JSON.stringify(saved.map(p=>[p.fullname,p.state,p.proof]))),[['t1_fresh','removed-unknown','walk']],'only new verified results are recorded');assert.equal(Object.keys(saved[0]).sort().join(),'checkedAt,confidence,created,flags,fullname,kind,permalink,proof,state,sub,why','verdict, time and item facts; no text');
  assert.deepEqual(s.shown,['t1_fresh']);
  const again=[],quiet=await view(t,{children:[['t1',comment('cached',{created_utc:created})]],publicProofs:{},visitor:pages([]),calls:again,cache:{t1_cached:{status:'visible',checkedAt:now}}});
  assert.equal(again.filter(c=>c.action==='removal-public-profile' || c.action==='removal-public').length,0,'everything cached: no signed-out reads at all');

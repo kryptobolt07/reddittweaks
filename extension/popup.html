@@ -824,12 +824,54 @@
         <div class="sub-heading" id="removal-settings-heading">Your removed content</div>
         <div class="setting-row">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1.8a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4ZM9.1 6.2h1.8v4.8H9.1V6.2Zm0 6.4h1.8v1.8H9.1v-1.8Z"/></svg></span>
-          <div class="setting-copy"><label for="own-removal">Check my posts and comments</label><p id="own-removal-desc">Show removal evidence while browsing Reddit. Archive evidence requires “Use the archive”. No checks with Reddit tabs closed.</p></div>
+          <div class="setting-copy"><label for="own-removal">Check my posts and comments</label><p id="own-removal-desc">Run automatic removal checks in a visible Reddit tab, up to 40 Reddit requests an hour. Results stay on this device. Archive evidence requires “Use the archive”.</p></div>
           <input class="switch" type="checkbox" id="own-removal" data-setting="ownRemoval" aria-describedby="own-removal-desc">
+        </div>
+        <div class="drawer-section" data-triggers data-requires="own-removal" data-level="2" data-keywords="live automatic checks removal monitoring background">
+          <button id="removal-checks-toggle" class="drawer-toggle" type="button" aria-expanded="false" aria-controls="removal-checks">
+            <span class="drawer-copy"><span class="drawer-title">Choose when to check <span id="removal-checks-badge" class="badge badge-accent"></span></span></span>
+            <svg class="drawer-chevron" aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg>
+          </button>
+          <div id="removal-checks" class="drawer-body" data-open="false">
+            <div class="drawer-inner" inert>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-check-recent">Newest activity while browsing</label><p id="removal-check-recent-desc">Check your newest posts and comments about every 15 minutes.</p></div>
+                <input class="switch" type="checkbox" id="removal-check-recent" data-setting="removalCheckRecent" data-count="exclude" aria-describedby="removal-check-recent-desc">
+              </div>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-check-older">Older activity while browsing</label><p id="removal-check-older-desc">Check one group of older items at a time, about every 15 minutes. Uses items already in your check history.</p></div>
+                <input class="switch" type="checkbox" id="removal-check-older" data-setting="removalCheckOlder" data-count="exclude" aria-describedby="removal-check-older-desc">
+              </div>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-follow-ups">Follow up on new posts and replies</label><p id="removal-follow-ups-desc">Recheck newly seen activity about 2 and 60 minutes after you posted it.</p></div>
+                <input class="switch" type="checkbox" id="removal-follow-ups" data-setting="removalFollowUps" data-count="exclude" aria-describedby="removal-follow-ups-desc">
+              </div>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-check-browsing">Cards on screen while browsing</label><p id="removal-check-browsing-desc">Recheck your own posts and comments as you encounter them around Reddit.</p></div>
+                <input class="switch" type="checkbox" id="removal-check-browsing" data-setting="removalCheckBrowsing" data-count="exclude" aria-describedby="removal-check-browsing-desc">
+              </div>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-check-on-open">When opening Removed</label><p id="removal-check-on-open-desc">Check your newest activity as the Removed tab opens from saved results.</p></div>
+                <input class="switch" type="checkbox" id="removal-check-on-open" data-setting="removalCheckOnOpen" data-count="exclude" aria-describedby="removal-check-on-open-desc">
+              </div>
+              <div class="setting-row" data-requires="own-removal" data-detail>
+                <div class="setting-copy"><label for="removal-check-on-scroll">While scrolling Removed</label><p id="removal-check-on-scroll-desc">Recheck older results as their cards come into view, up to 30 per visit.</p></div>
+                <input class="switch" type="checkbox" id="removal-check-on-scroll" data-setting="removalCheckOnScroll" data-count="exclude" aria-describedby="removal-check-on-scroll-desc">
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="setting-row" data-requires="own-removal" data-level="2">
+          <div class="setting-copy"><label for="removal-show-card-status">Show status on my cards</label><p id="removal-show-card-status-desc">Mark your cards around Reddit with their removal status. Works with on-screen rechecks off.</p></div>
+          <input class="switch" type="checkbox" id="removal-show-card-status" data-setting="removalShowCardStatus" data-count="exclude" aria-describedby="removal-show-card-status-desc">
         </div>
         <div class="setting-row" data-requires="own-removal" data-level="2">
           <div class="setting-copy"><label for="removal-notifications">Count new changes</label><p id="removal-notifications-desc">Show a toolbar count for new removals, approvals, and lock changes observed while browsing. Checks stay on this device.</p></div>
           <input class="switch" type="checkbox" id="removal-notifications" data-setting="removalNotifications" aria-describedby="removal-notifications-desc">
+        </div>
+        <div class="setting-row" data-requires="own-removal" data-level="2">
+          <div class="setting-copy"><label for="removal-notify">Notify me</label><p id="removal-notify-desc">Show a browser notification when one of your posts or comments is removed or approved. One per check; select it to open Removed. Asks for permission to show notifications.</p></div>
+          <input class="switch" type="checkbox" id="removal-notify" data-setting="removalNotify" aria-describedby="removal-notify-desc">
         </div>
         <div class="card-action-row"><button id="clear-removal-history" class="link-action" type="button" disabled>Clear this account’s checks</button></div>
         <p id="removal-status" class="settings-status inline-status" role="status"></p>

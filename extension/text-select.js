@@ -73,6 +73,21 @@
     // Every drawn line of the card's text: its box, and for the main text how far along it a press still counts.
     lines(unit) {
       const found = [], walker = this.doc.createTreeWalker(unit, 4 /* text */), range = this.doc.createRange();
+      const clips=new Map(), bounds=new Map();
+      const rectFor=element=>{
+        if(!bounds.has(element))bounds.set(element,element.getBoundingClientRect());
+        return bounds.get(element);
+      };
+      const clipFor=element=>{
+        if(clips.has(element))return clips.get(element);
+        const style=this.win.getComputedStyle(element);
+        const clip={
+          hidden:style.visibility==='hidden',
+          rect:style.overflowY==='visible' && style.overflowX==='visible'?null:rectFor(element)
+        };
+        clips.set(element,clip);
+        return clip;
+      };
       let node, seen = 0;
       while ((node = walker.nextNode()) && seen++ < MAX_NODES) {
         if (!/\S/.test(node.data)) continue;
@@ -84,15 +99,14 @@
         // Cut off by a line limit or a fixed height: it is there but not shown.
         let shown = true, top = -Infinity, bottom = Infinity, left = -Infinity, right = Infinity;
         for (let box = parent; box && shown; box = box === unit ? null : box.parentElement) {
-          const style = this.win.getComputedStyle(box);
-          if (style.visibility === 'hidden') shown = false;
-          if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
-          const b = box.getBoundingClientRect();
-          if (!b.height) continue;
+          const clip=clipFor(box);
+          if(clip.hidden)shown=false;
+          const b=clip.rect;
+          if(!b?.height)continue;
           top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); left = Math.max(left, b.left); right = Math.min(right, b.right);
         }
         if (!shown) continue;
-        const main = parent.closest(MAIN), around = main && unit.contains(main) ? main.getBoundingClientRect() : null;
+        const main = parent.closest(MAIN), around = main && unit.contains(main) ? rectFor(main) : null;
         for (const box of rects) {
           if (box.bottom <= top || box.top >= bottom || box.right <= left || box.left >= right) continue;
           found.push({ node, left: Math.max(box.left, left), right: Math.min(box.right, right), top: Math.max(box.top, top), bottom: Math.min(box.bottom, bottom),
@@ -179,14 +193,22 @@
       if (this.pointer === 'touch' || event.defaultPrevented) return;
       const found = this.unitAt(event);
       if (!found) return;
-      const lines = this.lines(found.unit);
-      if (!this.lineAt(lines, event.clientX, event.clientY)) return;
-      this.press = { ...found, lines, x: event.clientX, y: event.clientY, scroll: this.win.scrollY || 0 };
+      this.press = { ...found, x: event.clientX, y: event.clientY };
+    }
+
+    prepareDrag(press) {
+      if(!press.lines){
+        press.scroll=this.win.scrollY || 0;
+        press.lines=this.lines(press.unit);
+      }
+      if(this.lineAt(press.lines,press.x,press.y))return true;
+      this.end();
+      return false;
     }
 
     dragstart(event) {
       // Reddit's card link would be dragged; from its text it is selected instead.
-      if (!this.press) return;
+      if (!this.press || !this.prepareDrag(this.press)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -200,9 +222,10 @@
       if (!(event.buttons & 1)) { this.end(); return; }
       if (!this.dragging) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < START_PX) return;
-        this.doc.documentElement.setAttribute(DRAG, '');
+        if(!this.prepareDrag(press))return;
         press.from = this.caretNear(press.lines, press.x, press.y);
         if (!press.from) { this.end(); return; }
+        this.doc.documentElement.setAttribute(DRAG, '');
         this.dragging = true;
       }
       event.preventDefault();
@@ -218,7 +241,7 @@
       if (event.button !== 0) return;
       const { dragging, press } = this;
       const selection = this.win.getSelection();
-      const made = dragging || Boolean(press) && selection && !selection.isCollapsed && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= START_PX;
+      const made = dragging || Boolean(press?.lines) && selection && !selection.isCollapsed && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= START_PX;
       this.end();
       if (!made) return;
       this.clearing = false;
