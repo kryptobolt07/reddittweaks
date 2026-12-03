@@ -19,6 +19,79 @@ function withBackfillLeases(work) {
   backfillLeaseQueue=result.catch(()=>{});
   return result;
 }
+let trafficQueue=Promise.resolve();
+function withTraffic(work) {
+  const result=trafficQueue.then(work);
+  trafficQueue=result.catch(()=>{});
+  return result;
+}
+const trafficState=new Map();
+const maxTrafficOwners=20;
+function cacheTraffic(owner,entry) {
+  trafficState.delete(owner);
+  trafficState.set(owner,entry);
+  while(trafficState.size>maxTrafficOwners)trafficState.delete(trafficState.keys().next().value);
+}
+const validOwner=owner=>typeof owner==='string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(owner);
+const holderKey=sender=>sender.tab?.id+':'+(sender.documentId || sender.frameId || 0);
+const boundedCooldown=(value,now)=>Number.isFinite(value) && value>now?Math.min(value,now+maxCooldownMs):0;
+async function syncTrafficSession(owner,entry) {
+  try{await chrome.storage.session.set({[trafficPrefix+owner]:entry});}
+  catch(error){trafficState.delete(owner);throw error;}
+  cacheTraffic(owner,entry);
+}
+async function loadTraffic(owner,now) {
+  const cached=trafficState.get(owner);
+  if(cached){
+    cacheTraffic(owner,cached);
+    return cached;
+  }
+  const key=trafficPrefix+owner,cooldownKey=cooldownPrefix+owner;
+  const [sessionStored,localStored]=await Promise.all([
+    chrome.storage.session.get(key),chrome.storage.local.get(cooldownKey)
+  ]);
+  const saved=sessionStored?.[key],cooldown=localStored?.[cooldownKey];
+  const localCooldown=boundedCooldown(cooldown?.until,now);
+  if(cooldown && !localCooldown)await chrome.storage.local.remove(cooldownKey);
+  const entry={
+    permits:Array.isArray(saved?.permits)?saved.permits.filter(permit=>permit?.expires>now):[],
+    cooldownUntil:Math.max(boundedCooldown(saved?.cooldownUntil,now),localCooldown)
+  };
+  cacheTraffic(owner,entry);
+  return entry;
+}
+async function handleTraffic(message,sender) {
+  if(sender.id!==chrome.runtime.id || !validOwner(message.owner))throw Error('Invalid account');
+  const {owner}=message,holder=holderKey(sender),now=Date.now();
+  const entry=await loadTraffic(owner,now);
+  let permits=entry.permits.filter(permit=>permit.expires>now);
+  let cooldownUntil=boundedCooldown(entry.cooldownUntil,now);
+  if(message.action==='traffic-acquire') {
+    if(cooldownUntil)return {busy:true,waitMs:Math.min(1000,cooldownUntil-now),cooldown:true};
+    if(permits.length>=2 || message.priority!=='interactive' && permits.some(permit=>permit.priority==='background'))return {busy:true,waitMs:250};
+    const token=crypto.randomUUID();
+    permits.push({token,holder,priority:message.priority==='interactive'?'interactive':'background',expires:now+120000});
+    // Reply only after the grant is saved so a worker restart can't hand it out twice.
+    await syncTrafficSession(owner,{permits,cooldownUntil});
+    return {token};
+  }
+  if(message.action==='traffic-renew') {
+    const index=permits.findIndex(permit=>permit.token===message.token && permit.holder===holder);
+    if(index<0)throw Error('Request coordination expired');
+    permits[index]={...permits[index],expires:now+120000};
+  }else if(message.action==='traffic-release'){
+    permits=permits.filter(permit=>permit.token!==message.token || permit.holder!==holder);
+    if(permits.length===entry.permits.length)return {cooldownUntil};
+  }else if(message.action==='traffic-cooldown'){
+    const until=boundedCooldown(message.until,now);
+    if(until<=cooldownUntil)return {cooldownUntil};
+    cooldownUntil=until;
+    await chrome.storage.local.set({[cooldownPrefix+owner]:{until}});
+    cacheTraffic(owner,{permits,cooldownUntil});
+  }else throw Error('Unknown request operation');
+  await syncTrafficSession(owner,{permits,cooldownUntil});
+  return {cooldownUntil};
+}
 chrome.storage.local.setAccessLevel?.({accessLevel:'TRUSTED_CONTEXTS'});
 // The action opens as a tab in some phone browsers. Match the actual popup document in either host.
 const isPopup=sender=>(sender.frameId ?? 0)===0 && sender.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL('popup.html');
@@ -27,8 +100,7 @@ async function chatSearchEnabled() {
   catch{return true;}
 }
 // Firefox and older Chromium builds may not expose getKeys.
-async function localKeys() {
-  const storage=chrome.storage.local;
+async function storageKeys(storage=chrome.storage.local) {
   return storage.getKeys ? storage.getKeys() : Object.keys(await storage.get(null) || {});
 }
 const directoryCache=new Map();
@@ -46,6 +118,7 @@ chrome.storage?.onChanged?.addListener?.((changes,area)=>{
       else directoryCache.delete(owner);
     } else if(key.startsWith(oldPrefix)) {
       directoryCache.delete(key.slice(oldPrefix.length));
+
     }
   }
 });
@@ -72,65 +145,52 @@ async function handle(message,sender) {
   if(message.action==='clear') {
     if(!isPopup(sender))throw Error('Open the extension popup to clear the cache.');
     const only=message.owner;
-    if(only!==undefined && (typeof only!=='string' || !/^@[^:\s]{1,200}:[^\s]{1,200}$/.test(only)))throw Error('Invalid account');
+    if(only!==undefined && !validOwner(only))throw Error('Invalid account');
     const keyOf=prefix=>key=>only?key===prefix+only:key.startsWith(prefix);
-    const keys=await localKeys();
-    await chrome.storage.local.remove(keys.filter(key=>[cachePrefix,oldPrefix,cooldownPrefix].some(prefix=>keyOf(prefix)(key))));
+    const keys=await storageKeys();
+    await chrome.storage.local.remove(keys.filter(key=>keyOf(cachePrefix)(key) || keyOf(oldPrefix)(key)));
     if(only)directoryCache.delete(only);else directoryCache.clear();
-    const session=await withBackfillLeases(async()=>{
-      const saved=await chrome.storage.session.get(null);
-      await chrome.storage.session.remove(Object.keys(saved).filter(key=>[leasePrefix,backfillLeasePrefix,sessionPrefix].some(prefix=>keyOf(prefix)(key))));
-      return saved;
+    await withBackfillLeases(async()=>{
+      const keys=await storageKeys(chrome.storage.session);
+      await chrome.storage.session.remove(keys.filter(key=>[leasePrefix,backfillLeasePrefix,sessionPrefix].some(prefix=>keyOf(prefix)(key))));
     });
-    // Traffic state keeps a session copy of the cooldown; clearing must end a lockout but not live permits.
-    const traffic={};for(const key of Object.keys(session))if(keyOf(trafficPrefix)(key))traffic[key]={...session[key],cooldownUntil:0};
-    if(Object.keys(traffic).length)await chrome.storage.session.set(traffic);
+    // Clear the cooldown under the traffic lock without dropping live grants.
+    await withTraffic(async()=>{
+      const [local,session]=await Promise.all([storageKeys(),storageKeys(chrome.storage.session)]);
+      await chrome.storage.local.remove(local.filter(keyOf(cooldownPrefix)));
+      for(const key of session.filter(keyOf(trafficPrefix))){
+        const owner=key.slice(trafficPrefix.length);
+        const value=trafficState.get(owner) || (await chrome.storage.session.get(key))[key];
+        if(value)await syncTrafficSession(owner,{...value,cooldownUntil:0});
+      }
+      for(const [owner,value] of trafficState)if(keyOf(trafficPrefix)(trafficPrefix+owner))value.cooldownUntil=0;
+    });
     return {cleared:true};
   }
   const owner=message.owner;
-  if(typeof owner!=='string' || !/^@[^:\s]{1,200}:[^\s]{1,200}$/.test(owner))throw Error('Invalid account');
-  const holder=sender.tab?.id+':'+(sender.documentId || sender.frameId || 0);
+  if(!validOwner(owner))throw Error('Invalid account');
+  const holder=holderKey(sender);
   const now=Date.now();
   if(message.action==='detach') {
     const leaseKey=leasePrefix+owner,backfillKey=backfillLeasePrefix+owner,trafficKey=trafficPrefix+owner;
     const saved=await withBackfillLeases(async()=>{
-      const current=await chrome.storage.session.get([leaseKey,backfillKey,trafficKey]);
+      const current=await chrome.storage.session.get([leaseKey,backfillKey]);
       if(current[backfillKey]?.holder===holder)await chrome.storage.session.remove(backfillKey);
       return current;
     });
     if(saved[leaseKey]?.holder===holder)await chrome.storage.session.remove(leaseKey);
-    if(saved[trafficKey])await chrome.storage.session.set({[trafficKey]:{...saved[trafficKey],permits:saved[trafficKey].permits.filter(p=>p.holder!==holder)}});
-    return {detached:true};
-  }
-  if(message.action.startsWith('traffic-')) {
-    const key=trafficPrefix+owner;
-    const traffic=(await chrome.storage.session.get(key))[key] || {permits:[],cooldownUntil:0};
-    const cooldownKey=cooldownPrefix+owner;
-    const cooldown=(await chrome.storage.local.get(cooldownKey))[cooldownKey];
-    // Values saved before the cap (or edited storage) are clamped on read as well.
-    const bounded=value=>Number.isFinite(value) && value>now ? Math.min(value,now+maxCooldownMs) : 0;
-    traffic.cooldownUntil=Math.max(bounded(traffic.cooldownUntil),bounded(cooldown?.until));
-    traffic.permits=traffic.permits.filter(permit=>permit.expires>now);
-    if(message.action==='traffic-cooldown') {
-      // Past or invalid hints are ignored rather than stored.
-      const until=bounded(message.until);
-      if(until>traffic.cooldownUntil) {
-        traffic.cooldownUntil=until;
-        await chrome.storage.local.set({[cooldownKey]:{until}});
+    await withTraffic(async()=>{
+      const cached=trafficState.get(owner);
+      if(cached) {
+        const before=cached.permits.length;
+        cached.permits=cached.permits.filter(p=>p.holder!==holder);
+        if(cached.permits.length!==before)await syncTrafficSession(owner,cached);
+      } else {
+        const current=(await chrome.storage.session.get(trafficKey))[trafficKey];
+        if(current?.permits)await chrome.storage.session.set({[trafficKey]:{...current,permits:current.permits.filter(p=>p.holder!==holder)}});
       }
-    } else if(message.action==='traffic-acquire') {
-      if(traffic.cooldownUntil>now)return {busy:true,waitMs:Math.min(1000,traffic.cooldownUntil-now),cooldown:true};
-      if(traffic.permits.length>=2 || message.priority!=='interactive' && traffic.permits.some(p=>p.priority!=='interactive'))return {busy:true,waitMs:250};
-      const token=crypto.randomUUID();
-      traffic.permits.push({token,holder,priority:message.priority==='interactive'?'interactive':'background',expires:now+120000});
-      await chrome.storage.session.set({[key]:traffic});return {token};
-    } else if(message.action==='traffic-renew') {
-      const permit=traffic.permits.find(p=>p.token===message.token&&p.holder===holder);
-      if(!permit)throw Error('Request coordination expired');
-      permit.expires=now+120000;
-    } else if(message.action==='traffic-release')traffic.permits=traffic.permits.filter(p=>p.token!==message.token||p.holder!==holder);
-    else throw Error('Unknown request operation');
-    await chrome.storage.session.set({[key]:traffic});return {cooldownUntil:traffic.cooldownUntil};
+    });
+    return {detached:true};
   }
   const key=cachePrefix+owner,leaseKey=leasePrefix+owner,sessionKey=sessionPrefix+owner;
   if(message.action==='renew' || message.action==='release'){
@@ -201,7 +261,9 @@ async function handle(message,sender) {
 }
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(message?.scope!=='rcs-directory')return;
-  const result=queue.then(()=>handle(message,sender));queue=result.catch(()=>{});
+  const traffic=typeof message.action==='string' && message.action.startsWith('traffic-');
+  const result=traffic?withTraffic(()=>handleTraffic(message,sender)):queue.then(()=>handle(message,sender));
+  if(!traffic)queue=result.catch(()=>{});
   result.then(value=>respond({ok:true,...value}),()=>respond({ok:false,error:'Unable to coordinate the username cache. Please retry.'}));
   return true;
 });
@@ -210,6 +272,8 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
 importScripts('search-core.js','message-store-shared.js','message-store.js','message-accounts.js');
 const messageStatsKey='rcs-message-stats-v2';
 const oldMessageStatsKey='rcs-message-stats-v1';
+const messageStatsDirtyKey='rcs-message-stats-dirty';
+let messageStatsTimer=0;
 let messageStatsCache=undefined;
 let messageStatsWork=Promise.resolve();
 let pendingGlobalStats=null;
@@ -223,19 +287,27 @@ function validMessageStats(entry) {
 async function readMessageStatsCache() {
   if(messageStatsCache!==undefined)return messageStatsCache;
   try{
-    const stored=await chrome.storage?.local?.get?.(messageStatsKey);
+    const stored=await chrome.storage?.local?.get?.([messageStatsKey,messageStatsDirtyKey]);
     const entry=stored?.[messageStatsKey];
-    if(messageStatsCache===undefined)messageStatsCache=validMessageStats(entry)?entry:null;
+    if(messageStatsCache===undefined)messageStatsCache=!stored?.[messageStatsDirtyKey] && validMessageStats(entry)?entry:null;
     // The combined totals earlier versions kept.
     await chrome.storage?.local?.remove?.(oldMessageStatsKey);
   }catch{if(messageStatsCache===undefined)messageStatsCache=null;}
   return messageStatsCache;
 }
+async function persistMessageStats() {
+  if(messageStatsTimer)clearTimeout(messageStatsTimer);
+  messageStatsTimer=0;
+  if(!messageStatsCache)return;
+  await chrome.storage.local.set({[messageStatsKey]:messageStatsCache,[messageStatsDirtyKey]:false});
+}
 function updateMessageStatsCache(delta) {
   messageStatsWork=messageStatsWork.then(async()=>{
     if(delta.clearAll){
+      if(messageStatsTimer)clearTimeout(messageStatsTimer);
+      messageStatsTimer=0;
       messageStatsCache={accounts:{}};
-      await chrome.storage?.local?.remove?.([messageStatsKey,oldMessageStatsKey]);
+      await chrome.storage.local.remove([messageStatsKey,oldMessageStatsKey,messageStatsDirtyKey]);
       return;
     }
     const current=await readMessageStatsCache();
@@ -247,7 +319,12 @@ function updateMessageStatsCache(delta) {
       accounts[delta.owner]={...before,stats:Object.fromEntries(messageStatNames.map(name=>[name,Math.max(0,before.stats[name]+(delta[name] || 0))]))};
     }
     messageStatsCache={accounts};
-    await chrome.storage?.local?.set?.({[messageStatsKey]:messageStatsCache});
+    if(messageStatsTimer)return;
+    // The ledger remains authoritative if the worker terminates before this write.
+    await chrome.storage.local.set({[messageStatsDirtyKey]:true});
+    messageStatsTimer=setTimeout(()=>{
+      messageStatsWork=messageStatsWork.then(persistMessageStats).catch(()=>{});
+    },1000);
   }).catch(()=>{});
 }
 // The saved account's current name and picture first, then what chat itself has recorded for the account.
@@ -270,6 +347,10 @@ async function globalMessageStats() {
     return {persistent:messages.persistent,accounts:Object.keys(accounts).length,stats,list:await messageAccountList(accounts)};
   };
   await messageStatsWork;
+  if(messageStatsTimer){
+    messageStatsWork=messageStatsWork.then(persistMessageStats).catch(()=>{});
+    await messageStatsWork;
+  }
   const cached=await readMessageStatsCache();
   if(cached)return total(cached.accounts);
   if(!pendingGlobalStats){
@@ -280,7 +361,7 @@ async function globalMessageStats() {
         messageStatsWork=messageStatsWork.then(async()=>{
           if(messages.writeEpoch!==epoch)return;
           messageStatsCache={accounts};
-          await chrome.storage?.local?.set?.({[messageStatsKey]:messageStatsCache});
+          await persistMessageStats();
         }).catch(()=>{});
       }
       return total(accounts);
@@ -364,7 +445,7 @@ async function handleMessages(message,sender,sendRoomRecords) {
     // Profile and subreddit recents (rt-recent-v1:) are cleared the same way, for every scope.
     // Profile and subreddit recents use the bare t2_ id; chat uses @t2_…:reddit.com.
     if(message.owner)await chrome.storage.local.remove([recentPrefix+message.owner,scopedRecentPrefix+message.owner,scopedRecentPrefix+message.owner.slice(1).split(':')[0]]);
-    else {const keys=await localKeys();await chrome.storage.local.remove(keys.filter(key=>key.startsWith(recentPrefix) || key.startsWith(scopedRecentPrefix)));}
+    else {const keys=await storageKeys();await chrome.storage.local.remove(keys.filter(key=>key.startsWith(recentPrefix) || key.startsWith(scopedRecentPrefix)));}
     await flushMessageNotices();await notifyMessageTabs(message.owner || null,true);return {cleared:true};
   }
   if(message.action==='stats' && popup)return message.owner?messages.stats(message.owner,{committed:true}):globalMessageStats();

@@ -102,3 +102,7 @@ Every record is scoped by integer account ordinal `a` (and per-account room ordi
 ## Performance update (2026-12-03)
 
 The worker keeps one warm account projection. Searches already using an evicted snapshot can finish. Coverage across the whole account reads IndexedDB spans in one range. A selected set of rooms still uses targeted reads.
+
+## Performance update (2026-12-04)
+
+Room snapshots group unknown sender lookups by 256-record batch and keep up to 1,024 identity entries warm per stream. Traffic grants have a separate queue and are durable across worker restarts. The worker caches the derived Data tab counts and writes bursts together. An interrupted pending update causes the next worker to rebuild the counts from saved messages.

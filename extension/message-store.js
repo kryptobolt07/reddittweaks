@@ -1799,10 +1799,12 @@
         if(records.length)send(records);
         records=[];packetSize=0;
       };
+      const visible=msg=>msg.b && !msg.e?.startsWith('~') && !msg.eb?.startsWith('~');
       const emit=async messages=>{
+        const senders=new Set(messages.filter(msg=>visible(msg) && !people.has(msg.u)).map(msg=>msg.u));
+        await Promise.all([...senders].map(async sender=>people.set(sender,sender===owner?self:await this._getPerson(tx,acc.a,sender))));
         for(const msg of messages){
-          if(!msg.b || msg.e?.startsWith('~') || msg.eb?.startsWith('~'))continue;
-          if(!people.has(msg.u))people.set(msg.u,msg.u===owner?self:await this._getPerson(tx,acc.a,msg.u));
+          if(!visible(msg))continue;
           const record=this._materializeRecord(owner,roomId,msg,people,directory,identities);
           let size=400;
           for(const value of Object.values(record))if(typeof value==='string')size+=value.length*6;
@@ -1811,6 +1813,10 @@
           for(const [type,flag] of mediaFlags)if(msg.f & flag)mediaCounts[type]++;
         }
         flush();
+        // One batch needs at most 256 slots. Repeated speakers stay warm while
+        // a long room with many old participants leaves bounded lookup state.
+        while(people.size>1024)people.delete(people.keys().next().value);
+        while(identities.size>1024)identities.delete(identities.keys().next().value);
       };
       if(room && tx){
         // One read transaction supplies a consistent snapshot while bounded key
