@@ -11,8 +11,8 @@
  const badge=async(tabId,text)=>{await chrome.action?.setBadgeText?.({tabId,text});};
  async function context(tabId){
   const me=await chrome.tabs.sendMessage(tabId,{scope:'rt-removal',action:'context'},{frameId:0}).catch(()=>null);
-  if(!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')){bindings.delete(tabId);await badge(tabId,'');throw Error('Open a signed-in Reddit tab to view your removal checks.');}
-  if(bindings.get(tabId)?.owner!==me.owner)await badge(tabId,'');bindings.set(tabId,{owner:me.owner,username:me.username});return me;
+  if(!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')){const previous=bindings.get(tabId);bindings.delete(tabId);if(previous)await store.release({...previous,tabId});await badge(tabId,'');throw Error('Open a signed-in Reddit tab to view your removal checks.');}
+  const previous=bindings.get(tabId);if(previous?.owner!==me.owner){if(previous)await store.release({...previous,tabId});await badge(tabId,'');}bindings.set(tabId,{owner:me.owner,username:me.username});return me;
  }
  async function verify(sender,username){
   if(!reddit(sender))return null;
@@ -22,7 +22,7 @@
   const cfg=await settings();for(const [tabId,known] of [...bindings])if(known.owner===owner){try{const current=await context(tabId);if(current.owner!==owner)continue;await badge(tabId,cfg.ownRemoval===true && cfg.removalNotifications===true && value.unread?String(Math.min(99,value.unread)):'');}catch{}}
  }
  /* One notification per run, summarising what changed: "Your comment in r/X was removed by moderators (likely)" or
-    "3 removals". Clicking it opens Removed on your profile. Never for the seeding run or for checks made while you look
+    "3 removals". Clicking it opens Removed on your profile. Never for the seeding run or for individual scroll checks while you look
     at Removed. */
  const phrase={'removed-admin':'removed by Reddit','removed-filter':'removed by Reddit’s filters','removed-auto':'removed automatically','removed-mod':'removed by moderators','removed-unknown':'removed (moderators or automatic)'};
  function notificationText(changes){
@@ -37,16 +37,79 @@
  }
  async function notify(me,fresh,cfg){
   if(!fresh?.length || cfg.ownRemoval!==true || cfg.removalNotify!==true || typeof chrome.notifications?.create!=='function')return false;
+  fresh=fresh.filter(change=>change.type==='removed' || change.type==='approved');if(!fresh.length)return false;
   const id='rt-removal:'+me.username+':'+Date.now().toString(36);
   try{await chrome.notifications.create(id,{type:'basic',iconUrl:chrome.runtime.getURL('icons/128.png'),title:'Reddit Tweaks',message:notificationText(fresh),priority:0});return true;}catch{return false;}
  }
- chrome.notifications?.onClicked?.addListener?.(id=>{
+ function openNotification(id){
   const name=/^rt-removal:([\w-]{1,20}):[a-z0-9]+$/.exec(id)?.[1];if(!name)return;
-  chrome.notifications.clear(id);chrome.tabs.create({url:'https://www.reddit.com/user/'+encodeURIComponent(name)+'/hidden/?rt_view=removed'});
- });
- async function recordAndTell(me,records,{view=false}={}){
-  const cfg=await settings(),value=await store.record({...me,records,notify:!view && cfg.removalNotifications===true});
-  await update(me.owner.toLowerCase(),value);if(!view && !value.bootstrap)await notify(me,value.fresh,cfg);return value;
+  chrome.notifications?.clear(id);chrome.tabs.create({url:'https://www.reddit.com/user/'+encodeURIComponent(name)+'/hidden/?rt_view=removed'});
+ }
+ const listenForNotifications=()=>{const clicked=chrome.notifications?.onClicked;if(clicked && !clicked.hasListener?.(openNotification))clicked.addListener(openNotification);};
+ listenForNotifications();chrome.permissions?.onAdded?.addListener(permissions=>{if(permissions.permissions?.includes('notifications'))listenForNotifications();});
+ async function recordAndTell(me,records,{view=false,browser=!view}={}){
+  const cfg=await settings(),value=await store.record({...me,records,includeItems:false,notify:!view && cfg.removalNotifications===true});
+  await update(me.owner.toLowerCase(),value);if(browser && !value.bootstrap)await notify(me,value.fresh,cfg);return value;
+ }
+ // Only this worker path accepts a stored cursor or stored fragment. Page events can request native items
+ // the bridge has observed, but cannot vouch for an arbitrary fullname with a caller-supplied boolean.
+ async function readStored(message,sender,me){
+  const tabId=sender.tab.id,ticket={...me,tabId,leaseId:message.leaseId};
+  const kind=message.kind,fullname=message.fullname;
+  if(!['own-window','visitor-window','fragment'].includes(kind) || typeof fullname!=='string' || !/^t[13]_[a-z0-9]{1,32}$/.test(fullname))throw Error('Invalid stored removal request.');
+  if(!await store.activeLease(ticket))throw Error('This removal check is no longer active.');
+  const {items}=await store.lookup(me.owner,me.username,{fullnames:[fullname]}),known=items[fullname];
+  // A follow-up may precede the first completed check. The bounded queue contains observations of our own fresh items.
+  const queued=kind==='fragment' && !known && (await store.budget(me.owner,me.username)).queue.some(item=>item.fullname===fullname);
+  if(!known && !queued || known?.state==='deleted' || kind==='fragment' && known && R.uncheckable(known))throw Error('This item was not found in your own check history.');
+  const options={target:{tabId,frameIds:[0]},world:'MAIN',args:[me,kind,fullname,typeof message.template==='string'?message.template.slice(0,4096):'',message.leaseId],
+   func:async(me,kind,fullname,template,leaseId)=>{
+    const native=globalThis.RTNativeRemoval,path=location.href;
+    const current=()=>{const user=native?.identity(document);return document.visibilityState!=='hidden' && location.href===path && user?.owner===me.owner && user.username.toLowerCase()===me.username.toLowerCase();};
+    if(!current())return {error:'The signed-in account or page changed.'};
+    const controller=new AbortController();
+    const stop=()=>controller.abort(),timer=setTimeout(stop,20000),cancel=event=>{if(event.detail===leaseId)stop();};
+    document.addEventListener('rt-removal-stored-cancel',cancel);
+    addEventListener('pagehide',stop,{once:true});document.addEventListener('visibilitychange',stop,{once:true});
+    try{
+     const continuation='/svc/shreddit/profiles/profile_overview-more-posts/new/';
+     let url;
+     if(kind==='fragment'){
+      url=new URL('/svc/shreddit/'+(fullname.startsWith('t1_')?'comment/':'partial-feed-post/')+fullname,location.origin);
+      url.searchParams.set('isProfile','true');
+     }else{
+      url=new URL(template || continuation,location.origin);
+      if(url.origin!==location.origin || url.pathname!==continuation || url.username || url.password ||
+        template && url.searchParams.get('name')?.toLowerCase()!==me.username.toLowerCase())throw Error('Invalid native profile continuation.');
+      url.searchParams.set('name',me.username);url.searchParams.set('after',btoa(fullname).replace(/=+$/,''));
+      if(!template)url.searchParams.set('sort','new');
+     }
+     let html;
+     if(kind==='own-window'){
+      const response=await fetch(url.href,{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers:{Accept:'text/vnd.reddit.partial+html, text/html;q=0.9'},signal:controller.signal});
+      if(!response.ok)throw Error('Reddit could not load your native profile (HTTP '+response.status+').');
+      const reader=response.body?.getReader();
+      if(!reader)throw Error('Reddit returned an empty profile window.');
+      const decoder=new TextDecoder();let bytes=0;html='';
+      try{for(;;){const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.length;if(bytes>6000000){await reader.cancel();throw Error('Reddit returned an oversized profile window.');}html+=decoder.decode(chunk.value,{stream:true});}html+=decoder.decode();}
+      finally{reader.releaseLock();}
+     }else{
+      if(!globalThis.RTPublicBrowser)throw Error('Reddit blocked logged-out checks (HTTP 403).');
+      html=await RTPublicBrowser.read(url.href,{signal:controller.signal,refresh:kind==='fragment'});
+     }
+     if(!current() || controller.signal.aborted)throw Error('The signed-in account or page changed.');
+     const doc=new DOMParser().parseFromString(html,'text/html');
+     if(kind==='fragment')return {proof:native.publicItem(doc,{...me,fullname,expectsBody:fullname.startsWith('t1_')})};
+     if(kind==='visitor-window')return native.publicListing(doc,me,{continuation:true});
+     return native.listing(doc,me,'overview',{continuation:true});
+    }catch(error){return {error:error.message || 'Reddit removal check failed.'};}
+    finally{clearTimeout(timer);document.removeEventListener('rt-removal-stored-cancel',cancel);removeEventListener('pagehide',stop);document.removeEventListener('visibilitychange',stop);}
+   }
+  };
+  const [injected]=await chrome.scripting.executeScript(options);
+  if(injected?.result?.error)throw Error(injected.result.error);
+  if(!injected?.result)throw Error('Reddit removal check did not finish.');
+  return {ok:true,...injected.result};
  }
  async function handle(message,sender){
   if(sender.id!==chrome.runtime.id)throw Error('Invalid extension sender.');
@@ -83,21 +146,31 @@
   // Opening Removed on your profile is where you review removals, so it acknowledges new changes and clears the toolbar count.
   if(message.action==='list-seen'){await update(me.owner,await store.seen(me.owner,me.username));return {ok:true};}
   if(message.action==='lookup'){const value=await store.lookup(me.owner,me.username,{fullnames:Array.isArray(message.fullnames)?message.fullnames:null,removed:message.removed===true});return {ok:true,...value};}
-  if(message.action==='release'){await store.release({...me,tabId});return {ok:true};}
+  if(message.action==='release'){await store.release({...me,tabId,leaseId:message.leaseId});return {ok:true};}
   if(message.action==='walk-record'){const value=await recordAndTell(me,message.records,{view:true});return {ok:true,unread:value.unread};}
   const view=message.view===true;
   if(cfg.ownRemoval!==true && !view)throw Error('Removal monitoring is off.');
+  if(message.action==='stored-read')return readStored(message,sender,me);
   if(message.action==='lease'){
-   const purpose=['recent','open','item'].includes(message.purpose)?message.purpose:'recent';if(purpose==='recent' && cfg.ownRemoval!==true)throw Error('Removal monitoring is off.');
+   const purpose=['recent','open','item','follow-up'].includes(message.purpose)?message.purpose:'recent';if(purpose==='recent' && cfg.ownRemoval!==true)throw Error('Removal monitoring is off.');
    return {ok:true,...await store.lease({...me,tabId,purpose})};
   }
   if(message.action==='report'){
-   let value=null;if(Array.isArray(message.records) && message.records.length)value=await recordAndTell(me,message.records,{view});
-   const budget=await store.report({...me,tabId,leaseId:message.leaseId,requests:message.requests,refused:message.refused===true,shownSubs:message.shownSubs,done:message.done,end:typeof message.end==='boolean'?message.end:null});
-   return {ok:true,backoffUntil:budget.backoffUntil,changes:value?.fresh?.length || 0};
+   const ticket={...me,tabId,leaseId:message.leaseId};
+   if(!await store.activeLease(ticket))return {ok:false,error:'This removal check is no longer active.'};
+   let value=null,budget;
+   try{
+    if(Array.isArray(message.records) && message.records.length)value=await recordAndTell(me,message.records,{view,browser:!view || message.purpose==='open'});
+   }finally{
+    budget=await store.report({...ticket,requests:message.requests,refused:message.refused===true,success:message.success!==false,shownSubs:message.shownSubs,done:value || !message.records?.length?message.done:[],end:value || !message.records?.length?message.end:null,skipAnchor:message.skipAnchor});
+   }
+   return {ok:budget.ok,backoffUntil:budget.backoffUntil,changes:value?.fresh?.length || 0,nextFollowUp:budget.nextFollowUp};
   }
   if(message.action==='enqueue'){return {ok:true,...await store.enqueue({...me,items:message.items})};}
-  if(message.action==='record'){const value=await recordAndTell(me,message.records);return {ok:true,value:{unread:value.unread,changes:value.fresh?.length || 0}};}
+  if(message.action==='record'){
+   const value=await recordAndTell(me,message.records),schedule=await store.budget(me.owner,me.username);
+   return {ok:true,value:{unread:value.unread,changes:value.fresh?.length || 0},nextFollowUp:schedule.queue[0]?.at || 0};
+  }
   throw Error('Unknown monitoring action.');
  }
  chrome.runtime.onMessage.addListener((message,sender,respond)=>{

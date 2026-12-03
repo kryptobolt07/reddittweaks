@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
-  ownRemoval:false,removalNotifications:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
+  ownRemoval:false,removalNotifications:false,removalNotify:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
 };
@@ -99,6 +99,7 @@ function fallbackNormalizeSettings(raw){
     downloadMedia:raw?.downloadMedia!==false,
     ownRemoval:raw?.ownRemoval===true,
     removalNotifications:raw?.removalNotifications===true,
+    removalNotify:raw?.removalNotify===true,
     historyLimit:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
     historyNsfw:typeof raw?.historyNsfw==='boolean'?raw.historyNsfw:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit!==20,
     historyNsfwTab:raw?.historyNsfwTab!==false,
@@ -409,6 +410,17 @@ function saveSetting(control){
       if(granted)return writeSetting(control,key,next);
       control.checked=false;syncDependencies();syncSummary();settled();
       setStatus('Visual search needs access to infini.wtf and image hosts. Turn it on again and choose Allow.',{error:true});
+    });
+  }
+  // Notify me (spec §35): the browser asks for the notifications permission from this click; without it, the switch stays off.
+  if(key==='removalNotify' && next){
+    control.disabled=true;
+    let ask;try{ask=Promise.resolve(extensionApi?.permissions?.request?.({permissions:['notifications']}));}catch{ask=Promise.resolve(false);}
+    return ask.catch(()=>false).then(granted=>{
+      control.disabled=false;
+      if(granted===true && document.getElementById('own-removal')?.checked)return writeSetting(control,key,next);
+      control.checked=false;syncDependencies();syncSummary();settled();
+      setStatus('Notifications need your permission. Turn “Notify me” on again and choose Allow.',{error:true});
     });
   }
   return writeSetting(control,key,next);

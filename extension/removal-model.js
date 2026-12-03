@@ -121,7 +121,7 @@
     if(String(item.state).startsWith('removed-'))return FRESHNESS.removed;
     const age=ageOf(item,now);return age<=7*DAY?FRESHNESS.recent:age<=90*DAY?FRESHNESS.settled:FRESHNESS.old;
   }
-  const isDue=(item,now=Date.now())=>{const after=dueAfter(item,now);return after!==Infinity && !(Number(item.checkedAt)>0 && now-item.checkedAt<after);};
+  const isDue=(item,now=Date.now())=>{const after=dueAfter(item,now),last=Math.max(Number(item?.checkedAt) || 0,Number(item?.failedAt) || 0);return after!==Infinity && !(last>0 && now-last<(item.state==='unknown'?Math.min(after,HOUR):after));};
   // On any Reddit page, your own items on screen: a result older than 10 minutes (the old in-page TTL) is rechecked.
   const screenStale=(item,now=Date.now())=>!uncheckable(item) && !(Number(item?.checkedAt)>0 && now-item.checkedAt<FRESHNESS.onScreen);
   // The Removed view rechecks removed cards as you scroll: removed within a week after 1 h, older removals after 24 h.
@@ -131,16 +131,16 @@
      the most overdue). The anchor is the stored item just above the window that you have not deleted (a deleted item
      is no longer listed). With nothing due, the window after the oldest stored item extends coverage until the profile
      ends (extendDone). Cost O(n x size), n <= the store bound. */
-  function chooseWindow(items,now=Date.now(),{size=25,extendDone=false}={}){
-    const due=items.map(item=>isDue(item,now)),over=item=>now-(Number(item.checkedAt) || 0)-dueAfter(item,now);let best=null;
+  function chooseWindow(items,now=Date.now(),{size=25,extendDone=false,skipped=[]}={}){
+    const skip=new Set(skipped),due=items.map(item=>isDue(item,now)),over=item=>now-(Number(item.checkedAt) || 0)-dueAfter(item,now);let best=null;
     for(let start=1;start<items.length;start++){
-      if(!due[start])continue;let anchor=start-1;while(anchor>=0 && uncheckable(items[anchor]) && items[anchor].state==='deleted')anchor--;if(anchor<0)continue;
+      if(!due[start])continue;let anchor=start-1;while(anchor>=0 && uncheckable(items[anchor]) && items[anchor].state==='deleted')anchor--;if(anchor<0 || skip.has(items[anchor].fullname))continue;
       const ids=[];let overdue=0;for(let i=start;i<Math.min(items.length,start+size);i++)if(due[i]){ids.push(items[i].fullname);overdue+=over(items[i]);}
       if(!best || ids.length>best.ids.length || ids.length===best.ids.length && overdue>best.overdue)best={anchor:items[anchor].fullname,ids,overdue,newest:Number(items[start].created) || 0,extend:false};
     }
     if(best){delete best.overdue;return best;}
     if(extendDone)return null;
-    for(let i=items.length-1;i>=0;i--)if(items[i].state!=='deleted')return {anchor:items[i].fullname,ids:[],newest:Number(items[i].created) || 0,extend:true};
+    for(let i=items.length-1;i>=0;i--)if(items[i].state!=='deleted' && !skip.has(items[i].fullname))return {anchor:items[i].fullname,ids:[],newest:Number(items[i].created) || 0,extend:true};
     return null;
   }
   // "Checked 3 h ago": how old a stored result is, for the tooltips of in-place badges and Removed cards.

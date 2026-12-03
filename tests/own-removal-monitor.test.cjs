@@ -1,5 +1,5 @@
 // On-screen own-item badges and rechecks (docs/own-removal-detection-spec.md §35): results come from the store; your
-// comments on screen are rechecked signed out when their result is older than 10 minutes, through the worker's budget.
+// comments on screen are rechecked signed out when their result is due, through the worker's budget.
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
 const T='2026-11-15T10:00:00Z',postCard=(id='post1',author='Example',state='UNMODERATED',extra='')=>`<shreddit-post id="t3_${id}" author="${author}" author-id="${author==='Example'?'t2_self':'t2_other'}" item-state="${state}" created-timestamp="${T}" subreddit-name="Alpha" permalink="/r/Alpha/comments/${id}/title/" post-title="Example" ${extra}><div slot="credit-bar"><faceplate-timeago ts="${T}"></faceplate-timeago></div><div slot="text-body">Own text</div></shreddit-post>`;
 const commentCard=(id='c1',author='Example',extra='',created=T)=>`<shreddit-comment thingid="t1_${id}" comment-id="t1_${id}" author="${author}" author-id="${author==='Example'?'t2_self':'t2_other'}" created-timestamp="${created}" permalink="/r/Alpha/comments/post1/title/${id}/" ${extra}><div slot="commentMeta"><faceplate-timeago ts="${created}"></faceplate-timeago></div><div slot="comment"><p>Own comment ${id}</p></div></shreddit-comment>`;
@@ -19,8 +19,8 @@ test('a stored result paints at once and a fresh one is not rechecked',async t=>
  const now=Date.parse('2026-11-15T12:00:00Z'),s=await setup(t,{html:commentCard(),stored:{t1_c1:{fullname:'t1_c1',state:'removed-mod',confidence:'likely',why:'Archive',checkedAt:now-5*60000,flags:[]}}});
  assert.equal(s.reads.length,0,'checked 5 minutes ago');const pill=s.W.document.querySelector('[data-rt-own-removal]');assert.match(pill.title,/Removed by moderators \(likely\)/);assert.match(pill.title,/Checked 5 min ago/);
 });
-test('an on-screen comment whose result is older than 10 minutes is checked once, signed out, through a grant',async t=>{
- const now=Date.parse('2026-11-15T12:00:00Z'),s=await setup(t,{html:commentCard(),stored:{t1_c1:{fullname:'t1_c1',state:'visible',confidence:'verified',checkedAt:now-11*60000,flags:[]}},proof:p=>({fullname:p.fullname,status:'removed',verified:true})});
+test('an on-screen recent comment whose result is older than an hour is checked once, signed out, through a grant',async t=>{
+ const now=Date.parse('2026-11-15T12:00:00Z'),s=await setup(t,{html:commentCard(),stored:{t1_c1:{fullname:'t1_c1',state:'visible',confidence:'verified',checkedAt:now-61*60000,flags:[]}},proof:p=>({fullname:p.fullname,status:'removed',verified:true})});
  await new Promise(r=>setTimeout(r,30));
  assert.deepEqual(s.reads.map(r=>r.action),['removal-public']);assert.equal(s.calls.filter(c=>c.action==='lease' && c.purpose==='item').length,1);
  const report=s.calls.find(c=>c.action==='report');assert.equal(report.requests,1);assert.equal(report.records[0].state,'removed-unknown');assert.equal(report.records[0].proof,'fragment');

@@ -3,14 +3,14 @@ function setup({limit=5000,now=()=>1800000000000}={}){const data={},storage={asy
 const record=(state='unknown',checkedAt=1799999000000,extra={})=>({fullname:'t1_19gsnavtu46ip',state,confidence:state==='unknown'?'unknown':'verified',why:'Native evidence',flags:[],permalink:'/r/Alpha/comments/post1/title/19gsnavtu46ip/',checkedAt,...extra});
 const report=(records,extra={})=>({owner:'t2_self',username:'Example',records,...extra});
 test('monitor storage keeps bounded metadata only, account scoped, with no body or credential persistence',async()=>{
- const {store,data}=setup();await store.record(report([record('removed-auto',undefined,{body:'PRIVATE TEXT',token:'SECRET'})]));const a=await store.read('t2_self','Example');assert.equal(Object.keys(a.items).length,1);assert.equal(a.unread,0);assert.equal(JSON.stringify(data).includes('PRIVATE TEXT'),false);assert.equal(JSON.stringify(data).includes('SECRET'),false);assert.equal(Object.keys((await store.read('t2_other','Other')).items).length,0);
+ const {store,data}=setup();await store.record(report([record('removed-auto',undefined,{proof:'fragment',body:'PRIVATE TEXT',token:'SECRET'})]));const a=await store.read('t2_self','Example');assert.equal(Object.keys(a.items).length,1);assert.equal(a.unread,0);assert.equal(JSON.stringify(data).includes('PRIVATE TEXT'),false);assert.equal(JSON.stringify(data).includes('SECRET'),false);assert.equal(Object.keys((await store.read('t2_other','Other')).items).length,0);
 });
 test('first observations are a baseline; subsequent proven transitions increment unread once with notifications enabled',async()=>{
  const {store}=setup();await store.record(report([record('unknown')],{notify:true}));await store.record(report([record('removed-auto',1799999000100,{proof:'fragment'})],{notify:true}));const a=await store.read('t2_self','Example');assert.equal(a.unread,1);assert.equal(a.changes[0].type,'removed');
  await store.record(report([record('removed-auto',1799999000200,{proof:'fragment'})],{notify:true}));assert.equal((await store.read('t2_self','Example')).changes.length,1);
 });
 test('failed checks cannot produce approval and keep the earlier result with its age; a fresh signed-out approval can',async()=>{
- const {store}=setup();await store.record(report([record('removed-mod',1799999000000,{proof:'author'})]));await store.record(report([record('unknown',1799999000100)],{notify:true}));
+ const {store}=setup();await store.record(report([record('removed-mod',1799999000000,{proof:'fragment'})]));await store.record(report([record('unknown',1799999000100)],{notify:true}));
  const kept=(await store.read('t2_self','Example')).items.t1_19gsnavtu46ip;assert.equal(kept.state,'removed-mod');assert.equal(kept.checkedAt,1799999000000,'the old result keeps its age');assert.equal(kept.failedAt,1799999000100);
  await store.record(report([record('visible',1799999000150,{proof:'visitor'})],{notify:true}));assert.equal((await store.read('t2_self','Example')).items.t1_19gsnavtu46ip.state,'removed-mod','a (possibly cached) visitor page is not approval proof');
  await store.record(report([record('visible',1799999000200,{proof:'fragment'})],{notify:true}));const a=await store.read('t2_self','Example');assert.equal(a.unread,1);assert.equal(a.changes[0].type,'approved');
@@ -21,11 +21,11 @@ test('a removal alert needs positive proof: never mere absence or a visitor page
  await store.record(report([record('removed-unknown',1799999000200,{confidence:'likely',proof:'fragment'})],{notify:true}));a=await store.read('t2_self','Example');assert.equal(a.changes.length,1);assert.equal(a.changes[0].type,'removed');
 });
 test('concurrent and stale reports do not duplicate or undo changes; restart retains the baseline',async()=>{
- const {store}=setup();await store.record(report([record('visible',1799999000000,{proof:'fragment'})]));await Promise.all([store.record(report([record('removed-mod',1799999000100,{proof:'author'})],{notify:true})),store.record(report([record('removed-mod',1799999000100,{proof:'author'})],{notify:true}))]);
+ const {store}=setup();await store.record(report([record('visible',1799999000000,{proof:'fragment'})]));await Promise.all([store.record(report([record('removed-mod',1799999000100,{proof:'fragment'})],{notify:true})),store.record(report([record('removed-mod',1799999000100,{proof:'fragment'})],{notify:true}))]);
  await store.record(report([record('visible',1799999000001,{proof:'fragment'})],{notify:true}));const a=await store.read('t2_self','Example');assert.equal(a.unread,1);assert.equal(a.items.t1_19gsnavtu46ip.state,'removed-mod');
 });
 test('marking history seen and clearing data apply only to the requested account',async()=>{
- const {store}=setup();for(const owner of ['t2_self','t2_other']){await store.record(report([record('unknown')],{owner}));await store.record(report([record('removed-mod',1799999000100,{proof:'author'})],{owner,notify:true}));}
+ const {store}=setup();for(const owner of ['t2_self','t2_other']){await store.record(report([record('unknown')],{owner}));await store.record(report([record('removed-mod',1799999000100,{proof:'fragment'})],{owner,notify:true}));}
  await store.seen('t2_self','Example');assert.equal((await store.read('t2_self','Example')).unread,0);assert.equal((await store.read('t2_other','Example')).unread,1);
  await store.clear('t2_self');assert.equal(Object.keys((await store.read('t2_self','Example')).items).length,0);assert.equal(Object.keys((await store.read('t2_other','Example')).items).length,1);
 });
@@ -33,7 +33,7 @@ test('invalid accounts, impossible timestamps, unknown states and external links
  const {store}=setup();for(const input of [report([record()],{owner:'../x'}),report([record('fake')]),report([record('visible',Infinity)]),report([record('visible',1800000500000)]),report([record('visible',undefined,{permalink:'https://evil.example/x'})])])await assert.rejects(()=>store.record(input));
 });
 test('notification-off records changes without unread counts; self-deletion never alerts and is final',async()=>{
- const {store}=setup();await store.record(report([record('unknown')]));await store.record(report([record('removed-mod',1799999000100,{proof:'author'})]));assert.equal((await store.read('t2_self','Example')).unread,0);
+ const {store}=setup();await store.record(report([record('unknown')]));await store.record(report([record('removed-mod',1799999000100,{proof:'fragment'})]));assert.equal((await store.read('t2_self','Example')).unread,0);
  await store.record(report([record('deleted',1799999000200,{proof:'fragment'})],{notify:true}));assert.equal((await store.read('t2_self','Example')).changes.length,1);
  await store.record(report([record('visible',1799999000300,{proof:'fragment'})],{notify:true}));assert.equal((await store.read('t2_self','Example')).items.t1_19gsnavtu46ip.state,'deleted','deleted is final');
 });
@@ -47,11 +47,11 @@ test('posts published to a user profile are valid monitoring links and do not re
 test('entries keep a short signature and proof kind but never response bodies or item text',async()=>{
  const {store,data}=setup();await store.record(report([record('visible',1799999000100,{proof:'fragment',sig:'7:abc123',publicBody:'not saved',body:'my words'})]));const item=(await store.read('t2_self','Example')).items.t1_19gsnavtu46ip;assert.equal(item.sig,'7:abc123');assert.equal(item.proof,'fragment');assert.equal(item.publicBody,undefined);assert.equal(JSON.stringify(data).includes('my words'),false);
 });
-test('a first sighting already removed alerts, except in the seeding run and for items older than monitoring',async()=>{
+test('a first sighting already removed alerts after the seeding run',async()=>{
  const now=1800000000000,{store}=setup({now:()=>now});const s=n=>Math.floor((now-n)/1000);
  let r=await store.record(report([record('removed-auto',now-1000,{fullname:'t1_seed',created:s(60000),proof:'fragment'})],{notify:true}));assert.equal(r.bootstrap,true);assert.equal(r.fresh.length,0,'nothing alerts while the store is seeded');
  r=await store.record(report([record('removed-auto',now-500,{fullname:'t1_new',created:s(30000),proof:'fragment'}),record('removed-mod',now-500,{fullname:'t1_ancient',created:s(400*86400000),proof:'fragment'})],{notify:true}));
- assert.deepEqual(JSON.parse(JSON.stringify(r.fresh.map(c=>c.fullname))),['t1_new'],'instant AutoModerator removal of a new comment alerts; a 400-day-old discovery does not');assert.equal(r.unread,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(r.fresh.map(c=>c.fullname))),['t1_new','t1_ancient'],'positive proof alerts even on a first sighting after bootstrap');assert.equal(r.unread,2);
 });
 test('migration keeps states, signed-out results and the saved list in one item map and retires the proofs key',async()=>{
  const now=1800000000000,{store,data}=setup({now:()=>now});
@@ -136,4 +136,31 @@ test('the saved Removed list remembers when its last complete archive-history re
  await store.saveList({owner:'t2_self',username:'Example',items:[item],historyAt:now-1000});assert.equal((await store.readList('t2_self','Example')).historyAt,now-1000);
  await store.saveList({owner:'t2_self',username:'Example',items:[item]});assert.equal((await store.readList('t2_self','Example')).historyAt,0,'no complete read: no time');
  for(const bad of [now+60000,'x',-5]){await store.saveList({owner:'t2_self',username:'Example',items:[item],historyAt:bad});assert.equal((await store.readList('t2_self','Example')).historyAt,0);}
+});
+
+test('an item lease cannot be replaced in the same tab, and old reports cannot alter the next lease',async()=>{
+ let now=1800000000000;const {store}=setup({now:()=>now}),me={owner:'t2_self',username:'Example',tabId:1};
+ const first=await store.lease({...me,purpose:'item'});
+ assert.equal((await store.lease({...me,purpose:'open'})).reason,'busy');
+ now+=31000;
+ const next=await store.lease({...me,purpose:'open'});
+ assert.equal(next.granted,true);
+ assert.equal(await store.release({...me,leaseId:first.leaseId}),false);
+ assert.equal((await store.report({...me,leaseId:first.leaseId,refused:true,end:true})).ok,false);
+ assert.equal(await store.activeLease({...me,leaseId:next.leaseId}),true);
+});
+
+test('a follow-up is granted at two minutes despite recent-run spacing',async()=>{
+ let now=1800000000000;const {store}=setup({now:()=>now}),me={owner:'t2_self',username:'Example',tabId:1};
+ const initial=await store.lease({...me,purpose:'recent'});
+ await store.report({...me,leaseId:initial.leaseId,requests:2});
+ const queued=await store.enqueue({...me,items:[{fullname:'t1_fresh',created:now/1000}]});
+ assert.equal(queued.nextFollowUp,now+120000);
+ assert.equal((await store.lease({...me,purpose:'follow-up'})).reason,'scheduled');
+ now+=120000;
+ const due=await store.lease({...me,purpose:'follow-up'});
+ assert.equal(due.plan.followUps[0].fullname,'t1_fresh');
+ const result=await store.report({...me,leaseId:due.leaseId,requests:1,done:['t1_fresh']});
+ assert.equal(result.nextFollowUp,now+58*60000);
+ assert.equal((await store.lease({...me,purpose:'recent'})).reason,'spacing');
 });

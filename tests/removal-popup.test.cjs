@@ -1,10 +1,11 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
 const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
-async function setup(t,{active=true,profilePost=false,stored={},failSave=false}={}){
+async function setup(t,{active=true,profilePost=false,stored={},failSave=false,requestPermission}={}){
   const dom=new JSDOM(fs.readFileSync('extension/popup.html','utf8'),{url:'https://extension.test/popup.html',runScripts:'outside-only'}),W=dom.window,calls=[],opened=[],storage={...stored};
   t.after(()=>W.close());
   W.chrome={
     storage:{local:{async get(k){return {[k]:storage[k]};},async set(v){if(failSave)throw Error('storage unavailable');Object.assign(storage,v);}}},
+    ...(requestPermission?{permissions:{request:requestPermission}}:{}),
     tabs:{async query(){return active?[{id:1,url:'https://www.reddit.com/'}]:[];},async create(v){opened.push(v);}},
     runtime:{async sendMessage(m){
       calls.push(m);
@@ -137,4 +138,16 @@ test('Feeds keeps Smooth scrolling clean with a collapsible Choose surfaces draw
   assert.equal(s.storage['rt-settings-v1'].smoothFeeds,false);
   assert.equal(toggle.closest('.drawer-section').hidden,true,'Choose surfaces drawer hides when smoothFeeds is off');
   assert.equal(subs.every(r=>r.hidden),true,'all surface rows fold away when smoothFeeds is off');
+});
+
+test('Notify me requests optional permission on the toggle gesture and only persists when granted',async t=>{
+ const requests=[];let grant=false;
+ const s=await setup(t,{requestPermission:value=>{requests.push(value);return grant;}}),d=s.W.document;
+ const master=d.getElementById('own-removal'),toggle=d.getElementById('removal-notify');
+ assert.equal(toggle.closest('.setting-row').hidden,true);
+ master.click();await settle();assert.equal(toggle.closest('.setting-row').hidden,false);
+ toggle.click();assert.equal(requests[0].permissions[0],'notifications');await settle();
+ assert.equal(toggle.checked,false);assert.equal(s.storage['rt-settings-v1'].removalNotify,false);
+ grant=true;toggle.click();await settle();assert.equal(s.storage['rt-settings-v1'].removalNotify,true);
+ toggle.click();await settle();assert.equal(s.storage['rt-settings-v1'].removalNotify,false);assert.equal(requests.length,2);
 });

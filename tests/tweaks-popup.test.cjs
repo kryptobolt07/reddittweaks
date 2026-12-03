@@ -424,22 +424,22 @@ test('Raffles is a setting, off until chosen; Home has no card for it, and each 
 
 test('accurate counters: active booleans + overridden selectors, excluding historyLimit, clickAudio, actions, and hidden device cards',async t=>{
   const p=popup(t,{tabs:redditTab,touch:false});await settle();const doc=p.w.document;
-  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 50 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
+  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 51 active','desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch');
   doc.getElementById('manage-features').click();assert.equal(doc.getElementById('panel-settings').hidden,false);
   const count=id=>doc.querySelector('[aria-labelledby="'+id+'"] .group-count').textContent;
   assert.equal(count('feeds-heading'),'5 of 8 on');
   assert.equal(count('posts-heading'),'1 of 11 on');
   assert.equal(count('chat-settings-heading'),'1 of 2 on');
   assert.equal(count('videos-heading'),'Default');
-  assert.equal(count('profiles-heading'),'3 of 6 on');
+  assert.equal(count('profiles-heading'),'3 of 7 on');
   assert.equal(count('archive-heading'),'0 of 4 on');
   assert.equal(count('visual-search-heading'),'0 of 6 on');
 
   // Numeric History length dropdown does NOT change Profiles & History or Home counts.
   doc.getElementById('history-limit').click();
   doc.querySelector('#history-limit-menu [data-value="500"]').click();await settle();
-  assert.equal(count('profiles-heading'),'3 of 6 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 50 active');
+  assert.equal(count('profiles-heading'),'3 of 7 on');
+  assert.equal(doc.getElementById('feature-summary').textContent,'10 of 51 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow=doc.getElementById('click-audio').closest('.setting-row');
@@ -448,7 +448,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#media-click-action-menu [data-value="inline"]').click();await settle();
   assert.equal(clickAudioRow.hidden,false);
   assert.equal(count('videos-heading'),'1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 50 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'11 of 51 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden,false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();await settle();
@@ -473,11 +473,11 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   // Enabling Archive turns on Archive + already-checked restoreDeletedContent (+2).
   const archive=doc.getElementById('archive-discovery');archive.checked=true;archive.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
   assert.equal(count('archive-heading'),'2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent,'13 of 50 active');
+  assert.equal(doc.getElementById('feature-summary').textContent,'13 of 51 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob=popup(t,{tabs:redditTab,touch:true});await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'10 of 57 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent,'10 of 58 active');
   assert.equal(mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,'1 of 8 on');
 });
 
@@ -491,7 +491,7 @@ test('View profiles that blocked you defaults on, nests under postDiscovery, and
   assert.equal(row.hidden,false);
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,false);
-  assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'2 of 6 on');
+  assert.equal(doc.querySelector('[aria-labelledby="profiles-heading"] .group-count').textContent,'2 of 7 on');
   blocked.click();await settle();
   assert.equal(p.state['rt-settings-v1'].blockedProfiles,true);
   post.click();await settle();
@@ -907,7 +907,7 @@ test('Firefox, archive off: the signed-out rows are greyed and say what they nee
     for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true);
     for(const id of ROWS)await s.click(id);await s.click('back-to-top');
     for(const [key,value] of Object.entries(STORED))assert.equal(s.kept()[key],value,key+' is kept');
-    assert.equal(s.count(),'1 of 3 on');
+    assert.equal(s.count(),'1 of 4 on');
     s.row('blocked-profiles').querySelector('.unsupported-note button').click();assert.equal(s.doc.activeElement.id,'archive-discovery');
   }
 });
@@ -918,8 +918,8 @@ test('Firefox, archive on: profiles that blocked you is an amber switch, the oth
   assert.deepEqual(s.state('signed-out-search'),['shown','Partly','Archived comments, sorted by New.',undefined]);
   for(const id of ['blocked-authors','signed-out-search'])assert.match(s.row(id).querySelector('.partly-chip').title,/^In Firefox/);assert.match(s.el('blocked-profiles').title,/^In Firefox/);
   for(const id of ['signed-out-overview','signed-out-comments'])assert.equal(s.row(id).hidden,true);
-  assert.equal(s.count(),'2 of 4 on','the real switch counts');
-  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,false);assert.deepEqual(s.state('blocked-profiles').slice(0,2),['shown','off amber']);assert.equal(s.count(),'1 of 4 on');
+  assert.equal(s.count(),'2 of 5 on','the real switch counts');
+  await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,false);assert.deepEqual(s.state('blocked-profiles').slice(0,2),['shown','off amber']);assert.equal(s.count(),'1 of 5 on');
   for(const id of ['blocked-authors','signed-out-search']){s.row(id).querySelector('.partly-chip').click();await s.click(id);}
   assert.deepEqual([s.kept().blockedAuthors,s.kept().signedOutSearch,s.kept().signedOutOverview],[true,true,false]);
   await s.click('blocked-profiles');assert.equal(s.kept().blockedProfiles,true);

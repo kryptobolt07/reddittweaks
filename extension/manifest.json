@@ -185,6 +185,9 @@
     "downloads",
     "contextMenus"
   ],
+  "optional_permissions": [
+    "notifications"
+  ],
   "background": {
     "service_worker": "cache-broker.js"
   },

@@ -210,6 +210,7 @@
     downloadMedia:true,
     ownRemoval:false,
     removalNotifications:false,
+    removalNotify:false,
     historyLimit:20,
     historyNsfw:false,
     historyNsfwTab:true,
@@ -313,6 +314,7 @@
       downloadMedia:raw?.downloadMedia!==false,
       ownRemoval:raw?.ownRemoval===true,
       removalNotifications:raw?.removalNotifications===true,
+      removalNotify:raw?.removalNotify===true,
       historyLimit:HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
       // Before this choice existed, a longer History kept NSFW posts too: that stays until it is turned off.
       historyNsfw:typeof raw?.historyNsfw==='boolean'?raw.historyNsfw:HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit!==20,

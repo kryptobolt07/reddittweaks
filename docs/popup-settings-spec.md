@@ -14,7 +14,7 @@ Measured before the change (Firefox 161, real popup and prompt on a private disp
 | Settings → Videos & Embeds | Unchanged order | |
 | Settings → Mobile Web | Unchanged, touch only | |
 | Settings → Chat | Chat search, Faster chat updates | They were in Data, away from every other switch |
-| Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: checks and counts | What concerns a profile or your own activity |
+| Settings → Profiles & History | Profile search, blocked profiles, signed-out comment search, History length. Your removed content: checks, toolbar counts and optional browser notifications | What concerns a profile or your own activity |
 | Settings → Archive, Visual Search | Unchanged | Outside services, last |
 | Data | What is stored, by account (chats, thread visits, viewed posts, removal checks), clearing one kind for everyone, settings and mute rules backup, search tips | Only what is stored |
 

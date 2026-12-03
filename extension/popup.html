@@ -824,12 +824,16 @@
         <div class="sub-heading" id="removal-settings-heading">Your removed content</div>
         <div class="setting-row">
           <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1.8a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4ZM9.1 6.2h1.8v4.8H9.1V6.2Zm0 6.4h1.8v1.8H9.1v-1.8Z"/></svg></span>
-          <div class="setting-copy"><label for="own-removal">Check my posts and comments</label><p id="own-removal-desc">Show removal evidence while browsing Reddit. Archive evidence requires “Use the archive”. No checks with Reddit tabs closed.</p></div>
+          <div class="setting-copy"><label for="own-removal">Check my posts and comments</label><p id="own-removal-desc">Checks your newest items about every 15 minutes and your items on screen while you browse Reddit, at most 40 Reddit requests an hour. Archive evidence requires “Use the archive”. No checks with Reddit tabs closed.</p></div>
           <input class="switch" type="checkbox" id="own-removal" data-setting="ownRemoval" aria-describedby="own-removal-desc">
         </div>
         <div class="setting-row" data-requires="own-removal" data-level="2">
           <div class="setting-copy"><label for="removal-notifications">Count new changes</label><p id="removal-notifications-desc">Show a toolbar count for new removals, approvals, and lock changes observed while browsing. Checks stay on this device.</p></div>
           <input class="switch" type="checkbox" id="removal-notifications" data-setting="removalNotifications" aria-describedby="removal-notifications-desc">
+        </div>
+        <div class="setting-row" data-requires="own-removal" data-level="2">
+          <div class="setting-copy"><label for="removal-notify">Notify me</label><p id="removal-notify-desc">Show a browser notification when one of your posts or comments is removed or approved. One per check; select it to open Removed. Asks for permission to show notifications.</p></div>
+          <input class="switch" type="checkbox" id="removal-notify" data-setting="removalNotify" aria-describedby="removal-notify-desc">
         </div>
         <div class="card-action-row"><button id="clear-removal-history" class="link-action" type="button" disabled>Clear this account’s checks</button></div>
         <p id="removal-status" class="settings-status inline-status" role="status"></p>

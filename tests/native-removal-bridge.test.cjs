@@ -73,13 +73,13 @@ test('incremental checks read any window of your profile with a cursor built fro
  const own=await s.send({action:'removal-own-page',username:'Example',anchor:'t3_first'});assert.equal(own.ok,true,own.error);
  const u=s.calls.at(-1);assert.equal(u.pathname,'/svc/shreddit/profiles/profile_overview-more-posts/new/');assert.equal(u.searchParams.get('after'),cursor(Buffer.from('t3_first').toString('base64')));assert.equal(u.searchParams.get('name'),'Example');
  assert.equal((await s.send({action:'removal-own-page',username:'Example',anchor:'t1_neverseen'})).ok,false,'an item not seen and not from your store');
- assert.equal((await s.send({action:'removal-own-page',username:'Example',anchor:'t1_fromstore',stored:true})).ok,true);assert.equal(s.calls.at(-1).searchParams.get('after'),cursor(Buffer.from('t1_fromstore').toString('base64')));
+ assert.equal((await s.send({action:'removal-own-page',username:'Example',anchor:'t1_fromstore',stored:true})).ok,false,'a page event cannot vouch for a stored item');
  for(const anchor of ['https://evil.example/','t2_abc','t1_ABC','../x'])assert.equal((await s.send({action:'removal-own-page',username:'Example',anchor,stored:true})).ok,false,anchor);
  assert.equal((await s.send({action:'removal-own-page',username:'Example',anchor:'t3_first',after:first.after})).ok,false,'a cursor or an anchor, never both');
  s.W.RTPublicBrowser={async read(url){const v=new URL(url);s.publicReads.push(v);return '<main><shreddit-feed>'+card('second').replace('item-state="REMOVED"','item-state="UNMODERATED"')+'</shreddit-feed></main>';}};
- const out=await s.send({action:'removal-public-profile',owner:'t2_self',username:'Example',anchor:'t1_fromstore',stored:true});assert.equal(out.ok,true,out.error);assert.equal(s.publicReads.at(-1).searchParams.get('after'),cursor(Buffer.from('t1_fromstore').toString('base64')));
+ const out=await s.send({action:'removal-public-profile',owner:'t2_self',username:'Example',anchor:'t3_first'});assert.equal(out.ok,true,out.error);assert.equal(s.publicReads.at(-1).searchParams.get('after'),cursor(Buffer.from('t3_first').toString('base64')));
  for(const url of [...s.calls,...s.publicReads])assert.doesNotMatch(url.pathname,/\.json$|^\/api\//);
 });
-test('a stored own item can be checked signed out without being on the page',async t=>{
- const s=setup(t);const r=await s.send({action:'removal-public',owner:'t2_self',username:'Example',fullname:'t3_first',stored:true});assert.equal(r.ok,true,r.error);assert.equal(r.proof.status,'visible');assert.equal(s.publicReads[0].pathname,'/svc/shreddit/partial-feed-post/t3_first');
+test('a page event cannot claim that an unobserved fragment is in the extension store',async t=>{
+ const s=setup(t);const r=await s.send({action:'removal-public',owner:'t2_self',username:'Example',fullname:'t3_first',stored:true});assert.equal(r.ok,false);assert.equal(s.publicReads.length,0);
 });

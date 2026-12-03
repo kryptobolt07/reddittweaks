@@ -1,6 +1,6 @@
-const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');
-function setup({notifications=true,settings={ownRemoval:true,removalNotifications:true}}={}){let listener,changed,removed,clicked,me={owner:'t2_self',username:'Example'};const values={'rt-settings-v1':settings},badges=[],shown=[],opened=[];
- const chrome={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};},async set(v){Object.assign(values,structuredClone(v));},async remove(k){delete values[k];}},onChanged:{addListener(fn){changed=fn;}}},tabs:{async sendMessage(id,msg){return me;},async query(){return [{id:1}];},async create(v){opened.push(v);},onRemoved:{addListener(fn){removed=fn;}}},action:{async setBadgeText(v){badges.push(v);},async setBadgeBackgroundColor(){}},
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');const {JSDOM}=require('jsdom');
+function setup({notifications=true,executeScript,settings={ownRemoval:true,removalNotifications:true}}={}){let listener,changed,removed,clicked,me={owner:'t2_self',username:'Example'};const values={'rt-settings-v1':settings},badges=[],shown=[],opened=[];
+ const chrome={scripting:{executeScript},runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};},async set(v){Object.assign(values,structuredClone(v));},async remove(k){delete values[k];}},onChanged:{addListener(fn){changed=fn;}}},tabs:{async sendMessage(id,msg){return me;},async query(){return [{id:1}];},async create(v){opened.push(v);},onRemoved:{addListener(fn){removed=fn;}}},action:{async setBadgeText(v){badges.push(v);},async setBadgeBackgroundColor(){}},
   ...(notifications?{notifications:{async create(id,options){shown.push({id,...options});return id;},clear(){},onClicked:{addListener(fn){clicked=fn;}}}}:{})};
  const c=vm.createContext({chrome,URL,Date,Map,Set,Promise,console});for(const f of ['removal-model.js','removal-store.js','removal-broker.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);
  const sender={id:'extension',frameId:0,tab:{id:1},url:'https://www.reddit.com/r/Alpha/comments/post1/title/'},popup={id:'extension',url:'chrome-extension://extension/popup.html'};
@@ -103,4 +103,43 @@ test('notification text summarises one item precisely and several by kind',()=>{
  assert.equal(text([{type:'removed',kind:'post',sub:'Alpha',state:'removed-auto',confidence:'verified'}]),'Your post in r/Alpha was removed automatically');
  assert.equal(text([{type:'approved',kind:'comment',sub:'Beta',state:'visible'}]),'Your comment in r/Beta was approved: others can see it again');
  assert.equal(text([{type:'removed'},{type:'removed'},{type:'approved'}]),'2 removals, 1 approval');
+});
+
+test('stored requests need a current account lease and an owned fullname before reaching the page world',async()=>{
+ const injected=[],b=setup({executeScript:async options=>{injected.push(options);return [{result:{items:[]}}];}}),me={owner:'t2_self',username:'Example'};
+ const req={action:'stored-read',...me,kind:'visitor-window',fullname:'t3_post1'};
+ const now=Date.now()-1000;
+ await b.send({action:'record',...me,records:[rec('visible',now),rec('deleted',now,{fullname:'t3_deleted'})]});
+ assert.equal((await b.send(req)).ok,false);
+ const lease=await b.send({action:'lease',...me,purpose:'recent'});
+ assert.equal((await b.send({...req,leaseId:lease.leaseId,fullname:'t3_foreign'})).ok,false);
+ assert.equal((await b.send({...req,leaseId:lease.leaseId,fullname:'t3_deleted'})).ok,false);
+ assert.equal((await b.send({...req,leaseId:lease.leaseId})).ok,true);
+ assert.equal(injected.length,1);
+ assert.equal(injected[0].world,'MAIN');
+ assert.equal(injected[0].args[2],req.fullname);
+ await b.send({action:'report',...me,leaseId:lease.leaseId,requests:1});
+ assert.equal((await b.send({...req,leaseId:lease.leaseId})).ok,false);
+});
+
+test('stored sweeps construct only native URLs and preserve the signed-in and visitor transports',async t=>{
+ const dom=new JSDOM('',{url:'https://www.reddit.com/',runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window,requests=[],me={owner:'t2_self',username:'Example'};t.after(()=>w.close());
+ w.TextDecoder=TextDecoder;
+ w.RTNativeRemoval={identity:()=>me,listing:()=>({posts:[]}),publicListing:()=>({items:[]}),publicItem:(_doc,item)=>({fullname:item.fullname,status:'visible',verified:true})};
+ w.fetch=async (url,options)=>{requests.push({url:new URL(url),credentials:options.credentials});return new Response('<main></main>');};
+ w.RTPublicBrowser={read:async url=>{requests.push({url:new URL(url),credentials:'visitor'});return '<main></main>';}};
+ const b=setup({executeScript:async ({func,args})=>[{result:await w.eval('('+func.toString()+')')(...args)}]});
+ await b.send({action:'record',...me,records:[rec('visible',Date.now()-1000)]});
+ const lease=await b.send({action:'lease',...me,purpose:'recent'});
+ const input={action:'stored-read',...me,leaseId:lease.leaseId,fullname:'t3_post1'};
+ const route='/svc/shreddit/profiles/profile_overview-more-posts/new/';
+ assert.equal((await b.send({...input,kind:'own-window',template:route+'?name=Example&after=old&feedLength=25'})).ok,true);
+ assert.equal((await b.send({...input,kind:'visitor-window'})).ok,true);
+ assert.equal((await b.send({...input,kind:'fragment'})).proof.status,'visible');
+ assert.equal((await b.send({...input,kind:'own-window',template:'https://example.org'+route+'?name=Example'})).ok,false);
+ assert.equal((await b.send({...input,kind:'visitor-window',template:route+'?name=SomeoneElse'})).ok,false);
+ assert.deepEqual(requests.map(({url,credentials})=>[url.pathname,credentials]),[[route,'include'],[route,'visitor'],['/svc/shreddit/partial-feed-post/t3_post1','visitor']]);
+ for(const {url} of requests.slice(0,2)){assert.equal(url.searchParams.get('name'),'Example');assert.equal(url.searchParams.get('after'),Buffer.from(input.fullname).toString('base64url'));}
+ assert.equal(requests[0].url.searchParams.get('feedLength'),'25');
 });
