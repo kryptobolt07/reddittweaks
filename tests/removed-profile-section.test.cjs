@@ -217,6 +217,14 @@ test('Removed keeps Reddit\'s loader above the first card while a newer live ite
  state.loading=true;unsettled.removal={removed:false,state:'visible'};state.liveTail={overview:1800000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,false,'the walk has not yet reached the first card');
  state.liveTail={overview:1650000000};s.d.renderOwnList();assert.equal(topLoader(s).hidden,true);assert.equal(s.d.feed.querySelectorAll('[data-rt-ui="removed-top-loading"]').length,1);
 });
+test('Removed shows one loader at a time, drops the top one when loading ends without a render, and never holds it past the first settle',async t=>{
+ const s=await setup(t),state=s.d.listState;s.d.topLoaderMs=60;state.loading=true;state.liveTail={overview:1600000000};
+ put(s,archivePost(s,'shown',1700000000),livePost(s,'unsettled',1800000000,{removed:false}));s.d.renderOwnList();
+ assert.equal(topLoader(s).hidden,false);assert.equal(s.d.loading.hidden,true,'the bottom loader waits while the top one shows');
+ state.loading=false;s.d.updateProfileLoading();assert.equal(topLoader(s).hidden,true,'loading ended: the top loader goes without another render');
+ state.loading=true;s.d.updateProfileLoading();assert.equal(topLoader(s).hidden,false);
+ await new Promise(r=>setTimeout(r,120));assert.equal(topLoader(s).hidden,true,'past the first settle it never sits over finished results');assert.equal(s.d.loading.hidden,false,'the walk goes on below');
+});
 test('Removed\'s top loader waits for archive history that may still be newer than the first card',async t=>{
  const s=await setup(t),state=s.d.listState;state.loading=true;state.liveTail={overview:1600000000};put(s,archivePost(s,'shown',1700000000));
  state.historyPending=true;state.historyTail={};s.d.renderOwnList();assert.equal(topLoader(s)?.hidden,false,'history has read nothing yet');

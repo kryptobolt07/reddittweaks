@@ -568,4 +568,6 @@ Measured on the user's Removed view (read-only, one load): archive cards drew at
 | Archive lookups for items newer than the first card go at once; the rest stay pooled (§31) | `archiveLookup` |
 | Reddit's View pill stays; an empty row gets one built in Reddit's markup (measured on Saved), its links kept on `rt_view=removed`; without its parts the empty row is hidden | `syncRemovedChrome`, `buildViewPill()` |
 
+Follow-up (2026-12-03, user report): two loaders showed at once at the start, and the top one could stay over finished results. It was re-checked only on render, so it outlived a load that ended without one, and newer items waiting on paced signed-out checks kept it up for minutes. Now one loader shows at a time (the bottom one waits while the top one shows), the top one is re-checked whenever loading changes, and it holds the top only for the first 10 s of a load; later arrivals slide in with the entrance animation (`Removed shows one loader at a time…`).
+
 Live after the change (fresh load, read-only): newest first from the first frame (2026-12-01), no card out of date order at any sample over 30 s, the top skeleton up until about 15 s, the pill present with `rt_view=removed` links, and the first card 57 px under the tabs, the row Reddit gives Saved. Not checked live: choosing Compact in a built pill.

@@ -433,7 +433,7 @@
     ownsMutation(record){if(this.host?.contains(record.target) || record.target.closest?.('[data-rt-ui=activity-item],[data-rt-ui=activity-slot],[data-rt-profile-handoff]'))return true;const nodes=[...record.addedNodes,...record.removedNodes];return nodes.length>0 && nodes.every(n=>n.nodeType===1 && Boolean(n.dataset?.rtUi));}
     // cheap: a page-level mutation, which only needs a full pass if the mounted page changed.
     schedule(cheap=false){if(this.dead)return;if(!cheap)this.scanFull=true;if(this.timer)return;this.timer=setTimeout(()=>{this.timer=null;const full=this.scanFull;this.scanFull=false;this.scan({cheap:!full});},60);}
-    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;this.nativeReach=undefined;this.continuationSeenAt=undefined;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
+    reset({retainNavigation=false,detach=false,keepCards=false,restoreImmediately=false}={}){this.flushVirtualization();this.clearHeaderFilters({keepElements:this.keepSearchControls()});this.listState=null;clearTimeout(this.topLoaderTimer);this.topLoaderTimer=null;this.nativeReach=undefined;this.continuationSeenAt=undefined;this.historyObserver?.disconnect();this.historyObserver=null;if(!detach){this.listEmpty?.remove();this.searchEmpty?.remove();}this.listEmpty=null;this.searchEmpty=null;const tabs=this.listTabs,tabShell=this.listTabsShell;
       const undoTabs=()=>{for(const [tab,state] of tabs || []){tab.setAttribute('href',state.href);tab.toggleAttribute('faceplate-tab-selected',state.selected);if(state.current==null)tab.removeAttribute('aria-current');else tab.setAttribute('aria-current',state.current);tab.removeEventListener('click',state.click,true);}tabShell?.remove();};
       // A parked list search keeps its tabs on screen; whatever Reddit didn't replace is put back after its page loads.
       if(!detach || !this.parkingVisible || this.leaveRestoreMs===0 || !tabs)undoTabs();else setTimeout(()=>{const now=pageRoute();if(!(now?.kind==='profile' && now.view==='search') || !tabShell?.isConnected)undoTabs();},this.leaveRestoreMs ?? 5000);
@@ -1311,15 +1311,22 @@
     /* Newer items than the first card can still arrive while the walk checks your newest pages and the archive history
        reads its newest records: Reddit's loading skeleton holds their place above the first card until they are settled,
        so nothing appears above what you are reading without a cue. */
-    syncRemovedTopLoader(posts){
-      const feed=this.feed;if(!this.context?.section || this.context.list!=='removed' || !feed)return;
-      const state=this.listState,top=posts.length?Number(posts[0].created) || 0:null;
-      const pending=Boolean(state?.loading) && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
+    // It holds the top only while the list first settles (topLoaderMs, 10 s): newer items can wait minutes on paced
+    // signed-out checks, and a loader that long sat over finished results. Later arrivals slide in with the entrance
+    // animation (revealRemovedPrefix). It is re-checked whenever loading changes (updateProfileLoading), not only on
+    // render, so it never outlives the load. While it shows, the bottom loader does not: one loader at a time.
+    syncRemovedTopLoader(posts=this.renderedPosts || []){
+      const feed=this.feed;if(!this.context?.section || this.context.list!=='removed' || !feed)return false;
+      const state=this.listState,top=posts.length?Number(posts[0].created) || 0:null,now=Date.now(),limit=this.topLoaderMs ?? 10000;
+      if(state && top!=null && state.loading && state.topLoaderSince==null)state.topLoaderSince=now;
+      const fresh=state?.topLoaderSince!=null && now-state.topLoaderSince<limit;
+      if(fresh && !this.topLoaderTimer)this.topLoaderTimer=setTimeout(()=>{this.topLoaderTimer=null;if(!this.dead && this.listState===state)this.updateProfileLoading();},limit-(now-state.topLoaderSince)+20);
+      const pending=fresh && Boolean(state?.loading) && top!=null && (!state.liveTail?.overview || state.liveTail.overview>top
         || [...state.items.values()].some(post=>!post.removal && !post.saved && post.source!=='arctic-shift' && (Number(post.created) || 0)>top)
         || Boolean(state.historyPending) && ['post','comment'].some(kind=>(state.historyTail?.[kind] ?? Infinity)>top));
       let loader=feed.rtTopLoading;
       if(pending && !loader){loader=feed.rtTopLoading=make('div','rt-post-loading');loader.dataset.rtUi='removed-top-loading';loader.setAttribute('aria-label','Checking newer items');loader.append(this.feedLoader());}
-      if(!loader)return;if(loader.hidden===pending)loader.hidden=!pending;if(pending && feed.firstElementChild!==loader)feed.prepend(loader);
+      if(!loader)return false;if(loader.hidden===pending)loader.hidden=!pending;if(pending && feed.firstElementChild!==loader)feed.prepend(loader);return pending;
     }
     /* Reddit's own no-results view (spec §30) ends every empty profile search: plain search, Removed and the other lists.
        Reddit's title is kept and names the actual query; Removed replaces the hint only while items remain unverified. */
@@ -3510,7 +3517,7 @@
         // The list is read in one go; its cards are then drawn by Reddit two or three at a time, and stay undrawn until
         // ready. Until the first one shows, the page is still loading.
         const drawing=Boolean(this.context.section) && !this.nativeBatch.blocked && Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) && ![...this.nodes.values()].some(node=>!node.hidden && !node.hasAttribute('data-rt-order-pending') && ['ready','failed'].includes(node.dataset.rtNativeState));
-        const hidden=!this.listState?.loading && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
+        const top=this.syncRemovedTopLoader(),hidden=top || !this.listState?.loading && !this.listState?.hiddenHistory && !drawing;if(this.loading && this.loading.hidden!==hidden)this.loading.hidden=hidden;return;}
       if(!this.feed || !this.loading)return;
       const pending=this.batchedProfile && this.pendingProfilePosts().length>0,more=this.hasMoreProfile();
       const paused=this.nativeBatch.blocked || (this.batchAutoPaused || this.primaryFailure()) && !pending && !this.activeProfileBatch;
