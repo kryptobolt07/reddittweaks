@@ -2442,10 +2442,23 @@
   // Removed reads Overview, then the Posts tab, which reaches posts older than Overview's newest 1,000 items.
   const removalSource=input=>{if(input.source!=null && !['overview','posts'].includes(input.source))throw Error('Invalid native profile source.');return input.source || 'overview';};
   const removalFirstPage=(me,source)=>'/user/'+encodeURIComponent(me.username)+'/'+(source==='posts'?'submitted/':'')+'?sort=new';
-  const removalPublicCursors=new Map(),removalCursors=new Map(),removalItems=new Map(),removalProofs=new Map(),removalPending=new Map();let removalOwner='',removalQueue=Promise.resolve();
+  const removalPublicCursors=new Map(),removalCursors=new Map(),removalItems=new Map(),removalProofs=new Map(),removalPending=new Map(),removalTemplates=new Map();let removalOwner='',removalQueue=Promise.resolve();
   function removalScope(me){
-    const key=me.owner+':'+me.username.toLowerCase();if(removalOwner!==key){removalCursors.clear();removalItems.clear();removalProofs.clear();removalOwner=key;}return key;
+    const key=me.owner+':'+me.username.toLowerCase();if(removalOwner!==key){removalCursors.clear();removalPublicCursors.clear();removalItems.clear();removalProofs.clear();removalTemplates.clear();removalOwner=key;}return key;
   }
+  /* Incremental sweep (spec §35): Reddit's Overview continuation cursor is base64(fullname) without padding (measured
+     2026-12-03: dDFfcDgzd29kYw = t1_p83wodc), and a cursor built from any of your items returns the 25 items after it.
+     Only an own item's fullname is accepted (observed in your native activity this page, or vouched for by the
+     extension's own store of your items, stored:true); the rest of the address is Reddit's continuation captured on this
+     page (one template per side: signed in, signed out) or the known path with name=<you>. Never a caller's URL. */
+  const removalAnchorPattern=/^t[13]_[a-z0-9]{1,32}$/;
+  function removalAnchorUrl(me,input,side){
+    if(typeof input.anchor!=='string' || !removalAnchorPattern.test(input.anchor) || input.after!=null || input.source!=null && input.source!=='overview')throw Error('Invalid own-item cursor.');
+    const seen=removalItems.get(input.anchor);if(!(seen && seen.owner===me.owner) && input.stored!==true)throw Error('This item was not observed in your native activity.');
+    const template=removalTemplates.get(side),url=new URL(template || '/svc/shreddit/profiles/profile_overview-more-posts/new/?sort=new',location.origin);
+    url.searchParams.set('name',me.username);url.searchParams.set('after',btoa(input.anchor).replace(/=+$/,''));return url;
+  }
+  const rememberTemplate=(side,after)=>{if(typeof after==='string' && after.startsWith('/svc/shreddit/profiles/profile_overview-more-posts/new/') && after.length<=4096)removalTemplates.set(side,after);};
   // Every item the signed-in walk read stays checkable for the whole Removed walk (up to 20,000 items, its own bound).
   // Direct checks run about one a second behind the walk; a 1,000-item memory forgot most items before their turn and
   // refused them as "not observed" (measured 2026-12-03: 149 of 2,100 left unchecked). An entry keeps a short hash of
@@ -2464,6 +2477,9 @@
     for(const node of document.querySelectorAll('shreddit-post,shreddit-profile-comment,shreddit-comment')){
       if(![node.id,node.getAttribute('comment-id'),node.getAttribute('thingid')].includes(input.fullname))continue;const post=N.item(node,me);if(post)rememberRemovalItem(post,me);
     }
+    // An item from the extension's own store of your items (stored:true) can be checked without being on this page:
+    // follow-ups of a new item and Removed cards drawn from the store. Its kind comes from its fullname.
+    if(!removalItems.has(input.fullname) && input.stored===true)removalItems.set(input.fullname,{fullname:input.fullname,username:me.username,owner:me.owner,kind:input.fullname.startsWith('t1_')?'comment':'post',expectsBody:input.fullname.startsWith('t1_'),originalNotice:'',restricted:false,revision:'stored'});
     const item=removalItems.get(input.fullname);if(!item || item.owner!==me.owner || item.username.toLowerCase()!==me.username.toLowerCase())throw Error('This item was not observed in your native activity.');
     if(item.restricted)return {proof:{fullname:item.fullname,status:'unknown',verified:false,source:'signed-out-native',why:'Public visibility cannot be checked for this private or quarantined community.',checkedAt:Date.now()}};
     const key=scope+':'+item.fullname,saved=removalProofs.get(key);
@@ -2487,10 +2503,11 @@
     if(!me || input.owner!==me.owner || input.username?.toLowerCase()!==me.username.toLowerCase() || ['url','origin','method','headers'].some(k=>input[k]!==undefined))throw Error('Invalid own signed-out profile read.');
     const source=removalSource(input),key=removalScope(me)+':'+source;
     if(input.after!=null && (typeof input.after!=='string' || removalPublicCursors.get(input.after)!==key))throw Error('Invalid signed-out profile continuation.');
-    const url=new URL(input.after || removalFirstPage(me,source),location.origin);
+    const url=input.anchor!=null?removalAnchorUrl(me,input,'public'):new URL(input.after || removalFirstPage(me,source),location.origin);
     const html=await publicBrowserRead(url.href,signal,false),now=N.identity(document);
     if(signal?.aborted || pageKey()!==path || now?.owner!==me.owner || now?.username.toLowerCase()!==me.username.toLowerCase())throw Error('Account or page changed. Try again.');
-    const value=N.publicListing(new DOMParser().parseFromString(html,'text/html'),me,{continuation:Boolean(input.after),source});
+    const value=N.publicListing(new DOMParser().parseFromString(html,'text/html'),me,{continuation:Boolean(input.after || input.anchor),source});
+    if(source==='overview')rememberTemplate('public',value.after);
     if(value.after===input.after && value.after)throw Error('Reddit repeated the signed-out profile continuation.');
     if(value.after){if(removalPublicCursors.size>=1000)removalPublicCursors.delete(removalPublicCursors.keys().next().value);removalPublicCursors.set(value.after,key);}
     return value;
@@ -2503,13 +2520,13 @@
     if(input.username?.toLowerCase()!==me.username.toLowerCase())throw Error('You can only check your own removed items.');
     const source=removalSource(input),key=scope+':'+source;
     if(input.after!=null && (typeof input.after!=='string' || removalCursors.get(input.after)!==key))throw Error('Invalid native profile continuation.');
-    const url=new URL(input.after || removalFirstPage(me,source),location.origin);
-    const response=await fetch(url.href,{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers:{Accept:input.after?'text/vnd.reddit.partial+html, text/html;q=0.9':'text/html'},signal});
+    const url=input.anchor!=null?removalAnchorUrl(me,input,'signed-in'):new URL(input.after || removalFirstPage(me,source),location.origin),partial=Boolean(input.after || input.anchor);
+    const response=await fetch(url.href,{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers:{Accept:partial?'text/vnd.reddit.partial+html, text/html;q=0.9':'text/html'},signal});
     if(!response.ok)throw Error('Reddit could not load your native profile (HTTP '+response.status+').');
     const text=await boundedText(response,6000000),now=N.identity(document);
     if(signal?.aborted || pageKey()!==path || now?.owner!==me.owner || now?.username.toLowerCase()!==me.username.toLowerCase())throw Error('Account or page changed. Try again.');
-    const value=N.listing(new DOMParser().parseFromString(text,'text/html'),me,source,{continuation:Boolean(input.after)});
-    for(const post of value.posts)rememberRemovalItem(post,me);
+    const value=N.listing(new DOMParser().parseFromString(text,'text/html'),me,source,{continuation:partial});
+    for(const post of value.posts)rememberRemovalItem(post,me);if(source==='overview')rememberTemplate('signed-in',value.after);
     if(value.after===input.after && value.after)throw Error('Reddit repeated the native profile continuation.');
     if(value.after){if(removalCursors.size>=1000)removalCursors.delete(removalCursors.keys().next().value);removalCursors.set(value.after,key);}
     return value;
@@ -2879,6 +2896,8 @@
   async function read(input,signal){
     if(input.action==='removal-public')return readRemovalPublic(input,signal);
     if(input.action==='removal-public-profile')return readRemovalPublicProfile(input,signal);
+    // Your own profile, signed in, from any Reddit page (incremental checks, spec §35): identity comes from the page.
+    if(input.action==='removal-own-page')return nativeRemovedList({...input,list:'removed'},signal);
     if(input.action==='blocked-probe')return blockedProbe(input,signal);
     if(input.action==='blocked-profile-page')return blockedProfilePage(input,signal);
     if(input.action==='blocked-thread-items')return blockedThreadItems(input,signal);
@@ -2989,7 +3008,7 @@
     const key=input.channel+':'+input.id;
     if(input.action==='cancel'){jobs.get(key)?.abort();return;}
     if(jobs.has(key))return;
-    if(jobs.size>=4){const deferred=['own-list','own-list-identity','removal-public','removal-public-profile','blocked-probe','blocked-profile-page','blocked-thread-items','render-card','render-navigation','render-controls','render-search-empty','profile','info','status','user-avatar','raffle-thread','raffle-me','raffle-winner-comments','raffle-tree','raffle-user','chat-status','chat-send','chat-group','unapproved','mod-status','awaiting-status','community-suggestions','redact-identity','redact-list','redact-item'].includes(input.action);document.dispatchEvent(new CustomEvent('rt-post-response',{detail:JSON.stringify({channel:input.channel,id:input.id,ok:deferred,...(deferred?{deferred:true,retryAfterMs:250}:{error:'Please wait for the current Reddit request.'})})}));return;}
+    if(jobs.size>=4){const deferred=['own-list','own-list-identity','removal-own-page','removal-public','removal-public-profile','blocked-probe','blocked-profile-page','blocked-thread-items','render-card','render-navigation','render-controls','render-search-empty','profile','info','status','user-avatar','raffle-thread','raffle-me','raffle-winner-comments','raffle-tree','raffle-user','chat-status','chat-send','chat-group','unapproved','mod-status','awaiting-status','community-suggestions','redact-identity','redact-list','redact-item'].includes(input.action);document.dispatchEvent(new CustomEvent('rt-post-response',{detail:JSON.stringify({channel:input.channel,id:input.id,ok:deferred,...(deferred?{deferred:true,retryAfterMs:250}:{error:'Please wait for the current Reddit request.'})})}));return;}
     const controller=new AbortController();jobs.set(key,controller);
     try{const result=await read(input,controller.signal);document.dispatchEvent(new CustomEvent('rt-post-response',{detail:JSON.stringify({channel:input.channel,id:input.id,ok:true,...result})}));}
     catch(error){document.dispatchEvent(new CustomEvent('rt-post-response',{detail:JSON.stringify({channel:input.channel,id:input.id,ok:false,error:controller.signal.aborted?'Post request cancelled.':error.message})}));}

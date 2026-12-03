@@ -2044,6 +2044,8 @@
 
       this.creditedSelfIds.add(thingId);
       comment.setAttribute('data-rt-self-submitted', 'true');
+      // Your own new comment: removal checks follow it up about 2 and 60 minutes after posting (own-removal.js, spec §35).
+      if (selfUser && /^t1_[a-z0-9]{1,32}$/.test(thingId) && createdMs > 0) globalThis.RTOwnRemovalInstance?.noteOwnItem?.({ fullname: thingId, created: Math.floor(createdMs / 1000) });
       const postId = this.activePostId;
       const owner = this.owner;
       const postEl = this.findActivePostElement(postId);
