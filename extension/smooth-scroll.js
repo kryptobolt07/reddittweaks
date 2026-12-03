@@ -29,7 +29,9 @@
    // moving frames at least half blank against 1.4 % without it.
    this.touch=Boolean(globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches);
    this.io=typeof IntersectionObserver==='function' && !this.touch?new IntersectionObserver(entries=>this.onIntersect(entries),{rootMargin:'200% 0px 200% 0px'}):null;
-   this.mo=observe && this.io?new MutationObserver(records=>{
+   this.observe=observe && Boolean(this.io);
+   this.useHub=this.observe && doc===document && globalThis.RTCore?.observer;
+   this.mo=this.observe && !this.useHub?new MutationObserver(records=>{
     for(const record of records){
      for(const node of record.addedNodes)if(node.nodeType===1)this.pending.add(node);
      for(const node of record.removedNodes)if(node.nodeType===1)this.removed.add(node);
@@ -48,13 +50,35 @@
    // The page bridge uses measurement caches while the current area's Smooth scrolling option is enabled.
    this.doc.documentElement.toggleAttribute('data-rt-smooth-site',active);
    if(!this.io)return;
-   if(name!==this.currentArea || !active){this.pending.clear();this.removed.clear();this.clear();}
+   if(name!==this.currentArea || !active){this.clearBatch();this.clear();}
+   else for(const unit of this.observed)if(!unit.isConnected)this.unwatch(unit);
    this.currentArea=name;this.active=active;
-   if(!active){this.mo?.disconnect();return;}
+   if(!active){
+    this.mo?.disconnect();
+    this.stopWatching?.();this.stopWatching=null;
+    return;
+   }
+   if(this.useHub)this.stopWatching ||= this.useHub.subscribe(({added,removed})=>{
+    for(const node of added)this.pending.add(node);
+    for(const node of removed)this.removed.add(node);
+    this.flush();
+   });
    this.mo?.observe(this.doc.documentElement,{childList:true,subtree:true});
    for(const unit of this.doc.querySelectorAll(selectorFor(name)))this.watch(unit);
   }
-  schedule(){if(this.frame || this.dead)return;this.frame=(globalThis.requestAnimationFrame || (fn=>setTimeout(fn,16)))(()=>{this.frame=0;this.flush();});}
+  schedule(){
+   if(this.dead || this.frame || this.batchTimer)return;
+   const flush=()=>{this.clearHandles();this.flush();};
+   if(typeof requestAnimationFrame==='function' && !this.doc.hidden)this.frame=requestAnimationFrame(flush);
+   // There may be no next frame if the tab becomes hidden after scheduling.
+   this.batchTimer=setTimeout(flush,this.frame?150:16);
+  }
+  clearHandles(){
+   if(this.frame)cancelAnimationFrame(this.frame);
+   this.frame=0;
+   clearTimeout(this.batchTimer);this.batchTimer=0;
+  }
+  clearBatch(){this.clearHandles();this.pending.clear();this.removed.clear();}
   flush(){
    if(this.dead || !this.active)return;
    // An already-offscreen removal may never deliver another intersection entry.
@@ -65,7 +89,7 @@
    }
    this.removed.clear();
    const nodes=[...this.pending];this.pending.clear();const selector=selectorFor(this.currentArea);
-   for(const node of nodes){if(!node.isConnected)continue;if(node.matches?.(selector))this.watch(node);for(const unit of node.querySelectorAll?.(selector) || [])this.watch(unit);}
+   for(const node of nodes){if(!node.isConnected)continue;if(node.matches?.(selector))this.watch(node);if(node.firstElementChild)for(const unit of node.querySelectorAll(selector))this.watch(unit);}
   }
   watch(unit){
    if(this.observed.has(unit) || !this.io || unit.hasAttribute('data-rt-muted'))return;
@@ -91,7 +115,7 @@
    unit.removeAttribute('data-rt-skip');unit.removeAttribute('data-rt-smooth');unit.style.removeProperty('contain-intrinsic-size');
   }
   clear(){for(const unit of this.observed)this.unwatch(unit);this.io?.takeRecords?.();}
-  destroy(){this.dead=true;this.doc.documentElement.removeAttribute('data-rt-smooth-site');this.mo?.disconnect();this.pending.clear();this.removed.clear();this.clear();this.io?.disconnect();removeEventListener('popstate',this.onRoute);this.doc.removeEventListener('reddit:route',this.onRoute);}
+  destroy(){this.dead=true;this.doc.documentElement.removeAttribute('data-rt-smooth-site');this.mo?.disconnect();this.stopWatching?.();this.stopWatching=null;this.clearBatch();this.clear();this.io?.disconnect();removeEventListener('popstate',this.onRoute);this.doc.removeEventListener('reddit:route',this.onRoute);}
  }
  function reveal(unit){
   const target=unit?.hasAttribute?.('data-rt-skip')?unit:unit?.closest?.('[data-rt-smooth][data-rt-skip]');
@@ -105,7 +129,7 @@
    const sync=globalThis.RTCore.settings.readSync();
    const smooth=new Smooth({readSettings:async()=>await globalThis.RTCore.settings.get() || sync || {}});
    if(sync)smooth.configure(sync);
-   globalThis.RTCore.settings.subscribe((s,meta)=>{if(!meta?.sync && s)smooth.configure(s);});
+   globalThis.RTCore.settings.subscribe((s,meta)=>{if(meta?.source==='change' && s)smooth.configure(s);});
   }else if(globalThis.chrome?.runtime?.id){
    const read=async()=>{const r=await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({scope:'rt-posts',action:'get-settings'}));return r?.ok?r.settings:{};};
    const smooth=new Smooth({readSettings:read});

@@ -14,3 +14,7 @@ The linked custom feed uses a native `shreddit-feed` with `curator` and `feedNam
 The custom feed directory stays native. Communities and results stay within Reddit's selected feed and search route.
 
 Chrome CDP at a 390 px mobile viewport measured native Feed and About at 40 px. With the previous filter layout both stretched to 120 px. With the toolbar moved above the posts both measured 40 px again, with the applied chip and four filtered elements still present.
+
+## Performance update (2026-12-04)
+
+The outgoing filtered feed remains visible during a post transition. Once Reddit removes it, the extension releases its references and keeps the Back anchor as an ID and offset. An unfiltered feed does not walk Reddit links to carry filters.

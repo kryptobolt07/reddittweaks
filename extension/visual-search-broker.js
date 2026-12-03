@@ -356,12 +356,12 @@
         }
       }
 
-      const parsed = Model.parseGridCells(text);
+      const parsed = Model.parseGridCells(text,page);
       let items = parsed.items;
       if (filters.mediaType === 'videos') items = items.filter(it => it.isVideo && !it.isGif);
       else if (filters.mediaType === 'gifs') items = items.filter(it => it.isGif);
       else if (filters.mediaType === 'images') items = items.filter(it => !it.isVideo);
-      const paging = Model.parseNextPage ? Model.parseNextPage(text, page) : { hasMore: false, nextPage: 0 };
+      const paging={hasMore:parsed.hasMore,nextPage:parsed.nextPage};
       const result = {
         ok: true,
         items,

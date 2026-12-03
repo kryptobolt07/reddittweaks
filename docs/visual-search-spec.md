@@ -227,3 +227,7 @@ The lens appeared only on embed posts whose player had already drawn (4 of 12 on
 ## Performance update (2026-12-03)
 
 The extension keeps up to six parked views for 15 minutes, four saved search seeds and eight upload previews. Full-size frame data stays in memory. Closing the viewer no longer forces a full-document style recalculation.
+
+## Performance update (2026-12-04)
+
+The broker reads result cells and pagination in one HTML pass and skips parsing unrelated tag attributes. Leaving Reddit’s search tabs disconnects their shadow-root observer.

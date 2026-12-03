@@ -366,6 +366,7 @@
         const provider=this.getAttribute('providername') || '';
         if(!document.documentElement?.hasAttribute('data-rt-embed-override') || detailEmbed(this) || !this.closest('shreddit-post[id]') || /^(?:YouTube|Vimeo|TikTok)$/i.test(provider) ||
            typeof this.loadObserverIntersectionCallback!=='function')return setup.apply(this,args);
+        this.loadObserver?.disconnect();
         this.loadObserver=new IntersectionObserver(this.loadObserverIntersectionCallback,{rootMargin:'0px'});
         this.loadObserver.observe(this);
       };

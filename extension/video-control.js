@@ -714,7 +714,7 @@
     }
    }
   }
-  get touch(){return Boolean(this.win.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches);}
+  get touch(){this.touchQuery ||= this.win.matchMedia?.('(hover: none) and (pointer: coarse)');return this.touchQuery?.matches===true;}
   startMode(kind,settings=this.choice){return settings[kind+'Start'];}
   // Whether a start Reddit makes by itself is stopped. Autoplay and Preview choose among feed and comment media only,
   // so a post's own video or GIF keeps Reddit's start there (blocking it left it paused for good, measured
@@ -3466,16 +3466,19 @@
    if(unhandled && !directSent)return false;
    if(this.active && this.startMode('embed')!=='default')this.watchEmbed(embed);
    if(this.active && this.startMode('embed')==='preview' && this.feedEmbed(embed))this.ensureShield(embed);
+   let timer;
    const restore={
     post,url,disposed:false,
     dispose:()=>{
      if(restore.disposed)return;restore.disposed=true;
+     this.win.clearTimeout(timer);
      if(this.postRestores.get(post)===restore)this.postRestores.delete(post);
      this.activeRestores.delete(restore);
     }
    };
    this.postRestores.set(post,restore);
    this.activeRestores.add(restore);
+   timer=this.win.setTimeout(()=>restore.dispose(),4500);
    return true;
   }
   restoreEmbedPost(post,embed,{time,wantPaused,wantMuted,url}){

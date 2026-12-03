@@ -92,3 +92,7 @@ Limits: Reddit shows no Recent Posts on phones or when its own list is empty, so
 ## Performance update (2026-12-03)
 
 The History recorder observes post hydration only while a visit is pending. After it records the visit, it watches the active Reddit account marker and route changes for the next visit.
+
+## Performance update (2026-12-04)
+
+Recent Posts reads from an account-scoped index of actual NSFW visits. Upgrading an older History database preserves all entries and excludes seeded and SFW entries from the new index.

@@ -566,3 +566,7 @@ Live check: in the Playwright test browser the page counts as already interacted
 ## Performance update (2026-12-03)
 
 Provider permission checks share a cached grant snapshot. Dynamic registration is updated after permission changes. Player frames with a known non-Reddit top ancestor return before binding controls, and detached embeds release their local mutation observers.
+
+## Performance update (2026-12-04)
+
+Playback shares a live pointer media query. A YouTube restore expires after 4.5 seconds. Replacing a native embed load observer disconnects the prior one.

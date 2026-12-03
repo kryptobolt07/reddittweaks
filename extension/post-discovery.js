@@ -215,7 +215,25 @@
   // The navigation column while Reddit's navigation loads: like a native page's own nav before its rows
   // arrive, an empty column with the nav's border and width, never placeholder rows.
   function navSkeleton(){const box=make('div','rt-nav-reserve h-screen-without-header xs:sticky xs:top-[56px] border-0 border-solid s:border-e-sm border-e-neutral-border');box.setAttribute('aria-hidden','true');return box;}
-  function clipFade(content,fade){const check=()=>{fade.hidden=!(content.scrollHeight>content.clientHeight+1);};check();if(typeof ResizeObserver==='function' && !fade.rtWatched){fade.rtWatched=true;new ResizeObserver(check).observe(content);}return fade;}
+  const commentFades=new WeakMap();
+  let commentFadeObserver;
+  function clipFade(content,fade){
+    fade.hidden=content.scrollHeight<=content.clientHeight+1;
+    if(typeof ResizeObserver==='function'){
+      commentFadeObserver ||= new ResizeObserver(entries=>{
+        const changes=[];
+        for(const {target} of entries){
+          const element=commentFades.get(target);
+          if(!target.isConnected || !element?.isConnected){commentFadeObserver.unobserve(target);continue;}
+          changes.push([element,target.scrollHeight<=target.clientHeight+1]);
+        }
+        for(const [element,hide] of changes)if(element.hidden!==hide)element.hidden=hide;
+      });
+      commentFades.set(content,fade);
+      commentFadeObserver.observe(content);
+    }
+    return fade;
+  }
   function sensitive(content,label,{media=true}={}){
     const box=make('div','relative overflow-hidden rt-sensitive'+(media?' rt-sensitive-media':''));content.classList.add('rt-sensitive-content');box.append(content);
     if(media && label==='View NSFW content')box.dataset.rtNsfwMedia='';

@@ -68,3 +68,7 @@ A comment added while others were deleted can be missed by Reddit's count. Comme
 ## Performance update (2026-12-03)
 
 Exact user, community and domain mutes use indexed lookups. Scoped and text rules keep their precedence, and comment text is read only if a comment rule can use it.
+
+## Performance update (2026-12-04)
+
+Disabled unread and mute features release their page observers and interaction listeners. New unread or visited data updates registered cards for those post IDs. Mobile unread toolbar fitting runs at most once per animation frame.

@@ -3947,7 +3947,12 @@
 
     syncSearchTabGroup(parsed) {
       const tg = document.querySelector('#search-results-page-tabgroup');
-      if (!tg) return;
+      if(!tg){
+        this.tabShadowObserver?.disconnect();
+        this.tabShadowObserver=null;
+        this.tabShadowTarget=null;
+        return;
+      }
       const scope = parsed?.scope || Model.searchScopeFromUrl(location.href);
       if (!scope) return;
       // Profile search is Reddit Tweaks' own results (Posts, Media, Comments); a Visual tab there would leave them for

@@ -453,8 +453,8 @@
         if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
         this.notePageArrival(records);
         if (this.departure?.opened && !this.departure.feed.isConnected && postId(location.pathname) === this.departure.id) {
-          this.toolbar?.remove();this.chips?.remove();
-          this.note?.remove();
+          this.releaseDeparture();
+          this.clear();
           return;
         }
         let relevant = false, urgent = false;
@@ -788,8 +788,9 @@
       // The outgoing feed stays on screen, still filtered, until Reddit replaces it: F1, and rules 6 and 7 of
       // docs/interaction-lifecycle-contract.md. Hiding it here left a blank page for as long as the post took to load.
       if (!state.feed.isConnected) {
-        this.toolbar?.remove();this.chips?.remove();
-        this.note?.remove();
+        this.releaseDeparture();
+        this.clear();
+        return false;
       }
       return true;
     }
@@ -894,7 +895,7 @@
       this.clearArchiveContinuation();
       this.feedPagination = null;
       (this.feed || this.main)?.removeAttribute('data-rt-filter-paced');
-      this.toolbar = this.note = this.feed = this.main = this.scope = null;
+      this.toolbar = this.options = this.chips = this.note = this.endNote = this.feed = this.main = this.scope = null;
       this.clearHidden();
       this.setReplacedSorts([]);
       this.setNativeSorts([]);
@@ -970,6 +971,7 @@
       const bar = this.toolbar = make('div','rt-community-controls');
       bar.dataset.rtUi = 'community-filters';
       this.chips = make('div','rt-community-chips rt-filter-chips');
+      this.chips.dataset.rtUi='community-chips';
       if (this.feed) {
         // Same name as the profile's menu, which this toolbar mirrors (docs/feed-controls-ux-plan.md, 1).
         const options = this.options = make('button','rt-search-inline-filter rt-community-button',menuLabel);
@@ -2053,6 +2055,9 @@
       const nsfw = this.activeNsfw();
       const flair = this.feed && this.scope.owner && this.url.searchParams.get('f');
       const community = this.feed ? this.communityState() : {names:[]};
+      const hasFilters=this.feed?types || nsfw || flair || community.names.length:
+        types || this.url.searchParams.has('sort') || this.url.searchParams.has('t');
+      if(!hasFilters && !this.links.size)return;
       const candidates = this.feed
         ? document.querySelectorAll(this.scope.global ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a' : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a')
         : document.querySelectorAll('#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]');

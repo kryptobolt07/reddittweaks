@@ -9,3 +9,7 @@ T1 direct loads remain unchanged; T2/T3 result click/Back retain rows and scroll
 ## Performance update (2026-12-03)
 
 Account resets and feature opt-out clear parked search views and their saved click anchors. Search suppression still runs before native results can flash, and its feedback check skips extension-owned subtrees.
+
+## Performance update (2026-12-04)
+
+Clipped profile comment previews share one resize observer. Changed previews are measured together, then their fade indicators are updated.
