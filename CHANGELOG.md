@@ -1,3 +1,13 @@
+# 0.72.0 preview
+
+- **Removed opens from saved results.** The profile tab shows what the extension already checked and runs a small check of your newest activity. Each check shows its age. Stale cards can be rechecked as you scroll. If an item is approved, the card says so until you leave. **Check everything** starts a paced profile walk when you want one.
+- **Checks run in the background of your active Reddit tab.** With **Check my posts and comments** enabled, the extension checks your newest activity about every 15 minutes, works through older items in small batches, and follows up on new posts and replies. Checks share a 40-request hourly limit across your tabs and pause when Reddit refuses a request.
+- **Optional browser notifications.** Turn on **Notify me** under **Your removed content** and allow notifications to get one summary per check when a removal or approval is verified. Select the notification to open Removed. **Count new changes** still controls the toolbar count.
+- **Profile filters.** Removed and History use the same filters as the rest of your profile. Reddit’s own list tabs also support those filters.
+- **Minor increment.** Adds incremental monitoring, a saved-results Removed view, and optional browser notifications.
+- **Verification.** All 2,887 tests passed. A packaged Chromium run against synthetic Reddit responses used five requests and exercised both signed-in and signed-out continuations. Chromium and Firefox packages matched their unpacked builds. Firefox lint passed.
+- **Limits.** The extension needs a visible Reddit tab with a verified signed-in account. Signed-out verification depends on the existing anonymous Reddit transport and may be unavailable in Firefox. Signed-out continuation coverage and browser notification delivery have not been verified on live Reddit for this build.
+
 # 0.71.1 preview
 
 - **Firefox frame copy.** Copy frame starts the clipboard write when you press it. Reddit video frames that need a second media load use the page's anonymous CORS request, so Firefox can read them for copying or Visual Search.
