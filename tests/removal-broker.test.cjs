@@ -1,11 +1,12 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');
-function setup(){let listener,changed,me={owner:'t2_self',username:'Example'};const values={'rt-settings-v1':{ownRemoval:true,removalNotifications:true}},badges=[];
- const chrome={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};},async set(v){Object.assign(values,structuredClone(v));},async remove(k){delete values[k];}},onChanged:{addListener(fn){changed=fn;}}},tabs:{async sendMessage(id,msg){return me;},async query(){return [{id:1}];},onRemoved:{addListener(){}}},action:{async setBadgeText(v){badges.push(v);},async setBadgeBackgroundColor(){}}};
+function setup({notifications=true,settings={ownRemoval:true,removalNotifications:true}}={}){let listener,changed,removed,clicked,me={owner:'t2_self',username:'Example'};const values={'rt-settings-v1':settings},badges=[],shown=[],opened=[];
+ const chrome={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener(fn){listener=fn;}}},storage:{local:{async get(k){return {[k]:structuredClone(values[k])};},async set(v){Object.assign(values,structuredClone(v));},async remove(k){delete values[k];}},onChanged:{addListener(fn){changed=fn;}}},tabs:{async sendMessage(id,msg){return me;},async query(){return [{id:1}];},async create(v){opened.push(v);},onRemoved:{addListener(fn){removed=fn;}}},action:{async setBadgeText(v){badges.push(v);},async setBadgeBackgroundColor(){}},
+  ...(notifications?{notifications:{async create(id,options){shown.push({id,...options});return id;},clear(){},onClicked:{addListener(fn){clicked=fn;}}}}:{})};
  const c=vm.createContext({chrome,URL,Date,Map,Set,Promise,console});for(const f of ['removal-model.js','removal-store.js','removal-broker.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);
  const sender={id:'extension',frameId:0,tab:{id:1},url:'https://www.reddit.com/r/Alpha/comments/post1/title/'},popup={id:'extension',url:'chrome-extension://extension/popup.html'};
- const send=(message,from=sender)=>new Promise(resolve=>{if(listener({scope:'rt-removal',...message},from,resolve)!==true)resolve(undefined);});return {send,popup,values,badges,setMe:v=>me=v,changed};
+ const send=(message,from=sender)=>new Promise(resolve=>{if(listener({scope:'rt-removal',...message},from,resolve)!==true)resolve(undefined);});const setting=async patch=>{values['rt-settings-v1']={...values['rt-settings-v1'],...patch};await changed({'rt-settings-v1':{newValue:values['rt-settings-v1']}},'local');};return {send,popup,values,badges,shown,opened,setting,setMe:v=>me=v,changed,removed:id=>removed(id),click:id=>clicked(id),c};
 }
-const rec=(state,time)=>({fullname:'t3_post1',state,confidence:'verified',flags:[],permalink:'/r/Alpha/comments/post1/title/',checkedAt:time});
+const rec=(state,time,extra={})=>({fullname:'t3_post1',state,confidence:'verified',flags:[],permalink:'/r/Alpha/comments/post1/title/',checkedAt:time,proof:'author',...extra});
 test('monitor broker verifies current native account and rejects stale, foreign and subframe reports',async()=>{
  const b=setup(),t=Date.now()-1000;const report={action:'record',owner:'t2_self',username:'Example',records:[rec('visible',t)]};assert.equal((await b.send(report)).ok,true);
  b.setMe({owner:'t2_other',username:'Other'});assert.equal((await b.send(report)).ok,false);
@@ -20,7 +21,7 @@ test('toolbar unread is tab-scoped; popup history acknowledges only the active a
  b.setMe(null);assert.equal((await b.send({action:'summary',tabId:1},b.popup)).ok,false);
 });
 test('monitoring off blocks records; notifications off leaves toolbar empty',async()=>{
- const b=setup();b.values['rt-settings-v1'].ownRemoval=false;assert.equal((await b.send({action:'record',owner:'t2_self',username:'Example',records:[]})).ok,false);
+ const b=setup();await b.setting({ownRemoval:false});assert.equal((await b.send({action:'record',owner:'t2_self',username:'Example',records:[]})).ok,false);
  await b.changed({'rt-settings-v1':{newValue:b.values['rt-settings-v1']}},'local');assert.equal(b.badges.at(-1).text,'');
 });
 test('a site page cannot clear history or choose another tab; only the extension popup may do that',async()=>{
@@ -31,13 +32,13 @@ test('popup acknowledgement and clear cannot affect an account other than the on
  const b=setup();b.setMe({owner:'t2_other',username:'Other'});for(const action of ['seen','clear'])assert.equal((await b.send({action,tabId:1,owner:'t2_self'},b.popup)).ok,false);
 });
 test('the Removed view’s result cache works with monitoring off, for the verified current account only',async()=>{
- const b=setup();b.values['rt-settings-v1']={ownRemoval:false};const t=Date.now();
- assert.equal((await b.send({action:'proofs-save',owner:'t2_self',username:'Example',proofs:[{fullname:'t1_a',status:'visible',checkedAt:t}]})).ok,true);
+ const b=setup({settings:{ownRemoval:false}});const t=Date.now();
+ const w=await b.send({action:'walk-record',owner:'t2_self',username:'Example',records:[{fullname:'t1_a',state:'visible',confidence:'verified',checkedAt:t,proof:'walk'}]});assert.equal(w.ok,true,w.error);
  const loaded=await b.send({action:'proofs-load',owner:'t2_self',username:'Example'});assert.equal(loaded.ok,true);assert.equal(loaded.proofs.t1_a.status,'visible');
  b.setMe({owner:'t2_other',username:'Other'});assert.equal((await b.send({action:'proofs-load',owner:'t2_self',username:'Example'})).ok,false);
 });
 test('the saved Removed list loads and saves for the verified current account only',async()=>{
- const b=setup();b.values['rt-settings-v1']={ownRemoval:false};
+ const b=setup({settings:{ownRemoval:false}});
  const items=[{fullname:'t3_a1',kind:'post',id:'a1',created:1790000000,subreddit:'Alpha',permalink:'/r/Alpha/comments/a1/title/',title:'T',body:'B',source:'reddit',removal:{state:'removed-mod',confidence:'verified',why:'',flags:[]}}];
  assert.equal((await b.send({action:'list-save',owner:'t2_self',username:'Example',items})).ok,true);const loaded=await b.send({action:'list-load',owner:'t2_self',username:'Example'});assert.equal(loaded.ok,true);assert.equal(loaded.items[0].fullname,'t3_a1');
  b.setMe({owner:'t2_other',username:'Other'});assert.equal((await b.send({action:'list-load',owner:'t2_self',username:'Example'})).ok,false);
@@ -62,4 +63,44 @@ test('popup can identify the current account without reading its removal records
  assert.deepEqual(Object.keys(result.value).sort(),['owner','username']);
  assert.equal((await b.send({action:'identity',tabId:1})).ok,false);
  b.setMe(null);assert.equal((await b.send({action:'identity',tabId:1},asTab)).ok,false);
+});
+
+test('a run report records results, frees the lease and sends one summarising notification',async t=>{
+ const b=setup({settings:{ownRemoval:true,removalNotifications:true,removalNotify:true}}),me={owner:'t2_self',username:'Example'},now=Date.now();
+ const seed=await b.send({action:'lease',purpose:'recent',...me});assert.equal(seed.granted,true);
+ await b.send({action:'report',...me,leaseId:seed.leaseId,requests:2,records:[rec('visible',now-5000,{fullname:'t1_c1',permalink:'',sub:'Alpha',created:Math.floor(now/1000)-50,proof:'fragment'}),rec('visible',now-5000,{fullname:'t1_c2',permalink:'',sub:'Beta',created:Math.floor(now/1000)-50,proof:'fragment'})]});
+ assert.equal(b.shown.length,0,'the seeding run never notifies');
+ const run=await b.send({action:'lease',purpose:'open',...me});assert.equal(run.granted,true);
+ const r=await b.send({action:'report',...me,leaseId:run.leaseId,requests:3,records:[rec('removed-mod',now-1000,{fullname:'t1_c1',permalink:'',confidence:'likely',proof:'fragment'})]});assert.equal(r.ok,true);assert.equal(r.changes,1);
+ assert.equal(b.shown.length,1);assert.equal(b.shown[0].message,'Your comment in r/Alpha was removed by moderators (likely)');assert.equal(b.badges.at(-1).text,'1');
+ const again=await b.send({action:'lease',purpose:'open',...me});assert.equal(again.granted,true,'the lease was freed');
+ await b.send({action:'report',...me,leaseId:again.leaseId,requests:1,records:[rec('removed-mod',now-500,{fullname:'t1_c2',permalink:'',proof:'fragment'}),rec('removed-auto',now-500,{fullname:'t3_new',permalink:'',created:Math.floor(now/1000)-20,proof:'author'})]});
+ assert.equal(b.shown.length,2);assert.equal(b.shown[1].message,'2 removals');
+ b.click(b.shown[1].id);assert.equal(b.opened[0].url,'https://www.reddit.com/user/Example/hidden/?rt_view=removed');
+});
+test('no notification without "Notify me", without the permission, or for checks made in the Removed view',async t=>{
+ for(const [settings,notifications,view] of [[{ownRemoval:true,removalNotify:false},true,false],[{ownRemoval:true,removalNotify:true},false,false],[{ownRemoval:true,removalNotify:true},true,true]]){
+  const b=setup({settings,notifications}),me={owner:'t2_self',username:'Example'},now=Date.now();
+  await b.send({action:'record',...me,records:[rec('visible',now-5000)]});
+  const g=await b.send({action:'lease',purpose:'item',view,...me});assert.equal(g.granted,true);
+  await b.send({action:'report',view,...me,leaseId:g.leaseId,requests:1,records:[rec('removed-mod',now-1000)]});
+  assert.equal(b.shown.length,0);
+ }
+});
+test('automatic runs need "Check my posts and comments"; the Removed view does not',async t=>{
+ const b=setup({settings:{ownRemoval:false}}),me={owner:'t2_self',username:'Example'};
+ assert.equal((await b.send({action:'lease',purpose:'recent',...me})).ok,false);
+ assert.equal((await b.send({action:'lease',purpose:'item',...me})).ok,false);
+ const open=await b.send({action:'lease',purpose:'open',view:true,...me});assert.equal(open.ok,true);assert.equal(open.granted,true);
+});
+test('closing the tab that holds the lease frees it for another tab',async t=>{
+ const b=setup(),me={owner:'t2_self',username:'Example'};const g=await b.send({action:'lease',purpose:'open',...me});assert.equal(g.granted,true);
+ const other={id:'extension',frameId:0,tab:{id:2},url:'https://www.reddit.com/'};assert.equal((await b.send({action:'lease',purpose:'item',...me},other)).granted,false);
+ b.removed(1);await new Promise(r=>setTimeout(r,10));assert.equal((await b.send({action:'lease',purpose:'item',...me},other)).granted,true);
+});
+test('notification text summarises one item precisely and several by kind',()=>{
+ const b=setup(),text=b.c.RTRemovalBroker.notificationText;
+ assert.equal(text([{type:'removed',kind:'post',sub:'Alpha',state:'removed-auto',confidence:'verified'}]),'Your post in r/Alpha was removed automatically');
+ assert.equal(text([{type:'approved',kind:'comment',sub:'Beta',state:'visible'}]),'Your comment in r/Beta was approved: others can see it again');
+ assert.equal(text([{type:'removed'},{type:'removed'},{type:'approved'}]),'2 removals, 1 approval');
 });

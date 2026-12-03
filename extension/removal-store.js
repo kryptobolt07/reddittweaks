@@ -1,76 +1,175 @@
-/* Per-account verdicts, change history and bounded saved Removed results. Credentials are never stored. */
+/* Own-removal store (docs/own-removal-detection-spec.md §35). Worker-only, per account, chrome.storage.local.
+   One owner per fact:
+   - rt-removal-v1:<owner>        item results (state, confidence, checked time, short signature; never text) and
+                                  change history. Version 2 absorbed the old signed-out result cache
+                                  (rt-removal-proofs-v1, removed after migration) and the verdicts of the saved list.
+   - rt-removal-sched-v1:<owner>  the run lease, request budget, backoff, follow-up queue and sweep progress; small
+                                  and written often, so it never rewrites the item map.
+   - rt-removal-list-v1:<owner>   the Removed view's display cache: card facts and bounded title/text of removed
+                                  items so the view and its search draw at once. Its verdicts defer to the item map.
+   Credentials and response bodies are never stored. */
 (() => {
  'use strict';
  if(globalThis.RTRemovalStore)return;
- const R=globalThis.RTRemovalModel,prefix='rt-removal-v1:';
+ const R=globalThis.RTRemovalModel,prefix='rt-removal-v1:',schedPrefix='rt-removal-sched-v1:',proofPrefix='rt-removal-proofs-v1:',listPrefix='rt-removal-list-v1:';
+ const HOUR=3600000;
+ // Budgets (spec §35): at most 5 Reddit requests a run, 40 an hour per account, one run or check in flight; a refusal
+ // (HTTP 403/429 or a challenge) backs off 30 min, doubling to 4 h, and a successful request resets it.
+ const LIMITS=Object.freeze({items:5000,itemsHard:20000,changes:50,queue:50,shownSubs:500,hourRequests:40,runRequests:5,leaseMs:120000,itemLeaseMs:30000,recentGap:15*60000,backoffMin:30*60000,backoffMax:4*HOUR,recentPlan:100,lookup:200});
+ const REMOVAL_PROOF=new Set(['fragment','author','walk']),APPROVAL_PROOF=new Set(['fragment','walk']);
+ const FLAGS=['locked','collapsed','approved-after-auto','quarantined-community','private-community'];
+ const idOK=value=>/^t[13]_[a-z0-9]{1,32}$/.test(value || '');
  const account=(owner,username)=>{if(!/^t2_[a-z0-9]{1,13}$/i.test(owner || '') || !/^[\w-]{1,20}$/.test(username || ''))throw Error('Invalid monitoring account.');};
- function create({storage,now=()=>Date.now(),limit=5000,changesLimit=50}={}){
-  const locks=new Map();
-  function clean(raw){
-   if(!raw || !/^t[13]_[a-z0-9]{1,32}$/.test(raw.fullname || '') || !Object.hasOwn(R.STATES,raw.state) || !['verified','likely','unknown'].includes(raw.confidence) || !Number.isFinite(raw.checkedAt) || raw.checkedAt<=0 || raw.checkedAt>now()+1000)throw Error('Invalid removal observation.');
-   let url;try{url=new URL(raw.permalink,'https://www.reddit.com');}catch{throw Error('Invalid item link.');}
-   if(url.origin!=='https://www.reddit.com' || !/^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+\//i.test(url.pathname))throw Error('Invalid item link.');
-   const publicProof=Number.isFinite(raw.publicCheckedAt) && raw.publicCheckedAt>0 && raw.publicCheckedAt<=raw.checkedAt && ['visible','removed','deleted','unknown'].includes(raw.publicStatus)?{publicStatus:raw.publicStatus,publicCheckedAt:raw.publicCheckedAt}:{};
-   return {fullname:raw.fullname,state:raw.state,removed:raw.state.startsWith('removed-'),confidence:raw.confidence,why:typeof raw.why==='string'?raw.why.slice(0,800):'',flags:Array.isArray(raw.flags)?[...new Set(raw.flags.filter(x=>['locked','collapsed','approved-after-auto','quarantined-community','private-community'].includes(x)))]:[],permalink:url.pathname,checkedAt:Math.floor(raw.checkedAt),...publicProof};
+ const subOf=value=>/^(?:[A-Za-z0-9_]{1,21}|u_[\w-]{1,20})$/.test(value || '')?value:'';
+ function linkOf(raw){
+  if(raw==null || raw==='')return '';let url;try{url=new URL(raw,'https://www.reddit.com');}catch{throw Error('Invalid item link.');}
+  if(url.origin!=='https://www.reddit.com' || !/^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+\//i.test(url.pathname) || url.pathname.length>300)throw Error('Invalid item link.');return url.pathname;
+ }
+ function create({storage,now=()=>Date.now(),limit=LIMITS.items,changesLimit=LIMITS.changes}={}){
+  const locks=new Map(),cache=new Map();// cache: owner -> parsed v2 value; at most 4 accounts (one per signed-in profile in use)
+  const serial=(key,run)=>{const previous=locks.get(key) || Promise.resolve(),job=previous.catch(()=>{}).then(run);locks.set(key,job);return job.finally(()=>{if(locks.get(key)===job)locks.delete(key);});};
+  // One stored entry: identity, community, date, result and when it was checked. Bounded strings; no text.
+  function clean(raw,{strict=true}={}){
+   const fail=()=>{if(strict)throw Error('Invalid removal observation.');return null;};
+   if(!raw || !idOK(raw.fullname) || !Object.hasOwn(R.STATES,raw.state) || !['verified','likely','unknown'].includes(raw.confidence || (raw.state==='unknown'?'unknown':'verified')))return fail();
+   if(!Number.isFinite(raw.checkedAt) || raw.checkedAt<=0 || raw.checkedAt>now()+1000)return fail();
+   let permalink;try{permalink=linkOf(raw.permalink);}catch(e){if(strict)throw e;return null;}
+   const out={kind:raw.fullname.startsWith('t1_')?'comment':'post',state:raw.state,confidence:raw.confidence || (raw.state==='unknown'?'unknown':'verified'),checkedAt:Math.floor(raw.checkedAt)};
+   const created=Number(raw.created);if(Number.isFinite(created) && created>0 && created<4e9)out.created=Math.floor(created);
+   const sub=subOf(raw.sub ?? raw.subreddit ?? permalink.match(/^\/r\/([^/]+)\//)?.[1]);if(sub)out.sub=sub;if(permalink)out.permalink=permalink;
+   // Our own explanation (never item text): kept for removed and unchecked results, where the tooltip shows it.
+   if(typeof raw.why==='string' && raw.why && raw.state!=='visible')out.why=raw.why.slice(0,300);
+   const flags=Array.isArray(raw.flags)?[...new Set(raw.flags.filter(x=>FLAGS.includes(x)))]:[];if(flags.length)out.flags=flags;
+   if(typeof raw.sig==='string' && /^[a-z0-9:]{1,24}$/.test(raw.sig))out.sig=raw.sig;
+   if(['fragment','author','visitor','walk','cache','archive'].includes(raw.proof))out.proof=raw.proof;
+   if(Number.isFinite(raw.failedAt) && raw.failedAt>0 && raw.failedAt<=now()+1000)out.failedAt=Math.floor(raw.failedAt);
+   return out;
   }
-  const serial=(owner,run)=>{const previous=locks.get(owner) || Promise.resolve(),job=previous.catch(()=>{}).then(run);locks.set(owner,job);return job.finally(()=>{if(locks.get(owner)===job)locks.delete(owner);});};
-  async function read(owner,username){
-   account(owner,username);const key=prefix+owner.toLowerCase(),value=(await storage.get(key))?.[key],items={};
-   if(value?.username?.toLowerCase()===username.toLowerCase())for(const raw of Object.values(value.items || {}).slice(-limit))try{const item=clean(raw);if(raw.known && raw.known.state!=='unknown')item.known=clean(raw.known);items[item.fullname]=item;}catch{}
-   const changes=(value?.username?.toLowerCase()===username.toLowerCase() && Array.isArray(value.changes)?value.changes:[]).slice(0,changesLimit).flatMap(raw=>{try{const item=clean(raw);return ['removed','approved','locked','unlocked'].includes(raw.type)?[{...item,type:raw.type,unread:raw.unread===true}]:[];}catch{return [];}});
-   return {owner:owner.toLowerCase(),username,items,changes,unread:changes.filter(x=>x.unread).length,lastChecked:Math.max(0,...Object.values(items).map(x=>x.checkedAt))};
+  const withId=(fullname,item)=>({...item,fullname,removed:item.state.startsWith('removed-'),flags:item.flags || [],why:item.why || ''});
+  // Version 1 kept per-item verdicts with a "known" fallback; the proofs key kept signed-out statuses; the saved list kept
+  // the verdicts of the last complete walk. Version 2 keeps the newest of these per item and establishes the baseline,
+  // so nothing already known alerts again.
+  async function migrate(owner,username,value){
+   const t=now(),items={};
+   if(value?.username?.toLowerCase()===username.toLowerCase())for(const raw of Object.values(value.items || {})){
+    const base=raw?.state==='unknown' && raw.known && raw.known.state!=='unknown'?{...raw.known,fullname:raw.fullname}:raw;
+    const item=clean(base,{strict:false});if(item){if(raw.publicStatus && raw.publicStatus!=='unknown')item.proof='fragment';items[base.fullname]=item;}
+   }
+   const proofs=(await storage.get(proofPrefix+owner))?.[proofPrefix+owner];
+   if(proofs?.username?.toLowerCase()===username.toLowerCase())for(const [fullname,raw] of Object.entries(proofs.proofs || {})){
+    if(!idOK(fullname) || !['visible','removed','deleted'].includes(raw?.status) || !(raw.checkedAt>0))continue;const old=items[fullname];
+    if(old && old.checkedAt>=raw.checkedAt){if(!old.created && raw.created>0)old.created=Math.floor(raw.created);continue;}
+    const state=raw.status==='visible'?'visible':raw.status==='deleted'?'deleted':old?.state?.startsWith('removed-')?old.state:'removed-unknown';
+    const item=clean({...old,fullname,state,confidence:state==='removed-unknown'?'likely':old?.confidence || 'verified',checkedAt:raw.checkedAt,created:raw.created ?? old?.created,proof:'fragment'},{strict:false});if(item)items[fullname]=item;
+   }
+   const list=(await storage.get(listPrefix+owner))?.[listPrefix+owner];
+   if(list?.username?.toLowerCase()===username.toLowerCase() && Number.isFinite(list.savedAt))for(const raw of Array.isArray(list.items)?list.items:[]){
+    if(raw?.source==='arctic-shift' || !idOK(raw?.fullname) || !raw.removal?.state?.startsWith('removed-'))continue;const old=items[raw.fullname];
+    const facts={created:raw.created,sub:raw.subreddit,permalink:raw.permalink};
+    if(old && old.checkedAt>=list.savedAt){for(const [k,v] of Object.entries(clean({...facts,fullname:raw.fullname,state:'unknown',checkedAt:old.checkedAt},{strict:false}) || {}))if(['created','sub','permalink'].includes(k) && !old[k])old[k]=v;continue;}
+    const item=clean({fullname:raw.fullname,...facts,state:raw.removal.state,confidence:raw.removal.confidence,why:raw.removal.why,flags:raw.removal.flags,checkedAt:list.savedAt,proof:'walk'},{strict:false});if(item)items[raw.fullname]=item;
+   }
+   const changes=(value?.username?.toLowerCase()===username.toLowerCase() && Array.isArray(value.changes)?value.changes:[]).slice(0,changesLimit);
+   const next={v:2,username,since:Object.keys(items).length?t:0,items,changes};bound(next);
+   await storage.set({[prefix+owner]:next});await storage.remove(proofPrefix+owner);
+   return next;
   }
-  const save=value=>storage.set({[prefix+value.owner]:value});
+  // Every currently removed item stays (you are watching it for approval), up to a hard 20,000; of the rest, the 5,000
+  // most recently created. 20,000 entries of about 150 bytes is about 3 MB, the most a profile walk can read anyway.
+  function bound(value){
+   const entries=Object.entries(value.items),key=([,i])=>(i.created || 0)*1e13+i.checkedAt;
+   if(entries.length<=limit)return;
+   const removed=entries.filter(([,i])=>i.state.startsWith('removed-')).sort((a,b)=>key(b)-key(a)).slice(0,LIMITS.itemsHard);
+   const rest=entries.filter(([,i])=>!i.state.startsWith('removed-')).sort((a,b)=>key(b)-key(a)).slice(0,Math.max(0,Math.min(limit,LIMITS.itemsHard-removed.length)));
+   value.items=Object.fromEntries([...removed,...rest]);
+  }
+  async function load(owner,username){
+   account(owner,username);owner=owner.toLowerCase();
+   const hit=cache.get(owner);if(hit && hit.username.toLowerCase()===username.toLowerCase())return hit;
+   const key=prefix+owner,raw=(await storage.get(key))?.[key];let value;
+   if(raw?.v===2 && raw.username?.toLowerCase()===username.toLowerCase()){
+    const items={};for(const [fullname,item] of Object.entries(raw.items || {})){const v=idOK(fullname)?clean({...item,fullname},{strict:false}):null;if(v)items[fullname]=v;}
+    value={v:2,username:raw.username,since:Number(raw.since) || 0,items,changes:(Array.isArray(raw.changes)?raw.changes:[]).slice(0,changesLimit)};
+   }else value=raw?.v===2?{v:2,username,since:0,items:{},changes:[]}:await migrate(owner,username,raw);
+   cache.delete(owner);cache.set(owner,value);while(cache.size>4)cache.delete(cache.keys().next().value);return value;
+  }
+  const save=(owner,value)=>{cache.set(owner,value);return storage.set({[prefix+owner]:value});};
+  function view(owner,value){
+   const changes=value.changes.flatMap(raw=>idOK(raw?.fullname) && ['removed','approved','locked','unlocked'].includes(raw.type)?[{...raw,unread:raw.unread===true}]:[]);
+   const items=Object.fromEntries(Object.entries(value.items).map(([fullname,item])=>[fullname,withId(fullname,item)]));
+   return {owner,username:value.username,items,changes,unread:changes.filter(x=>x.unread).length,since:value.since,lastChecked:Math.max(0,...Object.values(value.items).map(x=>x.checkedAt))};
+  }
+  async function read(owner,username){return view(owner.toLowerCase(),await serial(owner.toLowerCase(),()=>load(owner,username)));}
+  // Selected entries only (the items on screen, a Removed view's removed items): the full map never crosses to a page.
+  async function lookup(owner,username,{fullnames=null,removed=false}={}){
+   const value=await serial(owner.toLowerCase(),()=>load(owner,username)),out={};
+   if(fullnames){if(!Array.isArray(fullnames) || fullnames.length>LIMITS.lookup)throw Error('Invalid lookup.');for(const fullname of fullnames)if(idOK(fullname) && value.items[fullname])out[fullname]=withId(fullname,value.items[fullname]);}
+   if(removed)for(const [fullname,item] of Object.entries(value.items))if(item.state.startsWith('removed-'))out[fullname]=withId(fullname,item);
+   return {items:out,since:value.since};
+  }
+  /* Record results. A removal alert needs positive proof (a signed-out fragment, the author view of a post, or a full
+     walk); an approval needs a fresh signed-out read. A failed check (unknown) keeps the earlier result and its age.
+     A first sighting already removed is a change too, except while the store is being seeded (bootstrap: nothing
+     recorded yet) and for items created before monitoring started. Deleted items are final. */
   async function record({owner,username,records,notify=false}){
-   account(owner,username);if(!Array.isArray(records) || records.length>100)throw Error('Invalid monitoring batch.');
-   const incoming=records.map(clean);owner=owner.toLowerCase();
-   return serial(owner,async()=>{
-    const value=await read(owner,username);
-    for(const item of incoming){
-     const previous=value.items[item.fullname];if(previous && previous.checkedAt>=item.checkedAt)continue;
-     const known=previous?.known || (previous?.state!=='unknown'?previous:null),transition=item.publicCheckedAt && previous && !previous.publicCheckedAt?null:R.change(known || previous,item);
-     if(transition)value.changes.unshift({...item,type:transition,unread:notify===true});
-     value.items[item.fullname]={...item,...(item.state==='unknown' && known?{known}:item.state!=='unknown'?{known:{...item}}:{})};
+   account(owner,username);if(!Array.isArray(records) || records.length>500)throw Error('Invalid monitoring batch.');
+   const incoming=records.map(raw=>[raw.fullname,clean(raw)]);owner=owner.toLowerCase();
+   // Lock order: the item lock is never held while waiting for the schedule lock (a lease holds the schedule lock
+   // while it reads the items), so follow-ups are queued after the items are saved.
+   let followUps=[];
+   const result=await serial(owner,async()=>{
+    const value=await load(owner,username),t=now(),fresh=[],bootstrap=!value.since;followUps=[];
+    for(const [fullname,item] of incoming){
+     const previous=value.items[fullname];
+     if(previous && (previous.checkedAt>=item.checkedAt || previous.state==='deleted'))continue;
+     const merged={...previous,...item};for(const k of ['created','sub','permalink'])if(!item[k] && previous?.[k])merged[k]=previous[k];
+     if(item.state==='unknown'){if(previous && previous.state!=='unknown'){previous.failedAt=item.checkedAt;continue;}value.items[fullname]=merged;continue;}
+     delete merged.failedAt;
+     let transition=null;
+     if(previous && previous.state!=='unknown')transition=R.change(withId(fullname,previous),withId(fullname,item));
+     else if(previous)transition=item.state.startsWith('removed-')?'removed':null;
+     else if(!bootstrap && item.state.startsWith('removed-') && (merged.created || 0)*1000>=value.since-HOUR)transition='removed';
+     if(transition==='removed' && !REMOVAL_PROOF.has(item.proof) || transition==='approved' && !APPROVAL_PROOF.has(item.proof)){if(previous)previous.failedAt=item.checkedAt;else value.items[fullname]={...merged,state:'unknown',confidence:'unknown'};continue;}
+     if(!previous && !bootstrap && merged.created && t-merged.created*1000<HOUR)followUps.push({fullname,created:merged.created});
+     if(transition){const change={fullname,type:transition,kind:merged.kind,sub:merged.sub || '',state:item.state,confidence:item.confidence,why:item.why || '',flags:item.flags || [],permalink:merged.permalink || '',checkedAt:item.checkedAt,unread:notify===true};value.changes.unshift(change);fresh.push(change);}
+     value.items[fullname]=merged;
     }
-    const sorted=Object.values(value.items).sort((a,b)=>b.checkedAt-a.checkedAt);value.items=Object.fromEntries(sorted.slice(0,limit).map(item=>[item.fullname,item]));value.changes=value.changes.slice(0,changesLimit);value.unread=value.changes.filter(x=>x.unread).length;value.lastChecked=sorted[0]?.checkedAt || 0;await save(value);return value;
+    if(bootstrap && Object.keys(value.items).length)value.since=t;
+    bound(value);value.changes=value.changes.slice(0,changesLimit);await save(owner,value);
+    return Object.assign(view(owner,value),{fresh,bootstrap});
    });
+   if(followUps.length)await enqueue({owner,username,items:followUps.slice(0,25)}).catch(()=>{});
+   return result;
   }
-  const seen=(owner,username)=>{account(owner,username);return serial(owner.toLowerCase(),async()=>{const value=await read(owner,username);for(const c of value.changes)c.unread=false;value.unread=0;await save(value);return value;});};
+  const seen=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial(owner,async()=>{const value=await load(owner,username);for(const c of value.changes)c.unread=false;await save(owner,value);return view(owner,value);});};
   // What each account has here, for the popup's Data tab: the name these checks were made under and how many items.
   async function accounts(){
    const all=typeof storage.getKeys==='function'?await storage.getKeys():Object.keys(await storage.get(null) || {});
-   const keys=all.filter(key=>[prefix,'rt-removal-proofs-v1:','rt-removal-list-v1:'].some(p=>key.startsWith(p))),stored=keys.length?await storage.get(keys):{},found={};
+   const keys=all.filter(key=>[prefix,proofPrefix,listPrefix].some(p=>key.startsWith(p))),stored=keys.length?await storage.get(keys):{},found={};
    for(const key of keys){
     const owner=key.slice(key.indexOf(':')+1),value=stored[key];if(!/^t2_[a-z0-9]{1,13}$/i.test(owner))continue;
     const entry=found[owner] ||= {username:'',ids:new Set()};if(/^[\w-]{1,20}$/.test(value?.username || ''))entry.username=value.username;
-    for(const item of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(Array.isArray(value?.items)?value.items[item]?.fullname:item);
+    if(Array.isArray(value?.items))for(const item of value.items)entry.ids.add(item?.fullname);else for(const id of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(id);
    }
    return Object.fromEntries(Object.entries(found).map(([owner,entry])=>[owner,{username:entry.username,items:entry.ids.size}]));
   }
-  const clear=owner=>{account(owner,'valid');owner=owner.toLowerCase();return serial(owner,async()=>{for(const key of [prefix,'rt-removal-proofs-v1:','rt-removal-list-v1:'])await storage.remove(key+owner);});};
-  /* The Removed view's cache of signed-out results (spec §18 P6, §27): status, time and item date only, per account, so
-     reopening the view skips items checked recently. For items from the last week, when removals happen, visible lasts
-     12 hours and removed/deleted 24 hours; once an item is older than a week, any result lasts 7 days. Unknown is never kept. */
-  const proofPrefix='rt-removal-proofs-v1:',week=604800000,ttl={visible:43200000,removed:86400000,deleted:86400000};
-  const life=raw=>Number.isFinite(raw.created) && raw.created>0 && raw.checkedAt-raw.created*1000>week?week:ttl[raw.status];
-  const fresh=(raw,t)=>Object.hasOwn(ttl,raw?.status) && Number.isFinite(raw.checkedAt) && raw.checkedAt<=t && t-raw.checkedAt<life(raw);
-  const keep=raw=>({status:raw.status,checkedAt:raw.checkedAt,...(Number.isFinite(raw.created) && raw.created>0?{created:Math.floor(raw.created)}:{})});
-  const freshProofs=(value,username)=>{const out={};if(value?.username?.toLowerCase()!==username.toLowerCase())return out;const t=now();
-   for(const [fullname,raw] of Object.entries(value.proofs || {}))if(/^t[13]_[a-z0-9]{1,32}$/.test(fullname) && fresh(raw,t))out[fullname]=keep(raw);return out;};
-  async function readProofs(owner,username){account(owner,username);const key=proofPrefix+owner.toLowerCase();return freshProofs((await storage.get(key))?.[key],username);}
-  function saveProofs({owner,username,proofs}){
-   account(owner,username);if(!Array.isArray(proofs) || proofs.length>500)throw Error('Invalid result batch.');owner=owner.toLowerCase();
-   return serial('proofs:'+owner,async()=>{
-    const key=proofPrefix+owner,current=freshProofs((await storage.get(key))?.[key],username),t=now();
-    for(const proof of proofs)if(/^t[13]_[a-z0-9]{1,32}$/.test(proof?.fullname || '') && fresh(proof,t))current[proof.fullname]=keep(proof);
-    const kept=Object.entries(current).sort((a,b)=>b[1].checkedAt-a[1].checkedAt).slice(0,limit);
-    await storage.set({[key]:{username,proofs:Object.fromEntries(kept)}});
-   });
+  const clear=async owner=>{account(owner,'valid');owner=owner.toLowerCase();await serial(owner,async()=>{cache.delete(owner);for(const key of [prefix,proofPrefix,listPrefix])await storage.remove(key+owner);});await serial('sched:'+owner,()=>storage.remove(schedPrefix+owner));};
+  /* Signed-out results for the full walk ("Check everything"): status, time and item date, derived from the item map.
+     For items from the last week, visible lasts 12 hours and removed/deleted 24 hours; older items keep any result
+     7 days. Unknown is never offered. */
+  const week=604800000,ttl={visible:43200000,removed:86400000,deleted:86400000};
+  async function readProofs(owner,username){
+   const value=await serial(owner.toLowerCase(),()=>load(owner,username)),t=now(),out={};
+   for(const [fullname,item] of Object.entries(value.items)){
+    const status=item.state==='visible'?'visible':item.state==='deleted'?'deleted':item.state.startsWith('removed-')?'removed':'';if(!status)continue;
+    const life=item.created && item.checkedAt-item.created*1000>week?week:ttl[status];if(item.checkedAt<=t && t-item.checkedAt<life)out[fullname]={status,checkedAt:item.checkedAt,...(item.created?{created:item.created}:{})};
+   }
+   return out;
   }
-  /* The saved Removed list (spec §27): the last complete Removed result for this account, so reopening Removed or its
-     search shows it at once while a fresh walk confirms it. Removed items only: identity, date, community, link, verdict
-     and the item's own title and text (bounded) so search can match it. Replaced on each complete walk; kept 30 days. */
-  const listPrefix='rt-removal-list-v1:',listLife=2592000000,listLimit=2000;
+  /* The saved Removed list (spec §27): card facts of removed items so the view and its search draw at once. Removed
+     items only: identity, date, community, link, the verdict at save time, and the item's own title and text (bounded)
+     so search can match it. Replaced on each complete walk; kept 30 days. */
+  const listLife=2592000000,listLimit=2000;
   const listFlags=['deleted-later','gone','locked','approved-after-auto'];
   function cleanListItem(raw){
    const comment=raw?.kind==='comment',fullname=String(raw?.fullname || '');
@@ -96,7 +195,77 @@
    account(owner,username);if(!Array.isArray(items) || items.length>listLimit)throw Error('Invalid Removed list.');owner=owner.toLowerCase();
    return serial('list:'+owner,()=>storage.set({[listPrefix+owner]:{username,savedAt:now(),...(Number.isFinite(historyAt) && historyAt>0 && historyAt<=now()?{historyAt}:{}),items:items.map(cleanListItem).filter(Boolean)}}));
   }
-  return Object.freeze({read,record,seen,clear,accounts,readProofs,saveProofs,readList,saveList});
+  /* Scheduling state (spec §35): one lease per account across tabs, the hourly request budget, backoff, follow-ups. */
+  async function loadSched(owner,username){
+   const key=schedPrefix+owner,raw=(await storage.get(key))?.[key],t=now();
+   const ok=raw?.username?.toLowerCase()===username.toLowerCase(),num=v=>Number.isFinite(v) && v>0?v:0;
+   return {username,lease:ok && raw.lease?.until>t && typeof raw.lease.id==='string'?raw.lease:null,lastRecentRun:ok?num(raw.lastRecentRun):0,backoffUntil:ok?num(raw.backoffUntil):0,backoffMs:ok?num(raw.backoffMs):0,
+    requests:ok && Array.isArray(raw.requests)?raw.requests.filter(x=>Number.isFinite(x) && t-x<HOUR && x<=t+1000).slice(-LIMITS.hourRequests):[],
+    queue:ok && Array.isArray(raw.queue)?raw.queue.filter(x=>idOK(x?.fullname) && Number.isFinite(x.at) && t-x.at<3*HOUR).slice(0,LIMITS.queue):[],
+    shownSubs:ok && Array.isArray(raw.shownSubs)?raw.shownSubs.filter(x=>typeof x==='string' && x.length<=24).slice(0,LIMITS.shownSubs):[],end:ok && raw.end===true};
+  }
+  const saveSched=(owner,s)=>storage.set({[schedPrefix+owner]:s});
+  // Targeted checks of a new item at about 2 and 60 minutes after it was posted (AutoModerator, then moderators).
+  function enqueue({owner,username,items}){
+   account(owner,username);if(!Array.isArray(items) || items.length>25)throw Error('Invalid follow-up batch.');owner=owner.toLowerCase();
+   return serial('sched:'+owner,async()=>{
+    const s=await loadSched(owner,username),t=now();
+    for(const item of items){if(!idOK(item?.fullname) || !(item.created>0))continue;const created=item.created*1000;if(t-created>2*HOUR)continue;
+     for(const at of [created+120000,created+HOUR])if(at>t-60000 && !s.queue.some(q=>q.fullname===item.fullname && Math.abs(q.at-at)<60000))s.queue.push({fullname:item.fullname,at,created:Math.floor(item.created)});}
+    s.queue.sort((a,b)=>a.at-b.at);s.queue=s.queue.slice(0,LIMITS.queue);await saveSched(owner,s);return {queued:s.queue.length};
+   });
+  }
+  /* Ask to run. purpose: 'recent' (automatic, at most every 15 min), 'open' (the Removed view opened: no spacing) or
+     'item' (one on-screen or scroll recheck). Every purpose respects backoff, the hourly budget and the single lease.
+     The granted requests are charged at once and refunded on report, so a tab that dies mid-run still counts. */
+  function lease({owner,username,tabId,purpose='recent'}){
+   account(owner,username);if(!['recent','open','item'].includes(purpose))throw Error('Invalid run.');owner=owner.toLowerCase();
+   return serial('sched:'+owner,async()=>{
+    const s=await loadSched(owner,username),t=now(),deny=(reason,retryAt)=>({granted:false,reason,retryAt:Math.max(t+1000,Math.floor(retryAt))});
+    if(s.backoffUntil>t)return deny('backoff',s.backoffUntil);
+    if(s.lease && s.lease.tabId!==tabId)return deny('busy',s.lease.until);
+    if(s.lease && s.lease.tabId===tabId && s.lease.purpose!=='item')return deny('busy',s.lease.until);
+    if(purpose==='recent' && t-s.lastRecentRun<LIMITS.recentGap)return deny('spacing',s.lastRecentRun+LIMITS.recentGap);
+    const left=LIMITS.hourRequests-s.requests.length;if(left<=0)return deny('budget',s.requests[0]+HOUR);
+    const allow=purpose==='item'?1:Math.min(LIMITS.runRequests,left),id=Math.random().toString(36).slice(2)+t.toString(36);
+    s.lease={id,tabId,purpose,at:t,allow,until:t+(purpose==='item'?LIMITS.itemLeaseMs:LIMITS.leaseMs)};for(let i=0;i<allow;i++)s.requests.push(t);
+    if(purpose!=='item')s.lastRecentRun=t;await saveSched(owner,s);
+    return {granted:true,leaseId:id,allow,until:s.lease.until,...(purpose==='item'?{}:{plan:await plan(owner,username,s)})};
+   });
+  }
+  async function plan(owner,username,s){
+   const value=await serial(owner,()=>load(owner,username)),t=now(),sorted=Object.entries(value.items).map(([fullname,item])=>withId(fullname,item)).sort((a,b)=>(b.created || 0)-(a.created || 0));
+   const recent={};for(const item of sorted.slice(0,LIMITS.recentPlan))recent[item.fullname]={state:item.state,checkedAt:item.checkedAt,created:item.created || 0,sub:item.sub || '',restricted:R.uncheckable(item)};
+   const notRemoved=sorted.filter(item=>!item.removed).length;
+   return {recent,bootstrap:!value.since,followUps:s.queue.filter(q=>q.at<=t).slice(0,3).map(q=>({fullname:q.fullname,created:q.created,known:value.items[q.fullname]?{state:value.items[q.fullname].state,restricted:R.uncheckable(value.items[q.fullname])}:null})),
+    sweep:R.chooseWindow(sorted,t,{extendDone:s.end || notRemoved>=limit}),shownSubs:s.shownSubs};
+  }
+  // A run or check is over: refund what it didn't use, back off on a refusal, keep sweep progress, free the lease.
+  function report({owner,username,tabId,leaseId,requests=0,refused=false,shownSubs=[],done=[],end=null}){
+   account(owner,username);owner=owner.toLowerCase();
+   return serial('sched:'+owner,async()=>{
+    const s=await loadSched(owner,username),t=now(),lease=s.lease?.id===leaseId && s.lease.tabId===tabId?s.lease:null;
+    if(lease){
+     const used=Math.max(0,Math.min(lease.allow,Math.floor(Number(requests) || 0)));let refund=lease.allow-used;
+     for(let i=s.requests.length-1;i>=0 && refund>0;i--)if(s.requests[i]===lease.at){s.requests.splice(i,1);refund--;}
+     s.lease=null;
+     if(refused){s.backoffMs=Math.min(LIMITS.backoffMax,s.backoffMs?s.backoffMs*2:LIMITS.backoffMin);s.backoffUntil=t+s.backoffMs;}
+     else if(used>0){s.backoffMs=0;s.backoffUntil=0;}
+    }
+    if(Array.isArray(shownSubs))for(const sub of shownSubs.slice(0,100)){const k=String(sub).toLowerCase();if(/^[\w-]{1,24}$/.test(k) && !s.shownSubs.includes(k))s.shownSubs.unshift(k);}
+    s.shownSubs=s.shownSubs.slice(0,LIMITS.shownSubs);
+    if(Array.isArray(done) && done.length)s.queue=s.queue.filter(q=>!(done.includes(q.fullname) && q.at<=t));
+    if(typeof end==='boolean')s.end=end;
+    await saveSched(owner,s);return {ok:true,backoffUntil:s.backoffUntil,used:s.requests.length};
+   });
+  }
+  // A tab that held the lease went away (closed, reloaded, signed out): free it. Charged requests stay charged.
+  function release({owner,username,tabId}){
+   account(owner,username);owner=owner.toLowerCase();
+   return serial('sched:'+owner,async()=>{const s=await loadSched(owner,username);if(s.lease?.tabId!==tabId)return false;s.lease=null;await saveSched(owner,s);return true;});
+  }
+  const budget=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial('sched:'+owner,()=>loadSched(owner,username));};
+  return Object.freeze({read,lookup,record,seen,clear,accounts,readProofs,readList,saveList,enqueue,lease,report,release,budget});
  }
- globalThis.RTRemovalStore=Object.freeze({create,prefix});
+ globalThis.RTRemovalStore=Object.freeze({create,prefix,schedPrefix,LIMITS});
 })();

@@ -110,5 +110,38 @@
     return later?result(state,{confidence:'verified',why:'Arctic Shift recorded this removal before a later deletion. The displayed text is an archived snapshot.',flags:['deleted-later']})
       :result(state,{confidence:'verified',why:'Arctic Shift recorded this removal, and it is no longer on your profile. The displayed text is an archived snapshot.',flags:['gone']});
   }
-  globalThis.RTRemovalModel=Object.freeze({AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion});
+  /* Incremental checks (spec §35): when a stored result is due again. Items you deleted are final, and private,
+     employees-only, gold-restricted or quarantined communities can't be read signed out: never due. */
+  const HOUR=3600000,DAY=24*HOUR;
+  const FRESHNESS=Object.freeze({recent:HOUR,settled:7*DAY,old:30*DAY,removed:DAY,onScreen:600000,viewRecent:HOUR,viewOld:DAY});
+  const uncheckable=item=>!item || item.state==='deleted' || item.deleted===true || (item.flags || []).some(flag=>flag==='private-community' || flag==='quarantined-community');
+  const ageOf=(item,now)=>Number(item?.created)>0?now-item.created*1000:Infinity;
+  function dueAfter(item,now=Date.now()){
+    if(uncheckable(item))return Infinity;
+    if(String(item.state).startsWith('removed-'))return FRESHNESS.removed;
+    const age=ageOf(item,now);return age<=7*DAY?FRESHNESS.recent:age<=90*DAY?FRESHNESS.settled:FRESHNESS.old;
+  }
+  const isDue=(item,now=Date.now())=>{const after=dueAfter(item,now);return after!==Infinity && !(Number(item.checkedAt)>0 && now-item.checkedAt<after);};
+  // On any Reddit page, your own items on screen: a result older than 10 minutes (the old in-page TTL) is rechecked.
+  const screenStale=(item,now=Date.now())=>!uncheckable(item) && !(Number(item?.checkedAt)>0 && now-item.checkedAt<FRESHNESS.onScreen);
+  // The Removed view rechecks removed cards as you scroll: removed within a week after 1 h, older removals after 24 h.
+  const viewStale=(item,now=Date.now())=>!uncheckable(item) && String(item.state).startsWith('removed-') && !(Number(item.checkedAt)>0 && now-item.checkedAt<(ageOf(item,now)<=7*DAY?FRESHNESS.viewRecent:FRESHNESS.viewOld));
+  /* The sweep reads one window of your profile per run: Reddit's continuation after any of your items (its fullname,
+     base64) returns the next 25. items: stored items, newest first. The window holding the most due items wins (ties:
+     the most overdue). The anchor is the stored item just above the window that you have not deleted (a deleted item
+     is no longer listed). With nothing due, the window after the oldest stored item extends coverage until the profile
+     ends (extendDone). Cost O(n x size), n <= the store bound. */
+  function chooseWindow(items,now=Date.now(),{size=25,extendDone=false}={}){
+    const due=items.map(item=>isDue(item,now)),over=item=>now-(Number(item.checkedAt) || 0)-dueAfter(item,now);let best=null;
+    for(let start=1;start<items.length;start++){
+      if(!due[start])continue;let anchor=start-1;while(anchor>=0 && uncheckable(items[anchor]) && items[anchor].state==='deleted')anchor--;if(anchor<0)continue;
+      const ids=[];let overdue=0;for(let i=start;i<Math.min(items.length,start+size);i++)if(due[i]){ids.push(items[i].fullname);overdue+=over(items[i]);}
+      if(!best || ids.length>best.ids.length || ids.length===best.ids.length && overdue>best.overdue)best={anchor:items[anchor].fullname,ids,overdue,newest:Number(items[start].created) || 0,extend:false};
+    }
+    if(best){delete best.overdue;return best;}
+    if(extendDone)return null;
+    for(let i=items.length-1;i>=0;i--)if(items[i].state!=='deleted')return {anchor:items[i].fullname,ids:[],newest:Number(items[i].created) || 0,extend:true};
+    return null;
+  }
+  globalThis.RTRemovalModel=Object.freeze({AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion,FRESHNESS,uncheckable,dueAfter,isDue,screenStale,viewStale,chooseWindow});
 })();

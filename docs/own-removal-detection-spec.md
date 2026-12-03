@@ -588,3 +588,100 @@ User request: filters on Saved, History, Hidden, Removed and the other lists lik
 | The section's parked view and cache key never split by filters; returning applies the address's filters | `searchParkKey`, `syncFiltersFromUrl` |
 
 Transitions follow feed-controls-ux-plan §18 (T1, T2, T5–T7). Leaving tears the pill down with the section (opt-out, account change) or parks it with the view (Back). Not verified live.
+
+## 35. Incremental checks and notifications (0.72.0, 2026-12-03)
+
+User-approved plan (2026-12-03): make own-removal detection simple, incremental and cheap, with notifications. It replaces re-reading the whole profile every time Removed opens and the on-screen monitor's request on every scan.
+
+**Supersedes:** §6 C1–C3 and C5 (schedule, cache and limits), §15's "no independent polling" and 10-minute in-memory verdicts, §16's per-scan exact-item checks from the monitor, §18 P6 (the separate signed-out cache), §26's "Removed reads everything each source has" **on open** (the full walk now runs only from **Check everything**), §27's "every visit re-walked the whole profile" saved-results flow for the profile section, and §33's top loader for a walk on open. §31's Arctic Shift pacing, §32's bridge memory, §33's fill order and View pill, and §34's filters stand. Removed **search** (`/search/?rt_list=removed`) still walks as before.
+
+### Parity
+
+| | Reveddit Real-Time (extension) | Ours (0.72.0) |
+|---|---|---|
+| What is read | Your newest 100 items, every minute | Your newest page signed in and signed out at most every 15 min while you browse Reddit, one older window per run, and your items on screen |
+| Old content | Never | A sweep reads one window of 25 older items per run, the most overdue first |
+| Confirmation | A removal must persist 3–5 cycles | Positive proof only: a signed-out fragment showing `[removed]`/no body, or a post's author-view removal category. Absence from a visitor profile page is never a removal |
+| Who removed it | Not distinguished | Author category for posts; for newly removed comments one batched Arctic Shift lookup (only with “Use the archive”) |
+| Approvals | "reapproved" notice | removed → visible on a fresh signed-out item read |
+| Notification | Browser notification | Toolbar count (“Count new changes”) and an optional browser notification (“Notify me”), one per run |
+| Closed tabs | Background polling | No: checks run only in a visible signed-in Reddit tab |
+
+### Endpoints (only what Removed already used)
+
+Signed-in own profile HTML `/user/<me>/?sort=new` and its `/svc/shreddit/profiles/profile_overview-more-posts/new/` continuations; the signed-out visitor profile (same routes) through the existing anonymous session; single-item signed-out fragments `/svc/shreddit/comment/<id>` and `/svc/shreddit/partial-feed-post/<id>`; Arctic Shift ID lookups for newly removed comments. No `.json`, `/api/*`, `oauth.reddit.com` or `old.reddit.com` (tests assert the fetched URLs).
+
+Measured live (read-only, 2026-12-03): continuation cursors are `after=base64(fullname)` without padding (`dDFfcDgzd29kYw` = `t1_p83wodc`), and a cursor built from any of your item fullnames returns the 25 items after it. The bridge builds such a cursor only for a fullname of the signed-in user's own observed or stored items (`^t[13]_[a-z0-9]{1,32}$`), on the captured continuation template (or the known path with `name=<me>`); it never accepts a URL. Whether a built cursor works on the signed-out visitor route is **unmeasured**: a visitor page that doesn't cover the expected window by created time is "not covered", and items outside coverage are unknown, never removed.
+
+### Store (one owner per fact)
+
+Kept keys, one owner per fact, so existing data and the list's text-free card cache survive (`removal-store.js`, worker only):
+
+| Key | Owns | Bound |
+|---|---|---|
+| `rt-removal-v1:<owner>` (v2) | Per item: kind, community, created, state, confidence, our short reason, flags, link, checked time, failed time, signature (short hash), proof kind; change history; `since` (when monitoring began) | Every currently removed item (hard cap 20,000) + the 5,000 most recently created others; 50 changes |
+| `rt-removal-sched-v1:<owner>` | Lease, request timestamps of the last hour, backoff, follow-up queue, communities seen on the visitor profile, sweep end | 40 timestamps, 50 follow-ups, 500 communities |
+| `rt-removal-list-v1:<owner>` | Removed view card facts and bounded title/text for removed items (draw and search at once); verdicts defer to the item map | 2,000 items, 30 days |
+
+Migration (v1 → v2, on first read): v1 verdicts (an unknown keeps its earlier known result), the retired `rt-removal-proofs-v1` statuses (as checked times; the key is then removed) and the saved list's verdicts merge into the item map, newest check winning. Migrated data is the baseline (no alerts). The full walk reads its signed-out skip cache from the item map (12 h visible / 24 h removed for items under a week old, 7 days otherwise). Never stored: item text in the item map, response bodies, credentials.
+
+### Budgets and lease
+
+| Limit | Value | At the limit |
+|---|---|---|
+| Requests per automatic run (pages + fragments) | ≤ 5 | Remaining checks wait for the next run; reported as unchecked |
+| Requests per account per hour (all paths) | ≤ 40 | Denied until the oldest request is an hour old |
+| In flight per account | 1 (one lease across tabs; 2 min for runs, 30 s for one check) | Other tabs wait; a closed tab or `pagehide` frees it |
+| Automatic run spacing | ≥ 15 min since the last run | Removed opening and on-screen/scroll checks skip the wait, not the budgets |
+| Refusal (HTTP 403/429, challenge) | Backoff 30 min, doubling to 4 h; a successful request resets it | All paths wait |
+| Removed scroll rechecks | ≤ 30 per visit, about 1/s | Further stale cards keep their result and age |
+
+Granted requests are charged at grant and refunded on report, so a tab that dies mid-run still counts.
+
+### Freshness (when a stored result is due again)
+
+| Item | Due after |
+|---|---|
+| On screen (any Reddit page, your own loaded and visible items) | 10 min |
+| Created ≤ 7 days ago | 1 h |
+| Created ≤ 90 days ago | 7 days |
+| Older | 30 days |
+| Currently removed (watch for approval) | 24 h |
+| Removed view, removed card on scroll | 1 h if created ≤ 7 days ago, else 24 h |
+| Deleted by you; private, employees-only, gold-restricted or quarantined community | Never (shown as such) |
+
+### Expectations and proof
+
+| ID | Expectation | Proof (tests) |
+|---|---|---|
+| I1 | One store shape with migration; bounds hold; no text | `removal-store.test.cjs` migration, cap, no-text tests |
+| I2 | One run at a time across tabs; 15-min spacing for automatic runs; lease expiry and tab release | store lease tests; broker tab-close test |
+| I3 | ≤ 5 requests a run, ≤ 40 an hour; refunds; backoff 30 min → 4 h | store budget/backoff tests; checker request-count tests |
+| I4 | Recent check: posts from the author view; comments present on the visitor page are visible, absent ones younger than 10 min skipped, others one signed-out fragment each (≤ 3, newest first) | `own-removal-checker.test.cjs` |
+| I5 | First sighting already removed alerts; the seeding run doesn't; items created before monitoring began don't | store first-sighting test; checker bootstrap test |
+| I6 | Follow-ups ~2 and ~60 min after a new item | store follow-up test; checker hook test |
+| I7 | Sweep window with most overdue items, built cursor, coverage | model window test; bridge built-cursor test; checker sweep test |
+| I8 | Deleted/private/quarantined never checked | model + checker tests |
+| I9 | Removed opens from the store with zero walk requests; recheck on scroll (stale only, ≤ 30, off-screen skipped) | `removed-profile-section.test.cjs` |
+| I10 | Notifications: permission requested from the popup click, one per run, click opens Removed | popup and broker tests |
+| I11 | No `.json` or `/api/` URL fetched | bridge and checker URL assertions |
+
+### Transitions
+
+| T | Transition | Expected |
+|---|---|---|
+| T35.1 | Tab hidden | No run starts; the timer stops; an on-screen check in flight finishes, the queue stops; visible again resumes once (no catch-up burst) |
+| T35.2 | Account switch / sign-out | The run's generation is cancelled; no result for the old account is reported; the lease is released; badges cleared |
+| T35.3 | Extension reload | Content scripts lose their channel: checks stop; the worker restores the lease (expires in ≤ 2 min), budget and backoff from storage |
+| T35.4 | Back/Forward to Removed | The parked view returns with its cards; no new open run unless 15 min passed; scroll rechecks resume within the visit's 30 |
+| T35.5 | “Check my posts and comments” off | Timers, observers and listeners released; no automatic runs or on-screen checks; Removed still opens from the store and its own checks still run |
+| T35.6 | Page transition (route change) | Runs wait for 3 s of route quiet and a loaded document |
+| T35.7 | Worker sleeps mid-run | The lease survives in storage; the report is accepted while the lease is current |
+
+### Performance and memory
+
+Idle and disabled cost: with the setting off the checker holds no timers, observers or listeners. With it on: one `setTimeout` per tab (next allowed run), one `IntersectionObserver` for own cards (cards unobserved once checked or when they leave), a per-tab on-screen queue bounded to the cards on screen (≤ 100), a `WeakSet` of observed cards. Per run: ≤ 5 requests and one storage write of the item map. The bridge's built-cursor template is one string.
+
+### Limits
+
+Checks run only while a signed-in Reddit tab is visible. Visitor page 1 can lag minutes, so absent comments younger than 10 min wait for the next run. Older items are reached one window per run; a large profile is covered over hours of browsing, or at once with **Check everything**. Built cursors on the signed-out route are unmeasured. A removal of a comment in a community the visitor profile never shows (profile curation) is found only when that item is due. Removed search still walks the profile.

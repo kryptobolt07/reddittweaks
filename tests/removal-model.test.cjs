@@ -120,3 +120,19 @@ test('an archived removal that is no longer on your profile is reported without 
  assert.equal(R.afterDeletion({},{absent:true}),null,'absence alone is not a removal');
  assert.deepEqual([...R.afterDeletion({archiveRemovedBy:'moderator',archiveDeletedLater:true},{absent:true}).flags],['deleted-later'],'recorded deletion keeps its own wording');
 });
+
+// Freshness policy and sweep window (spec §35).
+test('freshness: recent items after 1 h, settled after 7 days, old after 30 days, removals after 24 h; deleted, private and quarantined never',()=>{
+ const R=model(),now=1800000000000,day=86400000,item=(ageDays,extra={})=>({fullname:'t1_x',state:'visible',created:Math.floor((now-ageDays*day)/1000),checkedAt:now,...extra});
+ assert.equal(R.dueAfter(item(2),now),3600000);assert.equal(R.dueAfter(item(30),now),7*day);assert.equal(R.dueAfter(item(200),now),30*day);assert.equal(R.dueAfter(item(200,{state:'removed-mod'}),now),day);
+ for(const extra of [{state:'deleted'},{flags:['private-community']},{flags:['quarantined-community']}])assert.equal(R.dueAfter(item(2,extra),now),Infinity);
+ assert.equal(R.isDue(item(2,{checkedAt:now-3700000}),now),true);assert.equal(R.isDue(item(2,{checkedAt:now-60000}),now),false);
+ assert.equal(R.screenStale(item(400,{checkedAt:now-11*60000}),now),true,'on screen: 10 minutes');assert.equal(R.screenStale(item(400,{checkedAt:now-9*60000}),now),false);
+ assert.equal(R.viewStale(item(3,{state:'removed-mod',checkedAt:now-2*3600000}),now),true);assert.equal(R.viewStale(item(30,{state:'removed-mod',checkedAt:now-2*3600000}),now),false);assert.equal(R.viewStale(item(30,{state:'removed-mod',checkedAt:now-25*3600000}),now),true);assert.equal(R.viewStale(item(3,{checkedAt:0}),now),false,'only removed cards');
+});
+test('sweep window: most due items win; nothing due extends coverage after the oldest item',()=>{
+ const R=model(),now=1800000000000,day=86400000;
+ const items=Array.from({length:60},(_,i)=>({fullname:'t1_i'+i,state:'visible',created:Math.floor((now-(i+1)*day)/1000),checkedAt:i>=10 && i<14 || i>=30 && i<50?now-40*day:now}));
+ const w=R.chooseWindow(items,now);assert.equal(w.anchor,'t1_i29');assert.equal(w.ids.length,20);assert.equal(w.extend,false);
+ const quiet=items.map(i=>({...i,checkedAt:now}));assert.deepEqual(JSON.parse(JSON.stringify(R.chooseWindow(quiet,now))),{anchor:'t1_i59',ids:[],newest:quiet[59].created,extend:true});assert.equal(R.chooseWindow(quiet,now,{extendDone:true}),null);
+});
