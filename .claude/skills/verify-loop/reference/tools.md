@@ -7,7 +7,7 @@ Every browser check goes through Playwright. Live Reddit uses the signed-in laun
 |---|---|---|
 | L0/L1 | `node --check <file>`, `node --test tests/<name>.test.cjs`, `npm test` | jsdom, synthetic data only. |
 | L2 fixture | `npm run preview` (background), then `node scripts/live/browser.mjs run <probe.mjs> --no-load --url http://127.0.0.1:8765/demo/` | Chat demo (`demo/`: full, floating, dark) and profile discovery (`demo/tweaks/`). A throwaway `chromium.launch({executablePath:'/usr/bin/google-chrome-unstable'})` also works for these. |
-| L3 live | `npm run package`, then `node scripts/live/browser.mjs run <probe.mjs> --url <reddit url> [--phone]` | Signed-in `.chrome-dev-profile/`, headed on Xvfb `:97`, fresh build loaded every launch. Read-only. One launch at a time. |
+| L3 live | `npm run package`, then `node scripts/live/browser.mjs run <probe.mjs> --url <reddit url> [--phone]` | Signed-in `.chrome-dev-profile/`, headed on Xvfb `:97`, fresh build loaded every launch. Read-only. One launch at a time. For a true Extension-OFF baseline on this profile, toggle the extension off in `chrome://extensions/` (and back on afterwards) — `--no-load` skips loading a fresh build but does **not** disable a persisted unpacked extension in `Default/Preferences`. |
 
 ## Probe shape
 ```js

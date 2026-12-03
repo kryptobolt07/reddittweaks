@@ -16,9 +16,12 @@ Tools and commands: [reference/tools.md](reference/tools.md). Templates: [templa
 ## 1. Spec first (before editing code)
 Copy `templates/spec.md` to the working folder and fill it in. It's a spec sheet, not a step plan. The user prefers parity targets, acceptance checks, honest limits and transitions over task lists.
 1. **Expectations (X1…)**: what must be observably true, the level that proves it, and the exact evidence (a test name, or a probe and the value it must show).
-2. **Standing checks S1–S9**: mark one n/a only with a reason. S9 lists every applicable transition (T-rows) from the lifecycle contract with its expected on-screen sequence.
-3. **Code lifecycle audit**: for each region the change touches, find what creates, replaces or removes it, and what triggers that. Each path becomes a transition row.
-4. **Out of scope**: list what you notice; don't change it in this loop.
+2. **Standing checks S1–S11**: mark one n/a only with a reason. S9 lists every applicable transition (T-rows) from the lifecycle contract with its expected on-screen sequence. S11 covers scroll isolation, overlay/input layering, and zero idle/disabled cost.
+3. **Code lifecycle audit**: for each region and overlay the change touches, find what creates, replaces or removes it, and what triggers that (including suspend/resume, resize and disable). Each path becomes a transition row.
+4. **Performance and memory budget** (mandatory): idle/disabled/off-surface cost (must be zero), everything that grows with the page, scrolling or user activity (collections, parked or hidden nodes, observers, timers), its bound and why that bound fits the workload (producer and consumer rates), what happens at the bound, the cost per mutation and per scrolled page, DOM read/write & stylesheet strategy, and how you will measure it.
+5. **Transitional states** (mandatory): loading, partially loaded, empty, error, filter or setting changed mid-load, content arriving later inside native wrappers, Back/Forward, suspend/minimize/resume, multi-tab/background tab, extension reload and account change. Each gets an expected result.
+6. **Out of scope**: list what you notice; don't change it in this loop.
+If the feature already has a spec in `docs/`, start from it and note what this change alters.
 
 ## 2. Measure native Reddit first (L3, read-only, targeted)
 Before building anything that should look or behave like Reddit, capture Reddit's own version of it **as data**, not as screenshots. Live checks run only through the signed-in Playwright launcher, `node scripts/live/browser.mjs run <probe.mjs>` (AGENTS.md, Live testing). No CDP of our own: use `page.evaluate`, locators, `page.mouse`, `page.touchscreen` and `page.keyboard`.
@@ -38,6 +41,7 @@ Before building anything that should look or behave like Reddit, capture Reddit'
 ## 4. L0/L1: static and unit (seconds; loop here first)
 - `node --check` every changed `.js` or `.mjs` file.
 - Run the relevant `tests/*.test.cjs`, then the full `npm test`. **Read the failure list before committing**: packaging tests fail on extension files the manifest doesn't reference. Add tests for every expectation that logic can prove. Synthetic data only.
+- Test every bound and lifecycle edge from the budget: feed more items than the cap (and at the real producer rate against a slow consumer) and assert eviction/overflow; feed native wrappers holding several different items; test `suspend()`→`resume()` (including pending rAFs), generation cancellation on mid-flight clicks/scroll/dismiss, disabled/off-surface zero-observer teardown, and account-switch / multi-tab isolation.
 
 ## 5. L2: fixture pages (where a fixture exists)
 - `npm run preview` in the background, then open `http://127.0.0.1:8765/demo/` (chat: full, floating and dark) or `/demo/tweaks/` (profile discovery) with Playwright (`browser.mjs run <probe> --no-load --url …`, or a throwaway `chromium.launch()`).
@@ -45,11 +49,12 @@ Before building anything that should look or behave like Reddit, capture Reddit'
 - Loop rules: fix the real cause, never the test or the probe. At most **3 attempts per failing expectation**; then stop and report with the evidence. Don't widen the change to make something pass.
 
 ## 6. L3: compare ours with native live (read-only)
-1. `npm run package`. Each `browser.mjs` launch loads the fresh build; confirm the version from `chrome-extension://<id>/popup.html` (`chrome.runtime.getManifest().version`). Mid-session, use `reloadExtension()`.
+1. `npm run package`. Each `browser.mjs` launch loads the fresh build; confirm the version from `chrome-extension://<id>/popup.html` (`chrome.runtime.getManifest().version`). Mid-session, use `reloadExtension()`. For a true Extension-OFF baseline on `.chrome-dev-profile/`, toggle the extension off in `chrome://extensions/` (and re-enable after) — `--no-load` does not disable a persisted unpacked extension.
 2. Run the same dump as in step 2 on our version, and **diff the numbers**: sizes, offsets, fonts, colours and every state. A match means equal to within 1 px. Explain any remaining difference (for example, banned-community pages use Reddit's older colour palette) or fix it.
-3. Re-run the timing check for load order and transitions.
-4. Strictly read-only: no voting, joining, posting, commenting, saving, reporting or settings changes. If live data isn't available, the result is **not verified (reason)**.
-5. The launcher closes the browser when the probe returns. Nothing else to clean up.
+3. Re-run the timing check for load order, transitions, and scroll isolation (scroll inside any extension pane/popover/picker past its top/bottom bounds and verify sibling panes and host feed `scrollTop` stay unchanged).
+4. **Memory & idle check**: read counters before and after a long session (scroll a sparse filter for a while, or repeat the transition many times), then again after leaving the view. With the launcher, use page-world counters: element count including shadow roots, `performance.memory.usedJSHeapSize`, long tasks / LoAFs, idle extension events/IPCs when off-surface or disabled, and the feature's own collection sizes. Growth must level off at the stated bound and drop after teardown; record the numbers in the spec. Where the user has allowed CDP, use only cheap counters (`Performance.getMetrics` Nodes, JSHeapUsedSize, JSEventListeners; `Runtime.queryObjects` counts). No heap snapshots on the user's tabs.
+5. Strictly read-only: no voting, joining, posting, commenting, saving, reporting or settings changes. If live data isn't available, the result is **not verified (reason)**.
+6. The launcher closes the browser when the probe returns. Nothing else to clean up.
 
 ## 7. Release (only when packaging a release bundle)
 Full suite, then integrity checks:
@@ -58,6 +63,7 @@ Full suite, then integrity checks:
 Choose the version bump per `AGENTS.md`. Release notes say what was measured live and what wasn't.
 
 ## 8. Record and commit
+- Update the feature's spec in `docs/` (parity, limits, transitions, performance and memory numbers, date) and commit it with the implementation, not as a separate doc-only commit.
 - For a release, write `artifacts/validation-v<version>/validation.json` from the template, including the native-vs-ours measurements.
 - Commit per `AGENTS.md`: small coherent commits, conventional subjects, explicit paths, staged diff inspected. Never commit `artifacts/`, captures, tokens or private data.
 
@@ -72,5 +78,17 @@ Start with the outcome. Then the measured comparisons (native vs ours, with numb
 - **Console and network:** `page.on('console')`, `page.on('response')` and `context.serviceWorkers()` instead of CDP domains.
 - **Reddit challenges cookieless and headless sessions** ("Prove your humanity"). Never try to get past it. Real-Reddit checks happen only in the signed-in profile, headed on Xvfb.
 - **A signed-out profile** (no `reddit_session` cookie) means the user must sign in again (`browser.mjs open --headed-desktop`); report it, never type credentials.
+- **Hidden is not free.** Hidden or parked nodes keep their memory, and sparse filters make infinite scroll load without end; bound both.
+- **Caps must fit the workload.** A cap smaller than the producer's output, drained by a slower consumer, evicts items before their turn; pace them and keep entries small.
+- **Wrappers hold many items.** Judge each item, never a wrapper by its first child; re-measure native structure before relying on it.
+- **Shadow DOM retargets events and breaks `offsetParent` assumptions.** Use `composedPath()`, cover keyboard paths (guarding `contenteditable=""`, `plaintext-only`, and child nodes before handling shortcuts like `/`), never call `getBoundingClientRect()` on a `ShadowRoot`, and prefer a robust proof over one fragile signal.
+- **Cancelled rAF/timer handles stay truthy unless zeroed.** Always set `this.frame = 0` right next to `cancelAnimationFrame(this.frame)` (especially in `suspend()`), and never rely solely on rAF to expire caches needed in background tabs or pre-paint navigation.
+- **`connectedCallback` is not rendered layout.** Lit elements connect with `height === 0` and 0 text nodes; wait for rendered geometry before scrolling/highlighting, align tall targets to the top, and cancel stale jumps on user scroll or new clicks.
+- **Uncontained scroll and unscoped `scrollIntoView` bleed across panes.** Put `overscroll-behavior: contain` (both axes) on every scrollable menu/popover/picker/sheet, keep scroller lookup inside its owning pane, and never wipe a scrolled list with `replaceChildren()` mid-scroll.
+- **Disabled or off-surface code must be silent.** Lazy-subscribe observers/timers/fetches only when active, share one constructable `CSSStyleSheet` across repeated shadow roots instead of cloning `<style>` tags, and never dispatch synthetic global `window` `resize` events.
+- **`--no-load` is not Extension OFF on a persistent profile.** `.chrome-dev-profile/Default/Preferences` remembers the unpacked extension; toggle it off in `chrome://extensions/` for a true baseline.
+- **Find a leak without a heap snapshot.** Remove the suspect elements, keep only `WeakRef`s to them, collect garbage, and count survivors; then search every script world's `Map`, `Set` and `Array` instances for them. The extension's own content-script world counts, not just the page's.
+- **Checking one object is not checking a module.** A leak can sit in any collection a module keeps; enumerate them all before declaring code clean.
+- **Heavy diagnostics crash real tabs.** Use cheap counters on the user's tabs and ask before anything heavy.
 - **Never stage files you didn't change.** The user often has their own work in progress.
 - **A judge panel is optional and off by default.** If the user asks for an independent review, the archived council in `.claude/skills-archived/council/` can still be used once (see that folder's README).
