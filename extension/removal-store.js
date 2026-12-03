@@ -115,7 +115,7 @@
      walk); an approval needs a fresh signed-out read. A failed check (unknown) keeps the earlier result and its age.
      A first sighting already removed is a change too, except while the store is being seeded (bootstrap: nothing
      recorded yet). Deleted items are final. */
-  async function record({owner,username,records,notify=false,includeItems=true}){
+  async function record({owner,username,records,notify=false,includeItems=true,queueFollowUps=true}){
    account(owner,username);if(!Array.isArray(records) || records.length>500)throw Error('Invalid monitoring batch.');
    const incoming=records.map(raw=>[raw.fullname,clean(raw)]);owner=owner.toLowerCase();
    // Lock order: the item lock is never held while waiting for the schedule lock (a lease holds the schedule lock
@@ -127,7 +127,7 @@
      const previous=value.items[fullname];
      if(previous && (previous.checkedAt>=item.checkedAt || previous.state==='deleted'))continue;
      const merged={...previous,...item,flags:item.flags || []};if(!item.why && item.state==='visible')delete merged.why;for(const k of ['created','sub','permalink'])if(!item[k] && previous?.[k])merged[k]=previous[k];
-     if(!previous && merged.created && t-merged.created*1000<HOUR && !R.uncheckable(item))followUps.push({fullname,created:merged.created});
+     if(queueFollowUps && !previous && merged.created && t-merged.created*1000<HOUR && !R.uncheckable(item))followUps.push({fullname,created:merged.created});
      if(item.state==='unknown'){
       if(previous && previous.state!=='unknown' && !R.uncheckable(item)){
        previous.failedAt=Math.max(previous.failedAt || 0,item.checkedAt);continue;
@@ -207,7 +207,7 @@
   async function loadSched(owner,username){
    const key=schedPrefix+owner,raw=(await storage.get(key))?.[key],t=now();
    const ok=raw?.username?.toLowerCase()===username.toLowerCase(),num=v=>Number.isFinite(v) && v>0?v:0;
-   return {username,lease:ok && raw.lease?.until>t && typeof raw.lease.id==='string'?raw.lease:null,lastRecentRun:ok?num(raw.lastRecentRun):0,backoffUntil:ok?num(raw.backoffUntil):0,backoffMs:ok?num(raw.backoffMs):0,
+   return {username,lease:ok && raw.lease?.until>t && typeof raw.lease.id==='string'?raw.lease:null,lastRecentRun:ok?num(raw.lastRecentRun):0,lastOpenRun:ok?num(raw.lastOpenRun):0,backoffUntil:ok?num(raw.backoffUntil):0,backoffMs:ok?num(raw.backoffMs):0,
     requests:ok && Array.isArray(raw.requests)?raw.requests.filter(x=>Number.isFinite(x) && t-x<HOUR && x<=t+1000).slice(-LIMITS.hourRequests):[],
     queue:ok && Array.isArray(raw.queue)?raw.queue.filter(x=>idOK(x?.fullname) && Number.isFinite(x.at) && t-x.at<3*HOUR).slice(0,LIMITS.queue):[],
     shownSubs:ok && Array.isArray(raw.shownSubs)?raw.shownSubs.filter(x=>typeof x==='string' && x.length<=24).slice(0,LIMITS.shownSubs):[],end:ok && raw.end===true,
@@ -226,32 +226,37 @@
    });
   }
   /* Ask to run. purpose: 'recent' (automatic, at most every 15 min), 'open' (the Removed view opened: no spacing) or
-     'item' (one on-screen or scroll recheck). Every purpose respects backoff, the hourly budget and the single lease.
+     'item' (browsing), 'scroll' (in Removed), 'manual' (explicit profile walk), or 'follow-up'. All share the budget.
      The granted requests are charged at once and refunded on report, so a tab that dies mid-run still counts. */
-  function lease({owner,username,tabId,purpose='recent'}){
-   account(owner,username);if(!['recent','open','item','follow-up'].includes(purpose))throw Error('Invalid run.');owner=owner.toLowerCase();
+  function lease({owner,username,tabId,purpose='recent',checkRecent=true,checkOlder=true,queueFollowUps=true}){
+   account(owner,username);if(!['recent','open','item','scroll','manual','follow-up'].includes(purpose))throw Error('Invalid run.');owner=owner.toLowerCase();
    return serial('sched:'+owner,async()=>{
     const s=await loadSched(owner,username),t=now(),deny=(reason,retryAt)=>({granted:false,reason,retryAt:Math.max(t+1000,Math.floor(retryAt))});
     if(s.backoffUntil>t)return deny('backoff',s.backoffUntil);
     if(s.lease)return deny('busy',s.lease.until);
-    if(purpose==='recent' && t-s.lastRecentRun<LIMITS.recentGap)return {...deny('spacing',s.lastRecentRun+LIMITS.recentGap),nextFollowUp:s.queue[0]?.at || 0};
+    const spacing=purpose==='recent'?(checkOlder?s.lastRecentRun:Math.max(s.lastRecentRun,s.lastOpenRun))+LIMITS.recentGap:0;
+    if(spacing>t)return {...deny('spacing',spacing),nextFollowUp:s.queue[0]?.at || 0};
+    const readNewest=checkRecent && (purpose!=='recent' || t-s.lastOpenRun>=LIMITS.recentGap);
     if(purpose==='follow-up' && !(s.queue[0]?.at<=t))return s.queue.length?deny('scheduled',s.queue[0].at):{granted:false,reason:'empty'};
     const left=LIMITS.hourRequests-s.requests.length;if(left<=0)return deny('budget',s.requests[0]+HOUR);
-    const allow=purpose==='item'?1:Math.min(purpose==='follow-up'?3:LIMITS.runRequests,left),id=Math.random().toString(36).slice(2)+t.toString(36);
-    s.lease={id,tabId,purpose,at:t,allow,until:t+(purpose==='item'?LIMITS.itemLeaseMs:LIMITS.leaseMs)};for(let i=0;i<allow;i++)s.requests.push(t);
-    if(purpose==='recent' || purpose==='open')s.lastRecentRun=t;await saveSched(owner,s);
-    return {granted:true,leaseId:id,allow,until:s.lease.until,...(purpose==='item'?{}:{plan:await plan(owner,username,s,{followUpOnly:purpose==='follow-up'})})};
+    const single=['item','scroll','manual'].includes(purpose);
+    const allow=single?1:Math.min(purpose==='follow-up'?3:LIMITS.runRequests,left),id=Math.random().toString(36).slice(2)+t.toString(36);
+    s.lease={id,tabId,purpose,at:t,allow,until:t+(single?LIMITS.itemLeaseMs:LIMITS.leaseMs)};for(let i=0;i<allow;i++)s.requests.push(t);
+    if(purpose==='recent')s.lastRecentRun=t;
+    if(purpose==='open')s.lastOpenRun=t;
+    await saveSched(owner,s);
+    return {granted:true,leaseId:id,allow,until:s.lease.until,...(single?{}:{plan:await plan(owner,username,s,{followUpOnly:purpose==='follow-up',checkRecent:readNewest,checkOlder,queueFollowUps})})};
    });
   }
-  async function plan(owner,username,s,{followUpOnly=false}={}){
+  async function plan(owner,username,s,{followUpOnly,checkRecent,checkOlder,queueFollowUps}){
    const value=await serial(owner,()=>load(owner,username)),t=now();
-   const followUps=s.queue.filter(q=>q.at<=t).slice(0,3).map(q=>({fullname:q.fullname,created:q.created,known:value.items[q.fullname]?{state:value.items[q.fullname].state,restricted:R.uncheckable(value.items[q.fullname])}:null}));
+   const followUps=(queueFollowUps?s.queue:[]).filter(q=>q.at<=t).slice(0,3).map(q=>({fullname:q.fullname,created:q.created,known:value.items[q.fullname]?{state:value.items[q.fullname].state,restricted:R.uncheckable(value.items[q.fullname])}:null}));
    if(followUpOnly)return {followUps};
    const sorted=Object.entries(value.items).map(([fullname,item])=>withId(fullname,item)).sort((a,b)=>(b.created || 0)-(a.created || 0));
    const recent={};for(const item of sorted.slice(0,LIMITS.recentPlan))recent[item.fullname]={state:item.state,checkedAt:item.checkedAt,created:item.created || 0,sub:item.sub || '',restricted:R.uncheckable(item)};
    const notRemoved=sorted.filter(item=>!item.removed).length;
-   return {recent,bootstrap:!value.since,followUps,
-    sweep:R.chooseWindow(sorted,t,{extendDone:s.end || notRemoved>=limit,skipped:s.skipped.map(x=>x.anchor)}),shownSubs:s.shownSubs};
+   return {checkRecent,recent,bootstrap:!value.since,followUps,
+    sweep:checkOlder?R.chooseWindow(sorted,t,{extendDone:s.end || notRemoved>=limit,skipped:s.skipped.map(x=>x.anchor)}):null,shownSubs:s.shownSubs};
   }
   // A run or check is over: refund what it didn't use, back off on a refusal, keep sweep progress, free the lease.
   function report({owner,username,tabId,leaseId,requests=0,refused=false,success=true,shownSubs=[],done=[],end=null,skipAnchor=''}){
@@ -281,11 +286,11 @@
    account(owner,username);owner=owner.toLowerCase();
    return serial('sched:'+owner,async()=>{const s=await loadSched(owner,username);if(s.lease?.tabId!==tabId || leaseId && s.lease.id!==leaseId)return false;s.lease=null;await saveSched(owner,s);return true;});
   }
-  const activeLease=({owner,username,tabId,leaseId})=>{account(owner,username);owner=owner.toLowerCase();
-   return serial('sched:'+owner,async()=>{const {lease}=await loadSched(owner,username);return Boolean(lease?.tabId===tabId && lease.id===leaseId);});
+  const activePurpose=({owner,username,tabId,leaseId})=>{account(owner,username);owner=owner.toLowerCase();
+   return serial('sched:'+owner,async()=>{const {lease}=await loadSched(owner,username);return lease?.tabId===tabId && lease.id===leaseId?lease.purpose:null;});
   };
   const budget=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial('sched:'+owner,()=>loadSched(owner,username));};
-  return Object.freeze({read,lookup,record,seen,clear,accounts,readProofs,readList,saveList,enqueue,lease,report,release,activeLease,budget});
+  return Object.freeze({read,lookup,record,seen,clear,accounts,readProofs,readList,saveList,enqueue,lease,report,release,activePurpose,budget});
  }
  globalThis.RTRemovalStore=Object.freeze({create,prefix,schedPrefix,LIMITS});
 })();

@@ -98,3 +98,10 @@ test('a fresh fragment can establish approval even while the signed-in card show
  assert.equal(result.record.proof,'fragment');
  assert.equal(s.reads[0].refresh,true);
 });
+
+test('older-only checks use native continuations without fetching either newest page',async t=>{
+ const s=await setup(t,{plan:{checkRecent:false,sweep:{anchor:'t1_anchor',ids:[],extend:true}},window:{posts:[],hasMore:false},windowVisitor:{items:[]}});
+ await s.c.runNow('recent');
+ assert.deepEqual(s.reads.map(r=>[r.action,r.anchor]),[['removal-own-page','t1_anchor'],['removal-public-profile','t1_anchor']]);
+ assert.equal(s.report().requests,2);
+});

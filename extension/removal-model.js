@@ -148,5 +148,6 @@
     if(!(at>0))return '';const m=Math.max(0,Math.round((now-at)/60000));
     return 'Checked '+(m<1?'just now':m<60?m+' min ago':m<48*60?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago');
   }
-  globalThis.RTRemovalModel=Object.freeze({checkedAgo,AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion,FRESHNESS,uncheckable,dueAfter,isDue,screenStale,viewStale,chooseWindow});
+  const checkEnabled=(settings,key)=>settings?.ownRemoval===true && settings[key]!==false;
+  globalThis.RTRemovalModel=Object.freeze({checkEnabled,checkedAgo,AUTO_LATENCY,STATES,classify,change,evidence,isRemovedBody,afterDeletion,FRESHNESS,uncheckable,dueAfter,isDue,screenStale,viewStale,chooseWindow});
 })();

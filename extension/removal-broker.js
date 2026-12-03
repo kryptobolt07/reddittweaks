@@ -7,6 +7,12 @@
  const R=globalThis.RTRemovalModel,store=globalThis.RTRemovalStore.create({storage:chrome.storage.local}),bindings=new Map();// tabId -> {owner,username}; dropped with the tab
  let cachedSettings=null;
  const settings=async()=>cachedSettings ||= ((await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {});
+ const purposeSetting={'open':'removalCheckOnOpen','item':'removalCheckBrowsing','scroll':'removalCheckOnScroll','follow-up':'removalFollowUps'};
+ function allowed(cfg,purpose){
+  if(purpose==='manual')return true;
+  if(purpose==='recent')return R.checkEnabled(cfg,'removalCheckRecent') || R.checkEnabled(cfg,'removalCheckOlder');
+  return Object.hasOwn(purposeSetting,purpose) && R.checkEnabled(cfg,purposeSetting[purpose]);
+ }
  const reddit=sender=>{try{const u=new URL(sender.url);return sender.id===chrome.runtime.id && (sender.frameId==null || sender.frameId===0) && Number.isInteger(sender.tab?.id) && u.protocol==='https:' && !u.port && ['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com'].includes(u.hostname);}catch{return false;}};
  const badge=async(tabId,text)=>{await chrome.action?.setBadgeText?.({tabId,text});};
  async function context(tabId){
@@ -48,7 +54,7 @@
  const listenForNotifications=()=>{const clicked=chrome.notifications?.onClicked;if(clicked && !clicked.hasListener?.(openNotification))clicked.addListener(openNotification);};
  listenForNotifications();chrome.permissions?.onAdded?.addListener(permissions=>{if(permissions.permissions?.includes('notifications'))listenForNotifications();});
  async function recordAndTell(me,records,{view=false,browser=!view}={}){
-  const cfg=await settings(),value=await store.record({...me,records,includeItems:false,notify:!view && cfg.removalNotifications===true});
+  const cfg=await settings(),value=await store.record({...me,records,includeItems:false,notify:!view && cfg.removalNotifications===true,queueFollowUps:R.checkEnabled(cfg,'removalFollowUps')});
   await update(me.owner.toLowerCase(),value);if(browser && !value.bootstrap)await notify(me,value.fresh,cfg);return value;
  }
  // Only this worker path accepts a stored cursor or stored fragment. Page events can request native items
@@ -57,7 +63,8 @@
   const tabId=sender.tab.id,ticket={...me,tabId,leaseId:message.leaseId};
   const kind=message.kind,fullname=message.fullname;
   if(!['own-window','visitor-window','fragment'].includes(kind) || typeof fullname!=='string' || !/^t[13]_[a-z0-9]{1,32}$/.test(fullname))throw Error('Invalid stored removal request.');
-  if(!await store.activeLease(ticket))throw Error('This removal check is no longer active.');
+  const purpose=await store.activePurpose(ticket),cfg=await settings();
+  if(!allowed(cfg,purpose) || (kind!=='fragment' && (purpose!=='recent' || !R.checkEnabled(cfg,'removalCheckOlder'))))throw Error('This removal check is no longer active.');
   const {items}=await store.lookup(me.owner,me.username,{fullnames:[fullname]}),known=items[fullname];
   // A follow-up may precede the first completed check. The bounded queue contains observations of our own fresh items.
   const queued=kind==='fragment' && !known && (await store.budget(me.owner,me.username)).queue.some(item=>item.fullname===fullname);
@@ -148,26 +155,37 @@
   if(message.action==='lookup'){const value=await store.lookup(me.owner,me.username,{fullnames:Array.isArray(message.fullnames)?message.fullnames:null,removed:message.removed===true});return {ok:true,...value};}
   if(message.action==='release'){await store.release({...me,tabId,leaseId:message.leaseId});return {ok:true};}
   if(message.action==='walk-record'){const value=await recordAndTell(me,message.records,{view:true});return {ok:true,unread:value.unread};}
-  const view=message.view===true;
-  if(cfg.ownRemoval!==true && !view)throw Error('Removal monitoring is off.');
   if(message.action==='stored-read')return readStored(message,sender,me);
   if(message.action==='lease'){
-   const purpose=['recent','open','item','follow-up'].includes(message.purpose)?message.purpose:'recent';if(purpose==='recent' && cfg.ownRemoval!==true)throw Error('Removal monitoring is off.');
-   return {ok:true,...await store.lease({...me,tabId,purpose})};
+   const purpose=message.purpose;
+   if(!allowed(cfg,purpose))return {ok:true,granted:false,reason:'off'};
+   const checkRecent=purpose==='open' || R.checkEnabled(cfg,'removalCheckRecent');
+   const checkOlder=purpose==='recent' && R.checkEnabled(cfg,'removalCheckOlder');
+   const queueFollowUps=purpose!=='open' && R.checkEnabled(cfg,'removalFollowUps');
+   return {ok:true,...await store.lease({...me,tabId,purpose,checkRecent,checkOlder,queueFollowUps})};
   }
   if(message.action==='report'){
    const ticket={...me,tabId,leaseId:message.leaseId};
-   if(!await store.activeLease(ticket))return {ok:false,error:'This removal check is no longer active.'};
+   const purpose=await store.activePurpose(ticket);
+   if(!purpose)return {ok:false,error:'This removal check is no longer active.'};
+   const enabled=allowed(cfg,purpose),view=['open','scroll','manual'].includes(purpose);
    let value=null,budget;
    try{
-    if(Array.isArray(message.records) && message.records.length)value=await recordAndTell(me,message.records,{view,browser:!view || message.purpose==='open'});
+    if(enabled && Array.isArray(message.records) && message.records.length)value=await recordAndTell(me,message.records,{view,browser:!view || purpose==='open'});
    }finally{
-    budget=await store.report({...ticket,requests:message.requests,refused:message.refused===true,success:message.success!==false,shownSubs:message.shownSubs,done:value || !message.records?.length?message.done:[],end:value || !message.records?.length?message.end:null,skipAnchor:message.skipAnchor});
+    const completed=enabled && (value || !message.records?.length);
+    budget=await store.report({...ticket,requests:message.requests,refused:message.refused===true,success:message.success!==false,
+     shownSubs:enabled?message.shownSubs:[],done:completed && R.checkEnabled(cfg,'removalFollowUps')?message.done:[],
+     end:completed?message.end:null,skipAnchor:enabled?message.skipAnchor:''});
    }
-   return {ok:budget.ok,backoffUntil:budget.backoffUntil,changes:value?.fresh?.length || 0,nextFollowUp:budget.nextFollowUp};
+   return {ok:budget.ok && enabled,backoffUntil:budget.backoffUntil,changes:value?.fresh?.length || 0,nextFollowUp:budget.nextFollowUp};
   }
-  if(message.action==='enqueue'){return {ok:true,...await store.enqueue({...me,items:message.items})};}
+  if(message.action==='enqueue'){
+   if(!R.checkEnabled(cfg,'removalFollowUps'))return {ok:true,queued:0,nextFollowUp:0};
+   return {ok:true,...await store.enqueue({...me,items:message.items})};
+  }
   if(message.action==='record'){
+   if(!R.checkEnabled(cfg,'removalCheckBrowsing'))throw Error('Removal checks while browsing are off.');
    const value=await recordAndTell(me,message.records),schedule=await store.budget(me.owner,me.username);
    return {ok:true,value:{unread:value.unread,changes:value.fresh?.length || 0},nextFollowUp:schedule.queue[0]?.at || 0};
   }

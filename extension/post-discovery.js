@@ -381,6 +381,17 @@
     applySettings(next){
       if(this.dead)return;document.documentElement.toggleAttribute('data-rt-smooth-feed',Boolean(next?.postDiscovery) && next?.smoothFeeds!==false && next?.smoothProfiles!==false);const previous=this.settings,fresh=this.settingsPending || this.settingsError,names=['postDiscovery','archiveDiscovery','restoreDeletedContent','blockedProfiles'],historyChanged=ownHistoryKey(previous)!==ownHistoryKey(next),signedOut=['signedOutSearch','signedOutOverview','signedOutComments'].some(name=>previous?.[name]!==next?.[name]);
       if(!fresh && !historyChanged && names.every(name=>previous[name]===next[name])){
+        const beforeOpen=this.removedCheckOn('removalCheckOnOpen',previous),beforeScroll=this.removedCheckOn('removalCheckOnScroll',previous);
+        this.settings=next;
+        const state=this.listState;
+        if(this.context?.list==='removed' && state?.storeOpen){
+          if(beforeOpen && !this.removedCheckOn('removalCheckOnOpen')){
+            state.openCheck?.abort();state.checking=false;this.summarizeOwnList();
+          }
+          const scroll=this.removedCheckOn('removalCheckOnScroll');
+          if(beforeScroll && !scroll)this.stopRemovedRechecks();
+          if(!beforeScroll && scroll && state.opened && !state.checking)this.startRemovedRechecks(state,this.context);
+        }
         if(!signedOut)return;
         // A view kept for Back was loaded under the old choice. The open one reloads only if its own tab is affected.
         const affected=this.context?.kind==='profile' && !this.blockedProfile && !this.isSearch() && !this.isOwnList() && this.kinds().includes('comment') && this.signedOutOn(previous)!==this.signedOutOn(next);
@@ -1554,13 +1565,17 @@
       for(const known of Object.values(items)){const post=this.storedRemovalPost(known,context);if(post && !state.items.has(itemKey(post)))state.items.set(itemKey(post),post);}
       state.scanned=state.items.size;this.renderOwnList();this.syncCheckAll(state);
       if(resume && state.opened)return this.startRemovedRechecks(state,context);
-      state.opened=true;state.checking=true;this.summarizeOwnList();
+      state.opened=true;
+      if(!this.removedCheckOn('removalCheckOnOpen'))return this.startRemovedRechecks(state,context);
+      state.checking=true;this.summarizeOwnList();
       const checker=this.removalChecker?.();let run=null;
-      const controller=new AbortController();this.controllers.add(controller);
+      const controller=state.openCheck=new AbortController();this.controllers.add(controller);
       try{run=checker?await checker.runNow('open',{view:true,signal:controller.signal}):null;}catch{}
-      finally{this.controllers.delete(controller);}
-      if(!current())return;state.checking=false;state.storeEmpty=state.storeEmpty && !run?.records?.length;
-      if(run?.granted===false)state.removalNotes.add(run.reason==='backoff'?'Reddit paused signed-out checks; showing stored results until '+new Date(run.retryAt).toLocaleTimeString()+'.':run.reason==='budget'?'This hour’s checks are used up; showing stored results.':'Another tab is checking; showing stored results.');
+      finally{this.controllers.delete(controller);if(state.openCheck===controller)state.openCheck=null;}
+      if(!current())return;state.checking=false;
+      if(controller.signal.aborted)return this.startRemovedRechecks(state,context);
+      state.storeEmpty=state.storeEmpty && !run?.records?.length;
+      if(run?.granted===false && run.reason!=='off')state.removalNotes.add(run.reason==='backoff'?'Reddit paused signed-out checks; showing stored results until '+new Date(run.retryAt).toLocaleTimeString()+'.':run.reason==='budget'?'This hour’s checks are used up; showing stored results.':'Another tab is checking; showing stored results.');
       if(run?.refused)state.removalNotes.add('Reddit paused checks. Showing the results we already have.');
       if(run?.unchecked)state.removalNotes.add(run.unchecked+' items read in this check still need verification.');
       this.applyRemovalRecords(run?.records || [],context);this.startRemovedRechecks(state,context);
@@ -1607,20 +1622,24 @@
     /* Scroll rechecks (spec §35): removed cards whose result is stale (removed within a week: after 1 h; older: after 24 h)
        are rechecked when they come within one screen, those on screen first, about one a second, at most 30 per visit.
        A card that leaves before its turn is skipped. Each card is unobserved once checked. */
+    removedCheckOn(key,settings=this.settings){return globalThis.RTRemovalModel?.checkEnabled(settings,key)===true;}
     startRemovedRechecks(state,context){
-      const R=globalThis.RTRemovalModel,W=globalThis;if(typeof W.IntersectionObserver!=='function' || !R)return;
+      if(typeof IntersectionObserver!=='function' || !this.removedCheckOn('removalCheckOnScroll'))return;
+      const R=globalThis.RTRemovalModel;
       // Keep at most 100 cards nearest the viewport, which is enough for a 30-check visit.
       const rechecks=state.rechecks ||= {done:0,limit:this.removedRecheckLimit ?? 30,near:new Map(),observed:new WeakSet()};
       if(rechecks.done>=rechecks.limit)return;
       if(!this.recheckObserver){
-        this.recheckObserver=new W.IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){const key=e.target.dataset.key;if(rechecks.near.size<100 || rechecks.near.has(key))rechecks.near.set(key,new WeakRef(e.target));}else rechecks.near.delete(e.target.dataset.key);}this.pumpRemovedRechecks(state,context);},{rootMargin:'100% 0px'});
+        const observer=this.recheckObserver=new IntersectionObserver(entries=>{if(this.recheckObserver!==observer)return;for(const e of entries){if(e.isIntersecting){const key=e.target.dataset.key;if(rechecks.near.size<100 || rechecks.near.has(key))rechecks.near.set(key,new WeakRef(e.target));}else rechecks.near.delete(e.target.dataset.key);}this.pumpRemovedRechecks(state,context);},{rootMargin:'100% 0px'});
       }
       const t=Date.now();
       for(const post of state.items.values()){if(post.source==='arctic-shift' || post.approved || !post.checkedAt || !R.viewStale({...post.removal,fullname:post.fullname,created:post.created,checkedAt:post.checkedAt},t))continue;const node=this.nodes.get(itemKey(post));if(node && !rechecks.observed.has(node)){rechecks.observed.add(node);this.recheckObserver.observe(node);}}
     }
     stopRemovedRechecks(){
       this.recheckObserver?.disconnect();this.recheckObserver=null;clearTimeout(this.recheckTimer);this.recheckTimer=0;
-      const checks=this.listState?.rechecks;if(!checks)return;checks.controller?.abort();checks.near.clear();checks.observed=new WeakSet();
+      const checks=this.listState?.rechecks;if(!checks)return;
+      checks.controller?.abort();checks.near.clear();checks.observed=new WeakSet();
+      if(checks.post){checks.post.checking=false;this.refreshRemovalPill(checks.post);}
     }
     scheduleRemovedRechecks(state,context,delay){
       clearTimeout(this.recheckTimer);this.recheckTimer=setTimeout(()=>{this.recheckTimer=0;this.pumpRemovedRechecks(state,context);},delay);
@@ -1628,7 +1647,8 @@
     async pumpRemovedRechecks(state,context){
       const checks=state.rechecks,generation=this.generation;
       if(!checks || checks.busy || this.recheckTimer || !this.recheckObserver || document.visibilityState==='hidden')return;
-      const live=()=>!this.dead && this.listState===state && this.context===context && this.generation===generation && Boolean(this.recheckObserver);
+      const observer=this.recheckObserver;
+      const live=()=>!this.dead && this.listState===state && this.context===context && this.generation===generation && this.recheckObserver===observer;
       if(checks.pausedUntil>Date.now()){this.scheduleRemovedRechecks(state,context,checks.pausedUntil-Date.now());return;}
       // Measure candidates together before painting the checking pill. IntersectionObserver updates eligibility.
       const near=[...checks.near.values()].map(ref=>ref.deref()).filter(node=>node?.isConnected).map(node=>{
@@ -1638,11 +1658,15 @@
       const next=near.find(({node})=>{const post=state.items.get(node.dataset.key);return !node.hidden && post?.removal?.removed && !post.approved;});
       const checker=this.removalChecker?.();if(!next || !checker || checks.done>=checks.limit)return;
       const {node}=next,post=state.items.get(node.dataset.key),controller=checks.controller=new AbortController();
-      checks.busy=true;post.checking=true;this.refreshRemovalPill(post);
+      checks.busy=true;checks.post=post;post.checking=true;this.refreshRemovalPill(post);
       let result;try{
         result=await checker.checkItem({fullname:post.fullname,kind:post.kind==='comment'?'comment':'post',created:post.created,subreddit:post.subreddit,permalink:post.permalink,knownState:post.removal.state,flags:post.removal.flags,moderation:post.moderation},{view:true,stored:true,signal:controller.signal});
       }catch{result={denied:{reason:'error'}};}
-      checks.busy=false;checks.controller=null;post.checking=false;if(!live())return;
+      checks.busy=false;checks.controller=null;checks.post=null;post.checking=false;
+      if(!live()){
+        if(this.listState===state && this.context===context && this.recheckObserver && checks.near.size)this.scheduleRemovedRechecks(state,context,1000);
+        return;
+      }
       if(result?.denied?.reason==='busy'){this.refreshRemovalPill(post);this.scheduleRemovedRechecks(state,context,1000);return;}
       if(result?.denied?.retryAt){checks.pausedUntil=result.denied.retryAt;this.refreshRemovalPill(post);this.scheduleRemovedRechecks(state,context,Math.max(1000,checks.pausedUntil-Date.now()));return;}
       checks.near.delete(node.dataset.key);this.recheckObserver.unobserve(node);
@@ -3364,7 +3388,7 @@
       for(;;){
         if(Date.now()-started>=10000)throw Error('Reddit requests are paused. Please try again shortly.');
         let result;try{
-          if(checker?.itemRead){result=await checker.itemRead(parameters,{signal:controller.signal,view:true,wait:true,read:this.reddit,onPause});started=Date.now();}
+          if(checker?.itemRead){result=await checker.itemRead(parameters,{signal:controller.signal,manual:true,wait:true,read:this.reddit,onPause});started=Date.now();}
           else result=await this.reddit(parameters,controller.signal);
         }catch(error){
           // A continuation can receive transient HTML without search markup.

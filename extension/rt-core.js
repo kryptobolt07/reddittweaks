@@ -16,6 +16,8 @@
     'unreadBadgeHome', 'unreadBadgeSubreddits', 'unreadBadgeProfiles', 'unreadBadgeSearch', 'unreadMarkHome', 'unreadMarkSubreddits', 'unreadMarkProfiles', 'unreadMarkSearch', 'muteHome', 'muteSubreddits', 'muteProfiles', 'muteSearch', 'muteComments',
     'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody', 'muteSelection',
     'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications', 'removalNotify',
+    'removalCheckRecent', 'removalCheckOlder', 'removalFollowUps', 'removalCheckBrowsing',
+    'removalCheckOnOpen', 'removalCheckOnScroll', 'removalShowCardStatus',
     'historyLimit', 'historyNsfw', 'historyNsfwTab', 'historyNsfwRecent',
     'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',
     'hideMatureOverlay', 'revealNsfwPostMedia', 'chatSearch', 'fasterChatSync',

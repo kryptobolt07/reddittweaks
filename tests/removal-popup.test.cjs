@@ -27,7 +27,7 @@ test('monitoring defaults off, has separate dependent notification control, and 
   assert.equal(d.querySelector('#own-removal').checked,false);
   assert.equal(d.querySelector('#removal-notifications').checked,false);
   assert.equal(d.querySelector('#removal-notifications').closest('.setting-row').hidden,true);
-  assert.match(d.querySelector('#own-removal-desc').textContent,/brows/i);
+  assert.match(d.querySelector('#own-removal-desc').textContent,/visible reddit tab/i);
   d.querySelector('#own-removal').click();await settle();
   assert.equal(s.storage['rt-settings-v1'].ownRemoval,true);
   assert.equal(d.querySelector('#removal-notifications').closest('.setting-row').hidden,false);
@@ -150,4 +150,17 @@ test('Notify me requests optional permission on the toggle gesture and only pers
  assert.equal(toggle.checked,false);assert.equal(s.storage['rt-settings-v1'].removalNotify,false);
  grant=true;toggle.click();await settle();assert.equal(s.storage['rt-settings-v1'].removalNotify,true);
  toggle.click();await settle();assert.equal(s.storage['rt-settings-v1'].removalNotify,false);assert.equal(requests.length,2);
+});
+
+test('automatic triggers and card status can be changed independently and keep their choices when paused',async t=>{
+ const s=await setup(t,{stored:{'rt-settings-v1':{ownRemoval:true}}}),d=s.W.document;
+ const drawer=d.getElementById('removal-checks'),controls=[...drawer.querySelectorAll('[data-setting]')],master=d.getElementById('own-removal');
+ const status=d.getElementById('removal-show-card-status');
+ assert.equal(controls.length,6);assert.ok(controls.every(c=>c.checked));assert.equal(status.checked,true);
+ d.getElementById('removal-checks-toggle').click();
+ for(const c of controls){c.click();await settle();assert.equal(s.storage['rt-settings-v1'][c.dataset.setting],false);}
+ assert.equal(d.getElementById('removal-checks-badge').textContent,'0 of 6 on');
+ assert.equal(status.checked,true);
+ master.click();await settle();assert.equal(drawer.closest('.drawer-section').hidden,true);
+ master.click();await settle();assert.equal(drawer.closest('.drawer-section').hidden,false);assert.ok(controls.every(c=>!c.checked));assert.equal(status.checked,true);
 });

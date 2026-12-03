@@ -13,7 +13,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
-  ownRemoval:false,removalNotifications:false,removalNotify:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
+  ownRemoval:false,removalCheckRecent:true,removalCheckOlder:true,removalFollowUps:true,removalCheckBrowsing:true,removalCheckOnOpen:true,removalCheckOnScroll:true,removalShowCardStatus:true,removalNotifications:false,removalNotify:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
   smoothFeeds:true,smoothHome:true,smoothSubreddits:true,smoothProfiles:true,smoothSearch:true,smoothComments:false,
   hideMatureOverlay:true,revealNsfwPostMedia:false,chatSearch:true,fasterChatSync:false,navHome:'scroll',navFeeds:'default',navCommunity:'default',navPost:'scroll',navProfile:'default',navSearch:'default',...FALLBACK_VIDEO_DEFAULTS
 };
@@ -98,6 +98,13 @@ function fallbackNormalizeSettings(raw){
     raffles:raw?.raffles===true,
     downloadMedia:raw?.downloadMedia!==false,
     ownRemoval:raw?.ownRemoval===true,
+    removalCheckRecent:raw?.removalCheckRecent!==false,
+    removalCheckOlder:raw?.removalCheckOlder!==false,
+    removalFollowUps:raw?.removalFollowUps!==false,
+    removalCheckBrowsing:raw?.removalCheckBrowsing!==false,
+    removalCheckOnOpen:raw?.removalCheckOnOpen!==false,
+    removalCheckOnScroll:raw?.removalCheckOnScroll!==false,
+    removalShowCardStatus:raw?.removalShowCardStatus!==false,
     removalNotifications:raw?.removalNotifications===true,
     removalNotify:raw?.removalNotify===true,
     historyLimit:FALLBACK_HISTORY_LIMITS.includes(raw?.historyLimit)?raw.historyLimit:20,
@@ -1171,7 +1178,7 @@ function applySearchFilter({fromSync=false}={}){
     }
     for(const sub of card.querySelectorAll('.sub-heading')){
       let hasVisible=false;
-      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !(el.classList.contains('drawer-section') && !el.dataset.surfaces);el=el.nextElementSibling){
+      for(let el=sub.nextElementSibling;el && !el.classList.contains('sub-heading') && !(el.classList.contains('drawer-section') && !el.dataset.surfaces && !el.hasAttribute('data-triggers'));el=el.nextElementSibling){
         if((el.classList.contains('setting-row') || el.dataset.surfaces) && !el.hidden){hasVisible=true;break;}
       }
       sub.hidden=!hasVisible;
@@ -1272,8 +1279,8 @@ function syncSummary(){
     }
   }
 
-  // Every Choose surfaces drawer: how many of its surfaces are on, or (choices) differ from the default.
-  for(const drawer of document.querySelectorAll('.drawer-section[data-surfaces]')){
+  // Count enabled switches in surface and check-trigger drawers, or choices that differ from their defaults.
+  for(const drawer of document.querySelectorAll('.drawer-section:is([data-surfaces],[data-triggers])')){
     const badge=drawer.querySelector('.drawer-title .badge'),own=[...drawer.querySelectorAll('.drawer-body [data-setting], .drawer-body .setting-choice[data-choice]')];
     const active=own.filter(isControlActive).length;
     badge.hidden=!own.length;

@@ -147,7 +147,7 @@ test('an item lease cannot be replaced in the same tab, and old reports cannot a
  assert.equal(next.granted,true);
  assert.equal(await store.release({...me,leaseId:first.leaseId}),false);
  assert.equal((await store.report({...me,leaseId:first.leaseId,refused:true,end:true})).ok,false);
- assert.equal(await store.activeLease({...me,leaseId:next.leaseId}),true);
+ assert.equal(await store.activePurpose({...me,leaseId:next.leaseId}),'open');
 });
 
 test('a follow-up is granted at two minutes despite recent-run spacing',async()=>{

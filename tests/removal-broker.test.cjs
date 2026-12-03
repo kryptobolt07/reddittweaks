@@ -72,7 +72,7 @@ test('a run report records results, frees the lease and sends one summarising no
  assert.equal(b.shown.length,0,'the seeding run never notifies');
  const run=await b.send({action:'lease',purpose:'open',...me});assert.equal(run.granted,true);
  const r=await b.send({action:'report',...me,leaseId:run.leaseId,requests:3,records:[rec('removed-mod',now-1000,{fullname:'t1_c1',permalink:'',confidence:'likely',proof:'fragment'})]});assert.equal(r.ok,true);assert.equal(r.changes,1);
- assert.equal(b.shown.length,1);assert.equal(b.shown[0].message,'Your comment in r/Alpha was removed by moderators (likely)');assert.equal(b.badges.at(-1).text,'1');
+ assert.equal(b.shown.length,1);assert.equal(b.shown[0].message,'Your comment in r/Alpha was removed by moderators (likely)');assert.equal(b.badges.at(-1).text,'','changes shown in Removed do not add to the toolbar count');
  const again=await b.send({action:'lease',purpose:'open',...me});assert.equal(again.granted,true,'the lease was freed');
  await b.send({action:'report',...me,leaseId:again.leaseId,requests:1,records:[rec('removed-mod',now-500,{fullname:'t1_c2',permalink:'',proof:'fragment'}),rec('removed-auto',now-500,{fullname:'t3_new',permalink:'',created:Math.floor(now/1000)-20,proof:'author'})]});
  assert.equal(b.shown.length,2);assert.equal(b.shown[1].message,'2 removals');
@@ -82,16 +82,45 @@ test('no notification without "Notify me", without the permission, or for checks
  for(const [settings,notifications,view] of [[{ownRemoval:true,removalNotify:false},true,false],[{ownRemoval:true,removalNotify:true},false,false],[{ownRemoval:true,removalNotify:true},true,true]]){
   const b=setup({settings,notifications}),me={owner:'t2_self',username:'Example'},now=Date.now();
   await b.send({action:'record',...me,records:[rec('visible',now-5000)]});
-  const g=await b.send({action:'lease',purpose:'item',view,...me});assert.equal(g.granted,true);
+  const g=await b.send({action:'lease',purpose:view?'scroll':'item',...me});assert.equal(g.granted,true);
   await b.send({action:'report',view,...me,leaseId:g.leaseId,requests:1,records:[rec('removed-mod',now-1000)]});
   assert.equal(b.shown.length,0);
  }
 });
-test('automatic runs need "Check my posts and comments"; the Removed view does not',async t=>{
+test('the master switch stops automatic checks even inside Removed, and leaves manual checks available',async()=>{
  const b=setup({settings:{ownRemoval:false}}),me={owner:'t2_self',username:'Example'};
- assert.equal((await b.send({action:'lease',purpose:'recent',...me})).ok,false);
- assert.equal((await b.send({action:'lease',purpose:'item',...me})).ok,false);
- const open=await b.send({action:'lease',purpose:'open',view:true,...me});assert.equal(open.ok,true);assert.equal(open.granted,true);
+ for(const purpose of ['recent','follow-up','item','open','scroll']){
+  const result=await b.send({action:'lease',purpose,view:true,...me});
+  assert.equal(result.granted,false,purpose);assert.equal(result.reason,'off');
+ }
+ const manual=await b.send({action:'lease',purpose:'manual',...me});assert.equal(manual.granted,true);
+});
+test('the broker gates each trigger and the periodic plan on its own setting',async()=>{
+ const me={owner:'t2_self',username:'Example'},now=Date.now();
+ const b=setup();
+ await b.send({action:'record',...me,records:[rec('visible',now-5000,{created:Math.floor(now/1000)-86400*8})]});
+ await b.setting({removalCheckRecent:false,removalFollowUps:false,removalCheckBrowsing:false,removalCheckOnOpen:false});
+ for(const purpose of ['open','item','follow-up'])assert.equal((await b.send({action:'lease',purpose,...me})).reason,'off');
+ const sweep=await b.send({action:'lease',purpose:'recent',...me});
+ assert.equal(sweep.granted,true);assert.equal(sweep.plan.checkRecent,false);assert.ok(sweep.plan.sweep);assert.equal(sweep.plan.followUps.length,0);
+ await b.send({action:'report',...me,leaseId:sweep.leaseId});
+ const scroll=await b.send({action:'lease',purpose:'scroll',...me});assert.equal(scroll.granted,true);
+ await b.setting({removalCheckOnScroll:false});
+ const cancelled=await b.send({action:'report',...me,leaseId:scroll.leaseId,requests:1,records:[rec('removed-mod',now)]});assert.equal(cancelled.ok,false);
+ const lookup=await b.send({action:'lookup',...me,fullnames:['t3_post1']});assert.equal(lookup.items.t3_post1.state,'visible');
+ assert.equal((await b.send({action:'lease',purpose:'scroll',...me})).reason,'off');
+ await b.setting({removalCheckOlder:false,removalCheckOnOpen:true});
+ assert.equal((await b.send({action:'lease',purpose:'recent',...me})).reason,'off');
+ const open=await b.send({action:'lease',purpose:'open',...me});
+ assert.equal(open.plan.checkRecent,true);assert.equal(open.plan.sweep,null);
+});
+test('follow-ups off prevents new queue entries from observed items and stored results',async()=>{
+ const b=setup({settings:{ownRemoval:true,removalFollowUps:false}}),me={owner:'t2_self',username:'Example'},now=Date.now(),created=Math.floor(now/1000)-20;
+ const manual=await b.send({action:'walk-record',...me,records:[rec('visible',now-1000,{created})]});
+ assert.equal(manual.ok,true);
+ assert.equal((await b.send({action:'enqueue',...me,items:[{fullname:'t1_a',created}]})).queued,0);
+ await b.setting({removalFollowUps:true});
+ assert.equal((await b.send({action:'lease',purpose:'follow-up',...me})).reason,'empty');
 });
 test('closing the tab that holds the lease frees it for another tab',async t=>{
  const b=setup(),me={owner:'t2_self',username:'Example'};const g=await b.send({action:'lease',purpose:'open',...me});assert.equal(g.granted,true);

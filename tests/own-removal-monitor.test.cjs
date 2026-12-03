@@ -81,3 +81,31 @@ test('your own fresh comment (self-reply credit) is queued for follow-up checks'
  const s=await setup(t,{html:''});s.m.noteOwnItem({fullname:'t1_fresh',created:1800000000});await new Promise(r=>setTimeout(r,5));
  const q=s.calls.find(c=>c.action==='enqueue');assert.equal(q.items[0].fullname,'t1_fresh');assert.equal(q.owner,'t2_self');
 });
+
+test('disabling browsing checks cancels a late result but keeps stored status indicators',async t=>{
+ const now=Date.parse('2026-11-15T12:00:00Z'),s=await setup(t,{html:commentCard(),stored:{t1_c1:{fullname:'t1_c1',state:'removed-mod',confidence:'verified',checkedAt:now-25*3600000,flags:[]}},settings:{ownRemoval:true,removalCheckBrowsing:false}});
+ const doc=s.W.document;
+ assert.ok(doc.querySelector('[data-rt-own-removal]'));assert.equal(s.calls.some(c=>c.action==='lease'),false);
+ let signal,finish;
+ s.m.checker.reddit=(_params,readSignal)=>{signal=readSignal;return new Promise(resolve=>{finish=resolve;});};
+ await s.m.configure({ownRemoval:true});
+ assert.ok(signal);assert.equal(signal.aborted,false);
+ await s.m.configure({ownRemoval:true,removalCheckBrowsing:false});
+ assert.equal(signal.aborted,true);
+ finish({proof:{fullname:'t1_c1',status:'visible',verified:true}});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(records(s).length,0);assert.ok(doc.querySelector('[data-rt-own-removal]'));
+ await s.m.configure({ownRemoval:true,removalCheckBrowsing:false,removalShowCardStatus:false});
+ assert.equal(doc.querySelector('[data-rt-own-removal]'),null);
+});
+test('follow-up-only mode queues a fresh own card independently of unread comments, browsing checks and periodic reads',async t=>{
+ const s=await setup(t,{
+  html:commentCard('new','Example','','2026-11-15T11:59:00Z')+commentCard('old')+commentCard('other','Other','','2026-11-15T11:59:00Z'),
+  settings:{ownRemoval:true,removalCheckBrowsing:false,removalShowCardStatus:false,removalCheckRecent:false,removalCheckOlder:false,unreadComments:false}
+ });
+ await s.m.scan();
+ assert.deepEqual(s.calls.filter(c=>c.action==='enqueue').flatMap(c=>Array.from(c.items,p=>p.fullname)),['t1_new']);
+ assert.equal(s.reads.length,0);assert.equal(s.m.checker.timer,0);assert.ok(s.m.checker.followUpTimer);
+ await s.m.configure({ownRemoval:true,removalCheckBrowsing:false,removalShowCardStatus:false,removalCheckRecent:false,removalCheckOlder:false,removalFollowUps:false});
+ assert.equal(s.m.checker.followUpTimer,0);assert.equal(s.m.watching,false);
+});
