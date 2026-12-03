@@ -24,6 +24,7 @@ Each row says which level proves it and what the evidence will be. Write this BE
 | S9 | Transitions match native: no flash, blank or element replacement on click, back, reload (rules and T-rows: docs/interaction-lifecycle-contract.md) | probe-timeline per applicable T-row and lifecycle-audit transition, native vs ours, expected sequence written first |
 | S10 | Memory levels off: every growing collection is bounded and released on teardown | counters before/after a long session (see Performance and memory) |
 | S11 | Scroll isolation, input layering & zero disabled/off-surface cost | scrollable panes/popovers keep sibling/host `scrollTop` unchanged; `Escape` peels one layer; shortcuts ignore composers; disabled/off-surface observers/timers/fetches = 0 |
+| S12 | No retiring/deprecated Reddit endpoints | zero new `.json`, `.rss`, `oauth.reddit.com`, legacy `/api/*`, or `old.reddit.com` fetches; reads use DOM / native client / `/svc/shreddit/*`; any retained legacy call handles `403`/`410` + notes sunset risk |
 
 ## Transition cases (from the code lifecycle audit)
 | From → to | How (click / back / reload / direct) | What the code does to which region | Expected |

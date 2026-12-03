@@ -16,7 +16,7 @@ Tools and commands: [reference/tools.md](reference/tools.md). Templates: [templa
 ## 1. Spec first (before editing code)
 Copy `templates/spec.md` to the working folder and fill it in. It's a spec sheet, not a step plan. The user prefers parity targets, acceptance checks, honest limits and transitions over task lists.
 1. **Expectations (X1…)**: what must be observably true, the level that proves it, and the exact evidence (a test name, or a probe and the value it must show).
-2. **Standing checks S1–S11**: mark one n/a only with a reason. S9 lists every applicable transition (T-rows) from the lifecycle contract with its expected on-screen sequence. S11 covers scroll isolation, overlay/input layering, and zero idle/disabled cost.
+2. **Standing checks S1–S12**: mark one n/a only with a reason. S9 lists every applicable transition (T-rows) from the lifecycle contract with its expected on-screen sequence. S11 covers scroll isolation, overlay/input layering, and zero idle/disabled cost. S12 checks that no retiring/deprecated Reddit endpoints (`.json`, `.rss`, legacy `/api/*`, `oauth.reddit.com`, `old.reddit.com`) are added.
 3. **Code lifecycle audit**: for each region and overlay the change touches, find what creates, replaces or removes it, and what triggers that (including suspend/resume, resize and disable). Each path becomes a transition row.
 4. **Performance and memory budget** (mandatory): idle/disabled/off-surface cost (must be zero), everything that grows with the page, scrolling or user activity (collections, parked or hidden nodes, observers, timers), its bound and why that bound fits the workload (producer and consumer rates), what happens at the bound, the cost per mutation and per scrolled page, DOM read/write & stylesheet strategy, and how you will measure it.
 5. **Transitional states** (mandatory): loading, partially loaded, empty, error, filter or setting changed mid-load, content arriving later inside native wrappers, Back/Forward, suspend/minimize/resume, multi-tab/background tab, extension reload and account change. Each gets an expected result.
@@ -29,6 +29,7 @@ Before building anything that should look or behave like Reddit, capture Reddit'
 - **Computed styles per state**: idle, hover, focused, typed, results, empty, error. Record box sizes and positions, padding, margin, gap, border, radius, font weight, size and line-height, colours and transitions (`styledump.mjs`-style deep dump; see tools.md).
 - **Behaviour**: which keys do what (Enter, Escape, empty vs typed), what happens on blur, what the URL becomes, what a click opens and where the page scrolls. Drive it with Playwright input (`locator.click()`, `page.mouse`, `page.keyboard`).
 - **Timing and order**: when each part appears on a direct load and after a click (post, toolbar and comments for example). Install a `requestAnimationFrame` logger with `page.evaluate` before the click and read it back afterwards.
+- **Endpoints**: check which first-party `/svc/shreddit/*` endpoints or native client APIs Shreddit itself calls (via `page.on('response')` / DOM partials) instead of reaching for `.json` or legacy `/api/*` URLs.
 - Write `FINDINGS.md` in the working folder with the measured numbers, and settle any contradiction (for example "inline or collapsed?") by measuring again at the user's real window size before building.
 - Keep browser use minimal and targeted: reuse one page, and space out loads (about 40 loads in 30 minutes gets HTTP 429).
 
@@ -37,6 +38,7 @@ Before building anything that should look or behave like Reddit, capture Reddit'
 - Create Reddit custom elements by parsing markup, never with `document.createElement` (it throws once they're defined).
 - The extension's isolated world can't read Reddit element properties (for example `faceplate-search-input.value`). Read and write the element's inner `textarea` or `input` instead, and listen for keys in the capture phase.
 - Respect the load order you measured: insert extension UI in the same frame as the native content it belongs to, never before it.
+- **No retiring endpoints**: read from the live DOM or Reddit's native client state first, then first-party `/svc/shreddit/*` partials/endpoints. Never add `.json`, `.rss`, `oauth.reddit.com`, legacy `/api/*`, or `old.reddit.com` fetches; when modifying existing legacy calls, migrate them or guard `403`/`410` with a Shreddit fallback.
 
 ## 4. L0/L1: static and unit (seconds; loop here first)
 - `node --check` every changed `.js` or `.mjs` file.
@@ -86,6 +88,7 @@ Start with the outcome. Then the measured comparisons (native vs ours, with numb
 - **`connectedCallback` is not rendered layout.** Lit elements connect with `height === 0` and 0 text nodes; wait for rendered geometry before scrolling/highlighting, align tall targets to the top, and cancel stale jumps on user scroll or new clicks.
 - **Uncontained scroll and unscoped `scrollIntoView` bleed across panes.** Put `overscroll-behavior: contain` (both axes) on every scrollable menu/popover/picker/sheet, keep scroller lookup inside its owning pane, and never wipe a scrolled list with `replaceChildren()` mid-scroll.
 - **Disabled or off-surface code must be silent.** Lazy-subscribe observers/timers/fetches only when active, share one constructable `CSSStyleSheet` across repeated shadow roots instead of cloning `<style>` tags, and never dispatch synthetic global `window` `resize` events.
+- **Legacy `.json`, `.rss` and `/api/*` endpoints are being retired.** Unauthenticated `.json` returns `403`, `.rss` is shut down (Nov 2026), `/api/info.json` returns `403` on `www.reddit.com`, `old.reddit.com` is gated, and public Data API access closes Jan–Mar 2027; always inspect what live DOM data or `/svc/shreddit/*` endpoint native Shreddit uses instead.
 - **`--no-load` is not Extension OFF on a persistent profile.** `.chrome-dev-profile/Default/Preferences` remembers the unpacked extension; toggle it off in `chrome://extensions/` for a true baseline.
 - **Find a leak without a heap snapshot.** Remove the suspect elements, keep only `WeakRef`s to them, collect garbage, and count survivors; then search every script world's `Map`, `Set` and `Array` instances for them. The extension's own content-script world counts, not just the page's.
 - **Checking one object is not checking a module.** A leak can sit in any collection a module keeps; enumerate them all before declaring code clean.
