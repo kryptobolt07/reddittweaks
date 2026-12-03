@@ -949,7 +949,8 @@ html[data-rt-community-sort-boot] main :is(shreddit-sort-dropdown:is([sort-event
 .rt-community-flair-form input{flex:1;min-width:0;margin:0;padding:8px 12px;border:1px solid var(--color-neutral-border,#ccd2d4);border-radius:999px;background:var(--color-neutral-background,#fff);color:inherit;font:inherit}
 .rt-community-flair-form button{background:var(--color-secondary-background,#e5ebee)}
 /* Your own lists (docs/feed-controls-ux-plan.md §18): Filter beside Reddit's View pill, in its row (or one of ours with
-   the same height when the page has none). */
+   the same height when the page has none); filtered-out cards of Reddit's own lists and their rule take no space. */
+[data-rt-list-filtered],[data-rt-list-filtered]+hr{display:none!important}
 .rt-list-filter-bar{display:contents}
 .rt-list-filter-bar>.rt-list-filter-button{margin-inline-start:8px}
 .rt-list-filter-row{display:flex;align-items:center;min-width:0;max-width:100%;box-sizing:border-box}

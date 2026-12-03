@@ -294,7 +294,7 @@
       if(tipsCard){event.preventDefault();closeTips(true);return;}const target=tipsTarget(event);if(!target)return;event.preventDefault();event.stopPropagation();openTips(target);},true);}
   function link(text,url,cls){const a=make('a',cls,text);a.href=url;a.rel='noopener noreferrer';return a;}
   // Instance fields that belong to the extension, not to one profile view.
-  const sharedKeys=new Set(['arrivalAgain','holdKey','holdSince','holdTimer','listTab','stripGroup','stripLeft','stripUser','removedTabWrites','settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight']),parkLimit=4;let generationSeq=0;
+  const sharedKeys=new Set(['arrivalAgain','holdKey','holdSince','holdTimer','listTab','stripGroup','stripLeft','stripUser','removedTabWrites','settings','settingsPending','settingsError','settingsRevision','parked','searchParks','parkingVisible','listChips','searchReattachQueued','leaveHidden','leaveRestoreTimer','leaveRestoreMs','profileOwner','observer','onRoute','onUserScroll','onFeedClick','profileClickScroll','onSettings','onWorkerSettings','onEmptyProfileSearch','avatarUnsubscribe','ready','reddit','archive','readSettings','nativeRenderer','autoDiscover','nativeWaitMs','retryUnitMs','sourceWaitMs','timer','profileNavigation','profileHandoff','profileReturnKey','profileScrollRestore','navigationLease','archiveForceUntil','flushingVirtualization','feedViewportUpdate','runtimeId','dead','scanFull','ownIdentityTask','ownIdentityController','ownIdentityChecked','ownHeader','ownHeaderObserver','ownHeaderDismissed','onOwnSubmit','onOwnFocus','ownIdentityError','onRemovedTab','tabPages','removedTabSelection','removedTabObserver','removedTabOwner','onOwnListLink','searchInlineBar','searchInlineButtons','blockedProbes','blockedProbeInFlight','listFilters']),parkLimit=4;let generationSeq=0;
   const publishedProfileCard=':scope > [data-rt-ui="activity-item"][data-rt-native-state="ready"]:not([hidden])';
   const profileHandoffMs=12000;
   const pageMain=()=>document.querySelector('main:not([data-rt-profile-handoff] main)');
@@ -905,8 +905,9 @@
       if(this.holdsListTab(context))return;
       this.releaseStrayHidden(context);
       // Our own History and Removed are kept for Back; a tab Reddit draws itself has nothing of ours to keep.
-      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});this.listTab={feed:pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null,path:location.pathname+location.search,user:context.username.toLowerCase(),since:0};return;}
-      this.listTab=null;
+      // Its filters are ours, though (docs/feed-controls-ux-plan.md §18): judged on Reddit's cards, read from nowhere.
+      if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});const feed=pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null;this.listTab={feed,path:location.pathname+location.search,user:context.username.toLowerCase(),since:0};this.syncListFilters(feed);return;}
+      this.listTab=null;this.listFilters?.leave();this.listFilters?.sweep();
       if(!this.isSearch() && this.settings.postDiscovery && (context?.kind==='post' || context?.kind!=='profile' && !/^\/user\//i.test(location.pathname)) && this.presentedProfileVisible()){this.profileOverlay=true;return;}
       if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;this.resumeOwnList();if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();}
       // Post pages belong to the thread module when it is loaded; it follows the URL
@@ -2193,7 +2194,7 @@
     }
     /* Your own lists take the profile's Date, Post type and Community filters (docs/feed-controls-ux-plan.md §18), in a
        Filter pill beside Reddit's View pill, the only control Reddit puts on them. Removed and History (ours) only choose
-       among the items their walk has read. */
+       among the items their walk has read; Reddit's own lists are judged card by card (list-filters.js NativeList). */
     syncSectionFilters(){
       const L=globalThis.RTListFilters,f=globalThis.RTFeedFilters;if(!L || !f || !this.context?.section || !this.host?.isConnected)return;
       const c=this.sectionFilters ||= new L.Controls({read:()=>this.rtFilters || f.empty(),apply:next=>this.setFilters(next),communities:()=>this.subredditCounts(),dateLabel:'Filter your list by date'});
@@ -2203,6 +2204,12 @@
       for(const stale of main?.querySelectorAll('[data-rt-ui="list-filters"],[data-rt-ui="list-filter-row"]') || [])if(!c.owns(stale) && !stale.contains(c.bar))stale.remove();
       const row=L.viewRow(main);if(row)c.place(row);else c.place(null,{parent:this.host});
       L.carryParams(main,this.rtFilters);
+    }
+    syncListFilters(feed){
+      const L=globalThis.RTListFilters;if(!L)return;
+      if(this.dead || !this.settings.postDiscovery || this.settingsPending || this.settingsError){this.listFilters?.detach();return;}
+      this.listFilters ||= new L.NativeList({reload:()=>this.reloadPage(),holdMs:this.outgoingHoldMs ?? 6000});
+      if(feed)this.listFilters.attach({feed,main:pageMain()});
     }
     ensureActivityMenu(){
       if(this.context?.kind!=='profile' || !this.toolbar)return;
@@ -4237,7 +4244,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       else if(hasText)note.append(this.snapshot(archived.body));else note.append(make('p','rt-post-source','The archive has no original text for this post.'));
       this.results.append(note);this.setStatus(live?`${live.status==='deleted'?'Deleted':'Removed'} on Reddit · Separate archived snapshot`:'Archived snapshot · Current Reddit status unknown');
     });}
-    destroy(){this.dead=true;this.pagerPacer?.destroy();this.pagerPacer=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
+    destroy(){this.dead=true;this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
       // An orphaned script can no longer reach its extension's APIs.
       try{globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);}catch{}try{globalThis.chrome?.storage?.onChanged?.removeListener?.(this.onSettings);}catch{}
       document.documentElement.removeAttribute('data-rt-smooth-feed');window.removeEventListener('popstate',this.onRoute);if(this.onUserScroll)window.removeEventListener('scroll',this.onUserScroll);if(this.onFeedClick)document.removeEventListener('click',this.onFeedClick,true);clearTimeout(this.scrollDeferTimer);document.removeEventListener('reddit:route',this.onRoute);document.removeEventListener('keydown',this.onEmptyProfileSearch,true);this.reset({retainNavigation:false});globalThis.RTProfileNoticeGuard?.setEnabled(false);document.documentElement.removeAttribute('data-rt-profile-discovery');}

@@ -177,7 +177,7 @@ Reddit loads its next page when its pager comes near the viewport; on an unfilte
 | Shortest time between two pages | 700 ms |
 | Reader still with the feed's end on screen | one more page after 1, 2, 4 and 8 s, then it waits for the reader |
 | While paused | `data-rt-filter-paced` / `data-rt-mute-paced` on the feed hides Reddit's pager and its spinner (post-discovery.css), so Reddit's observer has nothing to see |
-| No filter, no muted post, Old sort, own lists, search lists | not paced |
+| No filter, no muted post, Old sort, lists we draw (Removed, History, list searches), search lists | not paced (Reddit's own Saved, Hidden, Upvoted, Downvoted and History are paced while filtered, §18) |
 
 A page is noted in the mutation callback that delivers it (a new `faceplate-batch` or load-after pager, never a virtualization swap of one node for another), before Reddit's observer runs again. A page that brings a screen of matches pushes the pager away exactly as on Reddit. Clearing the filter, leaving the view or turning the feature off removes the attribute at once. Proof: `a filter paces Reddit's pager…` (feed-filters), `a filtered profile pauses Reddit's pager…` (post-discovery), `a feed with muted posts paces Reddit's pager…` (content-mute).
 
@@ -189,27 +189,41 @@ User request: "relevant filters should be present in saved, history, hidden, rem
 
 | View | Drawn by | Where the control sits |
 |---|---|---|
-| Removed (`?rt_view=removed`), History above 20 | Us (sections) | A **Filter** pill appended to Reddit's View row of the page (`shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl`, which Removed builds when Hidden serves it empty, own-removal §33), after Reddit's View pill, which keeps its place. Without that row, a row of ours (`h-xl my-xs`) first in our section |
+| Saved, Hidden, Upvoted, Downvoted; History at Reddit's 20 | Reddit (`view:'list-tab'`) | A **Filter** pill appended to Reddit's View row (`shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl`), after Reddit's View pill, which keeps its place. Without that row, a row of ours (`h-xl my-xs`) right before the feed |
+| Removed (`?rt_view=removed`), History above 20 | Us (sections) | The same pill in the View row of the page (Removed builds one when Hidden serves it empty, own-removal §33); without it, first in our section |
 
 | Parity with the profile tabs | Here |
 |---|---|
-| Date: Any time, Past 24 hours / week / month / year, Custom… (the shared calendar) | Same; the date is when the post or comment was created, not when it was viewed (as on the profile) |
+| Date: Any time, Past 24 hours / week / month / year, Custom… (the shared calendar) | Same; the date is when the post or comment was created, not when it was saved, voted on or viewed (as on the profile) |
 | Post type: multi-select, Text / Media / Links sections | Same; a type filter leaves comments out, as on Overview |
-| Community: multi-select up to 8, search, icons and counts | Same panel; it lists the communities in this list: Removed counts its removed items, History its items. No archive aggregate |
-| Address: `rt_date`, `rt_type`, `rt_sub` | Same, so reload and Back keep them; Reddit's View links carry them. `rt_sort` is ignored (lists keep their own order, and there is no Sort row, hence the name **Filter**) |
+| Community: multi-select up to 8, search, icons and counts | Same panel; it lists the communities in this list: Reddit's lists count their cards on the page plus cards let go (below); Removed counts its removed items; History its items. No archive aggregate |
+| Address: `rt_date`, `rt_type`, `rt_sub` | Same, so reload and Back keep them; `rt_sort` is ignored (lists keep their own order, and there is no Sort row, hence the name **Filter**) |
 | Applied filters: count badge on the button, one summary chip in the row (computers), Applied filters in the phone sheet | Same (`RTFeedFilters.renderChips` / `fitRail` / `appliedRow`) |
 | Phones: Reddit's bottom sheet | `RTFeedSheet`: Applied filters, Date, Post type, Community |
 
-Sections (`post-discovery.js` `syncSectionFilters`, `list-filters.js` `RTListFilters.Controls`): filters only choose which of the items already read show. No list is read again; Removed's walk has no date window, so a date never restarts it (its search keeps the bounded date re-read, own-removal §29). Removed's counts then say "in this view". History reveals 25 matching cards at a time, as before. Filters never split the section's parked view (its key has no `rt_` parameters); returning applies the address's filters.
+Reddit's own lists (`list-filters.js` `NativeList`, driven by `post-discovery.js` `syncListFilters`):
+- Every card is judged: each child of the feed and each child of every `faceplate-batch` page that holds a `shreddit-post` or `shreddit-profile-comment` (§16). A filtered-out card gets `data-rt-list-filtered` (CSS hides it and the rule after it). Per mutation only the feed's and its batches' added children are judged; each card's kind, date, community and type are kept in a `WeakMap` with the card.
+- While a filter is on, Reddit's pager is paced (§17); its page is noted in the same mutation callback.
+- At most 15 filtered-out cards stay (as on profiles, §16); older ones leave with their rule and their community is tallied for the Community list. Never released: the card holding focus and one holding Reddit's pager. Changing the filter after a release writes the address and reloads once.
+- Reddit's View links carry the filter parameters, so Card / Compact keeps them; turning off removes them again.
+- No request of ours: no discovery, archive, search or aggregate (test `Saved: a Filter pill…` counts zero).
+
+Sections (`post-discovery.js` `syncSectionFilters`, `RTListFilters.Controls`): filters only choose which of the items already read show. No list is read again; Removed's walk has no date window, so a date never restarts it (its search keeps the bounded date re-read, own-removal §29). Removed's counts then say "in this view". History reveals 25 matching cards at a time, as before. Filters never split the section's parked view (its key has no `rt_` parameters); returning applies the address's filters.
 
 | # | Transition | Expected |
 |---|---|---|
-| T1 | Direct load or reload with `rt_` parameters | Filtered in the first render, chip summary and badge with the pill |
-| T2 | Filter change | The list's start stays where the reader sees it (`keepFeedStart`); no read |
-| T5 | Leaving for a post, a profile tab or elsewhere | The pill parks with the view and stays with the outgoing page while it is shown; Back brings the parked view and its pill back |
-| T6 | Another view on the same page | A pill not made for this view is removed |
-| T7 | Feature off or account change | The pill goes with the section; Reddit's page is restored as before |
+| T1 | Direct load or reload with `rt_` parameters | Filtered in the first pass, chip summary and badge with the pill |
+| T2 | Filter change | The list's start stays where the reader sees it (`keepFeedStart`); Reddit's lists: one pass over the list; after a release: one reload |
+| T3 | Reddit's next page arrives | Its cards judged in that mutation callback; pager paced |
+| T4 | Reddit's list → another of Reddit's lists (same feed still on screen) | The outgoing list keeps its filter while shown, at most 6 s (lifecycle F1); then the arriving list is judged from its own address |
+| T5 | Leaving for a post, a profile tab or elsewhere | Work stops (observer, pacer, menu) and nothing of the list is held; its marks, paced pager and pill stay with the outgoing page while it is shown. Back to a page Reddit kept shows it filtered in its first frame with the same pill, then it is judged again. A pill left on a live page whose feed Reddit replaced is removed |
+| T6 | Section ↔ Reddit's list on one page (Hidden ↔ Removed) | Each removes the other's pill; the section's parked view brings its own back |
+| T7 | Feature off | Marks, pacing attribute, pill and View-link parameters go; sections restore as before |
+| T8 | Account change | The list is no longer yours: work stops (T5) |
+| T9 | Empty list | Reddit serves no feed: no pill on Reddit's lists; sections keep theirs |
 
-Proof: `tests/list-filters.test.cjs` (History and Removed sections without re-reads, stale pills), `tests/removed-profile-section.test.cjs` (`Removed applies its address filters…`).
+Memory: filtered-out cards are recorded in a `WeakElementMap` (insertion order, weak keys), at most 15 plus one arriving page between passes; the released-community tally holds one entry per community, bounded by Reddit's 1,000-item listings; seen pages and card facts are `WeakSet` / `WeakMap`. Leaving drops all of them; the outgoing pill is kept only through `WeakRef`s.
 
-Not verified live: no browser was used for this change. Placement in Reddit's View row on History and Hidden needs a read-only check, desktop and phone.
+Proof: `tests/list-filters.test.cjs` (pill in the View row, every batched card judged, chips, address, clear; Post type and Date; pacing, the 15-card release and the reload; leaving, Back with the same pill, opt-out; the F1 hold; phone sheet; History and Removed sections without re-reads; stale pills), `tests/removed-profile-section.test.cjs` (`Removed applies its address filters…`).
+
+Not verified live: no browser was used for this change. Reddit's own list markup is assumed to match the profile feed (`article > shreddit-post`, `shreddit-profile-comment`, `faceplate-batch` pages, `hr` rules) and to keep the View row measured on Saved; both need a read-only check on Saved, Upvoted and Hidden, desktop and phone.
