@@ -593,8 +593,8 @@
       const popup=state.popup={name:'excludeUsers',el:menu,button,render,watch:null};
       popup.place=()=>this.placeUsers();popup.outside=event=>{const path=event.composedPath();if(!path.includes(menu) && !path.includes(button))this.closeUsers(false);};
       // Reddit's scrollbox scrolls inside the card's shadow root, where scroll events don't reach the page: follow wheel and touch too.
-      popup.follow=()=>requestAnimationFrame(popup.place);
-      document.addEventListener('pointerdown',popup.outside,true);window.addEventListener('resize',popup.place);window.addEventListener('scroll',popup.place,true);state.dialog.addEventListener('wheel',popup.follow,{passive:true});state.dialog.addEventListener('touchmove',popup.follow,{passive:true});
+      popup.follow=()=>{popup.frame ||= requestAnimationFrame(()=>{popup.frame=0;popup.place();});};
+      document.addEventListener('pointerdown',popup.outside,true);window.addEventListener('resize',popup.follow);window.addEventListener('scroll',popup.follow,true);state.dialog.addEventListener('wheel',popup.follow,{passive:true});state.dialog.addEventListener('touchmove',popup.follow,{passive:true});
       state.dialog.append(menu);button.setAttribute('aria-controls',menu.id);button.setAttribute('aria-expanded','true');
       render();search.focus({preventScroll:true});this.loadCommenters();
     }
@@ -606,7 +606,8 @@
     }
     closeUsers(restore=true){
       const state=this.dialog,p=state?.popup;if(!p)return;state.popup=null;
-      document.removeEventListener('pointerdown',p.outside,true);window.removeEventListener('resize',p.place);window.removeEventListener('scroll',p.place,true);state.dialog.removeEventListener('wheel',p.follow);state.dialog.removeEventListener('touchmove',p.follow);
+      document.removeEventListener('pointerdown',p.outside,true);window.removeEventListener('resize',p.follow);window.removeEventListener('scroll',p.follow,true);state.dialog.removeEventListener('wheel',p.follow);state.dialog.removeEventListener('touchmove',p.follow);
+      if(p.frame)cancelAnimationFrame(p.frame);p.frame=0;
       p.watch?.disconnect();p.button.setAttribute('aria-expanded','false');p.el.remove();if(restore && p.button.isConnected)p.button.focus({preventScroll:true});
     }
     coverageText(){

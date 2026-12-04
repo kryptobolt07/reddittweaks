@@ -487,7 +487,7 @@
         if(name && name.toLowerCase()!==subreddit)return;
       }
       if(!this.feedAuthors){
-        const state=this.feedAuthors={subreddit,patches:new Map(),watching:new Set(),wanted:new Map(),timer:null,busy:false,pausedUntil:0};
+        const state=this.feedAuthors={subreddit,patches:new M.WeakElementMap(),watching:new Set(),wanted:new Map(),timer:null,busy:false,pausedUntil:0};
         if(typeof IntersectionObserver==='function')state.observer=new IntersectionObserver(entries=>{
           for(const {target,isIntersecting} of entries)if(isIntersecting && this.feedPostVisible(target)){
             state.observer.unobserve(target);state.watching.delete(target);state.wanted.set(target.id.slice(3).toLowerCase(),target);
@@ -544,7 +544,7 @@
     clearFeedAuthors(){
       const state=this.feedAuthors;if(!state)return;
       this.feedAuthors=null;state.observer?.disconnect();clearTimeout(state.timer);
-      for(const {link,label} of state.patches.values())if(link.parentNode)link.replaceWith(label);
+      for(const [,{link,label}] of state.patches)if(link.parentNode)link.replaceWith(label);
     }
     restoreAll(){
       this.clearFeedAuthors();

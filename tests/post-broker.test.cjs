@@ -381,3 +381,20 @@ test('cache-broker reports rt-embed-player holdFeed from embedStart and gates ch
  const afterClear=await dispatch({scope:'rcs-messages',action:'stats'},popupSender);
  assert.equal(afterClear.stats.messages,0,'popup clear still works when chatSearch is off');
 });
+
+test('large archive pages evict by size',async()=>{
+ const body='public archive text '.repeat(5000);
+ const e=env({fetcher:async url=>{
+   const before=Number(new URL(url).searchParams.get('before')) || 1700000001;
+   return response(Array.from({length:23},(_,i)=>row({id:(100+i).toString(36),created_utc:before-1,selftext_html:body})));
+ }});
+ const a={before:1700000000},b={before:1699999900};
+ assert.equal((await e.send(a)).posts.length,23);
+ await e.send(a);
+ assert.equal(e.calls.length,1,'a large response still fits on its own');
+ assert.equal((await e.send(b)).ok,true);
+ await e.send(b);
+ assert.equal(e.calls.length,2,'the newest large response is cached');
+ await e.send(a);
+ assert.equal(e.calls.length,3,'two large responses exceed the archive cache budget');
+});

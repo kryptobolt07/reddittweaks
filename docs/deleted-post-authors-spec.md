@@ -37,3 +37,7 @@ Reddit's signed-out profile-form fragments of the same items show the real autho
 | Signed-out view shows a live author for this thread's item | Show its author (with the signed-out picture), its text from Reddit's own body HTML, and its media. Mark it “u/… has blocked you · Shown from Reddit's signed-out view”. Skip the archive for it. |
 | Signed-out view shows it deleted, or another thread's item | Treat it as a real deletion: go to the archive when on, otherwise keep Reddit's notice. |
 | Signed-out reader, setting off, or another post | No signed-out reads, which are limited to this post's fragment and comment fragments. Turning the setting off reverts every change. |
+
+## Resource handling (2026-12-04)
+
+Feed author undo records keep weak card keys. A removed card can be collected while connected cards remain restorable on opt-out or navigation. Avatar lookups search for native comments of the requested author directly. If none has a safe native avatar, the lookup uses its cached value before falling back to the existing hover-card read.

@@ -150,3 +150,7 @@ Selecting the raffle row shows its loading skeleton before Chrome activates the 
 ## Performance update (2026-12-03)
 
 A disabled raffle has no post-menu mutation observer or pointer handlers. When enabled, checks follow changed menus. Closing a draw disconnects its excerpt measurement.
+
+## Excluded-users picker positioning (2026-12-04)
+
+Wheel, touch, scroll, and resize events share one pending frame to position the picker. Closing the picker cancels that frame and removes its listeners. Reopening starts a fresh positioning pass.

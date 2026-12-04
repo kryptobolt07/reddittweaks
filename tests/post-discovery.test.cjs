@@ -2590,3 +2590,26 @@ test('leaving a filtered profile for a post and clicking Back restores the parke
   assert.equal(d.activityFilter,'deleted','activity filter survives Back');
   assert.equal(curScrollY,1380,'scroll restores to keep the anchored card at its original viewport top even after layout shift');
 });
+
+test('Deleted activity avoids building proven available archive cards and restores them when cleared',async t=>{
+ const {W,d}=setup(t);
+ await d.ready;
+ const available=Array.from({length:70},(_,i)=>W.RTPostModel.normalizePost(raw('known'+i),{source:'arctic-shift'}));
+ const removed=W.RTPostModel.normalizePost(raw('gone'),{source:'arctic-shift'});
+ for(const post of available){
+   d.archived.set(post.id,post);
+   d.postStatuses.set(post.fullname,'available');
+ }
+ d.archived.set(removed.id,removed);
+ d.postStatuses.set(removed.fullname,'removed');
+ const build=d.card.bind(d),created=[];
+ d.card=post=>{created.push(post.id);return build(post);};
+ d.setActivityFilter('deleted',()=>{});
+ assert.deepEqual(created,['gone']);
+ assert.equal(d.nodes.size,1);
+ d.setActivityFilter('all',()=>{});
+ assert.equal(d.nodes.size,71);
+ d.setActivityFilter('deleted',()=>{});
+ assert.equal(d.nodes.size,1,'already rendered available archive cards are also released');
+ assert.equal(d.publishedCards.has('known0'),false);
+});

@@ -10,7 +10,16 @@
  const ownQuery=(card,selector)=>[...card.querySelectorAll(selector)].find(n=>closestCard(n)===card);
  function bodyOf(card){
   const body=ownQuery(card,'[slot="text-body"],[slot="comment"],[id$="-comment-rtjson-content"],[id$="-post-rtjson-content"],[id$="-rtjson-content"]');
-  if(!body)return '';const copy=body.cloneNode(true);for(const nested of copy.querySelectorAll('shreddit-comment,shreddit-profile-comment,shreddit-post,script,style'))nested.remove();return copy.textContent.trim();
+  if(!body)return '';
+  // Skip nested cards and non-content nodes without cloning hydrated subtrees.
+  const {SHOW_ELEMENT,SHOW_TEXT,FILTER_ACCEPT,FILTER_REJECT,FILTER_SKIP}=NodeFilter;
+  const walker=body.ownerDocument.createTreeWalker(body,SHOW_ELEMENT|SHOW_TEXT,node=>{
+   if(node.nodeType===3)return FILTER_ACCEPT;
+   return node.matches('shreddit-comment,shreddit-profile-comment,shreddit-post,script,style')?FILTER_REJECT:FILTER_SKIP;
+  });
+  let text='';
+  for(let node=walker.nextNode();node;node=walker.nextNode())text+=node.data;
+  return text.trim();
  }
  function identity(doc=globalThis.document){
   const app=doc.querySelector('shreddit-app'),owner=app?.getAttribute('logged-in-user-id');

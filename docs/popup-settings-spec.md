@@ -155,6 +155,8 @@ Every such setting has the same list, closed, under it: *Choose surfaces*, how m
 
 `cardTextSelect`, on by default, in Feeds, mouse devices only (`text-select.js`, document_start). Reddit lays `a.absolute.inset-0` (`slot="full-post-link"` on feed cards) over the title and text, so a press opens the card and a drag drags the link.
 
+On a Reddit route change or Back/Forward, the selection controller releases its old card and ends any gesture in progress (2026-12-04).
+
 - A left press without modifiers arms it when it lies on a line of the card's main text (title, body, snippet, comment): the whole line of its block, 12 px beyond its ends and 5 px above and below. Other text (age, votes) has to be hit on its letters. Line limits and fixed heights are honoured. A press on the finished selection arms a new one. (First built on letter boxes only: live, a press at the left edge, between lines, after the end, or on the selection dragged the link.) 4 px of movement starts selecting with `setBaseAndExtent`, after which the click is swallowed. Nothing about a plain press changes, and no element is moved or restyled while idle.
 - Not armed: names, links written in the text, buttons, media, the open post (`view-context="CommentsPage"`), touch.
 - Over the finished selection the link steps aside (`html[data-rt-text-selected]`), so the right click is the text's; a press on the selection clears it and doesn't open the card.

@@ -53,3 +53,11 @@ Goal: profile Overview, Posts and Comments should feel like Reddit's own feed. T
 
 ## Delivery
 Commits in order: archive transport; source scheduler; native gating budget; verification; fallbacks and cues; chrome and menu; release 0.19.0 (MINOR: new automatic archive merge behavior).
+
+## Resource handling (2026-12-04)
+
+Discovery observes page markup while its profile controls are needed, including an outgoing profile until its native feed leaves. On other routes and with discovery disabled, route and settings changes can wake it. A mounted settings error keeps its observer for extension reload cleanup.
+
+Deleted skips archive-only cards with verified available status. If such a card is already mounted and is outside native virtualization or the active publication batch, discovery releases the card and keeps the record for a later filter change. Older archive history remains navigable, and an unknown status remains a candidate for verification. Recovery and filter undo records use weak DOM keys. On reset, discovery drops scheduled reconciliation and releases the old pager and filter rail. Blocked-profile probes keep the latest 50 results and recheck them after five minutes.
+
+A synthetic profile with 70 proven available archive records and one verified removal builds only the removal in Deleted. Returning to All rebuilds the omitted cards and selecting Deleted again releases them. This checks card counts and filter transitions. Long-session heap use and the number of unresolved candidate cards are separate measurements.

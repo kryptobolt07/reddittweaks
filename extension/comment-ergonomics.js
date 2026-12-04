@@ -168,7 +168,7 @@
       this.settings = effectiveFromRaw({});
       this.autoModHandled = new WeakSet();
       this.childHandled = new WeakSet();
-      this.childAutoCollapsed = new Set();
+      this.childAutoCollapsed = new (PostModel?.WeakElementMap || Map)();
       this.composerHandled = new WeakSet();
       this.composerToolbarOpened = new WeakSet();
       this.composerTimers = new Set();
@@ -217,11 +217,15 @@
 
       if (observe) {
         if (globalThis.RTCore?.observer && doc === document) {
-          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added }) => this.scanNodes(added)));
+          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => { this.releaseMoreButtons(removed); this.scanNodes(added); }));
         } else if (typeof win.MutationObserver === 'function') {
           this.mo = new win.MutationObserver(records => {
-            const added = [];
-            for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) added.push(n);
+            const added = [], removed = [];
+            for (const record of records) {
+              for (const node of record.addedNodes) if (node.nodeType === 1) added.push(node);
+              for (const node of record.removedNodes) if (node.nodeType === 1 && !node.isConnected) removed.push(node);
+            }
+            this.releaseMoreButtons(removed);
             if (added.length) this.scanNodes(added);
           });
           this.mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
@@ -242,7 +246,7 @@
       this.settings = next;
 
       if (prev.collapseChildComments && !next.collapseChildComments) {
-        for (const comment of this.childAutoCollapsed) {
+        for (const [comment] of this.childAutoCollapsed) {
           if (comment?.isConnected) expandComment(comment);
         }
         this.childAutoCollapsed.clear();
@@ -553,7 +557,7 @@
       const res = collapseComment(comment);
       if (!res.ok) return;
       this.childHandled.add(comment);
-      if (res.wasOpen) this.childAutoCollapsed.add(comment);
+      if (res.wasOpen) this.childAutoCollapsed.set(comment, true);
     }
 
     isMoreButton(btn) {
@@ -582,6 +586,21 @@
       if (!rect || (rect.width <= 0 && rect.height <= 0)) return false;
       const vh = this.win.innerHeight || this.doc.documentElement?.clientHeight || 900;
       return rect.top <= vh + 400 && rect.bottom >= -400;
+    }
+
+    releaseMoreButtons(roots) {
+      if (!this.moreObserved.size) return;
+      const release = button => {
+        if (!this.moreObserved.delete(button)) return;
+        this.moreWatched.delete(button);
+        this.moreVisible.delete(button);
+        this.moreIo?.unobserve(button);
+      };
+      for (const root of roots || []) {
+        if (root.isConnected) continue;
+        if (root.tagName === 'BUTTON') release(root);
+        for (const button of root.querySelectorAll('button')) release(button);
+      }
     }
 
     refreshVisibleMoreButtons() {

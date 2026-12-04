@@ -242,7 +242,8 @@
       this.openPostBanner = null;
       this.toast = null;
       this.toastTimer = 0;
-      this.routeTimers = new Set();
+      this.mutedUnits = new WeakSet();
+      this.mutedCounts = { mutedPostCount: 0, mutedCommentCount: 0 };
       this.manager = null;
       this.lastRouteKey = (win.location?.pathname || '') + (win.location?.search || '');
       this.scanFrame = 0;
@@ -382,17 +383,7 @@
         this.openPostBanner = null;
         this.peekBar?.remove();
         this.peekBar = null;
-        for (const t of this.routeTimers) clearTimeout(t);
-        this.routeTimers.clear();
-        if (this.settings.contentMuting) {
-          for (const delay of [200, 700, 1600]) {
-            const t = this.win.setTimeout(() => {
-              this.routeTimers.delete(t);
-              if (!this.dead && this.settings.contentMuting) this.applyAll();
-            }, delay);
-            this.routeTimers.add(t);
-          }
-        }
+        this.dismissedBanners.clear();
       }
       if (this.settings.contentMuting) this.scheduleScan();
     }
@@ -400,11 +391,18 @@
     onMutations(added, removed) {
       if (this.dead || !this.settings.contentMuting) return;
       if (this.peekLeaving && !this.peekLeaving.isConnected) { this.peekLeaving = null; this.setPeek(false, { rescan: false }); }
+      let gone = false;
+      const marker = '[data-rt-muted="true"], [data-rt-muted-comment]';
+      for (const root of this.mutedCounts.mutedPostCount || this.mutedCounts.mutedCommentCount || this.peekBar ? removed || [] : []) {
+        if (root.isConnected) continue;
+        if (root.matches?.(marker)) gone = this.trackMuted(root, false) || gone;
+        for (const unit of root.querySelectorAll?.(marker) || []) gone = this.trackMuted(unit, false) || gone;
+        if (this.peekBar && (root === this.peekBar || root.contains?.(this.peekBar))) gone = true;
+      }
       if (this.doc.hidden) { this.hiddenPending = true; return; }
       if (this.nextExpiry && Date.now() >= this.nextExpiry) { this.applyAll(); return; }
       if (!this.compiled.active.length || !this.surfaceOn() && !this.peekBar) return;
       const found = new Set();
-      let gone = false;
       for (const root of added || []) {
         // A post or comment, what is inside one that was already here (its text arriving later), or a batch of them.
         const host = root.closest?.(UNITS);
@@ -412,7 +410,6 @@
         if (root.firstElementChild) for (const unit of root.querySelectorAll(UNITS)) found.add(unit);
         if (root.matches?.('shreddit-comment-tree, shreddit-feed, .rt-community-controls, [data-rt-ui="unread-bar"]') || root.querySelector?.('shreddit-comment-tree, shreddit-feed, .rt-community-controls')) gone = true;
       }
-      if (this.peekBar && !gone) for (const node of removed || []) if (node.matches?.('[data-rt-muted], [data-rt-muted-comment], .rt-mute-peek-bar') || node.querySelector?.('[data-rt-muted], [data-rt-muted-comment], .rt-mute-peek-bar')) { gone = true; break; }
       if (found.size) this.applyTo(found);
       else if (gone) this.refreshPeekBar();
     }
@@ -435,7 +432,7 @@
         this.store = Model.normalizeStore(this.store, { pruneExpired: true, now: Date.now() });
         this.compileStore();
       }
-      const any = this.compiled.active.length || this.peekBar || this.openPostBanner || this.doc.querySelector('[data-rt-muted], [data-rt-muted-comment]');
+      const any = this.compiled.active.length || this.peekBar || this.openPostBanner || this.mutedCounts.mutedPostCount || this.mutedCounts.mutedCommentCount;
       if (!any) return;
       this.openPost = null;
       this.applyTo(this.doc.querySelectorAll(UNITS));
@@ -472,6 +469,7 @@
     }
 
     setHidden(unit, hit) {
+      this.trackMuted(unit, Boolean(hit));
       if (hit) {
         if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
         if (unit.getAttribute('data-rt-muted') === 'true' && unit.getAttribute('data-rt-muted-reason') === hit.reason) return false;
@@ -515,15 +513,23 @@
         return this.applied.has(comment) ? this.restoreComment(comment) : false;
       }
       this.applied.add(comment);
-      return this.applyCommentMute(comment, hit, { isTargetPermalink: Boolean(permCid && meta.thingId === permCid) });
+      const changed = this.applyCommentMute(comment, hit, { isTargetPermalink: Boolean(permCid && meta.thingId === permCid) });
+      this.trackMuted(comment, true);
+      return changed;
+    }
+
+    trackMuted(unit, muted) {
+      if (this.mutedUnits.has(unit) === muted) return false;
+      const count = unit.localName === 'shreddit-comment' ? 'mutedCommentCount' : 'mutedPostCount';
+      if (muted) this.mutedUnits.add(unit);
+      else this.mutedUnits.delete(unit);
+      this.mutedCounts[count] += muted ? 1 : -1;
+      return true;
     }
 
     refreshPeekBar() {
       const onPost = Boolean(postIdFromPath(this.win.location?.pathname || ''));
-      let mutedPostCount = 0, mutedCommentCount = 0;
-      for (const el of this.doc.querySelectorAll('[data-rt-muted="true"], [data-rt-muted-comment]')) {
-        if (el.localName === 'shreddit-comment') mutedCommentCount++; else mutedPostCount++;
-      }
+      const { mutedPostCount, mutedCommentCount } = this.mutedCounts;
       this.syncPeekBar(onPost ? mutedCommentCount : mutedPostCount, onPost);
       return { mutedPostCount, mutedCommentCount };
     }
@@ -631,6 +637,7 @@
     }
 
     restoreComment(comment) {
+      this.trackMuted(comment, false);
       let changed = false;
       this.applied.delete(comment);
       if (comment.hasAttribute('data-rt-muted')) {
@@ -2101,8 +2108,9 @@
       this.toast?.remove();
       this.toast = null;
       clearTimeout(this.toastTimer);
-      for (const t of this.routeTimers) clearTimeout(t);
-      this.routeTimers.clear();
+      this.dismissedBanners.clear();
+      this.mutedUnits = new WeakSet();
+      this.mutedCounts = { mutedPostCount: 0, mutedCommentCount: 0 };
 
       for (const el of this.doc.querySelectorAll('[data-rt-muted="true"]')) {
         el.removeAttribute('data-rt-muted');

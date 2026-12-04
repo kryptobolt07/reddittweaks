@@ -96,3 +96,7 @@ The rail does not sit in an existing row. Neither the list's scope tabs nor the 
 
 - The demo's list column is a fixed 279 px, so the full-screen phone width (about 380 px) was exercised through the phone-width sheet path and the unit tests, not a 380 px list rail. The floating chat itself does not mount in the demo, so floating is covered by its measured geometry (list 280 px, room pane about 378 px) rather than a floating render.
 - The search row's clear button (appears once text is typed) is existing behaviour and is not part of the rail.
+
+## Rail lifecycle (2026-12-04)
+
+Feed and chat filter rails disconnect their size observer when the owning view is released. Chat also releases the observer when its search is dismissed or suspended and fits the rail again when search resumes. Closing a post submenu cancels any pending reposition frame.

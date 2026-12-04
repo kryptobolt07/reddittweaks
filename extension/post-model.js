@@ -668,15 +668,14 @@
   function mergePosts(livePosts,archivePosts,{username,visibleIds=[],sort='new',range='all',now=Date.now()/1000}={}){
     if(!validateUsername(username))return [];
     const same=post=>post.author.toLowerCase()===username.toLowerCase();
-    const visible=new Set(Array.from(visibleIds,value=>String(value).toLowerCase())),posts=new Map();
+    const visible=new Set(Array.from(visibleIds,value=>String(value).toLowerCase())),posts=new Map(),rank=new Map();
     for(const raw of Array.isArray(archivePosts)?archivePosts:[]){const post=normalizeItem(raw,{source:'arctic-shift'});if(post && same(post))posts.set(post.fullname,{...post,archiveAvailable:true});}
-    for(const raw of Array.isArray(livePosts)?livePosts:[]){const post=normalizeItem(raw,{source:'reddit'});if(!post)continue;const archived=posts.get(post.fullname);
+    for(const raw of Array.isArray(livePosts)?livePosts:[]){const post=normalizeItem(raw,{source:'reddit'});if(!post)continue;if(!rank.has(post.fullname))rank.set(post.fullname,rank.size);const archived=posts.get(post.fullname);
       if(!same(post) && !(post.author==='[deleted]' && archived))continue;
       const merged={...post,over18:post.over18 || archived?.over18===true,spoiler:post.spoiler || archived?.spoiler===true,archiveAvailable:Boolean(archived)};
       if(archived && ['deleted','removed'].includes(post.status) && archived.body && !noticeStatus(archived.body)){merged.archivedBody=archived.body;merged.archivedBodySource='arctic-shift';merged.archiveAuthor=archived.author;if(archived.bodyHtml)merged.archivedBodyHtml=archived.bodyHtml;}
       posts.set(post.fullname,merged);
     }
-    const rank=new Map();for(const raw of Array.isArray(livePosts)?livePosts:[]){const post=normalizeItem(raw,{source:'reddit'});if(post && !rank.has(post.fullname))rank.set(post.fullname,rank.size);}
     const duration={hour:3600,day:86400,week:604800,month:2592000,year:31536000}[range],cutoff=sort==='top' && duration?now-duration:-Infinity;
     return [...posts.values()].filter(post=>post.created>=cutoff).map(post=>({...post,visible:visible.has(post.fullname) || post.kind!=='comment' && visible.has(post.id),outsideVisibleFeed:!visible.has(post.fullname) && !(post.kind!=='comment' && visible.has(post.id))})).sort((a,b)=>(sort==='top'?b.score-a.score:sort==='comments'?(b.comments||0)-(a.comments||0):sort==='hot'||sort==='relevance'?(rank.get(a.fullname)??Infinity)-(rank.get(b.fullname)??Infinity):0) || b.created-a.created || a.fullname.localeCompare(b.fullname));
   }

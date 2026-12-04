@@ -1936,7 +1936,7 @@
     // Reuse a native comment headshot (including its signed preview query)
     // when this author already appears on the page. Never synthesize signatures.
     // A restored comment carries its archived author but still Reddit's placeholder avatar: never reuse it.
-    if(!anonymous)for(const comment of document.querySelectorAll('shreddit-comment[author]:not([is-author-deleted])'))if(comment.getAttribute('author')?.toLowerCase()===name){const slot=comment.querySelector('[slot="commentAvatar"]');if(slot?.closest('shreddit-comment')!==comment)continue;for(const image of slot?.querySelectorAll('image[href],img[src]') || []){const url=safeAvatar(image.getAttribute('href') || image.getAttribute('src'));if(url)return {avatar:url};}}
+    if(!anonymous)for(const comment of document.querySelectorAll('shreddit-comment[author="'+name+'" i]:not([is-author-deleted])')){const slot=comment.querySelector('[slot="commentAvatar"]');if(slot?.closest('shreddit-comment')!==comment)continue;for(const image of slot?.querySelectorAll('image[href],img[src]') || []){const url=safeAvatar(image.getAttribute('href') || image.getAttribute('src'));if(url)return {avatar:url};}}
     if(cached?.expires>now)return {avatar:cached.url};
     if(anonymous && !publicBrowserSupported())return {avatar:''};
     if(!anonymous && now<cooldown)return {deferred:true,retryAfterMs:cooldown-now};

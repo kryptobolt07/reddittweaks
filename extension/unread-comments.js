@@ -453,6 +453,7 @@
         // Navigating Feed -> Post or Post A -> Post B
         this.routeGen++;
         this.teardownThread();
+        this.creditedSelfIds.clear();
         this.activePostId = postId;
         this.viewStartedAt = Date.now();
       }
@@ -2113,6 +2114,8 @@
       if (matchesSelf && !selfUser) this.pendingSelfSubmitUntil = 0;
       if (!matchesSelf) return;
 
+      // A thread can stay open indefinitely. Keep recent submission deduplication.
+      if (this.creditedSelfIds.size >= 256) this.creditedSelfIds.delete(this.creditedSelfIds.values().next().value);
       this.creditedSelfIds.add(thingId);
       comment.setAttribute('data-rt-self-submitted', 'true');
       // Your own new comment: removal checks follow it up about 2 and 60 minutes after posting (own-removal.js, spec §35).
@@ -2173,6 +2176,7 @@
       this.fitFrame=0;
       this.endSearch(true);
       this.closeCutoffMenu(false);
+      this.creditedSelfIds.clear();
       this.activePostId = '';
       this.session = null;
       this.visitRequestedFor = '';

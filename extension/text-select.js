@@ -35,6 +35,7 @@
         ['click', e => this.click(e)],
         ['blur', e => { if (e.target === win) this.end(); }]
       ];
+      this.onRoute = () => { this.end(); this.forget(); };
       this.onSelection = () => { if (!this.dragging && this.unit && win.getSelection()?.isCollapsed !== false) this.forget(); };
     }
 
@@ -44,7 +45,10 @@
       this.on = on;
       // window, capture: before Reddit's own handlers, which open the post.
       for (const [type, fn] of this.listeners) this.win[on ? 'addEventListener' : 'removeEventListener'](type, fn, true);
-      this.doc[on ? 'addEventListener' : 'removeEventListener']('selectionchange', this.onSelection);
+      const listen = on ? 'addEventListener' : 'removeEventListener';
+      this.doc[listen]('selectionchange', this.onSelection);
+      this.doc[listen]('reddit:route', this.onRoute);
+      this.win[listen]('popstate', this.onRoute);
       if (!on) { this.end(); this.forget(); }
     }
 

@@ -115,6 +115,7 @@
     if(!current)return;
     activeSubmenu=null;
     clearTimeout(current.hoverTimer);
+    if(current.frame)cancelAnimationFrame(current.frame);current.frame=0;
     document.removeEventListener('pointerdown',current.onOutside,true);
     document.removeEventListener('keydown',current.onKeydown,true);
     window.removeEventListener('scroll',current.onReposition,true);

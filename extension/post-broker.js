@@ -9,6 +9,30 @@
   const titleTtl=600000,titleMax=2000,titleTimeoutMs=6000;
   const archiveInit={credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'};
   const removalWanted=new Map(),pending=new Map(),cache=new Map(),titles=new Map(),profiles=new Map(),commentContexts=new Map(),subscribers=new Set();
+  // Retain up to 50 recent responses within an 8 MiB serialized UTF-16
+  // budget, leaving wide archive pages usable without caching all of them.
+  const cacheBudget=8*1024*1024;
+  let cacheBytes=0;
+  function dropCached(key){
+    const entry=cache.get(key);
+    if(entry){cacheBytes-=entry.bytes;cache.delete(key);}
+  }
+  function clearCache(){cache.clear();cacheBytes=0;}
+  function cached(key){
+    const entry=cache.get(key);
+    if(!entry || entry.expires<=Date.now()){dropCached(key);return undefined;}
+    cache.delete(key);cache.set(key,entry);
+    return entry;
+  }
+  function rememberCached(key,value,lifetime){
+    const bytes=(key.length+JSON.stringify(value).length)*2;
+    dropCached(key);
+    if(bytes>cacheBudget)return;
+    const now=Date.now();
+    for(const [id,entry] of cache)if(entry.expires<=now)dropCached(id);
+    while(cache.size>=50 || cacheBytes+bytes>cacheBudget)dropCached(cache.keys().next().value);
+    cache.set(key,{value,bytes,expires:now+lifetime});cacheBytes+=bytes;
+  }
   const ownMemo=globalThis.RTArchiveMemo?.create({storage:chrome.storage.session});
   let ownArchiveBusy=false,ownArchivePending=0,ownArchiveLast=0,ownArchiveEpoch=0,ownArchiveFailure=null;const ownArchiveWaiting=[];
   // One paced queue for your own archive reads. Item lookups decide what Removed shows now, so they go ahead of
@@ -75,7 +99,7 @@
   function fail(message,code='archive-error',extra={}){return {ok:false,error:message,code,incomplete:true,...extra};}
   async function enabled(requireRestoration=false,monitor=false){
     const settings=await readSettings();
-    const allowed=(monitor?settings.ownRemoval:settings.postDiscovery) && settings.archiveDiscovery;if(!allowed){cache.clear();titles.clear();commentContexts.clear();}return allowed && (!requireRestoration || settings.restoreDeletedContent);
+    const allowed=(monitor?settings.ownRemoval:settings.postDiscovery) && settings.archiveDiscovery;if(!allowed){clearCache();titles.clear();commentContexts.clear();}return allowed && (!requireRestoration || settings.restoreDeletedContent);
   }
   const disabled=()=>fail('Enable archive discovery in Reddit Tweaks settings.','disabled');
   function authorized(sender,username,ids){
@@ -94,7 +118,14 @@
       return profile?.[1].toLowerCase()===username.toLowerCase();
     }catch{return false;}
   }
-  async function slot(){if(active>=2)await new Promise(resolve=>waiters.push(resolve));else active++;return ()=>{const next=waiters.shift();if(next)next();else active--;};}
+  async function slot(){
+    if(active>=2){
+      // The own-removal and public brokers share these transport slots.
+      if(waiters.length>=50)return null;
+      await new Promise(resolve=>waiters.push(resolve));
+    }else active++;
+    return ()=>{const next=waiters.shift();if(next)next();else active--;};
+  }
   function cooldown(response){
     const now=Date.now(),retry=response.headers?.get('Retry-After'),reset=response.headers?.get('X-RateLimit-Reset'),resetAt=response.headers?.get('X-RateLimit-Reset-At');
     let until=0;
@@ -117,7 +148,7 @@
     return text.length>3000000?null:text;
   }
   async function request(username,before,ids,kind='post',{contextOnly=false,recoverSender=null,titles=true,force=false,monitor=false}={}){
-    const release=await slot();let released=false;const freeSlot=()=>{if(!released){released=true;release();}};
+    const release=await slot();if(!release)return fail('Too many archive requests.','busy');let released=false;const freeSlot=()=>{if(!released){released=true;release();}};
     try{
       if(!await enabled(Boolean(recoverSender),monitor))return disabled();
       await backoffLoaded;await loadBackoff();
@@ -203,13 +234,13 @@
     const postId=message.postId.toLowerCase().replace(/^t3_/,''),ids=[...new Set(message.ids.map(id=>id.toLowerCase().replace(/^t1_/,'')))].sort();
     if(!authorized(sender,'',[postId]))return fail('Comment recovery requires the matching Reddit post.','forbidden');
     if(!await enabled(true))return disabled();
-    const key='thread:'+postId+':'+ids.join(','),saved=cache.get(key);
+    const key='thread:'+postId+':'+ids.join(','),saved=cached(key);
     if(saved?.expires>Date.now())return saved.value;
     if(pending.has(key))return pending.get(key);
     if(pending.size>=50)return fail('Too many archive requests.','busy');
     const operation=request('',null,ids,'comment',{titles:false}).then(async value=>{
       if(!await enabled(true))return disabled();
-      if(value.ok){value={...value,posts:value.posts.filter(post=>post.linkId===postId)};if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+ttl});}
+      if(value.ok){value={...value,posts:value.posts.filter(post=>post.linkId===postId)};rememberCached(key,value,ttl);}
       return value;
     });
     pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}
@@ -252,8 +283,8 @@
     if(!scope || scope.expires<=Date.now() || children.some(id=>!scope.children.has(id)))return fail('Reload profile activity before looking up its reply context.','forbidden');
     const links=new Map();for(const child of children){const p=scope.children.get(child);if(/^t1_[a-z0-9]{1,32}$/.test(p.parentId || '')){const id=p.parentId.slice(3);if(!links.has(id))links.set(id,new Set());links.get(id).add(p.linkId);}}
     const ids=[...links.keys()].sort();if(!ids.length)return {ok:true,posts:[],incomplete:true,source:'arctic-shift'};
-    const key='parents:'+contextKey(sender,username)+':'+ids.join(','),saved=cache.get(key);if(saved?.expires>Date.now())return saved.value;if(pending.has(key))return pending.get(key);if(pending.size>=50)return fail('Too many archive requests.','busy');
-    const operation=request(username,null,ids,'comment',{contextOnly:true}).then(value=>{if(value.ok){value={...value,posts:value.posts.filter(p=>links.get(p.id)?.has(p.linkId))};if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+ttl});}return value;});pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}
+    const key='parents:'+contextKey(sender,username)+':'+ids.join(','),saved=cached(key);if(saved?.expires>Date.now())return saved.value;if(pending.has(key))return pending.get(key);if(pending.size>=50)return fail('Too many archive requests.','busy');
+    const operation=request(username,null,ids,'comment',{contextOnly:true}).then(value=>{if(value.ok){value={...value,posts:value.posts.filter(p=>links.get(p.id)?.has(p.linkId))};rememberCached(key,value,ttl);}return value;});pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}
   }
   async function archiveRecover(message,sender){
     const kind=message.kind,validId=kind==='comment'?Model.validateCommentId:Model.validateId;
@@ -261,14 +292,14 @@
     const username=message.username.toLowerCase(),ids=[...new Set(message.ids.map(id=>id.toLowerCase().replace(kind==='comment'?/^t1_/:/^t3_/,'')))].sort();
     if(!authorized(sender,username,null))return fail('Archive recovery requires the matching Reddit profile.','forbidden');
     if(!await enabled(true))return disabled();
-    const key='recover:'+username+':'+kind+':'+ids.join(','),saved=cache.get(key);
+    const key='recover:'+username+':'+kind+':'+ids.join(','),saved=cached(key);
     if(saved?.expires>Date.now())return saved.value;
     if(pending.has(key))return pending.get(key);
     if(pending.size>=50)return fail('Too many archive requests.','busy');
     const operation=request(username,null,ids,kind,{recoverSender:sender}).then(async value=>{
       if(!await enabled(true))return disabled();
       if(!authorized(sender,username,null))return fail('Archive recovery requires the matching Reddit profile.','forbidden');
-      if(value.ok){value={...value,posts:value.posts.filter(post=>post.author.toLowerCase()===username)};if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+ttl});}return value;
+      if(value.ok){value={...value,posts:value.posts.filter(post=>post.author.toLowerCase()===username)};rememberCached(key,value,ttl);}return value;
     });
     pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}
   }
@@ -301,12 +332,12 @@
       if(!await ownArchiveAllowed(message,sender,me,epoch))return fail('The archive preference or signed-in account changed.','forbidden');
       return {ok:true,posts:ids.flatMap(id=>stored[key(id)].posts),source:'arctic-shift',incomplete:true};
     }).finally(()=>{for(const id of ids)wanted.delete(id);if(!wanted.size && removalWanted.get(group)===wanted)removalWanted.delete(group);});}
-    const key='removal:'+username+':'+kind+':'+ids.join(','),saved=cache.get(key);
+    const key='removal:'+username+':'+kind+':'+ids.join(','),saved=cached(key);
     if(saved?.expires>Date.now())return saved.value;
     if(pending.has(key))return pending.get(key);
     if(pending.size>=50)return fail('Too many archive requests.','busy');
     const operation=request(username,null,ids,kind,{titles:false,monitor:message.monitor===true}).then(value=>{
-      if(value.ok){value={...value,posts:value.posts.filter(post=>post.author.toLowerCase()===username)};if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+ttl});}return value;
+      if(value.ok){value={...value,posts:value.posts.filter(post=>post.author.toLowerCase()===username)};rememberCached(key,value,ttl);}return value;
     });
     pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}
   }
@@ -316,6 +347,7 @@
   const validTime=value=>typeof value==='number' && Number.isSafeInteger(value) && value>0 && value<=32503680000;
   async function archiveFetch(path,params,onJson,{restore=false}={}){
     const release=await slot();
+    if(!release)return fail('Too many archive requests.','busy');
     try{
       if(!await enabled(restore))return disabled();
       await backoffLoaded;await loadBackoff();
@@ -357,12 +389,11 @@
     return {kind,author:author?.toLowerCase(),subreddit:subreddit?.toLowerCase()};
   }
   async function cachedSearch(key,run){
-    const now=Date.now();for(const [id,value] of cache)if(value.expires<=now)cache.delete(id);
-    if(cache.has(key))return cache.get(key).value;
+    const saved=cached(key);if(saved)return saved.value;
     if(pending.has(key))return pending.get(key);
     if(pending.size>=50)return fail('Too many archive requests.','busy');
     const operation=run();pending.set(key,operation);
-    try{const value=await operation;if(!await enabled())return disabled();if(value.ok){if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+searchTtl});}return value;}
+    try{const value=await operation;if(!await enabled())return disabled();if(value.ok){rememberCached(key,value,searchTtl);}return value;}
     finally{pending.delete(key);}
   }
   async function archiveSearch(message,sender){
@@ -508,20 +539,19 @@
         if(value.ok)await ownMemo.put([{key,value,ttl:21600000}],epoch);return value;
       },{low:true});
     }
-    const profileKey=ids?'ids:'+normalizedIds.join(','):kind+':'+username,key=profileKey+':'+(before??'initial'),now=Date.now();
-    for(const [key,value] of cache)if(value.expires<=now)cache.delete(key);
-    if(cache.has(key))return cache.get(key).value;
+    const profileKey=ids?'ids:'+normalizedIds.join(','):kind+':'+username,key=profileKey+':'+(before??'initial');
+    const saved=cached(key);if(saved)return saved.value;
     if(pending.has(key))return pending.get(key);
     if(pending.size>=50)return fail('Too many archive requests.','busy');
     const previous=profiles.get(profileKey)||Promise.resolve(),operation=previous.catch(()=>{}).then(()=>request(username,before,normalizedIds,kind,{force:message.force===true && !ids}));
     pending.set(key,operation);profiles.set(profileKey,operation);
-    try{const value=await operation;if(!await enabled())return disabled();if(value.ok){if(cache.size>=50)cache.delete(cache.keys().next().value);cache.set(key,{value,expires:Date.now()+ttl});}return value;}
+    try{const value=await operation;if(!await enabled())return disabled();if(value.ok){rememberCached(key,value,ttl);}return value;}
     finally{pending.delete(key);if(profiles.get(profileKey)===operation)profiles.delete(profileKey);}
   }
   // Only normalized public preferences cross the worker boundary. Chat storage stays trusted-only.
   chrome.storage.onChanged?.addListener(async(changes,area)=>{
     if(area!=='local' || !changes['rt-settings-v1'])return;
-    cache.clear();titles.clear();commentContexts.clear();
+    clearCache();titles.clear();commentContexts.clear();
     if(Model.normalizeSettings(changes['rt-settings-v1'].newValue).archiveDiscovery!==true){ownArchiveEpoch++;await ownMemo?.clear();}
     // Every open Reddit tab, looked up now: the worker sleeps after ~30 s idle and forgets the tabs that asked for
     // settings, so a popup change made later never reached them until a reload (seen 2026-11-19).

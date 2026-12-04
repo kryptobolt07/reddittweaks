@@ -191,3 +191,7 @@ Each implementation agent's prompt includes the AGENTS.md rules that apply to it
 1. **PullPush:** not in 0.24.0. WS2 keeps a disabled adapter stub. Revisit after WS0 reports whether browser requests work.
 2. **Profile search:** augment Reddit's own "Search in u/name" results page. Fall back to an in-feed field only if WS0 shows the page can't be augmented reliably.
 3. **Most Commented:** loaded items only, built last in WS3, and dropped if it doesn't fit.
+
+## Worker cache budget (2026-12-04)
+
+Public archive profiles, search pages, and item lookups share a 50-entry cache and an 8 MiB serialized UTF-16 payload budget. Large responses remain usable. The worker evicts expired responses and then the least recently read responses to fit the budget. A response larger than the entire budget is returned without caching it. The budget estimates retained payload size and excludes JavaScript object overhead. Two transport slots share a queue of at most 50 waiters. A full queue returns the existing busy state with incomplete results. The synthetic broker test checks eviction while each 2.3 MB HTML page still succeeds.

@@ -72,3 +72,9 @@ Exact user, community and domain mutes use indexed lookups. Scoped and text rule
 ## Performance update (2026-12-04)
 
 Disabled unread and mute features release their page observers and interaction listeners. New unread or visited data updates registered cards for those post IDs. Mobile unread toolbar fitting runs at most once per animation frame.
+
+## Resource handling (2026-12-04)
+
+Muting updates the count as changed units are judged and when muted units leave a feed or thread. It tracks membership weakly and updates counts from removed subtrees. The initial route check can use the shared arrival signal while Reddit replaces the outgoing page. The previous three delayed whole-page passes are gone. Dismissing a mute banner lasts for the current route. Own-comment credit keeps the latest 256 IDs per thread view and resets when the view or account changes.
+
+Automatic child-comment collapse keeps weak undo records. Load More buttons are unobserved when Reddit detaches them, so lazy loading releases replaced continuations before the next scroll. Removal checks read text directly while skipping nested cards and non-content nodes inside a native body, which avoids cloning the card's body markup.
