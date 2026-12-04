@@ -1587,7 +1587,14 @@
   function refreshArchiveThread(input){
     const match=location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/comments\/([a-z0-9]{1,10})(?:\/|$)/i),shell=document.querySelector('[data-rt-ui="archive-subreddit"]');
     if(!match || !shell || shell.dataset.rtSubreddit?.toLowerCase()!==match[1].toLowerCase() || input.postId!==match[2].toLowerCase())throw Error('Open the matching archived thread.');
-    for(const node of shell.querySelectorAll('shreddit-comment[data-rt-ui="archive-thread-comment"]'))if(node.getAttribute('postid')==='t3_'+input.postId && typeof node.updateChildren==='function')node.updateChildren();
+    const selector='shreddit-comment[data-rt-ui="archive-thread-comment"]';
+    let nodes;
+    if(input.ids===undefined)nodes=shell.querySelectorAll(selector);
+    else{
+      if(!Array.isArray(input.ids) || input.ids.length>100 || input.ids.some(id=>typeof id!=='string' || !/^t1_[a-z0-9]{1,32}$/i.test(id)))throw Error('Invalid comment IDs.');
+      nodes=input.ids.map(id=>document.getElementById(id)).filter(node=>node?.matches(selector) && shell.contains(node));
+    }
+    for(const node of nodes)if(node.getAttribute('postid')==='t3_'+input.postId && typeof node.updateChildren==='function')node.updateChildren();
     return {refreshed:true};
   }
   const emptySearchSelector='[data-testid="search-error-message"]';

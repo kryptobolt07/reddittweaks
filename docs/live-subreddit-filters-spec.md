@@ -113,5 +113,5 @@ While the same feed and filters remain mounted, native page appends evaluate the
 
 Released native cards leave a small shell in Reddit's feed. Released counts come from the shell markers, without a second collection of shell nodes. At most 200 community suggestions are retained from released cards. Feed chips release their resize observer and any queued frame when their rail closes or moves out of the native toolbar.
 
-Arctic Shift continuation keeps up to 400 matching archive cards and reports partial coverage when it reaches that limit. It retains up to 5,000 native IDs to deduplicate against the current Reddit listing.
+Arctic Shift continuation follows the archive cursor as the reader loads older posts. It keeps nearby cards mounted and holds the measured height of distant cards so scrolling back can reconstruct them from their records. It retains up to 5,000 native IDs to deduplicate against the current Reddit listing.
 

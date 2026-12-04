@@ -53,7 +53,7 @@
   // hundreds: 337 cards held ~300k detached nodes and the tab passed 2 GB (measured in Brave 2026-12-03). Keep at most 15
   // hidden posts in memory for instant small toggles; once past 15, release all hidden cards for GC and let Reddit reload
   // the feed cleanly via `component-reload` when filters change or clear.
-  const parkLimit = 15, maxReleasedCommunities = 200, maxArchiveContinuation = 400;
+  const parkLimit = 15, maxReleasedCommunities = 200;
   const revealNow = 40, revealPerFrame = 16;
   const nextFrame = fn => globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn,16);
   const cancelFrame = id => globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id);
@@ -1795,6 +1795,7 @@
       const state = this.archiveCont;
       if (!state) return;
       state.controller.abort();
+      state.cardWindow?.clear();
       state.gen++;
       state.root?.remove();
       this.archiveCont = null;
@@ -1887,14 +1888,11 @@
           for (const item of page.items || []) {
             const key = archivePostKey(item);
             if (!key || state.seen.has(key) || !matchesArchivePost(item,wanted,flair,nsfw)) continue;
-            if(state.items.length>=maxArchiveContinuation){state.limited=true;break;}
             state.seen.add(key);
             state.items.push(item);
             added++;
             pageAdded++;
           }
-          if(state.items.length>=maxArchiveContinuation && state.hasMore)state.limited=true;
-          if(state.limited)state.hasMore=false;
           if (pageAdded > 0) this.renderArchiveContinuation();
           if (added >= 15 || !state.hasMore) break;
         }
@@ -1914,21 +1912,26 @@
       if (!state) return;
       const viewType = this.currentViewType();
       state.list.dataset.rtViewType = viewType;
+      state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(state.list,state.cards);
       for (const item of state.items.slice(state.cards.size)) {
         const key = archivePostKey(item);
         if (!key || state.cards.has(key)) continue;
-        let card = null;
-        try { card = globalThis.RTPostDiscovery?.archiveCard?.(item,{viewType}); } catch { card = null; }
-        if (!card) {
+        const build = () => {
+          let card = null;
+          try { card = globalThis.RTPostDiscovery?.archiveCard?.(item,{viewType:this.currentViewType()}); } catch {}
+          if (card) return card;
           card = make('div','rt-native-card');
           card.dataset.rtUi = 'archive-item';
           card.dataset.fullname = key;
           const a = make('a','',item.title || item.body || key);
           a.href = item.permalink || '#';
           card.append(a);
-        }
+          return card;
+        };
+        const card = build();
         state.cards.set(key,card);
         state.list.append(card);
+        state.cardWindow?.track(card,key,build);
       }
       state.foot.replaceChildren();
       if (state.loading) {
@@ -1972,8 +1975,6 @@
         more.dataset.rtCommunityArchiveMore = '';
         more.addEventListener('click',() => this.loadMoreArchive());
         actions.append(more);
-      } else if (state.limited) {
-        state.foot.append(make('p','rt-community-state-body','Showing up to '+maxArchiveContinuation+' archived posts. Older posts may exist.'));
       } else if (state.stalled) {
         state.foot.append(make('p','rt-community-state-body','Arctic Shift stopped paging here; older posts may exist.'));
       } else {

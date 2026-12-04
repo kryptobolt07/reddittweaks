@@ -9,7 +9,7 @@
   const mediaMaxHeight='var(--rt-archive-media-max-height, max(300px, calc(100vh - (var(--shreddit-header-height, 56px) + 250px))))';
   // Keep downloadable archive media sources (especially MP4 fallbacks and gallery URLs) in memory
   // without putting silent MP4 URLs into shreddit-player markup.
-  const mediaSourcesMap=new WeakMap();
+  const mediaSourcesMap=new WeakMap(), gallerySetters=new WeakMap();
   function registerSources(node,entries){
     if(!node || !entries?.length)return;
     const prev=mediaSourcesMap.get(node) || [],seen=new Set(prev.map(item=>item.url)),merged=[...prev];
@@ -276,6 +276,7 @@
       });
       viewport.append(counter,prev,next,dots);
       root.append(viewport);
+      gallerySetters.set(root,setSlide);
       setSlide(0);
       if(collectedSources.length)registerSources(root,collectedSources);
       return root;
@@ -326,5 +327,107 @@
     for(let i=0;i<lines;i++){const line=doc.createElement(native?'faceplate-shimmer':'span');line.className='rt-skeleton-line skeleton-shimmer'+(native?'':' rt-skeleton-fallback');if(native)line.setAttribute('shape','pill');line.style.width=widths[i % widths.length]+'%';box.append(line);}
     return box;
   }
-  globalThis.RTArchiveView=Object.freeze({image,imageUrl,media,mediaSources,openLightbox,skeleton,videoUnavailable,hydrateBackdrops});
+  function archiveMediaState(node) {
+    const slides = Array.from(node.querySelectorAll('[data-rt-gallery-index]'), gallery => Number(gallery.dataset.rtGalleryIndex) || 0);
+    const reveals = Array.from(node.querySelectorAll('.rt-sensitive'), box => box.classList.contains('rt-revealed'));
+    return slides.some(Boolean) || reveals.some(Boolean) ? {slides, reveals} : null;
+  }
+  function restoreArchiveMediaState(node, value) {
+    if (!value || value.length > 4096) return;
+    let saved;
+    try { saved = JSON.parse(value); } catch { return; }
+    if (!Array.isArray(saved?.reveals) || !Array.isArray(saved.slides)) return;
+    node.querySelectorAll('.rt-sensitive').forEach((box, index) => {
+      if (!saved.reveals[index]) return;
+      box.classList.add('rt-revealed');
+      box.querySelector(':scope > .rt-sensitive-reveal')?.remove();
+    });
+    node.querySelectorAll('[data-rt-gallery-index]').forEach((gallery, index) => {
+      if (Number.isSafeInteger(saved.slides[index]) && saved.slides[index]>0) gallerySetters.get(gallery)?.(saved.slides[index]);
+    });
+  }
+  // Only the nearby archive rows need their native elements, markdown, and
+  // media. Each distant row takes up just its measured space until it returns.
+  function createScrollWindow(root, nodes, onChange) {
+    const doc = root.ownerDocument, win = doc.defaultView, Observer = win.IntersectionObserver;
+    if (!Observer) return null;
+    let entries = new WeakMap();
+    const gapAttr = 'data-rt-archive-gap';
+    const watch = (node, entry) => {
+      if (entries.has(node)) return;
+      entries.set(node, entry);
+      observer.observe(node);
+    };
+    const forget = node => {
+      if (!entries.delete(node)) return;
+      observer.unobserve(node);
+    };
+    const hasLivePlayer = node => {
+      for (const player of node.querySelectorAll('video, shreddit-player, shreddit-player-2')) {
+        const video = player.matches('video') ? player : player.shadowRoot?.querySelector('video') || player.querySelector('video');
+        if (video && !video.paused && !video.ended) return true;
+      }
+      return false;
+    };
+    const observer = new Observer(changes => {
+      if (!root.isConnected) return;
+      const swaps = [], changed = [];
+      const lightbox = doc.querySelector('[data-rt-ui="archive-lightbox"]');
+      for (const change of changes) {
+        const node = change.target;
+        const entry = entries.get(node);
+        if (!entry || !root.contains(node) || nodes.get(entry.key) !== node) {
+          forget(node);
+          continue;
+        }
+        if (node.hasAttribute(gapAttr)) {
+          if (change.isIntersecting) swaps.push({node, entry});
+          continue;
+        }
+        const height = change.boundingClientRect.height;
+        if (change.isIntersecting || height <= 0 || node.contains(doc.activeElement) ||
+            node.contains(doc.fullscreenElement) || node.contains(doc.pictureInPictureElement) ||
+            lightbox || entry.keep?.(node) || hasLivePlayer(node)) continue;
+        const style = win.getComputedStyle(node);
+        swaps.push({node, entry, height, margin: style.margin, media: archiveMediaState(node)});
+      }
+      // Measure every row before replacing any. An earlier swap may remove
+      // descendants that also received an intersection notification.
+      for (const {node, entry, height, margin, media} of swaps) {
+        if (!root.contains(node) || nodes.get(entry.key) !== node) continue;
+        let next;
+        if (height) {
+          next = doc.createElement('div');
+          next.className = node.className;
+          for (const name of ['data-fullname','data-rt-ui','slot']) {
+            if (node.hasAttribute(name)) next.setAttribute(name, node.getAttribute(name));
+          }
+          next.setAttribute(gapAttr, '');
+          if (media) next.dataset.rtArchiveMediaState = JSON.stringify(media);
+          next.setAttribute('aria-hidden', 'true');
+          next.style.boxSizing = 'border-box';
+          next.style.height = height + 'px';
+          if (margin) next.style.margin = margin;
+          entry.release?.(node);
+        } else {
+          next = entry.build(node);
+          if (!next) continue;
+          if (node.slot) next.slot = node.slot;
+          restoreArchiveMediaState(next, node.dataset.rtArchiveMediaState);
+        }
+        forget(node);
+        nodes.set(entry.key, next);
+        node.replaceWith(next);
+        watch(next, entry);
+        changed.push(next);
+      }
+      if (changed.length) onChange?.(changed);
+    }, {rootMargin: '1600px 0px'});
+    return {
+      track(node, key, build, {release, keep} = {}) { watch(node, {key, build, release, keep}); },
+      forget,
+      clear() { observer.disconnect(); entries = new WeakMap(); }
+    };
+  }
+  globalThis.RTArchiveView=Object.freeze({image,imageUrl,media,mediaSources,openLightbox,skeleton,videoUnavailable,hydrateBackdrops,createScrollWindow});
 })();

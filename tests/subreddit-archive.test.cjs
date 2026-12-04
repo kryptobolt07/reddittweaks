@@ -23,6 +23,7 @@ async function boot(opts){
   fixtures.set(W,null);
   const o={enabled:true,pages:null,owner:'me',meta:null,recents:null,...opts};
   if(o.matchMedia)W.matchMedia=o.matchMedia;
+  if(o.observeWith)W.IntersectionObserver=o.observeWith;
   for(const f of ['search-core.js','post-model.js','markdown-lite.js','archive-view.js','post-discovery.js','feed-filters.js','feed-sheet.js','subreddit-archive.js'])W.eval(fs.readFileSync('extension/'+f,'utf8'));
   const calls=[],store=o.recents || new Map();
   W.RTArchiveQuery={
@@ -50,21 +51,105 @@ const searchHtml='<header><reddit-search-large><input name="q"></reddit-search-l
 const search=async(ctx,text,{type,sort='new',t='all'}={})=>{const params=new ctx.W.URLSearchParams(ctx.W.location.search);type ||= params.get('type') || params.get('rt_tab') || 'posts';ctx.sa.unmount();ctx.doc.querySelector('shreddit-app').innerHTML=searchHtml;ctx.W.history.pushState({},'','/r/gone/search/?'+new ctx.W.URLSearchParams({q:text,type,sort,t}));ctx.sa.scan();await tick();};
 const resultIds=ctx=>[...ctx.doc.querySelectorAll('[data-rt-ui="archive-search-unit"]')].map(n=>n.dataset.fullname);
 
-test('archive feed caps retained matching records and stashes no strong card references',async()=>{
- const items=Array.from({length:430},(_,i)=>post('item'+i,1500000000-i,{postType:i%2?'video':'text'}));
- const ctx=await boot({pages:()=>[{items,hasMore:true,cursor:'next'}]});
+function archiveIntersections(){
+  const windows=[];
+  class Observer{
+    constructor(callback,options){this.callback=callback;this.options=options;this.targets=new Set();windows.push(this);}
+    observe(node){this.targets.add(node);}
+    unobserve(node){this.targets.delete(node);}
+    disconnect(){this.targets.clear();}
+  }
+  return {Observer,send(node,isIntersecting,height=100){
+    const window=windows.find(candidate=>candidate.targets.has(node) && candidate.options.rootMargin==='1600px 0px');
+    assert.ok(window,'the row is tracked by the archive scroll window');
+    window.callback([{target:node,isIntersecting,boundingClientRect:{height}}]);
+  }};
+}
+
+test('archive feed pages past 400, recycles distant cards, and restores them on scroll back',async()=>{
+ const io=archiveIntersections();
+ const pages=(options,call)=>[{items:Array.from({length:100},(_,i)=>post('item'+((call-1)*100+i),1500000000-call*100-i)),hasMore:call<6,cursor:call<6?String(call):null}];
+ const ctx=await boot({pages,observeWith:io.Observer});
  await open(ctx);
- const state=ctx.sa.current();
- assert.equal(state.items.length,400);
- assert.equal(state.seen.size,400);
- assert.equal(state.hasMore,false);
- assert.equal(state.limited,true);
- assert.equal(state.cards.size,25);
+ const state=ctx.sa.current(),first=state.cards.get('t3_item0');
+ const focused=first.querySelector('a');focused.focus();
+ io.send(first,false,192);
+ assert.equal(state.cards.get('t3_item0'),first,'keep the reader’s focused card');
+ focused.blur();
+ io.send(first,false,192);
+ const gap=state.cards.get('t3_item0');
+ assert.equal(first.isConnected,false);
+ assert.equal(gap.style.height,'192px');
+ assert.equal(gap.children.length,0);
+ for(let page=0;page<17;page++){ctx.sa.loadMore();await tick();}
+ assert.ok(state.items.length>400);
+ assert.ok(ctx.doc.querySelector('[data-fullname="t3_item410"] shreddit-post'));
+ assert.equal(state.cards.get('t3_item0'),gap,'paging preserves the gap');
+ ctx.sa.unmount();
+ assert.equal(state.stashedGaps.get('t3_item0').style.includes('192px'),true);
+ assert.equal(state.stashedCards.has('t3_item0'),false);
+ await open(ctx);
+ const returned=state.cards.get('t3_item0');
+ assert.equal(returned.style.height,'192px');
+ const requests=ctx.calls.length;
+ io.send(returned,true,192);
+ const restored=state.cards.get('t3_item0');
+ assert.notEqual(restored,first);
+ assert.match(restored.textContent,/Title item0/);
+ assert.equal(ctx.calls.length,requests);
+ const liveCards=state.cards.size;
  ctx.sa.unmount();
  assert.equal(state.cards.size,0);
- assert.equal(state.stashedCards.size,25);
+ assert.equal(state.stashedCards.size,liveCards);
  assert.equal(typeof state.stashedCards.values().next().value.deref,'function');
  assert.equal(ctx.sa.states.size,0);
+});
+
+test('recycling an archive gallery preserves the revealed content and displayed image',async()=>{
+ const io=archiveIntersections();
+ const ctx=await boot({observeWith:io.Observer,pages:()=>[{items:[post('gallery',1500000000,{postType:'gallery',spoiler:true,media:[
+   {kind:'image',url:'https://i.redd.it/syntheticfirst.png'},{kind:'image',url:'https://i.redd.it/syntheticsecond.png'}
+ ]})],hasMore:false}]});
+ await open(ctx);
+ const state=ctx.sa.current(),card=state.cards.get('t3_gallery');
+ const gallery=card.querySelector('[data-rt-gallery-index]');
+ gallery.closest('.rt-sensitive').querySelector('.rt-sensitive-reveal').click();
+ gallery.querySelector('[data-rt-gallery-nav="next"]').click();
+ assert.equal(card.querySelector('[data-rt-gallery-index]').dataset.rtGalleryIndex,'1');
+ io.send(card,false,180);
+ const gap=state.cards.get('t3_gallery');
+ io.send(gap,true,180);
+ const restored=state.cards.get('t3_gallery');
+ assert.ok(restored.querySelector('[data-rt-gallery-index]').closest('.rt-sensitive.rt-revealed'));
+ assert.equal(restored.querySelector('[data-rt-gallery-index]').dataset.rtGalleryIndex,'1');
+});
+
+test('archived thread pages past 1,000 and scrolling back recreates an expanded reply branch',async()=>{
+ const io=archiveIntersections();
+ let page=0;
+ const ctx=await boot({url:'https://www.reddit.com/r/gone/comments/abc12/title/',observeWith:io.Observer,
+   archive:async message=>{
+     if(message.action==='archive-ids')return {posts:[post('abc12',1500000000)]};
+     page++;
+     const items=Array.from({length:100},(_,i)=>comment('c'+((page-1)*100+i),1500000000-page*100-i,{linkId:'abc12',parentId:'t3_abc12'}));
+     if(page===1){items[0].score=999;items[1].parentId='t1_c0';}
+     return {posts:items,hasMore:page<11,cursor:page<11?String(page):null};
+   }});
+ await tick();
+ const {sa}=ctx,state=sa.threadState;
+ const branch=state.nodes.get('t1_c0');
+ assert.ok(branch.querySelector('#t1_c1'));
+ branch.querySelector('#t1_c1').setAttribute('collapsed','');
+ io.send(branch,false,160);
+ const gap=state.nodes.get('t1_c0');
+ assert.equal(branch.isConnected,false);
+ assert.equal(state.nodes.has('t1_c1'),false);
+ for(let step=0;step<10;step++)await sa.loadThread({more:true});
+ assert.equal(state.items.length,1100);
+ assert.equal(state.hasMore,false);
+ io.send(gap,true,160);
+ assert.ok(state.nodes.get('t1_c0').querySelector('#t1_c1[collapsed]'));
+ assert.equal(ctx.doc.querySelectorAll('#t1_c0').length,1);
 });
 
 test('archive threads build only placed comments and parse each custom tag prototype once',async()=>{
@@ -1018,4 +1103,21 @@ test('an archived reply that arrives before its parent waits for it instead of s
   assert.equal(topIds().includes('t1_reply'),false);
   assert.equal(ctx.doc.getElementById('t1_reply')?.parentElement?.id,'t1_parent','placed under its parent once it arrives');
   ctx.sa.destroy();ctx.W.close();
+});
+
+test('archive search pages past 400 and restores a recycled row without fetching it again',async()=>{
+  const io=archiveIntersections();
+  const ctx=await boot({url:'https://www.reddit.com/r/gone/search/?q=title&type=posts&sort=new',html:searchHtml,observeWith:io.Observer,
+    pages:(_options,call)=>[{items:Array.from({length:100},(_,i)=>post('hit'+((call-1)*100+i),1500000000-call*100-i)),hasMore:call<5,cursor:call<5?String(call):null}]});
+  await tick();
+  const state=ctx.sa.searchState(),first=state.cards.get('t3_hit0');
+  io.send(first,false,120);
+  const gap=state.cards.get('t3_hit0');
+  for(let i=0;i<4;i++){ctx.sa.loadMoreSearch();await tick();}
+  assert.equal(state.items.length,500);
+  assert.ok(ctx.doc.querySelector('[data-fullname="t3_hit450"]'));
+  const count=ctx.calls.length;
+  io.send(gap,true,120);
+  assert.match(state.cards.get('t3_hit0').textContent,/Title hit0/);
+  assert.equal(ctx.calls.length,count);
 });

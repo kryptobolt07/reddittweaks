@@ -1225,3 +1225,24 @@ test('Arctic Shift continuation continues before oldest New post, deduplicates, 
  assert.equal(D.querySelector('[data-rt-ui="community-archive-continuation"]'),null);
  assert.equal(abortedSignal?.aborted,true);
 });
+
+test('older archived posts can continue past 400 matching results',async t=>{
+ const {D,W,controller}=setup(t,'/r/Example/new/?rt_type=video',sortedFeed());
+ let page=0;
+ W.RTArchiveQuery={async *search(){
+   const count=++page;
+   yield {items:Array.from({length:100},(_,i)=>{
+     const id='older'+((count-1)*100+i);
+     return {id,fullname:'t3_'+id,kind:'post',subreddit:'Example',title:id,postType:'video',created:1500000000-count*100-i,permalink:'/r/Example/comments/'+id+'/'};
+   }),hasMore:count<5,cursor:count<5?String(count):null};
+ }};
+ controller.setArchiveEnabled(true);
+ D.querySelector('[slot=load-after]').outerHTML='<faceplate-batch></faceplate-batch>';
+ controller.refresh();
+ D.querySelector('[data-rt-community-archive]').click();
+ await flush();
+ for(let i=0;i<4;i++)await controller.loadMoreArchive();
+ assert.equal(controller.archiveCont.items.length,500);
+ assert.ok(controller.archiveCont.root.querySelector('[data-fullname="t3_older499"]'));
+ assert.match(controller.archiveCont.foot.textContent,/End of what Arctic Shift returned/);
+});
