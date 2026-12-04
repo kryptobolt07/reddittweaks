@@ -272,4 +272,7 @@
     await inFlight;
   }
   globalThis.RCSNativeLabels=Object.freeze({update,clear,mutations,invalidate,queue,prune});
+  for(const name of ['rcs-native-identities-start','rcs-native-identities-clear']){
+    document.addEventListener(name,()=>{boundPayload='';});
+  }
 })();
