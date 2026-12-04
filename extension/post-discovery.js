@@ -92,7 +92,7 @@
       const cancel=()=>{document.dispatchEvent(new CustomEvent('rt-post-request',{detail:JSON.stringify({channel,id,action:'cancel'})}));finish(Error('Post request cancelled.'));};
       const receive=event=>{let response;try{response=JSON.parse(event.detail);}catch{return;}if(response.channel!==channel || response.id!==id)return;finish(response.ok?null:Error(response.error || 'Public posts could not be loaded.'),response);};
       document.addEventListener('rt-post-response',receive);signal?.addEventListener('abort',cancel,{once:true});
-      timer=setTimeout(()=>{document.dispatchEvent(new CustomEvent('rt-post-request',{detail:JSON.stringify({channel,id,action:'cancel'})}));finish(Error('Public posts took too long to load. Try again.'));},parameters.action==='removal-public' || parameters.action==='removal-public-profile' || parameters.action==='blocked-probe' || parameters.action==='blocked-profile-page' || parameters.action==='blocked-thread-items' || parameters.action==='render-card' && parameters.anonymous || parameters.action==='profile' && (parameters.stream==='public' || parameters.kind!=='comment')?27000:12000);
+      timer=setTimeout(()=>{document.dispatchEvent(new CustomEvent('rt-post-request',{detail:JSON.stringify({channel,id,action:'cancel'})}));finish(Error('Public posts took too long to load. Try again.'));},parameters.action==='removal-public' || parameters.action==='removal-public-profile' || parameters.action==='blocked-probe' || parameters.action==='blocked-profile-page' || parameters.action==='blocked-thread-items' || (parameters.action==='render-card' || parameters.action==='status') && parameters.anonymous || parameters.action==='profile' && (parameters.stream==='public' || parameters.kind!=='comment')?27000:12000);
       if(signal?.aborted){cancel();return;}
       document.dispatchEvent(new CustomEvent('rt-post-request',{detail:JSON.stringify({channel,id,...parameters})}));
     });
@@ -504,14 +504,23 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
         // Reddit still owns this placeholder and may restore its detached node.
         // Retire both without removing a slot from its virtualization stack.
         slot.dataset.rtRetired='true';node.dataset.rtRetired='true';node.replaceChildren();node.hidden=true;
-      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.sectionFilters=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
+      }else node.remove();}this.virtualNodes=new Map();this.virtualSlots=new WeakMap();if(undo){this.loading?.remove();this.host?.remove();this.rtChips?.remove();}this.loading=null;this.host=null;this.feed=null;this.context=null;this.live=new Map();this.commentOrigins=new Map();this.archived=new Map();if(undo)this.nodes.clear();else this.nodes=new Map();this.after=this.before=null;this.loaded=false;this.archiveLoaded=false;this.moreReddit=this.moreArchive=false;this.sourceErrors={};this.sourceNotices={};for(const entry of this.sourceRetries?.values() || [])clearTimeout(entry.timer);this.sourceRetries=new Map();this.metadataPending=0;this.recoveryChecked=new Set();this.recoveryActive=false;this.detailRecoveryStarted=false;this.busy=false;this.archiveBusy=false;this.initialPrefetchDone=false;this.sourcePending=new Set();this.sourceFrontiers=new Map();this.sourceStartedAt=new Map();this.nativeSeenAt=new WeakMap();this.initialNative=new WeakSet();clearTimeout(this.gateTimer);this.gateTimer=null;this.gateAt=Infinity;this.redditRun=null;this.archiveRun=null;this.verifyQueue=[];this.verifyQueued=new Set();this.verifyRetry=[];this.verifyInFlight=null;this.recoveredKeys=new Set();this.mountSeen=null;this.verifyActive=false;this.pages=0;this.afterByKind={};this.beforeByKind={};this.redMore={};this.archiveMore={};this.renderedPosts=[];this.summaryCounts=null;this.archiveSig=undefined;this.rtChips=null;this.sectionFilters=null;this.rtSearch=null;this.rtAgg=null;this.rtMenu=null;}
     // Leaving a profile parks its whole discovery state with its feed element.
     // Reddit keeps that element (cards included) and puts it back on Back with
     // its own scroll restore, so nothing is removed, copied or re-inserted:
     // work stops, every change stays in the retained feed, and the state is
     // adopted again when that feed returns. Up to parkLimit profiles are kept;
     // older ones are torn down properly.
-    viewState(){const state={};for(const key of Object.keys(this))if(!sharedKeys.has(key))state[key]=this[key];state.nodes=new Map(this.nodes);return state;}
+    viewState(){
+      const state={};for(const key of Object.keys(this))if(!sharedKeys.has(key))state[key]=this[key];
+      state.nodes=new Map(this.nodes);
+      if(this.verifyInFlight){
+        state.verifyQueue=[...this.verifyInFlight,...this.verifyQueue];
+        state.verifyQueued=new Set(state.verifyQueue.map(post=>post.fullname));
+        state.verifyInFlight=null;
+      }
+      return state;
+    }
     // Only a view Reddit has taken out of the page is parked; anything still
     // displayed is torn down as before.
     parkable(){return (this.context?.view!=='search' || this.blockedProfile) && Boolean(this.settings.postDiscovery && !this.settingsError && this.context?.kind==='profile' && this.feed && !this.feed.isConnected && location.hostname!=='old.reddit.com');}
@@ -519,7 +528,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
     // loaded and move the same rendered cards into the new feed.
     carryOver(state){
       if(!state || state.archiveOnly!==this.archiveOnly || state.blockedProfile!==this.blockedProfile)return false;
-      for(const name of ['live','archived','commentOrigins','nodes','publishedCards','replyContexts','replyAuthors','replyArchiveChecked','sourceFrontiers','sourceErrors','recoveryChecked','activityFilter','postStatuses','archiveSig','loaded','archiveLoaded','pages','moreReddit','moreArchive','initialPrefetchDone','afterByKind','beforeByKind','redMore','archiveMore','recoveredKeys','verifyRetry','blockedUseSearch','blockedListed'])if(name in state)this[name]=state[name];
+      for(const name of ['live','archived','commentOrigins','nodes','publishedCards','replyContexts','replyAuthors','replyArchiveChecked','sourceFrontiers','sourceErrors','recoveryChecked','activityFilter','postStatuses','archiveSig','loaded','archiveLoaded','pages','moreReddit','moreArchive','initialPrefetchDone','afterByKind','beforeByKind','redMore','archiveMore','recoveredKeys','verifyQueue','verifyQueued','verifyRetry','blockedUseSearch','blockedListed'])if(name in state)this[name]=state[name];
       for(const node of this.nodes.values()){node.classList.remove('rt-native-enter','rt-native-inserted');if(['loading','queued'].includes(node.dataset.rtNativeState))node.dataset.rtNativeState='idle';this.results.append(node);}
       const generation=this.generation;queueMicrotask(()=>this.resumeWork(generation,new Set(state.sourcePending || []),state.sourceRetries || new Map(),false));
       return true;
@@ -968,7 +977,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       if(context?.view==='list-tab'){if(this.context)this.leaveProfile({always:!this.context.section});const feed=pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null;this.listTab={feed,path:location.pathname+location.search,user:context.username.toLowerCase(),since:0};this.syncListFilters(feed);return;}
       this.listTab=null;this.listFilters?.leave();this.listFilters?.sweep();
       if(!this.isSearch() && this.settings.postDiscovery && (context?.kind==='post' || context?.kind!=='profile' && !/^\/user\//i.test(location.pathname)) && this.presentedProfileVisible()){this.profileOverlay=true;return;}
-      if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;this.resumeOwnList();if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();}
+      if((this.profileOverlay || this.profileTransition) && context?.key===this.context?.key){this.profileOverlay=false;this.profileTransition=false;this.resumeOwnList();if(!this.nativeBatch.active)for(const node of this.nodes.values())if(node.dataset.rtNativeState==='loading')node.dataset.rtNativeState='idle';for(const node of this.activeProfileBatch?.nodes || [])if(node.dataset.rtNativeState==='idle')this.queueNative(node);this.settleProfileBatch();this.pumpVerification();}
       // Post pages belong to the thread module when it is loaded; it follows the URL
       // alone, so restoration works however the post was opened.
       if((!this.settings.postDiscovery && !this.settingsError) || context?.view==='search' && ((!context.list && (this.settings.archiveDiscovery && !globalThis.RTArchiveQuery?.search)) || !globalThis.RTFeedFilters || !globalThis.RCSCore?.parseQuery) || !context || context.kind==='post' && globalThis.RTThreadRestore || location.hostname==='old.reddit.com'){
@@ -2741,7 +2750,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       this.nativeBatch.queue=this.nativeBatch.queue.filter(node=>{
         const post=this.postMetadata.get(node.dataset.key);
         if(post && this.eligibleProfilePost(post,node))return true;
-        node.dataset.rtNativeState='idle';delete node.dataset.rtQualify;return false;
+        node.dataset.rtNativeState='idle';return false;
       });
     }
     setActivityFilter(value,close){
@@ -2749,7 +2758,11 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       this.withFilterViewport(()=>{
         this.activityFilter=value;
         this.updateFilterBatch();
-        if(value!=='all' && !this.archiveOnly)this.verifyArchiveStatuses([...this.archived.values()].filter(post=>post.source==='arctic-shift'));
+        if(this.checkArchiveStatusInFilter())this.verifyArchiveStatuses(this.archived.values());
+        else{
+          this.verifyQueue.length=0;this.verifyQueued.clear();this.verifyRetry=[];
+          this.clearSourceRetries(key=>key==='verify');
+        }
         this.syncActivityPresentation();this.ensureActivityMenu();this.render({reuseCards:true});close();
         this.ensureActivityArchive();this.ensureBlockedHidden();if(this.batchedProfile)this.advanceProfileBatch(true);
       });
@@ -3112,13 +3125,12 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       if(!this.filterMatch(post,{hydrate:this.isSearch()}))return false;
       if(this.activityFilter!=='deleted')return true;
       const status=this.verifiedStatus(post,node?.querySelector('shreddit-post,shreddit-profile-comment'));
-      // The archive supplies candidates, never proof of current deletion. Avoid
-      // spending the Deleted card budget on known available search results.
-      return ['deleted','removed'].includes(status) || status!=='available' && post.source==='arctic-shift';
+      // Only Reddit-proven deletions or removals qualify for a Deleted card.
+      return ['deleted','removed'].includes(status);
     }
-    omitAvailableArchiveCard(post,node){
-      if(this.activityFilter!=='deleted' || post.source!=='arctic-shift')return false;
-      return this.verifiedStatus(post,node?.querySelector('shreddit-post,shreddit-profile-comment'))==='available';
+    omitArchiveCard(post,node){
+      return this.activityFilter==='deleted' && post.source==='arctic-shift' &&
+        !['deleted','removed'].includes(this.verifiedStatus(post,node?.querySelector('shreddit-post,shreddit-profile-comment')));
     }
     matchesActivity(post,node,visible=this.visibleIds()){
       if(!this.filterMatch(post))return false;if(this.activityFilter==='all')return true;const status=this.verifiedStatus(post,node?.matches?.('shreddit-post,shreddit-profile-comment')?node:node?.querySelector('shreddit-post,shreddit-profile-comment'));
@@ -3166,6 +3178,13 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
         if(!activity && !rt){if(this.filteredNative.has(node)){const hidden=this.filteredNative.get(node);node.hidden=hidden;if(original!==node)original.hidden=hidden;this.filteredNative.delete(node);}node.removeAttribute('data-rt-filter-hidden');node.removeAttribute('data-rt-activity-match');if(original!==node){original.removeAttribute('data-rt-filter-hidden');original.removeAttribute('data-rt-activity-match');}continue;}if(!this.filteredNative.has(node))this.filteredNative.set(node,node.hidden);
         // Old replaces the feed with the archive's list; date, type and subreddit hide what does not match.
         let hidden=activity && (this.activityFilter==='hidden' || !['deleted','removed'].includes(this.verifiedStatus(post,native)));if(!hidden && rt)hidden=old || !predicate(this.nativeItem(native,entry));
+        if(!hidden && this.activityFilter==='deleted' && native && !this.nativeDecorations.has(native)){
+          const key=kind==='comment'?entry.fullname:entry.fullname?.replace(/^t3_/,'');
+          const archived=this.archived.get(key);
+          if(archived?.source==='arctic-shift' && archived.fullname===entry.fullname && archived.author.toLowerCase()===this.context.username.toLowerCase()){
+            this.nativeDecorations.set(native,true);this.decorateNative(archived,native);
+          }
+        }
         if(node.hidden!==hidden)node.hidden=hidden;node.toggleAttribute('data-rt-filter-hidden',hidden);node.toggleAttribute('data-rt-activity-match',activity && !hidden);if(original!==node){original.toggleAttribute('data-rt-filter-hidden',hidden);original.toggleAttribute('data-rt-activity-match',activity && !hidden);}}
       if(rt && !activity && !old)this.releaseHiddenNative(entries);
     }
@@ -3368,13 +3387,13 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       for(const post of this.renderedPosts || []){
         const node=this.nodes.get(itemKey(post));if(!node)continue;
         const slot=this.feedSlot(node),virtualized=slot!==node;
-        if(!virtualized && this.omitAvailableArchiveCard(post,node) && !this.activeProfileBatch?.nodes.includes(node)){
+        if(!virtualized && this.omitArchiveCard(post,node) && !this.activeProfileBatch?.nodes.includes(node)){
           this.dropCard(itemKey(post));this.publishedCards.delete(itemKey(post));continue;
         }
         const pendingDuplicate=this.publishedCards.has(itemKey(post)) && (entriesByName.get(post.fullname) || []).some(entry=>entry.node.hasAttribute('data-rt-order-pending'));
         const duplicate=visible.has(post.fullname) && !pendingDuplicate && !oldMode,older=this.activityFilter!=='deleted' && !duplicate && !this.publishedCards.has(itemKey(post)) && (sort==='top'?post.score:post.created)<horizon;
-        const staged=this.batchedProfile && (!this.publishedCards.has(itemKey(post)) || !['ready','failed'].includes(node.dataset.rtNativeState));const matches=this.matchesActivity(post,node,visible),qualify=this.activityFilter==='deleted' && !duplicate && !older && !staged && post.source==='arctic-shift' && this.eligibleProfilePost(post,node) && !matches && node.dataset.rtNativeState==='idle' && this.nativeBatch.queue.length<24;const hide=duplicate || older || staged || !matches;if(node.hidden!==hide)node.hidden=hide;
-        if(qualify){node.dataset.rtQualify='true';this.queueNative(node);}const deferral=older?'older':'';if(node.getAttribute('data-deferred')!==deferral)node.setAttribute('data-deferred',deferral);
+        const staged=this.batchedProfile && (!this.publishedCards.has(itemKey(post)) || !['ready','failed'].includes(node.dataset.rtNativeState));const matches=this.matchesActivity(post,node,visible),hide=duplicate || older || staged || !matches;if(node.hidden!==hide)node.hidden=hide;
+        const deferral=older?'older':'';if(node.getAttribute('data-deferred')!==deferral)node.setAttribute('data-deferred',deferral);
         if(virtualized && slot.hidden!==node.hidden)slot.hidden=node.hidden;
         if(node.hidden){if(duplicate){const entry=entriesByName.get(post.fullname)?.[0],original=this.virtualOriginal(entry?.node),native=original?.matches('shreddit-post,shreddit-profile-comment')?original:original?.querySelector('shreddit-post,shreddit-profile-comment');if(native){const archive=this.archived.get(itemKey(post)),status=this.verifiedStatus(post,native),owned=archive?.source==='arctic-shift' && archive.fullname===post.fullname && archive.author.toLowerCase()===this.context.username.toLowerCase();if(owned && ['deleted','removed'].includes(status) || this.recoverBody(post,native)){this.nativeDecorations.set(native,true);this.decorateNative(post,native);}}}this.nativeObserver?.unobserve(node);if(older)deferred++;if(!virtualized && !this.publishedCards.has(itemKey(post)) && node.parentElement!==this.results)this.results.append(node);continue;}
         count++;
@@ -3560,9 +3579,12 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
     // Refresh forgets every stored status: a re-approved or restored item must not
     // keep a stale Removed or Deleted cue. Cards re-read their own markup, and
     // archive candidates are verified again where their status matters.
+    checkArchiveStatusInFilter(){
+      return this.activityFilter==='deleted' || this.activityFilter==='hidden' && !this.archiveOnly;
+    }
     refreshStatuses(){
       this.postStatuses.clear();
-      if(this.activityFilter!=='all' && !this.archiveOnly)this.verifyArchiveStatuses([...this.archived.values()].filter(post=>post.source==='arctic-shift'),{force:true});
+      if(this.checkArchiveStatusInFilter())this.verifyArchiveStatuses(this.archived.values(),{force:true});
     }
     // Archive snapshots are candidates; Reddit's own evidence decides their
     // current status. One queue serves every page. Batches use 25 IDs while the
@@ -3570,32 +3592,50 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
     // (published as each pair finishes) once it reports per-card fallback.
     verifyArchiveStatuses(page,{force=false}={}){
       // Refresh re-checks known items; continuation pages skip them.
-      for(const post of page)if((force || !this.postStatuses.has(post.fullname)) && !this.verifyQueued.has(post.fullname)){this.verifyQueued.add(post.fullname);this.verifyQueue.push(post);}
+      for(const post of page)if(post.source==='arctic-shift' && (force || !this.postStatuses.has(post.fullname)) && !this.verifyQueued.has(post.fullname) && !this.verifyInFlight?.some(pending=>pending.fullname===post.fullname)){this.verifyQueued.add(post.fullname);this.verifyQueue.push(post);}
       return this.pumpVerification();
     }
     async pumpVerification(){
-      if(this.verifyActive || !this.verifyQueue.length || this.context?.kind!=='profile')return;
+      if(this.verifyActive || !this.verifyQueue.length || this.context?.kind!=='profile' || !this.checkArchiveStatusInFilter())return;
       const generation=this.generation,context=this.context,current=()=>generation===this.generation && pageRoute()?.key===context.key && this.host?.isConnected;
       this.verifyActive=true;this.metadataPending++;this.updateProfileLoading();const unresolved=new Set();
       try{
-        while(this.verifyQueue.length && current()){
-          const kind=this.verifyQueue[0].kind==='comment'?'comment':'post',size=this.statusBatch || profileBatchSize,batch=[];
+        while(this.verifyQueue.length && current() && this.checkArchiveStatusInFilter()){
+          const nativeOnly=this.activityFilter==='deleted',anonymous=nativeOnly && this.blockedProfile && signedOutReads();
+          const kind=this.verifyQueue[0].kind==='comment'?'comment':'post',size=nativeOnly || anonymous?2:(this.statusBatch || profileBatchSize),batch=[];
           while(batch.length<size && this.verifyQueue.length && (this.verifyQueue[0].kind==='comment'?'comment':'post')===kind){const next=this.verifyQueue.shift();this.verifyQueued.delete(next.fullname);batch.push(next);}
+          this.verifyInFlight=batch;
           let result;
-          try{result=await this.request({action:'status',username:context.username,kind,ids:batch.map(p=>p.id)});}
-          catch(error){if(!current())return;
+          try{result=await this.request({action:'status',username:context.username,kind,ids:batch.map(p=>p.id),...(nativeOnly?{nativeOnly:true}:{}),...(anonymous?{anonymous:true}:{})});}
+          catch(error){
+            if(!current())return;
+            this.verifyInFlight=null;
+            if(!this.checkArchiveStatusInFilter())return;
             // A busy Reddit is retried quietly; the batch goes back in the queue.
-            if(this.transientFailure(error,'reddit') && this.scheduleSourceRetry('verify',error,'reddit')){this.verifyRetry.push(...batch);continue;}
+            if(this.transientFailure(error,'reddit') && this.scheduleSourceRetry('verify',error,'reddit')){this.verifyRetry.push(...batch);return;}
             unresolved.add(kind);this.sourceErrors['metadata-'+kind]='Some archive items have unverified current Reddit status.';this.summarize();continue;}
-          this.clearSourceRetries(name=>name==='verify');
           if(!current())return;
+          this.verifyInFlight=null;
+          if(!this.checkArchiveStatusInFilter())return;
+          this.clearSourceRetries(name=>name==='verify');
           this.statusBatch=result.via==='info'?profileBatchSize:2;
           const requested=new Map(batch.map(p=>[p.fullname,p])),verified=new Set();
           for(const evidence of result.statuses || []){const post=requested.get(evidence.fullname);if(!post || !['available','deleted','removed'].includes(evidence.status))continue;verified.add(post.fullname);this.postStatuses.set(post.fullname,evidence.status);if(evidence.over18 || evidence.spoiler)this.archived.set(itemKey(post),{...this.archived.get(itemKey(post)),over18:post.over18 || evidence.over18===true,spoiler:post.spoiler || evidence.spoiler===true});}
           if(verified.size<batch.length){unresolved.add(kind);this.sourceErrors['metadata-'+kind]='Some archive items have unverified current Reddit status.';}else if(!unresolved.has(kind))delete this.sourceErrors['metadata-'+kind];
           this.render();
         }
-      }finally{if(generation===this.generation){this.verifyActive=false;this.metadataPending--;if(current()){this.updateProfileLoading();this.updateActivityEmptyState();if(this.activityFilter==='deleted' && this.batchedProfile)this.advanceProfileBatch();}}}
+      }finally{
+        if(generation===this.generation){
+          const interrupted=this.verifyInFlight;this.verifyInFlight=null;
+          if(interrupted && this.checkArchiveStatusInFilter()){
+            const retry=interrupted.filter(post=>!this.verifyQueued.has(post.fullname));
+            this.verifyQueue.unshift(...retry);
+            for(const post of retry)this.verifyQueued.add(post.fullname);
+          }
+          this.verifyActive=false;this.metadataPending--;
+          if(current()){this.updateProfileLoading();this.updateActivityEmptyState();if(this.activityFilter==='deleted' && this.batchedProfile)this.advanceProfileBatch();}
+        }
+      }
     }
     loadArchive(options){
       if(this.isOwnList())return;
@@ -3632,10 +3672,11 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
             this.beforeByKind[kind]=result.before;this.archiveMore[kind]=Boolean(result.hasMore && !result.cursorStalled);
             // Old reads oldest first: remember how far up each kind's stream has come (all the way once it ends).
             if(this.oldSort()){const top=page.reduce((max,p)=>Math.max(max,Number(p.created) || 0),-Infinity);this.oldCeiling.set(kind,this.archiveMore[kind]?Math.max(this.oldCeiling.get(kind) ?? -Infinity,top):Infinity);}this.archiveLoaded=true;this.moreArchive=Object.values(this.archiveMore).some(Boolean);this.noteSourcePage('archive-'+kind,page,this.archiveMore[kind]);
-            delete this.sourceErrors['archive-'+kind];this.clearSourceRetries(key=>key==='archive-'+kind);this.render();
-            // All activity renders these cards, and rendering proves their status, so a
-            // separate check would fetch each card twice. Hidden/Deleted need status first.
-            if(page.length && !this.archiveOnly && this.activityFilter!=='all')this.verifyArchiveStatuses(page,{force:!more});
+            delete this.sourceErrors['archive-'+kind];this.clearSourceRetries(key=>key==='archive-'+kind);
+            // Hidden and Deleted check eligibility before card rendering. All
+            // activity gets status from the cards as they become visible.
+            if(page.length && this.checkArchiveStatusInFilter())this.verifyArchiveStatuses(page,{force:!more});
+            this.render();
             if(result.cursorStalled){this.sourceErrors['archive-'+kind]='Archive pagination stopped at an ambiguous timestamp. History is incomplete.';warnings.push(this.sourceErrors['archive-'+kind]);}
           }catch(error){if(!current())return;this.archiveMore[kind]=false;this.noteSourcePage('archive-'+kind,[],false);if(this.scheduleSourceRetry('archive-'+kind,error,'archive'))return;this.sourceErrors['archive-'+kind]=error.message;warnings.push(error.message);}
           finally{if(current()){this.sourcePending.delete('archive-'+kind);this.sourceStartedAt.delete('archive-'+kind);}}
@@ -3679,6 +3720,11 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
     // Advance every provider that has a stream at the shared frontier (the
     // shallowest pending boundary). A busy provider never blocks the other.
     loadMore(){
+      if(this.activityFilter==='deleted' && this.settings.archiveDiscovery){
+        if(!this.moreArchive || this.archiveBusy || this.verifyQueue.length>=profileBatchSize || this.sourceRetries.get('verify')?.timer)return;
+        if(this.batchedProfile)this.forceProfileBatch=true;
+        return this.loadArchive({more:true});
+      }
       if(this.isSearch()){
         if(this.searchParsed.invalid)return;
         const reddit=this.moreReddit && this.clientSearchOn() && !this.busy,archive=this.moreArchive && !this.archiveBusy;
@@ -3687,11 +3733,6 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       }
       if(this.batchedProfile)this.forceProfileBatch=true;
       if(this.oldSort()){if(!this.moreArchive || this.archiveBusy)return;return this.loadArchive({more:true});}
-      if(this.activityFilter==='deleted' && this.settings.archiveDiscovery){
-        // Keep at most one archive page of unchecked Deleted candidates ahead.
-        if(!this.moreArchive || this.archiveBusy || this.verifyQueue.length>=profileBatchSize)return;
-        return this.loadArchive({more:true});
-      }
       const floor=this.publicationFloor(),ordered=this.context.sort==='new';
       const atFrontier=(key,more)=>Boolean(more) && (!ordered || (this.sourceFrontiers.get(key)?.floor ?? Infinity)>=floor);
       const archive=this.moreArchive && this.kinds().some(kind=>atFrontier('archive-'+kind,this.archiveMore[kind]));
@@ -3743,10 +3784,28 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       const oldCeiling=this.oldSort()?Math.min(...this.kinds().map(kind=>this.oldCeiling?.get(kind) ?? -Infinity)):Infinity;
       // Hot and Top keep Reddit's ranking: archive items only add to the views that merge the archive.
       const mergesArchive=this.context.sort==='new' || this.freeMerge() || this.activityFilter!=='all' || this.archiveOnly;
-      const archivedForView=mergesArchive?[...this.archived.values()]:[...this.archived.values()].filter(post=>this.live.has(itemKey(post)) || this.live.has(post.fullname));
-      const posts=this.oldSort()?M.mergePosts([],[...this.archived.values()].filter(post=>(Number(post.created) || 0)<=oldCeiling),{username:this.context.username,visibleIds:[],sort:'new'}).reverse():M.mergePosts(this.isSearch() && !this.clientSearchOn()?[]:[...this.live.values()],archivedForView,{username:this.context.username,visibleIds:this.visibleIds(),sort:this.effectiveSort(),range:this.isSearch()?'all':this.context.range});
-      for(const post of posts){const key=itemKey(post),previous=this.nodes.get(key);if(!previous && this.omitAvailableArchiveCard(post))continue;this.postMetadata.set(key,post);if(post.subredditIcon)globalThis.RTCommunityIcons?.prime?.(post.subreddit,post.subredditIcon);if(previous){if(!reuseCards && previous.dataset.rtArchiveFallback==='true')this.renderArchivedNative(post,previous);if(previous.dataset.rtNativeState==='ready')this.decorateNative(post,previous);continue;}const node=this.card(post);this.results.append(node);this.nodes.set(key,node);}
-      this.renderedPosts=posts;
+      const archivedForView=[];
+      for(const archived of this.archived.values()){
+        const key=itemKey(archived),mergedWithLive=this.live.has(key) || this.live.has(archived.fullname);
+        if(mergedWithLive || mergesArchive && (this.nodes.has(key) || !this.omitArchiveCard(archived)))archivedForView.push(archived);
+      }
+      const posts=this.oldSort()?M.mergePosts([],archivedForView.filter(post=>(Number(post.created) || 0)<=oldCeiling),{username:this.context.username,visibleIds:[],sort:'new'}).reverse():M.mergePosts(this.isSearch() && !this.clientSearchOn()?[]:[...this.live.values()],archivedForView,{username:this.context.username,visibleIds:this.visibleIds(),sort:this.effectiveSort(),range:this.isSearch()?'all':this.context.range});
+      this.renderedPosts=[];
+      for(const post of posts){
+        const key=itemKey(post),previous=this.nodes.get(key);
+        if(this.omitArchiveCard(post,previous) && (!previous || this.feedSlot(previous)===previous && !this.activeProfileBatch?.nodes.includes(previous))){
+          if(previous){this.dropCard(key);this.publishedCards.delete(key);}
+          continue;
+        }
+        this.renderedPosts.push(post);this.postMetadata.set(key,post);
+        if(post.subredditIcon)globalThis.RTCommunityIcons?.prime?.(post.subreddit,post.subredditIcon);
+        if(previous){
+          if(!reuseCards && previous.dataset.rtArchiveFallback==='true')this.renderArchivedNative(post,previous);
+          if(previous.dataset.rtNativeState==='ready')this.decorateNative(post,previous);
+        }else{
+          const node=this.card(post);this.results.append(node);this.nodes.set(key,node);
+        }
+      }
       this.deduplicate();this.more.hidden=!this.hasMoreProfile();
       this.summarize();this.updateProfileLoading();this.updateActivityEmptyState();if(this.activeProfileBatch)this.settleProfileBatch();if(this.batchedProfile)this.advanceProfileBatch(this.forceProfileBatch===true);this.forceProfileBatch=false;
       });
@@ -4281,7 +4340,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       if(probes.size>50)probes.delete(probes.keys().next().value);
     }
     queueNative(node){
-      if(node.hidden && !this.activeProfileBatch?.nodes.includes(node) && node.dataset.rtQualify!=='true' || !node.isConnected || node.dataset.rtNativeState!=='idle')return;
+      if(node.hidden && !this.activeProfileBatch?.nodes.includes(node) || !node.isConnected || node.dataset.rtNativeState!=='idle')return;
       node.dataset.rtNativeState='queued';const batch=this.nativeBatch;batch.queue.push(node);
       // Collect the whole visibility notification before choosing the first card.
       if(!batch.scheduled){batch.scheduled=true;queueMicrotask(()=>{batch.scheduled=false;this.drainNative(batch);});}
@@ -4297,8 +4356,8 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
         // Removed draws three at once at most, leaving one of the page bridge's four request slots for its profile walk.
         const next=this.postMetadata.get(batch.queue[0].dataset.key),limit=this.batchedProfile?(next?.kind==='comment'?4:2):this.context?.section?(next?.kind==='comment'?3:2):1;if(batch.active>=limit)break;
         const node=batch.queue.shift(),post=this.postMetadata.get(node.dataset.key),generation=this.generation;
-        if(!post || node.hidden && !this.activeProfileBatch?.nodes.includes(node) && node.dataset.rtQualify!=='true' || !node.isConnected){node.dataset.rtNativeState='idle';continue;}
-        if(this.nativeObserver && !this.context?.section && !this.activeProfileBatch?.nodes.includes(node) && node.dataset.rtQualify!=='true'){const rect=node.getBoundingClientRect();if(rect.top>innerHeight+400 || rect.bottom< -400){node.dataset.rtNativeState='idle';this.nativeObserver.observe(node);continue;}}
+        if(!post || node.hidden && !this.activeProfileBatch?.nodes.includes(node) || !node.isConnected){node.dataset.rtNativeState='idle';continue;}
+        if(this.nativeObserver && !this.context?.section && !this.activeProfileBatch?.nodes.includes(node)){const rect=node.getBoundingClientRect();if(rect.top>innerHeight+400 || rect.bottom< -400){node.dataset.rtNativeState='idle';this.nativeObserver.observe(node);continue;}}
         if(this.isSearch() && !this.needsTypeProof(post)){this.showSearchUnit(post,node);continue;}
         batch.active++;node.dataset.rtNativeState='loading';
         const operation=this.nativeRenderer?this.nativeRenderer(post,node):this.request({action:'render-card',username:this.context.username,kind:post.kind==='comment'?'comment':'post',postId:post.id,target:node.id,...(this.blockedProfile?{anonymous:true}:{})});
@@ -4315,13 +4374,12 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
           }
           if(result?.duplicate){node.dataset.rtNativeState='idle';node.replaceChildren();node.removeAttribute('aria-busy');this.deduplicate();return;}
           if(['available','deleted','removed'].includes(result?.status) && result.fullname===post.fullname)this.postStatuses.set(post.fullname,result.status);
-          node.dataset.rtNativeState='ready';this.nativeRetries.delete(node);delete node.dataset.rtQualify;node.removeAttribute('aria-busy');this.decorateNative(this.postMetadata.get(node.dataset.key) || post,node);if(this.isSearch())this.showSearchUnit(this.postMetadata.get(node.dataset.key) || post,node);
+          node.dataset.rtNativeState='ready';this.nativeRetries.delete(node);node.removeAttribute('aria-busy');this.decorateNative(this.postMetadata.get(node.dataset.key) || post,node);if(this.isSearch())this.showSearchUnit(this.postMetadata.get(node.dataset.key) || post,node);
         },error=>{
           if(generation!==this.generation || pageRoute()?.key!==this.context?.key)return;
           if(!node.isConnected){if(this.feedSlot(node)!==node)node.dataset.rtNativeState='idle';return;}
           const transient=/^(Native card loading timed out\.|Public posts took too long to load\. Try again\.|Reddit could not render this card \(HTTP 50[0234]\)\.|Failed to fetch)$/.test(error?.message || '');
           if(transient && !this.nativeRetries.has(node)){this.nativeRetries.set(node,1);node.dataset.rtNativeState='queued';batch.queue.push(node);return;}
-          if(node.dataset.rtQualify==='true'){delete node.dataset.rtQualify;this.sourceErrors.qualification='Some items could not be checked on Reddit.';}
           // Reddit no longer serves this item (deleted comments commonly 404).
           // With an archive snapshot, show it in Reddit's own card layout rather
           // than a bare link; the cue states where the text came from.

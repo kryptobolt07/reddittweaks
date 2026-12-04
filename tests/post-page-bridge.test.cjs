@@ -778,6 +778,22 @@ test('one info read resolves a full mixed post batch, and comment batches use th
  assert.equal(comments.via,'info');assert.deepEqual(Object.fromEntries(comments.statuses.map(status=>[status.fullname,status.status])),{t1_c000:'available',t1_c001:'deleted',t1_c002:'removed'});
  assert.equal(e.calls.length,2);assert.ok(e.calls.every(([url])=>new URL(url).pathname==='/api/info.json'));
 });
+test('Deleted can check Reddit fragments without a render target or legacy info read',async t=>{
+ const e=setup(t,{fetcher:async url=>nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))});
+ const result=await e.send({action:'status',username:'Example',kind:'post',ids:['one','two'],nativeOnly:true});
+ assert.deepEqual(e.calls.map(([url])=>new URL(url).pathname),['/svc/shreddit/partial-feed-post/t3_one','/svc/shreddit/partial-feed-post/t3_two']);
+ assert.equal(result.statuses.length,2);
+ assert.equal(e.W.document.querySelector('[data-rt-ui="activity-item"]'),null);
+});
+test('blocked-profile Deleted checks use the signed-out fragment without attaching it',async t=>{
+ const e=setup(t,{url:'https://www.reddit.com/user/BlockedUser/'});
+ const browser=publicBrowserMock(e,()=>'<shreddit-post id="t3_gone" author="BlockedUser" item-state="removed"></shreddit-post>');
+ const result=await e.send({action:'status',username:'BlockedUser',kind:'post',ids:['gone'],nativeOnly:true,anonymous:true});
+ assert.equal(result.statuses[0].status,'removed');
+ assert.equal(browser.length,1);
+ assert.equal(e.calls.length,0);
+ assert.equal(e.W.document.getElementById('t3_gone'),null);
+});
 test('a forbidden info read sends every ID to fragments and suppresses the fast path for later batches',async t=>{
  const e=setup(t,{fetcher:async url=>new URL(url).pathname==='/api/info.json'?nativeResponse('',403):nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))});
  const first=await e.send({action:'status',username:'Example',kind:'post',ids:['one','two']});assert.equal(first.statuses.length,2);assert.equal(first.via,'native');

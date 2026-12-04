@@ -1829,31 +1829,31 @@
     return [...resolved.values()];
   }
   async function readStatuses(input,signal){
-    const context=route(),path=pageKey(),comments=input.kind==='comment';
+    const context=route(),path=pageKey(),comments=input.kind==='comment',anonymous=input.anonymous===true,nativeOnly=input.nativeOnly===true;
     if(location.protocol!=='https:' || !['reddit.com','www.reddit.com','new.reddit.com','sh.reddit.com'].includes(location.hostname) || !context?.username || !M.validateUsername(input.username) || context.username.toLowerCase()!==input.username.toLowerCase())throw Error('Open the matching public profile.');
     if(!['post','comment'].includes(input.kind) || !Array.isArray(input.ids) || !input.ids.length || input.ids.length>25 || !input.ids.every(id=>comments?M.validateCommentId(id):M.validateId(id)))throw Error('Invalid public status IDs.');
     const requestedIds=[...new Set(input.ids.map(id=>(comments?'t1_':'t3_')+id.toLowerCase().replace(/^t[13]_/,'')))],statuses=[];
-    const now=Date.now();if(now<cooldown)throw Error('Reddit asked us to wait. Try again shortly.');
+    const now=Date.now();if(!anonymous && now<cooldown)throw Error('Reddit asked us to wait. Try again shortly.');
     if(active>=2)return {deferred:true,retryAfterMs:250};
     const controller=new AbortController(),cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();active++;
     let timer,timedOut=false,fragmentReads=false;
-    const remember=status=>{rememberStatus(path,status.fullname,status);statuses.push(status);};
+    const remember=status=>{if(!anonymous)rememberStatus(path,status.fullname,status);statuses.push(status);};
     try{
       // One bounded, demand-driven batch. No background retry/sync loop, and no
       // authenticated HTML leaves the page world. Known evidence costs no read; the
       // rest share one info read, and only IDs it cannot prove reach the card budget.
       const operation=(async()=>{
-        let ids=[];for(const fullname of requestedIds){const status=knownStatus(path,comments,fullname,input.username);if(status)remember(status);else ids.push(fullname);}
-        const fast=await infoStatuses(ids,comments,path,input.username,controller,signal);
+        let ids=[];for(const fullname of requestedIds){const status=anonymous?null:knownStatus(path,comments,fullname,input.username);if(status)remember(status);else ids.push(fullname);}
+        const fast=anonymous || nativeOnly?[]:await infoStatuses(ids,comments,path,input.username,controller,signal);
         fast.forEach(remember);ids=ids.filter(fullname=>!fast.some(status=>status.fullname===fullname));
         await Promise.all(Array.from({length:Math.min(2,ids.length)},async()=>{
           while(ids.length){
             const fullname=ids.shift();
             if(controller.signal.aborted || pageKey()!==path)throw Error('Page changed. Try again.');
-            let status=knownStatus(path,comments,fullname,input.username);
+            let status=anonymous?null:knownStatus(path,comments,fullname,input.username);
             if(!status){
               fragmentReads=true;
-              try{const fragment=await nativeFragment(comments,fullname,path,controller.signal);if(fragment.missing)status={fullname,status:'deleted',author:'[deleted]',over18:false,spoiler:false};else if(!fragment.deferred)status=nativeStatus(new DOMParser().parseFromString(fragment.text,'text/html'),comments,fullname,input.username);}
+              try{const fragment=await nativeFragment(comments,fullname,path,controller.signal,{anonymous,input});if(fragment.missing)status={fullname,status:'deleted',author:'[deleted]',over18:false,spoiler:false};else if(!fragment.deferred)status=nativeStatus(new DOMParser().parseFromString(fragment.text,'text/html'),comments,fullname,input.username);}
               catch{ /* A failed or missing fragment establishes no current status. */ }
             }
             if(controller.signal.aborted || pageKey()!==path)throw Error('Page changed. Try again.');
@@ -1861,10 +1861,11 @@
           }
         }));
       })();
-      try{await Promise.race([operation,new Promise(resolve=>{timer=setTimeout(()=>{timedOut=true;controller.abort();resolve();},10000);})]);}
+      try{await Promise.race([operation,new Promise(resolve=>{timer=setTimeout(()=>{timedOut=true;controller.abort();resolve();},anonymous?20000:10000);})]);}
       catch(error){if(!timedOut)throw error;}
       if(signal?.aborted || pageKey()!==path)throw Error('Page changed. Try again.');
       const verified=new Set(statuses.map(status=>status.fullname)),unknownIds=requestedIds.filter(id=>!verified.has(id));
+      if(nativeOnly && !anonymous && unknownIds.length && Date.now()<cooldown)throw Error('Reddit asked us to wait. Try again shortly.');
       // "info" means no native fragment was needed for any ID, so the caller may use a larger batch.
       return {statuses,unknownIds,incomplete:unknownIds.length>0,...(timedOut?{timedOut:true}:{}),via:fragmentReads || unknownIds.length?'native':'info',source:'reddit'};
     }finally{active--;clearTimeout(timer);signal?.removeEventListener('abort',cancel);}

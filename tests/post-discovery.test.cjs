@@ -726,13 +726,25 @@ test('long comment continuation follows each saved cursor and keeps one trailing
  assert.equal(page,12);assert.equal(calls.filter(c=>c.action==='profile').at(-1).after,'cursor11');assert.equal(d.loading.hidden,true);assert.equal(d.nodes.get('t1_page1'),first);assert.equal(d.feed.querySelectorAll('shreddit-feed-page-loading').length,1);
 });
 
-test('Deleted activity starts opted-in archive discovery and verifies archived comment status before displaying it',async t=>{
- let release;const requests=[];const {W,d}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings:{archiveDiscovery:true,restoreDeletedContent:true},reddit:async()=>({posts:[],hasMore:false}),archive:async input=>{requests.push(input);return {posts:[{...comment(),body:'Archived original'}],hasMore:false};},nativeRender:async(post,node)=>{await new Promise(r=>release=r);node.innerHTML='<shreddit-profile-comment comment-id="'+post.fullname+'"><p class="md">[deleted]</p></shreddit-profile-comment>';}});
- await d.ready;await d.loadReddit();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));assert.equal(requests.length,1);assert.equal(requests[0].kind,'comment');assert.equal(d.loading.hidden,false);assert.equal(d.feed.querySelectorAll('.rt-native-card').length,0);assert.ok(!d.activityEmpty || d.activityEmpty.hidden);
- release();await new Promise(r=>setImmediate(r));const node=d.nodes.get(comment().fullname);assert.equal(node.hidden,false);assert.match(node.textContent,/Archived original/);assert.equal(d.loading.hidden,true);assert.equal(d.postStatuses.get(comment().fullname),'deleted');d.activityMenu.querySelector('[data-rt-activity-filter="all"]').click();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));assert.equal(requests.length,1);
+test('Deleted activity waits for status evidence without a hidden card, then renders the verified deletion',async t=>{
+ let release;
+ const requests=[],rendered=[];
+ const {d}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings:{archiveDiscovery:true,restoreDeletedContent:true},
+  reddit:input=>input.action==='status'?new Promise(resolve=>release=resolve):Promise.resolve({posts:[],hasMore:false}),
+  archive:async input=>{requests.push(input);return {posts:[{...comment(),body:'Archived original'}],hasMore:false};},
+  nativeRender:async(post,node)=>{rendered.push(post.fullname);node.innerHTML='<shreddit-profile-comment comment-id="'+post.fullname+'"><p class="md">[deleted]</p></shreddit-profile-comment>';}});
+ await d.ready;await d.loadReddit();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));
+ assert.equal(requests.length,1);assert.equal(requests[0].kind,'comment');assert.equal(d.loading.hidden,false);
+ assert.equal(d.nodes.size,0);assert.equal(d.results.childElementCount,0);assert.deepEqual(rendered,[]);
+ release({statuses:[{fullname:comment().fullname,status:'deleted'}]});
+ await new Promise(r=>setImmediate(r));
+ const node=d.nodes.get(comment().fullname);
+ assert.equal(node.hidden,false);assert.match(node.textContent,/Archived original/);assert.equal(d.loading.hidden,true);assert.equal(d.postStatuses.get(comment().fullname),'deleted');
+ d.activityMenu.querySelector('[data-rt-activity-filter="all"]').click();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));
+ assert.equal(requests.length,1);
 });
 test('Deleted overlaps an in-flight Reddit page, respects archive opt-out and does not treat live archive entries as deleted',async t=>{
- let finish;const requests=[];const {d}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings:{archiveDiscovery:true},reddit:input=>input.action==='profile'?new Promise(r=>finish=r):Promise.resolve({posts:[],hasMore:false}),archive:async input=>{requests.push(input);return {posts:[comment()],hasMore:false};}});await d.ready;const page=d.loadReddit();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();assert.equal(requests.length,1);finish({posts:[],hasMore:false});await page;await new Promise(r=>setImmediate(r));assert.equal(requests.length,1);assert.equal(d.nodes.get(comment().fullname).hidden,true);
+ let finish;const requests=[];const {d}=setup(t,{url:'https://www.reddit.com/user/Example/comments/',settings:{archiveDiscovery:true},reddit:input=>input.action==='profile'?new Promise(r=>finish=r):Promise.resolve({posts:[],hasMore:false}),archive:async input=>{requests.push(input);return {posts:[comment()],hasMore:false};}});await d.ready;const page=d.loadReddit();d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();assert.equal(requests.length,1);finish({posts:[],hasMore:false});await page;await new Promise(r=>setImmediate(r));assert.equal(requests.length,1);assert.equal(d.nodes.has(comment().fullname),false);
  const other=setup(t,{settings:{archiveDiscovery:false},archive:async()=>{throw Error('must not query');}});await other.d.ready;other.d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();assert.equal(other.d.archiveLoaded,false);
 });
 test('Overview stages both comment and post hydration behind a single native halo',async t=>{
@@ -755,7 +767,7 @@ test('one tail intersection continues through twelve six-comment pages without l
 });
 
 test('Deleted archive candidates are not stranded behind the unfiltered native feed date horizon',async t=>{
- const {W,d}=setup(t,{settings:{archiveDiscovery:true},reddit:async()=>({posts:[raw('oldergone',{selftext:'[deleted]'})],hasMore:false}),archive:async()=>({posts:[raw('oldergone',{selftext:'Archived older body'})],hasMore:false}),nativeRender:async(post,node)=>{node.innerHTML='<shreddit-post id="'+post.fullname+'" deleted><span slot="credit-bar"></span><p slot="text-body">[deleted]</p></shreddit-post>';}});await d.ready;d.feed.innerHTML='<article><shreddit-post id="t3_native" created-timestamp="2026-10-24T10:00:00Z"></shreddit-post></article><shreddit-feed-load-more-observer cursor="next"></shreddit-feed-load-more-observer>';d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));const node=d.nodes.get('oldergone');assert.equal(node.dataset.deferred,'');assert.equal(node.hidden,false);assert.match(node.textContent,/Archived older body/);assert.equal(node.parentElement,d.feed);assert.equal(d.feed.lastElementChild,d.loading);
+ const {W,d}=setup(t,{settings:{archiveDiscovery:true},reddit:async input=>input.action==='status'?{statuses:[{fullname:'t3_oldergone',status:'deleted'}]}:{posts:[raw('oldergone',{selftext:'[deleted]'})],hasMore:false},archive:async()=>({posts:[raw('oldergone',{selftext:'Archived older body'})],hasMore:false}),nativeRender:async(post,node)=>{node.innerHTML='<shreddit-post id="'+post.fullname+'" deleted><span slot="credit-bar"></span><p slot="text-body">[deleted]</p></shreddit-post>';}});await d.ready;d.feed.innerHTML='<article><shreddit-post id="t3_native" created-timestamp="2026-10-24T10:00:00Z"></shreddit-post></article><shreddit-feed-load-more-observer cursor="next"></shreddit-feed-load-more-observer>';d.activityMenu.querySelector('[data-rt-activity-filter="deleted"]').click();await new Promise(r=>setImmediate(r));const node=d.nodes.get('oldergone');assert.equal(node.dataset.deferred,'');assert.equal(node.hidden,false);assert.match(node.textContent,/Archived older body/);assert.equal(node.parentElement,d.feed);assert.equal(d.feed.lastElementChild,d.loading);
 });
 
 test('native page-loader shadow completion releases the extension halo without requiring another scroll',async t=>{
@@ -999,7 +1011,7 @@ test('archive status verification publishes each native pair before a slower lat
 });
 test('Deleted card candidates exclude verified available and unverified search results',async t=>{
  const {d}=setup(t);await d.ready;d.activityFilter='deleted';const available={...raw('live'),fullname:'t3_live',source:'reddit',status:'available'},unknown={...available,status:'unknown'},archived={...unknown,source:'arctic-shift'};
- assert.equal(d.eligibleProfilePost(available),false);assert.equal(d.eligibleProfilePost(unknown),false);assert.equal(d.eligibleProfilePost(archived),true);d.postStatuses.set('t3_live','available');assert.equal(d.eligibleProfilePost(archived),false);d.postStatuses.set('t3_live','removed');assert.equal(d.eligibleProfilePost(archived),true);
+ assert.equal(d.eligibleProfilePost(available),false);assert.equal(d.eligibleProfilePost(unknown),false);assert.equal(d.eligibleProfilePost(archived),false);d.postStatuses.set('t3_live','available');assert.equal(d.eligibleProfilePost(archived),false);d.postStatuses.set('t3_live','removed');assert.equal(d.eligibleProfilePost(archived),true);
 });
 
 test('Overview paginates the shallowest source before publishing older mixed activity',async t=>{
@@ -2612,4 +2624,33 @@ test('Deleted activity avoids building proven available archive cards and restor
  d.setActivityFilter('deleted',()=>{});
  assert.equal(d.nodes.size,1,'already rendered available archive cards are also released');
  assert.equal(d.publishedCards.has('known0'),false);
+});
+
+test('a full archive page of inconclusive results leaves no hidden cards in Deleted',async t=>{
+  const archive=Array.from({length:100},(_,i)=>raw('cand'+i));
+  const batches=[],rendered=[];
+  const {d}=setup(t,{settings:{archiveDiscovery:true},
+    archive:async()=>({posts:archive,hasMore:false}),
+    reddit:async input=>{
+      if(input.action!=='status')return {posts:[],hasMore:false};
+      assert.equal(input.nativeOnly,true);
+      batches.push(Array.from(input.ids));
+      const statuses=input.ids.includes('cand99')?[{fullname:'t3_cand99',status:'removed'}]:[];
+      return {statuses,incomplete:statuses.length<input.ids.length,via:'native'};
+    },
+    nativeRender:async(post,node)=>{rendered.push(post.id);node.innerHTML='<shreddit-post id="'+post.fullname+'" removed></shreddit-post>';}});
+  await d.ready;
+  d.setActivityFilter('deleted',()=>{});
+  await d.archiveRun;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(batches.flat().length,100);
+  assert.ok(batches.every(batch=>batch.length<=2));
+  assert.deepEqual(rendered,['cand99']);
+  assert.deepEqual([...d.nodes.keys()],['cand99']);
+  assert.equal(d.results.childElementCount,0);
+  assert.equal(d.archived.size,100);
+  assert.equal(d.postMetadata.has('cand0'),false);
+  assert.match(d.status.title,/unverified current Reddit status/);
+  d.setActivityFilter('all',()=>{});
+  assert.ok(d.nodes.has('cand0'),'clearing Deleted can use the original archived results');
 });

@@ -65,7 +65,7 @@ test('reply-parent lookups stay unchecked after a transient archive failure and 
 });
 
 test('status verification returns a batch to the queue after a transient Reddit failure',async t=>{
-  let fail=true;const {W,d}=setup(t,{settings:{archiveDiscovery:true},reddit:async input=>{if(input.action==='status'){if(fail)throw Error('Reddit requests are paused. Please try again shortly.');return {via:'info',statuses:[{fullname:'t3_old12',status:'available'}]};}return {posts:[],hasMore:false};}});await d.ready;
+  let fail=true;const {W,d}=setup(t,{settings:{archiveDiscovery:true},reddit:async input=>{if(input.action==='status'){if(fail)throw Error('Reddit requests are paused. Please try again shortly.');return {via:'info',statuses:[{fullname:'t3_old12',status:'available'}]};}return {posts:[],hasMore:false};}});await d.ready;d.activityFilter='hidden';
   const post=W.RTPostModel.normalizeItem(raw('old12'),{source:'arctic-shift'});
   await d.verifyArchiveStatuses([post]);assert.equal(d.postStatuses.has('t3_old12'),false);assert.equal(d.sourceRetries.has('verify'),true);assert.equal(d.sourceErrors['metadata-post'],undefined,'no failure note while a retry is pending');assert.equal(d.verifyRetry.length,1);
   fail=false;await d.retrySource('verify');await tick();

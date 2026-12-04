@@ -225,7 +225,13 @@ test('native comment cards merge by t1 fullname and keep one authenticated sourc
 test('archive status cues follow current Reddit evidence and Deleted never includes an unverified item',async t=>{
   const s=await boot(t,{reddit:async()=>({posts:[],hasMore:false}),archive:async()=>({items:[raw('gone'),raw('live')],hasMore:false}),renderer:async(post,node)=>{node.innerHTML='<shreddit-post id="'+post.fullname+'" post-type="text"><span slot="credit-bar"></span><div slot="text-body">'+(post.id==='gone'?'[removed]':'Current synthetic text')+'</div></shreddit-post>';}});await search(s);
   assert.match(s.d.nodes.get('gone').querySelector('[data-rt-row-source]').title,/Removed on Reddit/);assert.match(s.d.nodes.get('gone').querySelector('[data-testid="search-post-unit"]').textContent,/Synthetic search post/);
-  s.d.activityFilter='deleted';s.d.deduplicate();await flush();assert.deepEqual(shown(s.d),['t3_gone']);assert.doesNotMatch(s.d.nodes.get('live').querySelector('[data-rt-row-source]').title,/Deleted on Reddit|Removed on Reddit/);
+  assert.doesNotMatch(s.d.nodes.get('live').querySelector('[data-rt-row-source]').title,/Deleted on Reddit|Removed on Reddit/);
+  s.d.setActivityFilter('deleted',()=>{});await flush();
+  assert.deepEqual(shown(s.d),['t3_gone']);
+  assert.equal(s.d.nodes.has('live'),false);
+  assert.equal(s.d.results.querySelector('[data-fullname="t3_live"]'),null);
+  s.d.setActivityFilter('all',()=>{});await flush();
+  assert.ok(shown(s.d).includes('t3_live'));
 });
 test('archive fallback retains a native card and unknown status instead of inventing deletion',async t=>{
   const s=await boot(t,{url:'https://www.reddit.com/user/Example/search/?q=words+-excluded',archive:async()=>({items:[raw('fallback')],hasMore:false}),renderer:async()=>{throw Error('Reddit could not render this card (HTTP 404).');}});await search(s);
