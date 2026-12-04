@@ -54,29 +54,65 @@
       this.sheet = null;
       this.frame = 0;
       this.onMenu = event => this.handleMenu(event);
-      this.onScroll = () => { if (this.lens) { clearTimeout(this.timer); this.timer = setTimeout(() => this.syncLenses(), 300); } };
-      this.onRoute = () => { if (this.sheet) this.close(false); if (this.lens) this.schedule(); };
-      if (observe) {
-        document.addEventListener('pointerdown', this.onMenu, true);
-        document.addEventListener('keydown', this.onMenu, true);
-        window.addEventListener('scroll', this.onScroll, { passive: true });
-        window.addEventListener('popstate', this.onRoute);
-        document.addEventListener('reddit:route', this.onRoute);
-        globalThis.RTCore?.observer?.subscribe(({ added }) => {
-          if (this.lens && added?.some(node => node.matches?.('shreddit-post') || node.querySelector?.('shreddit-post') || node.closest?.('shreddit-post'))) this.schedule();
-        });
-        if (typeof MutationObserver === 'function') {
-          this.blurObserver = new MutationObserver(records => {
-            if (this.lens && records.some(r => r.target?.closest?.('shreddit-post'))) this.schedule();
-          });
-          this.blurObserver.observe(document.documentElement || document, { attributes: true, subtree: true, attributeFilter: ['blurred'] });
+      this.observe = observe;
+      this.watchingMenu = this.watchingLens = this.watchingRoute = false;
+      this.dirtyPosts = new Set();
+      this.onRoute = () => { this.close(false); if (this.lens) this.schedule(); };
+    }
+
+    watch(menu, lens) {
+      if (!this.observe) return;
+      if (menu !== this.watchingMenu) {
+        this.watchingMenu = menu;
+        for (const type of ['pointerdown', 'keydown']) {
+          if (menu) document.addEventListener(type, this.onMenu, true);
+          else document.removeEventListener(type, this.onMenu, true);
+        }
+        if (!menu) clearTimeout(this.menuTimer);
+      }
+      if ((menu || lens) !== this.watchingRoute) {
+        this.watchingRoute = menu || lens;
+        if (this.watchingRoute) {
+          window.addEventListener('popstate', this.onRoute);
+          document.addEventListener('reddit:route', this.onRoute);
+        } else {
+          window.removeEventListener('popstate', this.onRoute);
+          document.removeEventListener('reddit:route', this.onRoute);
         }
       }
+      if (lens === this.watchingLens) return;
+      this.watchingLens = lens;
+      if (!lens) {
+        this.unsubscribe?.();
+        this.unsubscribe = null;
+        this.blurObserver?.disconnect();
+        return;
+      }
+      this.unsubscribe = globalThis.RTCore?.observer?.subscribe(({ added }) => {
+        for (const node of added || []) this.addLensCandidates(node);
+      });
+      this.blurObserver ||= new MutationObserver(records => {
+        for (const record of records) {
+          if (record.type === 'attributes') this.addLensCandidates(record.target);
+          else for (const node of record.addedNodes) this.addLensCandidates(node);
+        }
+      });
+      this.blurObserver.observe(document.documentElement, {
+        attributes: true, attributeFilter: ['blurred', 'post-type'], subtree: true, childList: !this.unsubscribe
+      });
+    }
+
+    addLensCandidates(node) {
+      if (node.nodeType !== 1 || node.closest('[data-rt-ui="reverse-lens"]')) return;
+      const post = node.closest('shreddit-post');
+      if (post) this.schedule(post);
+      for (const child of node.querySelectorAll('shreddit-post')) this.schedule(child);
     }
 
     configure(settings) {
       const prevInMenu = this.inMenu;
       const prevOnLens = this.onLens;
+      const prevLens = this.lens;
       const first = !this.configured;
       this.configured = true;
       this.settings = settings || {};
@@ -89,8 +125,14 @@
       this.lens = this.onLens && !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
       if (!this.enabled || (prevInMenu && !this.inMenu) || (prevOnLens && !this.onLens)) this.close(false);
       if (!this.inMenu) for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) { const slot = item.closest('[slot="devvit-context-actions"]'); item.remove(); if (slot) MenuDOM?.reconcile?.(slot); }
-      if (this.lens) this.schedule();
-      else {
+      this.watch(this.inMenu, this.lens);
+      if (this.lens) {
+        if (!prevLens) this.schedule();
+      } else {
+        if (this.frame) cancelAnimationFrame(this.frame);
+        this.frame = 0;
+        this.fullScan = false;
+        this.dirtyPosts.clear();
         for (const btn of document.querySelectorAll('[data-rt-ui="reverse-lens"]')) {
           const box = btn.parentElement;
           btn.remove();
@@ -102,9 +144,23 @@
       }
     }
 
-    schedule() {
+    schedule(post) {
+      if (!post || this.dirtyPosts.size >= 256) {
+        this.fullScan = true;
+        this.dirtyPosts.clear();
+      } else if (!this.fullScan) this.dirtyPosts.add(post);
       if (this.frame) return;
-      this.frame = requestAnimationFrame(() => { this.frame = 0; if (this.lens) this.syncLenses(); });
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        const candidates = this.fullScan ? undefined : [...this.dirtyPosts];
+        this.fullScan = false;
+        this.dirtyPosts.clear();
+        if (this.lens) this.syncLenses(candidates);
+      });
+    }
+
+    destroy() {
+      this.configure({});
     }
 
     usable(post) {
@@ -113,8 +169,9 @@
       return (Visual.SUPPORTED_POST_TYPES.has(type) || Boolean(slot?.querySelector('shreddit-embed'))) && !post.querySelector('shreddit-blurred-container[blurred]');
     }
 
-    syncLenses() {
-      for (const post of document.querySelectorAll('shreddit-post')) {
+    syncLenses(posts = document.querySelectorAll('shreddit-post')) {
+      for (const post of posts) {
+        if (!post.isConnected) continue;
         const box = post.querySelector('[slot="post-media-container"]')?.firstElementChild;
         const existing = post.querySelector('[data-rt-ui="reverse-lens"]');
         if (!box || !this.usable(post)) {
@@ -147,6 +204,7 @@
       const post = menu && (menu.closest('shreddit-post') || document.querySelector(`shreddit-post[id="${menu.getAttribute('post-id') || ''}"]`));
       if (!post || !this.usable(post)) return;
       const inject = () => {
+        if (!this.inMenu || !menu.isConnected || !post.isConnected) return;
         const portal = document.querySelector('#post-overflow-menu-bottom-sheet') || menu;
         if (MenuDOM?.holds?.(menu, '[data-rt-ui="reverse-menu-action"]') && portal === menu) return;
         let slot = portal.querySelector('[slot="devvit-context-actions"]');
@@ -162,7 +220,8 @@
         MenuDOM?.reconcile?.(slot);
       };
       inject();
-      setTimeout(inject, 120);
+      clearTimeout(this.menuTimer);
+      this.menuTimer = setTimeout(() => { this.menuTimer = 0; inject(); }, 120);
     }
 
     menuItem(post, menu) {

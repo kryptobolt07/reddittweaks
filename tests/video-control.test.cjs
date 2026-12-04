@@ -40,6 +40,29 @@ function page(t,{owner='t2_alice',detail=false}={}){
  return {W,d:W.document,player,root,video,start,startFromControl,click,title,io};
 }
 const settingsHtml=disabled=>'<settings-preferences initialstate="{&quot;isNsfwMediaBlocked&quot;:true,&quot;isVideoAutoplayDisabled&quot;:'+disabled+',&quot;language&quot;:&quot;en&quot;}"></settings-preferences>';
+test('video discovery registers changed media, ignores unrelated DOM, and releases removed players',async t=>{
+ const {W,d,player}=page(t);
+ const controller=new W.RTVideoControlRaw.Videos({readSettings:async()=>({videoStart:'play'})});
+ await controller.ready;
+ const rescans=[];
+ const scanMedia=controller.scanMedia.bind(controller);
+ controller.scanMedia=(players,embeds)=>{rescans.push([...players,...embeds].map(node=>node.id));scanMedia(players,embeds);};
+ const chat=d.createElement('aside');chat.innerHTML='<div>Chat update</div>';d.body.append(chat);
+ await flush();
+ assert.deepEqual(rescans,[]);
+ const second=d.createElement('shreddit-player');
+ second.id='p2';second.setAttribute('player-type','in_feed_player');
+ second.attachShadow({mode:'open'}).append(d.createElement('video'));
+ player.parentElement.append(second);
+ await flush();
+ assert.deepEqual(rescans,[['p2']]);
+ assert.equal(controller.players.has(second),true);
+ second.remove();
+ await flush();
+ assert.equal(controller.players.has(second),false);
+ assert.equal(controller.players.has(player),true);
+ controller.destroy();
+});
 test('Reddit’s autoplay preference is read from its settings page once per session and account',async t=>{
  const {W,d}=page(t),store=new Map(),storage={getItem:k=>store.get(k) ?? null,setItem:(k,v)=>store.set(k,v)};let fetches=0;
  const fetcher=async url=>{fetches++;assert.equal(url,'/settings/preferences');return {text:async()=>settingsHtml(true)};};
@@ -1166,7 +1189,7 @@ test('On Play: a still that turns out tiny gives way to the player loaded idle, 
  const e=frameEmbed(p,address);e.node.getBoundingClientRect=()=>({top:205,height:280});
  const c=await hoverController(p,{embedStartTouch:'play'});c.scan();
  assert.equal(e.frame.getAttribute('src'),'about:blank','parked behind Reddit’s still');
- const image=c.warmedPosters.get(tiny);Object.assign(image,{complete:true,naturalWidth:40,naturalHeight:30});image.listeners.load();
+ const {image}=c.warmedPosters.get(tiny);Object.assign(image,{complete:true,naturalWidth:40,naturalHeight:30});image.listeners.load();
  const loaded=new URL(e.frame.getAttribute('src'));
  assert.equal(loaded.origin,'https://cdn.embedly.com');assert.equal(loaded.searchParams.has('autoplay'),false,'idle, not started');
  assert.equal(e.node.shadowRoot.querySelector('[data-rt-parked-cover]'),null,'its own first frame or poster shows');
@@ -1219,7 +1242,7 @@ test('on a fresh page the stills nearest the screen are looked up first and each
 
 test('empty poster lookups stay bounded across a long feed and a recent miss is not requested twice',async t=>{
  const {W}=page(t),methods=W.RTVideoControlRaw.Videos.prototype;
- const c={win:W,posters:new Map(),providerPosters:new Set(),posterWanted:new Map(),paintPosters(){},readPosters:async()=>({})};
+ const c={win:W,active:true,posters:new Map(),providerPosters:new Set(),posterWanted:new Map(),paintPosters(){},readPosters:async()=>({})};
  for(let i=0;i<512+32;i+=8){
   for(let j=i;j<i+8;j++)c.posterWanted.set('t3_missing'+j,'');
   await methods.loadPosters.call(c);
@@ -1300,7 +1323,7 @@ test('a broken native poster tries the post alternatives and keeps the case of t
  let reads=0;p.W.fetch=async()=>{reads++;return {ok:true,status:200,json:async()=>[{data:{children:[{data:{preview:{images:[{source:{url:reddit}}]},secure_media:{oembed:{thumbnail_url:poster}}}}]}}]};};
  const e=frameEmbed(p,'https://www.redgifs.com/ifr/samplecamel');e.node.setAttribute('poster',native);
  const c=await hoverController(p,{embedStart:'play'});c.scan();
- const fail=url=>{const image=c.warmedPosters.get(url);image.complete=true;image.listeners.error();};
+ const fail=url=>{const {image}=c.warmedPosters.get(url);image.complete=true;image.listeners.error();};
  fail(native);await new Promise(resolve=>setTimeout(resolve,120));fail(reddit);
  const still=e.node.shadowRoot.querySelector('[data-rt-parked-still]');
  assert.equal(reads,1);assert.equal(still?.src,poster);assert.equal(still.referrerPolicy,'no-referrer');
@@ -1326,7 +1349,7 @@ test('a provider metadata still that fails lets Reddit supply the replacement',a
  p.W.fetch=async()=>{reads.push('reddit');return {ok:true,status:200,json:async()=>[{data:{children:[{data:{preview:{images:[{source:{url:poster}}]}}}]}}]};};
  const e=frameEmbed(p,'https://www.redgifs.com/ifr/example');
  const c=await hoverController(p,{embedStart:'play'});c.scan();await new Promise(resolve=>setTimeout(resolve,100));
- const img=c.warmedPosters.get(bad);img.complete=true;img.listeners.error();await new Promise(resolve=>setTimeout(resolve,100));
+ const {image}=c.warmedPosters.get(bad);image.complete=true;image.listeners.error();await new Promise(resolve=>setTimeout(resolve,100));
  assert.deepEqual(reads,['rt-embed-posters','reddit']);
  assert.equal(e.node.shadowRoot.querySelector('[data-rt-parked-still]')?.src,poster);
 });

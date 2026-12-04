@@ -67,9 +67,9 @@ Measured read-only on signed-in `https://www.reddit.com/search/?q=ice+cream&type
 | Case | Scenario | Controller Behavior & Invariants |
 |---|---|---|
 | T1 | Initial load with `rt_visual=1` | `visual-search-boot.js` sets `html[data-rt-visual-active]` at `document_start`; controller hides native `<main>` children via `suppressNativeInMain()` (`hidden` + `data-rt-visual-hidden`), mounts `.rt-vs-host` (`[data-rt-ui="visual-search"]`), marks `data-rt-visual-ready`, then dispatches `reddit:route` cleanly under `dispatchingRoute` guard. |
-| T2 | Click Visual result tile -> Reddit post | `startDeparture({ clickedUuid, clickedOffset, expectPost: true })` parks `{ host, state, scrollY, clickedUuid, clickedOffset }` in `parks` & `urlParks` and holds `.rt-vs-host` + native suppression on outgoing `<main>` until Reddit replaces `<main>` or inserts `shreddit-post[view-context="CommentsPage"]` (with `LEAVE_FAILSAFE_MS = 6000` safety timeout). Scrolls newly opened post to `top: 0` unless `userScrolledRecently` is set. |
-| T3 | Browser Back from Reddit post -> Visual | `handleRoute` detects `popstate` / `traverse` from `CommentsPage` or non-search route and sets `waitingForReplacedMain` (with 3s timeout) so Visual does **not** mount into the outgoing post/home `<main>`. Once `<main>` swaps or search DOM (`#search-results-page-tabgroup`, `search-media-feed`, `[data-testid="search-sdui-post"]`, `[data-testid="search-error-message"]`) arrives, `adoptPark()` re-attaches the parked DOM instantaneously with **zero refetch** and runs `restoreScrollAfterReturn()` (anchoring `[data-uuid]` top offset first, falling back to `scrollY`, aborting immediately on `wheel`/`touchstart`/`pointerdown`/`keydown`). |
-| T4 | Browser Forward back to post | Re-enters outgoing departure hold cleanly with parked `host` preserved in `parks` / `urlParks`. |
+| T2 | Click Visual result tile -> Reddit post | `startDeparture({ clickedUuid, clickedOffset, expectPost: true })` saves results and the scroll anchor in `parks` and holds `.rt-vs-host` and native suppression on the outgoing `<main>` until Reddit replaces `<main>` or inserts `shreddit-post[view-context="CommentsPage"]` (with a 6-second timeout). The opened post scrolls to the top unless the reader intervenes. |
+| T3 | Browser Back from Reddit post -> Visual | When search DOM arrives, `adoptPark()` reuses a small parked gallery or rebuilds a larger one from its saved results, both with zero refetch. `restoreScrollAfterReturn()` restores the clicked tile offset or saved `scrollY` and cancels on `wheel`, `touchstart`, `pointerdown`, or `keydown`. |
+| T4 | Browser Forward back to post | Re-enters the outgoing departure hold with results and their scroll anchor saved in `parks`. |
 | T5 | Native `Media` <-> `Visual` tab switch & Back | Clicking `Visual` strips `cId`/`iId`, sets `rt_visual=1`, calls `history.pushState` + pops/syncs natively without full page reload. Clicking native `Media` (or Back to `baseNativeUrl`) saves Visual park, unmounts `.rt-vs-host`, and immediately restores `hiddenNodes` (0ms swap, no 6s hold). |
 | T6 | Switch from `Visual` -> `Posts` / `All` / `Comments` | Clicking any non-Media native tab calls `startDeparture()`, holding Visual visible until Reddit replaces `<main>`, eliminating native empty/error flashes mid-transition. |
 | T7 | Header camera trigger (`reddit-search-large`/`small`/`prominent-search`) | Injects 1 button (`[data-rt-ui="visual-search-trigger"]`) into `trailingContent` slot (or trailing container). Opens desktop popover or phone `RTFeedSheet` with File pick, Clipboard paste, Drag & drop, and Popular feed launch. |
@@ -78,7 +78,7 @@ Measured read-only on signed-in `https://www.reddit.com/search/?q=ice+cream&type
 | T10 | Image upload hash hit vs new upload | Checks `GET /image-queries/<sha256>` first; only POSTs when unindexed, then polls with visibility-aware interval (paused while tab hidden). |
 | T11 | Filter changes (`media_type`, `time`, `nsfw`) | Replaces Visual query URL cleanly; safe -> NSFW keeps safe cache separate; NSFW -> safe calls `clear-cache({ nsfwOnly: true })`. |
 | T12 | Query operator stripping | Strips `subreddit:`, `r/`, `author:`, `u/`, `flair:`, `nsfw:`, `self:`, `spoiler:`, `type:`, `site:`, `url:`, `title:`, `selftext:`, `body:` and shows honest notice banner with 1-click "Search all of Reddit". |
-| T13 | Video preview under Reddit CSP | Hover/focus desktop preview or click Play in lightbox loads one `blob:` MP4 at a time via worker `fetch-video`, pausing and revoking/stopping when scrolled out of view (`IntersectionObserver`). |
+| T13 | Video preview under Reddit CSP | The extension’s video frame streams the clip. The MP4 fallback shares each request by URL, caches at most four object URLs within 24 MB, and stops out-of-view previews. |
 | T14 | Phone viewport & bottom sheets | Media/Time filters and header upload menu open via `RTFeedSheet` on `< 768px` viewports; `.rt-vs-masonry` uses 2 columns with `16px` horizontal padding/gap and zero horizontal overflow (`scrollWidth <= innerWidth`). |
 | T15 | Extension coexistence | `live-subreddit-filters.js`, `post-discovery.js`, and `subreddit-archive.js` yield when `html[data-rt-visual-active]` or `[data-rt-ui="visual-search"]` is active. `visual-search.js` re-emits `reddit:route` only after mount/teardown changes. |
 | T16 | Opt-out | Setting `visualSearch: false` runs `teardownActive()`, restores hidden native `<main>` nodes, removes `.rt-vs-progress` and `[data-rt-ui="visual-search-slot"]`, restores `faceplate-tabgroup` tabs/Shadow DOM selection attributes, removes injected header/menu items, revokes `blob:` URLs, clears parks and worker cache. |
@@ -87,7 +87,7 @@ Measured read-only on signed-in `https://www.reddit.com/search/?q=ice+cream&type
 
 - `html[data-rt-visual-active]`, `html[data-rt-visual-ready]`, `data-rt-visual-restoring`, `data-rt-visual-hidden`: owned exclusively by `visual-search-boot.js` & `visual-search.js`.
 - `[data-rt-ui="visual-search"]` (`.rt-vs-host`), `[data-rt-ui="visual-progress"]`, `[data-rt-ui="visual-search-tab"]` (`#search-results-page-tab-visual`), `[data-rt-ui="visual-search-slot"]` (inside `#search-results-page-tabgroup` Shadow DOM), `[data-rt-ui="visual-search-trigger"]`, `[data-rt-ui="visual-search-popover"]`, `[data-rt-ui="visual-search-lightbox"]`, `[data-rt-visual-menu="item"]`: owned exclusively by `visual-search.js` (ignoring mutations inside `[data-rt-ui]` and `RTPostMenuDOM.onlyMenuChanges`).
-- `parks` / `urlParks` store detached `.rt-vs-host` subtrees only up to `MAX_PARKS` (`6`) and `PARK_TTL_MS` (`15 min`), cleared on `teardownActive()`.
+- `parks` saves up to six views for 15 minutes and keeps live markup only for galleries of up to 120 tiles. Larger galleries save their result data and scroll anchor. Opt-out clears all parks.
 
 ## Cleanup pass (2026-11-24)
 
@@ -230,4 +230,12 @@ The extension keeps up to six parked views for 15 minutes, four saved search see
 
 ## Performance update (2026-12-04)
 
-The broker reads result cells and pagination in one HTML pass and skips parsing unrelated tag attributes. Leaving Reddit’s search tabs disconnects their shadow-root observer.
+The broker reads result cells and pagination in one HTML pass. Local mutations update affected posts, menus, and native Media tiles. Full entry-point scans happen on settings and route transitions. Leaving Reddit’s search tabs disconnects their shadow-root observer. Video preview selection runs after scrolling pauses and uses one geometry read per eligible tile. Restoring a video on Back checks when its post appears and backs off to 500 ms between retries, for at most 10 seconds.
+
+An active gallery stops at 50 pages or 2,000 tiles. The worker keeps 30 cached replies under a 2 MiB estimated payload budget, with least recently used eviction. Up to three broker reads run at once. Six more can wait for up to 10 seconds. Opt-out drops waiters, cancels pending UI passes, revokes retained object URLs, and blocks active replies from refilling the cache. In-flight worker reads finish within their existing transport deadlines. The local MP4 fallback allows two outstanding fetches per tab.
+
+Synthetic checks cover mutation scoping, a 160-tile gallery rebuilt on Back without new requests, eviction of large replies, and queue cleanup on opt-out.
+
+### Reverse lens updates (2026-12-04)
+
+When Reverse search owns the lens, the first scan adds it to eligible posts. Later DOM and blur updates recheck affected posts, with one repass on route change. Ordinary scrolling schedules no Reverse search lens scan. The menu and lens watchers follow their settings and disconnect on disable. Visual Search continues to own the shared lens when both options are enabled.

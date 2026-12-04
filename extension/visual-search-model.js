@@ -16,6 +16,7 @@
   const TIMES = Object.freeze(['year', 'month']);
   const RESULT_LIMIT = 10;
   const MAX_PAGE = 50;
+  const MAX_PAGE_ITEMS = 40;
 
   const UUID_RE = /^[A-Za-z0-9_-]{4,80}$/;
   const VIEW_RE = /^[A-Za-z0-9_-]{4,220}$/;
@@ -470,7 +471,7 @@
     const seen = new Set();
     let skippedCount = 0;
 
-    for (let idx = 0; idx < cells.length && items.length < 40; idx++) {
+    for (let idx = 0; idx < cells.length && items.length < MAX_PAGE_ITEMS; idx++) {
       const { attrs, start } = cells[idx];
       const nextStart = cells[idx + 1] ? cells[idx + 1].tagStart : Math.min(raw.length, start + 4000);
       const snippet = raw.slice(start, nextStart);
@@ -739,6 +740,8 @@
     MEDIA_TYPES,
     TIMES,
     RESULT_LIMIT,
+    MAX_PAGE,
+    MAX_PAGE_ITEMS,
     UUID_RE,
     VIEW_RE,
     HASH_RE,

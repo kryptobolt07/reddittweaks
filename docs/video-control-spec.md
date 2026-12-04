@@ -570,3 +570,9 @@ Provider permission checks share a cached grant snapshot. Dynamic registration i
 ## Performance update (2026-12-04)
 
 Playback shares a live pointer media query. A YouTube restore expires after 4.5 seconds. Replacing a native embed load observer disconnects the prior one.
+
+Video discovery processes added and removed media and their affected wrappers. Settings, native custom-element upgrades, and route changes have a full discovery pass. Removing a player releases its registration. Embed observation ignores the extension’s cover, still, and shield changes. Parking and poster preparation measure the batch before writing. A recognized frame is indexed by its message source; an unrecognized provider `hello` can still find a newly created iframe inside Reddit’s player.
+
+Poster warming keeps up to 48 pending images for eight seconds each. Consumers are weak references, and pending preloads are released when the controls are disabled. Disabling also clears pending discovery and scroll work, ends held previews, releases frame listeners, and prevents late poster replies from repainting. Native playback restoration has a 10-second hard deadline across repeated media reloads.
+
+Synthetic checks cover ignoring unrelated DOM updates, registering newly inserted media, removing retired players, and recognizing both newly created YouTube frames and previously tracked provider frames.

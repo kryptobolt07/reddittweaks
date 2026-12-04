@@ -21,6 +21,8 @@
  const SEARCH_TILE=Overlay.searchTile,SEARCH_RESULT=SEARCH_TILE+',[data-rt-ui="visual-search"] .rt-vs-tile';
  // YouTube embeds Reddit renders as lite-youtube with the YouTube player API (controlled by the page bridge).
  const EMBED='shreddit-embed[providername="YouTube"]',EMBED_KEY='rt-embed-continue-v1',ANY_EMBED='shreddit-embed';
+ const DISCOVERY_NODES=PLAYERS+',video,'+ANY_EMBED;
+ const EMBED_UI='[data-rt-ui],[data-rt-pre-still],[data-rt-pre-mark],[data-rt-parked-still],[data-rt-parked-cover],[data-rt-parked-play],[data-rt-parked-label],[data-rt-embed-shield]';
  const BLURRED='shreddit-blurred-container[blurred]',NSFW_GATE='shreddit-blurred-container[reason="nsfw"]',POST_MEDIA='[slot="post-media-container"]';
  function nativeRevealButton(gate){
   const button=gate.shadowRoot?.querySelector('button');
@@ -303,9 +305,9 @@
    this.readVolume=readVolume || (()=>readStoredVolume(this.win));
    this.saveVolume=saveVolume || (val=>writeStoredVolume(this.win,val));
    this.choice=videoSettings({});
-   this.frames=new RTPostModel.WeakElementMap();this.posters=new Map();this.providerPosters=new Set();this.posterWanted=new Map();this.watchedEmbeds=new RTPostModel.WeakElementMap();
+   this.frames=new RTPostModel.WeakElementMap();this.frameSources=new WeakMap();this.posters=new Map();this.providerPosters=new Set();this.posterWanted=new Map();this.watchedEmbeds=new RTPostModel.WeakElementMap();
    this.posterNodes=new Set();this.preparedPosters=new WeakSet();this.warmedPosters=new Map();
-   this.posterConsumers=new Map();this.posterQuality=new Map();this.posterDeferred=new Set();
+   this.posterQuality=new Map();this.posterDeferred=new Set();this.posterEpoch=0;
    this.readPosters=readPosters;
    this.onGesture=event=>{
     if(!this.active || this.dead)return;
@@ -403,7 +405,7 @@
     else if(this.pointer){this.win.clearTimeout(this.pointerTimer);this.pointerTimer=this.win.setTimeout(()=>this.recheckPointer(),150);}
     // At most once a frame, and not at all once a scan found no embed to start on this post.
     if(this.landing && this.directOpen!=='default' && !this.directEmbedNone && !this.directScrollFrame && (!this.directEmbed || this.directEmbed.phase==='start' && !this.directEmbed.ended))
-     this.directScrollFrame=this.win.requestAnimationFrame(()=>{this.directScrollFrame=0;if(!this.dead)this.applyDirectEmbed(true);});
+     this.directScrollFrame=this.win.requestAnimationFrame(()=>{this.directScrollFrame=0;this.applyDirectEmbed(true);});
    };
    this.onRemember=event=>this.remember(event);
    this.onVisualContinue=event=>this.continueFromVisual(event.detail);
@@ -412,7 +414,7 @@
     if(!embed || !link || !this.blockEmbedLinks(!this.isDetailEmbed(embed)))return;
     if(/^https?:/.test(link.href) && new URL(link.href).origin!==this.win.location.origin){event.preventDefault();event.stopImmediatePropagation();}
    };
-   this.onRoute=()=>{this.previewNeedsActivation=this.loopNeedsActivation=false;this.hideSoundPrompt();this.endHoldPreview(false);this.stopHover();this.endHold2x(false);this.exitMini(false);this.clearPostRestores(true);this.handoff();this.adoptResultOpen();this.win.setTimeout(()=>this.directPlayer(),0);this.queueLeftBehind();};
+   this.onRoute=()=>{this.previewNeedsActivation=this.loopNeedsActivation=false;this.hideSoundPrompt();this.endHoldPreview(false);this.stopHover();this.endHold2x(false);this.exitMini(false);this.clearPostRestores(true);this.handoff();this.adoptResultOpen();this.schedule();this.queueLeftBehind();};
    this.onBack=()=>{this.previewNeedsActivation=this.loopNeedsActivation=false;this.stopHover();this.endHold2x(false);this.exitMini(false);this.clearPostRestores(true);this.clearHandoff();this.clearEmbedHandoff();this.directPlayer();};
    this.onMiniDismissed=event=>{
     const node=event.target;
@@ -473,76 +475,74 @@
     this.exclusive(active);
    },0);
    this.onFrameMessage=event=>{
-    if(event.data?.rtMedia==='hello' && event.source && this.active){
-     let known=false;
-     for(const [frame] of this.frames)if(frame.contentWindow===event.source){known=true;break;}
-     if(!known){const frame=this.findFrame(event.source);if(frame && event.origin===this.embedOrigin(frame))this.frameState(frame);}
+    if(!this.active || !event.source)return;
+    let frame=this.frameSources.get(event.source)?.deref();
+    if(!frame && event.data?.rtMedia==='hello' && embedHosts?.allOrigins.includes(event.origin + '/*')){
+     const candidate=this.findFrame(event.source);
+     if(candidate && event.origin===this.embedOrigin(candidate))frame=candidate;
     }
-    for(const [frame,state] of this.frames){
-     if(!frame.isConnected){this.frames.delete(frame);continue;}
-     if(!event.source || frame.contentWindow!==event.source)continue;
-     if(event.data?.rtMedia && event.origin===this.embedOrigin(frame)){
-      const method=event.data.rtMedia;
-      if(method==='hello'){
-       const first=!state.direct,embed=embedOfFrame(frame);
-       state.direct=true;state.lapsed=false;state.pendingStart=null;state.queue.clear();
-       // Visual search asks only a player whose script answers (visual-search.js, embedFrame).
-       frame.dataset.rtDirect='true';
-       if(typeof event.data.playing==='boolean')state.playing=event.data.playing;
-       if(state.playing)state.played=true;
-       if(this.ePreview?.embed===embed && typeof event.data.playing==='boolean')this.ePreview.playing=event.data.playing;
-       if(this.ePreview?.frame?.frame===frame){
-        // A preview that began behind the click layer continues layerless: the frame reports taps itself.
-        const preview=this.ePreview;
-        if(preview.active && !preview.direct){preview.layer?.remove();preview.layer=null;preview.sound=null;preview.direct=true;this.postDirect(frame,'preview',{on:true});}
-        this.labelEmbedSound(preview);
-       }
-       else if(this.ePreview?.ytDirect && this.ePreview.embed===embed){this.ePreview.ytFrame=frame;this.postDirect(frame,'preview',{on:true});}
-       this.win.clearTimeout(state.helloTimer);state.helloTimer=null;
-       this.framePolicy(frame,state.block,true);
-       this.applyDirectEmbed();
-       this.syncDirectEnhancements(frame);
-       if(state.directSound){this.postDirect(frame,state.directSound);state.directSound='';}
-       if(state.directSeek){const req=state.directSeek;state.directSeek=null;this.postDirect(frame,'seek',req);}
-       else if(state.directPlayback){this.postDirect(frame,state.directPlayback);state.directPlayback='';}
-       else if(this.embedPending?.frame!==frame){
-        if(this.embedPending?.held && this.isDetailEmbed(embed))this.postDirect(frame,'pause');
-        else if(this.feedEmbed(embed) && this.startMode('embed')!=='default')this.postDirect(frame,this.idleChoice(frame));
-        else if(first)this.postDirect(frame,'release');
-       }
-       if(this.isDetailEmbed(embed) && this.scrollAway!=='default')this.manageViewport(embed,true);
-       if(event.data.rendered===true)this.embedRendered(frame,state);
-       this.embedHandoff();
-      }else if(state.direct && method==='rendered')this.embedRendered(frame,state);
-      else if(state.direct && method==='progress'){
-       const {time,muted}=event.data;
-       if(Number.isFinite(time) && time>=0 && time<=86400 && typeof muted==='boolean')state.progress={time,muted};
-      }
-      else if(state.direct && method==='level'){
-       if(!(this.ePreview?.embed===embedOfFrame(frame)))this.recordEmbedLevel(frame,{volume:event.data.volume,muted:event.data.muted});
-      }
-      else if(state.direct && ['play','pause'].includes(method))this.framePlayback(frame,state,method,event.data.user===true,event.data.restore===true);
-      else if(state.direct && (method==='tap' || method==='take')){
+    if(!frame?.isConnected || frame.contentWindow!==event.source)return;
+    const state=this.frameState(frame);
+    if(event.data?.rtMedia && event.origin===this.embedOrigin(frame)){
+     const method=event.data.rtMedia;
+     if(method==='hello'){
+      const first=!state.direct,embed=embedOfFrame(frame);
+      state.direct=true;state.lapsed=false;state.pendingStart=null;state.queue.clear();
+      // Visual search asks only a player whose script answers (visual-search.js, embedFrame).
+      frame.dataset.rtDirect='true';
+      if(typeof event.data.playing==='boolean')state.playing=event.data.playing;
+      if(state.playing)state.played=true;
+      if(this.ePreview?.embed===embed && typeof event.data.playing==='boolean')this.ePreview.playing=event.data.playing;
+      if(this.ePreview?.frame?.frame===frame){
+       // A preview that began behind the click layer continues layerless: the frame reports taps itself.
        const preview=this.ePreview;
-       if(preview?.active && (preview.frame?.frame===frame || preview.ytFrame===frame)){
-        if(method==='tap')this.useEmbed(preview,false);
-        // A press on the player's own controls: it is the viewer's as it stands, with whatever that press did to it.
-        else this.promoteEmbed(preview,false,false,true);
-       }
+       if(preview.active && !preview.direct){preview.layer?.remove();preview.layer=null;preview.sound=null;preview.direct=true;this.postDirect(frame,'preview',{on:true});}
+       this.labelEmbedSound(preview);
       }
-      return;
+      else if(this.ePreview?.ytDirect && this.ePreview.embed===embed){this.ePreview.ytFrame=frame;this.postDirect(frame,'preview',{on:true});}
+      this.win.clearTimeout(state.helloTimer);state.helloTimer=null;
+      this.framePolicy(frame,state.block,true);
+      this.applyDirectEmbed();
+      this.syncDirectEnhancements(frame);
+      if(state.directSound){this.postDirect(frame,state.directSound);state.directSound='';}
+      if(state.directSeek){const req=state.directSeek;state.directSeek=null;this.postDirect(frame,'seek',req);}
+      else if(state.directPlayback){this.postDirect(frame,state.directPlayback);state.directPlayback='';}
+      else if(this.embedPending?.frame!==frame){
+       if(this.embedPending?.held && this.isDetailEmbed(embed))this.postDirect(frame,'pause');
+       else if(this.feedEmbed(embed) && this.startMode('embed')!=='default')this.postDirect(frame,this.idleChoice(frame));
+       else if(first)this.postDirect(frame,'release');
+      }
+      if(this.isDetailEmbed(embed) && this.scrollAway!=='default')this.manageViewport(embed,true);
+      if(event.data.rendered===true)this.embedRendered(frame,state);
+      this.embedHandoff();
+     }else if(state.direct && method==='rendered')this.embedRendered(frame,state);
+     else if(state.direct && method==='progress'){
+      const {time,muted}=event.data;
+      if(Number.isFinite(time) && time>=0 && time<=86400 && typeof muted==='boolean')state.progress={time,muted};
      }
-     if(state.direct)return;
-     const level=frameLevel(state.kind,event.data);if(level)this.frameLevelReport(frame,state,level);
-     const kind=frameEvent(state.kind,event.data);
-     if(kind && !state.readySeen){
-      state.readySeen=true;state.pendingStart=null;
-      this.flushFrameCommands(frame,state);
-      this.subscribe(frame,state);
+     else if(state.direct && method==='level'){
+      if(!(this.ePreview?.embed===embedOfFrame(frame)))this.recordEmbedLevel(frame,{volume:event.data.volume,muted:event.data.muted});
      }
-     this.framePlayback(frame,state,kind);
+     else if(state.direct && ['play','pause'].includes(method))this.framePlayback(frame,state,method,event.data.user===true,event.data.restore===true);
+     else if(state.direct && (method==='tap' || method==='take')){
+      const preview=this.ePreview;
+      if(preview?.active && (preview.frame?.frame===frame || preview.ytFrame===frame)){
+       if(method==='tap')this.useEmbed(preview,false);
+       // A press on the player's own controls: it is the viewer's as it stands, with whatever that press did to it.
+       else this.promoteEmbed(preview,false,false,true);
+      }
+     }
      return;
     }
+    if(state.direct)return;
+    const level=frameLevel(state.kind,event.data);if(level)this.frameLevelReport(frame,state,level);
+    const kind=frameEvent(state.kind,event.data);
+    if(kind && !state.readySeen){
+     state.readySeen=true;state.pendingStart=null;
+     this.flushFrameCommands(frame,state);
+     this.subscribe(frame,state);
+    }
+    this.framePlayback(frame,state,kind);
    };
    this.readPreference=readPreference;this.preference=null;
    // Whether direct embed controls are on: then a player that starts by itself is held on its first frame, not unloaded.
@@ -592,8 +592,14 @@
     if(this.dead || !this.active)return;
     for(const entry of entries)if(entry.isIntersecting && this.posterDeferred.has(entry.target))this.paintPoster(entry.target);
    },{rootMargin:`${Math.round(screen*1.5)}px 0px ${screen*5}px 0px`}):null;
-   this.mo=this.observe?new MutationObserver(records=>{if(records.some(record=>record.attributeName==='collapsed' && record.target.matches(COMMENT)))this.syncCommentVisibility();this.handoff();this.schedule();}):null;
+   this.mo=this.observe?new MutationObserver(records=>this.handleMutations(records)):null;
    this.mo?.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['collapsed','blurred']});
+   if(this.observe && win.customElements && !this.waitingForMediaDefinitions){
+    this.waitingForMediaDefinitions=true;
+    for(const tag of ['shreddit-player','shreddit-player-2','shreddit-embed']){
+     if(!win.customElements.get(tag))win.customElements.whenDefined(tag).then(()=>this.schedule());
+    }
+   }
   }
   deactivate(){
    if(!this.active)return;
@@ -602,6 +608,9 @@
    for(const player of this.players){const video=this.video(player);if(video && this.loopOriginal?.has(video)){video.loop=this.loopOriginal.get(video);this.loopOriginal.delete(video);}}
    const doc=this.doc,win=this.win;
    this.mo?.disconnect();this.mo=null;
+   win.clearTimeout(this.scanTimer);this.scanTimer=0;
+   if(this.directScrollFrame)win.cancelAnimationFrame(this.directScrollFrame);
+   this.directScrollFrame=0;
    this.io?.disconnect();this.io=null;
    this.posterIO?.disconnect();this.posterIO=null;
    win.clearTimeout(this.posterTimer);this.posterTimer=null;
@@ -610,6 +619,7 @@
    this.previewNeedsActivation=this.loopNeedsActivation=false;
    win.clearTimeout(this.volumeSaveTimer);this.volumeSaveTimer=null;
    this.stopHover();
+   this.endHoldPreview(false);
    this.endHold2x(false);
    this.exitMini(false);
    for(const player of [...this.loops.keys()])this.stopLoop(player);
@@ -639,9 +649,17 @@
    win.removeEventListener('pagehide',this.onPageExit);
    this.players.clear();this.detailEmbeds.clear();this.feedEmbeds.clear();this.feedSoundEmbeds.clear();
    this.embedAway.clear();this.away=new WeakMap();this.posterDeferred.clear();this.posterNodes.clear();
+   this.posterEpoch++;this.loadingPosters=false;
+   for(const pending of this.warmedPosters.values())pending.cancel(true);
+   this.warmedPosters.clear();this.posterQuality.clear();this.posterWanted.clear();
+   this.posters.clear();this.providerPosters.clear();
+   this.preparedPosters=new WeakSet();this.gesture={at:-Infinity,path:[]};
+   this._lastAttached=null;this.suppressClickTarget=null;
    this.clearPostRestores(false);
    this.clearHandoff();this.clearEmbedHandoff();
    this.endDirect();this.endDirectEmbed();
+   for(const [frame] of this.frames)this.dropFrameState(frame);
+   this.frameSources=new WeakMap();
   }
   releaseParkedEmbeds(){
    for(const embed of this.doc.querySelectorAll(ANY_EMBED)){
@@ -651,9 +669,12 @@
     if(frame?.dataset.rtParked){
      const original=frame.dataset.rtSrc || '';delete frame.dataset.rtParked;delete frame.dataset.rtSrc;
      if(original)frame.setAttribute('src',original);
-    }else if(frame && this.frames.get(frame)?.direct){
-     this.postDirect(frame,'preview',{on:false});
-     this.postDirect(frame,'release');
+    }else{
+     const direct=frame || youTubeFrame(embed);
+     if(direct && this.frames.get(direct)?.direct){
+      this.postDirect(direct,'preview',{on:false});
+      this.postDirect(direct,'release');
+     }
     }
    }
   }
@@ -676,6 +697,7 @@
     this.configured=true;
     return;
    }
+   const reactivating=!this.active && this.configured;
    if(!this.active)this.activate();
    const active=this.hovered || this.ePreview?.embed,kind=mediaKind(active);
    if(active && this.startMode(kind,before)!==this.startMode(kind))this.stopHover();
@@ -698,6 +720,9 @@
    if(this.pending?.saved?.id && this.pending.saved.id===this.landing)this.landing='';
    for(const [frame,state] of this.frames)if(frame.isConnected && state.direct)this.syncDirectEnhancements(frame);
    this.configured=true;this.scan();
+   if(reactivating && this.directReady){
+    for(const [frame] of this.frames)if(this.grantedFrame(frame))this.postDirect(frame,'attach');
+   }
    // Visibility reports that arrived before the settings did still choose the in-view preview.
    if(this.inView)this.settle();
    else if(this.viewing || this.ePreview?.view)this.stopHover();
@@ -1007,7 +1032,62 @@
    };
    step();
   }
-  schedule(){if(this.queued || this.dead || !this.active)return;this.queued=true;setTimeout(()=>{this.queued=false;if(!this.dead && this.active)this.scan();},200);}
+  schedule(){
+   if(this.scanTimer || this.dead || !this.active)return;
+   this.scanTimer=this.win.setTimeout(()=>{this.scanTimer=0;this.scan();},200);
+  }
+  handleMutations(records){
+   if(this.dead || !this.active)return;
+   const media=new Set();
+   let collapsed=false;
+   for(const record of records){
+    const target=record.target;
+    if(target.closest?.(EMBED_UI))continue;
+    if(record.attributeName==='collapsed' && target.matches(COMMENT))collapsed=true;
+    if(record.attributeName==='blurred'){
+     for(const node of target.querySelectorAll(DISCOVERY_NODES))media.add(node);
+     continue;
+    }
+    for(const node of [...record.addedNodes,...record.removedNodes]){
+     if(node.nodeType!==1 || node.matches(EMBED_UI))continue;
+     const parent=target.closest?.(DISCOVERY_NODES);
+     if(parent)media.add(parent);
+     if(node.matches(DISCOVERY_NODES))media.add(node);
+     for(const descendant of node.querySelectorAll(DISCOVERY_NODES))media.add(descendant);
+    }
+   }
+   if(collapsed)this.syncCommentVisibility();
+   if(!media.size)return;
+   const connected=[];
+   const embeds=[];
+   for(const node of media){
+    if(!node.isConnected){this.forgetMedia(node);continue;}
+    if(node.matches(ANY_EMBED))embeds.push(node);
+    else if(node.matches(MEDIA_NODES))connected.push(node);
+   }
+   this.scanMedia(connected,embeds);
+  }
+  forgetMedia(node){
+   this.posterNodes.delete(node);
+   this.stopDeferringPoster(node);
+   this.manageViewport(node,false);
+   const observer=this.watchedEmbeds.get(node);
+   if(observer){observer.disconnect();this.watchedEmbeds.delete(node);}
+   if(node.matches(ANY_EMBED)){
+    this.dropFrameState(controlFrame(node));
+    this.dropFrameState(youTubeFrame(node));
+   }
+   if(this.ePreview?.embed===node)this.stopEmbed();
+   if(this.hovered===node)this.stopHover();
+   this.stopWatchingFeedSound(node);
+   this.feedEmbeds.delete(node);
+   this.detailEmbeds.delete(node);
+   this.embedAway.delete(node);
+   this.stopLoop(node);
+   this.players.delete(node);
+   this.previews.delete(node);
+   this.io?.unobserve(node);
+  }
   scan(){
    if(!this.active || this.dead)return;
    for(const node of this.posterNodes)if(!node.isConnected)this.posterNodes.delete(node);
@@ -1023,15 +1103,18 @@
    }
    if(this.ePreview?.embed && !this.ePreview.embed.isConnected)this.stopEmbed();
    for(const player of this.players)if(!player.isConnected){
-    if(this.hovered===player)this.stopHover();
-    this.stopLoop(player);
-    this.manageViewport(player,false);
-    this.players.delete(player);this.previews.delete(player);this.io?.unobserve(player);
+    this.forgetMedia(player);
    }
+   for(const embed of this.detailEmbeds)if(!embed.isConnected || !this.isDetailEmbed(embed)){
+    this.detailEmbeds.delete(embed);this.embedAway.delete(embed);this.io?.unobserve(embed);this.manageViewport(embed,false);
+   }
+   this.scanMedia(this.doc.querySelectorAll(MEDIA_NODES),this.doc.querySelectorAll(ANY_EMBED));
+  }
+  scanMedia(players,embeds){
    const embedOverride=this.startMode('embed')!=='default';
    const manageDetail=this.scrollAway!=='default';
    const attachedNow=new Set();
-   for(const player of this.doc.querySelectorAll(MEDIA_NODES)){
+   for(const player of players){
     const had=this.players.has(player);
     this.attach(player);
     Overlay.styleNative(player.shadowRoot?.querySelector('shreddit-media-ui')?.shadowRoot);
@@ -1043,26 +1126,22 @@
    this._lastAttached=attachedNow;
    if(attachedNow.size || this.retryPreview && !this.retryPreview.isConnected)this.retryPreview=null;
    if(attachedNow.size)this.recheckPointer();
-   for(const embed of this.detailEmbeds)if(!embed.isConnected || !this.isDetailEmbed(embed)){
-    this.detailEmbeds.delete(embed);this.embedAway.delete(embed);this.io?.unobserve(embed);this.manageViewport(embed,false);
-   }
-   for(const embed of this.doc.querySelectorAll(ANY_EMBED)){
+   for(const embed of embeds){
     if(embedOverride){
      this.watchEmbed(embed);
      if(this.configured && this.stillWanted(embed))this.observePoster(embed);
     }
-    const frame=controlFrame(embed),state=frame && this.frameState(frame);
+    const frame=controlFrame(embed) || youTubeFrame(embed),state=frame && this.frameState(frame);
     if(state)this.framePolicy(frame,this.blockEmbedLinks(!this.isDetailEmbed(embed)));
     if(!this.isDetailEmbed(embed)){
      if(embedOverride && !this.feedEmbeds.has(embed) && (this.feedEmbed(embed) || this.stillWanted(embed))){
       this.feedEmbeds.add(embed);this.io?.observe(embed);
      }
-     if(this.startMode('embed')==='preview' && this.feedEmbed(embed))this.ensureShield(embed);
      continue;
     }
     if(manageDetail)this.trackDetailEmbed(embed,state);
    }
-   if(this.configured && embedOverride)this.parkIdle();
+   if(this.configured && embedOverride)this.parkIdle(embeds);
    this.handoff();
    this.embedHandoff();
    this.applyDirect();
@@ -1583,7 +1662,9 @@
    if(!state){
     state={kind:frameKind(frame),queue:new Map(),frame};this.frames.set(frame,state);
     if(state.kind!=='flags')this.subscribe(frame,state);
-    frame.addEventListener('load',()=>{
+    state.load=()=>{
+     if(!this.active || this.frames.get(frame)!==state)return;
+     if(frame.contentWindow)this.frameSources.set(frame.contentWindow,new WeakRef(frame));
      if(frame.dataset.rtParked)return;
      state.lapsed=false;
      this.framePolicy(frame,state.block,true);
@@ -1592,10 +1673,23 @@
       state.drawTimer=this.win.setTimeout(()=>this.finishEmbedDraw(frame),this.held(state)?1800:400);
      }
      if(state.direct || state.kind==='flags')return;
-     this.subscribe(frame,state);this.win.setTimeout(()=>this.flushFrameCommands(frame,state,Boolean(state.readySeen)),300);
-    });
+     this.subscribe(frame,state);
+     this.win.clearTimeout(state.flushTimer);
+     state.flushTimer=this.win.setTimeout(()=>{state.flushTimer=0;this.flushFrameCommands(frame,state,Boolean(state.readySeen));},300);
+    };
+    frame.addEventListener('load',state.load);
    }
+   const source=frame.contentWindow;
+   if(source && this.frameSources.get(source)?.deref()!==frame)this.frameSources.set(source,new WeakRef(frame));
    return state;
+  }
+  dropFrameState(frame){
+   const state=frame && this.frames.get(frame);if(!state)return;
+   for(const timer of [state.helloTimer,state.drawTimer,state.flushTimer,state.probeTimer])this.win.clearTimeout(timer);
+   frame.removeEventListener('load',state.load);
+   delete frame.dataset.rtDirect;
+   this.frames.delete(frame);
+   if(frame.contentWindow)this.frameSources.delete(frame.contentWindow);
   }
   flushFrameCommands(frame,state,clear=true){
    for(const messages of state.queue.values())for(const data of messages)this.post(frame,data);
@@ -1625,7 +1719,8 @@
    if(state.kind==='playerjs' && !state.readySeen && !state.probe){
     state.probe=true;
     this.post(frame,JSON.stringify({context:'player.js',version:'0.0.11',method:'getPaused',listener:'rt-probe'}));
-    this.win.setTimeout(()=>{
+    state.probeTimer=this.win.setTimeout(()=>{
+     state.probeTimer=0;
      if(state.readySeen || state.direct || !frame.isConnected)return;
      state.kind='flags';state.queue.clear();
      const preview=this.ePreview;
@@ -1642,7 +1737,7 @@
   // player that is not the one chosen to play. A player with no control protocol (RedGIFs plays itself, muted and
   // looping, as soon as it loads) is also unloaded, so it never downloads or plays unseen; one with controls stays
   // loaded and paused under the image (as YouTube's phone feed returns to the thumbnail), so it resumes where it was.
-  park(embed,frame,keepCover=false){
+  park(embed,frame,keepCover=false,layout){
    if(frame.dataset.rtParked)return;
    delete frame.dataset.rtWaiting;
    delete frame.dataset.rtDirect;
@@ -1653,14 +1748,14 @@
    state.queue.clear();
    Object.assign(state,{rendered:false,direct:false,readySeen:false,probe:false,directSound:'',directPlayback:'',directSeek:null,pendingStart:null});
    frame.dataset.rtSrc=frame.getAttribute('src') || '';frame.dataset.rtParked='1';frame.setAttribute('src','about:blank');
-   this.cover(embed,false,keepCover);
+   this.cover(embed,false,keepCover,layout);
   }
-  cover(embed,loaded,keep=false){
+  cover(embed,loaded,keep=false,layout){
    const root=embed.shadowRoot;if(!root)return;
    this.dropShield(embed);
    dropPreStill(root);
    const old=root.querySelector('[data-rt-parked-cover]');if(old){if(!loaded)delete old.dataset.rtLoaded;if(keep)old.dataset.rtKeepCover='';return;}
-   if(this.win.getComputedStyle(embed).position==='static')embed.style.position='relative';
+   if((layout?.embedPosition ?? this.win.getComputedStyle(embed).position)==='static')embed.style.position='relative';
    const cover=this.doc.createElement('div');cover.dataset.rtParkedCover='';cover.setAttribute('role','button');cover.setAttribute('aria-label','Play');cover.tabIndex=0;
    if(loaded)cover.dataset.rtLoaded='';
    if(keep)cover.dataset.rtKeepCover='';
@@ -1674,7 +1769,7 @@
    const start=event=>{event.preventDefault();event.stopPropagation();this.playCovered(embed);};
    cover.addEventListener('click',start);cover.addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' ')start(event);});
    root.append(cover);
-   this.paintPoster(embed);
+   this.paintPoster(embed,layout);
   }
   uncover(embed){embed.shadowRoot?.querySelector('[data-rt-parked-cover]')?.remove();dropPreStill(embed.shadowRoot);}
   // Transparent hover-catching shield over an idle (paused/rested, non-rtEmbedUsed) activated cross-origin iframe in
@@ -1685,7 +1780,7 @@
    lite?.querySelector?.('[data-rt-embed-shield]')?.remove();
    lite?.shadowRoot?.querySelector?.('[data-rt-embed-shield]')?.remove();
   }
-  ensureShield(embed){
+  ensureShield(embed,layout){
    if(!this.active || this.dead || !embed?.isConnected || this.startMode('embed')!=='preview')return;
    if(!this.feedEmbed(embed) || embed.dataset.rtEmbedUsed==='1' || this.ePreview?.embed===embed || this.embedPending?.source===embed)return;
    const root=embed.shadowRoot;if(!root || root.querySelector('[data-rt-parked-cover]'))return;
@@ -1701,7 +1796,8 @@
     host=root;
    }
    if(host.querySelector('[data-rt-embed-shield]'))return;
-   if(this.win.getComputedStyle(posNode).position==='static')posNode.style.position='relative';
+   const position=posNode===embed?layout?.embedPosition:layout?.litePosition;
+   if((position ?? this.win.getComputedStyle(posNode).position)==='static')posNode.style.position='relative';
    const shield=this.doc.createElement('div');
    shield.dataset.rtEmbedShield='';
    shield.setAttribute('aria-hidden','true');
@@ -1787,44 +1883,55 @@
    if(!this.posterFlush)this.posterFlush=Promise.resolve().then(()=>this.preparePosters());
   }
   preparePosters(){
-   this.posterFlush=null;if(this.dead)return;
-   const middle=(this.win.innerHeight || 800)/2,distance=node=>{const box=node.getBoundingClientRect();return Math.abs(box.top+box.height/2-middle);};
-   const nodes=[...this.posterNodes].filter(node=>node.isConnected).map(node=>[node,distance(node)]).sort((a,b)=>a[1]-b[1]);
+   this.posterFlush=null;if(this.dead || !this.active)return;
+   const middle=(this.win.innerHeight || 800)/2;
+   const nodes=[];
+   for(const node of this.posterNodes){
+    if(!node.isConnected)continue;
+    const layout=node.matches(ANY_EMBED)?this.measureEmbed(node):null;
+    const box=layout?.box || node.getBoundingClientRect();
+    nodes.push({node,layout,distance:Math.abs(box.top+box.height/2-middle)});
+   }
+   nodes.sort((a,b)=>a.distance-b.distance);
    this.posterNodes.clear();
-   for(const [node] of nodes){this.preparedPosters.add(node);this.preparePoster(node);}
+   for(const {node,layout} of nodes){this.preparedPosters.add(node);this.preparePoster(node,layout);}
   }
-  preparePoster(node){
+  preparePoster(node,layout){
+   if(node.matches(ANY_EMBED)){this.paintPoster(node,layout);return;}
    const card=node.closest('shreddit-post');
    const image=card?.querySelector('img[slot="thumbnail"],img[data-post-media-primary]');
-   if(node.matches(ANY_EMBED)){this.paintPoster(node);return;}
    const url=[this.video(node)?.getAttribute('poster'),...thumbAttrs(node),image?.currentSrc || image?.src].find(posterOK);
    if(url)this.warmPoster(url);
   }
   warmPoster(url,embed){
-   if(this.posterQuality.has(url))return;
-   if(embed){
-    if(!this.posterConsumers.has(url))this.posterConsumers.set(url,new Set());
-    this.posterConsumers.get(url).add(embed);
-   }
-   if(this.warmedPosters.has(url))return;
+   if(this.dead || !this.active || this.posterQuality.has(url))return;
+   const current=this.warmedPosters.get(url);
+   if(current){if(embed)current.consumers.set(embed,true);return;}
+   if(this.warmedPosters.size>=48)return;
    const image=new this.win.Image();
+   const consumers=new RTPostModel.WeakElementMap(),pending={image,consumers};
+   if(embed)consumers.set(embed,true);
    image.decoding='async';image.referrerPolicy='no-referrer';
    // Update only the embeds that tried this image. Keep its settled result when discarding the preload object.
    const repaint=event=>{
-    if(this.dead)return;
+    if(this.warmedPosters.get(url)!==pending || this.dead || !this.active)return;
+    pending.cancel();
+    this.warmedPosters.delete(url);
     this.posterQuality.set(url,event?.type!=='error' && image.naturalWidth>=160 && image.naturalHeight>=90);
     if(this.posterQuality.size>512)this.posterQuality.delete(this.posterQuality.keys().next().value);
-    const consumers=this.posterConsumers.get(url);this.posterConsumers.delete(url);
-    for(const node of consumers || [])if(node.isConnected)this.paintPoster(node);
-    if(this.warmedPosters.size>48){
-     for(const [known,loaded] of this.warmedPosters){
-      if(loaded.complete)this.warmedPosters.delete(known);
-      if(this.warmedPosters.size<=48)break;
-     }
-    }
+    for(const [node] of consumers)if(node.isConnected)this.paintPoster(node);
+   };
+   const timer=this.win.setTimeout(()=>{
+    pending.cancel(true);
+    if(this.warmedPosters.get(url)===pending)this.warmedPosters.delete(url);
+   },8000);
+   pending.cancel=abort=>{
+    this.win.clearTimeout(timer);
+    image.removeEventListener?.('load',repaint);image.removeEventListener?.('error',repaint);
+    if(abort)image.removeAttribute?.('src');
    };
    image.addEventListener?.('load',repaint);image.addEventListener?.('error',repaint);
-   this.warmedPosters.set(url,image);
+   this.warmedPosters.set(url,pending);
    image.src=url;image.decode?.().catch(()=>{});
   }
   queuePoster(id,src){
@@ -1841,7 +1948,7 @@
   posterUsable(url,embed){
    if(this.posterQuality.has(url))return this.posterQuality.get(url);
    this.warmPoster(url,embed);
-   const seen=this.warmedPosters.get(url);if(!seen?.complete)return true;
+   const seen=this.warmedPosters.get(url)?.image;if(!seen?.complete)return true;
    return seen.naturalWidth>=160 && seen.naturalHeight>=90;
   }
   nativePoster(embed){
@@ -1851,8 +1958,8 @@
   stopDeferringPoster(embed){
    if(this.posterDeferred.delete(embed))this.posterIO?.unobserve(embed);
   }
-  requestPoster(embed,id){
-   const screen=this.win.innerHeight || 800,box=embed.getBoundingClientRect();
+  requestPoster(embed,id,layout){
+   const screen=this.win.innerHeight || 800,box=layout?.box || embed.getBoundingClientRect();
    if(this.posterIO && (box.top>screen*6 || (box.bottom ?? box.top+box.height)<-screen*1.5)){
     if(!this.posterDeferred.has(embed)){this.posterDeferred.add(embed);this.posterIO.observe(embed);}
     return;
@@ -1862,7 +1969,7 @@
   }
   // Until Reddit's player for a card has drawn (Reddit inserts it only near the screen), the card shows its still, so
   // it never scrolls in as a black box. Players with Reddit's own placeholder (YouTube, Vimeo) already show one.
-  preStill(embed,found){
+  preStill(embed,found,layout){
    const root=embed.shadowRoot,id=embed.closest('shreddit-post')?.id;if(!root || !id)return;
    // A poster batch that lands after embed overrides were turned off must not cover a player nothing manages now.
    if(!this.active || this.startMode('embed')==='default'){dropPreStill(root);return;}
@@ -1874,7 +1981,7 @@
    let still=root.querySelector('[data-rt-pre-still]');
    if(!wanted){dropPreStill(root);return;}
    if(!still){
-    if(this.win.getComputedStyle(embed).position==='static')embed.style.position='relative';
+    if((layout?.embedPosition ?? this.win.getComputedStyle(embed).position)==='static')embed.style.position='relative';
     still=this.doc.createElement('img');still.dataset.rtPreStill='';still.alt='';still.referrerPolicy='no-referrer';still.decoding='async';
     Object.assign(still.style,{position:'absolute',inset:'0',width:'100%',height:'100%',objectFit:'cover',backgroundColor:'var(--color-neutral-background-weak,#f6f8f9)',zIndex:'3',pointerEvents:'none'});
     const mark=Overlay.center(this.doc.createElement('span'));mark.dataset.rtPreMark='';mark.hidden=true;
@@ -1901,17 +2008,17 @@
    const embed=embedOfFrame(frame);
    if(embed?.matches(ANY_EMBED))this.paintPoster(embed);
   }
-  paintPoster(embed){
+  paintPoster(embed,layout){
    const id=embed.closest('shreddit-post')?.id;if(!id)return;
    const native=this.nativePoster(embed),cached=this.posters.get(id);
    const found=native || cached?.find(url=>this.posterUsable(url,embed));
-   if(!found && this.stillWanted(embed))this.requestPoster(embed,id);
+   if(!found && this.stillWanted(embed))this.requestPoster(embed,id,layout);
    else this.stopDeferringPoster(embed);
-   this.preStill(embed,found);
+   this.preStill(embed,found,layout);
    const cover=embed.shadowRoot?.querySelector('[data-rt-parked-cover]'),frame=controlFrame(embed);
    if(!cover){
     if(found && !frame && vimeoLite(embed) && !embed.dataset.rtEmbedPreview && !embed.dataset.rtEmbedUsed && this.stillWanted(embed)){
-     this.cover(embed,false);
+     this.cover(embed,false,false,layout);
     }
     return;
    }
@@ -1929,15 +2036,15 @@
    cover.toggleAttribute('data-rt-placeholder',!url && !('rtLoaded' in cover.dataset));
    const label=cover.querySelector('[data-rt-parked-label]');if(label)label.hidden=!cover.hasAttribute('data-rt-placeholder');
    // A player driven from inside that was unloaded off screen loads idle once in view, its own first frame showing.
-   if(frame?.dataset.rtParked && !('rtKeepCover' in cover.dataset) && this.feedEmbed(embed) && !this.outsideViewport(embed) && this.expectDirect(frame)){
-    this.unpark(embed,frame,idleSource(frame.dataset.rtSrc));return;
+   if(frame?.dataset.rtParked && !('rtKeepCover' in cover.dataset) && this.feedEmbed(embed) && !this.outsideViewport(embed,layout?.box) && this.expectDirect(frame)){
+    this.unpark(embed,frame,idleSource(frame.dataset.rtSrc),layout);return;
    }
    // No usable image for an unloaded player with controls: load it idle, so its own first frame or poster shows.
-   if(!url && frame?.dataset.rtParked && this.frameState(frame).kind!=='flags' && this.feedEmbed(embed) && !this.outsideViewport(embed)){
-    this.unpark(embed,frame,idleSource(frame.dataset.rtSrc));return;
+   if(!url && frame?.dataset.rtParked && this.frameState(frame).kind!=='flags' && this.feedEmbed(embed) && !this.outsideViewport(embed,layout?.box)){
+    this.unpark(embed,frame,idleSource(frame.dataset.rtSrc),layout);return;
    }
    // No usable image for a loaded player: its own paused first frame or poster shows instead.
-   if('rtLoaded' in cover.dataset && !('rtKeepCover' in cover.dataset)){cover.remove();this.ensureShield(embed);return;}
+   if('rtLoaded' in cover.dataset && !('rtKeepCover' in cover.dataset)){cover.remove();this.ensureShield(embed,layout);return;}
   }
   paintPosters(ids){
    if(!ids.length)return;
@@ -1950,6 +2057,8 @@
   // Missing images are requested in small batches after their cards approach the viewport.
   async loadPosters(){
    this.posterTimer=null;
+   if(this.dead || !this.active)return;
+   const epoch=this.posterEpoch;
    const sources=new Map();
    for(const [id,src] of this.posterWanted){sources.set(id,src);if(sources.size===8)break;}
    const ids=[...sources.keys()];if(!ids.length)return;
@@ -1959,14 +2068,14 @@
    // Each still is painted the moment it's found, not when the whole batch is done.
    const paint=(id,value,provider=false)=>{
     const urls=[].concat(value || []).filter(posterOK);
-    if(this.dead || !urls.length || this.posters.get(id)?.length)return;
+    if(this.dead || epoch!==this.posterEpoch || !urls.length || this.posters.get(id)?.length)return;
     this.posters.set(id,urls);
     if(provider)this.providerPosters.add(id);
     this.paintPosters([id]);
    };
    let found={};try{found=await this.readPosters(ids,sources,paint);}catch{}
+   if(this.dead || epoch!==this.posterEpoch)return;
    this.loadingPosters=false;
-   if(this.dead)return;
    for(const [id,urls] of Object.entries(found || {}))paint(id,urls);
    // Keep settled misses in the same bound as successful lookups.
    while(this.posters.size>512){const oldest=this.posters.keys().next().value;this.posters.delete(oldest);this.providerPosters.delete(oldest);}
@@ -1978,8 +2087,8 @@
    if(!embed.shadowRoot || this.watchedEmbeds.has(embed))return;
    const root=embed.shadowRoot;
    const observer=new this.win.MutationObserver(records=>{
-    if(records.every(record=>[...record.addedNodes,...record.removedNodes].every(node=>node.matches?.('[data-rt-ui],[data-rt-pre-still],[data-rt-parked-still]'))))return;
-    if(this.dead || !this.configured || !this.feedEmbed(embed) || this.ePreview?.embed===embed || this.embedPending?.source===embed || embed.dataset.rtEmbedUsed==='1')return;
+    if(records.every(record=>record.target.closest?.(EMBED_UI) || [...record.addedNodes,...record.removedNodes].every(node=>node.matches?.(EMBED_UI))))return;
+    if(this.dead || !this.active || !this.configured || !this.feedEmbed(embed) || this.ePreview?.embed===embed || this.embedPending?.source===embed || embed.dataset.rtEmbedUsed==='1')return;
     const frame=controlFrame(embed);
     if(frame && root.querySelector('[data-rt-pre-still]'))this.awaitDraw(frame);
     this.observePoster(embed);this.syncIdleEmbed(embed);this.paintPoster(embed);
@@ -1988,51 +2097,56 @@
    });
    observer.observe(embed.shadowRoot,{childList:true,subtree:true});this.watchedEmbeds.set(embed,observer);
   }
-  unpark(embed,frame,src){
+  unpark(embed,frame,src,layout){
    if(!frame.dataset.rtParked)return false;
    const original=frame.dataset.rtSrc || '';delete frame.dataset.rtParked;delete frame.dataset.rtSrc;
    const state=this.frames.get(frame);
    if(state){state.noHello=false;state.probe=false;}
    this.awaitDraw(frame);
-   this.uncover(embed);this.paintPoster(embed);allowAutoplay(frame);
+   this.uncover(embed);this.paintPoster(embed,layout);allowAutoplay(frame);
    frame.setAttribute('src',src || original);return true;
   }
-  outsideViewport(node){
-   const {top,bottom,height}=node.getBoundingClientRect();
+  measureEmbed(embed){
+   const lite=youTubeLite(embed);
+   return {box:embed.getBoundingClientRect(),embedPosition:this.win.getComputedStyle(embed).position,
+    litePosition:lite?this.win.getComputedStyle(lite).position:null};
+  }
+  outsideViewport(node,box=node.getBoundingClientRect()){
+   const {top,bottom,height}=box;
    return height>0 && (top>=this.win.innerHeight || (bottom ?? top+height)<=0);
   }
-  syncIdleEmbed(embed,outside){
+  syncIdleEmbed(embed,layout){
    if(this.embedPending?.source===embed || this.menuHeldPosts?.has(embed.closest('shreddit-post')))return;
    const frame=controlFrame(embed);
-   if(!frame || frame.dataset.rtParked)return;
+   if(!frame || frame.dataset.rtParked){if(liteYouTube(embed))this.ensureShield(embed,layout);return;}
    this.framePolicy(frame,this.blockEmbedLinks(true));
    const state=this.frameState(frame),onlyOnPlay=this.startMode('embed')==='play';
-   if(!state.played && (outside ?? this.outsideViewport(embed))){this.park(embed,frame);return;}
+   if(!state.played && this.outsideViewport(embed,layout?.box)){this.park(embed,frame,false,layout);return;}
    // A player driven from inside shows its own first frame and controls; it is held there through the frame (its hello
    // is answered with pause), never covered or unloaded in view.
    if(this.expectDirect(frame)){
     this.dropCover(embed);
     if(onlyOnPlay && state.playing && this.ePreview?.embed!==embed && embed.dataset.rtEmbedUsed!=='1')this.command(frame,'pause');
-    else if(this.startMode('embed')==='preview')this.ensureShield(embed);
+    else if(this.startMode('embed')==='preview')this.ensureShield(embed,layout);
     return;
    }
    // A player that starts by itself is unloaded behind its image, unless direct controls hold it on its first frame.
    // One with controls stays loaded: idle, it shows its own first frame or poster (On Play pauses it if it starts).
-   if(state.kind==='flags' && !this.held(state)){this.park(embed,frame);return;}
+   if(state.kind==='flags' && !this.held(state)){this.park(embed,frame,false,layout);return;}
    // On Play: a player with controls waits behind Reddit's own still when there is one (nothing loads until tapped).
-   if(onlyOnPlay && frame===rawFrame(embed) && !state.played && this.nativePoster(embed)){this.park(embed,frame);return;}
-   if(onlyOnPlay && state.playing){this.command(frame,'pause');this.cover(embed,true,true);}
-   else if(this.startMode('embed')==='preview')this.ensureShield(embed);
+   if(onlyOnPlay && frame===rawFrame(embed) && !state.played && this.nativePoster(embed)){this.park(embed,frame,false,layout);return;}
+   if(onlyOnPlay && state.playing){this.command(frame,'pause');this.cover(embed,true,true,layout);}
+   else if(this.startMode('embed')==='preview')this.ensureShield(embed,layout);
   }
   // Keep raw On Play and flag-driven players behind their covers until chosen.
-  parkIdle(except=null){
-   // Measure every embed first, then park and cover: one layout instead of one per embed.
+  parkIdle(embeds){
+   // Measure the affected embeds before parking or covering any of them.
    const list=[];
-   for(const embed of this.doc.querySelectorAll(ANY_EMBED)){
-    if(embed===except || !this.feedEmbed(embed) || embed.dataset.rtEmbedUsed==='1' || this.ePreview?.embed===embed)continue;
-    list.push([embed,this.outsideViewport(embed)]);
+   for(const embed of embeds){
+    if(!this.feedEmbed(embed) || embed.dataset.rtEmbedUsed==='1' || this.ePreview?.embed===embed)continue;
+    list.push([embed,this.measureEmbed(embed)]);
    }
-   for(const [embed,outside] of list)if(embed.isConnected)this.syncIdleEmbed(embed,outside);
+   for(const [embed,layout] of list)if(embed.isConnected)this.syncIdleEmbed(embed,layout);
   }
   // A feed card's embed whose player Reddit has not inserted yet still names it in its markup (embed-html, Embedly).
   stillWanted(embed){
@@ -2768,9 +2882,10 @@
    if(!this.landing || this.directOpen==='default' || this.directEmbed?.ended)return null;
    const id=postId(this.win.location.pathname);
    if(id!==this.landing || this.embedPending || this.pending?.saved?.id===id)return null;
-   return [...this.doc.querySelectorAll(ANY_EMBED)].find(embed=>this.isDetailEmbed(embed) && !embed.closest(BLURRED)) || null;
+   return [...this.doc.querySelectorAll(`shreddit-post[id="t3_${id}"] ${ANY_EMBED}`)].find(embed=>this.isDetailEmbed(embed) && !embed.closest(BLURRED)) || null;
   }
   applyDirectEmbed(fromScroll=false){
+   if(this.dead || !this.active)return;
    if(!fromScroll)this.directEmbedNone=false;
    const embed=this.directEmbedTarget();if(!embed){if(fromScroll)this.directEmbedNone=true;return;}
    let st=this.directEmbed;
@@ -3318,9 +3433,10 @@
      }
     }
    };
+   const restoreDeadline=performance.now()+10000;
    const refreshTimer=()=>{
     this.win.clearTimeout(restore.timer);
-    restore.timer=this.win.setTimeout(()=>restore.dispose(),3500);
+    restore.timer=this.win.setTimeout(()=>restore.dispose(),Math.min(3500,restoreDeadline-performance.now()));
    };
    const prepare=video=>{
     if(!video || video.readyState>=1 || restore.prepared.has(video))return;

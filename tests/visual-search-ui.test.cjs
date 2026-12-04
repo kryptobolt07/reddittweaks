@@ -1906,3 +1906,56 @@ test('visual media lens supports static media boxes and appears immediately on N
   assert.equal(D.querySelector('[data-rt-ui="visual-media-lens"]'), null);
   assert.equal(box.hasAttribute('data-rt-lens-host'), false, 'lens host cleaned up on teardown');
 });
+
+test('visual entry points inspect appended cards without rescanning unchanged cards or a chat update', async t => {
+  const html = '<main><shreddit-feed></shreddit-feed></main><aside></aside>';
+  const { D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  await controller.ready;
+  const feed = D.querySelector('shreddit-feed');
+  const inspected = [];
+  const lenses = controller.syncMediaLenses.bind(controller);
+  controller.syncMediaLenses = posts => {
+    inspected.push(posts ? [...posts].map(post => post.id) : 'full scan');
+    lenses(posts);
+  };
+  const card = id => {
+    const post = D.createElement('shreddit-post');
+    post.id = `t3_${id}`;
+    post.setAttribute('post-type', 'image');
+    post.setAttribute('permalink', `/r/pics/comments/${id}/pic/`);
+    post.innerHTML = '<div slot="post-media-container"><div><img src="https://i.redd.it/abcdefgh12345.jpg"></div></div>';
+    return post;
+  };
+  feed.append(card('one1'));
+  await flush();
+  const aside = D.querySelector('aside');
+  aside.append(D.createElement('div'));
+  aside.firstElementChild.textContent = 'Chat text';
+  await flush();
+  const wrapper = D.createElement('div');
+  wrapper.append(card('two2'));
+  feed.append(wrapper);
+  await flush();
+  assert.deepEqual(inspected, [['t3_one1'], ['t3_two2']]);
+  assert.equal(D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length, 2);
+});
+
+test('large parked galleries keep results and rebuild their DOM on return without refetching', async t => {
+  const { controller, sent } = setupUi(t, {
+    sendImpl: async msg => ({ ok: true, page: msg.page, hasMore: msg.page < 4, nextPage: msg.page + 1,
+      items: msg.action === 'query' ? Array.from({ length: 40 }, (_, index) => ({ ...SAMPLE_ITEMS[0], uuid: `page${msg.page}item${index}` })) : [] })
+  });
+  await controller.ready;
+  await flush();
+  for (let i = 0; i < 3; i++) await controller.loadMore();
+  const host = controller.host;
+  assert.equal(host.querySelectorAll('.rt-vs-tile').length, 160);
+  const park = controller.savePark();
+  assert.equal(park.host, null);
+  assert.equal(park.state.masonryEl, null);
+  controller.unmountVisualHost();
+  controller.sync();
+  assert.notEqual(controller.host, host);
+  assert.equal(controller.host.querySelectorAll('.rt-vs-tile').length, 160);
+  assert.equal(sent.filter(message => message.action === 'query').length, 4);
+});

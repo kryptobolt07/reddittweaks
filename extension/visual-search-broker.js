@@ -18,7 +18,10 @@
   const CACHE_TTL_MS = 300_000;
   const MISS_TTL_MS = 60_000;
   const MAX_CACHE_ENTRIES = 30;
+  const MAX_CACHE_BYTES = 2 * 1024 * 1024;
   const MAX_CONCURRENT = 3;
+  const MAX_WAITERS = 6;
+  const QUEUE_TIMEOUT_MS = 10_000;
   const BACKOFF_KEY = 'rt-visual-backoff-v1';
   const MAX_COOLDOWN_MS = 3_600_000;
 
@@ -35,6 +38,9 @@
   const cache = new Map();
   const pendingReads = new Map();
   const waiters = [];
+  let cacheBytes = 0;
+  let cacheGeneration = 0;
+  let nsfwGeneration = 0;
   let activeCount = 0;
   let cooldownUntil = 0;
   let unavailableUntil = 0;
@@ -65,12 +71,21 @@
 
   function clearCache({ nsfwOnly = false } = {}) {
     if (!nsfwOnly) {
+      cacheGeneration++;
       cache.clear();
+      cacheBytes = 0;
       return;
     }
+    nsfwGeneration++;
     for (const key of cache.keys()) {
-      if (key.includes('|1|')) cache.delete(key);
+      if (key.includes('|1|')) deleteCached(key);
     }
+  }
+
+  function disable() {
+    clearCache();
+    pendingReads.clear();
+    for (const waiter of waiters.splice(0)) waiter.finish(false);
   }
 
   try {
@@ -78,7 +93,7 @@
       if (area !== 'local' || !changes?.['rt-settings-v1']) return;
       const raw = changes['rt-settings-v1'].newValue;
       const enabled = PostModel?.normalizeSettings ? PostModel.normalizeSettings(raw).visualSearch : raw?.visualSearch === true;
-      if (!enabled) clearCache();
+      if (!enabled) disable();
     });
   } catch {}
 
@@ -107,13 +122,24 @@
   backoffLoaded = loadBackoff();
 
   async function withSlot(fn) {
-    if (activeCount >= MAX_CONCURRENT) await new Promise(resolve => waiters.push(resolve));
-    else activeCount++;
+    if (activeCount >= MAX_CONCURRENT) {
+      if (waiters.length >= MAX_WAITERS) return fail('Visual Search is busy. Try again shortly.', 'busy');
+      const admitted = await new Promise(resolve => {
+        const waiter = { finish: value => { clearTimeout(timer); resolve(value); } };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) waiters.splice(index, 1);
+          waiter.finish(false);
+        }, QUEUE_TIMEOUT_MS);
+        waiters.push(waiter);
+      });
+      if (!admitted) return fail('Visual Search was interrupted. Try again shortly.', 'busy');
+    } else activeCount++;
     try {
       return await fn();
     } finally {
       const next = waiters.shift();
-      if (next) next();
+      if (next) next.finish(true);
       else activeCount--;
     }
   }
@@ -122,7 +148,7 @@
     const entry = cache.get(key);
     if (!entry) return null;
     if (Date.now() >= entry.expiresAt) {
-      cache.delete(key);
+      deleteCached(key);
       return null;
     }
     cache.delete(key);
@@ -130,12 +156,23 @@
     return entry.value;
   }
 
+  function deleteCached(key) {
+    const entry = cache.get(key);
+    if (!entry) return;
+    cacheBytes -= entry.bytes;
+    cache.delete(key);
+  }
+
   function setCached(key, value, ttlMs = CACHE_TTL_MS) {
     if (!key) return;
-    cache.delete(key);
-    cache.set(key, { expiresAt: Date.now() + ttlMs, value });
-    while (cache.size > MAX_CACHE_ENTRIES) {
-      cache.delete(cache.keys().next().value);
+    deleteCached(key);
+    // Two bytes per serialized code unit, with room for entry bookkeeping. This is a payload budget, not a heap reading.
+    const bytes = 256 + 2 * (key.length + JSON.stringify(value).length);
+    if (bytes > MAX_CACHE_BYTES) return;
+    cache.set(key, { expiresAt: Date.now() + ttlMs, value, bytes });
+    cacheBytes += bytes;
+    while (cache.size > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
+      deleteCached(cache.keys().next().value);
     }
   }
 
@@ -306,7 +343,16 @@
 
   function dedupeRead(dedupeKey, run) {
     if (pendingReads.has(dedupeKey)) return pendingReads.get(dedupeKey);
-    const promise = withSlot(run).finally(() => pendingReads.delete(dedupeKey));
+    const generation = cacheGeneration;
+    const nsfw = nsfwGeneration;
+    const cacheResult = (key, value, ttlMs) => {
+      if (generation === cacheGeneration && (nsfw === nsfwGeneration || !key.includes('|1|'))) {
+        setCached(key, value, ttlMs);
+      }
+    };
+    const promise = withSlot(() => run(cacheResult)).finally(() => {
+      if (pendingReads.get(dedupeKey) === promise) pendingReads.delete(dedupeKey);
+    });
     pendingReads.set(dedupeKey, promise);
     return promise;
   }
@@ -315,7 +361,7 @@
     const kind = ['search', 'subreddit', 'user', 'popular', 'view', 'upload'].includes(message.kind) ? message.kind : '';
     if (!kind) return fail('Unsupported visual search mode.', 'invalid-request');
     const pageRaw = Number.parseInt(message.page, 10);
-    const page = Number.isInteger(pageRaw) && pageRaw >= 1 && pageRaw <= 50 ? pageRaw : 1;
+    const page = Number.isInteger(pageRaw) && pageRaw >= 1 && pageRaw <= Model.MAX_PAGE ? pageRaw : 1;
     const filters = kind === 'view' ? Model.normalizeFilters(null) : Model.normalizeFilters(message.filters);
     const spec = { kind, target: message.target || message.slug || message.viewId || message.uuid || '', filters, page };
     const endpoint = Model.buildEndpoint(spec);
@@ -327,7 +373,7 @@
       if (hit) return { ...hit, cached: true };
     }
 
-    return dedupeRead('q:' + key, async () => {
+    return dedupeRead('q:' + key, async cacheResult => {
       const accept = kind === 'user' ? 'text/vnd.turbo-stream.html, text/html' : 'text/vnd.turbo-stream.html';
       const first = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: accept } }, { force: Boolean(message.force), maxBytes: MAX_HTML_BYTES });
       if (first.early) return first.early;
@@ -335,7 +381,7 @@
       let { response, text } = first;
       if (response.status === 204) {
         const result = { ok: true, items: [], skippedCount: 0, page, hasMore: false, nextPage: 0, endpointKind: kind, filterable: kind !== 'view', cached: false };
-        setCached(key, result);
+        cacheResult(key, result);
         return result;
       }
       if (!response.ok) {
@@ -373,7 +419,7 @@
         filterable: kind !== 'view',
         cached: false
       };
-      setCached(key, result);
+      cacheResult(key, result);
       return result;
     });
   }
@@ -387,14 +433,14 @@
     const hit = getCached(key);
     if (hit) return { ...hit, cached: true };
 
-    return dedupeRead(key, async () => {
+    return dedupeRead(key, async cacheResult => {
       const res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } }, { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 250_000 });
       if (res.early) return { ok: true, items: [] };
       const { response, text } = res;
       if (!response.ok || response.status === 204) return { ok: true, items: [] };
       const items = Model.parseSuggestions(text || '', query, 12);
       const out = { ok: true, items, cached: false };
-      setCached(key, out);
+      cacheResult(key, out);
       return out;
     });
   }
@@ -408,14 +454,14 @@
     const hit = getCached(key);
     if (hit) return hit;
 
-    return dedupeRead(key, async () => {
+    return dedupeRead(key, async cacheResult => {
       const res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } }, { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 150_000 });
       if (res.early) return { ok: true, items: [] };
       const { response, text } = res;
       if (!response.ok || response.status === 204) return { ok: true, items: [] };
       const items = Model.parseSuggestions(text || '', query, 8);
       const out = { ok: true, items };
-      setCached(key, out);
+      cacheResult(key, out);
       return out;
     });
   }
@@ -432,7 +478,7 @@
       if (hit) return { ...hit, cached: true };
     }
 
-    return dedupeRead(key, async () => {
+    return dedupeRead(key, async cacheResult => {
       let res = await fetchInfini(endpoint, { method: 'HEAD' }, { force: Boolean(message.force) });
       if (!res.early && (res.response.status === 405 || res.response.status === 501)) {
         res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/html' } }, { force: Boolean(message.force) });
@@ -442,12 +488,12 @@
       const viewId = Model.parseViewUrl(response.url);
       if (viewId) {
         const result = { ok: true, indexed: true, viewId, cached: false };
-        setCached(key, result, CACHE_TTL_MS);
+        cacheResult(key, result, CACHE_TTL_MS);
         return result;
       }
       if (response.status === 404 || response.ok) {
         const result = { ok: true, indexed: false, cached: false };
-        setCached(key, result, MISS_TTL_MS);
+        cacheResult(key, result, MISS_TTL_MS);
         return result;
       }
       return fail('Could not check this post on infini.wtf (HTTP ' + response.status + ').', 'http-error', { status: response.status });
@@ -699,7 +745,7 @@
       return { ok: true, cleared: true };
     }
     if (!await featureEnabled()) {
-      clearCache();
+      disable();
       return fail('Enable Visual search in Reddit Tweaks settings.', 'disabled');
     }
     if (message?.action === 'fetch-still') return fetchStill(message);

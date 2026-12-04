@@ -151,7 +151,7 @@ test('the request deadline covers a stalled response body and releases its slot'
   const timers = new Map();
   let nextTimer = 0;
   const b = setup({
-    setTimer(callback) { timers.set(++nextTimer, callback); return nextTimer; },
+    setTimer(callback, ms) { timers.set(++nextTimer, { callback, ms }); return nextTimer; },
     clearTimer(id) { timers.delete(id); },
     fetcher: async (url, { signal }) => {
       if (url.includes('queued')) return mkResponse(SAMPLE_CELL(), { url });
@@ -171,12 +171,44 @@ test('the request deadline covers a stalled response body and releases its slot'
   const requests = ['one', 'two', 'three', 'queued'].map(target => b.send({ action: 'query', kind: 'search', target }));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(b.calls.length, 3);
-  assert.equal(timers.size, 3, 'the deadline remains armed after headers arrive');
-  for (const callback of [...timers.values()]) callback();
+  assert.equal(timers.size, 4, 'three response deadlines and one queue deadline remain armed');
+  for (const { callback, ms } of [...timers.values()]) if (ms === 12_000) callback();
   const replies = await Promise.all(requests);
   assert.deepEqual(replies.slice(0, 3).map(reply => reply.code), ['timeout', 'timeout', 'timeout']);
   assert.equal(replies[3].items[0].uuid, 'abc1234');
   assert.equal(timers.size, 0);
+});
+
+test('large visual result pages evict older entries by bytes well before 30 entries', async () => {
+  const srcset = Array.from({ length: 12 }, (_, i) => `https://image.infini.wtf/${'a'.repeat(270)}${i}/400/80/thumbnail.webp ${401 + i}w`).join(', ');
+  const page = Array.from({ length: 40 }, (_, i) => SAMPLE_CELL(`media123${i}`).replace('data-title="Ice Cream"', `data-title="Large ${i}" data-srcset="${srcset}"`)).join('');
+  const b = setup({ fetcher: async url => mkResponse(page, { url }) });
+  const query = i => b.send({ action: 'query', kind: 'search', target: `results ${i}` });
+  const first = await query(0);
+  assert.ok(first.items[0].srcset.length > 3000);
+  for (let i = 1; i < 10; i++) await query(i);
+  assert.equal((await query(9)).cached, true);
+  assert.equal((await query(0)).cached, false);
+});
+
+test('disable drops queued reads and an old response cannot repopulate the cache after re-enable', async () => {
+  const finish = [];
+  const b = setup({ fetcher: url => new Promise(resolve => finish.push(() => resolve(mkResponse(SAMPLE_CELL(), { url })))) });
+  const query = target => b.send({ action: 'query', kind: 'search', target });
+  const requests = Array.from({ length: 10 }, (_, i) => query(`query ${i}`));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finish.length, 3);
+  assert.equal((await requests[9]).code, 'busy');
+  b.setSettings({ visualSearch: false });
+  assert.equal((await requests[3]).code, 'busy');
+  b.setSettings({ visualSearch: true });
+  for (const done of finish.splice(0)) done();
+  await Promise.all(requests);
+  const next = query('query 0');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finish.length, 1);
+  finish[0]();
+  assert.equal((await next).cached, false);
 });
 
 test('query uses credential-free fetch, caches separately for safe vs nsfw, and clears nsfw cache on nsfwOnly reset', async () => {

@@ -21,13 +21,20 @@
   const SUPPORTED_POST_TYPES = new Set(['image', 'gallery', 'video', 'gif']);
   const PARK_TTL_MS = 15 * 60_000;
   const MAX_PARKS = 6;
+  const MAX_PARKED_TILES = 120;
+  const MAX_RESULTS = Model.MAX_PAGE * Model.MAX_PAGE_ITEMS;
   const MAX_VIDEO_BLOBS = 4;
+  const MAX_VIDEO_BLOB_BYTES = 24_000_000;
+  const MAX_VIDEO_FETCHES = 2;
   const POLL_INTERVAL_MS = 1600;
   const MAX_POLLS = 18;
   const MAX_IMAGE_DIM = 1280;
   const LEAVE_FAILSAFE_MS = 6000;
   const OUTGOING_HOLD_MS = 8000;
   const SEARCH_DOM = '#search-results-page-tabgroup, search-media-feed, [data-testid="search-sdui-post"], [data-testid="search-error-message"]';
+  const HEADER_SEARCH = 'reddit-search-large, reddit-search-small, prominent-search';
+  const POST_DETAIL = 'shreddit-post[view-context="CommentsPage"]';
+  const POST_MENU_SHEET = '#post-overflow-menu-bottom-sheet';
   const RETURN_RESTORE_MS = 900;
   const POST_SCROLL_WAIT_MS = 1200;
   const HOVER_PREVIEW_MS = 200;
@@ -785,7 +792,8 @@
       this.leavingTimer = 0;
       this.reverseSig = '';
       this.queued = false;
-      this.queuedFrame = false;
+      this.queuedFrame = 0;
+      this.scheduleEpoch = 0;
 
       this.host = null;
       this.mountedMain = null;
@@ -816,6 +824,7 @@
       this.lightbox = null;
       this.hoveredPreview = null;
       this.videoBlobs = new Map();
+      this.videoBlobBytes = 0;
       this.videoFetches = new Map();
       this.nativeVideoLookups = new Map();
       this.players = new Map();
@@ -864,14 +873,13 @@
       };
       this.onScrollPause = () => {
         if (this.hold && !this.hold.engaged) this.endHold(false);
-        if (this.hoveredPreview) this.checkVideoVisibility();
-        if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
-        // Embeds draw their players inside their own shadow roots, which the page observer can't see: look again for
-        // posts that had no picture yet once scrolling rests.
-        if (this.mediaLensEnabled) {
-          clearTimeout(this.lensTimer);
-          this.lensTimer = setTimeout(() => { if (!this.dead && this.mediaLensEnabled) this.syncMediaLenses(); }, 300);
+        if (this.hoveredPreview && !this.videoIO && !this.previewScrollFrame) {
+          this.previewScrollFrame = requestAnimationFrame(() => {
+            this.previewScrollFrame = 0;
+            if (this.enabled && this.hoveredPreview) this.checkVideoVisibility();
+          });
         }
+        if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
       };
 
       this.phoneMedia = globalThis.matchMedia?.('(max-width: 767.98px)');
@@ -1005,56 +1013,90 @@
     syncObserver() {
       if(!this.observer || this.observing===this.enabled)return;
       this.observing=this.enabled;
-      if(this.enabled)this.observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['blurred']});
+      if(this.enabled)this.observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['blurred','post-type','src','srcset','poster','html']});
       else this.observer.disconnect();
     }
 
     handleMutations(records) {
       if (this.dead || !this.enabled) return;
-      if (MenuDOM?.onlyMenuChanges(records)) {
-        if (this.postMenuEnabled) {
-          for (const menu of new Set(records.map(r => r.target.closest?.(MenuDOM.inline)).filter(Boolean))) {
-            const post = menu.closest('shreddit-post');
-            if (post && menu.isConnected) this.syncPostMenuItem(menu, post);
-          }
-          this.dedupePostSheet();
-        }
-        return;
-      }
-      let urgent = false;
+      const posts = new Set();
+      const tiles = new Set();
+      const watchPosts = this.postMenuEnabled || this.mediaLensEnabled || Boolean(this.restoreState);
+      const postSelector = watchPosts ? 'shreddit-post, shreddit-post-overflow-menu, ' : '';
+      const selector = `${postSelector}${NATIVE_MEDIA_TILE}, ${HEADER_SEARCH}, ${POST_MENU_SHEET}, main, ${SEARCH_DOM}, ${POST_DETAIL}`;
+      let shell = false, tabs = false, header = false, sheet = false, nativeFeed = false, wholeFeed = false;
+      const scanNode = node => {
+        if (node.matches('shreddit-post')) {
+          if (watchPosts && node.isConnected) posts.add(node);
+          if (this.outgoing && node.matches(POST_DETAIL)) shell = true;
+        } else if (node.matches('shreddit-post-overflow-menu')) {
+          const post = node.closest('shreddit-post');
+          if (post) posts.add(post);
+        } else if (node.matches(NATIVE_MEDIA_TILE)) {
+          nativeFeed = true;
+          if (node.isConnected) tiles.add(node);
+        } else if (node.matches(`main, ${SEARCH_DOM}`)) {
+          if (node.matches('#search-results-page-tabgroup')) tabs = true;
+          if (node.matches('search-media-feed')) wholeFeed = true;
+          if (node.matches('main') || this.outgoing || this.waitingForReplacedMain) shell = true;
+        } else if (node.matches(HEADER_SEARCH)) header = true;
+        else if (node.matches(POST_MENU_SHEET)) sheet = true;
+      };
       for (const record of records) {
-        if (record.type === 'attributes') {
-          if (record.attributeName === 'blurred' && !record.target?.closest?.('[data-rt-ui]')) {
-            urgent = true;
-            break;
-          }
-          continue;
+        const target = record.target;
+        if (target.closest?.('[data-rt-ui]')) continue;
+        if (target.closest?.(POST_MENU_SHEET)) sheet = true;
+        const menu = target.closest?.(MenuDOM?.inline || 'shreddit-post-overflow-menu');
+        if (menu && this.postMenuEnabled) {
+          const post = menu.closest('shreddit-post');
+          if (post) posts.add(post);
         }
-        if (record.target?.closest?.('[data-rt-ui]') || MenuDOM?.isMenuMutation?.(record)) continue;
-        const nodes = [...record.addedNodes, ...record.removedNodes];
-        if (!nodes.length) continue;
-        if (nodes.every(n => n.nodeType === 1 && n.dataset?.rtUi)) continue;
-        urgent = true;
-        break;
+        if (MenuDOM?.isMenuMutation?.(record)) continue;
+        const attribute = record.type === 'attributes';
+        const nodes = attribute ? [target] : [...record.addedNodes, ...record.removedNodes];
+        const relevant = nodes.filter(node => node.nodeType === 1 && !node.hasAttribute('data-rt-ui'));
+        if (!relevant.length) continue;
+        if (target.matches?.('main') && (this.mountedMain || this.outgoing || this.waitingForReplacedMain)) shell = true;
+        if (target.closest?.('#search-results-page-tabgroup')) tabs = true;
+        if (target.closest?.(HEADER_SEARCH)) header = true;
+        const tile = target.closest?.(NATIVE_MEDIA_TILE);
+        if (tile) { nativeFeed = true; tiles.add(tile); }
+        if (watchPosts) {
+          const post = target.closest?.('shreddit-post');
+          if (post && (target === post || target.closest?.('[slot="post-media-container"]'))) posts.add(post);
+        }
+        for (const node of relevant) {
+          if (node.matches(selector) || node.matches(POST_DETAIL)) scanNode(node);
+          if (!attribute) for (const child of node.querySelectorAll(selector)) scanNode(child);
+        }
       }
-      if (!urgent) return;
-      this.schedule(true);
+      if (shell) this.sync(false);
+      else if (this.restoreState && [...posts].some(post => (post.id || post.getAttribute('post-id'))?.replace(/^t3_/, '') === this.restoreState.postId)) {
+        this.restoreState.tryNow();
+      }
+      if (tabs) this.syncSearchTabGroup(Model.parseVisualUrl(location.href));
+      if (header && !globalThis.RTVisualLens) this.syncHeaderTriggers();
+      if (this.postMenuEnabled && (posts.size || sheet)) this.syncPostMenus(posts);
+      if (this.mediaLensEnabled && posts.size) this.syncMediaLenses(posts);
+      if (wholeFeed || nativeFeed) this.syncNativeMediaViewer(wholeFeed ? undefined : tiles);
     }
 
     schedule(urgent = true) {
       if (this.dead || !this.enabled) return;
       if (this.queued && !(urgent && this.queuedFrame)) return;
+      if (this.queuedFrame) cancelAnimationFrame(this.queuedFrame);
       this.queued = true;
+      const epoch = ++this.scheduleEpoch;
       const run = () => {
+        if (epoch !== this.scheduleEpoch) return;
         this.queued = false;
-        this.queuedFrame = false;
-        if (!this.dead) this.sync();
+        this.queuedFrame = 0;
+        if (!this.dead && this.enabled) this.sync();
       };
       if (!urgent && globalThis.requestAnimationFrame && document.visibilityState !== 'hidden') {
-        this.queuedFrame = true;
-        requestAnimationFrame(run);
+        this.queuedFrame = requestAnimationFrame(run);
       } else {
-        this.queuedFrame = false;
+        this.queuedFrame = 0;
         queueMicrotask(run);
       }
     }
@@ -1187,6 +1229,7 @@
         if (!keepPrepared) releasePrepared();
       };
       const state = { savedAt: saved.at, postId: saved.postId, url: saved.url, running: false, tryNow: null, releasePrepared };
+      let retryDelay = 100;
       const attempt = () => {
         if (this.dead || this.restoreToken !== token || !sameReturnUrl(saved.url, urlKey())) {
           done();
@@ -1263,7 +1306,8 @@
           return;
         }
         if (performance.now() < until) {
-          this.restoreTimer = setTimeout(attempt, 100);
+          this.restoreTimer = setTimeout(attempt, Math.min(retryDelay, until - performance.now()));
+          retryDelay = retryDelay === 100 ? 250 : 500;
         } else {
           done();
         }
@@ -1274,7 +1318,7 @@
     }
 
     // Main synchronization pass: handles departures, Back returns, search tabs, header camera trigger, and post menus.
-    sync() {
+    sync(scanEntries = true) {
       if (this.dead || !this.enabled) return;
       const parsed = Model.parseVisualUrl(location.href);
       const activeVisual = Boolean(parsed?.active);
@@ -1356,11 +1400,13 @@
       }
 
       // 3. Global entry points: Visual tab on search routes, Header camera trigger, Post ⋯ menu.
-      this.syncSearchTabGroup(parsed);
-      this.syncHeaderTriggers();
-      if (this.postMenuEnabled) this.syncPostMenus();
-      if (this.mediaLensEnabled) this.syncMediaLenses();
-      this.syncNativeMediaViewer();
+      if (scanEntries) {
+        this.syncSearchTabGroup(parsed);
+        this.syncHeaderTriggers();
+        if (this.postMenuEnabled) this.syncPostMenus();
+        if (this.mediaLensEnabled) this.syncMediaLenses();
+        this.syncNativeMediaViewer();
+      }
     }
 
     holdForOutgoingPage(main) {
@@ -1515,11 +1561,12 @@
       this.stopPolling();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
-      if (this.host && this.host !== park.host) this.host.remove();
+      const host = park.host || this.buildHost();
+      if (this.host && this.host !== host) this.host.remove();
       for (const stray of main.querySelectorAll('[data-rt-ui="visual-search"]')) {
-        if (stray !== park.host) stray.remove();
+        if (stray !== host) stray.remove();
       }
-      this.host = park.host;
+      this.host = host;
       this.state = park.state;
       this.state.parsed = parsed;
       this.mountedMain = main;
@@ -1530,7 +1577,7 @@
       if (this.host.parentElement !== main || main.firstElementChild !== this.host) {
         main.prepend(this.host);
       }
-      if (this.state.status === 'ready' && this.state.masonryCols?.length !== (isPhone() ? 2 : 3)) {
+      if (!park.host || this.state.status === 'ready' && this.state.masonryCols?.length !== (isPhone() ? 2 : 3)) {
         this.renderHost();
       } else {
         this.observeMoreSentinel();
@@ -1617,10 +1664,13 @@
       if (!this.host || !this.state || !this.activeKey) return null;
       const entry = historyEntry();
       const key = this.activeKey;
+      const keepHost = this.state.items.length <= MAX_PARKED_TILES;
+      const state = { ...this.state };
+      if (!keepHost) Object.assign(state, { masonryEl: null, masonryCols: [], footEl: null, subIconNodes: new Map() });
       const park = {
-        host: this.host,
+        host: keepHost ? this.host : null,
         urlKey: key,
-        state: { ...this.state },
+        state,
         scrollY: window.scrollY || 0,
         clickedUuid,
         clickedOffset,
@@ -1713,7 +1763,7 @@
     }
 
     unmountVisualHost() {
-      if (!this.host && !this.hiddenNodes.size) return;
+      if (!this.host && !this.state && !this.mountedMain && !this.hiddenNodes.size) return;
       this.stopVideoPreview();
       this.cancelSearch();
       this.stopScrollRestore();
@@ -1848,7 +1898,7 @@
           return;
         }
 
-        this.state.items = Array.isArray(result.items) ? [...result.items] : [];
+        this.state.items = Array.isArray(result.items) ? result.items.slice(0, Model.MAX_PAGE_ITEMS) : [];
         this.state.skippedCount = Number(result.skippedCount) || 0;
         this.state.page = Number(result.page) || 1;
         this.state.hasMore = Boolean(result.hasMore);
@@ -1870,6 +1920,11 @@
       if (this.dead || !this.enabled || !this.host?.isConnected || !st || st.status !== 'ready' || !st.hasMore || st.loadingMore || !st.parsed?.spec) return;
       const myGen = this.gen;
       const page = st.nextPage || (st.page + 1);
+      if (page > Model.MAX_PAGE || st.items.length >= MAX_RESULTS) {
+        st.hasMore = false;
+        this.updateFooter();
+        return;
+      }
       st.loadingMore = true;
       st.loadMoreError = '';
       this.updateFooter();
@@ -1891,14 +1946,17 @@
           return;
         }
         const added = [];
-        for (const it of res.items || []) {
-          if (!st.seenUuids?.has(it.uuid)) {
+        const addedIds = new Set();
+        for (const it of (res.items || []).slice(0, Model.MAX_PAGE_ITEMS)) {
+          if (st.items.length >= MAX_RESULTS) break;
+          if (!st.seenUuids?.has(it.uuid) && !addedIds.has(it.uuid)) {
+            addedIds.add(it.uuid);
             added.push(it);
             st.items.push(it);
           }
         }
         st.page = Number(res.page) || page;
-        st.hasMore = Boolean(res.hasMore && res.nextPage > st.page);
+        st.hasMore = Boolean(res.hasMore && res.nextPage > st.page && res.nextPage <= Model.MAX_PAGE && st.items.length < MAX_RESULTS);
         st.nextPage = res.hasMore ? Number(res.nextPage) || 0 : 0;
         st.skippedCount += Number(res.skippedCount) || 0;
         if (added.length) this.appendMasonryItems(added, st);
@@ -1944,7 +2002,7 @@
             this.renderHost();
             return;
           }
-          this.state.items = Array.isArray(queryRes.items) ? [...queryRes.items] : [];
+          this.state.items = Array.isArray(queryRes.items) ? queryRes.items.slice(0, Model.MAX_PAGE_ITEMS) : [];
           this.state.skippedCount = Number(queryRes.skippedCount) || 0;
           this.state.page = Number(queryRes.page) || 1;
           this.state.hasMore = Boolean(queryRes.hasMore);
@@ -3198,12 +3256,16 @@
 
     // How a tile's clip may start, from the reader's video and GIF start choices: 'hover' with a mouse, 'stop' (the one
     // you stop on) with touch, 'auto' (in view) for Autoplay, 'none' for Only when I press Play.
-    previewMode(media, mouse = false) {
+    previewMode(media, mouse = false, hover = canHover(), reduce = reducedMotion()) {
       const kind = media?.dataset.rtNativeVideo || media?.dataset.kind;
+      return this.previewModeFor(kind, media?.hasAttribute('data-rt-native-video'), mouse, hover, reduce);
+    }
+
+    previewModeFor(kind, native, mouse, hover, reduce) {
       const mode = this.mediaChoice?.[kind === 'gif' ? 'gif' : 'video'] || 'default';
-      if (mode === 'play' || mode === 'default' && (reducedMotion() || media?.hasAttribute('data-rt-native-video'))) return 'none';
+      if (mode === 'play' || mode === 'default' && (reduce || native)) return 'none';
       if (mode === 'autoplay') return 'auto';
-      return mouse || canHover() ? 'hover' : 'stop';
+      return mouse || hover ? 'hover' : 'stop';
     }
 
     stopVideoPreview() {
@@ -3245,19 +3307,23 @@
         const existing = this.videoBlobs.get(videoUrl);
         this.videoBlobs.delete(videoUrl);
         this.videoBlobs.set(videoUrl, existing);
-        return Promise.resolve(existing);
+        return Promise.resolve(existing.url);
       }
       if (this.videoFetches.has(videoUrl)) return this.videoFetches.get(videoUrl);
+      if (this.videoFetches.size >= MAX_VIDEO_FETCHES) return Promise.reject(Error('Video previews are busy. Try again shortly.'));
       const job = this.send({ action: 'fetch-video', url: videoUrl }).then(res => {
         if (!res?.ok || !res.base64) throw Error(res?.error || 'Video preview unavailable.');
         if(this.dead || !this.enabled || this.videoFetches.get(videoUrl)!==job)throw Error('Visual search stopped.');
-        const objUrl = URL.createObjectURL(base64ToBlob(res.base64, res.mimeType || 'video/mp4'));
-        this.videoBlobs.set(videoUrl, objUrl);
-        while (this.videoBlobs.size > MAX_VIDEO_BLOBS) {
-          const [oldKey, oldUrl] = this.videoBlobs.entries().next().value;
+        const blob = base64ToBlob(res.base64, res.mimeType || 'video/mp4');
+        const objUrl = URL.createObjectURL(blob);
+        this.videoBlobs.set(videoUrl, { url: objUrl, bytes: blob.size });
+        this.videoBlobBytes += blob.size;
+        while (this.videoBlobs.size > MAX_VIDEO_BLOBS || this.videoBlobBytes > MAX_VIDEO_BLOB_BYTES) {
+          const [oldKey, old] = this.videoBlobs.entries().next().value;
           this.videoBlobs.delete(oldKey);
-          if (this.hoveredPreview?.video?.src === oldUrl) this.stopVideoPreview();
-          URL.revokeObjectURL(oldUrl);
+          this.videoBlobBytes -= old.bytes;
+          if (this.hoveredPreview?.video?.src === old.url) this.stopVideoPreview();
+          URL.revokeObjectURL(old.url);
         }
         return objUrl;
       }).finally(() => {if(this.videoFetches.get(videoUrl)===job)this.videoFetches.delete(videoUrl);});
@@ -3469,39 +3535,49 @@
     // clip keeps going while it stays at least half visible (the same rule as Reddit feeds in video-control.js).
     settlePreviews() {
       clearTimeout(this.settleTimer);
+      this.settleTimer = 0;
       if (!this.enabled || this.lightbox) return;
       const root = this.previewRoot();
       if (!root) return;
-      const modes = new Set([...root.querySelectorAll(PREVIEW_TILE)].slice(0, 60).map(m => this.previewMode(m)));
-      const wait = modes.has('auto') ? AUTO_PREVIEW_MS : modes.has('stop') ? DWELL_PREVIEW_MS : 0;
+      const hover = canHover(), reduce = reducedMotion();
+      const native = root !== this.host;
+      const modes = ['gif', 'video'].map(kind => this.previewModeFor(kind, native, false, hover, reduce));
+      const auto = modes.includes('auto'), stop = modes.includes('stop');
+      const wait = auto ? AUTO_PREVIEW_MS : stop ? DWELL_PREVIEW_MS : 0;
       if (!wait) return;
-      this.settleTimer = setTimeout(() => this.pickInView(), wait);
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = 0;
+        if (this.pickInView({ allowStop: !auto }) || !auto || !stop) return;
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = 0;
+          this.pickInView();
+        }, DWELL_PREVIEW_MS - AUTO_PREVIEW_MS);
+      }, wait);
     }
 
-    pickInView() {
+    pickInView({ allowStop = true } = {}) {
       if (this.dead || !this.enabled || document.visibilityState === 'hidden' || this.lightbox) return;
       const root = this.previewRoot();
       if (!root) return;
       const height = window.innerHeight || 800;
-      const visible = media => {
-        const r = media.getBoundingClientRect();
-        if (!r.height) return 0;
-        return Math.max(0, Math.min(r.bottom, height) - Math.max(r.top, 0)) / r.height;
-      };
+      const visible = r => r.height ? Math.max(0, Math.min(r.bottom, height) - Math.max(r.top, 0)) / r.height : 0;
+      const hover = canHover(), reduce = reducedMotion();
+      const modeOf = media => this.previewMode(media, false, hover, reduce);
       const cur = this.hoveredPreview;
-      if (cur?.manual && cur.media.isConnected && visible(cur.media) >= 0.5) return;
-      if (cur && cur.media.isConnected && (cur.mouse || ['auto', 'stop'].includes(this.previewMode(cur.media))) && visible(cur.media) >= 0.5) return;
+      if (cur?.media.isConnected && (cur.manual || cur.mouse || ['auto', 'stop'].includes(modeOf(cur.media))) &&
+          visible(cur.media.getBoundingClientRect()) >= 0.5) return true;
       let best = null, distance = Infinity;
       for (const media of root.querySelectorAll(PREVIEW_TILE)) {
-        const mode = this.previewMode(media);
-        if (mode !== 'auto' && mode !== 'stop') continue;
-        if (visible(media) < 0.6) continue;
+        const mode = modeOf(media);
+        if (mode !== 'auto' && !(mode === 'stop' && allowStop)) continue;
         const r = media.getBoundingClientRect();
+        if (visible(r) < 0.6) continue;
         const d = Math.abs(r.top + r.height / 2 - height / 2);
         if (d < distance) { best = media; distance = d; }
       }
       if (best) this.startPreview(best);
-      else if (cur && !cur.manual && this.previewMode(cur.media) !== 'hover') this.stopVideoPreview();
+      else if (cur && !cur.manual && modeOf(cur.media) !== 'hover') this.stopVideoPreview();
+      return Boolean(best);
     }
 
     previewRoot() {
@@ -3947,14 +4023,13 @@
 
     syncSearchTabGroup(parsed) {
       const tg = document.querySelector('#search-results-page-tabgroup');
-      if(!tg){
+      const scope = parsed?.scope || Model.searchScopeFromUrl(location.href);
+      if(!tg || !scope){
         this.tabShadowObserver?.disconnect();
         this.tabShadowObserver=null;
         this.tabShadowTarget=null;
         return;
       }
-      const scope = parsed?.scope || Model.searchScopeFromUrl(location.href);
-      if (!scope) return;
       // Profile search is Reddit Tweaks' own results (Posts, Media, Comments); a Visual tab there would leave them for
       // infini.wtf matches that are not limited to the profile. Image searches started there go to the global tab.
       if (scope.surface === 'user' && !parsed?.active) {
@@ -4241,9 +4316,10 @@
 
     // ---- Entry Point 3: Post ⋯ Overflow Menu ("Find visually similar") --------------------------------------
 
-    syncPostMenus() {
+    syncPostMenus(posts = document.querySelectorAll('shreddit-post')) {
       if (!this.postMenuEnabled) return;
-      for (const post of document.querySelectorAll('shreddit-post')) {
+      for (const post of posts) {
+        if (!post.isConnected) continue;
         const type = String(post.getAttribute('post-type') || '').toLowerCase();
         if (!SUPPORTED_POST_TYPES.has(type) && !post.querySelector('shreddit-embed')) continue;
         const menu = post.querySelector('shreddit-post-overflow-menu');
@@ -4723,10 +4799,11 @@
     // A lens button on image, gallery, video and GIF posts (top left of the media, where Reddit draws nothing). It
     // searches with that picture: the post's own image, or the thumbnail of a video or GIF. Blurred (NSFW / spoiler)
     // media gets none.
-    syncMediaLenses() {
+    syncMediaLenses(posts = document.querySelectorAll('shreddit-post')) {
       if (!this.mediaLensEnabled) return;
       const remove=[],add=[];
-      for (const post of document.querySelectorAll('shreddit-post')) {
+      for (const post of posts) {
+        if (!post.isConnected) continue;
         const type = String(post.getAttribute('post-type') || '').toLowerCase();
         const slot = post.querySelector('[slot="post-media-container"]');
         const box = slot?.firstElementChild;
@@ -4790,7 +4867,7 @@
 
     // ---- Reddit's own Media tab: a full-screen button on each tile opens the same viewer ----------------------
 
-    syncNativeMediaViewer() {
+    syncNativeMediaViewer(tiles) {
       const feed = document.querySelector('search-media-feed');
       if (!feed || Model.parseVisualUrl(location.href)?.active) {
         this.nativePosterPreviews = null;
@@ -4799,7 +4876,8 @@
       }
       this.lightbox?.refreshNative?.();
       let addedPoster = false;
-      for (const tile of feed.querySelectorAll(NATIVE_MEDIA_TILE)) {
+      for (const tile of tiles ?? feed.querySelectorAll(NATIVE_MEDIA_TILE)) {
+        if (!feed.contains(tile)) continue;
         const player = tile.querySelector(Overlay.searchPlayer);
         Overlay.bindPlayer(player);
         const marked = tile.querySelector('[data-rt-native-video]');
@@ -4937,6 +5015,12 @@
 
     teardownActive() {
       this.syncObserver();
+      this.scheduleEpoch++;
+      if (this.queuedFrame) cancelAnimationFrame(this.queuedFrame);
+      this.queuedFrame = 0;
+      this.queued = false;
+      if (this.previewScrollFrame) cancelAnimationFrame(this.previewScrollFrame);
+      this.previewScrollFrame = 0;
       this.gen++;
       this.cancelRestore();
       this.leavingToVisual = '';
@@ -4959,6 +5043,12 @@
       this.closeUploadPopover();
       this.closeLightbox();
       this.stopVideoPreview();
+      clearTimeout(this.settleTimer);
+      this.settleTimer = 0;
+      this.endHold(false);
+      this.fileInput?.remove();
+      this.fileInput = null;
+      for (const player of this.players.values()) this.dropPlayer(player);
       this.unmountVisualHost();
       this.teardownSearchTabs();
       this.teardownHeaderTriggers();
@@ -4970,9 +5060,11 @@
       clearTimeout(this.suppressClickTimer);this.suppressClickTimer=0;
       this.suppressClickTarget=null;
       this.uploadPreviews.clear();
-      for (const objUrl of this.videoBlobs.values()) URL.revokeObjectURL(objUrl);
+      for (const blob of this.videoBlobs.values()) URL.revokeObjectURL(blob.url);
       this.videoBlobs.clear();
+      this.videoBlobBytes = 0;
       this.videoFetches.clear();
+      this.nativeVideoLookups.clear();
       for (const objUrl of this.localPreviewUrls) URL.revokeObjectURL(objUrl);
       this.localPreviewUrls.clear();
       if (document.documentElement?.hasAttribute('data-rt-visual-active')) {
