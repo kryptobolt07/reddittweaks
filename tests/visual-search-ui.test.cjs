@@ -71,6 +71,7 @@ function setupUi(t, {
   fastTimers = false,
   sendImpl,
   runtime,
+  IntersectionObserver,
   observe = false,
   boot = false
 } = {}) {
@@ -78,6 +79,7 @@ function setupUi(t, {
   const W = dom.window;
   const D = W.document;
   const sent = [];
+  if (IntersectionObserver) W.IntersectionObserver = IntersectionObserver;
 
   if (fastTimers) {
     const rawSetTimeout = W.setTimeout.bind(W);
@@ -168,6 +170,23 @@ function setupUi(t, {
   });
 
   return { W, D, controller, sent, tg, searchHeader };
+}
+
+function trackIntersections() {
+  const observers = [];
+  class IntersectionObserver {
+    constructor(callback, options) {
+      this.callback = callback;
+      this.options = options;
+      this.targets = new Set();
+      observers.push(this);
+    }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+    deliver(...entries) { this.callback(entries); }
+  }
+  return { IntersectionObserver, observers };
 }
 
 test('Firefox Promise-only runtime receives a single message argument for post lookup', async t => {
@@ -1958,4 +1977,72 @@ test('large parked galleries keep results and rebuild their DOM on return withou
   assert.notEqual(controller.host, host);
   assert.equal(controller.host.querySelectorAll('.rt-vs-tile').length, 160);
   assert.equal(sent.filter(message => message.action === 'query').length, 4);
+});
+
+test('gallery pagination retains links and masonry geometry while offscreen tile media is released', async t => {
+  const intersections = trackIntersections();
+  const { D, controller } = setupUi(t, {
+    settings: { visualSearch: true, videoStart: 'play', gifStart: 'play' },
+    IntersectionObserver: intersections.IntersectionObserver,
+    sendImpl: async msg => ({
+      ok: true, page: msg.page, hasMore: msg.page === 1, nextPage: 2,
+      items: msg.action === 'query' ? Array.from({ length: 40 }, (_, index) => ({ ...SAMPLE_ITEMS[0], uuid: `page${msg.page}item${index}` })) : []
+    })
+  });
+  await controller.ready;
+  await flush();
+  const window = intersections.observers.find(observer => observer.options?.rootMargin === '800px 0px');
+  await controller.loadMore();
+  assert.equal(window.targets.size, 80, 'new pages stay in the same masonry and window');
+  const first = D.querySelector('[data-uuid="page1item0"]');
+  const later = D.querySelector('[data-uuid="page2item0"]');
+  const title = first.querySelector('.rt-vs-title');
+  const media = first.querySelector('.rt-vs-media');
+  const ratio = media.style.aspectRatio;
+  window.deliver({ target: first, isIntersecting: true });
+  assert.equal(D.querySelectorAll('.rt-vs-tile img.rt-vs-img').length, 1);
+  window.deliver({ target: first, isIntersecting: false }, { target: later, isIntersecting: true });
+  assert.equal(first.querySelector('.rt-vs-img'), null);
+  assert.equal(first.querySelector('.rt-vs-title'), title);
+  assert.equal(media.style.aspectRatio, ratio);
+  assert.ok(later.querySelector('.rt-vs-img'));
+  title.focus();
+  assert.ok(first.querySelector('.rt-vs-img'), 'keyboard focus prepares the thumbnail before the observer update');
+  later.querySelector('.rt-vs-title').focus();
+  assert.equal(first.querySelector('.rt-vs-img'), null);
+  controller.unmountVisualHost();
+  assert.equal(window.targets.size, 0);
+});
+
+test('scroll settling only measures intersecting video posters and keeps the existing winner and playback threshold', async t => {
+  const intersections = trackIntersections();
+  const { W, D, controller } = setupUi(t, {
+    phone: true, fastTimers: true,
+    settings: { visualSearch: true, videoStart: 'autoplay' },
+    IntersectionObserver: intersections.IntersectionObserver,
+    sendImpl: async msg => ({
+      ok: true,
+      items: msg.action === 'query' ? Array.from({ length: 30 }, (_, index) => ({ ...SAMPLE_ITEMS[1], uuid: `clip${index}` })) : []
+    })
+  });
+  await controller.ready;
+  await flush();
+  const observer = intersections.observers.find(entry => entry.options === undefined);
+  const posters = [...D.querySelectorAll('.rt-vs-media[data-video-url]')];
+  assert.equal(observer.targets.size, 30);
+  const height = W.innerHeight;
+  const measured = [];
+  posters.forEach((poster, index) => {
+    const top = index === 0 ? height / 2 - 100 : index === 1 ? -90 : height + 50;
+    poster.getBoundingClientRect = () => { measured.push(index); return { top, bottom: top + 200, height: 200 }; };
+  });
+  observer.deliver(...posters.map((target, index) => ({ target, isIntersecting: index < 2 })));
+  let winner;
+  controller.startPreview = media => { winner = media; };
+  W.dispatchEvent(new W.Event('scroll'));
+  await wait(25);
+  assert.deepEqual(measured, [0, 1]);
+  assert.equal(winner, posters[0]);
+  controller.applySettings({ visualSearch: true, videoStart: 'play', gifStart: 'play' });
+  assert.equal(observer.targets.size, 0, 'Play only does not observe candidates');
 });

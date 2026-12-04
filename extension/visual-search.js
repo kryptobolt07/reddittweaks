@@ -23,6 +23,7 @@
   const MAX_PARKS = 6;
   const MAX_PARKED_TILES = 120;
   const MAX_RESULTS = Model.MAX_PAGE * Model.MAX_PAGE_ITEMS;
+  const TILE_OVERSCAN = '800px 0px';
   const MAX_VIDEO_BLOBS = 4;
   const MAX_VIDEO_BLOB_BYTES = 24_000_000;
   const MAX_VIDEO_FETCHES = 2;
@@ -833,6 +834,9 @@
       this.clickChoice = { visualClick: 'post', clickAudio: 'muted', videoOpenPost: 'default' };
       this.mediaChoice = { video: 'default', gif: 'default' };
       this.settleTimer = 0;
+      this.previewCandidates = new Set();
+      this.nativePreviewByTile = new WeakMap();
+      this.tileDetails = new WeakMap();
       this.localPreviewUrls = new Set();
 
       this.fileInput = null;
@@ -988,7 +992,7 @@
       if (!nextMenu) this.teardownPostMenus();
       if (!nextLens) this.teardownMediaLenses();
       if (changed) this.sync();
-      else if (this.nativePosterPreviews) this.settlePreviews();
+      else if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
     }
 
     async loadSettings(attempt = 0) {
@@ -1034,7 +1038,7 @@
           if (post) posts.add(post);
         } else if (node.matches(NATIVE_MEDIA_TILE)) {
           nativeFeed = true;
-          if (node.isConnected) tiles.add(node);
+          tiles.add(node);
         } else if (node.matches(`main, ${SEARCH_DOM}`)) {
           if (node.matches('#search-results-page-tabgroup')) tabs = true;
           if (node.matches('search-media-feed')) wholeFeed = true;
@@ -1561,6 +1565,7 @@
       this.stopPolling();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
+      this.disconnectTileWindow();
       const host = park.host || this.buildHost();
       if (this.host && this.host !== host) this.host.remove();
       for (const stray of main.querySelectorAll('[data-rt-ui="visual-search"]')) {
@@ -1580,6 +1585,10 @@
       if (!park.host || this.state.status === 'ready' && this.state.masonryCols?.length !== (isPhone() ? 2 : 3)) {
         this.renderHost();
       } else {
+        this.observeTileWindow(this.state.masonryEl);
+        if (this.tileWindow) {
+          for (const tile of this.state.masonryEl.querySelectorAll('.rt-vs-tile')) this.tileWindow.observe(tile);
+        }
         this.observeMoreSentinel();
       }
 
@@ -1745,6 +1754,8 @@
       clearTimeout(out.timer);
       if (!keepHost) {
         this.moreIO?.disconnect();
+        this.disconnectTileWindow();
+        this.watchPreviewCandidates(null);
         this.finishProgress();
         if (out.host === this.host) this.host = null;
         this.restoreHiddenNodes();
@@ -1768,6 +1779,8 @@
       this.cancelSearch();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
+      this.disconnectTileWindow();
+      this.watchPreviewCandidates(null);
       this.finishProgress();
       this.closeDropdown();
       this.host?.remove();
@@ -2254,6 +2267,8 @@
       const host = this.host;
       const st = this.state;
       if (!host || !st) return;
+      this.disconnectTileWindow();
+      this.watchPreviewCandidates(null);
       const parsed = st.parsed;
       const parts = [];
 
@@ -2590,8 +2605,8 @@
     }
 
     // Reddit's 16 px community icon: its image over the community colour, or the community-fill glyph in that colour.
-    buildSubIcon(sub) {
-      const outer = make('span', 'inline-flex items-center justify-center w-md h-md relative me-2xs shreddit-subreddit-icon__icon rt-vs-sub-icon');
+    buildSubIcon(sub, outer = make('span')) {
+      outer.className = 'inline-flex items-center justify-center w-md h-md relative me-2xs shreddit-subreddit-icon__icon rt-vs-sub-icon';
       outer.setAttribute('aria-hidden', 'true');
       const inner = make('span', 'inline-block rounded-full relative h-full w-full overflow-hidden');
       outer.append(inner);
@@ -2619,25 +2634,13 @@
       inner.append(glyph());
       // Each icon waits on the shared loader itself (it de-duplicates requests), so icons fill in after Load more,
       // a parked return or a new search alike.
-      if (known === undefined) Promise.resolve(CommunityIcons?.get?.(sub)).then(url => { if (!this.dead) show(url || null); }, () => {});
+      if (known === undefined) Promise.resolve(CommunityIcons?.get?.(sub)).then(url => {
+        if (!this.dead && inner.parentNode === outer) show(url || null);
+      }, () => {});
       return outer;
     }
 
-    createTileNode(item, st) {
-      const tile = make('article', 'rt-vs-tile');
-      tile.dataset.uuid = item.uuid;
-
-      const mediaWrap = make('div', 'rt-vs-media-wrap');
-      const media = make('div', 'rt-vs-media bg-neutral-background-weak rounded-2 overflow-hidden');
-      media.style.aspectRatio = String(item.aspectRatio > 0 ? item.aspectRatio : 1);
-      if (item.videoUrl) {
-        media.dataset.videoUrl = item.videoUrl;
-        media.dataset.kind = item.isGif ? 'gif' : 'video';
-      }
-
-      const link = make('a', 'rt-vs-card-link no-underline');
-      link.href = item.permalink;
-
+    renderTileMedia(item, media) {
       const thumbUrl = item.thumb || item.src;
       if (thumbUrl) {
         const img = make('img', 'rt-vs-img');
@@ -2649,17 +2652,14 @@
         img.decoding = 'async';
         img.referrerPolicy = 'no-referrer';
         img.addEventListener('load', () => {
-          if (!item.aspectRatio && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          if (img.parentNode === media && !item.aspectRatio && img.naturalWidth > 0 && img.naturalHeight > 0) {
             const realRatio = Math.min(2.4, Math.max(0.42, img.naturalWidth / img.naturalHeight));
             item.aspectRatio = Number(realRatio.toFixed(4));
             media.style.aspectRatio = String(item.aspectRatio);
           }
         }, { once: true });
         img.addEventListener('error', () => {
-          if (!media.querySelector('.rt-vs-img-fallback')) {
-            img.remove();
-            media.append(make('span', 'rt-vs-img-fallback', 'Thumbnail unavailable'));
-          }
+          if (img.parentNode === media) img.replaceWith(make('span', 'rt-vs-img-fallback', 'Thumbnail unavailable'));
         }, { once: true });
         media.append(img);
       } else {
@@ -2675,7 +2675,20 @@
         badge.append(item.isGif ? (Filters?.svgIcon?.('gif-post-outline', 16) || make('span', '', 'GIF')) : Overlay.mark(document));
         media.append(badge);
       }
+    }
 
+    createTileNode(item) {
+      const tile = make('article', 'rt-vs-tile');
+      tile.dataset.uuid = item.uuid;
+      const mediaWrap = make('div', 'rt-vs-media-wrap');
+      const media = make('div', 'rt-vs-media bg-neutral-background-weak rounded-2 overflow-hidden');
+      media.style.aspectRatio = String(item.aspectRatio > 0 ? item.aspectRatio : 1);
+      if (item.videoUrl) {
+        media.dataset.videoUrl = item.videoUrl;
+        media.dataset.kind = item.isGif ? 'gif' : 'video';
+      }
+      const link = make('a', 'rt-vs-card-link no-underline');
+      link.href = item.permalink;
       link.append(media);
 
       // Mouse: icon buttons on hover, beside <a> so controls are never nested in a link. Touch: the ⋯ menu below.
@@ -2684,29 +2697,18 @@
       simBtn.type = 'button';
       simBtn.title = 'Find visually similar';
       simBtn.setAttribute('aria-label', 'Find visually similar');
-      simBtn.append(icon('similar', 16));
-      simBtn.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.findSimilar(item);
-      });
 
       const prevBtn = make('button', 'rt-vs-icon-btn rt-vs-expand');
       prevBtn.type = 'button';
       prevBtn.title = 'View larger';
       prevBtn.setAttribute('aria-label', 'View larger');
-      prevBtn.append(icon('expand', 16));
-      prevBtn.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openLightbox(item, prevBtn);
-      });
 
       actions.append(simBtn, prevBtn);
       mediaWrap.append(link, actions);
 
       // Reddit's tile footer: mt-2xs community row (16 px icon, 14 px semibold weak text), then a 2-line title.
       const subRow = make('div', 'rt-vs-sub-row mt-2xs');
+      let subIcon;
       if (item.subreddit) {
         const isUser = item.subreddit.startsWith('u_');
         const label = isUser ? 'u/' + item.subreddit.slice(2) : 'r/' + item.subreddit;
@@ -2715,7 +2717,10 @@
           ? 'https://www.reddit.com/user/' + encodeURIComponent(item.subreddit.slice(2)) + '/'
           : 'https://www.reddit.com/r/' + encodeURIComponent(item.subreddit) + '/';
         const iconBox = make('span', 'flex shrink-0 items-center');
-        if (!isUser) iconBox.append(this.buildSubIcon(item.subreddit));
+        if (!isUser) {
+          subIcon = make('span', 'rt-vs-sub-icon');
+          iconBox.append(subIcon);
+        }
         subLink.append(iconBox, make('span', 'truncate', label));
         subRow.append(subLink);
       } else {
@@ -2725,19 +2730,55 @@
       more.type = 'button';
       more.setAttribute('aria-label', 'More options');
       more.setAttribute('aria-haspopup', 'dialog');
-      more.append(icon('overflow', 16));
-      more.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openTileOptions(item, more);
-      });
       subRow.append(more);
 
       const titleLink = make('a', 'rt-vs-card-link rt-vs-title no-underline text-sm font-semibold mt-2xs text-neutral-content-strong line-clamp-2', item.title || 'Untitled Reddit post');
       titleLink.href = item.permalink;
 
       tile.append(mediaWrap, subRow, titleLink);
+      this.tileDetails.set(tile, { item, media, subIcon, simBtn, prevBtn, more, rendered: false, near: !this.tileWindow });
       return tile;
+    }
+
+    renderTileDetails(tile) {
+      const detail = this.tileDetails.get(tile);
+      if (!detail || detail.rendered) return;
+      const { item, media, subIcon, simBtn, prevBtn, more } = detail;
+      detail.rendered = true;
+      this.renderTileMedia(item, media);
+      if (subIcon) this.buildSubIcon(item.subreddit, subIcon);
+      simBtn.append(icon('similar', 16));
+      prevBtn.append(icon('expand', 16));
+      more.append(icon('overflow', 16));
+    }
+
+    releaseTileDetails(tile) {
+      const detail = this.tileDetails.get(tile);
+      if (!detail?.rendered || detail.near || this.hoveredPreview?.media === detail.media) return;
+      detail.rendered = false;
+      const { media, subIcon, simBtn, prevBtn, more } = detail;
+      for (const part of [media, subIcon, simBtn, prevBtn, more]) part?.replaceChildren();
+    }
+
+    observeTileWindow(masonry) {
+      if (!masonry || typeof IntersectionObserver !== 'function') return;
+      // Keep the masonry geometry and real focusable controls in place. Only their visual details follow the viewport.
+      const observer = new IntersectionObserver(entries => {
+        if (this.tileWindow !== observer) return;
+        for (const { target, isIntersecting } of entries) {
+          const detail = this.tileDetails.get(target);
+          if (!detail || !masonry.contains(target)) continue;
+          detail.near = isIntersecting;
+          if (isIntersecting) this.renderTileDetails(target);
+          else this.releaseTileDetails(target);
+        }
+      }, { rootMargin: TILE_OVERSCAN });
+      this.tileWindow = observer;
+    }
+
+    disconnectTileWindow() {
+      this.tileWindow?.disconnect();
+      this.tileWindow = null;
     }
 
     findSimilar(item) {
@@ -2770,7 +2811,7 @@
     // Touch: one bottom sheet for everything a tile offers, like Reddit's own ⋯ post menu.
     openTileOptions(item, anchor) {
       const playing = this.hoveredPreview?.media?.closest?.('.rt-vs-tile')?.dataset?.uuid === item.uuid && Boolean(this.hoveredPreview?.video);
-      const media = [...(this.host?.querySelectorAll?.('.rt-vs-tile') || [])].find(tile => tile.dataset.uuid === item.uuid)?.querySelector('.rt-vs-media');
+      const media = anchor?.closest('.rt-vs-tile')?.querySelector('.rt-vs-media');
       const download = () => this.downloadItem(item);
       if (!Sheet) { this.openLightbox(item, anchor); return; }
       Sheet.open({
@@ -2802,10 +2843,13 @@
         for (let i = 1; i < st.colHeights.length; i++) {
           if (st.colHeights[i] < st.colHeights[minIdx]) minIdx = i;
         }
-        const tile = this.createTileNode(item, st);
+        const tile = this.createTileNode(item);
         const ratio = item.aspectRatio > 0 ? item.aspectRatio : 1;
         st.masonryCols[minIdx].append(tile);
         st.colHeights[minIdx] += (1 / ratio + 0.24);
+        if (this.tileWindow) this.tileWindow.observe(tile);
+        else this.renderTileDetails(tile);
+        if (item.videoUrl && this.candidateRoot === this.host) this.previewVisibility?.observe(this.tileDetails.get(tile).media);
       }
     }
 
@@ -2823,6 +2867,22 @@
       st.masonryCols = cols;
       st.colHeights = heights;
       st.seenUuids = new Set();
+      this.observeTileWindow(masonry);
+      masonry.addEventListener('click', event => {
+        const button = event.target.closest('.rt-vs-sim, .rt-vs-expand, .rt-vs-more-btn');
+        const item = this.tileDetails.get(button?.closest('.rt-vs-tile'))?.item;
+        if (!item) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (button.classList.contains('rt-vs-sim')) this.findSimilar(item);
+        else if (button.classList.contains('rt-vs-expand')) this.openLightbox(item, button);
+        else this.openTileOptions(item, button);
+      });
+      masonry.addEventListener('focusin', event => this.renderTileDetails(event.target.closest('.rt-vs-tile')));
+      masonry.addEventListener('focusout', event => {
+        const tile = event.target.closest('.rt-vs-tile');
+        if (tile && (!event.relatedTarget?.nodeType || !tile.contains(event.relatedTarget))) this.releaseTileDetails(tile);
+      });
       this.appendMasonryItems(items, st);
       return masonry;
     }
@@ -3284,6 +3344,7 @@
         try { cur.video.load(); } catch {}
         cur.video.remove();
       }
+      this.releaseTileDetails(cur.media.closest('.rt-vs-tile'));
     }
 
     // Where the tile's clip is now (seconds), for the viewer and the post to continue from.
@@ -3370,6 +3431,7 @@
         return;
       }
       this.stopVideoPreview();
+      this.renderTileDetails(media.closest('.rt-vs-tile'));
       const videoUrl = media.dataset.videoUrl;
       const native = media.hasAttribute('data-rt-native-video');
       const overlay = media.querySelector('[data-rt-ui="native-media-play"], .rt-vs-video-mark');
@@ -3533,17 +3595,39 @@
 
     // Touch and Autoplay: once scrolling pauses, the clip at least 60 % on screen and nearest the middle plays; a playing
     // clip keeps going while it stays at least half visible (the same rule as Reddit feeds in video-control.js).
+    watchPreviewCandidates(root) {
+      if (this.candidateRoot === root) return;
+      this.previewVisibility?.disconnect();
+      this.previewVisibility = null;
+      this.candidateRoot = root;
+      this.previewCandidates.clear();
+      if (!root || typeof IntersectionObserver !== 'function') return;
+
+      const observer = new IntersectionObserver(entries => {
+        if (this.previewVisibility !== observer) return;
+        for (const { target, isIntersecting } of entries) {
+          if (isIntersecting && root.contains(target) && target.matches(PREVIEW_TILE)) this.previewCandidates.add(target);
+          else this.previewCandidates.delete(target);
+        }
+      });
+      this.previewVisibility = observer;
+      for (const media of root.querySelectorAll(PREVIEW_TILE)) observer.observe(media);
+    }
+
     settlePreviews() {
       clearTimeout(this.settleTimer);
       this.settleTimer = 0;
-      if (!this.enabled || this.lightbox) return;
-      const root = this.previewRoot();
-      if (!root) return;
+      const root = this.enabled && !this.lightbox ? this.previewRoot() : null;
+      if (!root) {
+        this.watchPreviewCandidates(null);
+        return;
+      }
       const hover = canHover(), reduce = reducedMotion();
       const native = root !== this.host;
       const modes = ['gif', 'video'].map(kind => this.previewModeFor(kind, native, false, hover, reduce));
       const auto = modes.includes('auto'), stop = modes.includes('stop');
       const wait = auto ? AUTO_PREVIEW_MS : stop ? DWELL_PREVIEW_MS : 0;
+      this.watchPreviewCandidates(wait ? root : null);
       if (!wait) return;
       this.settleTimer = setTimeout(() => {
         this.settleTimer = 0;
@@ -3567,13 +3651,17 @@
       if (cur?.media.isConnected && (cur.manual || cur.mouse || ['auto', 'stop'].includes(modeOf(cur.media))) &&
           visible(cur.media.getBoundingClientRect()) >= 0.5) return true;
       let best = null, distance = Infinity;
-      for (const media of root.querySelectorAll(PREVIEW_TILE)) {
+      const candidates = this.previewVisibility && this.candidateRoot === root ? this.previewCandidates : root.querySelectorAll(PREVIEW_TILE);
+      for (const media of candidates) {
         const mode = modeOf(media);
         if (mode !== 'auto' && !(mode === 'stop' && allowStop)) continue;
         const r = media.getBoundingClientRect();
         if (visible(r) < 0.6) continue;
         const d = Math.abs(r.top + r.height / 2 - height / 2);
-        if (d < distance) { best = media; distance = d; }
+        if (d < distance || (d === distance && media.compareDocumentPosition(best) & 4)) {
+          best = media;
+          distance = d;
+        }
       }
       if (best) this.startPreview(best);
       else if (cur && !cur.manual && modeOf(cur.media) !== 'hover') this.stopVideoPreview();
@@ -4600,7 +4688,7 @@
         try { dest = new URL(link.getAttribute('href'), location.origin); } catch { return; }
         if (dest.origin !== location.origin) return;
         const tile = path.find(node => node?.classList?.contains?.('rt-vs-tile'));
-        const item = tile ? this.state?.items?.find(it => it.uuid === tile.dataset.uuid) : null;
+        const item = this.tileDetails.get(tile)?.item;
         const onMedia = Boolean(item && path.some(node => node?.classList?.contains?.('rt-vs-media')));
         // Clicking the media follows the Visual search click choice; the title and community always open their page.
         if (onMedia && this.clickChoice.visualClick === 'viewer') {
@@ -4871,22 +4959,28 @@
       const feed = document.querySelector('search-media-feed');
       if (!feed || Model.parseVisualUrl(location.href)?.active) {
         this.nativePosterPreviews = null;
+        if (this.candidateRoot && this.candidateRoot !== this.host) this.watchPreviewCandidates(null);
         if (this.hoveredPreview?.media.hasAttribute('data-rt-native-video')) this.stopVideoPreview();
         return;
       }
       this.lightbox?.refreshNative?.();
+      const previousFeed = this.nativePosterPreviews;
       let addedPoster = false;
       for (const tile of tiles ?? feed.querySelectorAll(NATIVE_MEDIA_TILE)) {
-        if (!feed.contains(tile)) continue;
-        const player = tile.querySelector(Overlay.searchPlayer);
+        const connected = feed.contains(tile);
+        const marked = this.nativePreviewByTile.get(tile);
+        const player = connected && tile.querySelector(Overlay.searchPlayer);
         Overlay.bindPlayer(player);
-        const marked = tile.querySelector('[data-rt-native-video]');
-        const poster = !player && tile.querySelector(POSTER_VIDEO);
+        const poster = connected && !player && tile.querySelector(POSTER_VIDEO);
         if (marked && marked !== poster) {
           if (this.hoveredPreview?.media === marked) this.stopVideoPreview();
+          this.previewVisibility?.unobserve(marked);
+          this.previewCandidates.delete(marked);
+          this.nativePreviewByTile.delete(tile);
           delete marked.dataset.rtNativeVideo;
           marked.querySelector('[data-rt-ui="native-media-play"]')?.remove();
         }
+        if (!connected) continue;
         const expand = tile.querySelector('[data-rt-ui="native-media-expand"]');
         if (expand && (!poster || marked === poster)) continue;
         const item = nativeMediaItem(tile);
@@ -4894,6 +4988,8 @@
         if (item.posterVideo && marked !== item.posterVideo) {
           const media = item.posterVideo;
           media.dataset.rtNativeVideo = item.isGif ? 'gif' : 'video';
+          this.nativePreviewByTile.set(tile, media);
+          if (this.candidateRoot === feed) this.previewVisibility?.observe(media);
           const play = Overlay.button(document, item.isGif);
           play.dataset.rtUi = 'native-media-play';
           play.addEventListener('click', event => {
@@ -4923,13 +5019,15 @@
         tile.append(btn);
       }
       this.nativePosterPreviews = feed.querySelector('[data-rt-native-video]') ? feed : null;
-      if (addedPoster) this.settlePreviews();
+      if (addedPoster || previousFeed !== this.nativePosterPreviews) this.settlePreviews();
     }
 
     teardownNativeMediaViewer() {
+      this.watchPreviewCandidates(null);
       for (const btn of document.querySelectorAll('[data-rt-ui="native-media-expand"], [data-rt-ui="native-media-play"]')) btn.remove();
       for (const media of document.querySelectorAll('[data-rt-native-video]')) delete media.dataset.rtNativeVideo;
       this.nativePosterPreviews = null;
+      this.nativePreviewByTile = new WeakMap();
       this.nativeVideoLookups.clear();
     }
 
