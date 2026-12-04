@@ -22,7 +22,22 @@
   const A = globalThis.RCSAdapter;
   const C = globalThis.RCSCore;
   const index = new C.MessageIndex(Infinity,room=>completeRooms.delete(room));
-  const directory = new Map();
+  const directory = new class extends Map {
+    set(id,record){
+      const old=this.get(id);
+      if(old?.identities!==record.identities || old?.accountUnavailable!==record.accountUnavailable ||
+        (old?.accountUnavailable || record.accountUnavailable) &&
+        (old?.name!==record.name || old?.avatar!==record.avatar || old?.accountState!==record.accountState ||
+          old?.historicalName!==record.historicalName || old?.type!==record.type || old?.participantIds!==record.participantIds)){
+        globalThis.RCSNativeLabels?.invalidate();
+      }
+      return super.set(id,record);
+    }
+    clear(){
+      if(this.size)globalThis.RCSNativeLabels?.invalidate();
+      super.clear();
+    }
+  }();
   for(const record of globalThis.RCSDirectory?.getStartup?.().entry?.records || [])directory.set(record.id,record);
   let directoryComplete = Boolean(globalThis.RCSDirectory?.getStartup?.().entry?.directoryComplete);
   const completeRooms = new Set();
@@ -842,6 +857,7 @@
     if(owner && value?.owner!==owner || typeof value?.roomId!=='string')return;
     if(value.evicted){index.rooms.delete(value.roomId);index.redacted.delete(value.roomId);index.speakers?.delete(value.roomId);completeRooms.delete(value.roomId);return;}
     index.upsert(value.roomId,value.records || [],{authoritative:true,redacted:value.redacted || []});
+    for(const room of controls.keys())if(room.matches(A.selectors.room) && A.roomKey(room)===value.roomId)globalThis.RCSNativeLabels?.queue(room);
     value.complete ? completeRooms.add(value.roomId) : completeRooms.delete(value.roomId);
     for(const control of controls.values())if(control.kind==='messages' && control.room===value.roomId) {
       control.complete=Boolean(value.complete);
@@ -925,6 +941,7 @@
     const ours=node=>node.nodeType===1 && (node.matches?.('[data-rcs-ui]') || Boolean(node.querySelector?.('[data-rcs-ui]')));
     const lostOurs=records.some(record=>record.type==='childList' && [...record.removedNodes].some(ours) && [...record.removedNodes].some(node=>!extensionNode(node)));
     const native=records.filter(record=>!extensionNode(record.target) && !(record.type==='childList' && [...record.addedNodes,...record.removedNodes].length && [...record.addedNodes,...record.removedNodes].every(extensionNode)));
+    globalThis.RCSNativeLabels?.mutations(native);
     if(lostOurs){scheduleNavigation();return;}
     if(!native.length)return;
     if(native.some(routeMutation))scheduleNavigation();else schedule();
@@ -951,7 +968,7 @@
       const observer = new MutationObserver(mutationsChanged);
       root.addEventListener('scroll',nativeScroll,{capture:true,passive:true});
       // Omit style/class/characterData so virtual-scroll transforms and typing don't wake refresh() on every frame.
-      observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['room','room-id','channel-id','data-room-id','data-id','data-rcs-event-id','data-rcs-sender','data-rcs-author-self','hidden','selected','aria-selected','aria-current']}); observed.set(root,observer);
+      observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['room','room-id','channel-id','data-room-id','data-rcs-room-id','data-id','data-rcs-event-id','data-rcs-sender','data-rcs-author-self','hidden','selected','aria-selected','aria-current']}); observed.set(root,observer);
     }
     const find = selector => [...new Set(roots.flatMap(root => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)]))];
     const lists = find(A.selectors.list).filter(A.visible);
@@ -995,7 +1012,8 @@
       if (list) { list.open(); openListRequested = false; }
     }
     if(!hasChat && !controls.size && !collapsedControl){stopHeartbeat();observer.disconnect();documentObserved=false;}
-    if(controls.size && !globalThis.RCSDirectory?.getStartup?.().pending)globalThis.RCSNativeLabels?.update(directory,index,globalThis.RCSDirectory?.getOwner(),[...controls.values()].some(c=>c.kind==='list' && c.loading));
+    if(controls.size && !globalThis.RCSDirectory?.getStartup?.().pending)globalThis.RCSNativeLabels?.update(directory,index,globalThis.RCSDirectory?.getOwner(),[...controls.values()].some(c=>c.kind==='list' && c.loading),roots);
+    else globalThis.RCSNativeLabels?.prune();
   }
   function teardownChatUI() {
     clearTimeout(refreshTimer);refreshTimer=null;cancelAnimationFrame(navigationFrame);navigationFrame=0;

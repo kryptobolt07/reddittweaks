@@ -208,8 +208,13 @@
       query('[room-id]', room)?.getAttribute('room-id') ||
       text(query(selectors.header, room)) || location.pathname;
   }
-  function messages(room, {includeNontext=false}={}) {
-    return queryAll(selectors.message, room).map(element => {
+  function messageIdentity(element) {
+    const id=element.getAttribute('data-id') || element.getAttribute('event-id') || element.getAttribute('message-id') || element.getAttribute('data-event-id') || element.getAttribute('data-rcs-event-id') || element.id;
+    const binding=element.getAttribute('data-rcs-event-id');
+    const bound=!binding || binding===id;
+    return {id,sender:bound ? element.getAttribute('data-rcs-sender') || undefined : undefined,bound};
+  }
+  function message(element) {
       const body = query(selectors.body, element);
       const messageText = text(body);
       const author = text(query(selectors.author, element));
@@ -217,14 +222,14 @@
       const avatar=photo?.getAttribute('src') || photo?.getAttribute('href') || photo?.getAttribute('xlink:href') || undefined;
       const time = query('time', element);
       const timestamp = time?.getAttribute('datetime') || time?.textContent?.trim() || '';
-      const stableId=element.getAttribute('data-id') || element.getAttribute('event-id') || element.getAttribute('message-id') || element.getAttribute('data-event-id') || element.getAttribute('data-rcs-event-id') || element.id;
+      const {id:stableId,sender,bound}=messageIdentity(element);
       const id = stableId || `${author}\u0000${timestamp}\u0000${messageText}`;
-      const binding=element.getAttribute('data-rcs-event-id');
-      const bound=!binding || binding===id;
-      return {id, text: messageText, author, avatar, sender:bound ? element.getAttribute('data-rcs-sender') || undefined : undefined,
+      return {id, text: messageText, author, avatar, sender,
         authorSelf:bound && element.hasAttribute('data-rcs-author-self') ? element.getAttribute('data-rcs-author-self')==='true' : undefined,
         provisional:element.localName==='rs-timeline-event' && !stableId,timestamp,element};
-    }).filter(message => includeNontext || message.text);
+  }
+  function messages(room, {includeNontext=false}={}) {
+    return queryAll(selectors.message, room).map(message).filter(message => includeNontext || message.text);
   }
   function mountPoint(container, headerSelector) {
     const root = container.shadowRoot || container;
@@ -355,5 +360,5 @@
     highlightTimer=setTimeout(()=>{if(CSS.highlights.get('rcs-message-match')===current)CSS.highlights.delete('rcs-message-match');},2400);
     return true;
   }
-  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, structuralChatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, revealInScroller, watchJumpScroll});
+  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, structuralChatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, message, messageIdentity, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, revealInScroller, watchJumpScroll});
 })();

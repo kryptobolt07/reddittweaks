@@ -186,3 +186,26 @@ test('identity refresh uses the current chat tree without retaining virtualized 
   assert.equal(visible.updates,1);
   assert.equal(removed.updates,0);
 });
+
+test('unchanged runtime refreshes skip IPC and a recycled row repaints without scanning unrelated roots',async t=>{
+  const {W,api,A,row}=setup(t),records=await W.RCSData.request('conversations').promise;
+  const directory=new Map(records.map(record=>[record.id,record])),index=new W.RCSCore.MessageIndex(Infinity);
+  const request=W.RCSData.request;
+  let bindingRequests=0;
+  W.RCSData={...W.RCSData,request(...args){if(args[0]==='native-bindings')bindingRequests++;return request(...args);}};
+  const labels=W.RCSNativeLabels,roots=A.chatRoots();
+  await labels.update(directory,index,undefined,false,roots);
+  assert.equal(bindingRequests,1);
+  const query=row.shadowRoot.querySelectorAll;
+  let scans=0;
+  row.shadowRoot.querySelectorAll=function(...args){scans++;return query.apply(this,args);};
+  await labels.update(directory,index,undefined,false,roots);
+  assert.equal(bindingRequests,1);
+  assert.equal(scans,0);
+  row.setAttribute('room','jules');
+  A.query('.room-name',row).textContent='jules_designs';
+  labels.mutations([{type:'attributes',target:row}]);
+  await labels.update(directory,index,undefined,false,roots);
+  assert.equal(A.query('[data-rcs-ui="identity-status"]',row),null);
+  assert.equal(bindingRequests,1);
+});

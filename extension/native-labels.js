@@ -18,7 +18,17 @@
     for(const [tag,attrs] of parts){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [name,value] of attrs)node.setAttribute(name,value);target.append(node);}
   }
   const A=RCSAdapter;
-  const patches=new Set(),attributePatches=new Set(),badges=new Map();
+  const scopes=new Map(),pending=new Set(),classificationScopes=new Map();
+  const {row,room,header,introduction,message}=A.selectors;
+  const units=[row,room,header,introduction,message].join(', ');
+  const chatShell='rs-app, reddit-chat-host, #resizable, '+A.selectors.list;
+  let refreshAll=true, directoryDirty=true, rootsSeen=new WeakSet(), boundPayload='', identities=null, wasActive=false;
+  let requestedOwner, requestedRestoring;
+  function scoped(scope) {
+    let state=scopes.get(scope);
+    if(!state){state={text:new Map(),attributes:new Map(),badge:null};scopes.set(scope,state);}
+    return state;
+  }
   let generation=0,inFlight=null;
   const placeholders=new Set(['[deleted]','Someone']);
   const previewSelector='.last-message,.preview,[data-testid="last-message"]',iconSize=14;
@@ -47,41 +57,52 @@
       if(preview.nextSibling!==badge)preview.after(badge);return;
     }
     const frame=A.query('.container,a',scope) || scope,anchor=preview || A.query(A.selectors.name,scope) || frame;
-    if(getComputedStyle(frame).position==='static')setAttribute(scope,frame,'style',(frame.getAttribute('style') || '')+';position:relative;',person.id);
+    if(getComputedStyle(frame).position==='static')setAttribute(scope,frame,'style',(frame.getAttribute('style') || '')+';position:relative;');
     const box=anchor.getBoundingClientRect(),outer=frame.getBoundingClientRect();
     badge.style.position='absolute';badge.style.insetInlineEnd='12px';badge.style.margin='0';
     badge.style.top=Math.max(0,Math.round(box.top-outer.top+(box.height-iconSize)/2))+'px';
     // Keep the preview's text clear of the icon without changing its box.
-    if(preview && !patchedPadding(scope,preview))setAttribute(scope,preview,'style',(preview.getAttribute('style') || '')+';padding-inline-end:'+(iconSize+16)+'px;box-sizing:border-box;',person.id);
+    if(preview && !patchedPadding(scope,preview))setAttribute(scope,preview,'style',(preview.getAttribute('style') || '')+';padding-inline-end:'+(iconSize+16)+'px;box-sizing:border-box;');
     if(badge.parentNode!==frame)frame.append(badge);
   }
-  const patchedPadding=(scope,node)=>[...attributePatches].some(patch=>patch.scope===scope && patch.target===node && patch.key==='style');
+  const patchedPadding=(scope,node)=>scopes.get(scope)?.attributes.get(node)?.has('style');
   function restore(patch) {
     if(patch.node.data===patch.replacement)patch.node.data=patch.original;
-    patches.delete(patch);
+  }
+  function restoreAttribute(target,key,patch) {
+    if(target.getAttribute(key)!==patch.replacement)return;
+    if(patch.original===null)target.removeAttribute(key);
+    else target.setAttribute(key,patch.original);
   }
   function restoreScope(scope) {
-    for(const patch of patches)if(patch.scope===scope)restore(patch);
-    for(const patch of [...attributePatches])if(patch.scope===scope)restoreAttribute(patch);
-    badges.get(scope)?.remove();badges.delete(scope);
+    const state=scopes.get(scope);
+    if(!state)return;
+    for(const patch of state.text.values())restore(patch);
+    for(const [target,attrs] of state.attributes)for(const [key,patch] of attrs)restoreAttribute(target,key,patch);
+    state.badge?.remove();
+    scopes.delete(scope);
+  }
+  function prune(){
+    for(const scope of scopes.keys())if(!scope.isConnected)restoreScope(scope);
+    for(const scope of classificationScopes.keys())if(!scope.isConnected)classificationScopes.delete(scope);
   }
   function clear() {
     generation++;
     document.dispatchEvent(new CustomEvent('rcs-native-identities-clear'));
-    for(const patch of [...patches])restore(patch);
-    for(const patch of [...attributePatches])restoreAttribute(patch);
-    for(const badge of badges.values())badge.remove();badges.clear();
+    for(const scope of scopes.keys())restoreScope(scope);
+    classificationScopes.clear();
+    pending.clear();refreshAll=directoryDirty=true;rootsSeen=new WeakSet();
+    boundPayload='';identities=null;wasActive=false;
     globalThis.RCSDirectory?.classify?.('native',[]);
   }
-  function restoreAttribute(patch) {
-    if(patch.target.getAttribute(patch.key)===patch.replacement) {
-      patch.original===null ? patch.target.removeAttribute(patch.key) : patch.target.setAttribute(patch.key,patch.original);
-    }
-    attributePatches.delete(patch);
-  }
-  function setAttribute(scope,target,key,replacement,person) {
-    if(target.getAttribute(key)===replacement)return;
-    attributePatches.add({scope,target,key,original:target.getAttribute(key),replacement,person});
+  function setAttribute(scope,target,key,replacement) {
+    const current=target.getAttribute(key);
+    if(current===replacement)return;
+    const {attributes}=scoped(scope);
+    let attrs=attributes.get(target);
+    if(!attrs)attributes.set(target,attrs=new Map());
+    const previous=attrs.get(key);
+    attrs.set(key,{original:previous?.replacement===current?previous.original:current,replacement});
     target.setAttribute(key,replacement);
   }
   function eligible(person) {
@@ -89,8 +110,11 @@
   }
   function label(scope,target,person) {
     if(!target || !person){restoreScope(scope);return;}
-    for(const patch of [...patches])if(patch.scope===scope && patch.person!==person.id)restore(patch);
-    for(const patch of [...attributePatches])if(patch.scope===scope && patch.person!==person.id)restoreAttribute(patch);
+    if(scopes.get(scope)?.person!==person.id)restoreScope(scope);
+    const state=scoped(scope);
+    state.person=person.id;
+    for(const [node,patch] of state.text)if(!node.isConnected || node.data!==patch.replacement)state.text.delete(node);
+    for(const [node] of state.attributes)if(!node.isConnected)state.attributes.delete(node);
     let anchor=null;
     for(const root of A.roots(target)) {
       const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
@@ -100,7 +124,7 @@
         const value=text.data.trim();
         if(placeholders.has(value)) {
           const replacement=text.data.replace(value,person.name);
-          patches.add({scope,node:text,original:text.data,replacement,person:person.id});
+          state.text.set(text,{node:text,original:text.data,replacement});
           text.data=replacement;if(!anchor || !A.visible(anchor))anchor=text.parentElement;
         } else if(value===person.name && (!anchor || !A.visible(anchor)))anchor=text.parentElement;
       }
@@ -110,57 +134,142 @@
       const value=element.getAttribute('aria-label');
       if(value && (value.startsWith('Direct chat with ') || value.startsWith('Current chat,') || value.startsWith('View profile of user ') || value.startsWith('[deleted] said '))) {
         const replacement=value.replace('[deleted]',person.name);
-        if(replacement!==value)setAttribute(scope,element,'aria-label',replacement,person.id);
-        setAttribute(scope,element,'aria-description',describe(person).label,person.id);
+        if(replacement!==value)setAttribute(scope,element,'aria-label',replacement);
+        setAttribute(scope,element,'aria-description',describe(person).label);
       }
     }
     const row=scope.matches?.(A.selectors.row),kind=describe(person).kind;
-    let badge=badges.get(scope);
-    if(badge && badge.dataset.kind!==kind){badge.remove();badges.delete(scope);badge=null;}
-    if(!badge){badge=buildBadge(person);badges.set(scope,badge);}
+    let badge=state.badge;
+    if(badge && badge.dataset.kind!==kind){badge.remove();badge=null;}
+    if(!badge)state.badge=badge=buildBadge(person);
     if(row)placeInRow(scope,badge,person);
     else {badge.style.marginInlineStart='6px';badge.style.verticalAlign='middle';if(badge.parentNode!==anchor)anchor.append(badge);}
   }
-  async function update(directory,index,owner,restoring=false) {
+  function readDirectory(directory) {
+    const people=new Map(),rooms=new Map();
+    for(const record of directory.values()) {
+      for(const person of record.identities || [])if(eligible(person))people.set(person.id,person);
+      if(record.type==='direct' && record.accountUnavailable && record.historicalName && record.participantIds?.length===1) {
+        const person={id:record.participantIds[0],name:record.name,avatar:record.avatar || '',accountUnavailable:true,historicalName:true,accountState:record.accountState || ''};
+        if(eligible(person)){people.set(person.id,people.get(person.id)||person);rooms.set(record.id,people.get(person.id));}
+      }
+    }
+    return {people,rooms};
+  }
+  function parent(node) {return node.parentElement || node.host || node.getRootNode?.().host;}
+  function closest(node,selector) {
+    for(let el=node;el;el=parent(el))if(el.matches?.(selector))return el;
+    return null;
+  }
+  function queue(scope) {
+    if(refreshAll || !scope)return;
+    // A whole-panel replacement is cheaper as one reconciliation. Ordinary
+    // virtual-list appends and recycled rows fit in the incremental queue.
+    if(pending.size>=256){pending.clear();refreshAll=true;}
+    else pending.add(scope);
+  }
+  function mutations(records) {
+    if(refreshAll || !wasActive)return;
+    for(const record of records){
+      const scope=closest(record.target,units);
+      if(scope && (!scope.matches(room) || record.type==='attributes'))queue(scope);
+      if(record.type!=='childList' || !scope && !closest(record.target,chatShell))continue;
+      for(const node of record.addedNodes){
+        if(node.nodeType!==1 || node.hasAttribute('data-rcs-ui'))continue;
+        if(node.matches(units))queue(node);
+        for(const child of node.querySelectorAll(units))queue(child);
+      }
+    }
+  }
+  function invalidate() {directoryDirty=true;refreshAll=true;}
+  async function update(directory,index,owner,restoring=false,nativeRoots) {
     if(inFlight || !globalThis.RCSData)return;
+    if(nativeRoots && !restoring && !directoryDirty && !wasActive && identities)return;
+    const roots=nativeRoots || A.chatRoots();
+    if(nativeRoots){
+      for(const root of roots)if(!rootsSeen.has(root)){
+        rootsSeen.add(root);
+        const host=root.host || root;
+        if(host.matches?.(row) || host.matches?.(message))queue(host);
+        else {
+          const enclosing=closest(host,units);
+          if(enclosing)queue(enclosing);
+          else if(A.structuralChatRoots([root]).length)refreshAll=true;
+        }
+      }
+    }else invalidate();
+
     const epoch=generation;
     inFlight=(async()=>{
-      const people=new Map(),rooms=new Map();
-      for(const record of directory.values()) {
-        for(const person of record.identities || [])if(eligible(person))people.set(person.id,person);
-        if(record.type==='direct' && record.accountUnavailable && record.historicalName && record.participantIds?.length===1) {
-          const person={id:record.participantIds[0],name:record.name,avatar:record.avatar || '',accountUnavailable:true,historicalName:true,accountState:record.accountState || ''};
-          if(eligible(person)){people.set(person.id,people.get(person.id)||person);rooms.set(record.id,people.get(person.id));}
+      const changed=directoryDirty || !identities;
+      if(changed){identities=readDirectory(directory);directoryDirty=false;refreshAll=true;}
+      const {people,rooms}=identities;
+      if(!people.size && !restoring){if(wasActive)clear();return;}
+      wasActive=true;
+      const checkBindings=changed || requestedOwner!==owner || requestedRestoring!==restoring || !boundPayload;
+      if(!checkBindings && !refreshAll && !pending.size){prune();return;}
+      const full=refreshAll;
+      const work=full?new Set(roots.flatMap(root=>[...(root.matches?.(units)?[root]:[]),...root.querySelectorAll(units)])):new Set(pending);
+      pending.clear();refreshAll=false;
+      const needsBinding=[...work].some(scope=>scope.localName==='rs-timeline-event' && (!scope.hasAttribute('data-rcs-event-id') || !A.messageIdentity(scope).bound) ||
+        ['rs-room','rs-rooms-nav-room','rs-room-list-item'].includes(scope.localName) && !scope.hasAttribute('data-rcs-room-id'));
+      if(checkBindings || needsBinding || !nativeRoots) {
+        const payload={owner,people:[...people.values()].map(p=>({id:p.id,name:p.name,avatar:p.avatar || ''})),rooms:[...rooms].map(([id,p])=>({id,person:p.id})),restoring};
+        const signature=JSON.stringify(payload);
+        if(boundPayload!==signature || needsBinding || !nativeRoots){
+          const bindings=await RCSData.request('native-bindings',payload).promise;
+          if(epoch!==generation || owner && bindings.owner!==owner)return;
+          boundPayload=signature;
+        }
+        requestedOwner=owner;requestedRestoring=restoring;
+      }
+      prune();
+      if(!work.size)return;
+      if(full)classificationScopes.clear();
+      const classifyScope=(scope,person)=>{
+        if(person && !person.accountState)classificationScopes.set(scope,person.id);
+        else classificationScopes.delete(scope);
+      };
+      const roomIds=new Map();
+      const getRoomId=scope=>{
+        if(!scope)return '';
+        if(!roomIds.has(scope))roomIds.set(scope,A.roomKey(scope));
+        return roomIds.get(scope);
+      };
+      for(const scope of work){
+        if(!scope.isConnected)continue;
+        if(scope.matches(row)){
+          const person=rooms.get(A.conversation(scope).id);
+          label(scope,A.query(A.selectors.name,scope),person);
+          classifyScope(scope,person);
+          continue;
+        }
+        const activeRoom=closest(scope,room);
+        if(!activeRoom)continue;
+        const roomId=getRoomId(activeRoom),person=rooms.get(roomId);
+        classifyScope(activeRoom,person);
+        if(scope===activeRoom){
+          // A recycled room can reuse the same header and timeline elements.
+          if(!full)for(const nested of A.queryAll([header,introduction,message].join(', '),scope))work.add(nested);
+        }else if(scope.matches(header)){
+          if(A.query(header,activeRoom)===scope)label(scope,scope,person);
+        }else if(scope.matches(introduction))label(scope,A.query('.font-semibold, [data-testid="room-name"]',scope),person);
+        else{
+          const binding=A.messageIdentity(scope);
+          const id=binding.id || (binding.sender?null:A.message(scope).id);
+          const sender=binding.sender || index.rooms.get(roomId)?.get(id)?.sender;
+          label(scope,A.query(A.selectors.author,scope),people.get(sender));
         }
       }
-      if(!people.size && !restoring){clear();return;}
-      const bindings=await RCSData.request('native-bindings',{owner,
-        people:[...people.values()].map(p=>({id:p.id,name:p.name,avatar:p.avatar || ''})),rooms:[...rooms].map(([id,p])=>({id,person:p.id})),restoring}).promise;
-      if(epoch!==generation || owner && bindings.owner!==owner)return;
-      for(const patch of [...patches])if(!patch.node.isConnected)restore(patch);
-      for(const patch of [...attributePatches])if(!patch.target.isConnected)restoreAttribute(patch);
-      for(const [scope,badge]of badges)if(!scope.isConnected){badge.remove();badges.delete(scope);}
+      // Only people on screen are classified (deleted vs banned).
       const onScreen=new Set();
-      for(const root of A.chatRoots()) {
-        for(const row of root.querySelectorAll(A.selectors.row)) {
-          const record=A.conversation(row),person=rooms.get(record.id);label(row,A.query(A.selectors.name,row),person);
-          if(person && A.visible(row))onScreen.add(person);
-        }
-        for(const room of root.querySelectorAll(A.selectors.room)) {
-          const id=A.roomKey(room),header=A.query(A.selectors.header,room);
-          if(header)label(header,header,rooms.get(id));
-          if(rooms.has(id) && A.visible(room))onScreen.add(rooms.get(id));
-          for(const intro of A.queryAll(A.selectors.introduction,room))label(intro,A.query('.font-semibold, [data-testid="room-name"]',intro),rooms.get(id));
-          for(const message of A.messages(room,{includeNontext:true})) {
-            const sender=message.sender || index.rooms.get(id)?.get(message.id)?.sender;
-            label(message.element,A.query(A.selectors.author,message.element),people.get(sender));
-          }
-        }
+      for(const [scope,id] of classificationScopes){
+        if(onScreen.size===200)break;
+        if(A.visible(scope))onScreen.add(id);
       }
-      // Only people on screen are classified (deleted vs banned); the page world throttles and remembers the answer.
-      globalThis.RCSDirectory?.classify?.('native',[...onScreen].filter(person=>!person.accountState).map(person=>person.id));
-    })().catch(()=>{}).finally(()=>{inFlight=null;});
+      globalThis.RCSDirectory?.classify?.('native',[...onScreen]);
+    })().catch(()=>{refreshAll=true;}).finally(()=>{inFlight=null;});
     await inFlight;
   }
-  globalThis.RCSNativeLabels=Object.freeze({update,clear});
+  globalThis.RCSNativeLabels=Object.freeze({update,clear,mutations,invalidate,queue,prune});
 })();

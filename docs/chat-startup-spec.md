@@ -49,3 +49,7 @@ The first list paint is delayed by up to 300 ms on a warm open in exchange for n
 ## Performance update (2026-12-03)
 
 Top-level settings share the page bootstrap read. Credentialless frames do not start chat discovery. After startup, the page-world chat lifecycle wakes discovery and the connection heartbeat runs only while chat is connecting or attached. The saved-message database remains in the background worker.
+
+## Native identity presentation (2026-12-04)
+
+The label pass reuses chat discovery's roots. After the first pass it updates changed rows, headers, and timeline hosts. It reconciles the current chat when retained identities change or a native replacement exceeds 256 dirty scopes. The identity bridge is contacted when the retained identity payload changes or a native host needs a binding. Undo state is indexed by the affected scope and detached scopes are released. Native labels, icons, avatar hooks and account-specific restoration use the same presentation rules. Synthetic coverage checks one initial bridge request, no label scans or bridge calls on an unchanged refresh, and a recycled row clearing its prior badge without another request.
