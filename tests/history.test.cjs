@@ -250,7 +250,12 @@ test('clicking a still-focused search input after Enter reopens the saved matche
   input.dispatchEvent(new W.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));input.dispatchEvent(new W.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await tick(50);
   assert.equal(root.querySelector('.panel').hidden,true);assert.equal(root.activeElement,input);const calls=api.calls.length;
   input.click();assert.equal(root.querySelector('.panel').hidden,false);assert.equal(input.value,'coffee');assert.equal(root.querySelectorAll('.result').length,2);assert.equal(input.getAttribute('aria-expanded'),'true');
-  await tick(50);assert.equal(api.calls.length,calls);
+  const scroller=W.RCSAdapter.query('rs-virtual-scroll-dynamic',api.room);
+  Object.defineProperties(scroller,{scrollHeight:{value:800},clientHeight:{value:200}});
+  scroller.getBoundingClientRect=()=>({top:0,height:200});
+  for(const {element} of W.RCSAdapter.messages(api.room))element.getBoundingClientRect=()=>({top:300,height:50});
+  await tick(120);assert.equal(api.calls.length,calls);
+  assert.equal(root.querySelector('.panel').hidden,false);assert.equal(scroller.scrollTop,0,'reopening prevents the late reveal');
 });
 function hideNativePeople(W,api){for(const row of W.RCSAdapter.queryAll('rs-rooms-nav-room',api.nav))row.users=undefined;api.room.users=undefined;for(const event of W.RCSAdapter.queryAll('rs-timeline-event',api.room))W.RCSAdapter.query('.user-name',event).textContent='';}
 test('cached room membership resolves grouped senders even with no profile provider or painted author names',async t=>{

@@ -329,11 +329,25 @@ test('match windows expose long URL substrings and People title matches while li
 });
 
 test('message selection scrolls and highlights exact message-id targets and ignores obsolete navigation completion',async t=>{
-  const p=await setup(t),c=p.control;await p.search('coffee');await p.click('[data-scope="messages"]');let scrolled=0;
-  p.w.RCSData={request:()=>{const target=p.w.RCSAdapter.messages(p.fixture.room,{includeNontext:true})[0].element;target.removeAttribute('data-id');target.setAttribute('message-id','exact-match');target.scrollIntoView=()=>{scrolled++;};return {promise:Promise.resolve({})};}};
-  await c.openMessage({roomId:'alex',id:'exact-match'});const target=p.w.RCSAdapter.messages(p.fixture.room,{includeNontext:true})[0].element;assert.equal(target.hasAttribute('data-rcs-jump-highlight'),false);assert.equal(target.style.outline,'');assert.equal(scrolled,1);assert.equal(c.navigationNotice,'');
+  const p=await setup(t),c=p.control;await p.search('coffee');await p.click('[data-scope="messages"]');
+  const scroller=p.w.RCSAdapter.query('rs-virtual-scroll-dynamic',p.fixture.room);
+  Object.defineProperties(scroller,{scrollHeight:{value:800},clientHeight:{value:200}});
+  scroller.getBoundingClientRect=()=>({top:0,height:200});
+  const target=p.w.RCSAdapter.messages(p.fixture.room,{includeNontext:true})[0].element;
+  let height=0;
+  target.getBoundingClientRect=()=>({top:175,height});
+  target.scrollIntoView=()=>assert.fail('use the timeline scroller');
+  p.w.RCSData={request:()=>{target.removeAttribute('data-id');target.setAttribute('message-id','exact-match');return {promise:Promise.resolve({})};}};
+  await c.openMessage({roomId:'alex',id:'exact-match'});
+  assert.equal(scroller.scrollTop,0,'wait for native message layout');assert.equal(c.navigationNotice,'Opening message…');
+  height=50;await p.tick(100);
+  assert.equal(target.hasAttribute('data-rcs-jump-highlight'),false);assert.equal(target.style.outline,'');assert.equal(scroller.scrollTop,100);assert.equal(c.navigationNotice,'');
   const pending=[];p.w.RCSData={request:()=>({promise:new Promise(resolve=>pending.push(resolve)),cancel(){}})};
-  const old=c.openMessage({roomId:'alex',id:'old'}),latest=c.openMessage({roomId:'alex',id:'exact-match'});pending[1]({});await latest;assert.equal(scrolled,2);pending[0]({});await old;assert.equal(scrolled,2);assert.equal(c.navigationNotice,'');
+  const old=c.openMessage({roomId:'alex',id:'old'}),latest=c.openMessage({roomId:'alex',id:'exact-match'});pending[1]({});await latest;assert.equal(scroller.scrollTop,200);pending[0]({});await old;assert.equal(scroller.scrollTop,200);assert.equal(c.navigationNotice,'');
+  const interrupted=c.openMessage({roomId:'alex',id:'exact-match'});
+  scroller.dispatchEvent(new p.w.WheelEvent('wheel',{deltaY:-120,bubbles:true,composed:true}));
+  pending[2]({});await interrupted;
+  assert.equal(scroller.scrollTop,200,'manual scrolling cancels an unresolved jump');assert.equal(c.navigationNotice,'');
 });
 
 test('attachment menu toggles real metadata filters exclusively and context hides irrelevant options',async t=>{
@@ -529,6 +543,8 @@ test('Enter promotes keyboard preview to the opened chat or message indicator',a
   await p.key('ArrowUp');assert.ok(p.find('.selection-rail').classList.contains('keyboard-preview'));
   assert.equal(c.shadow.querySelectorAll('.selection-rail').length,1);
   await p.click('[data-scope="all"]');await p.search('coffee');
+  const rect=p.w.HTMLElement.prototype.getBoundingClientRect;
+  p.w.HTMLElement.prototype.getBoundingClientRect=function(){return this.matches('rs-timeline-event')?{top:0,height:50}:rect.call(this);};
   const item=c.items.find(item=>item.kind==='message');assert.ok(item);
   c.active=item.key;c.navigating=true;c.renderWindow();await p.key('Enter');
   const message=p.find('.message-result.selection-rail');assert.equal(message.dataset.key,item.key);
@@ -624,12 +640,18 @@ test('suspended mobile search retains filters, paged results and return viewport
   const wanted=c.savedHits.length,anchor=c.items.filter(item=>item.kind==='message')[550];assert.ok(anchor);
   c.results.scrollTop=anchor.offset+5;c.lastScrollTop=c.results.scrollTop;c.returnViewport=c.captureViewport();
   const scope=c.scope,query=c.input.value,filters=JSON.stringify(c.queryState.filters),calendar=c.datePicker.applied;
-  c.suspend();p.emit({owner:c.owner});await p.tick(750);const searches=p.searches.length;assert.equal(c.suspended,true);
+  c.results.dispatchEvent(new p.w.Event('scroll'));assert.ok(c.scrollFrame);
+  c.suspend();assert.equal(c.scrollFrame,0);assert.equal(c.items.length,0);assert.equal(c.rowCache.size,0);assert.equal(c.results.childElementCount,0);
+  c.results.dispatchEvent(new p.w.Event('scroll'));assert.equal(c.scrollFrame,0);
+  p.emit({owner:c.owner});await p.tick(750);const searches=p.searches.length;assert.equal(c.suspended,true);
   c.resume(p.fixture.nav);await settle();
   assert.equal(c.scope,scope);assert.equal(c.input.value,query);assert.equal(JSON.stringify(c.queryState.filters),filters);assert.equal(c.datePicker.applied,calendar);
   assert.equal(c.savedHits.length,wanted,'refresh retains all previously loaded result pages');
   const restored=c.items.find(item=>item.key===anchor.key);assert.equal(c.results.scrollTop,restored.offset+5);
   assert.ok(p.searches.length<=searches+2,'two local pages refresh once, without an extra directory build');assert.equal(p.requests.filter(item=>item.method==='directory').length,1);
+  let scrollLoads=0;c.checkScrollLoad=()=>{scrollLoads++;};
+  c.results.dispatchEvent(new p.w.Event('scroll'));await p.tick(0);
+  assert.equal(scrollLoads,1,'scrolling schedules work again after resume');
 });
 
 test('search waits for native header readiness before revealing and restoring a mobile viewport',async t=>{

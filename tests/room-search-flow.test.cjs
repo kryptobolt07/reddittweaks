@@ -11,9 +11,13 @@ function setup(t){
   w.RCSData={request(method,args){calls.push({method,...args});return {promise:new Promise(()=>{}),cancel(){}};}};
   w.eval(fs.readFileSync('extension/content.js','utf8'));
   const host=w.RCSAdapter.query('[data-rcs-ui="messages"]',api.room),root=host.shadowRoot,input=root.querySelector('input'),trigger=w.RCSAdapter.query('[data-rcs-ui="message-trigger"]',api.room).shadowRoot.querySelector('button');
+  const scroller=w.RCSAdapter.query('rs-virtual-scroll-dynamic',api.room);
+  Object.defineProperties(scroller,{scrollHeight:{value:800},clientHeight:{value:200}});
+  scroller.getBoundingClientRect=()=>({top:0,height:200});
+  for(const {element} of w.RCSAdapter.messages(api.room))element.getBoundingClientRect=()=>({top:300,height:50});
   const key=(key,target=input,extra={})=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,composed:true,cancelable:true,...extra}));
   const search=async query=>{trigger.click();input.value=query;input.dispatchEvent(new w.Event('input'));await wait(170);};
-  return {w,api,root,input,trigger,calls,key,search};
+  return {w,api,root,input,trigger,scroller,calls,key,search};
 }
 test('switching conversations puts the room search back before the next paint, not after the debounce',async t=>{
   const p=setup(t),other=[...p.w.RCSAdapter.queryAll('rs-rooms-nav-room',p.api.app)].map(row=>row.getAttribute('room')).find(id=>id!==p.api.active.id);
@@ -49,7 +53,7 @@ test('room list has one result status, sender avatars/names, no redundant jump c
   const p=setup(t);await p.search('coffee');
   assert.equal(p.root.querySelectorAll('.result').length,2);assert.equal(p.root.querySelectorAll('.result .avatar').length,2);assert.equal(p.root.querySelector('.result .name').textContent,'You');assert.equal(p.root.querySelector('.preview .you-prefix'),null);assert.deepEqual([...p.root.querySelectorAll('.result .avatar img')].map(image=>image.getAttribute('src')),['https://example.invalid/self.png','https://example.invalid/other.png']);
   assert.equal(p.root.querySelector('.bar .count,.bar .match-arrow,[aria-label="Close message search"]'),null);assert.match(p.root.querySelector('[role=status]').textContent,/2 results/);assert.equal(p.root.querySelector('.room-filter-bar'),null);assert.equal(p.root.querySelector('[data-control=filter]').parentElement,p.root.querySelector('.field'));assert.equal(p.trigger.getAttribute('aria-expanded'),'true');
-  p.root.querySelector('.result').click();assert.equal(p.root.querySelector('.panel').hidden,true);assert.ok(p.w.RCSAdapter.messages(p.api.room).some(message=>message.element.dataset.scrolled==='true'));assert.equal(p.calls.some(call=>call.method==='jump'),false);
+  p.root.querySelector('.result').click();assert.equal(p.root.querySelector('.panel').hidden,true);assert.equal(p.scroller.scrollTop,225);assert.equal(p.calls.some(call=>call.method==='jump'),false);
   p.input.click();assert.equal(p.root.querySelector('.panel').hidden,false);assert.equal(p.root.querySelectorAll('.result').length,2);
 });
 test('Escape peels date picker, result view, then search while Ctrl/Cmd F is scoped to the native room',async t=>{
@@ -71,7 +75,27 @@ test('message reveal expands native text and paints exact matches in the text sh
   const paints=new Map();p.w.CSS={highlights:paints};p.w.Highlight=class {constructor(...ranges){this.ranges=ranges;}};
   const more=p.w.document.createElement('button');more.textContent='Read more';root.append(more);more.addEventListener('click',()=>{span.textContent='this hi there';more.remove();});
   p.w.RCSAdapter.revealMessage(event,'hi');await wait(30);
-  assert.equal(more.isConnected,false);assert.equal(inner.firstElementChild,span);assert.equal(span.textContent,'this hi there');assert.equal(paints.get('rcs-message-match').ranges.length,1);assert.equal(paints.get('rcs-message-match').ranges[0].toString(),'hi');assert.ok(inner.querySelector('[data-rcs-hit-style]'));assert.equal(event.dataset.scrolled,'true');
+  assert.equal(more.isConnected,false);assert.equal(inner.firstElementChild,span);assert.equal(span.textContent,'this hi there');assert.equal(paints.get('rcs-message-match').ranges.length,1);assert.equal(paints.get('rcs-message-match').ranges[0].toString(),'hi');assert.ok(inner.querySelector('[data-rcs-hit-style]'));assert.equal(p.scroller.scrollTop,225);
+});
+test('reply jumps move the reply timeline only, even when its scroller is nested',t=>{
+  const p=setup(t),{document}=p.w;
+  const thread=document.createElement('rs-thread'),timeline=document.createElement('rs-timeline');
+  const virtual=document.createElement('rs-virtual-scroll-dynamic'),scroller=document.createElement('div'),message=document.createElement('rs-timeline-event');
+  p.scroller.shadowRoot.append(thread);thread.attachShadow({mode:'open'}).append(timeline);
+  timeline.attachShadow({mode:'open'}).append(virtual);virtual.attachShadow({mode:'open'}).append(scroller);scroller.append(message);
+  scroller.style.overflowY='auto';let scrollHeight=200;
+  Object.defineProperties(scroller,{scrollHeight:{get:()=>scrollHeight},clientHeight:{value:200}});
+  scroller.getBoundingClientRect=()=>({top:50,height:200});message.getBoundingClientRect=()=>({top:290,height:260});
+  message.scrollIntoView=()=>assert.fail('must leave ancestor scroll positions intact');
+  p.scroller.scrollTop=80;
+  const {revealMessage}=p.w.RCSAdapter;
+  assert.equal(revealMessage(message),true);
+  assert.equal(p.scroller.scrollTop,80,'a short reply pane cannot use the room scroller');
+  assert.equal(scroller.scrollTop,0);
+  scrollHeight=800;
+  assert.equal(revealMessage(message),true);
+  assert.equal(scroller.scrollTop,240,'a tall message is aligned to the top of its own scroller');
+  assert.equal(p.scroller.scrollTop,80,'the room timeline keeps its position');
 });
 test('upward keyboard navigation keeps the whole result below its sticky day header',async t=>{
   const p=setup(t);await p.search('coffee');const results=p.root.querySelector('.results');results.scrollTop=100;results.getBoundingClientRect=()=>({top:50,bottom:250});p.root.querySelector('.day-heading').getBoundingClientRect=()=>({height:28});const rows=[...p.root.querySelectorAll('.result')];rows[1].getBoundingClientRect=()=>({top:60,bottom:115});p.key('ArrowUp');assert.equal(results.scrollTop,82);assert.equal(p.root.querySelector('.result.active'),rows[1]);

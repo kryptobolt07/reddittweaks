@@ -478,9 +478,9 @@
     // legacy shares one v1 bridge between stores (a second open connection would block deleting v1). migrateLegacy=false
     // keeps v1 readable and dual-written without moving it: the account's own database takes it over instead.
     // trackChanges records which rooms' rows changed, in the same transaction, for the copy out of the shared database.
-    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,legacy,onStatsDelta=null,owner='',migrateLegacy=true,trackChanges=false}={}) {
+    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,legacy,onStatsDelta=null,owner='',migrateLegacy=true,trackChanges=false,keepProjection=()=>true}={}) {
       this.idb=indexedDB;this.name=name;this.persistent=Boolean(indexedDB);this.onStatsDelta=onStatsDelta;
-      this.owner=owner;this.migrateLegacy=migrateLegacy;this.trackChanges=trackChanges;this.changedRooms=new WeakMap();this.closed=false;
+      this.owner=owner;this.keepProjection=keepProjection;this.migrateLegacy=migrateLegacy;this.trackChanges=trackChanges;this.changedRooms=new WeakMap();this.closed=false;
       this.legacyName=legacyName!==undefined?legacyName:(name==='rcs-chat-v2'?'rcs-messages-v1':null);
       this.legacyShared=Boolean(legacy);
       this.legacy=legacy || (this.persistent && this.legacyName?new LegacyV1Bridge(indexedDB,this.legacyName):null);
@@ -1335,8 +1335,10 @@
         for(const patch of log)patch(projection);
         // Only the last searched account's full column projection stays warm.
         // Readers already using another snapshot can finish with that snapshot.
-        this.projections.clear();
-        this.projections.set(owner,projection);
+        if(this.keepProjection(owner)){
+          this.projections.clear();
+          this.projections.set(owner,projection);
+        }
         return projection;
       },error=>{if(this.projectionLogs.get(owner)===log)this.projectionLogs.delete(owner);throw error;});
       this.projectionReads.set(owner,{promise});

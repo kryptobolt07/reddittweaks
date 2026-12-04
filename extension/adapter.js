@@ -290,40 +290,55 @@
     if(!(Number(header.style.zIndex || computed.zIndex)>=2))set('z-index','2');
     searchHeaders.set(host,{header,styles});
   }
-  function scrollContainer(room) {
-    const candidates = queryAll(selectors.scroller + ', [class*="scroll"]', room);
-    for (const candidate of candidates) {
-      for (const element of [candidate, ...queryAll('*', candidate)]) {
-        const style = getComputedStyle(element);
-        if (element.scrollHeight > element.clientHeight + 8 && /auto|scroll/.test(style.overflowY)) return element;
-      }
+  let messageHighlight,highlightTimer;
+  const composedParent = element => element?.assignedSlot || element?.parentElement || element?.getRootNode?.().host;
+  function nearestScroller(element) {
+    let scroller = null;
+    for (let current = composedParent(element); current; current = composedParent(current)) {
+      if (!scroller && current.scrollHeight > current.clientHeight + 1 &&
+          /auto|scroll|overlay/.test(getComputedStyle(current).overflowY)) scroller = current;
+      // A short reply pane may have no overflow. Its parent can scroll, but
+      // belongs to the surrounding chat rather than this message's timeline.
+      if (current.matches('rs-timeline, rs-thread, ' + selectors.room)) return scroller;
     }
     return null;
   }
-  let messageHighlight,highlightTimer;
-  function nearestScroller(element){
-    let room=null;
-    for(let current=element?.assignedSlot || element?.parentElement || element?.getRootNode?.().host;current && current!==document.body && current!==document.documentElement;current=current.assignedSlot || current.parentElement || current.getRootNode?.().host){
-      if(!room && current.matches?.(selectors.room))room=current;
-      if(current.scrollHeight>current.clientHeight+4 && /auto|scroll/.test(getComputedStyle(current).overflowY || ''))return current;
-    }
-    return room ? scrollContainer(room) : null;
+  function revealInScroller(element, scroller, center = false) {
+    const item = element?.getBoundingClientRect();
+    const viewport = scroller?.getBoundingClientRect();
+    if (!item?.height || !viewport?.height) return;
+    const top = item.top - viewport.top;
+    const gap = viewport.height - item.height;
+    const delta = center ? top - Math.max(0, gap / 2) : top < 0 || gap < 0 ? top : Math.max(0, top - gap);
+    if (delta) scroller.scrollTop += delta;
   }
-  function revealMessage(element,query='',options={},expanded=false){
+  function watchJumpScroll(room, cancel) {
+    const stop = new AbortController();
+    const onInput = event => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const path = event.composedPath();
+      if (event.type === 'keydown' &&
+          (!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key) ||
+           path.some(node => node.matches?.('input,textarea,select,button,[contenteditable]:not([contenteditable="false"])')))) return;
+      if (path.some(node => node.matches?.(selectors.room) && roomKey(node) === room)) cancel();
+    };
+    const options = {capture:true,passive:true,signal:stop.signal};
+    for (const event of ['wheel','touchmove','keydown']) document.addEventListener(event,onInput,options);
+    return () => stop.abort();
+  }
+  function revealMessage(element,query='',options={},isCurrent=()=>true,expanded=false){
+    if(!element.isConnected || !isCurrent() || !element.getBoundingClientRect().height)return false;
     // Use native expansion controls and paint highlights without rewriting the
     // client's message DOM, which belongs to its renderer.
     let expanding=false;
     if(!expanded)for(const button of queryAll('button',element))if(visible(button) && /^(?:read|show) more(?:\s*…|\s*\.\.\.)?$/i.test((button.textContent || button.getAttribute('aria-label') || '').trim())){button.click();expanding=true;}
-    if(expanding){requestAnimationFrame(()=>{if(element.isConnected)revealMessage(element,query,options,true);});return;}
-    // Scroll only the room's own scroller so ancestor chat shells and headers never shift.
-    const scroller=nearestScroller(element),elRect=scroller && element.getBoundingClientRect?.(),scRect=scroller && scroller.getBoundingClientRect?.();
-    if(scroller && elRect?.height>0 && scRect?.height>0){
-      scroller.scrollTop=Math.max(0,scroller.scrollTop+(elRect.top-scRect.top)-(scRect.height-elRect.height)/2);
-    }else element.scrollIntoView?.({block:'center',behavior:'instant'});
+    if(expanding){requestAnimationFrame(()=>revealMessage(element,query,options,isCurrent,true));return true;}
+    revealInScroller(element,nearestScroller(element),true);
     if(!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)element.animate?.([{backgroundColor:'#ff450033'},{backgroundColor:'transparent'}],{duration:1700,easing:'ease-out'});
-    if(!globalThis.CSS?.highlights || !globalThis.Highlight)return;
+    if(!globalThis.CSS?.highlights || !globalThis.Highlight)return true;
     clearTimeout(highlightTimer);const ranges=[];
-    const bodies=queryAll(selectors.body,element).filter(body=>!queryAll(selectors.body,element).some(other=>other!==body && other.contains(body)));
+    const allBodies=queryAll(selectors.body,element);
+    const bodies=allBodies.filter(body=>!allBodies.some(other=>other!==body && other.contains(body)));
     for(const body of bodies){
       const nodes=[];const visit=node=>{if(node.nodeType===3){nodes.push(node);return;}if(node.nodeType!==1 && node.nodeType!==11)return;if(node.nodeType===1 && node.matches('button,style,script,[data-rcs-ui]'))return;if(node.shadowRoot){visit(node.shadowRoot);return;}if(node.nodeType===1 && node.tagName==='SLOT'){const assigned=node.assignedNodes({flatten:true});if(assigned.length){assigned.forEach(visit);return;}}node.childNodes.forEach(visit);};visit(body);
       const trees=new Map();for(const node of nodes){const root=node.getRootNode();if(!trees.has(root))trees.set(root,[]);trees.get(root).push(node);}
@@ -338,6 +353,7 @@
     }
     messageHighlight=new Highlight(...ranges);CSS.highlights.set('rcs-message-match',messageHighlight);const current=messageHighlight;
     highlightTimer=setTimeout(()=>{if(CSS.highlights.get('rcs-message-match')===current)CSS.highlights.delete('rcs-message-match');},2400);
+    return true;
   }
-  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, structuralChatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, scrollContainer});
+  globalThis.RCSAdapter = Object.freeze({selectors, roots, chatRoots, structuralChatRoots, chatNode, query, queryAll, text, visible, conversation, retainConversation, conversationNode, chatListMetrics, searchToolbarHeight, roomKey, messages, mountPoint, syncSearchLayer, releaseSearchLayer, revealMessage, revealInScroller, watchJumpScroll});
 })();

@@ -390,18 +390,18 @@
     if(before){
       let pos=0,same=true;
       for(let i=0;i<live.length;i++){
-        if(pos>=before.length || nativeEventRef(live[i])!==before[pos++]){same=false;break;}
+        if(pos>=before.length || nativeEventRef(live[i])!==readEventRef(before[pos++])){same=false;break;}
       }
       if(same){
         for(let t=0;t<threads.length && same;t++){
           const thread=threads[t];
           if(thread?.rootEvent){
-            if(pos>=before.length || nativeEventRef(thread.rootEvent)!==before[pos++]){same=false;break;}
+            if(pos>=before.length || nativeEventRef(thread.rootEvent)!==readEventRef(before[pos++])){same=false;break;}
           }
           const tEvents=thread?.events || thread?.getEvents?.() || [];
           for(let j=0;j<tEvents.length;j++){
             const ev=tEvents[j];if(!ev)continue;
-            if(pos>=before.length || nativeEventRef(ev)!==before[pos++]){same=false;break;}
+            if(pos>=before.length || nativeEventRef(ev)!==readEventRef(before[pos++])){same=false;break;}
           }
         }
       }
@@ -438,7 +438,7 @@
         try{
           if(job.history){
             values=[...job.history.events.values()];
-            if(!job.force && before?.length===values.length && values.every((value,i)=>nativeEventRef(value)===before[i]))continue;
+            if(!job.force && before?.length===values.length && values.every((value,i)=>nativeEventRef(value)===readEventRef(before[i])))continue;
           }else{
             values=nativeRoomEvents(job.native,job.force?null:before);
             if(!values)continue;
@@ -450,7 +450,7 @@
         const cleared=clearBaseline(state),clearedRoom=!before && cleared?.get(key);
         const refs=values.map(nativeEventRef);
         if(!job.force && clearedRoom?.length===refs.length && refs.every((ref,i)=>ref===readEventRef(clearedRoom[i]))){
-          state.snapshots.set(key,refs);continue;
+          state.snapshots.set(key,refs.map(weakEventRef));continue;
         }
         try {
           let chunk=[],chunkBytes=0;
@@ -469,7 +469,7 @@
             if(chunk.length && (chunk.length>=200 || chunkBytes+size>256*1024))await send();
             chunk.push({saved,signature});chunkBytes+=size;
           }
-          await send();if(!job.force || !job.wanted){state.snapshots.set(key,refs);cleared?.delete(key);}
+          await send();if(!job.force || !job.wanted){state.snapshots.set(key,refs.map(weakEventRef));cleared?.delete(key);}
         }catch(error){state.pending.set(key,job);throw error;}
       }
       await barrier(Boolean(state.recovery));guard();
@@ -1843,9 +1843,9 @@
     // keeping its event objects alive while its host is detached.
     const rooms=new Map();
     for(const room of client.getRooms?.() || [])try{
-      const refs=nativeRoomEvents(room).map(nativeEventRef);
+      const refs=nativeRoomEvents(room).map(event=>weakEventRef(nativeEventRef(event)));
       nativeCapture?.snapshots.set(room.roomId,refs);
-      if(refs.length)rooms.set(room.roomId,refs.map(weakEventRef));
+      if(refs.length)rooms.set(room.roomId,refs);
     }catch{}
     clearBaselines.set(client,{owner,rooms});
   });

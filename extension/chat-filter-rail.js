@@ -19,12 +19,20 @@
   const entriesOf=rail=>pillsOf(rail).map(node=>({node,label:labelOf(node),remove:()=>removerOf(node)?.click()}));
   const clearAll=entries=>{for(const entry of [...entries].reverse())entry.remove();};
   const closeList=()=>{const list=openList;openList=null;list?.close();};
-  function fit(rail){
+  function release(rail){
     if(!rail)return;
+    if(openList?.rail===rail)closeList();
+    const state=rails.get(rail);
+    if(!state)return;
+    if(state.frame)cancelAnimationFrame(state.frame);
+    state.frame=0;state.observer?.disconnect();rails.delete(rail);
+  }
+  function fit(rail){
+    if(!rail?.isConnected || rail.hidden){release(rail);return;}
     let state=rails.get(rail);
     if(!state){
       state={frame:0,observer:null};rails.set(rail,state);
-      if(typeof ResizeObserver==='function'){state.observer=new ResizeObserver(()=>{cancelAnimationFrame(state.frame);state.frame=requestAnimationFrame(()=>layout(rail));});state.observer.observe(rail);}
+      if(typeof ResizeObserver==='function'){state.observer=new ResizeObserver(()=>{if(!rail.isConnected || rail.hidden){release(rail);return;}state.frame ||= requestAnimationFrame(()=>{state.frame=0;layout(rail);});});state.observer.observe(rail);}
     }
     layout(rail);
   }
@@ -79,7 +87,7 @@
         for(const entry of entries){const lead=iconOf(entry.node);ui.row({label:entry.label,icon:lead,action:{label:'Remove filter '+entry.label,icon:closeGlyph(16),onSelect:entry.remove},onSelect:entry.remove});}
         ui.divider();ui.row({label:'Clear all filters',onSelect:()=>clearAll(entries)});
       }});
-      openList={anchor,close:()=>sheet?.close?.()};return;
+      openList={rail,anchor,close:()=>sheet?.close?.()};return;
     }
     const pop=make('div','popover menu-popover rcs-rail-list');pop.setAttribute('role','dialog');pop.setAttribute('aria-label','Applied filters');
     const head=make('div','rcs-rail-list-head'),all=make('button','rcs-rail-list-clear','Clear all');all.type='button';
@@ -98,7 +106,7 @@
     const away=event=>{const path=event.composedPath();if(!path.includes(pop) && !path.includes(anchor))closeList();};
     const keys=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeList();anchor.focus({preventScroll:true});}};
     document.addEventListener('pointerdown',away,true);root.addEventListener('keydown',keys,true);
-    openList={anchor,close:()=>{document.removeEventListener('pointerdown',away,true);root.removeEventListener('keydown',keys,true);pop.remove();anchor.setAttribute('aria-expanded','false');}};
+    openList={rail,anchor,close:()=>{document.removeEventListener('pointerdown',away,true);root.removeEventListener('keydown',keys,true);pop.remove();anchor.setAttribute('aria-expanded','false');}};
     pop.querySelector('button')?.focus({preventScroll:true});
   }
   // Under the +N chip, kept inside the offset parent's width; the popover is absolutely positioned in the shadow root.
@@ -108,5 +116,5 @@
     pop.style.left=Math.round(Math.max(8,Math.min(box.right-frame.left-width,frame.width-width-8)))+'px';
     pop.style.top=Math.round(box.bottom-frame.top+4)+'px';
   }
-  globalThis.RCSFilterRail=Object.freeze({fit,close:closeList,isOpen:()=>Boolean(openList)});
+  globalThis.RCSFilterRail=Object.freeze({fit,release,close:closeList,isOpen:()=>Boolean(openList)});
 })();

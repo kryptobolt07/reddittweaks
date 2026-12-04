@@ -106,3 +106,9 @@ The worker keeps one warm account projection. Searches already using an evicted 
 ## Performance update (2026-12-04)
 
 Room snapshots group unknown sender lookups by 256-record batch and keep up to 1,024 identity entries warm per stream. Traffic grants have a separate queue and are durable across worker restarts. The worker caches the derived Data tab counts and writes bursts together. An interrupted pending update causes the next worker to rebuild the counts from saved messages.
+
+## Resource handling (2026-12-04)
+
+Native snapshot comparison uses weak references to event objects. Dropped native history can be collected, while a retained native event still participates in unchanged-timeline detection. The clear history baseline uses the same weak representation. The message-account registry keeps a warm projection only for the last account searched across the worker. An ongoing search can finish with its own projection. If it finishes after a search of another account starts, its projection is released once its callers finish. Durable search results and identity boundaries continue to come from the same per-account stores. The synthetic account test switches searches and checks both eviction and result preservation.
+
+A cold global search still constructs a full projection, and the open-room index still supports the full locally available history. Paging these paths needs a saved-history query path that also preserves live-only records and exact coverage.

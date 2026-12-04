@@ -18,6 +18,7 @@
       this.onStatsDelta=onStatsDelta;this.onWorking=onWorking;this.copyDelay=copyDelay;this.batchRows=batchRows;
       this.legacy=this.persistent && legacyName?new LegacyV1Bridge(indexedDB,legacyName):null;
       this.writeEpoch=0;
+      this.keepProjection=(owner)=>this.searchOwner===owner;
       this.routes=new Map();      // owner -> Promise<Store> that answers for the account now
       this.stores=new Map();      // owner -> its own Store
       this.locks=new Map();       // owner -> tail of its write queue
@@ -50,7 +51,7 @@
     async _openShared(){
       if((await this._registryGet('meta','shared'))?.gone)return null;
       if(!await this._databaseExists(this.sharedName)){await this._registryPut('meta',{key:'shared',gone:true});return null;}
-      this.shared=new Store({indexedDB:this.idb,name:this.sharedName,legacyName:null,legacy:this.legacy,migrateLegacy:false,trackChanges:true,onStatsDelta:this.onStatsDelta});
+      this.shared=new Store({indexedDB:this.idb,name:this.sharedName,legacyName:null,legacy:this.legacy,migrateLegacy:false,trackChanges:true,onStatsDelta:this.onStatsDelta,keepProjection:this.keepProjection});
       return this.shared;
     }
     // Opening a missing database would create it, so a creation is rolled back.
@@ -92,7 +93,7 @@
     _own(owner){
       let store=this.stores.get(owner);
       if(!store){
-        store=new Store({indexedDB:this.idb,name:this.databaseName(owner),owner,legacyName:null,legacy:this.legacy || undefined,onStatsDelta:this.onStatsDelta});
+        store=new Store({indexedDB:this.idb,name:this.databaseName(owner),owner,legacyName:null,legacy:this.legacy || undefined,onStatsDelta:this.onStatsDelta,keepProjection:this.keepProjection});
         this.stores.set(owner,store);
       }
       return store;
@@ -395,8 +396,17 @@
     updateHeads(owner,heads){return this._write(owner,store=>store.updateHeads(owner,heads));}
     importState(owner,mark=false){return mark?this._write(owner,store=>store.importState(owner,true)):this._read(owner,store=>store.importState(owner));}
     coverage(owner,roomIds){return this._read(owner,store=>store.coverage(owner,roomIds));}
-    search(owner,params,directory){return this._read(owner,store=>store.search(owner,params,directory));}
-    searchCount(owner,params,directory){return this._read(owner,store=>store.searchCount(owner,params,directory));}
+    rememberSearchOwner(owner){
+      const previous=this.searchOwner;
+      if(previous===owner || !ownerOK(owner))return;
+      this.searchOwner=owner;
+      // In-flight readers can finish with their snapshots. A late cold build
+      // checks keepProjection before retaining itself.
+      this.stores.get(previous)?.projections.delete(previous);
+      this.shared?.projections.delete(previous);
+    }
+    search(owner,params,directory){this.rememberSearchOwner(owner);return this._read(owner,store=>store.search(owner,params,directory));}
+    searchCount(owner,params,directory){this.rememberSearchOwner(owner);return this._read(owner,store=>store.searchCount(owner,params,directory));}
     room(owner,roomId,directory,options){return this._read(owner,store=>store.room(owner,roomId,directory,options));}
     summaries(owner,options){return this._read(owner,store=>store.summaries(owner,options));}
     stats(owner,options={committed:true}){return this._read(owner,store=>store.stats(owner,options));}

@@ -38,6 +38,12 @@
     stateNames.set(id,{value,at:Date.now()});return value;
   }
   const seenPlaceholder=new Set();
+  function rememberPlaceholder(id){
+    if(!id)return;
+    seenPlaceholder.delete(id);
+    seenPlaceholder.add(id);
+    if(seenPlaceholder.size>1024)seenPlaceholder.delete(seenPlaceholder.values().next().value);
+  }
   function currentPerson(id,room=false) {
     return identityClient?.getUserId?.()===owner ? (room ? rooms : people).get(id) : undefined;
   }
@@ -60,7 +66,7 @@
       installed=hook(users,'getDisplayName',function(original,args){
         const recovered=currentName(args[0]);if(recovered)return recovered;
         const value=original.apply(this,args);if(!placeholder(value))return value;
-        seenPlaceholder.add(args[0]);const kept=stateIdentity(args[0]);if(kept)return kept.name;
+        rememberPlaceholder(args[0]);const kept=stateIdentity(args[0]);if(kept)return kept.name;
         return waiting() ? '…' : value;
       }) || installed;
       installed=hook(users,'getAvatar',function(original,args){
@@ -69,7 +75,7 @@
       }) || installed;
       installed=hook(users,'getRedditUser',function(original,args){
         const profile=original.apply(this,args);let person=currentPerson(args[0]);
-        if(!person && profile && placeholder(profile.displayName)){seenPlaceholder.add(args[0]);person=stateIdentity(args[0]);}
+        if(!person && profile && placeholder(profile.displayName)){rememberPlaceholder(args[0]);person=stateIdentity(args[0]);}
         return profile && (person || waiting() && placeholder(profile.displayName)) ? {...profile,displayName:person?.name || '…',...(person?.avatar?{avatar:{...profile.avatar,src:person.avatar,isSnoovatar:false,snoovatarSrc:undefined},snoovatarIcon:undefined}:{})} : profile;
       }) || installed;
     }
@@ -77,11 +83,11 @@
       const recovered=currentName(this.roomId || this.getRoom?.()?.roomId,true);if(recovered)return recovered;
       const value=original.apply(this,args);if(!placeholder(value))return value;
       const room=this.getRoom?.(),me=room?.client?.getUserId?.() || identityClient?.getUserId?.(),other=room?.getJoinedMembers?.()?.concat(room?.getMembersWithMembership?.('leave') || []).map(m=>m.userId).find(id=>id && id!==me);
-      const kept=other && stateIdentity(other);if(kept){seenPlaceholder.add(other);return kept.name;}
+      const kept=other && stateIdentity(other);if(kept){rememberPlaceholder(other);return kept.name;}
       return waiting() ? '…' : value;
     }) || installed;
     if(host.tagName==='RS-USERNAME')installed=hook(host,'render',function(original,args){
-      const id=this.getAttribute('user-id'),fallback=placeholder(this.username)?(seenPlaceholder.add(id),stateIdentity(id)?.name):'';
+      const id=this.getAttribute('user-id'),fallback=placeholder(this.username)?(rememberPlaceholder(id),stateIdentity(id)?.name):'';
       const recovered=currentName(id) || fallback || (waiting() && placeholder(this.username) ? '…' : '');
       return recovered ? original.apply(new Proxy(this,{get:(target,key)=>key==='username' ? recovered : Reflect.get(target,key,target)}),args) : original.apply(this,args);
     }) || installed;

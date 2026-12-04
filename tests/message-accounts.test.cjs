@@ -426,3 +426,19 @@ test('after an update the worker moves the saved messages on its own, without ch
   assert.equal(stats.accounts,2);assert.equal(stats.stats.messages,59);assert.deepEqual(plain(stats.list).map(x=>x.name),['banana_name','apple_name']);
   await w.messages.close();
 });
+
+test('switching saved searches releases the previous account projection without losing its messages',async()=>{
+  const idb=new IDBFactory(),{Accounts}=env(idb),all=new Accounts({indexedDB:idb});
+  const room='!r:reddit.com';
+  try{
+    await all.ingest({owner:A,roomId:room,events:[msg('$a',room,'alice words')]});
+    await all.ingest({owner:B,roomId:room,events:[msg('$b',room,'bob words')]});
+    assert.equal((await all.search(A,{query:'alice'})).total,1);
+    assert.equal(all._own(A).projections.has(A),true);
+    assert.equal((await all.search(B,{query:'bob'})).total,1);
+    assert.equal(all._own(A).projections.has(A),false);
+    assert.equal(all._own(B).projections.has(B),true);
+    assert.equal((await all.search(A,{query:'alice'})).total,1);
+    assert.equal(all._own(B).projections.has(B),false);
+  }finally{await all.close();}
+});

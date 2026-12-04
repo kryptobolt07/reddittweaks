@@ -137,7 +137,7 @@
     .query-tools-overlay:empty { display:none; }
     .popover { position:absolute; top:calc(100% + 4px); right:8px; width:min(248px,calc(100% - 16px)); max-height:none; overflow:visible; padding:5px; color:var(--rcs-text,#172328); background:var(--rcs-bg,#fff); border:1px solid var(--rcs-line,#dfe6e9); border-radius:12px; box-shadow:0 8px 24px #00000024; z-index:20; }
     .query-tools-overlay .popover { top:4px; pointer-events:auto; }
-    .menu-popover { left:auto;right:8px;transform:none;width:min(260px,calc(100% - 16px));max-height:min(520px,75vh);overflow:auto;padding:6px;scrollbar-width:thin;scrollbar-color:var(--rcs-border,#aabcc4) transparent; }
+    .menu-popover { left:auto;right:8px;transform:none;width:min(260px,calc(100% - 16px));max-height:min(520px,75vh);overflow:auto;overscroll-behavior:contain;padding:6px;scrollbar-width:thin;scrollbar-color:var(--rcs-border,#aabcc4) transparent; }
     .menu-popover.menu-popover-tips { display:flex;flex-direction:column;width:min(320px,calc(100% - 16px));padding:0;overflow:hidden; }
     .menu-popover-tips .filter-menu-header { flex:none;margin:0;padding:8px 8px 7px;border-bottom:1px solid var(--rcs-line,#dfe6e9);background:var(--rcs-bg,#fff); }
     .search-tips-body { flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 8px;scrollbar-width:thin;scrollbar-color:var(--rcs-border,#aabcc4) transparent; }
@@ -155,7 +155,7 @@
     .control-pill.filter-icon.active,.control-pill.date-icon.active,.filter-icon.active,.filter-icon[aria-pressed=true] { color:var(--rcs-accent,#ff4500); background:var(--rcs-soft,#f6f8f9); }
     .control-pill.filter-icon svg,.control-pill.date-icon svg { width:17px; height:17px; }
     .control-pill.date-icon:disabled { opacity:.35;cursor:default;pointer-events:none;background:transparent;color:var(--rcs-muted,#52656c); }
-    .operator-suggestions { top:51px; left:8px; right:8px; width:auto; max-height:min(360px,55vh); overflow:auto; }
+    .operator-suggestions { top:51px; left:8px; right:8px; width:auto; max-height:min(360px,55vh); overflow:auto; overscroll-behavior:contain; }
     .query-tools-overlay .operator-suggestions { top:4px; left:8px; right:8px; width:auto; }
     .suggestion-option { display:flex; flex-direction:row; align-items:center; gap:9px; padding:7px 9px; line-height:1.4; }
     .suggestion-option[aria-selected=true] { background:var(--rcs-soft,#f6f8f9);box-shadow:none; }
