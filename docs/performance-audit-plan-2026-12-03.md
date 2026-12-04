@@ -22,6 +22,10 @@ The signed-in Chromium desktop and phone-sized smoke checks each counted one get
 
 ---
 
+## Resource-handling follow-up (2026-12-04)
+
+The [resource-handling findings register](resource-handling-audit-2026-12-04.md) records which findings this pass addressed and which still need work. Its Part 12 corrects claims in the original checklist. In particular, video embed bookkeeping was already weak, thread restore already used weak keys for comment and share patches, Visual Search had six park slots and up to four live object URLs, and the former multi-megabyte session seeds were already reduced. The previous pass had already fixed smooth-scroll detached-node cleanup, shared post menu styles, and disabled muting observers. Current measurements and release checks are listed separately from these static findings.
+
 ## Executive Summary
 
 Across the extension, **71 distinct performance, memory, layout, and IPC issues** were discovered (**15 CRITICAL**, **36 HIGH**, **20 MEDIUM**). Many are hard to notice in quick smoke checks because they compound on real Reddit sessions (long feeds, 200–1,000+ comment threads, multiple open tabs, SPA navigation, background tabs, or mobile touch layouts):

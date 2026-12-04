@@ -7,9 +7,11 @@
 - **Profile filters.** Removed and History use the same filters as the rest of your profile. Reddit’s own list tabs also support those filters.
 - **Less startup and background work.** Reddit pages share one settings request. Chat stays idle outside chat, and disabled features such as muting, New comments, and raffles stop watching the page. The popup loads mute rules when you open their drawer.
 - **Less work while browsing.** Post menus reuse one stylesheet. Filtered feeds release old views after you leave. Unread badges update only where needed, and Recent Posts reads saved NSFW visits directly.
+- **Chat reply navigation.** Opening a reply from search stays within its timeline. A pending jump gives way if you scroll the room first.
+- **Lower resource use in long sessions.** Archive and Visual Search limit retained results and cached responses. Filtered profiles release available archive cards from Deleted, and suspended chat search releases rendered results while keeping its place.
 - **Minor increment.** Adds incremental monitoring, a saved-results Removed view, and optional browser notifications. The audit fixes are included in the same preview.
-- **Verification.** All 2,900 tests passed with six workers. On signed-in Chromium, Home needed one settings request on desktop and at phone width. A desktop post menu opened without a synthetic resize. A synthetic Reddit check exercised both signed-in and signed-out removal continuations and confirmed that the popup keeps separate check choices. Chromium and Firefox packages matched their unpacked builds. Firefox lint passed.
-- **Limits.** The extension needs a visible Reddit tab with a verified signed-in account. Signed-out verification depends on the existing anonymous Reddit transport and may be unavailable in Firefox. Signed-out continuation coverage and browser notification delivery have not been verified on live Reddit for this build.
+- **Verification.** All 2,912 tests passed. In a Chromium fixture, revealing a reply stayed within its pane and preserved the room's scroll position. Chromium and Firefox archives matched both the source and unpacked folders, and Firefox lint passed. Earlier checks in this preview found one settings request on signed-in desktop and phone-width Home, verified desktop post menu opening, and exercised both removal continuations with synthetic Reddit responses.
+- **Limits.** The extension needs a visible Reddit tab with a verified signed-in account. Signed-out verification depends on the existing anonymous Reddit transport and may be unavailable in Firefox. Live verification is still pending for signed-out continuation coverage, browser notification delivery, and room scrolling with a native reply pane open.
 
 # 0.71.1 preview
 
