@@ -12,9 +12,13 @@
   const restoring = 'data-rt-community-restoring';
   const returnInputs = ['wheel','touchstart','pointerdown','keydown'];
   const resultsSelector = '[data-testid="search-sdui-post"],[data-testid="search-sdui-comment"]';
-  const feedUnits = 'shreddit-post,shreddit-ad-post,article';
+  const feedCards = 'shreddit-post,shreddit-ad-post';
+  const feedUnits = feedCards + ',article';
+  const feedBatches = 'faceplate-batch,faceplate-partial';
+  const postFactAttributes = ['post-type','nsfw','is-nsfw','over-18','subreddit-prefixed-name','content-href','url','href',
+    'domain','crosspost-parent-id','is-crosspost','data-testid','slot','icon-name','src','data-src','created-timestamp','ts','datetime'];
   const feedPagerSelector = 'faceplate-partial[slot="load-after"]';
-  const filterFacts = '[slot="post-flair"],[slot="ssr-post-content-header"],[icon-name="nsfw-fill-12"],[slot="crosspost-content"],shreddit-crosspost-embed,[data-testid="crosspost"],shreddit-poll,shreddit-poll-post,shreddit-embed,iframe,shreddit-player,shreddit-player-2,faceplate-timeago,time';
+  const filterFacts = 'a[href],[slot="post-flair"],[slot="ssr-post-content-header"],[icon-name="nsfw-fill-12"],[slot="crosspost-content"],shreddit-crosspost-embed,[data-testid="crosspost"],shreddit-poll,shreddit-poll-post,shreddit-embed,iframe,shreddit-player,shreddit-player-2,faceplate-timeago,time';
   function* scopedElements(scope,selector,roots){
     if(!roots){yield* scope.querySelectorAll(selector);return;}
     for(const root of roots){
@@ -399,6 +403,8 @@
       this.waitingForSettings = waitingForSettings;
       this.archiveEnabled = Boolean(archiveEnabled);
       this.hidden = new Set();
+      this.detachedHidden = new Set();
+      this.feedTally = new WeakMap();
       const WeakElementMap = globalThis.RTPostModel?.WeakElementMap;
       this.parked = WeakElementMap ? new WeakElementMap() : new Map();
       // The parking threshold follows the filter lifecycle, independent of GC.
@@ -459,59 +465,8 @@
       this.onKeys = event => this.handleKey(event);
       this.onFocus = event => this.prepareInput(event);
       this.onScroll = () => this.resumeWhenScrolled();
-      this.observer = new MutationObserver(records => {
-        if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
-        this.notePageArrival(records);
-        if (this.departure?.opened && !this.departure.feed.isConnected && postId(location.pathname) === this.departure.id) {
-          this.releaseDeparture();
-          this.clear();
-          return;
-        }
-        let relevant = false, urgent = false;
-        const roots = new Set();
-        let append = Boolean(this.feedCounts && !this.queued && !this.returnEntry && !this.departure && !this.feedReload &&
-          this.feed?.isConnected && this.toolbar?.isConnected && this.url?.href===location.href && this.filtering());
-        for (const record of records) {
-          if (this.isParkingMutation(record) || globalThis.RTPostMenuDOM?.isMenuMutation(record) || record.target.closest?.('[data-rt-ui]')) continue;
-          const nodes = [...record.addedNodes, ...record.removedNodes].filter(node =>
-            node.nodeType === 1 && (!node.matches('[data-rt-ui]') || isArchiveNode(node)));
-          if (!nodes.length) continue;
-          // Inside a card that stays (its player, menus, hover content), unless a card itself comes or goes.
-          const inCard = record.target.closest?.('shreddit-post,shreddit-ad-post') &&
-            !nodes.some(node => node.matches(feedUnits) || node.querySelector('shreddit-post,shreddit-ad-post'));
-          if(inCard && !record.target.closest(filterFacts) &&
-              !nodes.some(node => node.matches(filterFacts) || node.querySelector(filterFacts)))continue;
-          relevant = true;
-          if (!inCard) urgent = true;
-          if(!append)continue;
-          // New native pages only extend the current result set. Replacements, reparenting,
-          // and changes to the metadata of an existing post use the ordinary full refresh.
-          if(inCard || !this.feed.contains(record.target) ||
-              (record.target!==this.feed && !record.target.matches?.('faceplate-batch,faceplate-partial')) ||
-              [...record.removedNodes].some(node=>node.nodeType===1 && !node.matches(feedPagerSelector))){
-            append=false;
-          }else for(const node of record.addedNodes)if(node.nodeType===1 && !node.matches('[data-rt-ui]'))roots.add(node);
-          if(roots.size>128)append=false;
-        }
-        if(relevant && append){
-          for(const root of roots){
-            for(let parent=root.parentElement;parent && parent!==this.feed;parent=parent.parentElement){
-              if(roots.has(parent)){roots.delete(root);break;}
-            }
-            if(!roots.has(root))continue;
-            // A separator inserted after a pre-existing article may need to inherit its hidden state.
-            if(!this.feed.contains(root) || root.matches('hr') && !roots.has(root.previousElementSibling)){append=false;break;}
-          }
-        }
-        if(relevant && append){
-          this.collectFlairs(roots);
-          this.filterResults(roots);
-          this.updateToolbar();
-          this.updateLinks(roots);
-        }else if(relevant){
-          this.schedule(urgent);
-        }
-      });
+      this.observer = new MutationObserver(records => this.onMutations(records));
+      this.factObserver = new MutationObserver(records => this.onMutations(records));
       this.observer.observe(document, {childList:true, subtree:true});
       this.rootObserver = new MutationObserver(() => this.schedule());
       if (document.documentElement) this.rootObserver.observe(document.documentElement, {attributes:true, attributeFilter:archiveRootAttrs});
@@ -528,6 +483,91 @@
       this.phoneLayout=globalThis.matchMedia?.('(max-width: 767.98px)');
       this.phoneLayout?.addEventListener?.('change',this.onRoute);
       this.refresh();
+    }
+
+    watchFeedFacts(feed) {
+      if (feed === this.factFeed) return;
+      this.factObserver.disconnect();
+      this.factFeed = feed;
+      if (feed) this.factObserver.observe(feed,{subtree:true,attributes:true,attributeFilter:postFactAttributes,characterData:true});
+    }
+
+    onMutations(records) {
+      if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
+      this.notePageArrival(records);
+      if (this.departure?.opened && !this.departure.feed.isConnected && postId(location.pathname) === this.departure.id) {
+        this.releaseDeparture();
+        this.clear();
+        return;
+      }
+      const feed = this.feed, roots = new Set(), removed = new Set();
+      let relevant = false, urgent = false;
+      let local = Boolean(this.feedCounts && !this.queued && !this.returnEntry && !this.departure && !this.feedReload &&
+        feed?.isConnected && this.toolbar?.isConnected && this.url?.href === location.href && this.filtering());
+      for (const record of records) {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (!target || this.isParkingMutation(record) || globalThis.RTPostMenuDOM?.isMenuMutation(record) ||
+            target.closest('[data-rt-ui]')) continue;
+        const card = target.closest(feedCards);
+        const unit = target.closest('article') || card;
+        if (record.type !== 'childList') {
+          if (record.type === 'characterData' && !target.closest('[slot="post-flair"]')) continue;
+          if (record.attributeName === 'href' && this.links.get(target)?.applied === target.getAttribute('href')) continue;
+          if (['src','data-src'].includes(record.attributeName) && !target.matches('iframe')) continue;
+          if (!card || !feed?.contains(unit)) continue;
+          relevant = true;
+          if (local) roots.add(unit);
+          continue;
+        }
+
+        const changed = [...record.addedNodes, ...record.removedNodes].filter(node =>
+          node.nodeType === 1 && (!node.matches('[data-rt-ui]') || isArchiveNode(node)));
+        const textFact = target.closest('[slot="post-flair"]');
+        if (!changed.length && !textFact) continue;
+        const inCard = card && !changed.some(node => node.matches(feedUnits) || node.querySelector(feedCards));
+        if (inCard && !target.closest(filterFacts) &&
+            !changed.some(node => node.matches(filterFacts) || node.querySelector(filterFacts))) continue;
+        relevant = true;
+        if (!inCard) urgent = true;
+        if (!local) continue;
+
+        if (!feed.contains(target)) { local = false; continue; }
+        if (unit) roots.add(unit);
+        else if (target === feed || target.matches(feedBatches)) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || node.matches('[data-rt-ui]')) continue;
+            roots.add(node);
+            if (node.matches('hr') && node.previousElementSibling) roots.add(node.previousElementSibling);
+          }
+          const sibling = record.nextSibling;
+          const separator = sibling?.nodeType === 1 ? sibling : sibling?.nextElementSibling;
+          if (separator?.tagName === 'HR') {
+            roots.add(separator);
+            if (separator.previousElementSibling) roots.add(separator.previousElementSibling);
+          }
+        } else if (!target.matches(feedPagerSelector)) {
+          local = false;
+        }
+        for (const node of record.removedNodes) {
+          if (node.nodeType === 1 && !node.matches('[data-rt-ui]')) removed.add(node);
+        }
+      }
+      if (!relevant) return;
+      if (!local || roots.size + removed.size > 128) { this.schedule(urgent); return; }
+
+      for (const root of roots) {
+        if (!feed.contains(root)) { roots.delete(root); continue; }
+        for (let parent = root.parentElement; parent && parent !== feed; parent = parent.parentElement) {
+          if (roots.has(parent)) { roots.delete(root); break; }
+        }
+      }
+      for (const link of scopedElements(feed,'a',removed)) {
+        if (!feed.contains(link)) this.restoreLink(link);
+      }
+      this.collectFlairs(roots);
+      this.filterResults(roots,removed);
+      this.updateToolbar();
+      this.updateLinks(roots);
     }
 
     schedule(urgent = true) {
@@ -552,6 +592,7 @@
       this.restoreParked();
       for (const node of this.hidden) node.removeAttribute(hidden);
       this.hidden.clear();
+      this.detachedHidden.clear();
       this.flushReveal();
     }
 
@@ -620,6 +661,7 @@
       this.releasedCount = 0;
       this.releasedCommunities.clear();
       this.hidden.clear();
+      this.detachedHidden.clear();
       this.clearPager();
       this.clearArchiveContinuation();
       this.note?.remove();
@@ -677,6 +719,16 @@
       if(this.releasedCommunities.size>maxReleasedCommunities)this.releasedCommunities.delete(this.releasedCommunities.keys().next().value);
     }
 
+    releaseParkedUnit(unit,card) {
+      this.rememberReleasedCommunity(card);
+      unit.setAttribute(releasedAttr,'');
+      const tally = this.feedTally.get(unit);
+      if (tally && !tally.released) {
+        tally.released = true;
+        this.releasedCount++;
+      }
+    }
+
     parkHiddenCards(candidates) {
       const total = this.parkedCount + candidates.length;
       if (!this.parkedCount && !this.releasedCount && total < parkAfter) return;
@@ -685,12 +737,11 @@
       // subtree stays out of the native menu's document-wide style recalculation.
       for (const [unit,card] of candidates) {
         if (unit.querySelectorAll('shreddit-post').length !== 1) continue;
+        if (this.links.size) for (const link of card.querySelectorAll('a')) this.restoreLink(link);
         const marker = document.createComment('filtered post');
         this.parkMarkers.add(marker);
         if (releaseAll) {
-          this.rememberReleasedCommunity(card);
-          unit.setAttribute(releasedAttr,'');
-          this.releasedCount++;
+          this.releaseParkedUnit(unit,card);
         } else {
           this.parked.set(unit,{card,marker});
           this.parkedCount++;
@@ -700,20 +751,22 @@
       if (!releaseAll) return;
       // Once past parkLimit, any filter change reloads the feed cleanly, so holding parked cards only wastes RAM.
       for (const [unit,entry] of this.parked) {
-        this.rememberReleasedCommunity(entry?.card);
+        this.releaseParkedUnit(unit,entry?.card);
         this.parked.delete(unit);
         this.parkedCount--;
-        unit.setAttribute(releasedAttr,'');
-        this.releasedCount++;
       }
       this.parkedCount = 0;
     }
 
+    restoreLink(link) {
+      const entry = this.links.get(link);
+      if (!entry) return;
+      if (link.getAttribute('href') === entry.applied) link.setAttribute('href',entry.original);
+      this.links.delete(link);
+    }
+
     restoreLinks() {
-      for (const [link, {original, applied}] of this.links) {
-        if (link.getAttribute('href') === applied) link.setAttribute('href', original);
-      }
-      this.links.clear();
+      for (const link of this.links.keys()) this.restoreLink(link);
     }
 
     setEnabled(enabled) {
@@ -938,6 +991,8 @@
       this.clearArchiveContinuation();
       this.feedPagination = null;
       this.feedCounts = null;
+      this.feedTally = new WeakMap();
+      this.watchFeedFacts(null);
       (this.feed || this.main)?.removeAttribute('data-rt-filter-paced');
       this.toolbar = this.options = this.chips = this.note = this.endNote = this.feed = this.main = this.scope = null;
       this.clearHidden();
@@ -1477,7 +1532,7 @@
       this.filterResults();
     }
 
-    filterResults(roots) {
+    filterResults(roots, removed = new Set()) {
       // Feed controls start before the isolated-world post model. Upgrade on
       // the next pass once it loads, including cards already parked at startup.
       const WeakElementMap = globalThis.RTPostModel?.WeakElementMap;
@@ -1492,6 +1547,7 @@
       const community = this.communityState();
       const subs = community.names.length ? {hide:community.mode === 'hide',names:new Set(community.names.map(fold))} : null;
       const active = Boolean(types.length || nsfw || flair || subs);
+      this.watchFeedFacts(this.feed && active ? this.feed : null);
       this.pagerPacer?.sync();
       const parkKey = this.feed && active ? JSON.stringify([types,Boolean(nsfw),flair,community]) : '';
       if (this.feedReload) {
@@ -1532,17 +1588,41 @@
       };
       const period = this.feed ? '' : this.url.searchParams.get('t');
       const date = period && filters.dateRange({date:{preset:period === 'day' ? '24h' : period}});
-      const next = roots ? this.hidden : new Set();
+      const next = new Set();
       let matching = roots ? this.feedCounts.matching : 0;
       let evaluatedPosts = roots ? this.feedCounts.evaluatedPosts : 0;
+      const affectedHidden = new Set();
+      if (roots) {
+        const touched = new Set();
+        for (const changed of [roots,removed]) {
+          for (const unit of scopedElements(this.feed,feedUnits + ',[' + releasedAttr + ']',changed)) touched.add(unit);
+          for (const node of scopedElements(this.feed,'[' + hidden + ']',changed)) affectedHidden.add(node);
+        }
+        for (const unit of touched) {
+          const tally = this.feedTally.get(unit);
+          if (!tally) continue;
+          this.feedTally.delete(unit);
+          evaluatedPosts -= tally.evaluated;
+          matching -= tally.matching;
+          if (tally.released) this.releasedCount--;
+          const separator = unit.nextElementSibling;
+          if (separator?.tagName === 'HR' && this.hidden.has(separator)) affectedHidden.add(separator);
+        }
+      } else {
+        this.feedTally = new WeakMap();
+        this.releasedCount = 0;
+      }
+      const countUnit = (unit, match = false, released = false) => {
+        let tally = this.feedTally.get(unit);
+        if (!tally) this.feedTally.set(unit,tally={evaluated:0,matching:0,released:false});
+        tally.evaluated++; evaluatedPosts++;
+        if (match) { tally.matching++; matching++; }
+        if (released && !tally.released) { tally.released = true; this.releasedCount++; }
+      };
       if (this.feed && active) {
         const wanted = new Set(types);
         const candidates = [];
         const hide = unit => {
-          if(roots){
-            unit.setAttribute(hidden,'');
-            if(unit.nextElementSibling?.tagName==='HR')unit.nextElementSibling.setAttribute(hidden,'');
-          }
           next.add(unit);
           if (unit.nextElementSibling?.tagName === 'HR') next.add(unit.nextElementSibling);
         };
@@ -1556,7 +1636,6 @@
             replaced.marker.remove();
             if (this.parked.delete(unit)) this.parkedCount--;
           }
-          evaluatedPosts++;
           recordCard(card);
           const flairNode=flair && card.querySelector('[slot="post-flair"]');
           let matches=(!nsfw || nsfwCard(card)) && (!flair || flairNode && fold(cardFlair(flairNode))===flair);
@@ -1565,8 +1644,8 @@
             const type=filters.inferType(card);
             matches=wanted.has(type) || (wanted.has('video') && type === 'embed' && externalVideo(card));
           }
-          if (matches) matching++;
-          else {
+          countUnit(unit,matches);
+          if (!matches) {
             hide(unit);
             if (unit.localName === 'article' && card.hasAttribute('post-type')) candidates.push([unit,card]);
           }
@@ -1584,19 +1663,17 @@
           if (unit.matches('faceplate-partial[slot="load-after"]') || unit.querySelector('shreddit-post')) continue;
           hide(unit);
         }
-        if(!roots)for (const [unit,{card,marker}] of this.parked) {
+        for (const [unit,{card,marker}] of this.parked) {
           if (!unit.contains(marker)) { if (this.parked.delete(unit)) this.parkedCount--; }
-          else if (this.feed.contains(unit)) {
-            evaluatedPosts++;
+          else if (this.feed.contains(unit) && !this.feedTally.has(unit)) {
+            countUnit(unit);
             recordCard(card);
             hide(unit);
           }
         }
-        if(!roots)this.releasedCount=0;
         for (const unit of scopedElements(this.feed,'[' + releasedAttr + ']',roots)) {
           if (!unit.querySelector('shreddit-post,shreddit-ad-post')) {
-            this.releasedCount++;
-            evaluatedPosts++;
+            countUnit(unit,false,true);
             hide(unit);
           }
           else unit.removeAttribute(releasedAttr);
@@ -1624,7 +1701,32 @@
         let kept = 0;
         for (const node of this.hidden) if (!node.isConnected && !next.has(node) && kept++ < 2000) next.add(node);
       }
-      if(!roots){
+      if(roots){
+        const shown = [];
+        for (const node of next) {
+          if (!this.hidden.has(node) || !node.hasAttribute(hidden)) node.setAttribute(hidden,'');
+          this.hidden.add(node);
+          this.detachedHidden.delete(node);
+        }
+        for (const node of affectedHidden) {
+          if (next.has(node)) continue;
+          if (!node.isConnected && this.hidden.has(node)) {
+            this.detachedHidden.add(node);
+            if (this.detachedHidden.size > 2000) {
+              const oldest = this.detachedHidden.values().next().value;
+              this.detachedHidden.delete(oldest);
+              this.hidden.delete(oldest);
+              shown.push(oldest);
+            }
+          } else {
+            this.hidden.delete(node);
+            this.detachedHidden.delete(node);
+            shown.push(node);
+          }
+        }
+        if (shown.length) this.reveal(shown);
+      }else{
+        this.detachedHidden = new Set([...next].filter(node => !node.isConnected));
         const shown = [];
         for (const node of this.hidden) if (!next.has(node)) shown.push(node);
         for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden,'');
@@ -1638,7 +1740,9 @@
       const previousPager=this.feedPagination?.pager;
       let feedPager=null;
       if(this.feed){
-        if(!roots)feedPager=[...this.feed.querySelectorAll(feedPagerSelector)].at(-1);
+        const pagerMoved = previousPager && (!this.feed.contains(previousPager) ||
+          [...removed].some(root => root.contains(previousPager)));
+        if(!roots || pagerMoved)feedPager=[...this.feed.querySelectorAll(feedPagerSelector)].at(-1);
         else{
           if(this.feed.contains(previousPager))feedPager=previousPager;
           for(const pager of scopedElements(this.feed,feedPagerSelector,roots)){
@@ -2118,6 +2222,7 @@
       // Carry local types across native feed sort/view/flair changes, and
       // carry sort/date across native search result tabs.
       const used = new Set();
+      const examined = roots && new Set();
       const types = this.selectedTypes().join(',');
       const nsfw = this.activeNsfw();
       const flair = this.feed && this.scope.owner && this.url.searchParams.get('f');
@@ -2128,9 +2233,11 @@
       const selector = this.feed
         ? this.scope.global ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a' : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a'
         : '#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]';
-      const candidates=scopedElements(document,selector,roots);
+      const candidates=scopedElements(document,roots ? 'a' : selector,roots);
       for (const link of candidates) {
         const old = this.links.get(link);
+        if (examined && old) examined.add(link);
+        if (roots && !link.matches(selector)) continue;
         const href = link.getAttribute('href');
         const original = old?.applied === href ? old.original : href;
         if (!original) continue;
@@ -2157,10 +2264,7 @@
         this.links.set(link,{original,applied});
         used.add(link);
       }
-      if(!roots)for (const [link, entry] of this.links) if (!used.has(link)) {
-        if (link.getAttribute('href') === entry.applied) link.setAttribute('href',entry.original);
-        this.links.delete(link);
-      }
+      for (const link of examined || this.links.keys()) if (!used.has(link)) this.restoreLink(link);
     }
 
     clearFilters() {

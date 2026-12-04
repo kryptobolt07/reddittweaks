@@ -35,6 +35,60 @@ test('an append-only native page evaluates its new cards without querying the pr
  assert.equal(controller.feedCounts.matching,2);
  assert.equal(fullCardScans,0);
 });
+test('replaced and returning native batches update only their own counts and marks',async t=>{
+ const {D,controller}=setup(t,'/r/Example/?rt_type=video');
+ const feed=D.querySelector('shreddit-feed');
+ const pager=feed.querySelector('faceplate-partial');
+ const earlier=feed.querySelector('article');
+ const old=D.createElement('faceplate-batch');
+ old.innerHTML=card('video')+card('video')+card('text');
+ feed.insertBefore(old,pager);
+ await flush();
+ const refresh=controller.refresh.bind(controller);
+ let refreshes=0;
+ controller.refresh=()=>{refreshes++;refresh();};
+ const replacement=D.createElement('faceplate-batch');
+ replacement.innerHTML=card('text')+card('image');
+
+ old.replaceWith(replacement);
+ await flush();
+ assert.equal(controller.feedCounts.evaluatedPosts,4);
+ assert.equal(controller.feedCounts.matching,1);
+ assert.equal(replacement.querySelectorAll('article['+stop+'] + hr['+stop+']').length,2);
+ assert.equal(old.querySelectorAll('article['+stop+']').length,1);
+ assert.equal(feed.querySelector('article'),earlier);
+ assert.equal(feed.querySelector('faceplate-partial'),pager);
+
+ feed.insertBefore(old,replacement);
+ await flush();
+ assert.equal(controller.feedCounts.evaluatedPosts,7);
+ assert.equal(controller.feedCounts.matching,3);
+ assert.equal(old.querySelectorAll('article['+stop+'] + hr['+stop+']').length,1);
+ assert.equal(refreshes,0);
+});
+test('live post-type and flair changes recheck the owning post and reveal its separator',async t=>{
+ const {D,controller}=setup(t,customPath+'?rt_type=video&f=flair_name%3A%22News%22',customFeed());
+ await flush();
+ const [first,second]=D.querySelectorAll('article');
+ assert.equal(controller.feedCounts.matching,1);
+ const refresh=controller.refresh.bind(controller);
+ let refreshes=0;
+ controller.refresh=()=>{refreshes++;refresh();};
+
+ second.querySelector('shreddit-post').setAttribute('post-type','video');
+ await flush();
+ assert.equal(second.hasAttribute(stop),true,'the post still has the wrong flair');
+ second.querySelector('[slot="post-flair"]').firstChild.data='News';
+ first.querySelector('shreddit-post').setAttribute('post-type','text');
+ await flush();
+ assert.equal(controller.feedCounts.evaluatedPosts,2);
+ assert.equal(controller.feedCounts.matching,1);
+ assert.equal(first.hasAttribute(stop),true);
+ assert.equal(first.nextElementSibling.hasAttribute(stop),true);
+ assert.equal(second.hasAttribute(stop),false);
+ assert.equal(second.nextElementSibling.hasAttribute(stop),false);
+ assert.equal(refreshes,0);
+});
 test('only supported live feed and search routes qualify',t=>{
  const {api,W}=setup(t);
  for(const path of ['/r/all/search/','/r/popular/search/','/search/','/r/Example/comments/id/title/','/user/Example/','/r/Example/wiki/'])assert.equal(api.route(new W.URL(path,W.location)),null,path);
@@ -643,6 +697,11 @@ test('a filtered feed past 15 hidden posts releases hidden cards for GC and relo
  controller.refresh();await flush();
  assert.equal(batch.querySelectorAll('article['+stop+']').length,25,'and stays hidden on later passes');
  assert.equal(reloadEvents,0);
+
+ batch.remove();await flush();
+ assert.equal(controller.releasedCount,0,'removed shells stop contributing to the live count');
+ feed.insertBefore(batch,feed.querySelector('[slot="load-after"]'));await flush();
+ assert.equal(controller.releasedCount,25,'returning native shells contribute exactly once');
 
  // Removing the filter triggers native in-place component-reload (no hard document reload).
  controller.applyTypes([]);await flush();
