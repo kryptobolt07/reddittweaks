@@ -9,6 +9,16 @@
 5. Bound automatic scans, reject non-advancing cursors, stop on errors, and preserve explicit retry and incomplete-coverage states. Do not infer archive completeness from exhaustion.
 6. Add an independent clean-share preference. Keep native sharing controls and feedback, remove tracking from copied/shared Reddit URLs, retain comment targets, and resolve opaque share paths only from the clicked source permalink. Do not read clipboard data or make resolver requests.
 
+## Resource limits (2026-12-04)
+
+Each archive feed or search view keeps up to 400 matching records, equivalent to sixteen 25-card feed pages. The archive cursor can move past rejected records without retaining them. Cards stay attached while displayed and their render entries are dropped when the view stops showing them. Reaching the limit leaves the loaded records in place and explains how to narrow the search or the feed's date range. The limit message still describes partial coverage.
+
+A thread keeps up to 1,000 comments from the archive for reply expansion and searches within loaded comments. Its tree creates native comment elements only when they are placed, reuses the same elements while shown, and releases rendered entries when comments leave the tree. The inert prototypes for Reddit's custom tags are parsed once per tag and cloned. A focused comment and its loaded ancestors still lead the permalink view. The footer explains when the comment limit is reached.
+
+One departing feed preserves its bounded records and reading position for up to 30 minutes. Cards are weakly referenced while the feed is away, so returning can reuse cards Reddit still holds or rebuild them from the saved records without another read. Feed unmount cancels the pending anchor correction and input listeners. A separate 300-post cache helps a selected archive post open immediately. Search processes new native results and sort controls from the observer's changed roots and restores connected native markup on exit.
+
+The community availability cache retains up to 50 account-and-community entries, with ten-minute recognized results and ten-second tentative results. A matching native guard notice wins immediately. The existing about.json read remains a retirement risk when opening a direct search on an unavailable community. Without a recognized reason, including on bare HTTP 403 or 410, the detection uses the search page's native error and existing archive metadata fallback.
+
 ## Validation
 
 Run targeted settings, early startup, feed pagination, comment-tree, sharing and native bridge regression tests using synthetic records. Browser validation must use live Reddit in Brave, per the user’s instruction: direct startup, collapsed navigation, scroll down/up, continuation, reply expansion, sticky sidebars and clean sharing. Run the full suite and package validation, compare source/ZIP/stable unpacked bytes, then record the release and any live-validation limits. No private captures are committed.

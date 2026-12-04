@@ -24,12 +24,12 @@ function countMethod(object,name) {
   return ()=>calls;
 }
 
-test('post menu mount, update and close do not rescan a filtered feed, but a simultaneous page of posts still does',async t=>{
+test('post menu mutations leave the filtered feed alone, including when a new native page arrives',async t=>{
   const {W,D,cleanup,app,feed}=setup(t,['post-model.js','feed-filters.js','feed-sheet.js','live-subreddit-filters.js']);
   const controller=new W.RTLiveSubredditFilters.Controller();
   cleanup.push(()=>controller.destroy());
   await flush();
-  const calls=countMethod(controller,'refresh');
+  const refreshes=countMethod(controller,'refresh'),filterPasses=countMethod(controller,'filterResults');
   app.insertAdjacentHTML('beforeend',sheet());
   const portal=D.getElementById('post-overflow-menu-bottom-sheet');
   portal.firstElementChild.append(D.createElement('li'));
@@ -37,18 +37,19 @@ test('post menu mount, update and close do not rescan a filtered feed, but a sim
   portal.firstElementChild.replaceChildren();
   portal.remove();
   await flush();
-  assert.equal(calls(),0);
+  assert.equal(filterPasses(),0);
 
   app.insertAdjacentHTML('beforeend',sheet());
   feed.insertAdjacentHTML('beforeend',card('def').replace(' nsfw',''));
   await flush();
-  assert.equal(calls(),1);
+  assert.equal(filterPasses(),1);
+  assert.equal(refreshes(),0,'the new page uses the incremental path');
   assert.ok(D.getElementById('t3_def').parentElement.hasAttribute('data-rt-community-filtered'));
 
   const menu=D.querySelector('shreddit-post-overflow-menu');
   menu.append(D.createElement('div'));
   await flush();
-  assert.equal(calls(),1,'the inline desktop menu also leaves the feed alone');
+  assert.equal(filterPasses(),1,'the inline desktop menu also leaves the feed alone');
 });
 
 test('NSFW-only filtering never inspects the media DOM to infer a post type',t=>{

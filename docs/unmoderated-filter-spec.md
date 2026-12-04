@@ -85,3 +85,6 @@ A moderator browsing their community's feed can't tell which posts no moderator 
 | L6 | Posts removed or filtered before Arctic Shift ingested them are not in the archive at all | They can't be listed; same note |
 | L7 | Reddit's spam filter (`reddit`) also holds posts no moderator will ever review, and busy communities can post more than 300 posts in 7 days | They are listed as held; a capped check says only the newest 300 were checked |
 | L8 | Reddit has refused `/api/info.json` on www.reddit.com with the session (HTTP 403, measured 2026-11-15 and 2026-11-20 in other features) | If it still does, non-moderators see "Couldn't check posts awaiting approval: Reddit refused the post status check (HTTP 403)." with Retry, never an empty list. Live behaviour is unverified (A12) |
+## Moderator status cache (2026-12-04)
+
+The current account keeps up to 50 recently used community status responses for ten minutes. Temporary failures retry after 30 seconds. Account changes discard cached status and the previous list, and availability checks ignore results from an earlier account. Disabling the feature clears the cache.

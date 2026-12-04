@@ -12,8 +12,21 @@
   const holdAttr='data-rt-subreddit-hold',mountedAttr='data-rt-subreddit-mounted',hiddenAttr='data-rt-archive-hidden';
   const nameOK=value=>typeof value==='string' && /^[A-Za-z0-9_]{2,21}$/.test(value);
   // Reddit's custom elements set attributes in their constructors, which createElement rejects once they are
-  // defined; parsing creates them the way Reddit's own markup does.
-  const make=(tag,cls,text)=>{let el;if(tag.includes('-')){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag))throw Error('Invalid custom element name.');const parsed=new DOMParser().parseFromString('<'+tag+'></'+tag+'>','text/html');el=document.adoptNode(parsed.body.firstElementChild);}else el=document.createElement(tag);if(cls)el.className=cls;if(text!=null && text!=='')el.textContent=text;return el;};
+  // defined; clone an inert, attribute-free prototype so the destination document upgrades it on insertion.
+  const customPrototypes=new Map();
+  const make=(tag,cls,text)=>{
+    let el;
+    if(tag.includes('-')){
+      let prototype=customPrototypes.get(tag);
+      if(!prototype){
+        if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag))throw Error('Invalid custom element name.');
+        prototype=new DOMParser().parseFromString('<'+tag+'></'+tag+'>','text/html').body.firstElementChild;
+        customPrototypes.set(tag,prototype);
+      }
+      el=document.adoptNode(prototype.cloneNode(false));
+    }else el=document.createElement(tag);
+    if(cls)el.className=cls;if(text!=null && text!=='')el.textContent=text;return el;
+  };
   const glyph=kind=>globalThis.RTPostDiscovery?.glyph?.(kind) || document.createElementNS('http://www.w3.org/2000/svg','svg');
   const day=seconds=>new Date(seconds*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
   const compact=n=>new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(n);
@@ -21,7 +34,7 @@
   // A local type filter can hide whole requests: scan older pages at most SCAN_FILLS times per page
   // asked for, then pause with an explicit state.
   // Loaded cards stay attached so native media and custom-element state survive scrolling.
-  const PAGE_SIZE=25,SCAN_FILLS=8;
+  const PAGE_SIZE=25,SCAN_FILLS=8,MAX_ARCHIVE_RESULTS=400,MAX_THREAD_COMMENTS=1000,FEED_STASH_TTL=30*60*1000;
   const postFields=['title','body','author','site','url','flair','self','nsfw','spoiler','type'];
   const commentFields=['body','author'];
   const mediaTypes=['image','gif','video','gallery'];
@@ -107,38 +120,54 @@
     let timer;try{const answer=await Promise.race([chrome.runtime.sendMessage({scope:'rt-posts',...message,pageUrl:location.href}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Archive request took too long. Try again.')),16000);})]);if(!answer?.ok)throw Object.assign(Error(answer?.error || 'Archive unavailable.'),{code:answer?.code,retryAt:answer?.retryAt});return answer;}finally{clearTimeout(timer);}
   }
   // Reddit's public about.json says why a community is gone ("banned"/"private"); anything else is not ours.
-  const communityCache=new Map();
+  const communityCache=new Map(),COMMUNITY_CACHE_MAX=50,COMMUNITY_TTL=10*60*1000,COMMUNITY_RETRY_TTL=10000;
   async function defaultCommunityState(name){
-    const key=name.toLowerCase();if(communityCache.has(key))return communityCache.get(key);
-    // Not a definitive answer: kept briefly so page scans don't refetch, then asked again.
-    const forgetLater=()=>setTimeout(()=>{if(communityCache.get(key)===pending)communityCache.delete(key);},10000);
-    const pending=(async()=>{
-      const modal=document.querySelector('guard-community-modal[subredditname]');
-      if(modal && modal.getAttribute('subredditname')?.toLowerCase()===key){const kind=unavailable(modal);if(kind)return kind;}
+    const slug=name.toLowerCase(),modal=document.querySelector('guard-community-modal[subredditname]');
+    if(modal?.getAttribute('subredditname')?.toLowerCase()===slug){const kind=unavailable(modal);if(kind)return kind;}
+    const owner=document.querySelector('shreddit-app')?.getAttribute('logged-in-user-id') || '';
+    const key=owner+'|'+slug,now=Date.now(),saved=communityCache.get(key);
+    if(saved && saved.expires>now){communityCache.delete(key);communityCache.set(key,saved);return saved.pending;}
+    const entry={expires:now+COMMUNITY_RETRY_TTL};
+    communityCache.set(key,entry);
+    while(communityCache.size>COMMUNITY_CACHE_MAX)communityCache.delete(communityCache.keys().next().value);
+    entry.pending=(async()=>{
       try{
         // Same-origin read of a public endpoint; logged-out JSON requests are refused outright.
         const response=await fetch('/r/'+encodeURIComponent(name)+'/about.json',{credentials:'same-origin',headers:{Accept:'application/json'}});
-        if(response.ok)return '';
+        if(response.ok){entry.expires=Date.now()+COMMUNITY_TTL;return '';}
         const data=await response.json().catch(()=>null);
-        if(['banned','private'].includes(data?.reason))return data.reason;
+        if(['banned','private'].includes(data?.reason)){entry.expires=Date.now()+COMMUNITY_TTL;return data.reason;}
         // Quarantined communities are live (any other reason is not ours), and a rate limit or server error says
         // nothing about the community: it isn't taken over, and that answer isn't kept for the tab. Signed out,
         // Reddit refuses JSON reads without a reason, so the search page's own error decides.
         if(data?.reason)return '';
-        if(response.status===429 || response.status>=500){forgetLater();return '';}
+        if(response.status===429 || response.status>=500)return '';
         if(document.querySelector('[data-testid="search-error-message"]') && globalThis.RTArchiveQuery?.subreddit){
           const sub=await globalThis.RTArchiveQuery.subreddit(name).catch(()=>null);
           if(sub?.subreddit)return 'banned';
         }
         // Reddit's search page may not have rendered its error yet: ask again a little later.
-        forgetLater();
         return '';
-      }catch{communityCache.delete(key);return '';}
+      }catch{return '';}
     })();
-    communityCache.set(key,pending);return pending;
+    return entry.pending;
   }
 
   const avatarSelector='img[data-rt-avatar-user]:not([data-rt-avatar-watched])';
+  function changedMatches(records,selector,scope=document){
+    if(!records)return scope.querySelectorAll(selector);
+    const matches=new Set();
+    for(const record of records){
+      const target=record.target.closest?.(selector);
+      if(target && scope.contains(target))matches.add(target);
+      for(const node of record.addedNodes){
+        if(node.nodeType!==1 || !scope.contains(node) || node.closest('[data-rt-ui]'))continue;
+        if(node.matches(selector))matches.add(node);
+        for(const match of node.querySelectorAll(selector))matches.add(match);
+      }
+    }
+    return matches;
+  }
 
   class SubredditArchive {
     constructor({autoRetries=AUTO_RETRIES,autoRetryWaits=AUTO_RETRY_WAITS,readSettings=defaultSettings,getOwner=null,observe=true,communityState=defaultCommunityState,reddit=(...args)=>globalThis.RTPostDiscovery?.redditRead?.(...args),archive=archiveRead}={}){
@@ -155,7 +184,7 @@
       };
       // Record the feed position only while this community's feed path is showing (with or without rt_view:
       // the automatic preference opens the archive without it), never during navigation to a post.
-      this.onScroll=()=>{const m=this.mounted;if(m && !m.thread && !threadRoute() && location.pathname.replace(/\/+$/,'').toLowerCase()==='/r/'+m.name.toLowerCase()){this.feedScrollY=scrollY;if(!this.anchorQueued){this.anchorQueued=true;requestAnimationFrame(()=>{this.anchorQueued=false;this.saveFeedAnchor();});}}};
+      this.onScroll=()=>{const m=this.mounted;if(m && !m.thread && !threadRoute() && location.pathname.replace(/\/+$/,'').toLowerCase()==='/r/'+m.name.toLowerCase()){this.feedScrollY=scrollY;if(!this.anchorFrame)this.anchorFrame=requestAnimationFrame(()=>{this.anchorFrame=0;this.saveFeedAnchor();});}};
       addEventListener('scroll',this.onScroll,{passive:true});
       this.onDocClick=event=>{if(this.openMenuEl && !this.openMenuEl.parentElement.contains(event.target))this.closeMenus();};
       this.onKey=event=>{if(event.key==='Escape' && this.openMenuEl){const button=this.openMenuEl.parentElement.querySelector('button');this.closeMenus();button?.focus({preventScroll:true});}};
@@ -168,7 +197,7 @@
           let hasElement=false;
           for(const record of records){if(record.addedNodes.length || record.removedNodes.length){for(const node of record.addedNodes)if(node.nodeType===1){hasElement=true;break;}if(!hasElement)for(const node of record.removedNodes)if(node.nodeType===1){hasElement=true;break;}}if(hasElement)break;}
           if(!hasElement)return;
-          if(this.pendingRecords.length<200)this.pendingRecords.push(...records);else this.pendingRecords=null;
+          if(this.pendingRecords && this.pendingRecords.length+records.length<=200)this.pendingRecords.push(...records);else this.pendingRecords=null;
           if(this.scanQueued)return;
           this.scanQueued=true;
           queueMicrotask(()=>{this.scanQueued=false;const batch=this.pendingRecords;this.pendingRecords=[];if(!this.dead)this.scan(batch || undefined);});
@@ -184,6 +213,7 @@
     async loadSettings(){
       const revision=this.settingsRevision=(this.settingsRevision || 0)+1;let settings;try{settings=await this.readSettings();}catch{}
       if(this.dead || revision!==this.settingsRevision)return;this.enabled=settings?.enabled===true;this.automatic=this.enabled && settings?.automatic===true;this.scan();
+      if(!this.enabled){this.clearFeedStash();this.recentPosts?.clear();communityCache.clear();}
     }
     destroy(){
       this.chipsMedia?.removeEventListener?.('change',this.onChipsMedia);this.chipsMedia=null;
@@ -193,7 +223,7 @@
       this.avatarWatching.clear();this.avatarCandidates.clear();
       window.removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
       removeEventListener('scroll',this.onScroll);document.removeEventListener('click',this.onDocClick,true);document.removeEventListener('keydown',this.onKey,true);
-      try{chrome.storage?.onChanged?.removeListener(this.onSettings);chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}this.unmount();this.unmountSearch();this.keptNavigationController?.abort();this.keptNavigation=this.keptNavigationController=null;
+      try{chrome.storage?.onChanged?.removeListener(this.onSettings);chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}this.unmount();this.unmountSearch();this.clearFeedStash();this.recentPosts?.clear();this.keptNavigationController?.abort();this.keptNavigation=this.keptNavigationController=null;
     }
 
     // Called on every relevant change. Until settings are known nothing is added (an early hold may stay).
@@ -201,7 +231,7 @@
       if(this.dead || this.enabled===null)return;
       this.queueAvatars(records);
       const route=this.enabled?searchRoute():null;
-      if(route){this.unmount();this.scanSearch(route);return;}
+      if(route){this.unmount();this.scanSearch(route,records);return;}
       this.unmountSearch();
       const modal=document.querySelector('guard-community-modal[subredditname]'),routeName=location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i)?.[1],kind=this.enabled && routeName?.toLowerCase()===modal?.getAttribute('subredditname')?.toLowerCase()?unavailable(modal):'',thread=this.enabled?threadRoute():null,wanted=this.automatic || viewRequested() || Boolean(thread);
       if(this.mounted && (!kind || modal!==this.mounted.modal || !wanted || JSON.stringify(this.mounted.thread)!==JSON.stringify(thread))){this.unmount();}
@@ -262,8 +292,17 @@
       this.flairFilter=(params.get('rt_flair') || '').trim();
       this.nsfwFilter=params.get('rt_nsfw')==='1'?'only':params.get('rt_nsfw')==='0'?'hide':'';
       this.mobileTab='feed';
-      const stash=this.feedStash,reuse=stash && stash.name===name.toLowerCase() && Date.now()-stash.at<30*60*1000;if(stash && !reuse)this.feedStash=null;
-      this.states=!thread && reuse?stash.states:new Map();if(!thread && !reuse)this.feedScrollY=undefined;if(!thread && reuse){this.feedStash=null;for(const state of this.states.values())state.loading=false;if(!this.restoringFeed)this.restoreFeedScroll(stash.scrollY);}
+      const stash=this.feedStash,reuse=stash && stash.name===name.toLowerCase() && Date.now()-stash.at<FEED_STASH_TTL;
+      if(stash && (!reuse || !thread))this.clearFeedStash();
+      this.states=!thread && reuse?stash.states:new Map();if(!thread && !reuse)this.feedScrollY=undefined;
+      if(!thread && reuse){
+        for(const state of this.states.values()){
+          state.loading=false;
+          for(const [id,ref] of state.stashedCards || []){const card=ref.deref();if(card)state.cards.set(id,card);}
+          state.stashedCards=null;
+        }
+        this.restoreFeedScroll(stash.scrollY);
+      }
       modal.setAttribute(mountedAttr,'true');hold(modal);
       const layout=this.layout=make('div','grid-container theme-rpl grid '+this.navigationClass());layout.dataset.rtUi='archive-subreddit';layout.dataset.rtSubreddit=name;layout.dir='ltr';
       const subgrid=make('div','subgrid-container m:col-start-2 box-border flex flex-col order-2 w-full m:w-[1120px] xs:px-md m:px-lg mx-auto min-h-[calc(100dvh_-_var(--shreddit-header-height))] justify-stretch');subgrid.id='subgrid-container';
@@ -304,13 +343,22 @@
     }
     unmount(){
       const m=this.mounted;if(!m)return;this.mounted=null;
+      this.cancelFeedRestore?.();
+      if(this.anchorFrame)cancelAnimationFrame(this.anchorFrame);this.anchorFrame=0;
       if(this.threadState){this.cancelAutoRetry(this.threadState);this.threadState.modulesController?.abort();}
       this.scrollKeeper?.stop();this.scrollKeeper=null;this.threadState=null;this.savedFeedAnchor=null;
       this.threadViewport?.removeEventListener('change',this.onThreadViewport);this.threadViewport=null;
+      this.chipsMedia?.removeEventListener?.('change',this.onChipsMedia);this.chipsMedia=null;
+      globalThis.RTFeedFilters?.releaseRail?.(this.chipsEl);
       this.io?.disconnect();this.io=null;this.picker?.close(false);this.closeMenus();
-      if(!m.thread)this.feedStash={name:m.name.toLowerCase(),states:this.states,scrollY:this.feedScrollY ?? scrollY,at:Date.now()};
-      for(const state of this.states.values())this.retireFeedState(state);
-      if(this.recentPosts?.size>600)this.recentPosts=new Map([...this.recentPosts].slice(-300));
+      const stashFeed=!m.thread && !this.dead && this.enabled;
+      for(const state of this.states.values())this.retireFeedState(state,{stashCards:stashFeed});
+      if(stashFeed){
+        this.clearFeedStash();
+        this.feedStash={name:m.name.toLowerCase(),states:this.states,scrollY:this.feedScrollY ?? scrollY,at:Date.now()};
+        this.feedStashTimer=setTimeout(()=>this.clearFeedStash(),FEED_STASH_TTL);
+      }
+      this.states=new Map();
       // Keep the left nav (rendered, loading, or showing its fallback): the next mount of the same community moves it
       // instead of re-rendering from an empty placeholder (no blank nav). A loading nav keeps its request;
       // mountNavigation aborts it if the nav isn't reused.
@@ -320,6 +368,11 @@
       this.layout?.remove();this.layout=null;m.modal.removeAttribute(mountedAttr);
       document.documentElement.removeAttribute('data-rt-subreddit-archive');
       if(m.modal.isConnected)release(m.modal);
+      this.mainEl=this.listEl=this.footEl=this.statusTop=this.sentinel=this.headerEl=this.sidebarEl=this.mobileTabsEl=this.mobileAboutEl=null;
+      this.sortMenu=this.dateMenu=this.typeMenu=this.menuRows=this.chipsEl=this.viewBtn=this.phoneOptionsBtn=this.phoneViewBtn=this.coverageEl=this.postersEl=null;
+    }
+    clearFeedStash(){
+      clearTimeout(this.feedStashTimer);this.feedStashTimer=0;this.feedStash=null;
     }
     async loadThread({more=false}={}){
       const state=this.threadState;if(!state || state.loading)return;
@@ -332,8 +385,15 @@
           if(!state.post){state.missing=true;state.hasMore=false;return;}this.renderThread();
         }
         const answer=await this.archive({action:'archive-thread-comments',postId:state.route.postId,...(more && state.cursor?{before:state.cursor}:{}),...(!more && state.route.focusId?{focusId:state.route.focusId}:{})});if(!current())return;
-        for(const raw of answer.posts || []){const comment=globalThis.RTPostModel.normalizeComment(raw,{source:'arctic-shift'});if(comment?.linkId===state.route.postId && comment.subreddit.toLowerCase()===this.name.toLowerCase() && !state.seen.has(comment.fullname)){state.seen.add(comment.fullname);state.items.push(comment);}}
+        for(const raw of answer.posts || []){
+          const comment=globalThis.RTPostModel.normalizeComment(raw,{source:'arctic-shift'});
+          if(comment?.linkId!==state.route.postId || comment.subreddit.toLowerCase()!==this.name.toLowerCase() || state.seen.has(comment.fullname))continue;
+          if(state.items.length>=MAX_THREAD_COMMENTS){state.limited=true;break;}
+          state.seen.add(comment.fullname);state.items.push(comment);
+        }
         const previous=state.cursor;state.cursor=answer.cursor || null;state.stalled=answer.cursorStalled===true || more && answer.hasMore===true && state.cursor===previous;state.hasMore=answer.hasMore===true && Boolean(state.cursor) && !state.stalled;
+        if(state.items.length>=MAX_THREAD_COMMENTS && state.hasMore)state.limited=true;
+        if(state.limited)state.hasMore=false;
         state.emptyPages=state.items.length===state.beforeCount?(state.emptyPages || 0)+1:0;
         if(state.hasMore && state.emptyPages>=3)state.error={message:'The archive returned no additional matching comments after three pages. Retry to search further.'};
       }catch(error){if(current())state.error={message:error.message || 'The archive is unavailable.'};}
@@ -392,7 +452,6 @@
       // (or with the first comments when the archive has no post record).
       if(!state.toolbarEl && (state.postEl || state.missing && state.items.length)){state.toolbarEl=this.commentToolbar(state);this.listEl.insertBefore(state.toolbarEl,state.commentsEl);}
       const comments=state.commentsEl,nodes=state.nodes,items=new Map(state.items.map(item=>[item.fullname,item]));
-      for(const item of state.items)if(!nodes.has(item.fullname))nodes.set(item.fullname,this.threadComment(item));
       const hold=this.holdScroll();const changed=this.placeComments(state,items,nodes,comments);hold?.();
       // An open comment search covers comments that arrive after it ran.
       if(state.commentQuery && state.searchedCount!==state.items.length)this.renderCommentSearch(state);
@@ -405,7 +464,8 @@
       if(state.loading || this.io && !state.error && !state.stalled && (state.hiddenTop>0 || state.hasMore))this.footEl.append(this.loadingHalo('Loading archived comments'));
       if(!state.error && !state.loading)state.autoRetries=0;if(state.error)this.footEl.append(this.errorNote(state,()=>this.threadState===state && JSON.stringify(threadRoute())===JSON.stringify(state.route),()=>this.loadThread({more:Boolean(state.post && state.cursor)})));
       if(!state.loading && !state.error){
-        if(state.missing)this.footEl.append(make('p','rt-sra-note','This post is not in the archive. Coverage may be partial.'));
+        if(state.limited && !state.hiddenTop)this.footEl.append(make('p','rt-sra-note','Showing up to '+MAX_THREAD_COMMENTS+' loaded comments. Older comments may exist.'));
+        else if(state.missing)this.footEl.append(make('p','rt-sra-note','This post is not in the archive. Coverage may be partial.'));
         else if(state.stalled)this.footEl.append(make('p','rt-sra-note','The archive stopped paging here; more comments may exist.'));
         else if(!state.hasMore && !state.hiddenTop)this.footEl.append(make('p','rt-sra-note',state.items.length?'End of what the archive returned · Coverage may be partial':'No archived comments returned. This does not establish that the post had no comments.'));
         // A comment permalink, as Reddit shows it: the comment's thread first, the comment highlighted, and the page
@@ -513,47 +573,54 @@
       const feedKey=this.feedKey(),state=this.states.get(feedKey);if(!state || !this.listEl)return;
       // Reveal (and fetch) enough posts in one go, and keep the feed hidden until it is in place, so the reader
       // never watches it scroll down from the top.
-      state.want=Math.max(state.want || PAGE_SIZE,Math.ceil((saved.count || PAGE_SIZE)/PAGE_SIZE)*PAGE_SIZE);
-      this.listEl.style.visibility='hidden';this.restoringFeed=true;try{history.scrollRestoration='manual';}catch{}
-      let user=false;const stop=()=>{user=true;},events=['wheel','touchmove','keydown','mousedown'];for(const type of events)addEventListener(type,stop,{passive:true,capture:true});
-      const show=()=>{if(this.listEl)this.listEl.style.visibility='';};
-      const done=()=>{show();this.restoringFeed=false;for(const type of events)removeEventListener(type,stop,{capture:true});};
+      state.want=Math.min(MAX_ARCHIVE_RESULTS,Math.max(state.want || PAGE_SIZE,Math.ceil((saved.count || PAGE_SIZE)/PAGE_SIZE)*PAGE_SIZE));
+      this.cancelFeedRestore?.();
+      const list=this.listEl,oldRestoration=history.scrollRestoration;
+      list.style.visibility='hidden';this.restoringFeed=true;try{history.scrollRestoration='manual';}catch{}
+      const events=['wheel','touchmove','keydown','mousedown'],show=()=>{list.style.visibility='';};
+      let timer=0,stableSince=0;
+      const done=this.cancelFeedRestore=()=>{
+        clearTimeout(timer);timer=0;show();this.restoringFeed=false;this.cancelFeedRestore=null;
+        if(oldRestoration!=null && history.scrollRestoration==='manual')history.scrollRestoration=oldRestoration;
+        for(const type of events)removeEventListener(type,done,true);
+      };
+      for(const type of events)addEventListener(type,done,{passive:true,capture:true});
       const started=performance.now();let placedAt=0,card=null;
       const find=()=>[...(this.listEl?.querySelectorAll(':scope > .rt-native-card') || [])].find(node=>node.dataset.fullname===saved.fullname);
       const step=()=>{
-        // Reddit can replace its notice element, which remounts the archive around the same cards: follow the
-        // current list instead of giving up, and wait briefly while it is between unmount and mount.
-        // Another feed took its place (Back to another community): stop, and leave the new list visible.
-        if(this.mounted?.thread || performance.now()-started>15000 || (this.mounted && this.feedKey()!==feedKey)){done();return;}
-        if(!this.mounted || !this.listEl?.isConnected){setTimeout(step,30);return;}
-        if(!placedAt)this.listEl.style.visibility='hidden';
+        // A replacement feed starts its own restore from the saved state.
+        if(!list.isConnected || this.listEl!==list || this.mounted?.thread || performance.now()-started>15000 || this.feedKey()!==feedKey){done();return;}
+        if(!placedAt)list.style.visibility='hidden';
         if(!placedAt){
           card=state.loading?null:find();
           if(!card){
-            if(performance.now()-started>12000 || user){done();return;}
+            if(performance.now()-started>12000){done();return;}
             if(!state.loading && !state.error && state.started){if(this.visibleItems(state).length<state.want && state.hasMore)this.fillFeed(state);else if(this.visibleItems(state).length>=state.want)this.renderList();else{done();return;}}
-            setTimeout(step,100);return;
+            timer=setTimeout(step,100);return;
           }
-          placedAt=performance.now();this.anchorStableSince=placedAt;scrollBy(0,card.getBoundingClientRect().top-saved.offset);show();
+          placedAt=performance.now();stableSince=placedAt;scrollBy(0,card.getBoundingClientRect().top-saved.offset);show();
         }
         // Pin the anchor while media above it settles, until the layout has been stable for 1 s (at most 6 s),
         // unless the reader takes over. Re-find it each frame: the feed may re-render the card element.
         card=card.isConnected?card:find();const now=performance.now();
-        if(user || !card || now-placedAt>6000 || now-(this.anchorStableSince ||= now)>1000){this.anchorStableSince=0;done();return;}
-        const delta=card.getBoundingClientRect().top-saved.offset;if(Math.abs(delta)>=1){scrollBy(0,delta);this.anchorStableSince=now;}
+        if(!card || now-placedAt>6000 || now-stableSince>1000){done();return;}
+        const delta=card.getBoundingClientRect().top-saved.offset;if(Math.abs(delta)>=1){scrollBy(0,delta);stableSince=now;}
         // A timer, not requestAnimationFrame: rAF pauses in an unfocused or hidden window and the pin would stop.
-        setTimeout(step,30);
+        timer=setTimeout(step,30);
       };
-      setTimeout(step,0);
+      timer=setTimeout(step,0);
     }
     restoreFeedScroll(target){
-      if(!(target>0))return;this.feedScrollY=target;let user=false;const stop=()=>{user=true;},events=['wheel','touchmove','keydown','mousedown'];
-      for(const type of events)addEventListener(type,stop,{passive:true,capture:true});
-      const until=performance.now()+1500,apply=()=>{if(user || this.mounted?.thread || !this.mounted){done();return;}
+      if(!(target>0))return;this.cancelFeedRestore?.();this.feedScrollY=target;let frame=0;const events=['wheel','touchmove','keydown','mousedown'];
+      const until=performance.now()+1500,apply=()=>{frame=0;if(this.mounted?.thread || !this.mounted){done();return;}
         const max=document.documentElement.scrollHeight-innerHeight;if(Math.abs(scrollY-target)>2 && max>=target-2)scrollTo(0,target);
-        if(performance.now()<until)requestAnimationFrame(apply);else done();};
-      const done=()=>{for(const type of events)removeEventListener(type,stop,{capture:true});};
-      requestAnimationFrame(apply);
+        if(performance.now()<until)frame=requestAnimationFrame(apply);else done();};
+      const done=this.cancelFeedRestore=()=>{
+        if(frame)cancelAnimationFrame(frame);frame=0;this.cancelFeedRestore=null;
+        for(const type of events)removeEventListener(type,done,true);
+      };
+      for(const type of events)addEventListener(type,done,{passive:true,capture:true});
+      frame=requestAnimationFrame(apply);
     }
     // Around a synchronous list change: note what the reader is looking at now, and correct right after the change.
     holdScroll(){const keeper=this.scrollKeeper;if(!keeper)return null;keeper.pick();return ()=>keeper.check();}
@@ -697,15 +764,19 @@
           state.moreEls.set(parentKey,el);}
         el.lastChild.textContent=label;el.setAttribute('aria-label',label);if(!link){const icon=el.querySelector('.rt-sra-more-icon');if(!el.disabled && !icon.querySelector('[icon-name="add-circle"]'))icon.replaceChildren(addCircle());}
         return el;};
-      let hiddenTop=0;
+      let hiddenTop=0;const placed=new Set(),morePlaced=new Set();
       const place=(parentKey,container,depth)=>{
         const list=kids.get(parentKey) || [],isRoot=parentKey==='root';
         let limit=isRoot?state.shownTop:depth>MAX_DEPTH?0:(state.shownReplies.get(parentKey) ?? replyLimit(depth));
         const shown=list.filter((item,index)=>index<limit || forced.has(item.fullname)),hidden=list.length-shown.length;
         // Reddit's permalink view puts the focused comment's thread first at every level.
         const lead=shown.findIndex(item=>forced.has(item.fullname));if(lead>0)shown.unshift(...shown.splice(lead,1));
-        const desired=shown.map(item=>nodes.get(item.fullname));
-        if(hidden>0){if(isRoot)hiddenTop=hidden;else desired.push(more(parentKey,hidden,depth>MAX_DEPTH));}
+        const desired=shown.map(item=>{
+          const id=item.fullname;placed.add(id);
+          if(!nodes.has(id))nodes.set(id,this.threadComment(item));
+          return nodes.get(id);
+        });
+        if(hidden>0){if(isRoot)hiddenTop=hidden;else{morePlaced.add(parentKey);desired.push(more(parentKey,hidden,depth>MAX_DEPTH));}}
         for(const node of desired)if(!isRoot){if(node.parentElement!==container || !node.getAttribute('slot')?.startsWith('children'))node.slot='children';}else if(node.dataset.rtUi==='archive-thread-comment')node.removeAttribute('slot');
         const managed=[...container.children].filter(child=>child.dataset?.rtUi==='archive-thread-comment' || child.dataset?.rtUi==='archive-more-replies');
         const wanted=new Set(desired);for(const node of managed)if(!wanted.has(node)){node.remove();changed=true;}
@@ -713,7 +784,10 @@
         for(const node of desired){if(node===at){at=at.nextElementSibling;continue;}container.insertBefore(node,at || null);changed=true;}
         for(const item of shown){nodes.get(item.fullname).setAttribute('depth',String(depth));place(item.fullname,nodes.get(item.fullname),depth+1);}
       };
-      place('root',root,0);state.hiddenTop=hiddenTop;return changed;
+      place('root',root,0);
+      for(const id of nodes.keys())if(!placed.has(id))nodes.delete(id);
+      for(const id of state.moreEls.keys())if(!morePlaced.has(id))state.moreEls.delete(id);
+      state.hiddenTop=hiddenTop;return changed;
     }
     navigationClass(){
       const native=document.querySelector('flex-left-nav-container[expanded]'),grid=native?.closest('.grid-container');
@@ -1054,14 +1128,14 @@
     }
 
     // ---- search page -----------------------------------------------------------------------------------------------
-    async scanSearch(route){
+    async scanSearch(route,records){
       const key=JSON.stringify(route);
-      if(this.search?.key===key){this.ensureSearchMounted();return;}
+      if(this.search?.key===key){this.ensureSearchMounted(records);return;}
       // A tab/sort change in the same community: Reddit is about to replace this page. Remember it so the new
       // results are not first drawn into the outgoing page at its width (layout shift).
       const previous=this.search,staleMain=previous?.host?.isConnected && previous.route.name.toLowerCase()===route.name.toLowerCase()?document.querySelector('main'):null;
       this.unmountSearch();
-      const search=this.search={key,route,kind:null,checking:true,hidden:new Map(),states:new Map(),staleMain,staleSince:Date.now()};
+      const search=this.search={key,route,kind:null,checking:true,hidden:new globalThis.RTPostModel.WeakElementMap(),states:new Map(),staleMain,staleSince:Date.now()};
       let kind='';try{kind=await this.communityState(route.name);}catch{}
       if(this.search!==search)return;search.checking=false;search.kind=kind;
       if(!kind){this.search={key,route,kind:'',inactive:true};return;}
@@ -1077,10 +1151,12 @@
       document.documentElement.removeAttribute('data-rt-subreddit-archive-search');
     }
     // Reddit re-renders its search page on tab/sort changes: re-attach idempotently.
-    ensureSearchMounted(){
+    ensureSearchMounted(records){
       const search=this.search;if(!search || search.inactive || search.checking)return;
       const main=document.querySelector('main');if(!main)return;
-      for(const node of main.querySelectorAll('[data-testid="search-error-message"],[data-testid="search-sdui-post"],[data-testid="search-sdui-comment-unit"],[data-testid="search-post-unit"]')){
+      if(!search.host?.isConnected || search.main!==main)records=undefined;
+      search.main=main;
+      for(const node of changedMatches(records,'[data-testid="search-error-message"],[data-testid="search-sdui-post"],[data-testid="search-sdui-comment-unit"],[data-testid="search-post-unit"]',main)){
         const target=node.closest('search-telemetry-tracker') && !node.closest('[data-rt-ui]')?node.closest('search-telemetry-tracker'):node;
         if(target.closest('[data-rt-ui]'))continue;
         if(!search.hidden.has(target))search.hidden.set(target,target.hidden);target.hidden=true;target.setAttribute(hiddenAttr,'');
@@ -1098,7 +1174,7 @@
           search.io?.disconnect();search.io?.observe(search.sentinel);
         }
       }
-      this.repairSearchTabs();this.fillSearchSidebar(false);this.syncSearchSort();
+      this.repairSearchTabs();this.fillSearchSidebar(false);this.syncSearchSort(records);
       document.documentElement.setAttribute('data-rt-subreddit-archive-search','');
     }
     repairSearchTabs(){
@@ -1108,47 +1184,53 @@
       if(!search || !group || group.pages!==0 || !('pageNames' in group))return;
       const names=[...group.children].filter(node=>node.matches('a[slot]')).map(node=>node.getAttribute('slot'));
       if(names.length!==3 || !['posts','comments','media'].every(name=>names.includes(name)))return;
-      search.tabGroups ||= new Map();if(!search.tabGroups.has(group))search.tabGroups.set(group,{names:group.pageNames,pages:group.pages,index:group.pageIndex});
+      search.tabGroups ||= new globalThis.RTPostModel.WeakElementMap();if(!search.tabGroups.has(group))search.tabGroups.set(group,{names:group.pageNames,pages:group.pages,index:group.pageIndex});
       group.pageNames=names;group.pageIndex=names.indexOf(search.route.type)+1;
     }
     // Reddit's own sort control stays. When it names a sort the archive cannot rank, its label says what is
     // actually shown (New), and those menu options are marked unavailable. Everything is restored on leaving.
     unrankedWords(route){return unrankedSorts[route.sort] || (route.sort==='comments' && route.type==='comments'?unrankedComments:null);}
-    syncSearchSort(){
+    syncSearchSort(records){
       const search=this.search;if(!search?.route)return;const route=search.route;
-      // Reddit re-renders its menus: forget edits on nodes it has discarded.
-      const edits=search.sortEdits=(search.sortEdits || []).filter(edit=>(edit.node || edit.el).isConnected);
-      const set=(el,name,value)=>{edits.push({el,name,old:el.getAttribute(name),value});el.setAttribute(name,value);};
+      const edits=search.sortEdits ||= new globalThis.RTPostModel.WeakElementMap();
+      const textEdits=search.sortTextEdits ||= new globalThis.RTPostModel.WeakElementMap();
+      const entry=el=>{if(!edits.has(el))edits.set(el,{attributes:new Map()});return edits.get(el);};
+      const set=(el,name,value)=>{
+        const old=el.getAttribute(name);if(old===value)return;
+        entry(el).attributes.set(name,{old,value});el.setAttribute(name,value);
+      };
       const skip=node=>node.closest('[data-rt-ui],header,reddit-search-large,#search-results-page-tabgroup');
       const why=word=>"The archive can't sort by "+word+'; archived results are shown newest first.';
       const words=this.unrankedWords(route);
-      if(words)for(const trigger of document.querySelectorAll('button,[role="button"],[aria-haspopup],[slot="trigger"]')){
+      if(words)for(const trigger of changedMatches(records,'button,[role="button"],[aria-haspopup],[slot="trigger"]')){
         if(skip(trigger) || trigger.closest('a[href*="sort="]'))continue;
         const label=trigger.textContent.replace(/\s+/g,' ').trim(),word=words.find(w=>new RegExp('^(?:sort by:?\\s*)?'+w+'$','i').test(label));if(!word)continue;
         const walker=document.createTreeWalker(trigger,NodeFilter.SHOW_TEXT);
-        for(let node=walker.nextNode();node;node=walker.nextNode())if(node.data.trim().toLowerCase()===word.toLowerCase()){const old=node.data;node.data=old.replace(old.trim(),'New');edits.push({node,old,value:node.data});}
+        for(let node=walker.nextNode();node;node=walker.nextNode())if(node.data.trim().toLowerCase()===word.toLowerCase()){const old=node.data;node.data=old.replace(old.trim(),'New');textEdits.set(node,{old,value:node.data});}
         const aria=trigger.getAttribute('aria-label');if(aria)set(trigger,'aria-label',aria.replace(new RegExp(word,'i'),'New'));
         set(trigger,'title',why(word));set(trigger,'data-rt-archive-sort','new');
       }
       // Menu rows (anchors) for unrankable sorts, wherever Reddit renders the open menu.
       const unavailable=[['relevance','Relevance'],['hot','Hot'],...(route.type==='comments'?unrankedComments.map(label=>['comments',label]):[])];
-      for(const anchor of document.querySelectorAll('a[href*="sort="]')){
+      for(const anchor of changedMatches(records,'a[href*="sort="]')){
         if(skip(anchor) || anchor.hasAttribute('data-rt-archive-unranked'))continue;
         let sort='';try{sort=new URL(anchor.getAttribute('href'),location.href).searchParams.get('sort') || '';}catch{}
         const text=anchor.textContent.replace(/\s+/g,' ').trim(),hit=unavailable.find(([value,label])=>value===sort && text.toLowerCase().startsWith(label.toLowerCase()));if(!hit)continue;
-        const block=event=>{event.preventDefault();event.stopImmediatePropagation();};anchor.addEventListener('click',block,true);edits.push({el:anchor,listener:block});
+        const block=event=>{event.preventDefault();event.stopImmediatePropagation();};anchor.addEventListener('click',block,true);entry(anchor).listener=block;
         set(anchor,'aria-disabled','true');set(anchor,'title',why(hit[1]));set(anchor,'aria-description','Not available for archived results');set(anchor,'data-rt-archive-unranked','');
       }
     }
     // Undo only what is still ours: if Reddit already re-rendered a label for the next route, keep Reddit's.
     restoreSearchSort(search){
-      for(const edit of (search.sortEdits || []).reverse()){
-        if(edit.node){if(edit.node.data===edit.value)edit.node.data=edit.old;continue;}
-        if(edit.listener){edit.el.removeEventListener('click',edit.listener,true);continue;}
-        if(edit.el.getAttribute(edit.name)!==edit.value)continue;
-        if(edit.old==null)edit.el.removeAttribute(edit.name);else edit.el.setAttribute(edit.name,edit.old);
+      for(const [node,{old,value}] of search.sortTextEdits || [])if(node.data===value)node.data=old;
+      for(const [el,{attributes,listener}] of search.sortEdits || []){
+        if(listener)el.removeEventListener('click',listener,true);
+        for(const [name,{old,value}] of attributes){
+          if(el.getAttribute(name)!==value)continue;
+          if(old==null)el.removeAttribute(name);else el.setAttribute(name,old);
+        }
       }
-      search.sortEdits=[];
+      search.sortTextEdits?.clear();search.sortEdits?.clear();
     }
     fillSearchSidebar(force){
       const search=this.search;if(!search)return;
@@ -1218,7 +1300,8 @@
       if(!state.loading && !state.error && !state.parsed?.invalid && state.started){
         const label=state.tab==='comments'?'comments':'posts';
         if(!items.length)foot.append(this.emptyState(route.q,state.hasMore?'No archived '+label+' matched yet.':'No archived '+label+' matched. The archive may not hold every record.'));
-        if(state.stalled)foot.append(make('p','rt-sra-note','The archive stopped paging here; older records may exist.'));
+        if(state.limited)foot.append(make('p','rt-sra-note','Showing up to '+MAX_ARCHIVE_RESULTS+' results. Narrow your search to explore more of the archive.'));
+        else if(state.stalled)foot.append(make('p','rt-sra-note','The archive stopped paging here; older records may exist.'));
         else if(!state.hasMore && items.length)foot.append(make('p','rt-sra-note','End of what the archive returned · Coverage may be partial'));
       }
       const line=this.statusLine(state);if(line)foot.append(make('p','rt-sra-searched',line));
@@ -1360,7 +1443,14 @@
     cancelFill(state){
       state.gen++;state.loading=false;state.fillController?.abort();state.fillController=null;this.cancelAutoRetry(state);
     }
-    retireFeedState(state){this.cancelFill(state);for(const item of state.items || [])if(item?.kind!=='comment')(this.recentPosts ||= new Map()).set(item.fullname,item);}
+    retireFeedState(state,{stashCards=false}={}){
+      this.cancelFill(state);
+      if(stashCards)state.stashedCards=new Map([...state.cards].map(([id,card])=>[id,new WeakRef(card)]));
+      state.cards.clear();
+      const recent=this.recentPosts ||= new Map();
+      for(const item of state.items)if(item?.kind!=='comment'){recent.delete(item.fullname);recent.set(item.fullname,item);}
+      while(recent.size>300)recent.delete(recent.keys().next().value);
+    }
     activeFeed(state){return Boolean(this.mounted && !this.mounted.thread && this.states.get(this.feedKey())===state);}
     localFilter(){return (this.filterState().types || []).length>0 || Boolean(this.flairFilter) || Boolean(this.nsfwFilter);}
     refresh(){if(!this.mounted)return;const state=this.current();this.renderList();if(!state.started)this.fillFeed(state);}
@@ -1375,7 +1465,7 @@
         if(!auto){state.paused=false;state.scanFills=0;}
         this.fillFeed(state);return;
       }
-      state.want+=PAGE_SIZE;state.scanFills=0;state.paused=false;
+      state.want=Math.min(MAX_ARCHIVE_RESULTS,state.want+PAGE_SIZE);state.scanFills=0;state.paused=false;
       if(count<state.want && state.hasMore){this.fillFeed(state);return;}
       this.renderList();
       // Keep one page buffered so the next reveal is immediate.
@@ -1393,6 +1483,17 @@
       if(++state.scanFills>=SCAN_FILLS){state.paused=true;render();return;}
       if(this.localFilter())return this.fillFeed(state);
     }
+    filterArchiveItems(state,items,f,filters,now){
+      if(state.media)items=items.filter(item=>mediaTypes.includes(f?f.inferType(item):''));
+      if(f && filters && (filters.date || filters.types.length)){
+        const typed=filters.types.length>0,test=f.predicate({...f.clone(filters),subreddits:[]},now);
+        items=items.filter(item=>test({created:item.created,kind:item.kind,subreddit:item.subreddit,postType:typed && item.kind!=='comment'?f.inferType(item):''}));
+      }
+      if(state.flair){const want=state.flair.toLowerCase();items=items.filter(item=>String(item.flair ?? item.link_flair_text ?? '').trim().toLowerCase()===want);}
+      if(state.nsfw==='only')items=items.filter(item=>Boolean(item.over18 ?? item.over_18 ?? item.nsfw));
+      else if(state.nsfw==='hide')items=items.filter(item=>!Boolean(item.over18 ?? item.over_18 ?? item.nsfw));
+      return items;
+    }
     visibleItems(state){
       const f=globalThis.RTFeedFilters,filters=state.scope==='feed'?this.filterState():null,now=Date.now()/1000;
       const key=JSON.stringify([state.sortMode,state.media,state.flair,state.nsfw,filters]);
@@ -1404,15 +1505,7 @@
           (memo.after===after || filters?.date?.preset && after>=memo.after && after<=memo.oldest)){
         items=memo.items;
       }else{
-        items=state.items;
-        if(state.media)items=items.filter(item=>mediaTypes.includes(f?f.inferType(item):''));
-        if(f && filters && (filters.date || filters.types.length)){
-          const typed=filters.types.length>0,test=f.predicate({...f.clone(filters),subreddits:[]},now);
-          items=items.filter(item=>test({created:item.created,kind:item.kind,subreddit:item.subreddit,postType:typed && item.kind!=='comment'?f.inferType(item):''}));
-        }
-        if(state.flair){const want=state.flair.toLowerCase();items=items.filter(item=>String(item.flair ?? item.link_flair_text ?? '').trim().toLowerCase()===want);}
-        if(state.nsfw==='only')items=items.filter(item=>Boolean(item.over18 ?? item.over_18 ?? item.nsfw));
-        else if(state.nsfw==='hide')items=items.filter(item=>!Boolean(item.over18 ?? item.over_18 ?? item.nsfw));
+        items=this.filterArchiveItems(state,state.items,f,filters,now);
         if(by){
           // Newly loaded pages can rank among the unseen items but never move the already shown prefix.
           const present=new Map(items.map(item=>[item.fullname,item]));
@@ -1435,7 +1528,8 @@
       const Q=globalThis.RTArchiveQuery;if(!Q?.search){state.error={message:'Archive search is unavailable.'};state.started=true;render();return;}
       this.cancelAutoRetry(state);state.started=true;state.loading=true;state.error=null;
       const gen=state.gen,controller=state.fillController=new AbortController();render();
-      const before=this.visibleItems(state).length,name=state.name.toLowerCase(),searching=state.scope==='search',startedAt=Date.now();let shownSoFar=before;
+      const before=this.visibleItems(state).length,name=state.name.toLowerCase(),searching=state.scope==='search',startedAt=Date.now();
+      const f=globalThis.RTFeedFilters,filters=searching?null:this.filterState();let shownSoFar=before;
       try{
         const options={kind:state.tab==='comments'?'comment':'post',subreddit:name,sort:state.asc?'asc':'desc',cursor:state.cursor ?? undefined,after:state.range?.after ?? undefined,before:state.range?.before ?? undefined,maxPages:searching?SEARCH_PAGES:5,signal:controller.signal};
         if(state.flair)options.flair=state.flair;
@@ -1448,13 +1542,16 @@
         if(state.tab==='comments')options.titles=true;
         for await(const page of Q.search(options)){
           if(gen!==state.gen)return;
-          for(const item of page.items || []){
-            if(state.seen.has(item.fullname))continue;state.seen.add(item.fullname);
-            if(!state.plan?.residual || globalThis.RCSCore.matchRecord(state.parsed,this.recordFor(item)))state.items.push(item);
+          for(const item of this.filterArchiveItems(state,page.items || [],f,filters,Date.now()/1000)){
+            if(state.seen.has(item.fullname) || state.plan?.residual && !globalThis.RCSCore.matchRecord(state.parsed,this.recordFor(item)))continue;
+            if(state.items.length>=MAX_ARCHIVE_RESULTS){state.limited=true;break;}
+            state.seen.add(item.fullname);state.items.push(item);
           }
           state.searchedBackTo=page.searchedBackTo ?? state.searchedBackTo;state.hasMore=page.hasMore!==false && page.cursor!=null;state.cursor=page.cursor ?? null;state.stalled=Boolean(page.stalled);state.mode=page.mode || '';
           if(page.hasMore && page.cursor==null)state.hasMore=false;
           if(state.stalled)state.hasMore=false;
+          if(state.items.length>=MAX_ARCHIVE_RESULTS && state.hasMore)state.limited=true;
+          if(state.limited)state.hasMore=false;
           if(page.textLocal)state.textLocal=true;
           const shown=this.visibleItems(state).length;
           if(!state.hasMore)break;
@@ -1555,7 +1652,8 @@
         location.pathname.replace(/\/+$/,'').toLowerCase()==='/r/'+this.mounted.name.toLowerCase() && (this.automatic || viewRequested()),()=>this.retry()));
       if(idle){
         if(!items.length){if(!state.hasMore || state.paused)foot.append(this.feedEmpty(state));else foot.append(make('p','rt-archive-empty text-14 text-neutral-content-weak','No archived posts loaded yet for these settings.'));}
-        if(state.stalled)foot.append(make('p','rt-sra-note text-12 text-neutral-content-weak','The archive stopped paging here; older records may exist.'));
+        if(state.limited && shown.length===items.length)foot.append(make('p','rt-sra-note','Showing up to '+MAX_ARCHIVE_RESULTS+' posts. Choose a narrower date range to explore more of the archive.'));
+        else if(state.stalled)foot.append(make('p','rt-sra-note text-12 text-neutral-content-weak','The archive stopped paging here; older records may exist.'));
         else if(!state.hasMore && items.length && shown.length===items.length)foot.append(make('p','rt-sra-note text-12 text-neutral-content-weak','End of what the archive returned · Coverage may be partial'));
       }
       const line=this.statusLine(state);if(line)foot.append(make('p','rt-sra-searched text-12 text-neutral-content-weak',line));
@@ -1568,6 +1666,8 @@
     // disconnected and reconnected on every render), stale ones leave, and none is ever listed twice.
     syncList(state,items){
       this.syncNodes(this.listEl,items.map(item=>this.cardFor(state,item)));
+      const shown=new Set(items.map(item=>item.fullname));
+      for(const id of state.cards.keys())if(!shown.has(id))state.cards.delete(id);
     }
     syncNodes(list,nodes){
       for(const [index,node] of nodes.entries()){const at=list.children[index];if(at!==node)list.insertBefore(node,at || null);}

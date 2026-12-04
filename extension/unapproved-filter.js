@@ -7,7 +7,7 @@
   'use strict';
   if(globalThis.RTUnapprovedFilter)return;
   const M=globalThis.RTPostModel;if(!M)return;
-  const PARAM='rt_mod',VALUE='unapproved',STATUS_TTL=600000,MAX_ITEMS=1000;
+  const PARAM='rt_mod',VALUE='unapproved',STATUS_TTL=600000,MAX_STATUS=50,MAX_ITEMS=1000;
   // Archive source bounds (spec B8): three Arctic Shift pages of 100, last 7 days, 100 IDs per Reddit status read.
   const ARCHIVE_PAGES=3,ARCHIVE_DAYS=7,STATUS_BATCH=100;
   // Reddit's removed_by_category for a post held by AutoModerator or Reddit's filters and not yet approved.
@@ -78,7 +78,7 @@
     }
     updateObserver(active){
       if(!this.observer)return;
-      if(active && !this.observing){this.observer.observe(document.documentElement,{childList:true,subtree:true});this.observing=true;}
+      if(active && !this.observing){this.observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id']});this.observing=true;}
       else if(!active && this.observing){this.observer.disconnect();this.observing=false;}
     }
     // A failed settings read keeps the default and retries with backoff, instead of disabling the filter for the page.
@@ -94,17 +94,26 @@
       removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
       window.navigation?.removeEventListener?.('currententrychange',this.onRoute);
       try{chrome.storage?.onChanged?.removeListener(this.onSettings);}catch{}try{chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}
-      this.unmount();this.removeButton();this.listeners.clear();if(primary===this)primary=null;
+      this.unmount();this.removeButton();this.status.clear();this.listeners.clear();if(primary===this)primary=null;
     }
-    // Moderator answer per community for this page's lifetime (B1), at most 10 minutes; a failed check is asked
+    syncOwner(){
+      const app=document.querySelector('shreddit-app');
+      const owner=(app?.getAttribute('logged-in-user-id') || '')+'|'+(app?.getAttribute('user-logged-in') || '');
+      if(owner===this.owner)return;
+      this.owner=owner;this.status.clear();this.unmount();this.removeButton();
+    }
+    // Moderator answer per community for the current account (B1), at most 10 minutes; a failed check is asked
     // again after 30 s. Returns the entry; entry.done settles once the answer is in.
     check(name){
       const key=name.toLowerCase(),saved=this.status.get(key);
-      if(saved && (saved.pending || Date.now()-saved.at<STATUS_TTL))return saved;
+      if(saved && (saved.pending || Date.now()-saved.at<STATUS_TTL)){this.status.delete(key);this.status.set(key,saved);return saved;}
+      for(const [sub,entry] of this.status)if(!entry.pending && Date.now()-entry.at>=STATUS_TTL)this.status.delete(sub);
       const entry={pending:true,at:Date.now(),moderator:false,signedIn:null,failed:false};this.status.set(key,entry);
+      while(this.status.size>MAX_STATUS)this.status.delete(this.status.keys().next().value);
       entry.done=this.reddit({action:'mod-status',subreddit:name})
-        .then(result=>{if(result?.ok===false || result?.deferred)throw Error(result.error || 'Moderator check unavailable.');entry.moderator=result?.moderator===true;entry.signedIn=typeof result?.signedIn==='boolean'?result.signedIn:null;},()=>{entry.moderator=false;entry.failed=true;})
-        .finally(()=>{entry.pending=false;entry.at=Date.now()-(entry.failed?STATUS_TTL-30000:0);if(!this.dead)this.sync();});
+        .then(result=>{if(result?.ok===false || result?.deferred)throw Error(result.error || 'Moderator check unavailable.');entry.moderator=result?.moderator===true;entry.signedIn=typeof result?.signedIn==='boolean'?result.signedIn:null;})
+        .catch(()=>{entry.moderator=false;entry.failed=true;})
+        .finally(()=>{entry.pending=false;entry.at=Date.now()-(entry.failed?STATUS_TTL-30000:0);if(!this.dead && this.status.get(key)===entry)this.sync();});
       return entry;
     }
     moderator(name){const entry=this.check(name);return entry.pending?null:entry.moderator;}
@@ -123,11 +132,15 @@
     // Public (B7): what the feed menu can offer in the current community.
     async availability(subreddit){
       await this.ready;
+      this.syncOwner();
       const name=feedRoute();
       if(this.dead || !this.enabled)return {available:false,source:null,reason:'disabled'};
       if(!name || subreddit!=null && String(subreddit).toLowerCase()!==name.toLowerCase())return {available:false,source:null,reason:'not-community'};
       const entry=this.check(name);await entry.done;
-      return this.dead?{available:false,source:null,reason:'disabled'}:this.describe(entry);
+      this.syncOwner();
+      if(this.dead || !this.enabled)return {available:false,source:null,reason:'disabled'};
+      if(this.status.get(name.toLowerCase())!==entry || feedRoute()?.toLowerCase()!==name.toLowerCase())return {available:false,source:null,reason:'error'};
+      return this.describe(entry);
     }
     active(){return requested();}
     // Public: turn the filtered view on or off in the current community. One replaceState (F3); resolves to the new state.
@@ -154,8 +167,9 @@
     }
     sync(){
       if(this.dead)return;
+      this.syncOwner();
       const name=this.enabled?feedRoute():null;
-      if(!name){this.updateObserver(false);this.unmount();this.removeButton();this.emit(null);return;}
+      if(!name){if(!this.enabled)this.status.clear();this.updateObserver(false);this.unmount();this.removeButton();this.emit(null);return;}
       if(this.view && this.view.name.toLowerCase()!==name.toLowerCase())this.unmount();
       const source=this.source(name);
       const active=requested();

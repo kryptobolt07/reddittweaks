@@ -282,6 +282,7 @@
     }
     destroy() {
       this.close(false); this.picker?.close(false); this.picker = null;
+      F()?.releaseRail?.(this.chips);
       this.bar.remove(); this.row?.remove(); this.row = null;
     }
   }

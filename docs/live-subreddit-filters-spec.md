@@ -107,3 +107,11 @@ Since 0.54.2 a filtered feed parks hidden posts: once 40 are hidden, each is rep
 
 Measured live on signed-in Chrome (`r/youtube/?rt_type=video`, desktop and `--phone`): with 77 articles loaded and 74 hidden, all 74 were released (`postsInDom: 3`, DOM down from 5,051 to 2,621 on desktop and 4,018 to 2,353 on phone). Removing the filter stayed in the same document, showed `<shreddit-loading>` immediately, and painted 24 fresh posts atomically with 0.0000 CLS on desktop (0 non-input CLS on phone). Clearing a 7-hidden-post `Images` filter restored `7 -> 0` in one frame with 0.0000 CLS.
 
+## Resource limits (2026-12-04)
+
+While the same feed and filters remain mounted, native page appends evaluate the added cards, modules, separators, pager links and flair labels. The existing totals carry forward, so an append leaves earlier card DOM and matches alone. Replaced or moved batches, card metadata changes, and route or filter changes use the full reconciliation. Unrelated content inside a card, such as its menu, does not trigger a feed pass. A batch of more than 128 roots takes the full reconciliation path.
+
+Released native cards leave a small shell in Reddit's feed. Released counts come from the shell markers, without a second collection of shell nodes. At most 200 community suggestions are retained from released cards. Feed chips release their resize observer and any queued frame when their rail closes or moves out of the native toolbar.
+
+Arctic Shift continuation keeps up to 400 matching archive cards and reports partial coverage when it reaches that limit. It retains up to 5,000 native IDs to deduplicate against the current Reddit listing.
+

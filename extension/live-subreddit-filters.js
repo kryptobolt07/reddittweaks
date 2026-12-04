@@ -12,6 +12,16 @@
   const restoring = 'data-rt-community-restoring';
   const returnInputs = ['wheel','touchstart','pointerdown','keydown'];
   const resultsSelector = '[data-testid="search-sdui-post"],[data-testid="search-sdui-comment"]';
+  const feedUnits = 'shreddit-post,shreddit-ad-post,article';
+  const feedPagerSelector = 'faceplate-partial[slot="load-after"]';
+  const filterFacts = '[slot="post-flair"],[slot="ssr-post-content-header"],[icon-name="nsfw-fill-12"],[slot="crosspost-content"],shreddit-crosspost-embed,[data-testid="crosspost"],shreddit-poll,shreddit-poll-post,shreddit-embed,iframe,shreddit-player,shreddit-player-2,faceplate-timeago,time';
+  function* scopedElements(scope,selector,roots){
+    if(!roots){yield* scope.querySelectorAll(selector);return;}
+    for(const root of roots){
+      if(root.matches(selector))yield root;
+      yield* root.querySelectorAll(selector);
+    }
+  }
   const flairKey = 'rt-community-flairs-v1';
   const searchSorts = [['relevance','Relevance','search'], ['new','New','new'], ['top','Top','top'], ['hot','Hot','hot'], ['comments','Most comments','comment']];
   const searchDates = [['all','All time'], ['hour','Past hour'], ['day','Past 24 hours'], ['week','Past week'], ['month','Past month'], ['year','Past year']];
@@ -43,7 +53,7 @@
   // hundreds: 337 cards held ~300k detached nodes and the tab passed 2 GB (measured in Brave 2026-12-03). Keep at most 15
   // hidden posts in memory for instant small toggles; once past 15, release all hidden cards for GC and let Reddit reload
   // the feed cleanly via `component-reload` when filters change or clear.
-  const parkLimit = 15;
+  const parkLimit = 15, maxReleasedCommunities = 200, maxArchiveContinuation = 400;
   const revealNow = 40, revealPerFrame = 16;
   const nextFrame = fn => globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn,16);
   const cancelFrame = id => globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id);
@@ -396,7 +406,7 @@
       // Track only the tiny comment markers (never card references) so released cards can be GC'd immediately.
       this.parkMarkers = new WeakSet();
       // Articles whose card was let go: they stay hidden, and a later change of filter reloads the feed to show them.
-      this.released = new Set();
+      this.releasedCount = 0;
       this.releasedCommunities = new Map();
       this.feedReload = null;
       this.feedOwners = new WeakMap();
@@ -458,18 +468,49 @@
           return;
         }
         let relevant = false, urgent = false;
+        const roots = new Set();
+        let append = Boolean(this.feedCounts && !this.queued && !this.returnEntry && !this.departure && !this.feedReload &&
+          this.feed?.isConnected && this.toolbar?.isConnected && this.url?.href===location.href && this.filtering());
         for (const record of records) {
           if (this.isParkingMutation(record) || globalThis.RTPostMenuDOM?.isMenuMutation(record) || record.target.closest?.('[data-rt-ui]')) continue;
           const nodes = [...record.addedNodes, ...record.removedNodes].filter(node =>
             node.nodeType === 1 && (!node.matches('[data-rt-ui]') || isArchiveNode(node)));
           if (!nodes.length) continue;
-          relevant = true;
           // Inside a card that stays (its player, menus, hover content), unless a card itself comes or goes.
           const inCard = record.target.closest?.('shreddit-post,shreddit-ad-post') &&
-            !nodes.some(node => node.matches('shreddit-post,shreddit-ad-post,article') || node.querySelector('shreddit-post,shreddit-ad-post'));
-          if (!inCard) { urgent = true; break; }
+            !nodes.some(node => node.matches(feedUnits) || node.querySelector('shreddit-post,shreddit-ad-post'));
+          if(inCard && !record.target.closest(filterFacts) &&
+              !nodes.some(node => node.matches(filterFacts) || node.querySelector(filterFacts)))continue;
+          relevant = true;
+          if (!inCard) urgent = true;
+          if(!append)continue;
+          // New native pages only extend the current result set. Replacements, reparenting,
+          // and changes to the metadata of an existing post use the ordinary full refresh.
+          if(inCard || !this.feed.contains(record.target) ||
+              (record.target!==this.feed && !record.target.matches?.('faceplate-batch,faceplate-partial')) ||
+              [...record.removedNodes].some(node=>node.nodeType===1 && !node.matches(feedPagerSelector))){
+            append=false;
+          }else for(const node of record.addedNodes)if(node.nodeType===1 && !node.matches('[data-rt-ui]'))roots.add(node);
+          if(roots.size>128)append=false;
         }
-        if (relevant) this.schedule(urgent);
+        if(relevant && append){
+          for(const root of roots){
+            for(let parent=root.parentElement;parent && parent!==this.feed;parent=parent.parentElement){
+              if(roots.has(parent)){roots.delete(root);break;}
+            }
+            if(!roots.has(root))continue;
+            // A separator inserted after a pre-existing article may need to inherit its hidden state.
+            if(!this.feed.contains(root) || root.matches('hr') && !roots.has(root.previousElementSibling)){append=false;break;}
+          }
+        }
+        if(relevant && append){
+          this.collectFlairs(roots);
+          this.filterResults(roots);
+          this.updateToolbar();
+          this.updateLinks(roots);
+        }else if(relevant){
+          this.schedule(urgent);
+        }
       });
       this.observer.observe(document, {childList:true, subtree:true});
       this.rootObserver = new MutationObserver(() => this.schedule());
@@ -576,7 +617,7 @@
       this.flushReveal();
       this.parked.clear();
       this.parkedCount = 0;
-      this.released.clear();
+      this.releasedCount = 0;
       this.releasedCommunities.clear();
       this.hidden.clear();
       this.clearPager();
@@ -613,7 +654,7 @@
     }
 
     restoreParked() {
-      this.released.clear();
+      this.releasedCount = 0;
       this.releasedCommunities.clear();
       for (const [unit,{card,marker}] of this.parked) {
         if (!unit.contains(marker)) continue;
@@ -633,12 +674,13 @@
       const entry = this.releasedCommunities.get(key) || {name, count: 0};
       entry.count++;
       this.releasedCommunities.set(key, entry);
+      if(this.releasedCommunities.size>maxReleasedCommunities)this.releasedCommunities.delete(this.releasedCommunities.keys().next().value);
     }
 
     parkHiddenCards(candidates) {
       const total = this.parkedCount + candidates.length;
-      if (!this.parkedCount && !this.released.size && total < parkAfter) return;
-      const releaseAll = this.released.size > 0 || total > parkLimit;
+      if (!this.parkedCount && !this.releasedCount && total < parkAfter) return;
+      const releaseAll = this.releasedCount > 0 || total > parkLimit;
       // Keep Reddit's article, separator, and batch in the feed. A detached card's
       // subtree stays out of the native menu's document-wide style recalculation.
       for (const [unit,card] of candidates) {
@@ -648,7 +690,7 @@
         if (releaseAll) {
           this.rememberReleasedCommunity(card);
           unit.setAttribute(releasedAttr,'');
-          this.released.add(unit);
+          this.releasedCount++;
         } else {
           this.parked.set(unit,{card,marker});
           this.parkedCount++;
@@ -662,7 +704,7 @@
         this.parked.delete(unit);
         this.parkedCount--;
         unit.setAttribute(releasedAttr,'');
-        this.released.add(unit);
+        this.releasedCount++;
       }
       this.parkedCount = 0;
     }
@@ -680,7 +722,7 @@
       this.enabled = enabled;
       if (!enabled) {
         const feed = this.feed;
-        const hadReleased = Boolean(feed?.isConnected && (this.released.size || feed.querySelector('[' + releasedAttr + ']')));
+        const hadReleased = Boolean(feed?.isConnected && (this.releasedCount || feed.querySelector('[' + releasedAttr + ']')));
         this.positions.clear();
         document.documentElement?.removeAttribute('data-rt-unapproved-menu');
         globalThis.RTUnapprovedFilter?.useMenu?.(false);
@@ -889,11 +931,13 @@
         globalThis.RTUnapprovedFilter?.useMenu?.(false);
         this.awaitingFor = '';
       }
+      filters.releaseRail?.(this.chips);
       this.toolbar?.remove();this.chips?.remove();
       this.note?.remove();
       this.endNote?.remove();
       this.clearArchiveContinuation();
       this.feedPagination = null;
+      this.feedCounts = null;
       (this.feed || this.main)?.removeAttribute('data-rt-filter-paced');
       this.toolbar = this.options = this.chips = this.note = this.endNote = this.feed = this.main = this.scope = null;
       this.clearHidden();
@@ -967,6 +1011,7 @@
 
     mount(tabs) {
       // A rail left beside Reddit's controls when Reddit re-rendered them goes with the old toolbar.
+      filters.releaseRail?.(this.chips);
       this.chips?.remove();this.endNote?.remove();
       const bar = this.toolbar = make('div','rt-community-controls');
       bar.dataset.rtUi = 'community-filters';
@@ -1017,6 +1062,7 @@
       const bar = this.toolbar;
       bar?.classList.toggle('rt-community-in-feed-rail',Boolean(rail));
       this.chips.toggleAttribute('data-rt-rail',Boolean(rail));
+      if(!rail)filters.releaseRail?.(this.chips);
       if (rail) {
         if (bar.parentElement !== rail) rail.append(bar);
         this.placeFeedChips(rail);
@@ -1382,7 +1428,7 @@
       this.applyTypes(current.includes(type) ? current.filter(value => value !== type) : [...current,type]);
     }
 
-    collectFlairs() {
+    collectFlairs(roots) {
       if (this.scope?.global) return;
       const key = scopeKey(this.scope);
       const labels = new Map(this.flairs.get(key)), seen=new Set();
@@ -1391,7 +1437,7 @@
         if(paint || !labels.has(value))labels.set(value,paint);
         if(paint)seen.add(value);
       };
-      const links=[...document.querySelectorAll('a[href*="flair_name"]')];
+      const links=[...scopedElements(document,'a[href*="flair_name"]',roots)];
       // Prefer the community's flair directory when it supplies a label also on individual posts.
       links.sort((a,b)=>Boolean(a.closest('shreddit-post'))-Boolean(b.closest('shreddit-post')));
       for (const link of links) {
@@ -1399,7 +1445,7 @@
         if (url.origin !== location.origin || scopeKey(route(url)) !== key)continue;
         remember(feedFlair(url),flairPaint(link.querySelector('.flair-content,span[style]') || link));
       }
-      if (this.feed) for (const node of this.feed.querySelectorAll('shreddit-post [slot="post-flair"]')) {
+      if (this.feed) for (const node of scopedElements(this.feed,'shreddit-post [slot="post-flair"]',roots)) {
         const content=node.querySelector('.flair-content');
         const link=node.querySelector('a[href*="flair_name"]');
         remember(cardFlair(node),flairPaint(content || link?.querySelector('span[style]')));
@@ -1431,7 +1477,7 @@
       this.filterResults();
     }
 
-    filterResults() {
+    filterResults(roots) {
       // Feed controls start before the isolated-world post model. Upgrade on
       // the next pass once it loads, including cards already parked at startup.
       const WeakElementMap = globalThis.RTPostModel?.WeakElementMap;
@@ -1456,10 +1502,10 @@
         this.clearFeedReload();
       }
       const sameFilters = parkKey === this.parkKey;
-      const hasReleasedDom = Boolean(this.feed?.isConnected && this.feed.querySelector('[' + releasedAttr + ']'));
+      const hasReleasedDom = !roots && Boolean(this.feed?.isConnected && this.feed.querySelector('[' + releasedAttr + ']'));
       // Some cards were let go: only a fresh feed can show them under the new (or cleared) filters already in the address.
-      if (this.feed?.isConnected && (this.released.size > 0 || hasReleasedDom) && (!active || (!sameFilters && this.parkKey))) {
-        this.released.clear();
+      if (this.feed?.isConnected && (this.releasedCount || hasReleasedDom) && (!active || (!sameFilters && this.parkKey))) {
+        this.releasedCount = 0;
         this.releasedCommunities.clear();
         this.reloadFeed(parkKey);
         return;
@@ -1486,17 +1532,21 @@
       };
       const period = this.feed ? '' : this.url.searchParams.get('t');
       const date = period && filters.dateRange({date:{preset:period === 'day' ? '24h' : period}});
-      const next = new Set();
-      let matching = 0;
-      let evaluatedPosts = 0;
+      const next = roots ? this.hidden : new Set();
+      let matching = roots ? this.feedCounts.matching : 0;
+      let evaluatedPosts = roots ? this.feedCounts.evaluatedPosts : 0;
       if (this.feed && active) {
         const wanted = new Set(types);
         const candidates = [];
         const hide = unit => {
+          if(roots){
+            unit.setAttribute(hidden,'');
+            if(unit.nextElementSibling?.tagName==='HR')unit.nextElementSibling.setAttribute(hidden,'');
+          }
           next.add(unit);
           if (unit.nextElementSibling?.tagName === 'HR') next.add(unit.nextElementSibling);
         };
-        for (const card of this.feed.querySelectorAll('shreddit-post')) {
+        for (const card of scopedElements(this.feed,'shreddit-post',roots)) {
           const unit = card.closest('article') || card;
           const parent = unit.parentElement;
           if (parent !== this.feed && !parent?.matches('faceplate-batch,faceplate-partial')) continue;
@@ -1523,7 +1573,7 @@
         }
         // Promoted units and in-feed community recommendations are not posts of the chosen filter;
         // hiding non-matching posts around them otherwise pulls ads and "Suggested communities" to the top.
-        for (const mod of this.feed.querySelectorAll(nonPostModules)) {
+        for (const mod of scopedElements(this.feed,nonPostModules,roots)) {
           let unit = mod.closest('article') || mod;
           while (unit.parentElement && unit.parentElement !== this.feed &&
               !unit.parentElement.matches('faceplate-batch,faceplate-partial')) {
@@ -1534,7 +1584,7 @@
           if (unit.matches('faceplate-partial[slot="load-after"]') || unit.querySelector('shreddit-post')) continue;
           hide(unit);
         }
-        for (const [unit,{card,marker}] of this.parked) {
+        if(!roots)for (const [unit,{card,marker}] of this.parked) {
           if (!unit.contains(marker)) { if (this.parked.delete(unit)) this.parkedCount--; }
           else if (this.feed.contains(unit)) {
             evaluatedPosts++;
@@ -1542,15 +1592,14 @@
             hide(unit);
           }
         }
-        for (const unit of this.feed.querySelectorAll('[' + releasedAttr + ']')) {
-          if (!unit.querySelector('shreddit-post,shreddit-ad-post')) this.released.add(unit);
-          else unit.removeAttribute(releasedAttr);
-        }
-        for (const unit of this.released) {
-          if (this.feed.contains(unit) && !unit.querySelector('shreddit-post,shreddit-ad-post')) {
+        if(!roots)this.releasedCount=0;
+        for (const unit of scopedElements(this.feed,'[' + releasedAttr + ']',roots)) {
+          if (!unit.querySelector('shreddit-post,shreddit-ad-post')) {
+            this.releasedCount++;
             evaluatedPosts++;
             hide(unit);
-          } else this.released.delete(unit);
+          }
+          else unit.removeAttribute(releasedAttr);
         }
         this.parkHiddenCards(candidates);
       }
@@ -1571,19 +1620,32 @@
         else next.add(unit);
       }
       // A batch Reddit swapped out keeps its hidden cards hidden while the filters are the same, so it comes back right.
-      if (sameFilters && active) {
+      if (!roots && sameFilters && active) {
         let kept = 0;
         for (const node of this.hidden) if (!node.isConnected && !next.has(node) && kept++ < 2000) next.add(node);
       }
-      const shown = [];
-      for (const node of this.hidden) if (!next.has(node)) shown.push(node);
-      for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden,'');
-      this.hidden = next;
-      // A reveal already under way keeps going on its own; cards hidden again meanwhile are skipped.
-      if (shown.length) this.reveal(shown);
+      if(!roots){
+        const shown = [];
+        for (const node of this.hidden) if (!next.has(node)) shown.push(node);
+        for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden,'');
+        this.hidden = next;
+        // A reveal already under way keeps going on its own; cards hidden again meanwhile are skipped.
+        if (shown.length) this.reveal(shown);
+      }
+      this.feedCounts=this.feed && active ? {matching,evaluatedPosts} : null;
 
       const checkedCount = this.feed ? Math.max(evaluatedPosts, this.feedPagination?.seenIds.size || 0) : evaluatedPosts;
-      const feedPager = this.feed ? [...this.feed.querySelectorAll('faceplate-partial[slot="load-after"]')].at(-1) : null;
+      const previousPager=this.feedPagination?.pager;
+      let feedPager=null;
+      if(this.feed){
+        if(!roots)feedPager=[...this.feed.querySelectorAll(feedPagerSelector)].at(-1);
+        else{
+          if(this.feed.contains(previousPager))feedPager=previousPager;
+          for(const pager of scopedElements(this.feed,feedPagerSelector,roots)){
+            if(!feedPager || feedPager.compareDocumentPosition(pager)&4)feedPager=pager;
+          }
+        }
+      }
       const reachedEnd = this.syncFeedEnd(feedPager,active,matching,evaluatedPosts,checkedCount);
       const pager = this.feed
         ? feedPager
@@ -1743,11 +1805,11 @@
       const seen = new Set(this.feedPagination?.seenIds || []);
       for (const card of this.feed?.querySelectorAll('shreddit-post') || []) {
         const key = archiveNodeKey(card);
-        if (key) seen.add(key);
+        if (key && seen.size<5000) seen.add(key);
       }
       for (const [,entry] of this.parked) {
         const key = archiveNodeKey(entry?.card);
-        if (key) seen.add(key);
+        if (key && seen.size<5000) seen.add(key);
       }
       const oldestSec = Number.isFinite(this.feedPagination?.oldestSec) ? this.feedPagination.oldestSec : null;
       const chronological = this.isNewSort() && oldestSec != null;
@@ -1824,13 +1886,15 @@
           let pageAdded = 0;
           for (const item of page.items || []) {
             const key = archivePostKey(item);
-            if (!key || state.seen.has(key)) continue;
+            if (!key || state.seen.has(key) || !matchesArchivePost(item,wanted,flair,nsfw)) continue;
+            if(state.items.length>=maxArchiveContinuation){state.limited=true;break;}
             state.seen.add(key);
-            if (!matchesArchivePost(item,wanted,flair,nsfw)) continue;
             state.items.push(item);
             added++;
             pageAdded++;
           }
+          if(state.items.length>=maxArchiveContinuation && state.hasMore)state.limited=true;
+          if(state.limited)state.hasMore=false;
           if (pageAdded > 0) this.renderArchiveContinuation();
           if (added >= 15 || !state.hasMore) break;
         }
@@ -1850,7 +1914,7 @@
       if (!state) return;
       const viewType = this.currentViewType();
       state.list.dataset.rtViewType = viewType;
-      for (const item of state.items) {
+      for (const item of state.items.slice(state.cards.size)) {
         const key = archivePostKey(item);
         if (!key || state.cards.has(key)) continue;
         let card = null;
@@ -1908,6 +1972,8 @@
         more.dataset.rtCommunityArchiveMore = '';
         more.addEventListener('click',() => this.loadMoreArchive());
         actions.append(more);
+      } else if (state.limited) {
+        state.foot.append(make('p','rt-community-state-body','Showing up to '+maxArchiveContinuation+' archived posts. Older posts may exist.'));
       } else if (state.stalled) {
         state.foot.append(make('p','rt-community-state-body','Arctic Shift stopped paging here; older posts may exist.'));
       } else {
@@ -2047,7 +2113,7 @@
       if (this.chips.hasAttribute('data-rt-rail')) filters.fitRail?.(this.chips,{badgeFor:this.options || null});
     }
 
-    updateLinks() {
+    updateLinks(roots) {
       // Carry local types across native feed sort/view/flair changes, and
       // carry sort/date across native search result tabs.
       const used = new Set();
@@ -2058,9 +2124,10 @@
       const hasFilters=this.feed?types || nsfw || flair || community.names.length:
         types || this.url.searchParams.has('sort') || this.url.searchParams.has('t');
       if(!hasFilters && !this.links.size)return;
-      const candidates = this.feed
-        ? document.querySelectorAll(this.scope.global ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a' : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a')
-        : document.querySelectorAll('#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]');
+      const selector = this.feed
+        ? this.scope.global ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a' : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a'
+        : '#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]';
+      const candidates=scopedElements(document,selector,roots);
       for (const link of candidates) {
         const old = this.links.get(link);
         const href = link.getAttribute('href');
@@ -2089,7 +2156,7 @@
         this.links.set(link,{original,applied});
         used.add(link);
       }
-      for (const [link, entry] of this.links) if (!used.has(link)) {
+      if(!roots)for (const [link, entry] of this.links) if (!used.has(link)) {
         if (link.getAttribute('href') === entry.applied) link.setAttribute('href',entry.original);
         this.links.delete(link);
       }

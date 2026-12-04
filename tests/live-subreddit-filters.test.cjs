@@ -14,6 +14,27 @@ function setup(t,path='/r/Example/',markup=feed()){
  const controller=new api.Controller({navigate:url=>targets.push(String(url))});t.after(()=>{controller.destroy();W.close();});
  return {W,D:W.document,api,controller,targets};
 }
+test('an append-only native page evaluates its new cards without querying the previous feed',async t=>{
+ const {D,controller}=setup(t,'/r/Example/?rt_type=video');
+ await flush();
+ const feed=D.querySelector('shreddit-feed');
+ const cards=feed.querySelectorAll('article');
+ const read=feed.querySelectorAll.bind(feed);
+ let fullCardScans=0;
+ feed.querySelectorAll=selector=>{if(selector==='shreddit-post')fullCardScans++;return read(selector);};
+ const batch=D.createElement('faceplate-batch');
+ batch.innerHTML=card('text','New text')+card('video','New video')+'<faceplate-partial slot="load-after"></faceplate-partial>';
+ feed.querySelector('faceplate-partial').replaceWith(batch);
+ await flush();
+ const [text,video]=batch.querySelectorAll('article');
+ assert.equal(text.hasAttribute(stop),true);
+ assert.equal(text.nextElementSibling.hasAttribute(stop),true);
+ assert.equal(video.hasAttribute(stop),false);
+ assert.equal(feed.querySelector('article'),cards[0]);
+ assert.equal(controller.feedCounts.evaluatedPosts,4);
+ assert.equal(controller.feedCounts.matching,2);
+ assert.equal(fullCardScans,0);
+});
 test('only supported live feed and search routes qualify',t=>{
  const {api,W}=setup(t);
  for(const path of ['/r/all/search/','/r/popular/search/','/search/','/r/Example/comments/id/title/','/user/Example/','/r/Example/wiki/'])assert.equal(api.route(new W.URL(path,W.location)),null,path);
@@ -576,7 +597,7 @@ test('a filtered feed within the memory cap parks hidden card contents and resto
  assert.deepEqual([...batch.querySelectorAll('shreddit-post')],[posts[0]]);
  assert.equal(batch.querySelectorAll('article['+stop+'] + hr['+stop+']').length,13);
  assert.equal(controller.parkedCount,13);
- assert.equal(controller.released.size,0);
+ assert.equal(controller.releasedCount,0);
  assert.equal(feed.querySelector('[slot="load-after"]'),pager);
 
  const extra=D.createElement('faceplate-batch');
@@ -585,7 +606,7 @@ test('a filtered feed within the memory cap parks hidden card contents and resto
  await flush();
  assert.equal(newPost.isConnected,false,'new hidden cards within the cap are parked as pagination appends them');
  assert.equal(controller.parkedCount,14);
- assert.equal(controller.released.size,0);
+ assert.equal(controller.releasedCount,0);
  batch.remove();
  controller.applyTypes([]);
  // Synchronous one-pass restore: no multi-frame reveal queue left behind.
@@ -614,7 +635,7 @@ test('a filtered feed past 15 hidden posts releases hidden cards for GC and relo
  controller.applyTypes(['video']);await flush();
  assert.equal(controller.parkedCount,0,'once past 15, no parked hidden subtrees are retained in memory');
  assert.equal([...controller.parked].length,0);
- assert.equal(controller.released.size,25,'all hidden cards are released');
+ assert.equal(controller.releasedCount,25,'all hidden cards are released');
  assert.deepEqual([...batch.querySelectorAll('article')],wrappers,'Reddit keeps its native wrappers');
  assert.equal(batch.querySelectorAll('shreddit-post').length,1);
  assert.equal(batch.querySelectorAll('article['+stop+']').length,25,'every non-matching article stays hidden');
@@ -658,7 +679,7 @@ test('switching filters after a release applies the latest filter to the reloade
    shadow.innerHTML='<slot name="loader"><shreddit-loading></shreddit-loading></slot>';
   });
   await flush();
-  assert.equal(controller.released.size,20);
+  assert.equal(controller.releasedCount,20);
   // Switch to Photos, then immediately to Links while reload is in flight.
   controller.applyTypes(['image']);
   controller.applyTypes(['link']);
@@ -676,7 +697,7 @@ test('switching filters after a release applies the latest filter to the reloade
   const {controller}=setup(t,'/r/Example/?rt_type=video',markup);
   let hardReloads=0;controller.hardReloadFeed=()=>{hardReloads++;};
   await flush();
-  assert.equal(controller.released.size,20);
+  assert.equal(controller.releasedCount,20);
   controller.applyTypes([]);
   assert.equal(hardReloads,1,'falls back to document reload when shreddit-feed has no reload-url');
  }
@@ -698,7 +719,7 @@ test('switching filters after a release applies the latest filter to the reloade
   let reloadEvents=0;feed.addEventListener('component-reload',()=>{reloadEvents++;});
   await flush();
   assert.equal(reloadEvents,0,'same filtered URL adopts released shells without reloading');
-  assert.equal(controller.released.size,1);
+  assert.equal(controller.releasedCount,1);
   assert.equal(feed.querySelector('article[data-rt-community-released]').hasAttribute(stop),true);
   controller.applyTypes([]);
   assert.equal(reloadEvents,1,'clearing the filter after returning reloads the feed');
@@ -1012,7 +1033,7 @@ test('the Community picker still lists communities whose cards were parked or re
  const {D,controller}=setup(t,'/?rt_sub=keepme',markup);
  await flush();
  assert.equal(controller.parkedCount,0,'past 15 hidden cards, detached DOM subtrees are released for GC');
- assert.equal(controller.released.size,46,'all non-matching cards are tracked as released');
+ assert.equal(controller.releasedCount,46,'all non-matching cards are tracked as released');
  const names=controller.seenCommunities().map(entry=>entry.name);
  assert.ok(names.includes('other0') && names.includes('other2'),'released communities are still offered');
  assert.ok(names.includes('u_someone'));

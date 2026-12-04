@@ -281,14 +281,26 @@
   // chip opens the Applied filters list (popover on computers, the Sort & filter sheet on phones); its × clears all.
   const rails=new WeakMap();
   function fitRail(container,options){
-    if(!container)return;
+    if(!container?.hasAttribute('data-rt-rail'))return;
     let rail=rails.get(container);
     if(!rail){
       rail={badgeFor:null,frame:0,observer:null};rails.set(container,rail);
-      if(typeof ResizeObserver==='function'){rail.observer=new ResizeObserver(()=>{cancelAnimationFrame(rail.frame);rail.frame=requestAnimationFrame(()=>layoutRail(container));});rail.observer.observe(container);}
+      if(typeof ResizeObserver==='function'){
+        rail.observer=new ResizeObserver(()=>{
+          if(!container.isConnected){releaseRail(container);return;}
+          if(!rail.frame)rail.frame=requestAnimationFrame(()=>{rail.frame=0;layoutRail(container);});
+        });
+        rail.observer.observe(container);
+      }
     }
     if(options && 'badgeFor' in options)rail.badgeFor=options.badgeFor || null;
     layoutRail(container);
+  }
+  function releaseRail(container){
+    const rail=rails.get(container);if(!rail)return;
+    rail.observer?.disconnect();
+    if(rail.frame)cancelAnimationFrame(rail.frame);
+    rail.frame=0;rails.delete(container);
   }
   function railBadge(container,count){
     const button=rails.get(container)?.badgeFor;if(!button?.isConnected)return;
@@ -545,5 +557,5 @@
       destroy(){dead=true;stop();for(const type of types)win.removeEventListener(type,ask,{capture:true});scope()?.removeAttribute(attr);}
     });
   }
-  globalThis.RTFeedFilters=Object.freeze({createPagerPacer,params:Object.freeze({...params}),types,typeLabels,typeIcons,typeSections,presets,hourPreset,allPresets,sorts,maxSubreddits,empty,clone,parse,serialize,isActive,equal,applyToSearch,write,read,dateRange,predicate,normalizeType,inferType,countSubreddits,mergeCounts,dateLabel,dateShort,subLabel,valueLabels,chipList,renderChips,fitRail,appliedRow,openApplied:openRailList,appliedCount:container=>appliedPills(container).length,pill,parsedElement,menuOption,markChecked,plainContext,sectionLabel,typeOptions,submenuHeader,subredditPanel,communityIcon,loadIcon,svgIcon,iconNames,subName,pastFeedStart,toFeedStart,keepFeedStart});
+  globalThis.RTFeedFilters=Object.freeze({createPagerPacer,params:Object.freeze({...params}),types,typeLabels,typeIcons,typeSections,presets,hourPreset,allPresets,sorts,maxSubreddits,empty,clone,parse,serialize,isActive,equal,applyToSearch,write,read,dateRange,predicate,normalizeType,inferType,countSubreddits,mergeCounts,dateLabel,dateShort,subLabel,valueLabels,chipList,renderChips,fitRail,releaseRail,appliedRow,openApplied:openRailList,appliedCount:container=>appliedPills(container).length,pill,parsedElement,menuOption,markChecked,plainContext,sectionLabel,typeOptions,submenuHeader,subredditPanel,communityIcon,loadIcon,svgIcon,iconNames,subName,pastFeedStart,toFeedStart,keepFeedStart});
 })();

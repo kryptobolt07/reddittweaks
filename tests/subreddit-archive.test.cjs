@@ -1,4 +1,4 @@
-const {test}=require('node:test');
+const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');
 const {JSDOM}=require('jsdom');
@@ -8,11 +8,19 @@ const quarantineHtml='<guard-community-modal subredditname="gone" actioned=""><d
 const post=(id,created,extra={})=>({id,fullname:'t3_'+id,kind:'post',title:'Title '+id,body:'Body '+id,author:'alice',subreddit:'gone',created,score:1,comments:0,permalink:'/r/gone/comments/'+id+'/t/',media:[],postType:'self',...extra});
 const comment=(id,created,extra={})=>({id,fullname:'t1_'+id,kind:'comment',title:'Title',body:'Comment '+id,author:'alice',subreddit:'gone',created,score:1,comments:0,permalink:'/r/gone/comments/abc/t/'+id+'/',media:[],...extra});
 const tick=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));};
+const fixtures=new Map();
+afterEach(()=>{
+  for(const [window,archive] of fixtures){
+    if(window.document){archive?.destroy();window.close();}
+  }
+  fixtures.clear();
+});
 
 // Loads the scripts into a synthetic Reddit page with mocked archive/recents services.
 async function boot(opts){
   // The script under test defines the class; construct after it loads.
   const dom=new JSDOM('<!doctype html><body><shreddit-app>'+(opts?.html??modalHtml('r/gone is banned'))+'</shreddit-app></body>',{url:opts?.url||'https://www.reddit.com/r/gone/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;
+  fixtures.set(W,null);
   const o={enabled:true,pages:null,owner:'me',meta:null,recents:null,...opts};
   if(o.matchMedia)W.matchMedia=o.matchMedia;
   for(const f of ['search-core.js','post-model.js','markdown-lite.js','archive-view.js','post-discovery.js','feed-filters.js','feed-sheet.js','subreddit-archive.js'])W.eval(fs.readFileSync('extension/'+f,'utf8'));
@@ -32,6 +40,7 @@ async function boot(opts){
     async clear(ow,s){store.delete(ow+'|'+s);return [];}
   };
   const sa=new W.RTSubredditArchive.SubredditArchive({autoRetries:o.autoRetries ?? 0,autoRetryWaits:o.autoRetryWaits || [0,0,0],observe:false,readSettings:async()=>({enabled:o.enabled,automatic:o.automatic}),getOwner:()=>o.owner,communityState:async()=>o.communityKind ?? 'banned',reddit:o.reddit || (async message=>{const target=W.document.getElementById(message.target);if(target)target.innerHTML='<flex-left-nav-container id="left-sidebar-container"><nav><a href="/">Home</a></nav></flex-left-nav-container>';return {rendered:true};}),archive:async message=>o.archive?o.archive(message):{ok:true,posts:[]}});
+  fixtures.set(W,sa);
   await sa.ready;
   return {W,doc:W.document,sa,calls,store};
 }
@@ -41,6 +50,41 @@ const searchHtml='<header><reddit-search-large><input name="q"></reddit-search-l
 const search=async(ctx,text,{type,sort='new',t='all'}={})=>{const params=new ctx.W.URLSearchParams(ctx.W.location.search);type ||= params.get('type') || params.get('rt_tab') || 'posts';ctx.sa.unmount();ctx.doc.querySelector('shreddit-app').innerHTML=searchHtml;ctx.W.history.pushState({},'','/r/gone/search/?'+new ctx.W.URLSearchParams({q:text,type,sort,t}));ctx.sa.scan();await tick();};
 const resultIds=ctx=>[...ctx.doc.querySelectorAll('[data-rt-ui="archive-search-unit"]')].map(n=>n.dataset.fullname);
 
+test('archive feed caps retained matching records and stashes no strong card references',async()=>{
+ const items=Array.from({length:430},(_,i)=>post('item'+i,1500000000-i,{postType:i%2?'video':'text'}));
+ const ctx=await boot({pages:()=>[{items,hasMore:true,cursor:'next'}]});
+ await open(ctx);
+ const state=ctx.sa.current();
+ assert.equal(state.items.length,400);
+ assert.equal(state.seen.size,400);
+ assert.equal(state.hasMore,false);
+ assert.equal(state.limited,true);
+ assert.equal(state.cards.size,25);
+ ctx.sa.unmount();
+ assert.equal(state.cards.size,0);
+ assert.equal(state.stashedCards.size,25);
+ assert.equal(typeof state.stashedCards.values().next().value.deref,'function');
+ assert.equal(ctx.sa.states.size,0);
+});
+
+test('archive threads build only placed comments and parse each custom tag prototype once',async()=>{
+ const ctx=await boot({archive:async message=>message.action==='archive-ids'
+   ? {posts:[{...post('abc12',1500000000),created_utc:1500000000}]}
+   : {posts:Array.from({length:90},(_,i)=>comment('reply'+i,1500000000-i,{linkId:'abc12',parentId:'t3_abc12'})),hasMore:false}});
+ const parser=ctx.W.DOMParser.prototype,parse=parser.parseFromString,customParses=new Map();
+ parser.parseFromString=function(markup,type){
+   const tag=markup.match(/^<(shreddit-comment(?:-[a-z-]+)?)><\//)?.[1];
+   if(tag)customParses.set(tag,(customParses.get(tag) || 0)+1);
+   return parse.call(this,markup,type);
+ };
+ ctx.W.history.pushState({},'','/r/gone/comments/abc12/title/');
+ ctx.sa.scan();await tick();
+ assert.equal(ctx.sa.threadState.items.length,90);
+ assert.equal(ctx.sa.threadState.nodes.size,20);
+ ctx.sa.loadMoreThread();
+ assert.equal(ctx.sa.threadState.nodes.size,40);
+ assert.deepEqual([...customParses.values()],[1,1,1]);
+});
 
 test('trigger only for banned (and private) communities',async()=>{
   for(const [title,expected] of [['r/gone is banned',true],['r/gone is private',true],['r/gone is quarantined',false]]){
@@ -695,7 +739,7 @@ test('a parked archive feed resumes its own retry on return',async t=>{
   t.after(()=>{ctx.sa.destroy();ctx.W.close();});
   const retries=[],schedule=ctx.W.setTimeout.bind(ctx.W);
   ctx.W.setTimeout=(callback,delay,...args)=>{
-    if(delay>59000)retries.push(callback);
+    if(delay>59000 && delay<61000)retries.push(callback);
     return schedule(callback,delay,...args);
   };
   await open(ctx);
