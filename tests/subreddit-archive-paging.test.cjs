@@ -15,11 +15,9 @@ const batch=(prefix,count,from,extra={})=>Array.from({length:count},(_,i)=>post(
 
 test('archive scroll anchors keep the exact result count without scanning every card or sorting again',async t=>{
   const now=Math.floor(Date.now()/1000),rows=batch('anchor',35,now-86400+34*60);
-  const ctx=await boot({url:'https://www.reddit.com/r/gone/?rt_view=archive&rt_top=1&rt_date=24h',pages:()=>[{items:rows,hasMore:false,cursor:null}]});
+  const ctx=await boot({url:'https://www.reddit.com/r/gone/?rt_view=archive&rt_top=1&rt_date=24h',pages:()=>[{items:rows,hasMore:false,cursor:null}],now});
   t.after(()=>{ctx.sa.destroy();ctx.W.close();});
-  // Refilter at the exact inclusive cutoff before sampling the scroll position.
-  ctx.W.Date.now=()=>now*1000;
-  ctx.sa.renderList();
+  // Sample the archive at the same inclusive cutoff used for its initial read.
   Object.defineProperty(ctx.W,'scrollY',{value:500});
   let reads=0;
   [...ctx.sa.listEl.children].forEach((node,index)=>{
@@ -49,8 +47,9 @@ function fakeIO(W){
     fire(entries){this.callback(entries.map(([target,isIntersecting])=>({target,isIntersecting})),this);}};
   return observers;
 }
-async function boot({url='https://www.reddit.com/r/gone/?rt_view=archive',pages,io=false,archive}={}){
+async function boot({url='https://www.reddit.com/r/gone/?rt_view=archive',pages,io=false,archive,now}={}){
   const dom=new JSDOM('<!doctype html><body><shreddit-app>'+modalHtml+'</shreddit-app></body>',{url,runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;
+  if(now!==undefined)W.Date.now=()=>now*1000;
   for(const f of ['search-core.js','post-model.js','archive-view.js','post-discovery.js','feed-filters.js','subreddit-archive.js'])W.eval(fs.readFileSync('extension/'+f,'utf8'));
   const observers=io?fakeIO(W):null,calls=[];
   W.RTArchiveQuery={async *search(options){calls.push(options);for(const page of await pages(options,calls.length)){if(page instanceof Error)throw page;yield page;}},async subreddit(){throw Error('none');}};
