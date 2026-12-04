@@ -40,6 +40,23 @@ test('inactive room releases durable-only records and keeps live or pending hist
   assert.deepEqual(Array.from(index.rooms.get('room').values(),r=>[r.id,r.text]),[['overlap','saved'],['live','live only'],['visible','saved and later seen']]);
   assert.equal(index.rooms.get('other').size,1);
 });
+test('a committed room snapshot can release matching native history without dropping native differences',t=>{
+  const dom=environment();t.after(()=>dom.window.close());const index=new dom.window.RCSCore.MessageIndex(Infinity),room='room';
+  const first={id:'$first',roomId:room,text:'earliest match',author:'Alex',sender:'@alex:reddit.com',timestamp:'2026-10-01T00:00:00.000Z'};
+  const withAliases={...first,id:'$alias',authorAliases:['Old name']};
+  const withSize={...first,id:'$image',attachmentType:'image',attachmentWidth:300,attachmentHeight:200};
+  const stored=[first,{...first,id:withAliases.id},{...first,id:withSize.id,attachmentType:'image'}];
+  index.upsert(room,[first,withAliases,withSize],{authoritative:true});
+  index.upsert(room,stored,{saved:true,authoritative:true});
+  index.upsert(room,[{id:first.id,text:'visible DOM preview',author:first.author,timestamp:first.timestamp}],{dom:true});
+  index.releaseSaved(room);
+  assert.equal(index.released.has(room),true);
+  assert.deepEqual(Array.from(index.rooms.get(room).values(),r=>r.id),[withAliases.id,withSize.id]);
+  index.upsert(room,stored,{saved:true,authoritative:true});
+  assert.equal(index.released.has(room),false);
+  assert.deepEqual(Array.from(index.search(room,'earliest'),r=>r.id).sort(),[first.id,withAliases.id,withSize.id].sort());
+  assert.equal(index.search(room,'from:"Old name"')[0].id,withAliases.id);
+});
 test('room search ignores local echo IDs until a confirmed server ID arrives',t=>{
   const dom=environment();t.after(()=>dom.window.close());const index=new dom.window.RCSCore.MessageIndex();
   index.upsert('room',[{id:'~room:m123',text:'pending'}]);assert.equal(index.search('room','').length,0);

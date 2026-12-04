@@ -99,6 +99,30 @@ test('flat results virtualize every loaded message and pagination retains correc
   assert.equal(p.searches.at(-1).offset,500);assert.equal(p.requests.filter(item=>item.method==='history').length,0);
 });
 
+test('message row keys stay small and still rebuild the snippet when a saved message is edited',async t=>{
+  const p=await setup(t,{scope:'messages'}),c=p.control;
+  const search=p.w.RCSMessages.search;
+  let text='Coffee before editing '+'.'.repeat(8000);
+  p.w.RCSMessages.search=async parameters=>{
+    const result=await search(parameters),first=result.records[0];
+    if(first)result.records[0]={...first,text,attachmentPreview:'https://example.invalid/preview?token='+'a'.repeat(8000)};
+    return result;
+  };
+  await p.search('coffee');
+  const item=c.items.find(item=>item.kind==='message');
+  const row=p.find('.message-result');
+  assert.match(row.textContent,/Coffee before editing/);
+  assert.ok(item.renderKey.length<500,'the row key does not serialize the body or preview URL');
+
+  await p.click('.rcs-refresh');
+  assert.equal(p.find('.message-result'),row,'identical payloads retain their row');
+  assert.equal(c.itemsByKey.get(item.key).record,c.savedHits[0],'the row and hits share the refreshed record');
+  text='Coffee after editing '+'.'.repeat(8000);
+  await p.click('.rcs-refresh');
+  assert.notEqual(c.itemsByKey.get(item.key).renderKey,item.renderKey);
+  assert.match(p.find('.message-result').textContent,/Coffee after editing/);
+});
+
 test('arrow navigation opens results, query reset removes active descendant, avatar nodes are reused',async t=>{
   const p=await setup(t);p.control.input.focus();await p.search('coffee');await p.click('[data-scope="messages"]');
   const image=p.find('.avatar');p.control.render();await settle();assert.equal(p.find('.avatar'),image);

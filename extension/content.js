@@ -44,8 +44,8 @@
   const controls = new Map();
   function releaseSavedRoom(control,room=control.room){
     if([...controls.values()].some(other=>other!==control && other.kind==='messages' && other.room===room && other.host.isConnected && !other.bar.hidden))return;
-    // A closed view can reload its durable records. Keep any live records,
-    // including those still waiting to be saved or available only in Reddit.
+    // A closed view reloads committed records. Keep rows that are still
+    // waiting to be saved or available only in Reddit.
     index.releaseSaved(room);
   }
   function sameRoomMeasurement(a,b){
@@ -480,7 +480,12 @@
           // A stored boundary does not prove freshness after an offline gap.
           // Show saved data immediately; native history still verifies current coverage.
           if(!this.panel.hidden)this.render();
-        }catch{if(this.roomSavedKey===key)this.roomSavedKey='';}
+        }catch{
+          if(this.roomSavedKey===key){
+            this.roomSavedKey='';
+            if(!read.controller.signal.aborted && index.released.has(room)){this.complete=false;this.dateCompleteKey='';completeRooms.delete(room);}
+          }
+        }
         finally{
           if(this.roomSavedRead===read){
             this.roomSavedRead=null;
@@ -806,7 +811,9 @@
           // merge what arrived, never hide or clear what the index already holds.
           const verified=records.historyMeta?.complete===true;
           if(verified && !records.historyMeta?.resumedFromStore)index.replace(room,records,records.historyMeta);else index.upsert(room,records,{authoritative:true,redacted:records.historyMeta?.redacted || []});
-          if(records.historyMeta?.resumedFromStore){this.roomSavedKey='';this.queueRoomRead();}
+          // History can finish after a saved read with the same complete native data.
+          // Confirm which rows are durable so they can be released on close.
+          if(globalThis.RCSMessages && (records.length || records.historyMeta?.resumedFromStore)){this.roomSavedKey='';this.queueRoomRead();}
           this.complete=verified;this.dateCompleteKey=records.historyMeta?.dateComplete ? JSON.stringify(records.historyMeta.dates || {}) : '';if(this.complete)completeRooms.add(room);else completeRooms.delete(room);}
       } catch(error) { if(this.dataTask===task)this.notice=error.message; }
       finally {if(this.dataTask===task){this.dataTask=null;this.loading=false;if(!globalThis.document || stopped)return;this.updateLoad();if(!this.panel.hidden)this.render();schedule();if(this.kind==='messages' && !this.bar.hidden && !this.notice && dateKey!==JSON.stringify(this.dates || {}) && !this.complete && this.dateCompleteKey!==JSON.stringify(this.dates || {}))this.ensureData();}}
@@ -855,7 +862,7 @@
     let value;try{value=JSON.parse(event.detail);}catch{return;}
     const owner=globalThis.RCSDirectory?.getOwner();
     if(owner && value?.owner!==owner || typeof value?.roomId!=='string')return;
-    if(value.evicted){index.rooms.delete(value.roomId);index.redacted.delete(value.roomId);index.speakers?.delete(value.roomId);completeRooms.delete(value.roomId);return;}
+    if(value.evicted){index.drop(value.roomId);return;}
     index.upsert(value.roomId,value.records || [],{authoritative:true,redacted:value.redacted || []});
     for(const room of controls.keys())if(room.matches(A.selectors.room) && A.roomKey(room)===value.roomId)globalThis.RCSNativeLabels?.queue(room);
     value.complete ? completeRooms.add(value.roomId) : completeRooms.delete(value.roomId);

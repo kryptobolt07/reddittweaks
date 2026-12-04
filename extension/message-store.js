@@ -16,6 +16,34 @@
   const MEDIA_TYPES=['image','gif','video','audio','file','link'];
   const MEDIA_BITS={image:1,gif:2,link:4,video:8,audio:16,file:32};
   const emptyMediaCounts=()=>({image:0,gif:0,video:0,audio:0,file:0,link:0});
+  const projectionTooLarge=Symbol('stored message scan');
+  const storedBatchSize=256;
+
+  // Keep only the best ranks through the last position on the requested page.
+  // The worst retained rank stays at the root of the heap.
+  function keepRank(heap,rank,capacity,compare){
+    if(heap.length<capacity){
+      let i=heap.length;
+      heap.push(rank);
+      while(i>0){
+        const parent=(i-1)>>1;
+        if(compare(heap[parent],rank)>=0)break;
+        heap[i]=heap[parent];i=parent;
+      }
+      heap[i]=rank;
+      return;
+    }
+    if(compare(rank,heap[0])>=0)return;
+    let i=0;
+    while(i*2+1<heap.length){
+      let child=i*2+1;
+      if(child+1<heap.length && compare(heap[child+1],heap[child])>0)child++;
+      if(compare(rank,heap[child])>=0)break;
+      heap[i]=heap[child];i=child;
+    }
+    heap[i]=rank;
+  }
+
 
   function parseSeq(seqId){
     if(typeof seqId==='number')return Number.isSafeInteger(seqId) && seqId>=0?{p:'',s:seqId}:null;
@@ -478,9 +506,9 @@
     // legacy shares one v1 bridge between stores (a second open connection would block deleting v1). migrateLegacy=false
     // keeps v1 readable and dual-written without moving it: the account's own database takes it over instead.
     // trackChanges records which rooms' rows changed, in the same transaction, for the copy out of the shared database.
-    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,legacy,onStatsDelta=null,owner='',migrateLegacy=true,trackChanges=false,keepProjection=()=>true}={}) {
+    constructor({indexedDB=globalThis.indexedDB,name='rcs-chat-v2',legacyName,legacy,onStatsDelta=null,owner='',migrateLegacy=true,trackChanges=false,keepProjection=()=>true,projectionBudget=24*1024*1024}={}) {
       this.idb=indexedDB;this.name=name;this.persistent=Boolean(indexedDB);this.onStatsDelta=onStatsDelta;
-      this.owner=owner;this.keepProjection=keepProjection;this.migrateLegacy=migrateLegacy;this.trackChanges=trackChanges;this.changedRooms=new WeakMap();this.closed=false;
+      this.owner=owner;this.keepProjection=keepProjection;this.projectionBudget=projectionBudget;this.migrateLegacy=migrateLegacy;this.trackChanges=trackChanges;this.changedRooms=new WeakMap();this.closed=false;
       this.legacyName=legacyName!==undefined?legacyName:(name==='rcs-chat-v2'?'rcs-messages-v1':null);
       this.legacyShared=Boolean(legacy);
       this.legacy=legacy || (this.persistent && this.legacyName?new LegacyV1Bridge(indexedDB,this.legacyName):null);
@@ -537,7 +565,11 @@
     // people, account), so one already in the built snapshot is harmless, and the build is kept instead of thrown
     // away whenever a save overlapped it (during backfill, that was every search).
     patchProjection(owner,patch){
-      const proj=this.projections.get(owner);if(proj)patch(proj);
+      const proj=this.projections.get(owner);
+      if(proj){
+        patch(proj);
+        if(!this.fitsProjection(proj.account))this.projections.delete(owner);
+      }
       const log=this.projectionLogs.get(owner);if(log && !log.dropped)log.push(patch);
     }
     dropProjection(owner){
@@ -1321,6 +1353,12 @@
       return this._getAccount(tx,owner);
     }
 
+    fitsProjection(account){
+      // Include estimated column/map overhead for very short messages. The
+      // memory-only fallback already owns all records and cannot read from disk.
+      return !this.persistent || (account?.stats?.bytes || 0)+(account?.stats?.messages || 0)*100<=this.projectionBudget;
+    }
+
     async _ensureProjection(owner){
       const cached=this.projections.get(owner);
       if(cached)return cached;
@@ -1331,8 +1369,9 @@
       const promise=this._buildProjection(owner).then(projection=>{
         if(this.projectionLogs.get(owner)===log)this.projectionLogs.delete(owner);
         // Dropped meanwhile (cleared, migrated): the snapshot answers its own callers but is not kept.
-        if(!projection || log.dropped)return projection;
+        if(!projection || projection===projectionTooLarge || log.dropped)return projection;
         for(const patch of log)patch(projection);
+        if(!this.fitsProjection(projection.account))return projectionTooLarge;
         // Only the last searched account's full column projection stays warm.
         // Readers already using another snapshot can finish with that snapshot.
         if(this.keepProjection(owner)){
@@ -1350,6 +1389,7 @@
       const tx=await this.transaction(['accounts','rooms','msgs','people'],'readonly');
       const acc=await this._getAccount(tx,owner);
       if(!acc)return null;
+      if(!this.fitsProjection(acc))return projectionTooLarge;
       const a=acc.a;
       const [roomList,peopleList]=await Promise.all([this._getAllRooms(tx,a),this._getAllPeople(tx,a)]);
       const proj=new AccountProjection(a);
@@ -1363,12 +1403,12 @@
         const store=tx.objectStore('msgs'),upper=[a,Number.MAX_SAFE_INTEGER,'\uffff'];
         let lower=[a,0,''],lowerOpen=false;
         while(true){
-          const batch=await request(store.getAll(IDBKeyRange.bound(lower,upper,lowerOpen,false),5000));
+          const batch=await request(store.getAll(IDBKeyRange.bound(lower,upper,lowerOpen,false),storedBatchSize));
           for(let i=0;i<batch.length;i++){
             const m=batch[i];
             if(!m.e?.startsWith('~') && !m.eb?.startsWith('~'))proj.upsert(m);
           }
-          if(batch.length<5000)break;
+          if(batch.length<storedBatchSize)break;
           const last=batch[batch.length-1];
           lower=[a,last.n,last.e];lowerOpen=true;
         }
@@ -1468,6 +1508,7 @@
       }
       const proj=await this._ensureProjection(owner);
       if(!proj)return {certified:0};
+      if(proj===projectionTooLarge)return this._searchStored(owner,{query,roomId,roomIds,dates,from,wholeWord,minTimeExclusive,stopAt,countOnly:true},directory);
       const plan=RCSCore.compilePlan(query,{from,wholeWord,dates});
       if(plan.invalid || plan.impossible)return {certified:0};
       let roomSet=null;
@@ -1534,10 +1575,11 @@
 
       // Single-room fast path when projection is cold: read only that room's key range without scanning the whole account.
       if(roomId && !this.projections.has(owner)){
-        return this._searchSingleRoom(owner,roomId,{query,roomIds,dates,from,wholeWord,sort,grouped,limit,offset},directory);
+        return this._searchStored(owner,{query,roomId,roomIds,dates,from,wholeWord,sort,grouped,limit,offset},directory);
       }
 
       const proj=await this._ensureProjection(owner);
+      if(proj===projectionTooLarge)return this._searchStored(owner,{query,roomId,roomIds,dates,from,wholeWord,sort,grouped,limit,offset},directory);
       const mediaCounts=emptyMediaCounts();
       if(!proj){
         return {owner,selfIdentity:null,persistent:this.persistent,records:[],total:0,hasMore:false,matchedRooms:0,mediaCounts,availableMediaTypes:[],...(grouped?{groups:[]}:{}),stats:{messages:0,rooms:0,completeRooms:0,approxBytes:0},coverage:roomId?{complete:false,dateComplete:false}:{complete:false,unknownRooms:false,threadsVerified:false}};
@@ -1737,56 +1779,111 @@
       return {owner,selfIdentity:selfId,persistent:this.persistent,records:page,total:totalMatched,hasMore:offset+limit<totalMatched,matchedRooms:matchedRoomsCount,mediaCounts,availableMediaTypes,...(grouped?{groups}:{}),stats:statsObj,coverage};
     }
 
-    async _searchSingleRoom(owner,roomId,{query='',roomIds,dates={},from='all',wholeWord=false,sort='newest',grouped=false,limit=200,offset=0},directory){
+    async _searchStored(owner,{query,roomId,roomIds,dates,from,wholeWord,sort,grouped,limit,offset,
+      minTimeExclusive=-Infinity,stopAt=0,countOnly=false},directory){
       const tx=await this.transaction(['accounts','rooms','msgs','people'],'readonly');
       const acc=await this._getAccount(tx,owner);
-      const mediaCounts=emptyMediaCounts();
-      if(!acc){
-        return {owner,selfIdentity:null,persistent:this.persistent,records:[],total:0,hasMore:false,matchedRooms:0,mediaCounts,availableMediaTypes:[],...(grouped?{groups:[]}:{}),stats:{messages:0,rooms:0,completeRooms:0,approxBytes:0},coverage:{complete:false,dateComplete:false}};
-      }
-      const a=acc.a;
-      const [rm,selfPerson]=await Promise.all([this._getRoomById(tx,a,roomId),this._getPerson(tx,a,owner)]);
-      const availableMediaTypes=MEDIA_TYPES.filter(type=>(acc.mediaTypeCounts?.[type] || 0)>0);
-      const statsObj={messages:acc.stats?.messages || 0,rooms:acc.stats?.rooms || 0,completeRooms:acc.stats?.completeRooms || 0,approxBytes:acc.stats?.bytes || 0,...(acc.stats?.unknownEvents?{unknownEvents:acc.stats.unknownEvents}:{})};
-      if(!rm || roomIds && !roomIds.includes(roomId)){
-        return {owner,selfIdentity:identity(selfPerson),persistent:this.persistent,records:[],total:0,hasMore:false,matchedRooms:0,mediaCounts,availableMediaTypes,...(grouped?{groups:[]}:{}),stats:statsObj,coverage:rm?.coverage || {complete:false,dateComplete:false}};
-      }
-      const msgs=await this._getRoomMsgs(tx,a,rm.n);
-      const senderIds=[...new Set(msgs.map(m=>m.u).filter(Boolean))];
-      const peopleArr=await Promise.all(senderIds.map(id=>this._getPerson(tx,a,id)));
-      const peopleMap=new Map();
-      if(selfPerson)peopleMap.set(owner,selfPerson);
-      for(let i=0;i<senderIds.length;i++)if(peopleArr[i])peopleMap.set(senderIds[i],peopleArr[i]);
-
       const plan=RCSCore.compilePlan(query,{from,wholeWord,dates});
-      if(plan.invalid || plan.impossible){
-        return {owner,selfIdentity:identity(selfPerson),persistent:this.persistent,records:[],total:0,hasMore:false,matchedRooms:0,mediaCounts,availableMediaTypes,...(grouped?{groups:[]}:{}),stats:statsObj,coverage:rm.coverage || {complete:false,dateComplete:false}};
-      }
-      const idCache=new Map(),matched=[];
-      const senderInfoMap=new Map();
-      for(const sid of senderIds){
-        const person=mergeIdentity(peopleMap.get(sid) || {},{...(directory?.identities?.[sid] || {}),id:sid});
-        const self=sid===owner;
-        senderInfoMap.set(sid,{self,sender:sid,author:self?'You':person.name || sid,aliases:person.aliases || []});
-      }
-      for(const msg of msgs){
-        if(!msg.b || msg.e?.startsWith('~') || msg.eb?.startsWith('~'))continue;
-        const fText=foldFast(msg.b),ti=msg.t || 0,fl=msg.f || 0,sInfo=senderInfoMap.get(msg.u) || {self:msg.u===owner,sender:msg.u,author:msg.u,aliases:[]};
-        if(!plan.matchIgnoreMedia(fText,ti,fl,sInfo))continue;
-        if(fl){
-          if(fl & 1)mediaCounts.image++;if(fl & 2)mediaCounts.gif++;if(fl & 4)mediaCounts.link++;
-          if(fl & 8)mediaCounts.video++;if(fl & 16)mediaCounts.audio++;if(fl & 32)mediaCounts.file++;
-        }
-        if(plan.requiredMediaMask && (fl & plan.requiredMediaMask)!==plan.requiredMediaMask)continue;
-        if(!plan.matchFinal(fText,ti,fl,sInfo))continue;
-        matched.push(msg);
-      }
-      const scores=sort==='relevant'?new Map(matched.map(m=>[m,RCSCore.relevanceScore(m.b,plan.parsed,{wholeWord})])):null;
+      const mediaCounts=emptyMediaCounts(),mediaFlags=Object.entries(MEDIA_BITS);
+      const minimum=Number.isFinite(minTimeExclusive)?minTimeExclusive:-Infinity;
+      // For room searches only read the requested primary-key range. Large
+      // global searches keep room metadata and a bounded identity lookup cache.
+      const [roomList,selfPerson]=!acc?[[],null]:await Promise.all([
+        roomId?this._getRoomById(tx,acc.a,roomId).then(room=>room?[room]:[]):this._getAllRooms(tx,acc.a),
+        countOnly?null:this._getPerson(tx,acc.a,owner)
+      ]);
+      const wanted=roomIds?new Set(roomIds):null;
+      const roomByOrdinal=new Map(roomList.filter(room=>!wanted || wanted.has(room.roomId)).map(room=>[room.n,room]));
+      const singleCoverage=roomList[0]?.coverage || {complete:false,dateComplete:false};
+      const people=new Map(),heap=[],matchedRooms=new Map();
+      if(selfPerson)people.set(owner,selfPerson);
       const dir=sort==='oldest'?1:-1;
-      matched.sort((x,y)=>(scores?scores.get(y)-scores.get(x):0) || dir*((x.t || 0)-(y.t || 0)) || x.e.localeCompare(y.e));
-      const slice=matched.slice(offset,offset+limit);
-      const records=slice.map(m=>this._materializeRecord(owner,roomId,m,peopleMap,directory,idCache));
-      return {owner,selfIdentity:identity(selfPerson),persistent:this.persistent,records,total:matched.length,hasMore:offset+limit<matched.length,matchedRooms:matched.length?1:0,mediaCounts,availableMediaTypes,...(grouped?{groups:matched.length?[{roomId,total:matched.length,records}]:[]}:{}),stats:statsObj,coverage:rm.coverage || {complete:false,dateComplete:false}};
+      const compare=(a,b)=>b.score-a.score || dir*(a.time-b.time) || a.roomId.localeCompare(b.roomId) || a.id.localeCompare(b.id);
+      let total=0;
+      const scan=async batch=>{
+        if(plan.needsSenderIdentity){
+          const missing=new Set();
+          for(const msg of batch)if(roomByOrdinal.has(msg.n) && !people.has(msg.u))missing.add(msg.u);
+          await Promise.all([...missing].map(async id=>people.set(id,await this._getPerson(tx,acc.a,id))));
+        }
+        const senders=new Map();
+        for(const msg of batch){
+          const rm=roomByOrdinal.get(msg.n),time=msg.t || 0;
+          if(!rm || !msg.b || msg.e?.startsWith('~') || msg.eb?.startsWith('~') || time<=minimum ||
+            time<plan.timeRange.start || time>=plan.timeRange.end)continue;
+          let senderInfo=null;
+          if(plan.needsSenderInfo){
+            if(!senders.has(msg.u)){
+              const self=msg.u===owner;
+              const person=plan.needsSenderIdentity?mergeIdentity(people.get(msg.u) || {},{...(directory?.identities?.[msg.u] || {}),id:msg.u}):{};
+              senders.set(msg.u,{self,sender:msg.u,author:self?'You':person.name || msg.u,aliases:person.aliases || []});
+            }
+            senderInfo=senders.get(msg.u);
+            if(from==='me' && !senderInfo.self || from==='them' && senderInfo.self)continue;
+            if(plan.anySenders && !plan.anySenders.some(name=>name==='me'?senderInfo.self:name==='them'?!senderInfo.self:
+              !senderInfo.self && (RCSCore.matches(senderInfo.author,name) || senderInfo.aliases.some(alias=>RCSCore.matches(alias,name)))))continue;
+          }
+          const folded=foldFast(msg.b),flags=msg.f || 0;
+          if(plan.structured && plan.requiredNeedles.some(({needle,bounded})=>!RCSCore.wordAt(folded,needle,bounded)))continue;
+          if(!countOnly){
+            if(!plan.matchIgnoreMedia(folded,time,flags,senderInfo))continue;
+            for(const [type,mask] of mediaFlags)if(flags & mask)mediaCounts[type]++;
+          }
+          if((flags & plan.requiredMediaMask)!==plan.requiredMediaMask || !plan.matchFinal(folded,time,flags,senderInfo))continue;
+          total++;
+          if(countOnly){
+            if(stopAt>0 && total>=stopAt)return false;
+            continue;
+          }
+          const rank={ordinal:msg.n,id:msg.e,roomId:rm.roomId,time,score:sort==='relevant'?RCSCore.relevanceScore(msg.b,plan.parsed,{wholeWord}):0};
+          let group=matchedRooms.get(rm.roomId);
+          if(!group)matchedRooms.set(rm.roomId,group={room:rm,total:0,best:rank});
+          group.total++;
+          if(grouped && compare(rank,group.best)<0)group.best=rank;
+          keepRank(heap,rank,offset+limit,compare);
+        }
+        while(people.size>1024)people.delete(people.keys().next().value);
+        return true;
+      };
+      if(acc && roomByOrdinal.size && !plan.invalid && !plan.impossible){
+        if(tx){
+          const ordinal=roomId?roomList[0].n:0,upper=[acc.a,roomId?ordinal:Number.MAX_SAFE_INTEGER,'\uffff'];
+          const store=tx.objectStore('msgs');
+          let lower=[acc.a,ordinal,''],open=false;
+          while(true){
+            const batch=await request(store.getAll(IDBKeyRange.bound(lower,upper,open),storedBatchSize));
+            if(!await scan(batch) || batch.length<storedBatchSize)break;
+            const last=batch.at(-1);lower=[acc.a,last.n,last.e];open=true;
+          }
+        }else{
+          // Only explicit room queries use this path with the memory-only store.
+          await scan(await this._getRoomMsgs(tx,acc.a,roomList[0].n));
+        }
+      }
+      if(countOnly)return {certified:total};
+
+      const page=heap.sort(compare).slice(offset,offset+limit);
+      const raw=await Promise.all(page.map(rank=>this._getMsg(tx,acc.a,rank.ordinal,rank.id)));
+      const missing=new Set(raw.filter(msg=>msg && !people.has(msg.u)).map(msg=>msg.u));
+      await Promise.all([...missing].map(async id=>people.set(id,await this._getPerson(tx,acc.a,id))));
+      const identityCache=new Map();
+      const records=raw.flatMap((msg,i)=>msg?[this._materializeRecord(owner,page[i].roomId,msg,people,directory,identityCache)]:[]);
+      const availableMediaTypes=MEDIA_TYPES.filter(type=>(acc?.mediaTypeCounts?.[type] || 0)>0);
+      const stats={messages:acc?.stats?.messages || 0,rooms:acc?.stats?.rooms || 0,completeRooms:acc?.stats?.completeRooms || 0,approxBytes:acc?.stats?.bytes || 0,...(acc?.stats?.unknownEvents?{unknownEvents:acc.stats.unknownEvents}:{})};
+      const coverage=roomId?singleCoverage:{
+        complete:matchedRooms.size>0 && [...matchedRooms.values()].every(group=>group.room.coverage?.complete),
+        unknownRooms:false,threadsVerified:false
+      };
+      const groups=[];
+      if(grouped){
+        const byRoom=new Map([...matchedRooms.values()].sort((a,b)=>compare(a.best,b.best)).map(group=>{
+          const result={roomId:group.room.roomId,total:group.total,records:[]};
+          groups.push(result);return [result.roomId,result];
+        }));
+        for(const record of records)byRoom.get(record.roomId)?.records.push(record);
+      }
+      return {owner,selfIdentity:identity(selfPerson),persistent:this.persistent,records,total,hasMore:offset+limit<total,
+        matchedRooms:matchedRooms.size,mediaCounts,availableMediaTypes,...(grouped?{groups}:{}),stats,coverage};
     }
 
     async _streamRoom(owner,roomId,directory,send) {
@@ -1862,7 +1959,10 @@
         }
       }
       if(send)return this._streamRoom(owner,roomId,directory,send);
-      return this._searchSingleRoom(owner,roomId,{query:'',dates:{},limit:Infinity,offset:0},directory);
+      const records=[];
+      const metadata=await this._streamRoom(owner,roomId,directory,batch=>records.push(...batch));
+      records.sort((a,b)=>(Date.parse(b.timestamp) || 0)-(Date.parse(a.timestamp) || 0) || a.id.localeCompare(b.id));
+      return {...metadata,records};
     }
 
     async summaries(owner,{committed=false}={}) {

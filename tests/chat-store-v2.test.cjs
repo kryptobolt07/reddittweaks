@@ -455,3 +455,34 @@ test('bounded top-K search matches exact tie-breaker ordering and skips unnecess
  assert.equal(edited.total,1);assert.equal(edited.records[0].id,'$plain_after');
  (await store.db()).close();
 });
+
+test('over-budget saved history scans in batches and returns the same exact pages as the warm projection',async()=>{
+ const indexedDB=new IDBFactory(),{M}=makeEnv(indexedDB),name='bounded-cold-projection';
+ const owner='@t2_owner:reddit.com',other='@t2_alice:reddit.com';
+ const roomIds=['!second:reddit.com','!first:reddit.com','!other:reddit.com'];
+ const warm=new M.Store({indexedDB,name}),cold=new M.Store({indexedDB,name,projectionBudget:24000});
+ const start=Date.UTC(2026,10,26);
+ for(const [position,roomId] of roomIds.entries()){
+  const events=Array.from({length:190},(_,i)=>({
+   event_id:'$msg'+i,type:'m.room.message',sender:i%3?owner:other,origin_server_ts:start+Math.floor(i/3)*86400000,
+   content:{msgtype:i%7?'m.text':'m.image',body:i%2?'café café https://example.invalid':'café au lait',info:{mimetype:'image/gif'}}
+  }));
+  if(position===1)events.push({event_id:'$redaction',type:'m.room.redaction',redacts:'$msg14',sender:owner});
+  await warm.ingest({owner,roomId,events,identities:[{id:other,name:'Alice',aliases:['Old_Alice']}],coverage:{complete:position===0}});
+ }
+ const directory={identities:{[other]:{id:other,name:'KnownAlice',aliases:['Alice']}}};
+ const queries=['','café','from:Alice has:gif','NOT has:gif OR café','from:me before:2026-12-25','from:Old_Alice caf','before:xyz'];
+ for(const sort of ['newest','oldest','relevant']){
+  for(const [i,query] of queries.entries()){
+   const options={query,sort,grouped:i%2===0,offset:i*13,limit:17,...(i===1?{roomIds:roomIds.slice(0,2)}:{})};
+   const expected=await warm.search(owner,options,directory);
+   assert.deepEqual(await cold.search(owner,options,directory),expected,JSON.stringify(options));
+   const countOptions={query,roomIds:roomIds.slice(0,2),minTimeExclusive:start+86400000,stopAt:i%3?0:23};
+   assert.deepEqual(await cold.searchCount(owner,countOptions,directory),await warm.searchCount(owner,countOptions,directory));
+  }
+ }
+ assert.equal(cold.projections.size,0);
+ assert.equal(warm.projections.size,1);
+ await cold.close();
+ await warm.close();
+});

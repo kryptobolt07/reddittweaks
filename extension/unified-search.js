@@ -440,10 +440,32 @@
       // Refresh the pages already browsed, not just page one. These reads use
       // the extension's local database, with existing rows kept visible.
       const preserveViewport=key===this.appliedKey,positionRevision=this.positionRevision,wanted=records && !more && key===this.appliedKey?Math.max(500,this.savedHits.length):records?500:1;const generation=this.generation;this.loadingMore=Boolean(more);this.backgroundSearch=key===this.countKey && !this.retryWrites;this.searching=true;this.inFlightKey=key;this.inFlightPositionRevision=this.positionRevision;this.inFlightRecords=records;this.dirty=false;this.queued=false;if(this.searchError)this.notice='';this.searchError='';this.updateControls();if(more)this.makeItems();this.renderWindow();
-      try{let result=await RCSMessages.search({...parameters,limit:records?500:1,offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});const fetched=[...(result.records || [])];while(records && !more && result.hasMore && fetched.length<wanted && (result.records || []).length){if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}result=await RCSMessages.search({...parameters,limit:Math.min(500,wanted-fetched.length),offset:fetched.length});fetched.push(...result.records || []);}if(records && !more)result={...result,records:[...new Map(fetched.map(record=>[record.roomId+'\0'+record.id,record])).values()]};if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;
+      try{
+        let result=await RCSMessages.search({...parameters,limit:records?500:1,offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});
+        if(records && !more){
+          const fetched=new Map();
+          let offset=0;
+          for(;;){
+            const page=result.records || [];
+            for(const record of page)fetched.set(record.roomId+'\0'+record.id,record);
+            offset+=page.length;
+            if(!result.hasMore || offset>=wanted || !page.length)break;
+            if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;
+            if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}
+            result=await RCSMessages.search({...parameters,limit:Math.min(500,wanted-offset),offset});
+          }
+          result={...result,records:[...fetched.values()]};
+        }
+        if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;
         if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}if(result.owner)this.setOwner(result.owner);this.savedTotal=result.total || 0;this.savedComplete=result.coverage?.complete===true;this.savedRooms=Array.isArray(result.matchedRooms)?result.matchedRooms.length:Number(result.matchedRooms) || new Set((result.records || []).map(record=>record.roomId)).size;this.countKey=key;this.savedMediaCounts=result.mediaCounts || null;this.mediaCountKey=result.mediaCounts?key:'';this.availableMediaTypes=new Set(['image','gif','link',...(result.availableMediaTypes || [])]);this.failedKey='';this.savingError=result.savingError || '';this.retryWrites=false;this.importing=Boolean(result.importing);this.cacheProgress=result.cacheProgress;this.cacheError=result.cacheError || '';this.savingPending=Boolean(result.savingPending);this.notice=result.savingError?'Some messages could not be saved':'';
         const viewport=preserveViewport && positionRevision===this.positionRevision?(this.pendingResumeViewport || this.captureViewport()):null;
-        if(records){this.savedHits=more?[...this.savedHits,...result.records || []]:result.records || [];this.senderChoicesCache=null;this.hasMore=Boolean(result.hasMore);this.appliedKey=key;}this.makeItems();this.updateControls();this.renderWindow();if(viewport)this.restoreViewport(viewport);
+        if(records){
+          const page=result.records || [];
+          if(more)this.savedHits.push(...page);
+          else this.savedHits=page;
+          this.senderChoicesCache=null;this.hasMore=Boolean(result.hasMore);this.appliedKey=key;
+        }
+        this.makeItems();this.updateControls();this.renderWindow();if(viewport)this.restoreViewport(viewport);
       }catch(error){if(generation===this.generation && !this.destroyed && JSON.stringify(this.parameters())===key){this.pendingNavigation='';this.contextInvalidated ||= error.code==='RCS_CONTEXT_INVALIDATED';this.failedKey=key;this.searchError=this.notice=error.message || 'Saved messages unavailable';this.updateControls();}}
       finally{if(generation===this.generation){this.searching=false;this.loadingMore=false;this.updateControls();const nextKey=JSON.stringify(this.parameters()),needsRecords=this.scope!=='people' && nextKey!==this.appliedKey;if(this.queued || this.dirty || nextKey!==key || needsRecords && !records){this.queued=false;if(nextKey!==key || needsRecords && !records)this.searchSaved();else this.scheduleSavedRefresh();}else{this.makeItems();this.renderWindow();}if(this.pendingNavigation && !this.queryPending && !this.queued && !this.searching && this.appliedKey===JSON.stringify(this.parameters())){const action=this.pendingNavigation;this.pendingNavigation='';if(action==='Enter')this.activateFirst();else this.move(action==='ArrowDown'?1:-1);}}}
     }
@@ -451,7 +473,50 @@
     async setOwner(owner){if(this.owner===owner)return;this.previewTried=new Set();this.previewResults=new Map();this.previewQueue=new Set();if(this.owner){this.tabStates={};this.chatType=this.filter='all';this.sort='newest';this.queryState.clear();this.dates={from:'',to:''};}this.owner=owner;this.recent=[];const generation=this.generation;try{const key='rcs-unified-recent:'+owner,result=await globalThis.chrome?.storage?.local?.get(key);if(!this.destroyed && generation===this.generation && this.owner===owner){this.recent=Array.isArray(result?.[key])?result[key].filter(value=>typeof value==='string').slice(0,5):[];if(!this.queryPending){this.makeItems();this.renderWindow();}}}catch{}}
     saveRecent(){const query=this.input.value.trim();if(!query || !this.owner)return;this.recent=[query,...this.recent.filter(value=>value!==query)].slice(0,5);this.writeRecent();}
     writeRecent(){if(this.owner)globalThis.chrome?.storage?.local?.set({['rcs-unified-recent:'+this.owner]:this.recent}).catch?.(()=>{});}
-    setItems(items){let offset=0,dayIndex=-1,lastMessageIndex=-1;const context=JSON.stringify([this.queryValue(),this.sort,this.snippetMax || 60]);const next=items.map((item,index)=>{if(item.kind==='day')dayIndex=index;if(item.kind==='message')lastMessageIndex++;let details;if(item.kind==='chat'){const r=item.record,preview=this.chatPreview(r);details=[r.name,r.avatar,r.timestamp,r.lastSeq,r.accountUnavailable,r.accountState,r.historicalName,r.membership,r.type,unread(r),preview?.text,preview?.stale,preview?.authorSelf,preview?.author,preview?.attachmentType,preview?.attachmentPreview,preview?.attachmentMime,preview?.attachmentWidth,preview?.attachmentHeight,this.summaries.get(r.id)?.timestamp,this.previewResults?.get(r.id)];}else if(item.kind==='message'){const r=item.record;details=[r.text,r.attachmentType,r.attachmentMime,r.attachmentPreview,r.attachmentWidth,r.attachmentHeight,r.timestamp,r.authorSelf,r.author,r.avatar,item.chat.name,item.chat.avatar,item.chat.type,item.chat.participantIds?.length,item.chat.participants?.length,item.chat.accountUnavailable,item.chat.accountState,item.chat.historicalName,r.authorUnavailable,r.authorHistorical];}else if(item.kind==='value'){const r=item.record,c=r.chat,preview=c?this.chatPreview(c):item.preview;details=[r.name,r.avatar,c?.timestamp,c?.membership,c?.accountUnavailable,c?.accountState,c?.historicalName,preview?.text,preview?.stale,preview?.groupName,preview?.authorSelf,preview?.author,preview?.attachmentType,preview?.attachmentPreview,preview?.attachmentMime,preview?.attachmentWidth,preview?.attachmentHeight];}else if(item.kind==='loading-more'){details=['loading-more'];}else details=[item.text,item.query,item.record?.name,item.record?.avatar];const value={...item,offset,dayIndex,lastMessageIndex,renderKey:context+JSON.stringify([item.key,item.kind,details])};if(item.kind==='message')value.height=this.messageHeights.get(value.renderKey) || this.keyHeights?.get(item.key) || value.height;offset+=value.height;return value;});const prev=this.items;let same=this.itemsStamp==='valid' && prev?.length===next.length;if(same)for(let i=0;i<next.length;i++)if(next[i].renderKey!==prev[i].renderKey || next[i].height!==prev[i].height || (next[i].kind==='loading-more' && next[i].text!==prev[i].text)){same=false;break;}if(same)return;
+    setItems(items){
+      let offset=0,dayIndex=-1,lastMessageIndex=-1;
+      const context=JSON.stringify([this.queryValue(),this.sort,this.snippetMax || 60]);
+      const next=items.map((item,index)=>{
+        if(item.kind==='day')dayIndex=index;
+        if(item.kind==='message')lastMessageIndex++;
+        const r=item.record,value={...item,offset,dayIndex,lastMessageIndex};
+        let details;
+        if(item.kind==='chat'){
+          const preview=this.chatPreview(r);
+          details=[r.name,r.avatar,r.timestamp,r.lastSeq,r.accountUnavailable,r.accountState,r.historicalName,r.membership,r.type,unread(r),preview?.text,preview?.stale,preview?.authorSelf,preview?.author,preview?.attachmentType,preview?.attachmentPreview,preview?.attachmentMime,preview?.attachmentWidth,preview?.attachmentHeight,this.summaries.get(r.id)?.timestamp,this.previewResults?.get(r.id)];
+        }else if(item.kind==='message'){
+          // Compare the payload directly so every row key stays small even for a long body or attachment URL.
+          const previous=this.itemsByKey?.get(item.key),payload=previous?.messagePayload;
+          if(payload && payload.text===r.text && payload.preview===r.attachmentPreview){
+            payload.text=r.text;
+            payload.preview=r.attachmentPreview;
+            value.messagePayload=payload;
+          }else{
+            this.messagePayloadRevision=(this.messagePayloadRevision || 0)+1;
+            value.messagePayload={text:r.text,preview:r.attachmentPreview,revision:this.messagePayloadRevision};
+          }
+          details=[value.messagePayload.revision,r.attachmentType,r.attachmentMime,r.attachmentWidth,r.attachmentHeight,r.timestamp,r.authorSelf,r.author,r.avatar,item.chat.name,item.chat.avatar,item.chat.type,item.chat.participantIds?.length,item.chat.participants?.length,item.chat.accountUnavailable,item.chat.accountState,item.chat.historicalName,r.authorUnavailable,r.authorHistorical];
+        }else if(item.kind==='value'){
+          const c=r.chat,preview=c?this.chatPreview(c):item.preview;
+          details=[r.name,r.avatar,c?.timestamp,c?.membership,c?.accountUnavailable,c?.accountState,c?.historicalName,preview?.text,preview?.stale,preview?.groupName,preview?.authorSelf,preview?.author,preview?.attachmentType,preview?.attachmentPreview,preview?.attachmentMime,preview?.attachmentWidth,preview?.attachmentHeight];
+        }else if(item.kind==='loading-more')details=['loading-more'];
+        else details=[item.text,item.query,r?.name,r?.avatar];
+        value.renderKey=context+JSON.stringify([item.key,item.kind,details]);
+        if(item.kind==='message')value.height=this.messageHeights.get(value.renderKey) || this.keyHeights?.get(item.key) || value.height;
+        offset+=value.height;
+        return value;
+      });
+      const prev=this.items;
+      let same=this.itemsStamp==='valid' && prev?.length===next.length;
+      if(same)for(let i=0;i<next.length;i++){
+        if(next[i].renderKey!==prev[i].renderKey || next[i].height!==prev[i].height || (next[i].kind==='loading-more' && next[i].text!==prev[i].text)){
+          same=false;
+          break;
+        }
+        // Keep the virtual item and hit list on the same refreshed record.
+        if(next[i].kind==='message')prev[i].record=next[i].record;
+      }
+      if(same)return;
       // Every rebuild keeps the row the reader is looking at in place. Global search adds conversations and messages,
       // summaries and opened rooms re-key rows, and a refreshed search inserts hits: drawn at the old scroll offset,
       // anything added, removed or re-sized above the viewport moved the whole list (only the saved-search refresh

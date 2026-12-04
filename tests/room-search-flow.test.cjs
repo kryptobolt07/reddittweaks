@@ -172,3 +172,20 @@ test('reopening room search reloads durable-only messages while preserving live 
   assert.deepEqual(previews(),expected);
   assert.ok(reads>initialReads);
 });
+test('a released room can fall back to native history when its saved read fails',async t=>{
+  const p=setup(t),roomId=p.api.active.id;
+  const row={id:'$past',roomId,author:'alex_morgan',sender:'@alex:reddit.com',text:'kettle from confirmed history',timestamp:'2026-10-14T09:00:00.000Z'};
+  let fail=false,historyReads=0;
+  const native=[row];native.historyMeta={complete:true,dateComplete:true};
+  p.w.RCSMessages={room:async()=>{if(fail)throw Error('Synthetic store unavailable');return {records:[row]};}};
+  p.w.RCSData.request=method=>({promise:method==='history'?(historyReads++,Promise.resolve(native)):new Promise(()=>{}),cancel(){}});
+  p.w.document.dispatchEvent(new p.w.CustomEvent('rcs-history-changed',{detail:JSON.stringify({roomId,complete:true,records:[row]})}));
+  await p.search('kettle');
+  assert.match(p.root.querySelector('.result')?.textContent || '',/kettle from confirmed history/);
+  assert.equal(historyReads,0);
+  p.root.querySelector('.room-search-back').click();
+  fail=true;
+  await p.search('kettle');
+  assert.equal(historyReads,1);
+  assert.match(p.root.querySelector('.result')?.textContent || '',/kettle from confirmed history/);
+});

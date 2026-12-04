@@ -446,7 +446,7 @@
     return order.map(({index})=>hits[index]);
   }
   class MessageIndex {
-    constructor(limit = 5000,onEvict=()=>{}) { this.limit = limit; this.rooms = new Map();this.redacted=new Map();this.onEvict=onEvict; }
+    constructor(limit = 5000,onEvict=()=>{}) { this.limit = limit; this.rooms = new Map();this.redacted=new Map();this.released=new Set();this.onEvict=onEvict; }
     upsert(room, messages,{dom=false,authoritative=false,redacted=[],saved=false}={}) {
       const accepted=message=>!message.id?.startsWith('~') && !(dom && message.provisional);
       // Re-insert on every upsert so Map order is least-recently-used: the room on screen is never the one evicted.
@@ -485,9 +485,6 @@
         const preserveBody=dom && previous?.authoritative;
         const author=authorSelf ? 'You' : identity.author || message.author || (sameSender ? previous?.author : '') || '';
         const avatar=message.avatar || (sameSender ? previous?.avatar : '') || speaker?.avatar || '';
-        // Only records that can be reconstructed from storage are released
-        // with a closed search. A subsequent native update keeps the record.
-        const provenance=saved && (!previous || previous.authoritative==='saved')?'saved':Boolean(authoritative || previous?.authoritative);
         const record={...previous,...message,
           ...(saved && message.roomId===room?{roomId:room}:{}),
           text:preserveBody || previous?.text===message.text ? previous.text : message.text,
@@ -496,19 +493,31 @@
           authorUnavailable:message.authorUnavailable ?? identity.authorUnavailable ?? (sameSender ? previous?.authorUnavailable : undefined),
           sender:speaker?.sender || message.sender || previous?.sender,thread:message.thread ?? previous?.thread,
           avatar:avatar===speaker?.avatar?speaker.avatar:avatar,
-          timestamp:preserveBody ? previous.timestamp : message.timestamp || previous?.timestamp || '',
-          authoritative:provenance};
+          timestamp:preserveBody ? previous.timestamp : message.timestamp || previous?.timestamp || ''};
+        // A committed room snapshot can replace an identical native mirror.
+        // Keep rows whose native facts still differ or include unsaved context.
+        const storedCopy=saved && (!previous || previous.authoritative==='saved' && !previous.roomId);
+        const confirmed=saved && message.roomId===room && previous && sameSavedMessage(previous,message) && sameSavedMessage(record,message);
+        const unchanged=previous?.authoritative==='saved' && previous.roomId===room && sameSavedMessage(record,previous);
+        record.authoritative=storedCopy || confirmed || unchanged ? 'saved' : Boolean(authoritative || previous?.authoritative);
         index.set(message.id,record);
       }
+      if(saved)this.released.delete(room);
       while (index.size > this.limit) index.delete(index.keys().next().value);
       // Keep no more than 20 conversations in memory.
       while (this.rooms.size > 20) {
-        const oldest=this.rooms.keys().next().value;this.rooms.delete(oldest);this.redacted.delete(oldest);this.speakers?.delete(oldest);this.onEvict(oldest);
+        this.drop(this.rooms.keys().next().value);
       }
     }
     releaseSaved(room){
       const records=this.rooms.get(room);
-      if(records)for(const [id,record] of records)if(record.authoritative==='saved')records.delete(id);
+      if(!records)return;
+      const size=records.size;
+      for(const [id,record] of records)if(record.authoritative==='saved')records.delete(id);
+      if(records.size!==size)this.released.add(room);
+    }
+    drop(room){
+      this.rooms.delete(room);this.redacted.delete(room);this.speakers?.delete(room);this.released.delete(room);this.onEvict(room);
     }
     search(room, query,dates={},options={}) {
       const match=prepareQuery(query,{...options,dates});
@@ -521,8 +530,20 @@
       this.upsert(room,messages,{authoritative:true,redacted:metadata.redacted || []});
       const ids=new Set(messages.filter(message=>message.id && message.text).map(message=>message.id));
       for(const id of this.rooms.get(room).keys())if(!ids.has(id))this.rooms.get(room).delete(id);
+      this.released.delete(room);
     }
-    clear() { this.rooms.clear();this.redacted.clear();this.speakers?.clear(); }
+    clear() { this.rooms.clear();this.redacted.clear();this.speakers?.clear();this.released.clear(); }
+  }
+  const savedMessageStrings=['text','author','sender','avatar','timestamp','attachmentType','attachmentMime','attachmentPreview'];
+  const savedMessageFlags=['authorSelf','authorHistorical','authorUnavailable','thread'];
+  function sameSavedMessage(first,second){
+    return savedMessageStrings.every(key=>(first[key] || '')===(second[key] || '')) &&
+      savedMessageFlags.every(key=>Boolean(first[key])===Boolean(second[key])) &&
+      (first.attachmentWidth || 0)===(second.attachmentWidth || 0) &&
+      (first.attachmentHeight || 0)===(second.attachmentHeight || 0) &&
+      (!first.threadRoot || first.threadRoot===second.threadRoot) &&
+      (first.authorAliases?.length || 0)===(second.authorAliases?.length || 0) &&
+      (first.authorAliases || []).every((alias,i)=>alias===second.authorAliases[i]);
   }
   // One list of search tips for every search box, cut down to the fields that box supports.
   // Each tip: the syntax, what it does and an example that can be put into the box.

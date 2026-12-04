@@ -59,9 +59,10 @@ Every record is scoped by integer account ordinal `a` (and per-account room ordi
 ## Search Engine & Query Plan
 
 - `RCSCore.compilePlan()` compiles a parsed query once into guaranteed-superset prefilters (`requiredNeedles` sorted longest-first, unconditional `timeRange`, `requiredMediaMask`, `fromMode`, `anySenders`, `roomPruneSenders`) plus zero-allocation pre-folded evaluators matching `RCSCore.prepareQuery()`.
-- On first query after worker wake, the worker builds a per-owner column projection (`Float64Array t`, `Uint32Array room`, `Uint32Array senderIdx`, `Uint8Array flags`, `folded[]`, `ids[]`) in bounded 5,000-row primary-key `getAll` batches, sorted descending by `t` for O(log N) date-window binary search.
-- Subsequent writes patch the projection in place. Only the returned page (≤500 records) is fetched by primary key from `msgs`.
-- Single-room reads (`room()` and cold single-room `search()`) read only that room's `[a, n]` key range without building a full-account projection.
+- On first query after worker wake, the worker builds a per-owner column projection (`Float64Array t`, `Uint32Array room`, `Uint32Array senderIdx`, `Uint8Array flags`, `folded[]`, `ids[]`) in 256-row primary-key `getAll` batches, sorted descending by `t` for O(log N) date-window binary search.
+- Subsequent writes patch the projection in place. Only the returned page (≤500 records) is fetched by primary key from `msgs`. Persistent accounts with an estimate above 24 MiB (stored bytes plus 100 bytes per message for column and lookup overhead) scan storage in 256-row batches. A write that crosses the estimate releases the warm projection.
+- The storage scan keeps room metadata, a cache of up to 1,024 senders between batches, and compact ranking keys through `offset + limit` (up to 1,000,500 keys at the API limit). It fetches full records for the requested page only. Deep pages can still use more ranking memory, and large histories trade repeated storage scans for lower worker memory. Certified counts can stop at the requested threshold.
+- Single-room reads (`room()` and cold single-room `search()`) read only that room's `[a, n]` key range. The storage scan returns the same counts, media filters, coverage, ordering and pages as the projection. Synthetic differential coverage exercises date and sender aliases, media, relevance, ties, grouped pagination, and redaction across batches.
 
 ## Migration from `rcs-messages-v1`
 
@@ -110,5 +111,9 @@ Room snapshots group unknown sender lookups by 256-record batch and keep up to 1
 ## Resource handling (2026-12-04)
 
 Native snapshot comparison uses weak references to event objects. Dropped native history can be collected, while a retained native event still participates in unchanged-timeline detection. The clear history baseline uses the same weak representation. The message-account registry keeps a warm projection only for the last account searched across the worker. An ongoing search can finish with its own projection. If it finishes after a search of another account starts, its projection is released once its callers finish. Durable search results and identity boundaries continue to come from the same per-account stores. The synthetic account test switches searches and checks both eviction and result preservation.
+
+Closing the last search for a room releases messages that a committed room read can reconstruct, including native records whose searchable and display fields agree with the saved record. Native-only or differing records stay searchable. Reopening reloads saved messages, and a failed saved read lets the normal native history path re-verify coverage. Active room search still keeps the full room history available for exact results.
+
+Global saved results keep compact render revisions for bodies and attachment URLs. Appending a page extends the hit list in place, and refreshing uses one deduplication map. The ordered prefix remains available for backscroll. Refresh revalidates each loaded page so edits, deletions, and insertions can move rows across page boundaries.
 
 A cold global search still constructs a full projection, and the open-room index still supports the full locally available history. Paging these paths needs a saved-history query path that also preserves live-only records and exact coverage.
