@@ -77,6 +77,23 @@ test('scrolling and page churn scan at most every 300 ms',async t=>{
  for(let i=0;i<20;i++){s.W.dispatchEvent(new s.W.Event('scroll'));s.m.schedule();await new Promise(r=>setTimeout(r,15));}
  await new Promise(r=>setTimeout(r,350));assert.ok(scans>=1 && scans<=3,'scans '+scans);
 });
+test('browsing checks use the registered cards and re-read facts only when a card changes',async t=>{
+ const s=await setup(t,{html:postCard(),observe:true}),doc=s.W.document,card=doc.querySelector('shreddit-post');
+ let sweeps=0,bodyReads=0;
+ const documentQuery=doc.querySelectorAll.bind(doc),cardQuery=card.querySelectorAll.bind(card);
+ doc.querySelectorAll=selector=>{if(selector==='shreddit-post,shreddit-profile-comment,shreddit-comment')sweeps++;return documentQuery(selector);};
+ card.querySelectorAll=selector=>{if(selector.includes('slot="text-body"'))bodyReads++;return cardQuery(selector);};
+ await s.m.scan();await s.m.scan();
+ assert.equal(bodyReads,0);
+ doc.querySelector('main').insertAdjacentHTML('beforeend',postCard('new','Example','AUTOMOD_FILTERED'));
+ card.setAttribute('item-state','AUTOMOD_FILTERED');
+ await Promise.resolve();await s.m.scan();
+ assert.deepEqual(records(s).filter(r=>r.state==='removed-auto').map(r=>r.fullname),['t3_post1','t3_new']);
+ assert.equal(bodyReads,2,'the changed card needed the body and preview queries once');
+ card.remove();await Promise.resolve();await s.m.scan();
+ assert.equal(s.m.observedRefs.size,1);
+ assert.equal(sweeps,0);
+});
 test('your own fresh comment (self-reply credit) is queued for follow-up checks',async t=>{
  const s=await setup(t,{html:''});s.m.noteOwnItem({fullname:'t1_fresh',created:1800000000});await new Promise(r=>setTimeout(r,5));
  const q=s.calls.find(c=>c.action==='enqueue');assert.equal(q.items[0].fullname,'t1_fresh');assert.equal(q.owner,'t2_self');

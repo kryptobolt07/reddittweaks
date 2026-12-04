@@ -12,6 +12,7 @@
  const bridge=(params,signal)=>{const read=globalThis.RTPostDiscovery?.redditRead;if(!read)return Promise.reject(Error('Refresh this Reddit tab to connect removal checks.'));return read(params,signal);};
  const REFUSED=/HTTP (?:403|429)|rate.?limit|blocked|challenge|humanity/i;
  const cards='shreddit-post,shreddit-profile-comment,shreddit-comment';
+ const observedAttributes=['user-logged-in','logged-in-user-id','author','author-id','author-name','id','comment-id','thingid','created-timestamp','comment-created-timestamp','ts','permalink','href','slot','post-title','subreddit-name','subreddit-type','quarantined','item-state','removed-by-category','locked','is-locked','hidden','collapsed','data-rt-recovered-text'];
  const inRemoved=card=>card.closest('[data-rt-ui="removed-feed"],[data-rt-ui="search-feed"]');
  const confirmedVisible=(p,proof)=>proof.status==='visible'?{...author(p),visibilityKnown:false,nativeRemoved:false,removed_by_category:null}:{...author(p),visibilityKnown:false};
  const restrictedSub=p=>['private','employees_only','gold_restricted'].includes(String(p?.moderation?.subredditType || '').toLowerCase()) || p?.moderation?.quarantined===true;
@@ -339,15 +340,15 @@
    this.generation=0;this.me=null;this.settings={ownRemoval:false};this.dead=false;this.observe=observe;this.queue=new Map();// fullname -> on-screen card waiting for a check; bounded to 100
    this.checker=checker || new Checker({doc,send,reddit,archive,now,identity:()=>this.identity(),settings:()=>this.settings});
    this.visible=visible || (node=>{if(doc.visibilityState==='hidden')return false;if(!node)return true;const r=node.getBoundingClientRect();return r.height>0 && r.bottom>=0 && r.top<=doc.defaultView.innerHeight+200;});
-   this.onScreen=new Set();this.observed=new WeakMap();this.observedRefs=new Map();this.observedSeq=0;this.noted=new Set(); // at most 100 fresh fullnames offered to the follow-up queue in this tab
+   this.onScreen=new Set();this.observed=new WeakMap();this.observedRefs=new Map();this.cardFacts=new WeakMap();this.observedSeq=0;this.noted=new Set(); // at most 100 fresh fullnames offered to the follow-up queue in this tab
    // Observer slots hold at most 500 own cards weakly; scan and pending queues each use at most 100 visible cards.
    this.observeCard=card=>{
-    if(!this.io || this.observed.has(card) || !card.isConnected || inRemoved(card))return;
+    if(this.observed.has(card) || !card.isConnected || inRemoved(card))return false;
     const name=card.getAttribute('author'),id=card.getAttribute('author-id');
-    if(id && id.toLowerCase()!==this.me?.owner || name && name.toLowerCase()!==this.me?.username.toLowerCase())return;
-    if(!this.me || !id && !name && !N.item(card,this.me))return;
+    if(id && id.toLowerCase()!==this.me?.owner || name && name.toLowerCase()!==this.me?.username.toLowerCase())return false;
+    if(!this.me || !id && !name && !this.readCard(card,this.me))return false;
     if(this.observedRefs.size>=500){const [old,ref]=this.observedRefs.entries().next().value;const node=ref.deref();if(node)this.unobserveCard(node);else this.observedRefs.delete(old);}
-    const index=++this.observedSeq;this.observed.set(card,index);this.observedRefs.set(index,new WeakRef(card));this.io.observe(card);
+    const index=++this.observedSeq;this.observed.set(card,index);this.observedRefs.set(index,new WeakRef(card));this.io?.observe(card);return true;
    };
    // At most one scan per 300 ms: Reddit mutates the page and the reader scrolls on every frame (measured 2026-11-19).
    this.schedule=()=>{
@@ -365,9 +366,12 @@
      if(target?.closest('[data-rt-own-removal]') || r.type==='childList' && [...r.addedNodes,...r.removedNodes].every(node=>node.nodeType===1 && node.matches('[data-rt-own-removal]')))continue;
      if(target?.matches('shreddit-app') && r.type==='attributes'){changed=true;continue;}
      const card=target?.closest(cards);
-     if(card && !this.observed.has(card)){this.observeCard(card);changed=true;}
-     else if(card && this.onScreen.has(card))changed=true;
-     for(const node of r.addedNodes){if(node.nodeType!==1 || node.matches('[data-rt-own-removal]'))continue;this.visitCards(node,c=>this.observeCard(c));}
+     if(card){
+      this.cardFacts.delete(card);
+      if(!this.observed.has(card))changed=this.observeCard(card) || changed;
+      else if(!this.io || this.onScreen.has(card))changed=true;
+     }
+     for(const node of r.addedNodes){if(node.nodeType!==1 || node.matches('[data-rt-own-removal]'))continue;this.visitCards(node,c=>{changed=this.observeCard(c) || changed;});}
      for(const node of r.removedNodes){if(node.nodeType!==1 || node.isConnected)continue;this.visitCards(node,c=>this.unobserveCard(c));}
     }
     if(changed || !this.me)this.schedule();
@@ -380,11 +384,32 @@
   }
   unobserveCard(card){
    if(!this.observed.has(card))return;
-   this.io?.unobserve(card);this.onScreen.delete(card);this.observedRefs.delete(this.observed.get(card));this.observed.delete(card);
+   this.io?.unobserve(card);this.onScreen.delete(card);this.observedRefs.delete(this.observed.get(card));this.observed.delete(card);this.cardFacts.delete(card);
   }
   resetObserved(){
-   this.io?.disconnect();this.onScreen.clear();this.observed=new WeakMap();this.observedRefs.clear();
-   if(this.io && this.me)this.visitCards(this.doc,this.observeCard);
+   this.io?.disconnect();this.onScreen.clear();this.observed=new WeakMap();this.cardFacts=new WeakMap();this.observedRefs.clear();
+   if(this.watching && this.observe && this.me)this.visitCards(this.doc,this.observeCard);
+  }
+  readCard(card,me){
+   if(this.observe && this.cardFacts.has(card))return this.cardFacts.get(card);
+   const item=N.item(card,me);
+   let facts=null;
+   if(item){
+    const {fullname,kind,created,subreddit,permalink,moderation:{category,nativeRemoved,locked,subredditType,quarantined,visibilityKnown}}=item;
+    facts={fullname,kind,created,subreddit,permalink,sig:sigOf(item),settled:authorVerdict(item),moderation:{category,nativeRemoved,locked,subredditType,quarantined,visibilityKnown}};
+   }
+   if(this.observe && (facts || this.observed.has(card)))this.cardFacts.set(card,facts);
+   return facts;
+  }
+  *candidateCards(){
+   if(this.io){yield* this.onScreen;return;}
+   if(!this.observe){yield* this.doc.querySelectorAll(cards);return;}
+   for(const [key,ref] of this.observedRefs){
+    const card=ref.deref();
+    if(card?.isConnected)yield card;
+    else if(card)this.unobserveCard(card);
+    else this.observedRefs.delete(key);
+   }
   }
   clearBadges(){if(!this.badged)return;for(const n of this.doc.querySelectorAll('[data-rt-own-removal]'))n.remove();this.badged=false;}
   // Who is signed in, as Reddit's page shows it; kept for the route and account and re-read at most every 2 s.
@@ -396,9 +421,9 @@
   // Watching costs nothing while the setting is off: no observers, listeners or timers.
   watch(on){
    if(this.watching===on)return;this.watching=on;const w=this.doc.defaultView,hadObserver=Boolean(this.io);
-   if(this.observe){if(on)this.observer.observe(this.doc.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id','src','author','author-id','author-name','item-state','removed-by-category','locked','is-locked','hidden','collapsed']});else this.observer.disconnect();}
+   if(this.observe){if(on)this.observer.observe(this.doc.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:observedAttributes});else this.observer.disconnect();}
    if(!on){if(this.queued>0)w.cancelAnimationFrame(this.queued);this.queued=0;if(this.scanTimer){w.clearTimeout(this.scanTimer);this.scanTimer=0;}this.io?.disconnect();this.io=null;this.resetObserved();this.queue.clear();this.pausedUntil=0;}
-   else if(typeof w.IntersectionObserver==='function')this.io=new w.IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting && this.onScreen.size<100 && e.target.isConnected)this.onScreen.add(e.target);else this.onScreen.delete(e.target);}this.schedule();},{rootMargin:'0px'});
+   else if(this.observe && typeof w.IntersectionObserver==='function')this.io=new w.IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting && this.onScreen.size<100 && e.target.isConnected && this.observed.has(e.target))this.onScreen.add(e.target);else this.onScreen.delete(e.target);}this.schedule();},{rootMargin:'0px'});
    for(const event of [...((on?this.io:hadObserver)?[]:['scroll','resize']),'popstate','pageshow','visibilitychange','rt-route-change'])w[on?'addEventListener':'removeEventListener'](event,this.schedule,{passive:true});
   }
   async configure(cfg){
@@ -434,8 +459,11 @@
    const followUps=R.checkEnabled(this.settings,'removalFollowUps'),t=this.now(),fresh=p=>p.created>0 && t-p.created*1000<10*MINUTE && p.created*1000<=t+5000;
    const hosts=new Map(),observations=new Map(),strength=p=>p.moderation.category?3:p.moderation.nativeRemoved?2:p.moderation.visibilityKnown?1:0;
    // Cards in the Removed views carry that view's own icon and checks.
-   for(const card of [...(this.io?this.onScreen:this.doc.querySelectorAll(cards))].filter(n=>n.isConnected && !inRemoved(n) && (this.io || this.visible(n))).slice(0,100)){
-    const p=N.item(card,me);if(!p || !browsing && !showStatus && (!followUps || this.noted.has(p.fullname) || !fresh(p)))continue;if(!hosts.has(p.fullname))hosts.set(p.fullname,[]);hosts.get(p.fullname).push(card);
+   let visibleCount=0;
+   for(const card of this.candidateCards()){
+    if(!card.isConnected || inRemoved(card) || !this.io && !this.visible(card))continue;
+    if(visibleCount++>=100)break;
+    const p=this.readCard(card,me);if(!p || !browsing && !showStatus && (!followUps || this.noted.has(p.fullname) || !fresh(p)))continue;if(!hosts.has(p.fullname))hosts.set(p.fullname,[]);hosts.get(p.fullname).push(card);
     const previous=observations.get(p.fullname);if(!previous || strength(p)>strength(previous))observations.set(p.fullname,p);
    }
    const missing=[...observations.keys()].filter(id=>!this.known.has(id));
@@ -443,16 +471,16 @@
    while(this.known.size>500)this.known.delete(this.known.keys().next().value);
    const settle=[],newItems=[];
    for(const p of observations.values()){
-    const stored=this.known.get(p.fullname),settled=authorVerdict(p),needsApproval=stored?.state?.startsWith('removed-') && settled?.state==='visible';let shown=stored;
-    if(stored?.state==='deleted'){for(const host of hosts.get(p.fullname)){this.paint(host,stored);this.unobserveCard(host);}continue;}
+    const stored=this.known.get(p.fullname),settled=p.settled,needsApproval=stored?.state?.startsWith('removed-') && settled?.state==='visible';let shown=stored;
+    if(stored?.state==='deleted'){for(const host of hosts.get(p.fullname)){this.paint(host,stored);if(this.io)this.unobserveCard(host);}continue;}
     // Author-view facts need no request: record them when new, changed or older than 10 minutes.
     if(settled){const rec=record(p,settled,'author',t);shown=needsApproval?stored:rec;if(browsing && shown===rec && (!stored || stored.state!==rec.state || R.screenStale(stored,t) && settled.state!=='unknown')){settle.push(rec);this.known.set(p.fullname,{...stored,...rec});}}
     for(const host of hosts.get(p.fullname))this.paint(host,shown);
     if(followUps && !stored && newItems.length<25 && !this.noted.has(p.fullname) && fresh(p) && !restrictedSub(p) && settled?.state!=='deleted')newItems.push({fullname:p.fullname,created:p.created});
     // Due checks are driven by cards in view; changes to the author evidence can also trigger a refresh.
-    if(browsing && (!settled && p.kind==='comment' || needsApproval) && !restrictedSub(p) && !R.uncheckable(stored || p) && (!stored || R.isDue({...stored,fullname:p.fullname,created:p.created},t) || stored.sig && stored.sig!==sigOf(p))){
+    if(browsing && (!settled && p.kind==='comment' || needsApproval) && !restrictedSub(p) && !R.uncheckable(stored || p) && (!stored || R.isDue({...stored,fullname:p.fullname,created:p.created},t) || stored.sig && stored.sig!==p.sig)){
      const {fullname,kind,created,subreddit,permalink,moderation:{category,nativeRemoved,locked,subredditType,quarantined}}=p;
-     this.queue.set(fullname,{p:{fullname,kind,created,subreddit,permalink,knownState:stored?.state,sig:sigOf(p),moderation:{category,nativeRemoved,locked,subredditType,quarantined}},
+     this.queue.set(fullname,{p:{fullname,kind,created,subreddit,permalink,knownState:stored?.state,sig:p.sig,moderation:{category,nativeRemoved,locked,subredditType,quarantined}},
       hosts:hosts.get(fullname).map(node=>new WeakRef(node))});while(this.queue.size>100)this.queue.delete(this.queue.keys().next().value);
     }
    }
@@ -478,14 +506,14 @@
      if(recent.length>=2 && this.visitorTried!==this.route()){
       this.visitorTried=this.route();const page=await this.checker.visitorPage(signal);if(!this.current(me,generation))return;
       const listed=new Set((page?.items || []).map(i=>i.fullname)),records=[];
-      for(const [id,e] of recent)if(listed.has(id) && !String(e.p.knownState || '').startsWith('removed-')){const rec=record(e.p,{state:'visible',confidence:'verified',why:'',flags:[]},'visitor',this.now());records.push(rec);this.queue.delete(id);this.known.set(id,rec);for(const ref of e.hosts){const host=ref.deref();if(host?.isConnected){this.paint(host,rec);this.unobserveCard(host);}}}
+      for(const [id,e] of recent)if(listed.has(id) && !String(e.p.knownState || '').startsWith('removed-')){const rec=record(e.p,{state:'visible',confidence:'verified',why:'',flags:[]},'visitor',this.now());records.push(rec);this.queue.delete(id);this.known.set(id,rec);for(const ref of e.hosts){const host=ref.deref();if(host?.isConnected){this.paint(host,rec);if(this.io)this.unobserveCard(host);}}}
       if(records.length)await this.send({action:'record',...me,records}).catch(()=>{});
       continue;
      }
      const [id,e]=ready[0];this.queue.delete(id);
      const result=await this.checker.checkItem(e.p,{signal});if(!this.current(me,generation))return;
      if(result.denied){if(['busy'].includes(result.denied.reason)){this.queue.set(id,e);await this.checker.delay(2000,signal);continue;}if(result.denied.retryAt)this.pausedUntil=result.denied.retryAt;break;}
-     const rec=result.record;if(rec.state!=='unknown'){this.known.set(id,{...this.known.get(id),...rec});for(const ref of e.hosts){const host=ref.deref();if(host?.isConnected){this.paint(host,rec);this.unobserveCard(host);}}}
+     const rec=result.record;if(rec.state!=='unknown'){this.known.set(id,{...this.known.get(id),...rec});for(const ref of e.hosts){const host=ref.deref();if(host?.isConnected){this.paint(host,rec);if(this.io)this.unobserveCard(host);}}}
      if(result.refused)break;
      await this.checker.delay(this.gapMs,signal);
     }

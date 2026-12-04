@@ -1,5 +1,16 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');
-function setup({limit=5000,now=()=>1800000000000}={}){const data={},storage={async get(key){return {[key]:structuredClone(data[key])};},async set(value){Object.assign(data,structuredClone(value));},async remove(key){delete data[key];}};const c=vm.createContext({Date,URL,Map,Set,Promise});for(const f of ['post-model.js','removal-model.js','removal-store.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);return {store:c.RTRemovalStore.create({storage,now,limit}),data};}
+function setup({limit=5000,now=()=>1800000000000}={}){
+ const data={},writes=[];let failNext=false;
+ const storage={
+  async get(key){const keys=key===null?Object.keys(data):[key].flat();return Object.fromEntries(keys.map(k=>[k,structuredClone(data[k])]));},
+  async set(value){if(failNext){failNext=false;throw Error('Storage write failed');}writes.push(Object.keys(value));Object.assign(data,structuredClone(value));},
+  async remove(key){for(const k of [key].flat())delete data[k];}
+ };
+ const c=vm.createContext({Date,URL,Map,Set,Promise});
+ for(const f of ['post-model.js','removal-model.js','removal-store.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);
+ const restart=()=>c.RTRemovalStore.create({storage,now,limit});
+ return {store:restart(),restart,data,writes,failWrite:()=>{failNext=true;}};
+}
 const record=(state='unknown',checkedAt=1799999000000,extra={})=>({fullname:'t1_19gsnavtu46ip',state,confidence:state==='unknown'?'unknown':'verified',why:'Native evidence',flags:[],permalink:'/r/Alpha/comments/post1/title/19gsnavtu46ip/',checkedAt,...extra});
 const report=(records,extra={})=>({owner:'t2_self',username:'Example',records,...extra});
 test('monitor storage keeps bounded metadata only, account scoped, with no body or credential persistence',async()=>{
@@ -64,6 +75,39 @@ test('migration keeps states, signed-out results and the saved list in one item 
  assert.equal(a.unread,1);assert.ok(a.since>0,'migrated data is the baseline');assert.equal(data['rt-removal-proofs-v1:t2_self'],undefined);assert.ok(data['rt-removal-list-v1:t2_self'],'the display cache stays');
  assert.equal(JSON.stringify(data['rt-removal-v1:t2_self']).includes('Body text'),false);
  assert.deepEqual(Object.keys(await store.readProofs('t2_self','Example')).sort(),['t1_a','t1_b','t3_c']);
+});
+test('stored verdicts upgrade atomically; checks update one shard and seen updates only metadata',async()=>{
+ const {store,restart,data,writes,failWrite}=setup(),owner='t2_self',username='Example',at=1799999000000;
+ const key='rt-removal-v1:'+owner,id='t1_a';
+ data[key]={v:2,username,since:at,items:{[id]:record('visible',at,{fullname:id}),t1_b:record('visible',at,{fullname:'t1_b'})},changes:[]};
+ failWrite();
+ await assert.rejects(store.read(owner,username),/Storage write failed/);
+ assert.equal(data[key].v,2);
+ let view=await store.read(owner,username);
+ assert.equal(view.since,at);assert.deepEqual(Object.keys(view.items).sort(),['t1_a','t1_b']);
+ assert.equal(data[key].items,undefined);assert.equal(data[key].v,3);
+ const shard=Object.keys(data).find(k=>k.startsWith('rt-removal-items-v1:') && data[k][id]);
+ failWrite();
+ const removed=report([record('removed-mod',at+10,{fullname:id,proof:'fragment'})],{notify:true});
+ await assert.rejects(store.record(removed),/Storage write failed/);
+ assert.equal((await store.read(owner,username)).items[id].state,'visible');
+ await store.record(removed);
+ assert.deepEqual(writes.at(-1).sort(),[key,shard].sort());
+ const worker=restart();
+ view=await worker.read(owner,username);
+ assert.equal(view.items[id].state,'removed-mod');assert.equal(view.unread,1);
+ assert.equal((await worker.accounts())[owner].items,2);
+ await worker.seen(owner,username);assert.deepEqual(writes.at(-1),[key]);
+ assert.equal((await restart().read(owner,username)).unread,0);
+ await worker.clear(owner);
+ assert.equal(Object.keys(data).some(k=>k.includes(owner)),false);
+});
+test('replacing a mismatched identity cannot expose its stored verdicts after restart',async()=>{
+ const {store,restart}=setup(),owner='t2_self';
+ await store.record(report([record('visible')]));
+ await store.record(report([record('visible',1799999000100,{fullname:'t1_new'})],{username:'New'}));
+ const view=await restart().read(owner,'New');
+ assert.deepEqual(Object.keys(view.items),['t1_new']);
 });
 test('signed-out results for the full walk come from the item map: short-lived, statuses only',async()=>{
  const now=1800000000000,{store}=setup({now:()=>now});const h=3600000,d=24*h,old=Math.floor((now-30*d)/1000),recent=Math.floor((now-2*d)/1000);

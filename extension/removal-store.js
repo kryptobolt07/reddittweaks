@@ -1,8 +1,8 @@
 /* Own-removal store (docs/own-removal-detection-spec.md §35). Worker-only, per account, chrome.storage.local.
    One owner per fact:
-   - rt-removal-v1:<owner>        item results (state, confidence, checked time, short signature; never text) and
-                                  change history. Version 2 absorbed the old signed-out result cache
+   - rt-removal-v1:<owner>        change history and baseline. Version 2 absorbed the old signed-out result cache
                                   (rt-removal-proofs-v1, removed after migration) and the verdicts of the saved list.
+   - rt-removal-items-v1:<owner>:<bucket>  Version 3 item results, split so a check writes only its affected buckets.
    - rt-removal-sched-v1:<owner>  the run lease, request budget, backoff, follow-up queue and sweep progress; small
                                   and written often, so it never rewrites the item map.
    - rt-removal-list-v1:<owner>   the Removed view's display cache: card facts and bounded title/text of removed
@@ -12,7 +12,14 @@
  'use strict';
  if(globalThis.RTRemovalStore)return;
  const R=globalThis.RTRemovalModel,prefix='rt-removal-v1:',schedPrefix='rt-removal-sched-v1:',proofPrefix='rt-removal-proofs-v1:',listPrefix='rt-removal-list-v1:';
- const HOUR=3600000;
+ const HOUR=3600000,itemPrefix='rt-removal-items-v1:',SHARDS=64;
+ const shardKey=(owner,bucket)=>itemPrefix+owner+':'+bucket;
+ const shardKeys=owner=>Array.from({length:SHARDS},(_,bucket)=>shardKey(owner,bucket));
+ function bucketOf(id){
+  let hash=0x811c9dc5;
+  for(let i=0;i<id.length;i++)hash=Math.imul(hash^id.charCodeAt(i),0x01000193);
+  return hash&(SHARDS-1);
+ }
  // Budgets (spec §35): at most 5 Reddit requests a run, 40 an hour per account, one run or check in flight; a refusal
  // (HTTP 403/429 or a challenge) backs off 30 min, doubling to 4 h, and a successful request resets it.
  const LIMITS=Object.freeze({items:5000,itemsHard:20000,changes:50,queue:50,shownSubs:500,hourRequests:40,runRequests:5,leaseMs:120000,itemLeaseMs:30000,recentGap:15*60000,backoffMin:30*60000,backoffMax:4*HOUR,recentPlan:100,lookup:200,sweepSkips:12});
@@ -26,7 +33,7 @@
   if(url.origin!=='https://www.reddit.com' || !/^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+\//i.test(url.pathname) || url.pathname.length>300)throw Error('Invalid item link.');return url.pathname;
  }
  function create({storage,now=()=>Date.now(),limit=LIMITS.items,changesLimit=LIMITS.changes}={}){
-  const locks=new Map(),cache=new Map();// cache: owner -> parsed v2 value; at most 4 accounts (one per signed-in profile in use)
+  const locks=new Map(),cache=new Map();// cache: at most 4 accounts (one per signed-in profile in use)
   const serial=(key,run)=>{const previous=locks.get(key) || Promise.resolve(),job=previous.catch(()=>{}).then(run);locks.set(key,job);return job.finally(()=>{if(locks.get(key)===job)locks.delete(key);});};
   // One stored entry: identity, community, date, result and when it was checked. Bounded strings; no text.
   function clean(raw,{strict=true}={}){
@@ -70,32 +77,65 @@
     const item=clean({fullname:raw.fullname,...facts,state:raw.removal.state,confidence:raw.removal.confidence,why:raw.removal.why,flags:raw.removal.flags,checkedAt:list.savedAt,proof:'walk'},{strict:false});if(item)items[raw.fullname]=item;
    }
    const changes=(value?.username?.toLowerCase()===username.toLowerCase() && Array.isArray(value.changes)?value.changes:[]).slice(0,changesLimit);
-   const next={v:2,username,since:Object.keys(items).length?t:0,items,changes};bound(next);
-   await storage.set({[prefix+owner]:next});await storage.remove(proofPrefix+owner);
-   return next;
+   return fromItems(username,Object.keys(items).length?t:0,items,changes,true);
+  }
+  function fromItems(username,since,items,changes,rewrite=false){
+   const value={username,since,items:{},changes,shards:[],dirty:new Set(),count:0,removedCount:0,rewrite};
+   for(const [id,item] of Object.entries(items))putItem(value,id,item);
+   bound(value);value.dirty.clear();return value;
+  }
+  function putItem(value,id,item){
+   const bucket=bucketOf(id),shard=value.shards[bucket] ||= {};
+   const previous=shard[id];
+   if(!previous)value.count++;
+   value.removedCount+=Number(item.state.startsWith('removed-'))-Number(Boolean(previous?.state.startsWith('removed-')));
+   shard[id]=item;value.items[id]=item;value.dirty.add(bucket);
   }
   // Every currently removed item stays (you are watching it for approval), up to a hard 20,000; of the rest, the 5,000
   // most recently created. 20,000 entries of about 150 bytes is about 3 MB, the most a profile walk can read anyway.
   function bound(value){
+   if(value.count<=LIMITS.itemsHard && value.count-value.removedCount<=limit)return;
    const entries=Object.entries(value.items),key=([,i])=>(i.created || 0)*1e13+i.checkedAt;
-   if(entries.length<=limit)return;
-   const removed=entries.filter(([,i])=>i.state.startsWith('removed-')).sort((a,b)=>key(b)-key(a)).slice(0,LIMITS.itemsHard);
-   const rest=entries.filter(([,i])=>!i.state.startsWith('removed-')).sort((a,b)=>key(b)-key(a)).slice(0,Math.max(0,Math.min(limit,LIMITS.itemsHard-removed.length)));
+   const removed=entries.filter(([,i])=>i.state.startsWith('removed-'));
+   if(removed.length>LIMITS.itemsHard){removed.sort((a,b)=>key(b)-key(a));removed.length=LIMITS.itemsHard;}
+   const rest=entries.filter(([,i])=>!i.state.startsWith('removed-')),keepRest=Math.max(0,Math.min(limit,LIMITS.itemsHard-removed.length));
+   if(!keepRest)rest.length=0;
+   else if(rest.length>keepRest){rest.sort((a,b)=>key(b)-key(a));rest.length=keepRest;}
    value.items=Object.fromEntries([...removed,...rest]);
+   for(const [id] of entries)if(!Object.hasOwn(value.items,id)){
+    const bucket=bucketOf(id);delete value.shards[bucket][id];value.dirty.add(bucket);
+   }
+   value.count=removed.length+rest.length;value.removedCount=removed.length;
   }
   async function load(owner,username){
    account(owner,username);owner=owner.toLowerCase();
    const hit=cache.get(owner);if(hit && hit.username.toLowerCase()===username.toLowerCase())return hit;
    const key=prefix+owner,raw=(await storage.get(key))?.[key];let value;
-   if(raw?.v===2 && raw.username?.toLowerCase()===username.toLowerCase()){
-    const items={};for(const [fullname,item] of Object.entries(raw.items || {})){const v=idOK(fullname)?clean({...item,fullname},{strict:false}):null;if(v)items[fullname]=v;}
-    value={v:2,username:raw.username,since:Number(raw.since) || 0,items,changes:(Array.isArray(raw.changes)?raw.changes:[]).slice(0,changesLimit)};
-   }else value=raw?.v===2?{v:2,username,since:0,items:{},changes:[]}:await migrate(owner,username,raw);
+   if(raw?.v===2 || raw?.v===3){
+    if(raw.username?.toLowerCase()!==username.toLowerCase())value=fromItems(username,0,{},[],true);
+    else {
+     const items={},groups=raw.v===3?Object.values(await storage.get(shardKeys(owner)) || {}):[raw.items];
+     for(const group of groups)for(const [fullname,item] of Object.entries(group || {})){
+      const v=idOK(fullname)?clean({...item,fullname},{strict:false}):null;if(v)items[fullname]=v;
+     }
+     value=fromItems(raw.username,Number(raw.since) || 0,items,(Array.isArray(raw.changes)?raw.changes:[]).slice(0,changesLimit),raw.v===2);
+     if(value.rewrite)await save(owner,value);
+    }
+   }else {
+    value=await migrate(owner,username,raw);await save(owner,value);await storage.remove(proofPrefix+owner);
+   }
    cache.delete(owner);cache.set(owner,value);while(cache.size>4)cache.delete(cache.keys().next().value);return value;
   }
-  const save=async(owner,value)=>{
-   try{await storage.set({[prefix+owner]:value});}
+  const save=async(owner,value,metadata=false)=>{
+   const buckets=value.rewrite?Array.from({length:SHARDS},(_,i)=>i):value.dirty;
+   const writes={};
+   for(const bucket of buckets)writes[shardKey(owner,bucket)]=value.shards[bucket] || {};
+   if(metadata || value.rewrite)writes[prefix+owner]={v:3,username:value.username,since:value.since,changes:value.changes};
+   if(!Object.keys(writes).length)return;
+   // Commit item results and notification history together; on failure, reload only the persisted state.
+   try{await storage.set(writes);}
    catch(error){cache.delete(owner);throw error;}
+   value.rewrite=false;value.dirty.clear();
    cache.delete(owner);cache.set(owner,value);while(cache.size>4)cache.delete(cache.keys().next().value);
   };
   function view(owner,value,{includeItems=true}={}){
@@ -130,38 +170,47 @@
      if(queueFollowUps && !previous && merged.created && t-merged.created*1000<HOUR && !R.uncheckable(item))followUps.push({fullname,created:merged.created});
      if(item.state==='unknown'){
       if(previous && previous.state!=='unknown' && !R.uncheckable(item)){
-       previous.failedAt=Math.max(previous.failedAt || 0,item.checkedAt);continue;
+       const failedAt=Math.max(previous.failedAt || 0,item.checkedAt);
+       if(failedAt!==previous.failedAt)putItem(value,fullname,{...previous,failedAt});continue;
       }
-      value.items[fullname]=merged;continue;
+      putItem(value,fullname,merged);continue;
      }
      delete merged.failedAt;
      let transition=null;
      if(previous && previous.state!=='unknown')transition=R.change(withId(fullname,previous),withId(fullname,item));
      else if(!bootstrap && item.state.startsWith('removed-'))transition='removed';
-     if(item.state.startsWith('removed-') && !previous?.state.startsWith('removed-') && (!REMOVAL_PROOF.has(item.proof) || item.proof==='author' && item.kind!=='post') || transition==='approved' && !APPROVAL_PROOF.has(item.proof)){if(previous)previous.failedAt=item.checkedAt;else value.items[fullname]={...merged,state:'unknown',confidence:'unknown'};continue;}
+     if(item.state.startsWith('removed-') && !previous?.state.startsWith('removed-') && (!REMOVAL_PROOF.has(item.proof) || item.proof==='author' && item.kind!=='post') || transition==='approved' && !APPROVAL_PROOF.has(item.proof)){
+      putItem(value,fullname,previous?{...previous,failedAt:item.checkedAt}:{...merged,state:'unknown',confidence:'unknown'});continue;
+     }
      if(transition){const change={fullname,type:transition,kind:merged.kind,sub:merged.sub || '',state:item.state,confidence:item.confidence,why:item.why || '',flags:item.flags || [],permalink:merged.permalink || '',checkedAt:item.checkedAt,unread:notify===true};value.changes.unshift(change);fresh.push(change);}
-     value.items[fullname]=merged;
+     putItem(value,fullname,merged);
     }
-    if(bootstrap && Object.keys(value.items).length)value.since=t;
-    bound(value);value.changes=value.changes.slice(0,changesLimit);await save(owner,value);
+    if(bootstrap && value.count)value.since=t;
+    if(value.dirty.size)bound(value);
+    value.changes=value.changes.slice(0,changesLimit);await save(owner,value,Boolean(fresh.length || bootstrap && value.since));
     return Object.assign(view(owner,value,{includeItems}),{fresh,bootstrap});
    });
    if(followUps.length)await enqueue({owner,username,items:followUps.slice(0,25)}).catch(()=>{});
    return result;
   }
-  const seen=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial(owner,async()=>{const value=await load(owner,username);for(const c of value.changes)c.unread=false;await save(owner,value);return view(owner,value);});};
+  const seen=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial(owner,async()=>{const value=await load(owner,username);if(value.changes.some(c=>c.unread)){value.changes=value.changes.map(c=>({...c,unread:false}));await save(owner,value,true);}return view(owner,value);});};
   // What each account has here, for the popup's Data tab: the name these checks were made under and how many items.
   async function accounts(){
    const all=typeof storage.getKeys==='function'?await storage.getKeys():Object.keys(await storage.get(null) || {});
-   const keys=all.filter(key=>[prefix,proofPrefix,listPrefix].some(p=>key.startsWith(p))),stored=keys.length?await storage.get(keys):{},found={};
+   const keys=all.filter(key=>[prefix,proofPrefix,listPrefix,itemPrefix].some(p=>key.startsWith(p))),stored=keys.length?await storage.get(keys):{},found={};
    for(const key of keys){
+    if(key.startsWith(itemPrefix))continue;
     const owner=key.slice(key.indexOf(':')+1),value=stored[key];if(!/^t2_[a-z0-9]{1,13}$/i.test(owner))continue;
     const entry=found[owner] ||= {username:'',ids:new Set()};if(/^[\w-]{1,20}$/.test(value?.username || ''))entry.username=value.username;
     if(Array.isArray(value?.items))for(const item of value.items)entry.ids.add(item?.fullname);else for(const id of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(id);
    }
+   for(const key of keys)if(key.startsWith(itemPrefix)){
+    const owner=key.slice(itemPrefix.length).split(':',1)[0];
+    if(stored[prefix+owner]?.v===3 && found[owner])for(const id of Object.keys(stored[key] || {}))found[owner].ids.add(id);
+   }
    return Object.fromEntries(Object.entries(found).map(([owner,entry])=>[owner,{username:entry.username,items:entry.ids.size}]));
   }
-  const clear=async owner=>{account(owner,'valid');owner=owner.toLowerCase();await serial(owner,async()=>{cache.delete(owner);for(const key of [prefix,proofPrefix,listPrefix])await storage.remove(key+owner);});await serial('sched:'+owner,()=>storage.remove(schedPrefix+owner));};
+  const clear=async owner=>{account(owner,'valid');owner=owner.toLowerCase();await serial(owner,async()=>{await storage.remove([prefix+owner,proofPrefix+owner,listPrefix+owner,...shardKeys(owner)]);cache.delete(owner);});await serial('sched:'+owner,()=>storage.remove(schedPrefix+owner));};
   /* Signed-out results for the full walk ("Check everything"): status, time and item date, derived from the item map.
      For items from the last week, visible lasts 12 hours and removed/deleted 24 hours; older items keep any result
      7 days. Unknown is never offered. */

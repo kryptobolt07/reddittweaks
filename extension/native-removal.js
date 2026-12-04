@@ -40,8 +40,9 @@
    const raw=el.getAttribute('data');if(raw.length>200000)continue;
    try{const profile=JSON.parse(raw)?.profile;if(typeof profile?.id==='string' && profile.id.toLowerCase()===owner.toLowerCase())add(profile.name);}catch{}
   }
-  for(const card of doc.querySelectorAll('shreddit-post[author-id],shreddit-comment[author-id],shreddit-overflow-menu[author-id]')){
-   if(card.getAttribute('author-id')?.toLowerCase()===owner.toLowerCase())add(card.getAttribute('author') || card.getAttribute('author-name'));
+  const authorId='[author-id="'+owner+'" i]';
+  for(const card of doc.querySelectorAll('shreddit-post'+authorId+',shreddit-comment'+authorId+',shreddit-overflow-menu'+authorId)){
+   add(card.getAttribute('author') || card.getAttribute('author-name'));
   }
   return names.size===1?{owner:owner.toLowerCase(),username:[...names.values()][0]}:null;
  }
