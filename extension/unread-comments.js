@@ -1490,9 +1490,8 @@
           return;
         }
 
-        const addNavigationRow = (id, summary) => {
+        const addNavigationRow = (id, summary, icon) => {
           const title = pages[id].title;
-          const icon = glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16);
           const row = navCtx ? navCtx.row(title, icon) : this.doc.createElement('button');
           row.type = 'button';
           row.setAttribute('aria-haspopup', 'menu');
@@ -1514,8 +1513,8 @@
           body.append(row);
         };
         if (latestVisit.disabled) body.append(makeInfoRow(latestVisit, 16));
-        else addNavigationRow('visits', latestVisit.tail);
-        addNavigationRow('time', timeSummary || 'Recent');
+        else addNavigationRow('visits', latestVisit.tail, svgGlyph(this.doc, 'clock', 16));
+        addNavigationRow('time', timeSummary || 'Recent', glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16));
         body.append(makeRadioRow(offItem));
         menu.append(makeSection('Highlight new'), body);
         place();

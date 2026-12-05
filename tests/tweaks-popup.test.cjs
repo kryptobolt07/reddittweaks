@@ -1208,7 +1208,7 @@ test('own-comment highlight is off by default and the visit limit is stored as a
   const doc=p.w.document, own=doc.getElementById('unread-skip-own'), visits=doc.getElementById('unread-visit-limit');
   assert.equal(own.checked,false);
   assert.match(own.labels[0].textContent,/Highlight my own comments/);
-  assert.equal(visits.querySelector('[data-choice-value]').textContent,'1 visit');
+  assert.equal(visits.querySelector('[data-choice-value]').textContent,'5 visits');
   own.click();
   await settle();
   assert.equal(p.state['rt-settings-v1'].unreadSkipOwn,false);

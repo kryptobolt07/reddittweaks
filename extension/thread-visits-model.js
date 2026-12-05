@@ -6,6 +6,7 @@
 
   const STORAGE_PREFIX = 'rt-thread-visits-v1:';
   const MAX_ENTRIES_PER_OWNER = 2000;
+  const DEFAULT_VISITS_PER_POST = 5;
   const MAX_VISITS_PER_POST = 15;
   const UNLIMITED_RETENTION = -1;
   const RETENTION_DAYS = Object.freeze([7, 30, 90, UNLIMITED_RETENTION]);
@@ -100,7 +101,7 @@
 
   function normalizeVisitLimit(value) {
     const number = Number(value);
-    return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST ? number : 1;
+    return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST ? number : DEFAULT_VISITS_PER_POST;
   }
 
   function validTimestamp(ms) {
@@ -148,7 +149,7 @@
     return { schema: 1, posts };
   }
 
-  function recordVisit(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = 1, isPermalink = false } = {}) {
+  function recordVisit(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST, isPermalink = false } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -194,7 +195,7 @@
     };
   }
 
-  function markReadNow(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = 1 } = {}) {
+  function markReadNow(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -212,7 +213,7 @@
     return { ledger: clean, entry, changed: true };
   }
 
-  function creditSelfReply(ledger, rawPostId, { delta = 1, currentCount = null, now = Date.now(), retentionDays = 30, visitLimit = 1 } = {}) {
+  function creditSelfReply(ledger, rawPostId, { delta = 1, currentCount = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -308,6 +309,7 @@
   globalThis.RTThreadVisitsModel = Object.freeze({
     STORAGE_PREFIX,
     MAX_ENTRIES_PER_OWNER,
+    DEFAULT_VISITS_PER_POST,
     MAX_VISITS_PER_POST,
     RETENTION_DAYS,
     UNLIMITED_RETENTION,

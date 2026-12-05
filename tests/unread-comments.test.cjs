@@ -8,6 +8,7 @@ const { JSDOM } = require('jsdom');
 const EXT = path.join(__dirname, '..', 'extension');
 const postModelSrc = fs.readFileSync(path.join(EXT, 'post-model.js'), 'utf8');
 const ergModelSrc = fs.readFileSync(path.join(EXT, 'comment-ergonomics-model.js'), 'utf8');
+const feedFiltersSrc = fs.readFileSync(path.join(EXT, 'feed-filters.js'), 'utf8');
 const visitsModelSrc = fs.readFileSync(path.join(EXT, 'thread-visits-model.js'), 'utf8');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const visitsStoreSrc = fs.readFileSync(path.join(EXT, 'thread-visits-store.js'), 'utf8');
@@ -95,10 +96,10 @@ test('RTThreadVisitsModel: visit recording, quick revisits, permalink preservati
   assert.equal(r1.entry.count, 20);
   assert.deepEqual([...r1.entry.visits], [t0]);
 
-  // A quick return updates the only retained visit and uses the earlier timestamp as its cutoff.
+  // A quick return records another visit and uses the earlier timestamp as its cutoff.
   const r2 = VisitsModel.recordVisit(r1.ledger, 't3_abc123', { count: 22, now: t0 + 30_000, retentionDays: 30 });
   assert.equal(r2.previousVisit, t0);
-  assert.deepEqual([...r2.entry.visits], [t0 + 30_000]);
+  assert.deepEqual([...r2.entry.visits], [t0, t0 + 30_000]);
   assert.equal(r2.entry.count, 22);
 
   // A later return uses the actual time of the quick visit.
@@ -106,7 +107,7 @@ test('RTThreadVisitsModel: visit recording, quick revisits, permalink preservati
   const r3 = VisitsModel.recordVisit(r2.ledger, 't3_abc123', { count: 39, now: t2, retentionDays: 30 });
   assert.equal(r3.previousVisit, t0 + 30_000);
   assert.equal(r3.previousCount, 22);
-  assert.deepEqual([...r3.entry.visits], [t2]);
+  assert.deepEqual([...r3.entry.visits], [t0, t0 + 30_000, t2]);
   assert.equal(VisitsModel.computeNewCount(r3.entry, 50), 11);
   assert.equal(VisitsModel.computeNewCount(r3.entry, 35), 0);
 
@@ -981,8 +982,8 @@ test('your own reply is credited when the send was not seen, inside shadow DOM o
   s.ctrl.destroy();
 });
 
-test('the per-post history defaults to one visit and can keep 15 distinct recent visits', async () => {
-  const { ctx, store, now } = visitsStore();
+test('the per-post history defaults to five visits and can keep 15 distinct recent visits', async () => {
+  const { ctx, store, now, visit } = visitsStore();
   const Model = ctx.RTThreadVisitsModel, owner = 't2_acct', post = 't3_history', start = now.t;
   let result;
   for (let i = 0; i < 18; i++) {
@@ -992,12 +993,17 @@ test('the per-post history defaults to one visit and can keep 15 distinct recent
   assert.deepEqual(Array.from(result.previousVisits), Array.from({ length: 15 }, (_, i) => start + (i + 3) * 1000));
   assert.equal(result.previousVisit, start + 17_000);
   assert.equal(result.entry.lastVisit, start + 18_000);
-  assert.deepEqual(Array.from((await store.read(owner, [post]))[post].visits), [start + 18_000]);
+  assert.deepEqual(Array.from((await store.read(owner, [post]))[post].visits), Array.from({ length: 5 }, (_, i) => start + (i + 14) * 1000));
   await store.trimVisits(1);
   assert.deepEqual(Array.from((await store.read(owner, [post], { visitLimit: 15 }))[post].visits), [start + 18_000]);
   const migrated = Model.normalizeEntry({ count: 4, visits: [start], lastVisit: start + 1000 }, { visitLimit: 1 });
   assert.deepEqual(Array.from(migrated.visits), [start + 1000]);
-  assert.equal(Model.normalizeVisitLimit(20), 1);
+  assert.equal(Model.normalizeVisitLimit(20), 5);
+  assert.equal(Model.normalizeVisitLimit(1), 1);
+  const defaultPost = 't3_default';
+  for (let i = 0; i < 6; i++) { now.t += 1000; await visit(owner, defaultPost); }
+  assert.deepEqual(Array.from((await store.read(owner, [defaultPost], { visitLimit: 15 }))[defaultPost].visits),
+    Array.from({ length: 5 }, (_, i) => start + (i + 20) * 1000));
 });
 
 test('author ID hydration clears a false highlight and explicit own-comment highlighting restores it', async t => {
@@ -1086,12 +1092,15 @@ test('Since last visit opens its own keyboard-accessible list, separate from rec
   const s = openThread({ width: 1280, visit: () => ({ ok: true, entry: { count: 40, visits: [now], lastVisit: now },
     previousVisit: earlier[2], previousVisits: earlier }) });
   t.after(() => s.ctrl.destroy());
+  s.window.eval(feedFiltersSrc);
   s.ctrl.configure({ unreadComments: true, unreadVisitLimit: 3 });
   await tick(80);
   s.document.querySelector('#rt-unread-cutoff-trigger').click();
   const menu = s.document.querySelector('[data-rt-ui="unread-menu"]');
   const parent = menu.querySelector('[data-rt-submenu="visits"]');
   assert.match(parent.textContent, /Since last visit/);
+  assert.match(parent.querySelector('.rt-menu-lead path').getAttribute('d'), /^M10 2a8 8/);
+  assert.equal(menu.querySelector('[data-rt-submenu="time"] .rt-menu-lead').dataset.icon, 'calendar');
   parent.focus();
   parent.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   assert.deepEqual([...menu.querySelectorAll('[role=menuitemradio]')].map(row => row.dataset.rtOption), earlier.slice().reverse().map(ts => 'visit:' + ts));
