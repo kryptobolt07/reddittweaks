@@ -12,7 +12,7 @@
  'use strict';
  if(globalThis.RTRemovalStore)return;
  const R=globalThis.RTRemovalModel,prefix='rt-removal-v1:',schedPrefix='rt-removal-sched-v1:',proofPrefix='rt-removal-proofs-v1:',listPrefix='rt-removal-list-v1:';
- const HOUR=3600000,itemPrefix='rt-removal-items-v1:',SHARDS=64;
+ const HOUR=3600000,itemPrefix='rt-removal-items-v1:',listPagePrefix='rt-removal-cards-v1:',SHARDS=64;
  const shardKey=(owner,bucket)=>itemPrefix+owner+':'+bucket;
  const shardKeys=owner=>Array.from({length:SHARDS},(_,bucket)=>shardKey(owner,bucket));
  function bucketOf(id){
@@ -193,7 +193,7 @@
    if(followUps.length)await enqueue({owner,username,items:followUps.slice(0,25)}).catch(()=>{});
    return result;
   }
-  const seen=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial(owner,async()=>{const value=await load(owner,username);if(value.changes.some(c=>c.unread)){value.changes=value.changes.map(c=>({...c,unread:false}));await save(owner,value,true);}return view(owner,value);});};
+  const seen=(owner,username,{includeItems=true}={})=>{account(owner,username);owner=owner.toLowerCase();return serial(owner,async()=>{const value=await load(owner,username);if(value.changes.some(c=>c.unread)){value.changes=value.changes.map(c=>({...c,unread:false}));await save(owner,value,true);}return view(owner,value,{includeItems});});};
   // What each account has here, for the popup's Data tab: the name these checks were made under and how many items.
   async function accounts(){
    const all=typeof storage.getKeys==='function'?await storage.getKeys():Object.keys(await storage.get(null) || {});
@@ -202,7 +202,7 @@
     if(key.startsWith(itemPrefix))continue;
     const owner=key.slice(key.indexOf(':')+1),value=stored[key];if(!/^t2_[a-z0-9]{1,13}$/i.test(owner))continue;
     const entry=found[owner] ||= {username:'',ids:new Set()};if(/^[\w-]{1,20}$/.test(value?.username || ''))entry.username=value.username;
-    if(Array.isArray(value?.items))for(const item of value.items)entry.ids.add(item?.fullname);else for(const id of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(id);
+    if(Array.isArray(value?.rows || value?.items))for(const item of value.rows || value.items)entry.ids.add(item?.fullname);else for(const id of Object.keys(value?.items || value?.proofs || {}))entry.ids.add(id);
    }
    for(const key of keys)if(key.startsWith(itemPrefix)){
     const owner=key.slice(itemPrefix.length).split(':',1)[0];
@@ -210,7 +210,7 @@
    }
    return Object.fromEntries(Object.entries(found).map(([owner,entry])=>[owner,{username:entry.username,items:entry.ids.size}]));
   }
-  const clear=async owner=>{account(owner,'valid');owner=owner.toLowerCase();await serial(owner,async()=>{await storage.remove([prefix+owner,proofPrefix+owner,listPrefix+owner,...shardKeys(owner)]);cache.delete(owner);});await serial('sched:'+owner,()=>storage.remove(schedPrefix+owner));};
+  const clear=async owner=>{account(owner,'valid');owner=owner.toLowerCase();await serial(owner,async()=>{await storage.remove([prefix+owner,proofPrefix+owner,listPrefix+owner,...listPageKeys(owner),...shardKeys(owner)]);cache.delete(owner);});await serial('sched:'+owner,()=>storage.remove(schedPrefix+owner));};
   /* Signed-out results for the full walk ("Check everything"): status, time and item date, derived from the item map.
      For items from the last week, visible lasts 12 hours and removed/deleted 24 hours; older items keep any result
      7 days. Unknown is never offered. */
@@ -226,7 +226,10 @@
   /* The saved Removed list (spec §27): card facts of removed items so the view and its search draw at once. Removed
      items only: identity, date, community, link, the verdict at save time, and the item's own title and text (bounded)
      so search can match it. Replaced on each complete walk; kept 30 days. */
-  const listLife=2592000000,listLimit=2000;
+  const listLife=2592000000,listLimit=2000,pageSize=25;
+  const listPageKey=(owner,page)=>listPagePrefix+owner+':'+page;
+  const listPageKeys=owner=>Array.from({length:listLimit/pageSize},(_,page)=>listPageKey(owner,page));
+  const newestFirst=(a,b)=>b.created-a.created || a.fullname.localeCompare(b.fullname);
   const listFlags=['deleted-later','gone','locked','approved-after-auto'];
   function cleanListItem(raw){
    const comment=raw?.kind==='comment',fullname=String(raw?.fullname || '');
@@ -241,16 +244,85 @@
     source:raw.source==='arctic-shift'?'arctic-shift':'reddit',postType:/^[a-z]{1,16}$/.test(raw.postType || '')?raw.postType:'',over18:raw.over18===true,spoiler:raw.spoiler===true,
     removal:{state:removal.state,confidence:removal.confidence,why:text(removal.why,800),flags:Array.isArray(removal.flags)?[...new Set(removal.flags.filter(flag=>listFlags.includes(flag)))]:[]}};
   }
-  async function readList(owner,username){
-   account(owner,username);const key=listPrefix+owner.toLowerCase(),value=(await storage.get(key))?.[key];
-   if(value?.username?.toLowerCase()!==username.toLowerCase() || !Number.isFinite(value.savedAt) || now()-value.savedAt>=listLife)return {items:[],savedAt:0};
+  async function writeList(owner,username,items,savedAt,historyAt){
+   const valid=items.map(cleanListItem).filter(Boolean).sort(newestFirst);
+   const rows=valid.map(({fullname,created,kind,subreddit,postType,source,body})=>({fullname,created,kind,subreddit,postType:postType || (kind==='post'?globalThis.RTPostModel?.normalizePost({id:fullname.slice(3),is_self:true,selftext:body})?.postType || 'text':''),source}));
+   const header={username,savedAt,historyAt,rows};
+   const writes={[listPrefix+owner]:header};
+   const keys=listPageKeys(owner);
+   for(let start=0;start<valid.length;start+=pageSize)writes[keys[start/pageSize]]=valid.slice(start,start+pageSize);
+   await storage.set(writes);
+   // The directory and addressed pages are published in one write. Obsolete pages are unreachable even if cleanup fails.
+   const stale=keys.slice(Math.ceil(valid.length/pageSize));
+   if(stale.length)await storage.remove(stale).catch(()=>{});
+   return header;
+  }
+  async function listHeader(owner,username){
+   const key=listPrefix+owner,value=(await storage.get(key))?.[key];
+   if(value?.username?.toLowerCase()!==username.toLowerCase() || !Number.isFinite(value.savedAt) || now()-value.savedAt>=listLife)return {rows:[],savedAt:0,historyAt:0};
    const historyAt=Number.isFinite(value.historyAt) && value.historyAt>0 && value.historyAt<=now()?value.historyAt:0;
-   return {items:(Array.isArray(value.items)?value.items:[]).slice(0,listLimit).map(cleanListItem).filter(Boolean),savedAt:value.savedAt,historyAt};
+   if(Array.isArray(value.rows))return {...value,historyAt};
+   return writeList(owner,username,(Array.isArray(value.items)?value.items:[]).slice(0,listLimit),value.savedAt,historyAt);
+  }
+  async function readSnapshots(owner,positions){
+   const keys=[...new Set(positions.map(index=>listPageKey(owner,Math.floor(index/pageSize))))];
+   const stored=keys.length?await storage.get(keys):{};
+   const snapshots=new Map();
+   for(const index of positions){
+    const card=stored[listPageKey(owner,Math.floor(index/pageSize))]?.[index%pageSize];
+    if(!card)throw Error('A saved Removed page could not be read.');
+    snapshots.set(index,card);
+   }
+   return snapshots;
+  }
+  function readList(owner,username){
+   account(owner,username);owner=owner.toLowerCase();
+   return serial(owner,async()=>{
+    const {rows,savedAt,historyAt}=await listHeader(owner,username);
+    const snapshots=await readSnapshots(owner,rows.map((_row,index)=>index));
+    return {items:[...snapshots.values()].filter(Boolean),savedAt,historyAt};
+   });
+  }
+  function readPage(owner,username,{after=null,includeArchive=false,params=''}={}){
+   account(owner,username);owner=owner.toLowerCase();
+   if(after && (!idOK(after.fullname) || !Number.isFinite(after.created)))throw Error('Invalid Removed page.');
+   return serial(owner,async()=>{
+    const value=await load(owner,username),header=await listHeader(owner,username);
+    const filters=globalThis.RTFeedFilters,state=filters.parse(params),match=filters.predicate(state);
+    const savedIds=new Set(),communities=new Map(),page=[];
+    let total=0,hasMore=false;
+    const consider=row=>{
+     if(!after && row.subreddit){const key=row.subreddit.toLowerCase(),entry=communities.get(key);if(entry)entry.count++;else communities.set(key,{key:row.subreddit,count:1});}
+     if(!match(row))return;
+     total++;
+     if(after && newestFirst(row,after)<=0)return;
+     if(page.length===pageSize){
+      hasMore=true;
+      if(newestFirst(row,page.at(-1))>=0)return;
+      page.pop();
+     }
+     const index=page.findIndex(existing=>newestFirst(row,existing)<0);
+     if(index<0)page.push(row);else page.splice(index,0,row);
+    };
+    for(const [index,row] of header.rows.entries()){
+     if(row.source==='arctic-shift'?includeArchive:!value.since || value.items[row.fullname]?.state.startsWith('removed-')){
+      savedIds.add(row.fullname);consider({...row,index});
+     }
+    }
+    for(const fullname in value.items){
+     const item=value.items[fullname];
+     if(item.state.startsWith('removed-') && !savedIds.has(fullname))consider({fullname,created:item.created || 0,kind:item.kind,subreddit:item.sub,postType:item.kind==='post'?'text':''});
+    }
+    const snapshots=await readSnapshots(owner,page.flatMap(row=>row.index===undefined?[]:[row.index]));
+    const items=page.map(row=>({snapshot:snapshots.get(row.index),verdict:value.items[row.fullname] && withId(row.fullname,value.items[row.fullname])}));
+    const last=page.at(-1),next=hasMore?{created:last.created,fullname:last.fullname}:null;
+    return {items,next,total,since:value.since,communities:[...communities.values()].sort((a,b)=>b.count-a.count || a.key.localeCompare(b.key)).slice(0,LIMITS.shownSubs)};
+   });
   }
   // historyAt: when the last complete archive-history read started (spec §31), so later reads can stop at it.
   function saveList({owner,username,items,historyAt}){
    account(owner,username);if(!Array.isArray(items) || items.length>listLimit)throw Error('Invalid Removed list.');owner=owner.toLowerCase();
-   return serial('list:'+owner,()=>storage.set({[listPrefix+owner]:{username,savedAt:now(),...(Number.isFinite(historyAt) && historyAt>0 && historyAt<=now()?{historyAt}:{}),items:items.map(cleanListItem).filter(Boolean)}}));
+   return serial(owner,()=>writeList(owner,username,items,now(),Number.isFinite(historyAt) && historyAt>0 && historyAt<=now()?historyAt:0));
   }
   /* Scheduling state (spec §35): one lease per account across tabs, the hourly request budget, backoff, follow-ups. */
   async function loadSched(owner,username){
@@ -339,7 +411,7 @@
    return serial('sched:'+owner,async()=>{const {lease}=await loadSched(owner,username);return lease?.tabId===tabId && lease.id===leaseId?lease.purpose:null;});
   };
   const budget=(owner,username)=>{account(owner,username);owner=owner.toLowerCase();return serial('sched:'+owner,()=>loadSched(owner,username));};
-  return Object.freeze({read,lookup,record,seen,clear,accounts,readProofs,readList,saveList,enqueue,lease,report,release,activePurpose,budget});
+  return Object.freeze({read,lookup,record,seen,clear,accounts,readProofs,readList,readPage,saveList,enqueue,lease,report,release,activePurpose,budget});
  }
  globalThis.RTRemovalStore=Object.freeze({create,prefix,schedPrefix,LIMITS});
 })();

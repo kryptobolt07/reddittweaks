@@ -8,7 +8,19 @@ async function setup(t,{path='/user/Example/hidden/?rt_view=removed',username='E
  W.customElements.define('faceplate-tabgroup',class extends W.HTMLElement{get pages(){return Number(this.getAttribute('pages')) || undefined;}set pages(v){this.setAttribute('pages',String(v));}get pageIndex(){return Number(this.getAttribute('pageindex')) || 1;}set pageIndex(v){this.setAttribute('pageindex',String(v));}});
  for(const f of ['search-core.js','post-model.js','native-removal.js','removal-model.js','feed-filters.js','list-filters.js','post-discovery.js'])W.eval(read(f));
  const M=W.RTPostModel,items=[M.normalizePost({id:'gone',title:'Removed post',selftext:'My post',author:'Example',subreddit:'Alpha',created_utc:1700000000,is_self:true}),M.normalizeComment({id:'reply',body:'My comment',author:'Example',subreddit:'Alpha',link_id:'t3_parent',created_utc:1700000000})];if(new URLSearchParams(W.location.search).get('type')==='media')items[0].postType='image';for(const p of items)p.moderation={native:true,category:'moderator',authorBody:p.body};
- d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false,...settings}}),reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username};if(args.action==='own-list'){if(listError)throw Error(listError);return {posts:items,scanned:2,hasMore:false,after:null,transport:'native'};}if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};if(args.action==='render-controls'){W.document.getElementById(args.target).innerHTML=controls;return {rendered:true};}throw Error(args.action);},nativeRenderer:async(post,node)=>{renders.push(post.fullname);node.innerHTML=post.kind==='comment'?'<shreddit-profile-comment comment-id="'+post.fullname+'"><span slot="commentMeta"></span><p>My comment</p></shreddit-profile-comment>':'<shreddit-post id="'+post.fullname+'" view-type="'+(new URLSearchParams(W.location.search).get('feedViewType') || 'cardView')+'"><span slot="credit-bar"></span><p>My post</p></shreddit-post>';},removalCache:async m=>{calls.push({cache:m.action});if(m.action==='lookup')return {ok:true,since:1,items:stored || Object.fromEntries(items.map(p=>[p.fullname,{fullname:p.fullname,kind:p.kind==='comment'?'comment':'post',sub:p.subreddit,created:p.created,permalink:p.permalink,state:'removed-mod',confidence:'verified',why:'Reddit marks this as removed by moderators.',flags:[],checkedAt:Date.now()-60000}]))};return {ok:true,proofs:{}};},removalChecker:()=>checker});
+ d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false,...settings}}),reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username};if(args.action==='own-list'){if(listError)throw Error(listError);return {posts:items,scanned:2,hasMore:false,after:null,transport:'native'};}if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};if(args.action==='render-controls'){W.document.getElementById(args.target).innerHTML=controls;return {rendered:true};}throw Error(args.action);},nativeRenderer:async(post,node)=>{renders.push(post.fullname);node.innerHTML=post.kind==='comment'?'<shreddit-profile-comment comment-id="'+post.fullname+'"><span slot="commentMeta"></span><p>My comment</p></shreddit-profile-comment>':'<shreddit-post id="'+post.fullname+'" view-type="'+(new URLSearchParams(W.location.search).get('feedViewType') || 'cardView')+'"><span slot="credit-bar"></span><p>My post</p></shreddit-post>';},removalCache:async m=>{
+  calls.push({cache:m.action,after:m.after});
+  const verdicts=stored || Object.fromEntries(items.map(p=>[p.fullname,storedEntry(p)]));
+  if(m.action==='lookup')return {ok:true,since:1,items:verdicts};
+  if(m.action==='list-page'){
+   const match=W.RTFeedFilters.predicate(W.RTFeedFilters.parse(m.params));
+   const rows=Object.values(verdicts).filter(v=>match({created:v.created,kind:v.kind,subreddit:v.sub,postType:v.kind==='post'?'text':''}));
+   const start=m.after?rows.findIndex(v=>v.fullname===m.after.fullname)+1:0;
+   const page=rows.slice(start,start+25),last=page.at(-1);
+   return {ok:true,since:1,total:rows.length,items:page.map(verdict=>({verdict})),next:start+page.length<rows.length?{fullname:last.fullname,created:last.created}:null};
+  }
+  return {ok:true,proofs:{}};
+ },removalChecker:()=>checker});
  W.document.addEventListener('click',event=>{const a=event.target.closest?.('a');if(a){event.preventDefault();urls.push(new URL(a.href));}},true);await d.ready;await flush();return {W,d,calls,renders,urls,items};
 }
 for(const tab of ['saved','history','hidden','upvoted','downvoted'])test('Removed remains in the own profile tab bar on '+tab+' without fetching activity',async t=>{
@@ -272,6 +284,30 @@ test('Removed opens from the store with no profile walk, runs one recent check, 
  assert.match(s.d.status.textContent,/^2 removed/);assert.equal(s.d.feed.querySelector('[data-rt-ui="removed-top-loading"]:not([hidden])'),null,'no top loader for a walk');
  const pill=[...s.d.nodes.values()].find(n=>n.dataset.fullname==='t1_reply').querySelector('.rt-removal-pill');assert.match(pill.title,/Checked 1 min ago/,'each card says how old its result is');
 });
+test('Removed reads one saved page on open and one more at the tail, and a slow card does not hold its peers',async t=>{
+ const entries=Object.fromEntries(Array.from({length:60},(_,index)=>{
+  const fullname='t1_stored'+index;
+  return [fullname,{fullname,kind:'comment',sub:'Alpha',created:1700000060-index,permalink:'/r/Alpha/comments/parent/x/stored'+index+'/',state:'removed-mod',confidence:'verified',why:'Native evidence',flags:[],checkedAt:Date.now()}];
+ }));
+ const s=await setup(t,{stored:entries}),io=ioMock(s.W),render=s.d.nativeRenderer;
+ let release;
+ const hold=new Promise(resolve=>{release=resolve;});
+ s.d.nativeRenderer=async(post,node)=>{if(post.fullname==='t1_stored0')await hold;return render(post,node);};
+ try{
+  await s.d.refreshActivity();await flush();
+  assert.equal(s.d.listState.items.size,25);
+  assert.equal(s.calls.filter(call=>call.cache==='list-page').length,1);
+  assert.equal(s.calls.filter(call=>call.cache==='list-load' || call.cache==='lookup').length,0);
+  const first=s.d.nodes.get('t1_stored0'),second=s.d.nodes.get('t1_stored1');
+  assert.equal(first.dataset.rtNativeState,'loading');
+  assert.equal(second.dataset.rtNativeState,'ready');
+  assert.equal(second.hasAttribute('data-rt-order-pending'),false);
+  io.fire(s.d.loading,true);io.fire(s.d.loading,true);await flush();
+  assert.equal(s.d.listState.items.size,50);
+  assert.equal(s.calls.filter(call=>call.cache==='list-page').length,2);
+  assert.equal(s.d.nodes.get('t1_stored1'),second,'published cards stay in place across pages');
+ }finally{release();await flush();}
+});
 test('Check everything runs the paced whole-profile walk on request only',async t=>{
  const s=await setup(t);await s.d.refreshActivity();await flush();assert.equal(s.calls.filter(c=>c.action==='own-list').length,0);
  const button=s.W.document.querySelector('[data-rt-ui="removed-check-all"]');assert.ok(button);assert.equal(button.hidden,false);
@@ -283,7 +319,7 @@ test('scroll rechecks: only stale removed cards, on screen first, at most the vi
  const s0=await setup(t,{checker,stored:{}});const io=ioMock(s0.W);s0.d.removedRecheckLimit=2;s0.d.recheckGapMs=0;
  const M=s0.W.RTPostModel,mk=(id,hours)=>{const p=M.normalizeComment({id,body:'x',author:'Example',subreddit:'Alpha',link_id:'t3_parent',created_utc:Math.floor(Date.now()/1000)-86400});return storedEntry(p,{checkedAt:Date.now()-hours*3600000});};
  const entries=[mk('stale1',2),mk('stale2',3),mk('stale3',4),mk('fresh',0.5)];s0.d.listState={items:new Map(),scanned:0,loading:false,done:false,capped:false,error:'',after:null};
- s0.d.removalCache=async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(entries.map(e=>[e.fullname,e]))}:{ok:true,items:[]};
+ s0.d.removalCache=async m=>m.action==='list-page'?{ok:true,since:1,total:entries.length,items:entries.map(verdict=>({verdict}))}:{ok:true,items:[]};
  await s0.d.refreshActivity();await flush();
  const node=id=>[...s0.d.nodes.values()].find(n=>n.dataset.fullname===id);
  assert.deepEqual(io.observed().map(n=>n.dataset.fullname).sort(),['t1_stale1','t1_stale2','t1_stale3'],'the fresh card is not watched');
@@ -306,7 +342,7 @@ test('Removed open and scroll checks can each be paused on a mounted view withou
  const settings={ownRemoval:true,postDiscovery:true,archiveDiscovery:false,removalCheckOnScroll:false};
  const s=await setup(t,{checker,settings});
  const io=ioMock(s.W),items=s.items.map(p=>storedEntry(p,{checkedAt:Date.now()-25*3600000}));
- s.d.removalCache=async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(items.map(e=>[e.fullname,e]))}:{ok:true,items:[]};
+ s.d.removalCache=async m=>m.action==='list-page'?{ok:true,since:1,total:items.length,items:items.map(verdict=>({verdict}))}:{ok:true,items:[]};
  const opening=s.d.refreshActivity();await flush();
  assert.ok(signal);assert.equal(signal.aborted,false);assert.equal(io.observers.length,0);
  s.d.applySettings({...s.d.settings,removalCheckOnOpen:false,removalCheckOnScroll:false});

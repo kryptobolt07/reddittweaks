@@ -127,6 +127,7 @@ shreddit-feed[data-rt-loading-owner="native"]>[data-rt-ui="profile-loading"]>.rt
 shreddit-feed[data-rt-loading-owner="native"]>[data-rt-ui="profile-loading"]{min-height:1px}
 
 .rt-native-card:is([data-rt-native-state="idle"],[data-rt-native-state="queued"],[data-rt-native-state="loading"]){display:none!important}
+.rt-native-card[data-rt-paged-card][data-rt-native-state="loading"]:not([hidden]){display:block!important}
 
 /* Publish a combined date prefix; retain native objects behind the shared halo. */
 [data-rt-order-pending]{display:none!important}

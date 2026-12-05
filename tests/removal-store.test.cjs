@@ -1,15 +1,15 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');
 function setup({limit=5000,now=()=>1800000000000}={}){
- const data={},writes=[];let failNext=false;
+ const data={},writes=[],reads=[];let failNext=false;
  const storage={
-  async get(key){const keys=key===null?Object.keys(data):[key].flat();return Object.fromEntries(keys.map(k=>[k,structuredClone(data[k])]));},
+  async get(key){const keys=key===null?Object.keys(data):[key].flat();reads.push(keys);return Object.fromEntries(keys.map(k=>[k,structuredClone(data[k])]));},
   async set(value){if(failNext){failNext=false;throw Error('Storage write failed');}writes.push(Object.keys(value));Object.assign(data,structuredClone(value));},
   async remove(key){for(const k of [key].flat())delete data[k];}
  };
- const c=vm.createContext({Date,URL,Map,Set,Promise});
- for(const f of ['post-model.js','removal-model.js','removal-store.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);
+ const c=vm.createContext({Date,URL,URLSearchParams,Map,Set,Promise});
+ for(const f of ['post-model.js','feed-filters.js','removal-model.js','removal-store.js'])vm.runInContext(fs.readFileSync('extension/'+f,'utf8'),c);
  const restart=()=>c.RTRemovalStore.create({storage,now,limit});
- return {store:restart(),restart,data,writes,failWrite:()=>{failNext=true;}};
+ return {store:restart(),restart,data,writes,reads,failWrite:()=>{failNext=true;}};
 }
 const record=(state='unknown',checkedAt=1799999000000,extra={})=>({fullname:'t1_19gsnavtu46ip',state,confidence:state==='unknown'?'unknown':'verified',why:'Native evidence',flags:[],permalink:'/r/Alpha/comments/post1/title/19gsnavtu46ip/',checkedAt,...extra});
 const report=(records,extra={})=>({owner:'t2_self',username:'Example',records,...extra});
@@ -166,9 +166,29 @@ test('the saved Removed list keeps removed items only, per account, bounded, for
  let now=1800000000000;const {store,data}=setup({now:()=>now}),day=86400000;
  const item=(id,extra={})=>({fullname:'t3_'+id,kind:'post',id,created:1790000000,subreddit:'Alpha',permalink:'/r/Alpha/comments/'+id+'/title/',title:'Title '+id,body:'Body '+id,source:'reddit',removal:{state:'removed-mod',confidence:'verified',why:'Native evidence',flags:['gone','bogus']},...extra});
  await store.saveList({owner:'t2_self',username:'Example',items:[item('a1'),item('b2',{removal:{state:'visible',confidence:'verified',why:'',flags:[]}}),item('c3',{token:'SECRET',body:'x'.repeat(9000)}),{fullname:'bad'}]});
- const list=await store.readList('t2_self','Example');assert.deepEqual(list.items.map(i=>i.fullname),['t3_a1','t3_c3']);assert.deepEqual([...list.items[0].removal.flags],['gone']);assert.ok(list.items[1].body.length<=4000);
+ const list=await store.readList('t2_self','Example');assert.deepEqual(Array.from(list.items,i=>i.fullname),['t3_a1','t3_c3']);assert.deepEqual([...list.items[0].removal.flags],['gone']);assert.ok(list.items[1].body.length<=4000);
  assert.equal(JSON.stringify(data).includes('SECRET'),false);assert.equal((await store.readList('t2_self','Other')).items.length,0,'bound to the account name');
  now+=31*day;assert.equal((await store.readList('t2_self','Example')).items.length,0,'expires after 30 days');
+});
+
+test('Removed migrates a saved snapshot, filters across its full directory, and reads only the requested card pages',async()=>{
+ const {store,data,reads}=setup(),owner='t2_self',username='Example';
+ const saved=Array.from({length:60},(_,index)=>({fullname:'t3_p'+index,kind:'post',id:'p'+index,created:1790000060-index,
+  subreddit:index<32?'Alpha':'Beta',permalink:'/r/Alpha/comments/p'+index+'/title/',body:'saved text',
+  removal:{state:'removed-mod',confidence:'verified',why:'Native evidence',flags:[]}}));
+ data['rt-removal-list-v1:'+owner]={username,savedAt:1799999000000,items:saved};
+ const first=await store.readPage(owner,username);
+ assert.equal(first.items.length,25);assert.equal(first.total,60);
+ assert.equal(data['rt-removal-list-v1:'+owner].items,undefined);
+ reads.length=0;
+ const tail=await store.readPage(owner,username,{after:first.next});
+ assert.equal(tail.items[0].snapshot.fullname,'t3_p25');assert.equal(tail.items.length,25);
+ assert.deepEqual(reads.flat().filter(key=>key.startsWith('rt-removal-cards-v1:')),['rt-removal-cards-v1:t2_self:1']);
+ const filtered=await store.readPage(owner,username,{params:'rt_sub=Beta'});
+ assert.equal(filtered.total,28);assert.equal(filtered.items[0].snapshot.fullname,'t3_p32');
+ assert.equal((await store.readPage(owner,username,{params:'rt_sub=Beta',after:filtered.next})).items.length,3);
+ await store.clear(owner);
+ assert.ok(!Object.keys(data).some(key=>key.startsWith('rt-removal-cards-v1:')));
 });
 
 test('saved Removed rows keep bounded vote facts and safe preview URLs without retaining unrelated fields',async()=>{

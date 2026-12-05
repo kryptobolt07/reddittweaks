@@ -14,6 +14,17 @@ function storeContext(clock={now:1800000000000}){
  return {ctx,clock,store:ctx.RTViewedStore.create({indexedDB:ctx.indexedDB,now:()=>clock.now})};
 }
 
+test('extended History pages filtered records across equal timestamps without repeating native recent items',async()=>{
+ const {store}=storeContext(),owner='t2_self';
+ for(let index=0;index<70;index++)await store.record({owner,item:item('p'+String(index).padStart(2,'0'),{subreddit:index<60?'Alpha':'Beta'}),limit:0});
+ const first=await store.loadPage({owner,nativeIds:['t3_p69'],limit:0});
+ assert.equal(first.items.length,25);assert.equal(first.items[0].fullname,'t3_p68');assert.ok(first.opened.t3_p69);
+ const second=await store.loadPage({owner,nativeIds:['t3_p69'],limit:0,before:first.next});
+ assert.equal(second.items[0].fullname,'t3_p43');assert.equal(new Set([...first.items,...second.items].map(row=>row.fullname)).size,50);
+ const filtered=await store.loadPage({owner,limit:0,match:row=>row.fullname==='t3_p01'});
+ assert.deepEqual(Array.from(filtered.items,row=>row.fullname),['t3_p01']);assert.equal(filtered.next,null);
+});
+
 test('the store keeps viewed posts newest first per account, moving a re-viewed post to the top',async()=>{
  const {store,clock}=storeContext(),me={owner:'t2_self',username:'Example'};
  for(const id of ['a1','b2','c3']){await store.record({...me,item:item(id),limit:0});clock.now+=1000;}

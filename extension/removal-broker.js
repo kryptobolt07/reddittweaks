@@ -157,9 +157,10 @@
   // The Removed view works whether or not automatic checks are on: it is opened on purpose.
   if(message.action==='proofs-load')return {ok:true,proofs:await store.readProofs(me.owner,me.username)};
   if(message.action==='list-load')return {ok:true,...await store.readList(me.owner,me.username)};
+  if(message.action==='list-page')return {ok:true,...await store.readPage(me.owner,me.username,{after:message.after,includeArchive:cfg.archiveDiscovery,params:typeof message.params==='string'?message.params.slice(0,2048):''})};
   if(message.action==='list-save'){await store.saveList({...me,items:message.items,historyAt:message.historyAt});return {ok:true};}
   // Opening Removed on your profile is where you review removals, so it acknowledges new changes and clears the toolbar count.
-  if(message.action==='list-seen'){await update(me.owner,await store.seen(me.owner,me.username));return {ok:true};}
+  if(message.action==='list-seen'){await update(me.owner,await store.seen(me.owner,me.username,{includeItems:false}));return {ok:true};}
   if(message.action==='lookup'){const value=await store.lookup(me.owner,me.username,{fullnames:Array.isArray(message.fullnames)?message.fullnames:null,removed:message.removed===true});return {ok:true,...value};}
   if(message.action==='release'){await store.release({...me,tabId,leaseId:message.leaseId});return {ok:true};}
   if(message.action==='walk-record'){const value=await recordAndTell(me,message.records,{view:true});return {ok:true,unread:value.unread};}

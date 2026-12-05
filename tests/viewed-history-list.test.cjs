@@ -13,7 +13,16 @@ async function setup(t,{path='/user/Example/search/?rt_list=history',limit=1000,
  const settings={postDiscovery:true,archiveDiscovery:false,historyLimit:limit,...(historyNsfw===undefined?{}:{historyNsfw})};
  d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover,readSettings:async()=>({'rt-settings-v1':settings}),
   reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username:'Example'};if(args.action==='own-list'){assert.equal(args.list,'history');return {posts:reddit.map(id=>W.RTPostModel.normalizePost(raw(id))),scanned:reddit.length,hasMore:false,after:null};}if(args.action==='render-controls'){return {rendered:true};}if(args.action==='render-search-empty'){W.document.getElementById(args.target).innerHTML='<div data-testid="search-error-message"><div>Hm...we couldn’t find any results</div><div>Hint</div></div>';return {rendered:true};}throw Error('Unexpected '+args.action);},
-  viewedHistory:async message=>{loads.push(message);return historyRead?historyRead(message):{ok:true,items:local,limit};},
+  viewedHistory:async message=>{
+   loads.push(message);
+   if(historyRead)return historyRead(message);
+   if(message.action!=='page')return {ok:true,items:local,limit};
+   const native=new Set(message.nativeIds),match=W.RTFeedFilters.predicate(W.RTFeedFilters.parse(message.params));
+   const current=d.settings.historyLimit;
+   const matches=local.filter(row=>!native.has(row.fullname)).slice(0,current && current!==20?current-native.size:undefined).filter(match);
+   const start=message.before?matches.findIndex(row=>row.fullname===message.before.fullname)+1:0,items=matches.slice(start,start+25),last=items.at(-1);
+   return {ok:true,items,limit,opened:Object.fromEntries(local.filter(row=>native.has(row.fullname)).map(row=>[row.fullname,row.viewedAt])),next:start+items.length<matches.length?{fullname:last.fullname,at:last.viewedAt}:null};
+  },
   nativeRenderer:async(post,node)=>{renders.push(post.fullname);node.innerHTML='<shreddit-post id="'+post.fullname+'"><span slot="credit-bar"></span><p>Card</p></shreddit-post>';},
   removalCache:async()=>({ok:true,proofs:{}}),archive:async()=>{throw Error('no archive');}});
  await d.ready;await flush();return {W,d,calls,loads,renders};
@@ -52,7 +61,7 @@ test('the History tab draws cards 25 at a time as you scroll, not all at once',a
 });
 
 test('changing History length reloads available recorded entries immediately in the profile tab',async t=>{
- const s=await setup(t,{path:'/user/Example/history/',limit:100,autoDiscover:true,local:Array.from({length:130},(_,i)=>viewed('z'+i,i))});await s.d.refreshActivity();await flush();assert.equal(s.d.listState.items.size,100);s.d.applySettings({postDiscovery:true,archiveDiscovery:false,historyLimit:500});await flush();assert.equal(s.d.listState.items.size,132);while(s.d.listState.hiddenHistory)s.d.revealMoreHistory();assert.equal(shown(s).length,132);
+ const s=await setup(t,{path:'/user/Example/history/',limit:100,autoDiscover:true,local:Array.from({length:130},(_,i)=>viewed('z'+i,i))});await s.d.refreshActivity();await flush();assert.equal(s.d.listState.items.size,27);s.d.applySettings({postDiscovery:true,archiveDiscovery:false,historyLimit:500});await flush();assert.equal(s.d.listState.items.size,27);for(let i=0;i<8 && (s.d.listState.hiddenHistory || s.d.listState.localPage.next);i++){s.d.revealMoreHistory();await flush();}assert.equal(shown(s).length,132);
 });
 
 test('History reports the number actually available separately from the configured capacity',async t=>{

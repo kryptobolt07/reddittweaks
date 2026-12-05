@@ -23,7 +23,7 @@ Post pages carry `shreddit-app[logged-in-user-id]` but no username (the user-dra
 - List → History search and the profile History tab show Reddit's own recent views first, in Reddit's order, then recorded views newest first, without repeats, up to the limit in total. Recorded rows use the stored facts; search matches them by title.
 - Above 20, `/user/<you>/history/` is drawn by the extension like Removed (section `list:'history'`), hiding Reddit's feed; History stays the selected tab (Removed is never painted selected). Cards are Reddit's own, drawn 25 at a time as you scroll (each card is a Reddit read).
 - At 20, nothing recorded is read and History is Reddit's own page and list, as before.
-- Filters (2026-12-03, feed-controls-ux-plan §18): a Filter pill beside Reddit's View pill offers the profile's Date, Post type and Community filters (`rt_date`, `rt_type`, `rt_sub`) on both. Above 20 they choose among the items already read (no read again; matches are still revealed 25 at a time); at 20 they judge Reddit's own cards. Date is the post's creation date, not the time of the view.
+- Filters (2026-12-03, feed-controls-ux-plan §18): a Filter pill beside Reddit's View pill offers the profile's Date, Post type and Community filters (`rt_date`, `rt_type`, `rt_sub`) on both. Extended History applies filters to saved records before paging them. At 20, the filters judge Reddit's own cards. The date filter uses the post's creation date. Visit time controls the order.
 - Changing the limit on the History page swaps between Reddit's tab and the extension's at once.
 
 ## Transitions
@@ -96,3 +96,7 @@ The History recorder observes post hydration only while a visit is pending. Afte
 ## Performance update (2026-12-04)
 
 Recent Posts reads from an account-scoped index of actual NSFW visits. Upgrading an older History database preserves all entries and excludes seeded and SFW entries from the new index.
+
+## Saved History paging (2026-12-06)
+
+The extended History tab reads up to 25 matching saved records per IndexedDB cursor page. It retains Reddit’s native recent order, reads the view times for those IDs on the first page, and continues as the reader approaches the tail. The date and type filters apply before a page is sent to the tab. Explicit List → History search and the separate Recent Posts module keep their existing entry points.

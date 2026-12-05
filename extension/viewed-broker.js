@@ -32,7 +32,7 @@
    if(message.owner!==undefined && !/^t2_[a-z0-9]{1,13}$/i.test(message.owner))throw Error('Invalid account.');
    await store.clear({owner:message.owner});await forget(message.owner);return {ok:true,cleared:true};
   }
-  if(!['record','seed','load','recent','recent-cleared'].includes(message.action))throw Error('Unknown History action.');
+  if(!['record','seed','load','page','recent','recent-cleared'].includes(message.action))throw Error('Unknown History action.');
   // Recording comes from a top-level Reddit page, keyed by the logged-in account ID the page carries (post pages have no
   // username). Reading the list needs the account verified in that tab, as Removed does.
   if(['recent','recent-cleared'].includes(message.action)){
@@ -55,6 +55,13 @@
   if(!me || me.owner!==message.owner)throw Error('The signed-in account changed.');
   const rules=await rulesOf(),{limit}=rules;if(limit===20 && (!rules.nsfw || !rules.tab || message.action==='seed'))return message.action==='seed'?{ok:true,recorded:false}:{ok:true,items:[],limit};
   if(message.action==='seed'){if(!Array.isArray(message.items) || message.items.length>100)throw Error('Invalid recent History.');return {ok:true,recorded:Boolean(await store.seed({owner:me.owner,items:message.items.filter(item=>kept(item,rules)),limit}))};}
+  if(message.action==='page'){
+   const nativeIds=Array.isArray(message.nativeIds)?[...new Set(message.nativeIds.slice(0,100).filter(id=>/^t3_[a-z0-9]{1,10}$/.test(id)))]:[];
+   const remaining=limit===20?20:limit>0?Math.max(0,limit-nativeIds.length):0;
+   if(limit>0 && !remaining)return {ok:true,items:[],opened:{},next:null,limit};
+   const filters=globalThis.RTFeedFilters,match=filters.predicate(filters.parse(typeof message.params==='string'?message.params.slice(0,2048):''));
+   return {ok:true,...await store.loadPage({owner:me.owner,before:message.before,nativeIds,limit:remaining,match,listed:item=>listed(item,rules)}),limit};
+  }
   return {ok:true,items:(await store.load({owner:me.owner,limit})).filter(item=>listed(item,rules)),limit};
  }
  chrome.runtime.onMessage.addListener((message,sender,respond)=>{

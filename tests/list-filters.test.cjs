@@ -119,7 +119,14 @@ async function section(t,{path,items,settings={}}){
   reddit:async args=>{calls.push(args);if(args.action==='own-list-identity')return {username:'Example'};if(args.action==='own-list')return {posts,scanned:posts.length,hasMore:false,after:null,transport:'native'};if(args.action==='removal-public-profile')return {items:[],after:null};if(args.action==='removal-public')return {proof:{fullname:args.fullname,status:'unknown',verified:false}};throw Error(args.action);},
   nativeRenderer:async(item,node)=>{node.innerHTML=item.kind==='comment'?'<shreddit-profile-comment comment-id="'+item.fullname+'"></shreddit-profile-comment>':'<shreddit-post id="'+item.fullname+'"></shreddit-post>';},
   // Removed opens from the stored results (spec §35): the items with a removal category are stored as removed.
-  removalCache:async m=>m.action==='lookup'?{ok:true,since:1,items:Object.fromEntries(posts.filter(p=>p.moderation?.category).map(p=>[p.fullname,{fullname:p.fullname,kind:'post',sub:p.subreddit,created:p.created,permalink:p.permalink,state:'removed-mod',confidence:'verified',why:'',flags:[],checkedAt:Date.now()}]))}:{ok:true,proofs:{}},viewedHistory:async()=>({ok:true,items:[]})});
+  removalCache:async m=>{
+   if(m.action!=='list-page')return {ok:true,proofs:{}};
+   const filter=W.RTFeedFilters.predicate(W.RTFeedFilters.parse(m.params));
+   const removed=posts.filter(post=>post.moderation?.category);
+   const page=removed.filter(filter).map(post=>({verdict:{fullname:post.fullname,kind:'post',sub:post.subreddit,created:post.created,
+    permalink:post.permalink,state:'removed-mod',confidence:'verified',why:'',flags:[],checkedAt:Date.now()}}));
+   return {ok:true,since:1,total:page.length,items:page,communities:W.RTFeedFilters.countSubreddits(removed)};
+  },viewedHistory:async()=>({ok:true,items:[]})});
  await d.ready;await flush();await d.refreshActivity();await flush();
  const shown=()=>[...d.nodes.values()].filter(n=>!n.hidden).sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1).map(n=>n.dataset.fullname);
  const pill=()=>D.querySelector('[data-rt-ui="list-filters"] [data-rt-list-filter]'),menu=()=>D.querySelector('[data-rt-ui="list-filter-menu"]');
