@@ -1541,6 +1541,11 @@
         for (const [unit, entry] of this.parked) parked.set(unit, entry);
         this.parked = parked;
       }
+      const WeakElementSet = globalThis.RTPostModel?.WeakElementSet;
+      if (this.hidden instanceof Set && WeakElementSet) {
+        this.hidden = new WeakElementSet(this.hidden);
+        this.detachedHidden = new WeakElementSet(this.detachedHidden);
+      }
       const types = this.selectedTypes();
       const nsfw = this.feed && this.activeNsfw();
       const flair = this.feed && this.scope.owner && fold(this.activeFlair());
@@ -1714,9 +1719,11 @@
             this.detachedHidden.add(node);
             if (this.detachedHidden.size > 2000) {
               const oldest = this.detachedHidden.values().next().value;
-              this.detachedHidden.delete(oldest);
-              this.hidden.delete(oldest);
-              shown.push(oldest);
+              if (oldest) {
+                this.detachedHidden.delete(oldest);
+                this.hidden.delete(oldest);
+                shown.push(oldest);
+              }
             }
           } else {
             this.hidden.delete(node);
@@ -1726,11 +1733,13 @@
         }
         if (shown.length) this.reveal(shown);
       }else{
-        this.detachedHidden = new Set([...next].filter(node => !node.isConnected));
+        this.detachedHidden.clear();
+        this.detachedHidden = new (WeakElementSet || Set)([...next].filter(node => !node.isConnected));
         const shown = [];
         for (const node of this.hidden) if (!next.has(node)) shown.push(node);
         for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden,'');
-        this.hidden = next;
+        this.hidden.clear();
+        this.hidden = WeakElementSet ? new WeakElementSet(next) : next;
         // A reveal already under way keeps going on its own; cards hidden again meanwhile are skipped.
         if (shown.length) this.reveal(shown);
       }

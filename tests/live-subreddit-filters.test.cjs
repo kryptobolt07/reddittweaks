@@ -36,7 +36,7 @@ test('an append-only native page evaluates its new cards without querying the pr
  assert.equal(fullCardScans,0);
 });
 test('replaced and returning native batches update only their own counts and marks',async t=>{
- const {D,controller}=setup(t,'/r/Example/?rt_type=video');
+ const {W,D,controller}=setup(t,'/r/Example/?rt_type=video');
  const feed=D.querySelector('shreddit-feed');
  const pager=feed.querySelector('faceplate-partial');
  const earlier=feed.querySelector('article');
@@ -56,6 +56,8 @@ test('replaced and returning native batches update only their own counts and mar
  assert.equal(controller.feedCounts.matching,1);
  assert.equal(replacement.querySelectorAll('article['+stop+'] + hr['+stop+']').length,2);
  assert.equal(old.querySelectorAll('article['+stop+']').length,1);
+ assert.ok(controller.hidden instanceof W.RTPostModel.WeakElementSet);
+ assert.ok(controller.detachedHidden instanceof W.RTPostModel.WeakElementSet);
  assert.equal(feed.querySelector('article'),earlier);
  assert.equal(feed.querySelector('faceplate-partial'),pager);
 

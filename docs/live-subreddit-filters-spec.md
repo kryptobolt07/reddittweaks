@@ -109,7 +109,7 @@ Measured live on signed-in Chrome (`r/youtube/?rt_type=video`, desktop and `--ph
 
 ## Resource limits (2026-12-04)
 
-While the same feed and filters remain mounted, native page appends evaluate the added cards, modules, separators, pager links and flair labels. The live view keeps numeric contributions per post wrapper in a weak map. Replacing or moving a native batch subtracts the affected wrappers and checks the incoming wrappers. Type, community, flair, NSFW and media updates recheck the affected post. Filter or route changes use the full reconciliation. Unrelated content inside a card, such as its menu, does not trigger a feed pass. A batch of more than 128 roots takes the full reconciliation path.
+While the same feed and filters remain mounted, native page appends evaluate the added cards, modules, separators, pager links and flair labels. The live view keeps numeric contributions per post wrapper in a weak map. Replacing or moving a native batch subtracts the affected wrappers and checks the incoming wrappers. Hidden marks use weak references, with up to 2,000 detached marks for batches that Reddit can restore. Type, community, flair, NSFW and media updates recheck the affected post. Filter or route changes use the full reconciliation. Unrelated content inside a card, such as its menu, does not trigger a feed pass. A batch of more than 128 roots takes the full reconciliation path.
 
 Released native cards leave a small shell in Reddit's feed. Released counts come from the shell markers, without a second collection of shell nodes. At most 200 community suggestions are retained from released cards. Feed chips release their resize observer and any queued frame when their rail closes or moves out of the native toolbar.
 

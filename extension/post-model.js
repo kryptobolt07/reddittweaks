@@ -707,6 +707,7 @@
     #ordered=new Set();
     #registry=new FinalizationRegistry(ref=>this.#ordered.delete(ref));
 
+    get size(){return this.#ordered.size;}
     has(key){return this.#entries.has(key);}
     get(key){return this.#entries.get(key)?.value;}
     set(key,value){
@@ -737,6 +738,12 @@
       }
     }
   }
+  class WeakElementSet extends WeakElementMap {
+    constructor(values=[]){super();for(const value of values)this.add(value);}
+    add(value){this.set(value,true);return this;}
+    *values(){for(const [key] of super[Symbol.iterator]())yield key;}
+    [Symbol.iterator](){return this.values();}
+  }
   // The surfaces every "Choose surfaces" list in the popup offers, and which one an address is.
   function surfaceOf(path=globalThis.location?.pathname || '/'){
     // Post pages carry the post ID after /comments/; a profile's Comments tab (/user/x/comments/) does not.
@@ -755,5 +762,5 @@
       const name=prefix+surface;return Object.hasOwn(SETTINGS_DEFAULTS,name) && (settings?.[name] ?? SETTINGS_DEFAULTS[name]);
     });
   }
-  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,ownElements,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
+  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,WeakElementSet,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,ownElements,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
 })();
