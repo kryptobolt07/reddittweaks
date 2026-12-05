@@ -23,6 +23,7 @@
   // "New only" with nothing to show looks further by itself: one of Reddit's own "more comments" buttons at a time, a
   // few per request, never faster than a reader would press them.
   const MORE_BATCH = 5, MORE_START_MS = 700, MORE_STEP_MS = 900, MORE_WAIT_MS = 7000;
+  const VISIT_MENU_TITLE = 'Previous visits';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = Object.freeze({
     caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
@@ -1223,8 +1224,7 @@
         return {
           value: 'visit:' + ts,
           label: isLatest ? 'Last visit' : `${index + 1} visits ago`,
-          tail: shortRel,
-          subtitle: new Date(ts).toLocaleString(),
+          timestamp: ts,
           shortLabel: isLatest ? `New since last visit (${shortRel})` : `New since ${index + 1} visits ago`
         };
       };
@@ -1234,8 +1234,8 @@
         : {
           value: 'visit:none',
           disabled: true,
-          label: 'Since last visit',
-          hint: s.incognitoSkipped ? 'Paused in private tabs' : 'First visit — saved for next time',
+          label: VISIT_MENU_TITLE,
+          hint: s.incognitoSkipped ? 'Visit history is paused in private tabs.' : 'This visit will appear here when you return.',
           shortLabel: 'Highlight new'
         };
 
@@ -1287,6 +1287,10 @@
       this.closeCutoffMenu(false);
       const { trigger } = this.barParts;
       const { latestVisit, visitItems, presets, offItem, currentVal, timeSummary } = this.buildCutoffOptions();
+      const visitFormat = latestVisit.disabled ? null : new Intl.DateTimeFormat(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+      });
+      const lastVisitSummary = visitFormat ? `Last visit · ${visitFormat.format(latestVisit.timestamp)}` : '';
       const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
       const isPhone = Boolean(Sheet && (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767));
 
@@ -1313,7 +1317,7 @@
         const buildSubmenu = items => (_body, ui) => {
           for (const item of items) ui.row({
             label: item.label,
-            subtitle: item.subtitle,
+            subtitle: item.timestamp ? visitFormat.format(item.timestamp) : '',
             selected: item.value === currentVal,
             onSelect: () => this.onSelectCutoff(item.value)
           });
@@ -1332,10 +1336,11 @@
 
         const sheet = Sheet.open({
           title: 'Highlight new comments',
+          className: 'rt-unread-sheet',
           returnFocus: trigger,
           build: (sheetBody, ui) => {
             if (latestVisit.disabled) sheetBody.append(makeInfoRow(latestVisit, 20));
-            else addSubmenu(ui, 'Since last visit', latestVisit.tail, visitItems);
+            else addSubmenu(ui, VISIT_MENU_TITLE, lastVisitSummary, visitItems);
             addSubmenu(ui, 'Time window', timeSummary || 'Recent', presets);
             ui.divider();
             ui.row({
@@ -1397,7 +1402,7 @@
         return { head, back: backBtn };
       };
 
-      const makeRadioRow = (item, { icon = false, tail = '' } = {}) => {
+      const makeRadioRow = item => {
         const checked = item.value === currentVal;
         const choose = () => {
           this.closeCutoffMenu(true);
@@ -1406,10 +1411,9 @@
         if (radioCtx && F?.menuOption) {
           return F.menuOption(radioCtx, {
             label: item.label,
-            icon,
+            icon: false,
             checked,
             value: item.value,
-            tail,
             slot: true,
             onSelect: choose
           });
@@ -1421,9 +1425,23 @@
         row.setAttribute('aria-checked', String(checked));
         row.dataset.rtOption = item.value;
         row.tabIndex = -1;
-        row.textContent = tail ? `${item.label} (${tail})` : item.label;
+        row.textContent = item.label;
         row.addEventListener('click', choose);
         return row;
+      };
+
+      const addVisitTime = (row, timestamp, text) => {
+        const caption = row.querySelector('.rt-menu-caption') || row;
+        const copy = this.doc.createElement('span');
+        copy.className = 'rt-unread-visit-copy';
+        const time = this.doc.createElement('time');
+        time.className = 'rt-unread-visit-time';
+        time.dateTime = new Date(timestamp).toISOString();
+        time.textContent = text;
+        copy.append(caption.lastChild, time);
+        caption.append(copy);
+        row.classList.add('rt-unread-visit-row');
+        if (row.hasAttribute('aria-label')) row.setAttribute('aria-description', text);
       };
 
       let submenu = '';
@@ -1444,7 +1462,7 @@
 
       const pages = {
         time: { title: 'Time window', items: presets },
-        visits: { title: 'Since last visit', items: visitItems }
+        visits: { title: VISIT_MENU_TITLE, items: visitItems }
       };
       const focusRow = row => {
         row.focus({ preventScroll: true });
@@ -1478,8 +1496,8 @@
           const page = pages[sub];
           const header = makeSubHead(page.title, backToMenu);
           for (const item of page.items) {
-            const row = makeRadioRow(item, { tail: item.value.startsWith('visit:') ? item.tail : '' });
-            if (item.subtitle) row.title = item.subtitle;
+            const row = makeRadioRow(item);
+            if (item.timestamp) addVisitTime(row, item.timestamp, visitFormat.format(item.timestamp));
             body.append(row);
           }
           menu.append(header.head, body);
@@ -1490,30 +1508,34 @@
           return;
         }
 
-        const addNavigationRow = (id, summary, icon) => {
+        const addNavigationRow = (id, summary, icon, timestamp = 0) => {
           const title = pages[id].title;
           const row = navCtx ? navCtx.row(title, icon) : this.doc.createElement('button');
           row.type = 'button';
           row.setAttribute('aria-haspopup', 'menu');
           row.dataset.rtSubmenu = id;
           if (navCtx) {
-            const tail = this.doc.createElement('span');
-            tail.className = 'rt-menu-value text-12 text-neutral-content-weak';
-            tail.dataset.rtMenuValue = '';
-            tail.textContent = summary;
-            row.firstElementChild.append(tail, glyph('chevron-right', 16));
+            if (!timestamp) {
+              const tail = this.doc.createElement('span');
+              tail.className = 'rt-menu-value text-12 text-neutral-content-weak';
+              tail.dataset.rtMenuValue = '';
+              tail.textContent = summary;
+              row.firstElementChild.append(tail);
+            }
+            row.firstElementChild.append(glyph('chevron-right', 16));
             navCtx.activate(row, () => renderMenu(id));
           } else {
             row.className = 'rt-menu-row';
             row.setAttribute('role', 'menuitem');
             row.tabIndex = -1;
-            row.textContent = summary ? `${title} · ${summary}` : `${title} ›`;
+            row.textContent = timestamp ? title : `${title} · ${summary}`;
             row.addEventListener('click', () => renderMenu(id));
           }
+          if (timestamp) addVisitTime(row, timestamp, summary);
           body.append(row);
         };
         if (latestVisit.disabled) body.append(makeInfoRow(latestVisit, 16));
-        else addNavigationRow('visits', latestVisit.tail, svgGlyph(this.doc, 'clock', 16));
+        else addNavigationRow('visits', lastVisitSummary, svgGlyph(this.doc, 'clock', 16), latestVisit.timestamp);
         addNavigationRow('time', timeSummary || 'Recent', glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16));
         body.append(makeRadioRow(offItem));
         menu.append(makeSection('Highlight new'), body);

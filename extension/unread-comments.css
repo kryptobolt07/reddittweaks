@@ -378,7 +378,7 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   background: var(--color-secondary-background-hover, #d9e1e5);
 }
 
-/* Disabled informational row in cutoff menu (e.g. "Since last visit — first visit") */
+/* Previous visits before a return visit is available. */
 .rt-unread-menu-info {
   display: flex;
   align-items: flex-start;
@@ -441,6 +441,31 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   min-height: 40px;
   padding: 0 12px;
   gap: 8px;
+}
+
+.rt-unread-popover .rt-unread-visit-row {
+  padding-block: 6px;
+}
+
+.rt-unread-popover .rt-unread-visit-row .rt-menu-caption {
+  flex: 1 1 auto;
+}
+
+.rt-unread-visit-copy {
+  display: block;
+  min-width: 0;
+}
+
+.rt-unread-visit-time {
+  display: block;
+  color: var(--color-neutral-content-weak, #576f76);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: normal;
+}
+
+.rt-unread-sheet .rt-fsheet-sub {
+  white-space: normal;
 }
 
 .rt-unread-popover .rt-menu-section {

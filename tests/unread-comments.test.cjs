@@ -439,8 +439,12 @@ test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace 
         row: row => parents.push(row), divider() {},
         push: view => view.build(document.createElement('div'), { row: row => children.push(row) })
       });
-      parents.find(row => row.label === 'Since last visit').onSelect();
+      const previous = parents.find(row => row.label === 'Previous visits');
+      previous.onSelect();
       assert.deepEqual(children.map(row => row.label), ['Last visit']);
+      const timestamp = new Date(tOld).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      assert.equal(previous.subtitle, `Last visit · ${timestamp}`);
+      assert.equal(children[0].subtitle, timestamp);
       return { close() {} };
     }
   };
@@ -537,7 +541,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   ctrl.destroy();
 });
 
-test('RTUnreadComments: first-visit menu shows Since last visit info, unreadDefaultMode presets, New only tree filter, and zero per-comment New pills', async () => {
+test('RTUnreadComments: first-visit menu shows Previous visits info, unreadDefaultMode presets, New only tree filter, and zero per-comment New pills', async () => {
   const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/first1/slug/', width: 1280 });
   const main = document.querySelector('main');
   const now = Date.now();
@@ -568,14 +572,14 @@ test('RTUnreadComments: first-visit menu shows Since last visit info, unreadDefa
   // Zero per-comment "New" pills — highlight alone marks unread comments
   assert.equal(document.querySelectorAll('[data-rt-unread-pill="true"]').length, 0);
 
-  // Opening dropdown on first visit STILL displays "Since last visit" informational row!
+  // A first visit explains when the visit history will appear.
   document.querySelector('.rt-unread-trigger').click();
   const menu = document.querySelector('[data-rt-ui="unread-menu"]');
   assert.ok(menu);
   const infoRow = menu.querySelector('.rt-unread-menu-info');
   assert.ok(infoRow);
-  assert.match(infoRow.textContent, /Since last visit/);
-  assert.match(infoRow.textContent, /First visit/);
+  assert.match(infoRow.textContent, /Previous visits/);
+  assert.match(infoRow.textContent, /This visit will appear here when you return/);
   ctrl.closeCutoffMenu(false);
 
   // Toggling "New only" sets html[data-rt-unread-only-new="true"] (default-hiding unverified streamed batches),
@@ -1087,7 +1091,7 @@ test('a provisional setting cannot record visits, and enabling supersedes a disa
   assert.equal(ctrl.session.postId, 't3_enable');
 });
 
-test('Since last visit opens its own keyboard-accessible list, separate from recent presets', async t => {
+test('Previous visits shows timestamps and opens a keyboard-accessible list separate from recent presets', async t => {
   const now = Date.now(), earlier = [now - 600_000, now - 500_000, now - 400_000];
   const s = openThread({ width: 1280, visit: () => ({ ok: true, entry: { count: 40, visits: [now], lastVisit: now },
     previousVisit: earlier[2], previousVisits: earlier }) });
@@ -1098,12 +1102,19 @@ test('Since last visit opens its own keyboard-accessible list, separate from rec
   s.document.querySelector('#rt-unread-cutoff-trigger').click();
   const menu = s.document.querySelector('[data-rt-ui="unread-menu"]');
   const parent = menu.querySelector('[data-rt-submenu="visits"]');
-  assert.match(parent.textContent, /Since last visit/);
+  assert.match(parent.textContent, /Previous visits/);
+  const timestamps = [...earlier].reverse().map(ts => new Date(ts).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+  }));
+  assert.equal(parent.querySelector('time').textContent, `Last visit · ${timestamps[0]}`);
+  assert.equal(parent.getAttribute('aria-description'), parent.querySelector('time').textContent);
   assert.match(parent.querySelector('.rt-menu-lead path').getAttribute('d'), /^M10 2a8 8/);
   assert.equal(menu.querySelector('[data-rt-submenu="time"] .rt-menu-lead').dataset.icon, 'calendar');
   parent.focus();
   parent.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   assert.deepEqual([...menu.querySelectorAll('[role=menuitemradio]')].map(row => row.dataset.rtOption), earlier.slice().reverse().map(ts => 'visit:' + ts));
+  assert.deepEqual([...menu.querySelectorAll('time.rt-unread-visit-time')].map(el => el.textContent), timestamps);
+  assert.deepEqual([...menu.querySelectorAll('time.rt-unread-visit-time')].map(el => el.dateTime), earlier.slice().reverse().map(ts => new Date(ts).toISOString()));
   s.document.activeElement.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(s.document.activeElement, menu.querySelector('[data-rt-submenu="visits"]'));
   menu.querySelector('[data-rt-submenu="time"]').click();
