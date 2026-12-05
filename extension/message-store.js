@@ -1941,6 +1941,23 @@
         coverage:room?.coverage || {complete:false,dateComplete:false}};
     }
 
+    async messageBodies(owner,ids){
+      if(!ownerOK(owner) || !Array.isArray(ids) || ids.length>64 || ids.some(pair=>!Array.isArray(pair) ||
+        pair.length!==2 || pair.some(id=>typeof id!=='string' || !id || id.length>1000)))throw Error('Invalid message lookup');
+      const tx=await this.transaction(['accounts','rooms','msgs'],'readonly');
+      const account=await this._getAccount(tx,owner);
+      if(!account)return {owner,bodies:[]};
+      const rooms=new Map();
+      for(const [roomId] of ids)if(!rooms.has(roomId))rooms.set(roomId,this._getRoomById(tx,account.a,roomId));
+      const records=await Promise.all(ids.map(async ([roomId,id])=>{
+        const room=await rooms.get(roomId);
+        if(!room)return null;
+        const message=await this._getMsg(tx,account.a,room.n,id);
+        if(!message?.b || message.e.startsWith('~') || message.eb?.startsWith('~'))return null;
+        return {roomId,id,text:message.b};
+      }));
+      return {owner,bodies:records.filter(Boolean)};
+    }
     async room(owner,roomId,directory,{committed=false,send}={}) {
       if(!ownerOK(owner))throw Error('Invalid account');
       if(typeof roomId!=='string' || !roomId || roomId.length>1000)throw Error('Invalid room');

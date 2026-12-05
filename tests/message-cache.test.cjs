@@ -145,6 +145,18 @@ test('broker validates origins, restricts clearing to popup, aggregates stats an
   const stats=await send({action:'stats'},popup);assert.equal(stats.ok,true);assert.equal(stats.accounts>=1,true);assert.equal(stats.stats.messages>=1,true);
   await new Promise(resolve=>setTimeout(resolve,150));
   assert.equal(broadcast.length,2);
+  const initial=await send({action:'search',owner,query:'hello'},tab);
+  assert.equal(typeof initial.searchRevision,'string');
+  const unchanged=await send({action:'search',owner,query:'hello',searchSince:initial.searchRevision},tab);
+  assert.deepEqual(Array.from(unchanged.searchRooms),[]);
+  await send({...batch([event('$broker-two','hello again')]),action:'ingest'},tab);
+  const updated=await send({action:'search',owner,query:'hello',searchSince:initial.searchRevision},tab);
+  assert.deepEqual(Array.from(updated.searchRooms),[roomId]);
+  const bodies=await send({action:'message-bodies',owner,ids:[[roomId,'$broker-two']]},tab);
+  assert.equal(bodies.bodies[0].text,'hello again');
+  const unknown=await send({action:'search',owner,searchSince:'other-worker:0'},tab);
+  assert.equal(unknown.searchRooms,null);
+  assert.equal((await send({action:'message-bodies',owner:other,ids:[[roomId,'$broker-two']]},tab)).bodies.length,0);
   assert.equal((await send({action:'clear'},tab)).ok,false);
   assert.equal((await send({action:'stats',owner},{...tab,url:'https://evil.test/'})).ok,false);
   assert.equal((await send({action:'stats'},tab)).ok,false);

@@ -1200,3 +1200,36 @@ test('certified watermark hides uncertified older hits so nothing inserts betwee
   assert.doesNotMatch(c.status.textContent,/0 of 0/);
   assert.match(c.status.textContent,/Searching older messages…/);
 });
+
+test('a proven room change repairs an ordered prefix without fetching its unchanged pages',async t=>{
+  const p=await setup(t,{scope:'messages',large:true}),c=p.control;
+  const search=p.w.RCSMessages.search,owner='@t2_me:reddit.com',roomId='jules';
+  let revision='initial';
+  p.w.RCSMessages.search=async parameters=>{
+    const result=await search(parameters);
+    return {...result,searchRevision:revision,...(parameters.searchSince?{searchRooms:[roomId]}:{})};
+  };
+  await p.search('coffee');
+  await c.searchSaved(true);
+  const before=c.savedHits.map(row=>row.id),calls=p.searches.length;
+  assert.equal(before.length,1000);
+  const timestamp=1791432000000+2000000;
+  await p.store.ingest({owner,roomId,events:[{event_id:'$new-at-top',room_id:roomId,type:'m.room.message',sender:owner,origin_server_ts:timestamp,content:{body:'Coffee after the update'}}]});
+  revision='new';
+  p.emit({owner,roomIds:[roomId]});
+  await p.tick(800);
+  assert.equal(c.savedHits[0].id,'$new-at-top');
+  assert.deepEqual(Array.from(c.savedHits.slice(1),row=>row.id),Array.from(before.slice(0,-1)));
+  const refresh=p.searches.slice(calls);
+  assert.equal(refresh.length,2);
+  assert.equal(refresh[0].limit,1);
+  assert.equal(refresh[0].searchSince,'initial');
+  assert.deepEqual(Array.from(refresh[1].roomIds),[roomId]);
+
+  await p.store.ingest({owner,roomId,events:[{event_id:'$redacted',room_id:roomId,type:'m.room.redaction',sender:owner,origin_server_ts:timestamp+1,redacts:'$new-at-top'}]});
+  revision='removed';
+  p.emit({owner,roomIds:[roomId]});
+  await p.tick(800);
+  assert.deepEqual(Array.from(c.savedHits,row=>row.id),Array.from(before));
+  assert.equal(p.searches.at(-1).offset,999,'only the newly exposed row is fetched from the rest of the account');
+});

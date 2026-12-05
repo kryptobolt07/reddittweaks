@@ -397,7 +397,50 @@ function flushMessageNotices() {
   )));
   return messageNoticeWork;
 }
+// A short worker-local history proves which rooms can change an ordered
+// prefix. A restart, identity change, or expired revision uses a full read.
+const searchChanges=new Map();
+function searchState(owner){
+  let state=searchChanges.get(owner);
+  if(!state)state={epoch:crypto.randomUUID(),sequence:0,writes:[],identities:undefined};
+  searchChanges.delete(owner);
+  searchChanges.set(owner,state);
+  if(searchChanges.size>8)searchChanges.delete(searchChanges.keys().next().value);
+  return state;
+}
+function noteSearchWrite(owner,roomIds){
+  const state=searchState(owner);
+  state.writes.push({sequence:++state.sequence,rooms:Array.isArray(roomIds) && roomIds.length<=64?roomIds:null});
+  if(state.writes.length>64)state.writes.shift();
+}
+async function searchSavedMessages(message){
+  const {owner,searchSince}=message,directory=await entryFor(owner,{cached:true}),state=searchState(owner);
+  if(state.identities!==directory?.identities){
+    state.identities=directory?.identities;
+    noteSearchWrite(owner,null);
+  }
+  const sequence=state.sequence,epoch=messages.writeEpoch;
+  const page=await messages.search(owner,{...message,committed:true},directory);
+  if(searchChanges.get(owner)!==state || state.sequence!==sequence || messages.writeEpoch!==epoch ||
+    messages.locks.has(owner) || directoryCache.get(owner)?.identities!==state.identities)return page;
+  const searchRevision=state.epoch+':'+sequence;
+  const eligible=typeof searchSince==='string' && searchSince.length<=100 && searchSince.startsWith(state.epoch+':');
+  const since=eligible?Number(searchSince.slice(state.epoch.length+1)):NaN;
+  let searchRooms=null;
+  if(Number.isSafeInteger(since) && since>=0 && since<=sequence && since>=(state.writes[0]?.sequence || 1)-1){
+    const rooms=new Set();
+    for(const write of state.writes){
+      if(write.sequence<=since)continue;
+      if(!write.rooms){rooms.clear();rooms.add(null);break;}
+      for(const room of write.rooms)rooms.add(room);
+      if(rooms.size>64)break;
+    }
+    if(!rooms.has(null) && rooms.size<=64)searchRooms=[...rooms];
+  }
+  return {...page,searchRevision,...(searchSince!==undefined?{searchRooms}:{})};
+}
 function queueMessageNotice(owner,roomIds,coverageChanged) {
+  noteSearchWrite(owner,roomIds);
   const notice=pendingMessageNotices.get(owner) || {rooms:new Set(),coverageChanged:false};
   if(!roomIds)notice.rooms=null;
   if(notice.rooms)for(const id of roomIds){
@@ -441,6 +484,7 @@ async function handleMessages(message,sender,sendRoomRecords) {
     if(!popup)throw Error('Open the extension popup to clear saved messages.');
     if(message.owner && !RCSMessageStore.ownerOK(message.owner))throw Error('Invalid account');
     await messages.clear(message.owner);
+    if(message.owner)searchChanges.delete(message.owner);else searchChanges.clear();
     // Recent searches are typed message queries: they are cleared with the messages they came from.
     // Profile and subreddit recents (rt-recent-v1:) are cleared the same way, for every scope.
     // Profile and subreddit recents use the bare t2_ id; chat uses @t2_…:reddit.com.
@@ -456,15 +500,21 @@ async function handleMessages(message,sender,sendRoomRecords) {
   if(message.action==='update-heads'){if(!await chatSearchEnabled())return {disabled:true};return messages.updateHeads(message.owner,message.heads);}
   if(message.action==='ingest') {if(!await chatSearchEnabled())return {changed:false,disabled:true};const result=await messages.ingest(message);if(result.changed!==false || result.coverageChanged)queueMessageNotice(message.owner,result.roomIds,Boolean(result.coverageChanged));return result;}
   // Layout hints do not broadcast message changes or restart active searches.
-  if(message.action==='image-dimensions')return await chatSearchEnabled()?messages.rememberDimensions(message):{changed:false,disabled:true};
+  if(message.action==='image-dimensions'){
+    if(!await chatSearchEnabled())return {changed:false,disabled:true};
+    const result=await messages.rememberDimensions(message);
+    if(result.changed)noteSearchWrite(message.owner,result.roomIds);
+    return result;
+  }
   if(message.action==='mark-native-import-complete'){if(!await chatSearchEnabled())return {nativeImportComplete:false,disabled:true};await messages.importState(message.owner,true);return {nativeImportComplete:true};}
   if(message.action==='stats')return messages.stats(message.owner,{committed:true});
   if(message.action==='summaries')return messages.summaries(message.owner,{committed:true});
-  if(message.action==='search')return messages.search(message.owner,{...message,committed:true},await entryFor(message.owner,{cached:true}));
+  if(message.action==='search')return searchSavedMessages(message);
   if(message.action==='search-count'){
     const needsDir=Boolean(message.from && message.from!=='all' || typeof message.query==='string' && /from:/i.test(message.query));
     return messages.searchCount(message.owner,{...message,committed:true},needsDir?await entryFor(message.owner,{cached:true}):undefined);
   }
+  if(message.action==='message-bodies')return messages.messageBodies(message.owner,message.ids);
   if(message.action==='room') {
     if(typeof message.roomId!=='string' || !message.roomId || message.roomId.length>1000)throw Error('Invalid room');
     return messages.room(message.owner,message.roomId,await entryFor(message.owner,{cached:true}),{committed:true,send:sendRoomRecords});
@@ -478,7 +528,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(message?.scope!=='rcs-messages')return;
   // Reads see committed data without joining the capture/clear mutation queue.
   // Mutations retain their order and native producers still wait for their ack.
-  const reading=['search','search-count','room','stats','summaries','coverage','backfill-lease'].includes(message.action);
+  const reading=['search','search-count','room','message-bodies','stats','summaries','coverage','backfill-lease'].includes(message.action);
   const result=reading?handleMessages(message,sender):messageQueue.then(()=>handleMessages(message,sender));if(!reading)messageQueue=result.catch(()=>{});
   result.then(value=>respond({ok:true,...value}),error=>respond({ok:false,error:error?.message || 'Unable to save messages. Please retry.'}));return true;
 });

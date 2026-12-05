@@ -2,6 +2,25 @@
 (() => {
   const label=record=>record.attachmentMime==='image/gif'?'GIF':'Image';
   const make=(tag,className,text)=>{const el=document.createElement(tag);el.className=className;if(text)el.textContent=text;return el;};
+  function savedTitle(element,record,owner,roomId=record.roomId){
+    if(!record.searchPreview || !roomId || !owner || !globalThis.RCSMessages?.messageBodies)return;
+    let pending=false,hovering=false;
+    const initial=element.title;
+    element.onpointerleave=()=>{hovering=false;element.title=initial;};
+    element.onpointerenter=async()=>{
+      hovering=true;
+      if(pending)return;
+      pending=true;
+      const handler=element.onpointerenter;
+      try{
+        const result=await RCSMessages.messageBodies([[roomId,record.id]]);
+        if(hovering && result.owner===owner && element.isConnected && element.onpointerenter===handler && result.bodies?.length){
+          element.title=result.bodies[0].text;
+        }
+      }catch{/* The excerpt remains available when storage is unavailable. */}
+      finally{pending=false;}
+    };
+  }
   function sourceURL(value){
     const safe=globalThis.RCSMessageShared?.previewURL(value);if(!safe)return '';
     const url=new URL(safe);
@@ -61,7 +80,7 @@
       }else{this.images.delete(key);this.images.set(key,thumb);}
       this.contexts.set(thumb,{record,compact,owner});const image=thumb.querySelector('img');if(image && image.alt!==caption+' preview')image.alt=caption+' preview';this.size(thumb,record,compact);if(thumb.dataset.state==='loaded')this.remember(thumb);
       while(this.images.size>160)this.images.delete(this.images.keys().next().value);
-      if(prefix){const text=make('span','media-description');text.append(make('span','media-prefix',prefix));root.append(text);}root.append(thumb);root.title=record.text || caption;return root;
+      if(prefix){const text=make('span','media-description');text.append(make('span','media-prefix',prefix));root.append(text);}root.append(thumb);root.title=record.text || caption;savedTitle(root,record,owner);return root;
     }
     clear(){this.images.clear();this.contexts=new WeakMap();this.learned=new WeakMap();}
   }
@@ -82,5 +101,5 @@
     .compact-media .media-placeholder{font-size:14px}.compact-media .media-description{font-size:11px}
     .media-thumb [hidden]{display:none!important}
   `;
-  globalThis.RCSMediaPreview=Object.freeze({View,label,sourceURL,fitSize,styles});
+  globalThis.RCSMediaPreview=Object.freeze({View,label,sourceURL,fitSize,styles,savedTitle});
 })();

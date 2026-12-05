@@ -270,7 +270,7 @@
           chatMode:kind==='messages',
           getAnchor:()=>{const anchor=this.dateToggle.hidden?this.tools?.controlButtons?.filter:this.dateToggle;return (anchor || this.input.closest('.field') || this.dateChip).getBoundingClientRect();},
           getAvailability:()=>{
-            const days=new Set();
+            const days=new Set(this.roomDiskSnapshot?.days);
             for(const message of index.rooms.get(this.room)?.values() || []){
               const date=new Date(message.timestamp);
               if(Number.isFinite(date.getTime()))days.add(`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`);
@@ -406,7 +406,7 @@
       this.render();this.ensureData();this.input.focus();
     }
     resetSaved(){this.tools?.queryState?.clear();this.cancelInput();this.imageViewport=null;this.mediaView?.clear();
-      this.savedGeneration++;clearTimeout(this.savedTimer);this.savedDirty=false;this.savedKey='';this.savedHits=[];this.savedTotal=0;this.savedHasMore=false;this.savedLoading=false;this.savedStats=undefined;this.savedImporting=false;this.savedSavingError='';this.roomSavedKey='';this.complete=false;this.dateCompleteKey='';this.active=-1;this.hits=[];this.clearRows();
+      this.savedGeneration++;clearTimeout(this.savedTimer);this.savedDirty=false;this.savedKey='';this.savedHits=[];this.savedTotal=0;this.savedHasMore=false;this.savedLoading=false;this.savedStats=undefined;this.savedImporting=false;this.savedSavingError='';this.roomSavedKey='';this.clearRoomSnapshot();this.complete=false;this.dateCompleteKey='';this.active=-1;this.hits=[];this.clearRows();
     }
     savedChanged(value){
       if(value.contextInvalidated){this.contextInvalidated=true;clearTimeout(this.savedTimer);this.savedLoading=this.savedDirty=this.savedImporting=false;this.notice=value.error;this.render();return;}
@@ -459,41 +459,129 @@
       this.readSavedRoom();
       this.roomReadTimer=setTimeout(()=>{this.roomReadTimer=null;if(this.roomReadDirty){this.roomReadDirty=false;if(this.host.isConnected && !this.bar.hidden)this.queueRoomRead();}},500);
     }
+    roomQueryKey(query=this.queryValue().trim()){
+      return JSON.stringify([query,this.dates || {from:'',to:''},this.queryOptions]);
+    }
     async readSavedRoom(){
-      if(this.contextInvalidated || this.kind!=='messages' || !globalThis.RCSMessages)return;
-      const room=this.room,generation=this.savedGeneration,key=`${generation}:${room}`;
+      if(this.contextInvalidated || this.kind!=='messages' || this.bar.hidden || !globalThis.RCSMessages)return;
+      const room=this.room,generation=this.savedGeneration,query=this.queryValue().trim(),queryKey=this.roomQueryKey(query);
+      const key=JSON.stringify([generation,room,this.roomDiskMode?queryKey:null]);
       if(this.roomSavedRead?.key===key)return this.roomSavedRead.promise;
       if(this.roomSavedKey===key)return this.roomSavedPromise;
+      this.roomSavedRead?.controller.abort();
       this.roomSavedKey=key;
       const read={key,controller:new AbortController(),completed:false};
       this.roomSavedRead=read;
+      const current=()=>!this.contextInvalidated && generation===this.savedGeneration && room===this.room && this.host.isConnected && this.roomSavedRead===read;
       read.promise=this.roomSavedPromise=(async()=>{
+        const options={...this.queryOptions,dates:this.dates},parsed=C.parseQuery(query);
+        let buffer=[],bytes=0,draft,snapshot,mediaMatch,match;
+        const changes=new Map(),before=new Map();
+        const consume=batch=>{
+          if(!current())return;
+          if(!snapshot){
+            for(const record of batch)bytes+=160+2*((record.text?.length || 0)+(record.avatar?.length || 0)+(record.attachmentPreview?.length || 0));
+            if(!this.roomDiskMode && bytes<1024*1024 && buffer.length+batch.length<=2048){
+              buffer.push(...batch);
+              return;
+            }
+            snapshot={key:queryKey,records:new Map(),media:new Map(),days:new Set()};
+            draft=new C.MessageIndex(Infinity);
+            if(index.speakers?.has(room))draft.speakers=new Map([[room,new Map(index.speakers.get(room))]]);
+            draft.rooms.set(room,new Map());
+            draft.redacted.set(room,index.redacted.get(room) || new Set());
+            match=C.prepareQuery(parsed,options);
+            mediaMatch=C.prepareQuery(parsed,{...options,ignoreMedia:true});
+            if(buffer.length){const pending=buffer;buffer=[];consume(pending);}
+          }
+          const local=index.rooms.get(room),staged=draft.rooms.get(room);
+          for(const record of batch){
+            const previous=local?.get(record.id);
+            if(previous){staged.set(record.id,previous);before.set(record.id,previous);}
+          }
+          draft.upsert(room,batch,{authoritative:true,saved:true,visitSaved:record=>{
+            if(before.has(record.id))changes.set(record.id,null);
+            const day=C.dayKey(record.timestamp);
+            if(day)snapshot.days.add(day);
+            if(match(record))snapshot.records.set(record.id,C.keepSearchPreview(record,parsed,options));
+            if(mediaMatch(record)){
+              const flags=C.mediaFlags(record);
+              if(flags)snapshot.media.set(record.id,flags);
+            }
+          }});
+          // Keep native versions that differ from storage. Commit them only
+          // if their original in-tab record is still current at publication.
+          for(const [id,record] of staged)if(before.has(id))changes.set(id,record);
+          staged.clear();
+        };
         try{
-          const result=await RCSMessages.room(room,{signal:read.controller.signal});
-          if(generation!==this.savedGeneration || room!==this.room || !this.host.isConnected)return;
-          if(this.savedOwner!==undefined && this.savedOwner!==result.owner)return;
+          const result=await RCSMessages.room(room,{signal:read.controller.signal,onRecords:consume});
+          if(!current() || this.savedOwner!==undefined && this.savedOwner!==result.owner)return;
+          if(result.records?.length)consume(result.records);
+          const refreshAgain=this.roomSavedKey!==key;
           read.completed=true;
+          this.roomDiskFailure='';
           this.savedOwner=result.owner;
-          // Merge, never prune: native history not yet saved, or events the capture buffer turned away, are only in
-          // memory. Only a verified-complete native snapshot may drop messages (see the history load below).
-          index.upsert(room,result.records || [],{authoritative:true,redacted:result.redacted || [],saved:true});
-          // A stored boundary does not prove freshness after an offline gap.
-          // Show saved data immediately; native history still verifies current coverage.
+          if(snapshot){
+            if(result.redacted?.length)index.upsert(room,[],{redacted:result.redacted});
+            const sharedIndex=[...controls.values()].some(control=>control!==this && control.room===room &&
+              !control.bar.hidden && control.host.isConnected && !control.roomDiskMode);
+            const local=index.rooms.get(room) || new Map();
+            const removed=index.redacted.get(room);
+            for(const [id,value] of changes){
+              if(local.get(id)!==before.get(id) || removed?.has(id))continue;
+              if(value)local.set(id,value);
+              else if(!sharedIndex)local.delete(id);
+            }
+            if(!index.rooms.has(room))index.rooms.set(room,local);
+            index.released.add(room);
+            snapshot.records=[...snapshot.records.values()].sort((a,b)=>a.id.localeCompare(b.id));
+            this.roomDiskMode=true;
+            this.roomDiskSnapshot=snapshot;
+            this.roomSavedKey=refreshAgain?'':JSON.stringify([generation,room,queryKey]);
+          }else{
+            // Small rooms keep their warm local index and the existing order
+            // of native rows. The worker streams in primary-key order.
+            buffer.sort((a,b)=>(Date.parse(b.timestamp) || 0)-(Date.parse(a.timestamp) || 0) || a.id.localeCompare(b.id));
+            index.upsert(room,buffer,{authoritative:true,redacted:result.redacted || [],saved:true});
+          }
           if(!this.panel.hidden)this.render();
         }catch{
-          if(this.roomSavedKey===key){
+          if(current()){
             this.roomSavedKey='';
-            if(!read.controller.signal.aborted && index.released.has(room)){this.complete=false;this.dateCompleteKey='';completeRooms.delete(room);}
+            this.roomDiskFailure=queryKey;
+            if(index.released.has(room)){this.complete=false;this.dateCompleteKey='';completeRooms.delete(room);}
           }
-        }
-        finally{
+        }finally{
           if(this.roomSavedRead===read){
             this.roomSavedRead=null;
-            if(read.completed && this.roomSavedKey!==key && !this.bar.hidden && this.host.isConnected)this.queueRoomRead();
+            if(read.completed && this.roomSavedKey!==key && !this.bar.hidden && this.host.isConnected && !snapshot)this.queueRoomRead();
+            if(snapshot && read.completed && !this.bar.hidden){
+              if(this.roomQueryKey()!==queryKey)this.readSavedRoom();
+              else if(!this.roomSavedKey)this.queueRoomRead();
+            }
           }
         }
       })();
       return this.roomSavedPromise;
+    }
+    roomSearchHits(parsed,dates,searchKey){
+      const native=index.search(this.room,parsed,dates,this.queryOptions || {});
+      if(!this.roomDiskMode)return C.sortRoomHits(native,parsed,this.queryOptions);
+      const snapshot=this.roomDiskSnapshot;
+      if(snapshot?.key!==searchKey){
+        if(this.roomDiskFailure!==searchKey && !this.bar.hidden)this.readSavedRoom();
+        return C.sortRoomHits(native,parsed,this.queryOptions);
+      }
+      const local=index.rooms.get(this.room),redacted=index.redacted.get(this.room);
+      const saved=snapshot.records.filter(record=>!local?.has(record.id) && !redacted?.has(record.id));
+      return C.sortRoomHits([...native,...saved],parsed,this.queryOptions);
+    }
+    clearRoomSnapshot(){
+      this.roomDiskMode=false;
+      this.roomDiskSnapshot=null;
+      this.roomDiskFailure='';
+      if(this.tools){this.tools.savedHits=[];this.tools.senderChoicesCache=null;}
     }
     open() { this.resultsDismissed=false;this.stoppedByUser=false;this.browseOpen=this.kind==='list';this.host.hidden = false; this.bar.hidden = false; this.toggle.hidden = true; this.toggle.setAttribute('aria-expanded','true'); this.trigger?.setAttribute('aria-expanded','true');this.syncHeaderSearch();this.tools?.sync?.(); this.ensureData(); this.render(); this.input.focus({preventScroll:true}); }
     showResults() {if(this.resultsDismissed && this.stopJumpScroll)this.cancelJump();this.resultsDismissed=false;this.stoppedByUser=false;if(this.kind==='list')this.browseOpen=true;this.ensureData();this.render();}
@@ -504,7 +592,7 @@
       this.cancelInput();this.resultsDismissed=true;this.browseOpen=false;this.panel.hidden = true; this.input.setAttribute('aria-expanded', 'false');
     }
     close(focus = true) { this.tools?.closeMenu?.();this.tools?.closeSuggestions?.();this.tools?.queryState?.clear();this.cancelJump();this.cancelLoad();if(this.appliedFilters){this.appliedFilters.hidden=true;globalThis.RCSFilterRail?.release?.(this.appliedFilters);} this.input.value = '';if(this.datePicker){this.datePicker.close(false);this.datePicker.applied={mode:this.kind==='messages'?'On':'Between',start:'',end:''};this.dates={from:'',to:''};this.dateLabel='';this.dateChip.hidden=true;this.dateToggle.setAttribute('aria-expanded','false');} this.bar.hidden = true;this.syncHeaderSearch(); this.toggle.hidden = Boolean(this.trigger); this.host.hidden = Boolean(this.trigger); this.toggle.setAttribute('aria-expanded','false'); this.trigger?.setAttribute('aria-expanded','false'); this.dismiss();
-      if(this.kind==='messages'){releaseSavedRoom(this);this.hits=[];this.clearRows();}
+      if(this.kind==='messages'){releaseSavedRoom(this);this.hits=[];this.clearRoomSnapshot();this.clearRows();}
       if(focus) (this.trigger || this.toggle).focus({preventScroll:true});
     }
     restoreHeaderSearch(){const saved=this.hiddenHeader;if(!saved)return;const {header,display,priority}=saved;if(header.style.getPropertyValue('display')==='none' && header.style.getPropertyPriority('display')==='important'){if(display)header.style.setProperty('display',display,priority);else header.style.removeProperty('display');}this.hiddenHeader=null;this.host.removeAttribute('data-header-search');}
@@ -549,7 +637,7 @@
       } else {
         const room = A.roomKey(this.container);
         if (this.room !== room) {
-          this.cancelJump();releaseSavedRoom(this);this.cancelLoad();this.hits=[];this.clearRows();this.room = room;this.dateCompleteKey=''; this.input.value = ''; this.active = -1; this.notice = '';
+          this.cancelJump();releaseSavedRoom(this);this.cancelLoad();this.hits=[];this.clearRoomSnapshot();this.clearRows();this.room = room;this.dateCompleteKey=''; this.input.value = ''; this.active = -1; this.notice = '';
           this.complete = completeRooms.has(room) && index.rooms.has(room);
           if (!this.bar.hidden) this.close(false);
         }
@@ -558,11 +646,22 @@
       }
       if (!this.panel.hidden) this.scheduleResultsUpdate();
     }
-    messageFilterCounts(){const records=index.rooms.get(this.room);return records?C.countMediaTypes(records.values(),this.queryValue(),{...this.queryOptions,dates:this.dates}):null;}
+    messageFilterCounts(){
+      const records=index.rooms.get(this.room);
+      if(!records)return null;
+      const counts=C.countMediaTypes(records.values(),this.queryValue(),{...this.queryOptions,dates:this.dates});
+      if(this.roomDiskSnapshot?.key!==this.roomQueryKey())return counts;
+      const redacted=index.redacted.get(this.room);
+      const mediaEntries=Object.entries(C.mediaKinds);
+      for(const [id,flags] of this.roomDiskSnapshot.media)if(!records.has(id) && !redacted?.has(id)){
+        for(const [type,bit] of mediaEntries)if(flags & bit)counts[type]++;
+      }
+      return counts;
+    }
     render() {
       if(this.inputPending)return;
       const query = this.queryValue().trim(); this.clear.hidden = !this.input.value.trim();this.tools?.sync?.();
-      const dates=this.dates || {from:'',to:''},bounds=C.dateBounds(dates),searchKey=JSON.stringify([query,dates,this.queryOptions]);
+      const dates=this.dates || {from:'',to:''},bounds=C.dateBounds(dates),searchKey=this.roomQueryKey(query);
       if(searchKey!==this.lastQuery){this.renderLimit=50;if(this.kind==='messages' && this.lastQuery!==undefined){this.results.scrollTop=0;this.imageViewport=null;this.active=-1;}this.lastQuery=searchKey;}
       const selected=this.hits[this.active] ? this.rowKey(this.hits[this.active]) : '';
       if(this.dateToggle){const parsedDate=C.parseQuery(query),dateActive=bounds.active || Boolean(parsedDate.after.length || parsedDate.before.length);this.dateToggle.classList.toggle('filtered',dateActive);this.dateToggle.setAttribute('aria-pressed',String(dateActive));this.dateChip.hidden=!bounds.active || this.kind==='list' && !this.isGlobal;this.dateChipLabel.textContent=this.datePicker.compactSummary();this.dateChip.title=this.dateLabel || '';this.dateChipLabel.setAttribute('aria-label',`Edit date filter: ${this.dateLabel || ''}`);this.dateChipLabel.setAttribute('aria-haspopup','dialog');this.dateChipLabel.setAttribute('aria-expanded',String(this.datePicker.open));if(this.appliedFilters && !this.tools)this.appliedFilters.hidden=!bounds.active || this.bar.hidden;}
@@ -572,7 +671,7 @@
       } else {const available=this.container.getBoundingClientRect().bottom-this.host.getBoundingClientRect().bottom;this.host.style.setProperty('--rcs-message-height',`${Math.max(110,available-55)}px`);this.host.style.setProperty('--rcs-room-results-height',`${available>0?Math.max(0,available):320}px`);this.host.style.setProperty('--rcs-calendar-height',`${Math.max(180,available-8)}px`);}
       if(this.meta)this.meta.hidden=false;
       const parsed=C.parseQuery(query),queryFeedback=globalThis.RCSGlobalSearchModel?.queryFeedback?.(parsed) || parsed.errors.join(' · ');
-      this.hits = parsed.invalid ? [] : this.isGlobal ? this.savedHits : this.kind === 'list' ? [...this.cache.values()].filter(entry => listMatch([entry.name,...(entry.aliases || []),...(entry.participants || []),entry.membership==='invite'?'chat request invitation':'',entry.accountUnavailable ? entry.accountState==='banned' ? 'banned suspended unavailable account' : 'deleted [deleted] unavailable account' : ''].join(' '), query)) : C.sortRoomHits(index.search(this.room,parsed,dates,this.queryOptions || {}),parsed,this.queryOptions);
+      this.hits = parsed.invalid ? [] : this.isGlobal ? this.savedHits : this.kind === 'list' ? [...this.cache.values()].filter(entry => listMatch([entry.name,...(entry.aliases || []),...(entry.participants || []),entry.membership==='invite'?'chat request invitation':'',entry.accountUnavailable ? entry.accountState==='banned' ? 'banned suspended unavailable account' : 'deleted [deleted] unavailable account' : ''].join(' '), query)) : this.roomSearchHits(parsed,dates,searchKey);
       if(selected)this.active=this.hits.findIndex(hit=>this.rowKey(hit)===selected);
       if(this.kind==='list' && !this.isGlobal)this.hits=this.hits.filter(hit=>!(!hit.historicalName && ['[deleted]','Someone','Username unavailable'].includes(hit.name) && (hit.identityPending || !hit.accountUnavailable || this.loading)));
       const showing=this.kind==='list' ? this.isGlobal || this.browseOpen : Boolean(query || bounds.active || this.kind==='messages' && !this.bar.hidden && !this.resultsDismissed);
@@ -592,7 +691,7 @@
       this.input.setAttribute('aria-invalid',String(parsed.invalid));
       if(this.isGlobal)this.updateLoad();
       this.status.title=this.savedSavingError ? `${this.status.textContent} · ${this.savedSavingError}` : this.status.textContent;
-      if(!parsed.invalid && this.kind==='messages' && !this.hits.length && (this.loading || this.preparingSearch) && globalThis.RCSUnifiedSearch?.createLoadingSkeleton){this.status.textContent='Searching messages…';this.showLoadingResults();return;}this.loadingSkeleton?.remove();this.results.setAttribute('aria-busy','false');
+      if(!parsed.invalid && this.kind==='messages' && !this.hits.length && (this.loading || this.preparingSearch || this.roomSavedRead && this.roomDiskMode) && globalThis.RCSUnifiedSearch?.createLoadingSkeleton){this.status.textContent='Searching messages…';this.showLoadingResults();return;}this.loadingSkeleton?.remove();this.results.setAttribute('aria-busy','false');
       this.renderResults(query,bounds,true);
     }
     renderResults(query=this.queryValue().trim(),bounds=C.dateBounds(this.dates || {}),rebuild=false,remeasure=false){
@@ -609,7 +708,7 @@
         const style=getComputedStyle(this.host),base=parseFloat(style.getPropertyValue('--rcs-row-min-height')) || 64;let offset=0,previousDay=null;
         this.roomMeasurements ||= new Map();
         this.roomItems=this.hits.map((hit,position)=>{const key=this.rowKey(hit),day=chronological?C.dayKey(hit.timestamp):null,heading=chronological && day!==previousDay;previousDay=day;const media=hit.attachmentType==='image'?globalThis.RCSMediaPreview?.fitSize({width:hit.attachmentWidth,height:hit.attachmentHeight}):null;
-          const measurement=this.roomMeasurements.get(key),rowHeight=measurement?.context===signaturePrefix && sameRoomMeasurement(measurement.hit,hit)?measurement.height:Math.max(base,media?48+media.height:(hit.text || '').length>80?96:base);
+          const measurement=this.roomMeasurements.get(key),rowHeight=measurement?.context===signaturePrefix && sameRoomMeasurement(measurement.hit,hit)?measurement.height:Math.max(base,media?48+media.height:(hit.searchPreview?.length || hit.text?.length || 0)>80?96:base);
           const item={key,hit,position,day,heading,rowHeight,offset,height:rowHeight+(heading?28:0)};offset+=item.height;return item;});this.roomTotalHeight=offset;this.roomWindowContext=signaturePrefix;if(oldAnchor){const anchor=this.roomItems.find(item=>item.key===oldAnchor.key);if(anchor)top=anchor.offset+oldWithin;}
       }
       const lower=(value)=>{let lo=0,hi=this.roomItems.length;while(lo<hi){const mid=(lo+hi)>>>1,item=this.roomItems[mid];if(item.offset+item.height<=value)lo=mid+1;else hi=mid;}return lo;};
@@ -633,7 +732,7 @@
           this.rows.set(key,row);
         }
         row.position=i;row.result.classList.toggle('active',i===this.active);row.result.hidden=false;
-        const signature=signaturePrefix+JSON.stringify([hit.attachmentType,hit.attachmentPreview,hit.attachmentMime,hit.attachmentWidth,hit.attachmentHeight,hit.name,hit.type,hit.membership,hit.status,hit.author,hit.authorSelf,this.cache.get(hit.roomId)?.name,hit.text,hit.timestamp,hit.accountUnavailable,hit.accountState,hit.historicalName]);
+        const signature=signaturePrefix+JSON.stringify([hit.attachmentType,hit.attachmentPreview,hit.attachmentMime,hit.attachmentWidth,hit.attachmentHeight,hit.name,hit.type,hit.membership,hit.status,hit.author,hit.authorSelf,this.cache.get(hit.roomId)?.name,hit.text,hit.searchPreview,hit.timestamp,hit.accountUnavailable,hit.accountState,hit.historicalName]);
         if(row.signature!==signature) {
           row.signature=signature;
           row.name.replaceChildren(!this.messageMode ? highlight(hit.name,query,{shortTermsWholeWord:false}) : document.createTextNode(this.kind==='messages' ? C.messageSender(hit,partner || {}).label : partnerName || C.messageSender(hit,partner || {}).label));
@@ -651,10 +750,10 @@
           if(this.isGlobal)row.caption.textContent=`${this.cache.get(hit.roomId)?.name || 'Saved conversation'}${hit.timestamp ? ` · ${C.messageTime(hit.timestamp,{sort:this.queryOptions?.sort})}` : ''}`;
           if(row.preview) {
             const max=excerptMax-(this.kind==='messages' && hit.authorSelf ? 5 : 0);
-            const snippet=C.excerpt?.(hit.text,query,{...this.queryOptions,max}) || {text:hit.text.slice(0,max)};
+            const snippet=C.searchExcerpt(hit,query,{...this.queryOptions,max});
             const sender=C.messageSender(hit,partner || this.cache.get(hit.roomId) || {});row.preview.classList.toggle('has-image',hit.attachmentType==='image');if(hit.attachmentType==='image' && this.mediaView)row.preview.replaceChildren(this.mediaView.render(hit,{owner:this.savedOwner || globalThis.RCSDirectory?.getOwner?.(),prefix:this.kind==='messages'?'':sender.prefix}));else row.preview.replaceChildren(...(sender.prefix && this.kind!=='messages'?[node('span','you-prefix',sender.prefix)]:[]),highlight(snippet.text,query,{...this.queryOptions,ranges:snippet.ranges}));
-            row.preview.classList.toggle('link-snippet',/(?:https?:\/\/|www\.)/i.test(hit.text));
-            row.preview.title=hit.text;row.result.setAttribute('aria-label',`${sender.label} sent: ${hit.attachmentType==='image'?(globalThis.RCSMediaPreview?.label(hit) || 'Image'):snippet.text}. In ${partnerName || this.cache.get(hit.roomId)?.name || 'Saved conversation'}. ${C.fullTimestamp(hit.timestamp)}. Open message.`);
+            row.preview.classList.toggle('link-snippet',hit.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(hit.text));
+            row.preview.title=hit.text;row.preview.onpointerenter=row.preview.onpointerleave=null;if(hit.attachmentType!=='image')globalThis.RCSMediaPreview?.savedTitle?.(row.preview,hit,this.savedOwner || globalThis.RCSDirectory?.getOwner?.(),this.room);row.result.setAttribute('aria-label',`${sender.label} sent: ${hit.attachmentType==='image'?(globalThis.RCSMediaPreview?.label(hit) || 'Image'):snippet.text}. In ${partnerName || this.cache.get(hit.roomId)?.name || 'Saved conversation'}. ${C.fullTimestamp(hit.timestamp)}. Open message.`);
           }
         }
         const rawAvatarUrl=hit.avatar || '',avatarUrl=(()=>{try{const u=new URL(rawAvatarUrl);if(u.hostname==='i.redd.it' && /^\/snoovatar\/avatars\/[0-9a-z_-]+\.png$/i.test(u.pathname) && !/-headshot\.png$/i.test(u.pathname)){u.pathname=u.pathname.replace(/\.png$/i,'-headshot.png');u.search='';return u.href;}}catch{}return rawAvatarUrl;})(),speaker=!this.messageMode ? hit.name : this.kind==='messages' ? C.messageSender(hit,partner || {}).label : partnerName || (hit.authorSelf ? 'You' : hit.author);
@@ -820,7 +919,7 @@
     }
     clearRows(){this.roomItems=null;this.roomMeasurements?.clear();this.avatarObserver?.disconnect();this.pendingAvatarSources.clear();this.rows.clear();this.results.replaceChildren();}
     destroy() { clearTimeout(this.resultsUpdateTimer);clearTimeout(this.roomReadTimer);this.roomReadTimer=null;this.restoreHeaderSearch();cancelAnimationFrame(this.scrollFrame);this.headerActions?.destroy();this.cancelJump();document.removeEventListener('keydown',this.shortcut,true);this.datePicker?.close(false);this.imageViewport=null;this.mediaView?.clear();A.releaseSearchLayer?.(this.host);this.tools?.destroy?.();this.savedUnsubscribe?.();this.cancelLoad();this.resizeObserver?.disconnect();this.avatarObserver?.disconnect();this.pendingAvatarSources.clear();document.removeEventListener('pointerdown',this.outside);
-      if(this.kind==='messages'){releaseSavedRoom(this);this.hits=[];this.clearRows();}
+      if(this.kind==='messages'){releaseSavedRoom(this);this.hits=[];this.clearRoomSnapshot();this.clearRows();}
       this.host.remove();this.triggerHost?.remove();
     }
   }

@@ -407,6 +407,7 @@
     }
     search(owner,params,directory){this.rememberSearchOwner(owner);return this._read(owner,store=>store.search(owner,params,directory));}
     searchCount(owner,params,directory){this.rememberSearchOwner(owner);return this._read(owner,store=>store.searchCount(owner,params,directory));}
+    messageBodies(owner,ids){return this._read(owner,store=>store.messageBodies(owner,ids));}
     room(owner,roomId,directory,options){return this._read(owner,store=>store.room(owner,roomId,directory,options));}
     summaries(owner,options){return this._read(owner,store=>store.summaries(owner,options));}
     stats(owner,options={committed:true}){return this._read(owner,store=>store.stats(owner,options));}

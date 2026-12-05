@@ -400,14 +400,46 @@
     const label=self?'You':record.author && !record.author.startsWith('@')?record.author:'Sender unavailable';
     return {self,group,label,prefix:self || group?label+': ':''};
   }
+  function excerptWindow(length,first,max) {
+    let start=Math.max(0,first[0]-Math.floor(max/3));
+    const end=Math.min(length,Math.max(start+max,first[1]));
+    if(end===length)start=Math.max(0,Math.min(first[0],end-max));
+    return [start,end];
+  }
+  function formatExcerpt(text,length,offset,found,max){
+    const first=found[0] || [0,0];
+    let [start,end]=excerptWindow(length,first,max);
+    if(start && start<first[0]){
+      const space=text.indexOf(' ',start-offset);
+      if(space!==-1 && space+offset<first[0])start=offset+space+1;
+    }
+    const prefix=start?'…':'',suffix=end<length?'…':'';
+    return {text:prefix+text.slice(start-offset,end-offset)+suffix,ranges:found.filter(([a,b])=>b>start && a<end).map(([a,b])=>[Math.max(a,start)-start+prefix.length,Math.min(b,end)-start+prefix.length])};
+  }
   function excerpt(text,query='',{wholeWord=false,shortTermsWholeWord=true,max=160}={}){
-    text=String(text ?? '');const found=highlightRanges(text,query,{wholeWord,shortTermsWholeWord}),first=found[0] || [0,0];
-    max=Number.isFinite(max)?Math.max(20,max):160;
-    let start=Math.max(0,first[0]-Math.floor(max/3)),end=Math.min(text.length,Math.max(start+max,first[1]));
-    if(end===text.length)start=Math.max(0,Math.min(first[0],end-max));
-    if(start && start<first[0]){const space=text.indexOf(' ',start);if(space!==-1 && space<first[0])start=space+1;}
-    const prefix=start?'…':'',suffix=end<text.length?'…':'';
-    return {text:prefix+text.slice(start,end)+suffix,ranges:found.filter(([a,b])=>b>start && a<end).map(([a,b])=>[Math.max(a,start)-start+prefix.length,Math.min(b,end)-start+prefix.length])};
+    text=String(text ?? '');
+    const found=highlightRanges(text,query,{wholeWord,shortTermsWholeWord});
+    return formatExcerpt(text,text.length,0,found,Number.isFinite(max)?Math.max(20,max):160);
+  }
+  const previewWidth=240;
+  function keepSearchPreview(record,query,options){
+    const text=record.text || '';
+    if(record.searchPreview || text.length<=previewWidth) return record;
+    const found=highlightRanges(text,query,options),first=found[0] || [0,0];
+    const start=Math.max(0,Math.min(first[0]-Math.floor(previewWidth/3),text.length-previewWidth));
+    const end=Math.min(text.length,Math.max(first[1],first[0]+previewWidth));
+    if(!start && end===text.length)return record;
+    // Copy the slice so engines cannot retain the original string through a substring.
+    const retained=JSON.parse(JSON.stringify(text.slice(start,end)));
+    const ranges=found.filter(([a,b])=>b>start && a<end);
+    if(ranges.length)ranges[0]=first;
+    return {...record,text:retained,searchPreview:{length:text.length,start,ranges,link:/(?:https?:\/\/|www\.)/i.test(text)},
+      ...(options?.sort==='relevant'?{searchScore:relevanceScore(text,query,options)}:{})};
+  }
+  function searchExcerpt(record,query,options={}){
+    const preview=record.searchPreview;
+    if(!preview)return excerpt(record.text,query,options);
+    return formatExcerpt(record.text,preview.length,preview.start,preview.ranges,Math.max(20,Math.min(previewWidth,options.max || 160)));
   }
   function compactTime(timestamp,now=Date.now()){
     const date=new Date(timestamp),today=new Date(now);if(!Number.isFinite(date.getTime()))return '';
@@ -440,14 +472,14 @@
     const order=hits.map((hit,index)=>({
       index,
       time:Date.parse(hit.timestamp) || 0,
-      score:sort==='relevant'?relevanceScore(hit.text,parsed,{wholeWord}):0
+      score:sort==='relevant'?(hit.searchScore ?? relevanceScore(hit.text,parsed,{wholeWord})):0
     }));
     order.sort((a,b)=>(b.score-a.score) || direction*(a.time-b.time));
     return order.map(({index})=>hits[index]);
   }
   class MessageIndex {
     constructor(limit = 5000,onEvict=()=>{}) { this.limit = limit; this.rooms = new Map();this.redacted=new Map();this.released=new Set();this.onEvict=onEvict; }
-    upsert(room, messages,{dom=false,authoritative=false,redacted=[],saved=false}={}) {
+    upsert(room, messages,{dom=false,authoritative=false,redacted=[],saved=false,visitSaved}={}) {
       const accepted=message=>!message.id?.startsWith('~') && !(dom && message.provisional);
       // Re-insert on every upsert so Map order is least-recently-used: the room on screen is never the one evicted.
       const index = this.rooms.get(room) || new Map();this.rooms.delete(room);this.rooms.set(room,index);
@@ -500,9 +532,13 @@
         const confirmed=saved && message.roomId===room && previous && sameSavedMessage(previous,message) && sameSavedMessage(record,message);
         const unchanged=previous?.authoritative==='saved' && previous.roomId===room && sameSavedMessage(record,previous);
         record.authoritative=storedCopy || confirmed || unchanged ? 'saved' : Boolean(authoritative || previous?.authoritative);
-        index.set(message.id,record);
+        if(visitSaved && record.authoritative==='saved'){
+          visitSaved(record);
+          index.delete(message.id);
+          this.released.add(room);
+        }else index.set(message.id,record);
       }
-      if(saved)this.released.delete(room);
+      if(saved && !visitSaved)this.released.delete(room);
       while (index.size > this.limit) index.delete(index.keys().next().value);
       // Keep no more than 20 conversations in memory.
       while (this.rooms.size > 20) {
@@ -740,5 +776,5 @@
       matchFinal:buildEvaluator(false),
     };
   }
-  globalThis.RCSCore = Object.freeze({searchTips,normalize, matches, ranges, dateBounds, parseQuery, matchesText, matchRecord, toArchiveQuery, toRedditQuery, splitQuery, prepareQuery, compilePlan, foldedValue, wordAt, requiresBoundary, mediaKinds, mediaFlags, mediaQueryFlags, countMediaTypes, matchesQuery, highlightRanges, relevanceScore, messageSender, excerpt, compactTime, dayKey, dayLabel, messageTime, fullTimestamp, sortRoomHits, MessageIndex});
+  globalThis.RCSCore = Object.freeze({searchTips,normalize, matches, ranges, dateBounds, parseQuery, matchesText, matchRecord, toArchiveQuery, toRedditQuery, splitQuery, prepareQuery, compilePlan, foldedValue, wordAt, requiresBoundary, mediaKinds, mediaFlags, mediaQueryFlags, countMediaTypes, matchesQuery, highlightRanges, relevanceScore, messageSender, excerpt, keepSearchPreview, searchExcerpt, compactTime, dayKey, dayLabel, messageTime, fullTimestamp, sortRoomHits, MessageIndex});
 })();

@@ -3,12 +3,13 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function setup(t){
+function setup(t,beforeContent){
   const dom=new JSDOM('<!doctype html><body></body>',{url:'https://www.reddit.com/chat',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
   t.after(()=>dom.window.close());w.matchMedia=()=>({matches:true});w.HTMLElement.prototype.scrollIntoView=function(){this.dataset.scrolled='true';};
   for(const file of ['search-core.js','global-search-model.js','adapter.js','room-header-actions.js','date-picker.js','unified-search-styles.js','unified-search.js'])w.eval(fs.readFileSync('extension/'+file,'utf8'));
   w.eval(fs.readFileSync('demo/fixture.js','utf8'));const api=w.ChatFixture.build(w.document.body),calls=[];for(const message of w.RCSAdapter.messages(api.room)){const image=w.document.createElement('img');image.src='https://example.invalid/'+(message.author==='You'?'self':'other')+'.png';w.RCSAdapter.query('.user-avatar',message.element).append(image);}
   w.RCSData={request(method,args){calls.push({method,...args});return {promise:new Promise(()=>{}),cancel(){}};}};
+  beforeContent?.(w);
   w.eval(fs.readFileSync('extension/content.js','utf8'));
   const host=w.RCSAdapter.query('[data-rcs-ui="messages"]',api.room),root=host.shadowRoot,input=root.querySelector('input'),trigger=w.RCSAdapter.query('[data-rcs-ui="message-trigger"]',api.room).shadowRoot.querySelector('button');
   const scroller=w.RCSAdapter.query('rs-virtual-scroll-dynamic',api.room);
@@ -188,4 +189,40 @@ test('a released room can fall back to native history when its saved read fails'
   await p.search('kettle');
   assert.equal(historyReads,1);
   assert.match(p.root.querySelector('.result')?.textContent || '',/kettle from confirmed history/);
+});
+
+test('room search streams large saved histories and keeps native-only matches without retaining saved bodies',async t=>{
+  let index;
+  const p=setup(t,w=>{
+    const Original=w.RCSCore.MessageIndex;
+    w.RCSCore={...w.RCSCore,MessageIndex:class extends Original {
+      constructor(...args){super(...args);index ||= this;}
+    }};
+  });
+  let reads=0;
+  const roomId=p.api.active.id,owner='@t2_me:reddit.com',long='history text '.repeat(190);
+  const records=Array.from({length:600},(_,i)=>({id:'disk-'+i,roomId,author:'alex_morgan',sender:'@t2_alex:reddit.com',
+    text:long+(i===0?'first kettle deep match':i===599?'last teapot deep match':'ordinary text'),timestamp:new Date(1791432000000+i*60000).toISOString()}));
+  p.w.RCSMessages={room:async(id,{onRecords})=>{
+    reads++;
+    for(let i=0;i<records.length;i+=64)onRecords(records.slice(i,i+64));
+    return {owner};
+  }};
+  p.w.document.dispatchEvent(new p.w.CustomEvent('rcs-history-changed',{detail:JSON.stringify({owner,roomId,complete:true,records:[records[0],{
+    id:'native-only',text:'kettle before saving',author:'alex_morgan',timestamp:'2026-10-14T10:00:00Z'
+  }]})}));
+  await p.search('kettle');
+  assert.match(p.root.querySelector('[role=status]').textContent,/2 results/);
+  assert.ok(Array.from(p.root.querySelectorAll('.result .preview')).some(row=>row.textContent.includes('first kettle deep match')));
+  assert.ok(index.rooms.get(roomId).size<10);
+  assert.equal(index.rooms.get(roomId).has('disk-0'),false);
+  assert.equal(index.rooms.get(roomId).get('native-only').text,'kettle before saving');
+  const initial=reads;
+  p.input.value='teapot';p.input.dispatchEvent(new p.w.Event('input'));await wait(190);
+  assert.equal(reads,initial+1);
+  assert.match(p.root.querySelector('[role=status]').textContent,/1 result/);
+  assert.match(p.root.querySelector('.result .preview').textContent,/last teapot deep match/);
+  p.root.querySelector('.results').dispatchEvent(new p.w.Event('scroll'));await wait(30);
+  assert.equal(reads,initial+1);
+  assert.ok(index.rooms.get(roomId).size<10);
 });

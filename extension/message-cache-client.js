@@ -51,13 +51,14 @@
     })().finally(()=>{healthProbe=null;});}
     return healthProbe;
   }
-  function receiveRoom(port,{owner,roomId}) {
+  function receiveRoom(port,{owner,roomId},onRecords) {
     return new Promise((resolve,reject)=>{
       const records=[];
       port.onDisconnect.addListener(()=>reject(Error(runtime.lastError?.message || 'Saved room connection closed. Please retry.')));
       port.onMessage.addListener(packet=>{
         if(packet.records){
-          for(const record of packet.records)records.push(record);
+          if(onRecords){try{onRecords(packet.records);}catch(error){reject(error);}}
+          else for(const record of packet.records)records.push(record);
           return;
         }
         if(!packet.ok){reject(Error(packet.error || 'Unable to access saved messages'));return;}
@@ -69,16 +70,16 @@
       port.postMessage({owner,roomId});
     });
   }
-  async function call(action,parameters={},signal) {
+  async function call(action,parameters={},signal,onRecords) {
     if(contextError)throw contextError;
     if(signal?.aborted)throw signal.reason;
-    if(runtime?.sendMessage){let timer,port,onAbort;const reading=['search','search-count','room','stats','summaries','coverage','backfill-lease'].includes(action);
+    if(runtime?.sendMessage){let timer,port,onAbort;const reading=['search','search-count','room','message-bodies','stats','summaries','coverage','backfill-lease'].includes(action);
       try{const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(reading?'Reading saved messages took too long. Saved data is kept; try Refresh.':'Saving messages took too long. Saved data is kept; try Refresh.'),{code:reading?'RCS_READ_TIMEOUT':'RCS_WRITE_TIMEOUT'})),reading?15000:30000);});
         const interrupted=signal && new Promise((_,reject)=>{
           onAbort=()=>reject(signal.reason);
           signal.addEventListener('abort',onAbort,{once:true});
         });
-        const reply=action==='room' && runtime.connect?(port=runtime.connect({name:'rcs-room-snapshot'}),receiveRoom(port,parameters)):runtime.sendMessage({scope:'rcs-messages',...parameters,action});
+        const reply=action==='room' && runtime.connect?(port=runtime.connect({name:'rcs-room-snapshot'}),receiveRoom(port,parameters,onRecords)):runtime.sendMessage({scope:'rcs-messages',...parameters,action});
         const value=await Promise.race(interrupted?[reply,timeout,interrupted]:[reply,timeout]);if(!value?.ok)throw Error(value?.error || 'Unable to access saved messages');return value;
       }catch(error){if(error?.code==='RCS_READ_TIMEOUT' && !await workerResponsive())throw Error('Reddit Tweaks’ background worker is not responding. Reload Reddit Tweaks, then refresh this Reddit tab. Saved data is kept.');throw transportError(error);}
       finally{clearTimeout(timer);if(onAbort)signal.removeEventListener('abort',onAbort);try{port?.disconnect();}catch{}}
@@ -94,7 +95,8 @@
     if(action==='mark-native-import-complete')return {nativeImportComplete:await memory.importState(parameters.owner,true)};
     if(action==='search')return memory.search(parameters.owner,{...parameters,committed:true});
     if(action==='search-count')return memory.searchCount(parameters.owner,{...parameters,committed:true});
-    if(action==='room')return memory.room(parameters.owner,parameters.roomId,undefined,{committed:true});
+    if(action==='room')return memory.room(parameters.owner,parameters.roomId,undefined,{committed:true,send:onRecords});
+    if(action==='message-bodies')return memory.messageBodies(parameters.owner,parameters.ids);
   }
   async function drain() {
     while(pending.length){if(!chatSearchEnabled){discard();return;}const item=pending[0],active=await context();if(!chatSearchEnabled){discard();return;}if(!pending.includes(item))continue;if(item.batch.owner!==active){pending.splice(pending.indexOf(item),1);continue;}
@@ -205,7 +207,7 @@
     }catch(error){notify({owner:value.owner,error:error.message});}
   });
   async function read(action,parameters={},waitForImport=false) {
-    const {signal,retryWrites,...options}=parameters;
+    const {signal,retryWrites,onRecords,...options}=parameters;
     if(signal?.aborted)throw signal.reason;
     const active=await context(),revision=readRevision;
     if(retryWrites && pending.length && !draining)schedule();
@@ -214,7 +216,7 @@
     // Interactive reads never drain captures. Only ready()/flush() and native
     // producer acknowledgements establish that pending messages are saved.
     if(waitForImport){await initialization;await flush();}else initialization?.catch(()=>{});
-    const result=await call(action,{...options,owner:active},signal);
+    const result=await call(action,{...options,owner:active},signal,onRecords);
     if(await context()!==active)throw Error('Reddit account changed. Please retry.');
     if(revision!==readRevision)throw Error('Saved messages changed. Please retry.');
     if(result.selfIdentity?.id===active)selfIdentity={...result.selfIdentity,...nativeSelfIdentity,avatar:nativeSelfIdentity?.avatar || result.selfIdentity.avatar || selfIdentity?.avatar || ''};
@@ -240,7 +242,7 @@
     });
   }
   window.addEventListener('pagehide',event=>{if(!event.persisted){clearTimeout(dimensionTimer);for(const item of dimensionPatches.values())item.resolve({changed:false});dimensionPatches.clear();}});
-  globalThis.RCSMessages=Object.freeze({getSelfIdentity:()=>selfIdentity?.id===owner?{...selfIdentity}:null,ready:()=>read('stats',{},true),search:parameters=>read('search',parameters),room:(roomId,{signal}={})=>read('room',{roomId,signal}),stats:()=>read('stats'),summaries:()=>read('summaries'),coverage:roomIds=>read('coverage',{...(roomIds?{roomIds}:{})}),markInaccessible:(roomId,status)=>read('mark-inaccessible',{roomId,status}),updateHeads:heads=>read('update-heads',{heads}),backfillLease:(op,token)=>read('backfill-lease',{op,...(token?{token}:{})}),rememberImageDimensions,flush,setEnabled,isEnabled:()=>chatSearchEnabled,subscribe(listener){subscribers.add(listener);return()=>subscribers.delete(listener);}});
+  globalThis.RCSMessages=Object.freeze({getSelfIdentity:()=>selfIdentity?.id===owner?{...selfIdentity}:null,ready:()=>read('stats',{},true),search:parameters=>read('search',parameters),room:(roomId,{signal,onRecords}={})=>read('room',{roomId,signal,onRecords}),messageBodies:(ids,{signal}={})=>read('message-bodies',{ids,signal}),stats:()=>read('stats'),summaries:()=>read('summaries'),coverage:roomIds=>read('coverage',{...(roomIds?{roomIds}:{})}),markInaccessible:(roomId,status)=>read('mark-inaccessible',{roomId,status}),updateHeads:heads=>read('update-heads',{heads}),backfillLease:(op,token)=>read('backfill-lease',{op,...(token?{token}:{})}),rememberImageDimensions,flush,setEnabled,isEnabled:()=>chatSearchEnabled,subscribe(listener){subscribers.add(listener);return()=>subscribers.delete(listener);}});
   if(runtime?.id && runtime.sendMessage){
     (globalThis.RCSChatStartup?.getSettings?.() || Promise.resolve().then(()=>runtime.sendMessage({scope:'rt-posts',action:'get-settings'}))).then(response=>{
       if(response?.ok && response.settings?.chatSearch===false)setEnabled(false);

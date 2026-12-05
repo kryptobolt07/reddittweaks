@@ -54,6 +54,8 @@
         const native=Boolean(globalThis.customElements?.get('faceplate-shimmer')) && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const shimmer=cls=>{const el=make(native?'faceplate-shimmer':'span',cls+' skeleton-shimmer'+(native?'':' skeleton-fallback'));el.setAttribute('aria-hidden','true');if(native)el.setAttribute('shape','pill');return el;};
         for(let i=0;i<2;i++){const row=make('div','skeleton-row skeleton-row-more'),copy=make('span','skeleton-copy'),top=make('span','skeleton-head');top.append(shimmer('skeleton-title'),shimmer('skeleton-time'));copy.append(top,shimmer('skeleton-preview'));row.append(shimmer('skeleton-avatar'),copy);box.append(row);}return box;}
+  const aborted=Symbol('superseded search'),changedSnapshot=Symbol('changed search snapshot');
+  const savedHitKey=record=>record && record.roomId+'\0'+record.id;
   const timestamp = record => typeof record?.timestamp === 'number' ? record.timestamp : Date.parse(record?.timestamp || '') || 0;
   const parseSeqNum = value => { if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null; if (typeof value !== 'string' || !value) return null; const end = value.split('.').at(-1); const num = Number(end?.replace(/^[a-z]/i, '')); return end && Number.isSafeInteger(num) && num >= 0 ? num : null; };
   const previewBodyText = summary => { const text = (summary.text || '').replace(/\s+/g, ' ').trim(); if (!text) return ''; if (summary.attachmentType === 'video' && text === 'Video') return 'Sent a video'; if (summary.attachmentType === 'audio' && text === 'Audio') return 'Sent an audio message'; if (summary.attachmentType === 'file' && text === 'File') return 'Sent a file'; if (summary.attachmentType === 'image' && text === 'Sticker') return 'Sent a sticker'; if (summary.attachmentType === 'image' && text === 'Image') return summary.attachmentMime === 'image/gif' ? 'Sent a GIF' : 'Sent an image'; return text; };
@@ -432,41 +434,118 @@
       });
     }
     parameters(){return {query:this.queryValue().trim(),from:this.from,wholeWord:this.wholeWord,sort:this.sort,dates:{...this.dates},...(this.filter!=='all' || this.chatType && this.chatType!=='all'?{roomIds:[...this.cache.values()].filter(record=>this.roomAllowed(record)).map(record=>record.id)}:{})};}
+    async refreshSavedRooms(parameters,wanted,read){
+      const outline=await read({...parameters,limit:1,offset:0,searchSince:this.searchRevision});
+      if(!outline.searchRevision || !Array.isArray(outline.searchRooms))return null;
+      const changed=new Set(outline.searchRooms);
+      const readSnapshot=async options=>{
+        const page=await read(options);
+        if(page.searchRevision!==outline.searchRevision)throw changedSnapshot;
+        return page;
+      };
+      const rooms=parameters.roomIds?parameters.roomIds.filter(id=>changed.has(id)):[...changed];
+      const boundary=this.savedHits.at(-1),sort=parameters.sort,parsed=C().parseQuery(parameters.query);
+      const scores=new WeakMap(),score=record=>{
+        if(sort!=='relevant')return 0;
+        if(!scores.has(record))scores.set(record,record.searchScore ?? C().relevanceScore(record.text,parsed,{wholeWord:parameters.wholeWord}));
+        return scores.get(record);
+      };
+      const compare=(a,b)=>score(b)-score(a) || (sort==='oldest'?1:-1)*(timestamp(a)-timestamp(b)) ||
+        a.roomId.localeCompare(b.roomId) || a.id.localeCompare(b.id);
+      // The old last row is a rank boundary. Any unchanged row before it is
+      // already known. Re-read changed rooms only up to that same boundary.
+      const prefix=new Map(this.savedHits.filter(record=>!changed.has(record.roomId)).map(record=>[savedHitKey(record),record]));
+      if(rooms.length && boundary){
+        let offset=0;
+        while(offset<wanted){
+          const page=await readSnapshot({...parameters,roomIds:rooms,offset,limit:Math.min(500,wanted-offset)});
+          const records=page.records || [];
+          for(const record of records){
+            if(compare(record,boundary)>0)break;
+            prefix.set(savedHitKey(record),record);
+          }
+          if(!page.hasMore || !records.length || compare(records.at(-1),boundary)>0)break;
+          offset+=records.length;
+        }
+      }
+      const sorted=[...prefix.values()].sort(compare).slice(0,wanted);
+      const expected=Math.min(wanted,outline.total || 0);
+      // When changed rows leave the prefix, fill exactly the resulting gap.
+      // Everything before this offset is already known from the two inputs.
+      const seen=new Set(sorted.map(savedHitKey));
+      let offset=sorted.length;
+      while(offset<expected){
+        const page=await readSnapshot({...parameters,offset,limit:Math.min(500,expected-offset)});
+        const records=page.records || [];
+        if(!records.length)return null;
+        for(const record of records){
+          const key=savedHitKey(record),previous=sorted.at(-1);
+          if(seen.has(key) || previous && compare(previous,record)>0)return null;
+          sorted.push(record);seen.add(key);
+        }
+        offset+=records.length;
+      }
+      // A commit between the local reads can shift the boundary. If the
+      // head or count disagree, use the ordinary full-prefix refresh.
+      if(sorted.length!==expected || sorted.length && savedHitKey(sorted[0])!==savedHitKey(outline.records?.[0]))return null;
+      return {...outline,records:sorted,hasMore:sorted.length<(outline.total || 0)};
+    }
     async searchSaved(more=false){
       if(this.contextInvalidated || this.destroyed || this.queryPending || !this.suggestions.hidden && !this.suggestionsAtBoundary || this.valuePicker() || C().parseQuery(this.queryValue()).invalid || !this.shouldSearchMessages() || !globalThis.RCSMessages)return;
       const parameters=this.parameters(),key=JSON.stringify(parameters),records=this.scope!=='people';if(this.captureTimer && key===(records?this.appliedKey:this.countKey) && !more && !this.retryWrites)return;
       if(this.searching){if(key!==this.inFlightKey || records && !this.inFlightRecords || this.dirty)this.queued=true;return;}
       if(this.failedKey===key && !this.retryWrites)return;if(!more && key===(records?this.appliedKey:this.countKey) && !this.dirty)return;if(more && (!this.hasMore || key!==this.appliedKey))return;
-      // Refresh the pages already browsed, not just page one. These reads use
-      // the extension's local database, with existing rows kept visible.
-      const preserveViewport=key===this.appliedKey,positionRevision=this.positionRevision,wanted=records && !more && key===this.appliedKey?Math.max(500,this.savedHits.length):records?500:1;const generation=this.generation;this.loadingMore=Boolean(more);this.backgroundSearch=key===this.countKey && !this.retryWrites;this.searching=true;this.inFlightKey=key;this.inFlightPositionRevision=this.positionRevision;this.inFlightRecords=records;this.dirty=false;this.queued=false;if(this.searchError)this.notice='';this.searchError='';this.updateControls();if(more)this.makeItems();this.renderWindow();
+      const preserveViewport=key===this.appliedKey,positionRevision=this.positionRevision,wanted=records && !more && key===this.appliedKey?Math.max(500,this.savedHits.length):records?500:1;const generation=this.generation;this.loadingMore=Boolean(more);this.backgroundSearch=key===this.countKey && !this.retryWrites;this.searching=true;this.inFlightKey=key;this.inFlightPositionRevision=this.positionRevision;this.inFlightRecords=records;this.dirty=more && this.dirty;this.queued=false;if(this.searchError)this.notice='';this.searchError='';this.updateControls();if(more)this.makeItems();this.renderWindow();
       try{
-        let result=await RCSMessages.search({...parameters,limit:records?500:1,offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});
-        if(records && !more){
-          const fetched=new Map();
-          let offset=0;
-          for(;;){
-            const page=result.records || [];
-            for(const record of page)fetched.set(record.roomId+'\0'+record.id,record);
-            offset+=page.length;
-            if(!result.hasMore || offset>=wanted || !page.length)break;
-            if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;
-            if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}
-            result=await RCSMessages.search({...parameters,limit:Math.min(500,wanted-offset),offset});
-          }
-          result={...result,records:[...fetched.values()]};
+        const parsed=C().parseQuery(parameters.query);
+        const stale=()=>this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key;
+        const read=async options=>{
+          const page=await RCSMessages.search(options);
+          if(stale())throw aborted;
+          if(this.owner && page.owner && page.owner!==this.owner){this.resetSaved();throw aborted;}
+          return records?{...page,records:(page.records || []).map(record=>C().keepSearchPreview(record,parsed,parameters))}:page;
+        };
+        let result;
+        if(records && !more && preserveViewport && this.savedHits.length>=500 && this.searchRevision && !this.retryWrites){
+          try{result=await this.refreshSavedRooms(parameters,wanted,read);}
+          catch(error){if(error!==changedSnapshot)throw error;}
         }
-        if(this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key)return;
+        if(!result){
+          result=await read({...parameters,limit:records?500:1,offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});
+          if(records && !more){
+            const fetched=new Map();
+            let offset=0,revision=result.searchRevision;
+            for(;;){
+              const page=result.records || [];
+              for(const record of page)fetched.set(savedHitKey(record),record);
+              offset+=page.length;
+              if(!result.hasMore || offset>=wanted || !page.length)break;
+              result=await read({...parameters,limit:Math.min(500,wanted-offset),offset});
+              if(revision!==result.searchRevision)revision=undefined;
+            }
+            result={...result,records:[...fetched.values()],searchRevision:revision};
+          }
+        }
+        if(stale())return;
         if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}if(result.owner)this.setOwner(result.owner);this.savedTotal=result.total || 0;this.savedComplete=result.coverage?.complete===true;this.savedRooms=Array.isArray(result.matchedRooms)?result.matchedRooms.length:Number(result.matchedRooms) || new Set((result.records || []).map(record=>record.roomId)).size;this.countKey=key;this.savedMediaCounts=result.mediaCounts || null;this.mediaCountKey=result.mediaCounts?key:'';this.availableMediaTypes=new Set(['image','gif','link',...(result.availableMediaTypes || [])]);this.failedKey='';this.savingError=result.savingError || '';this.retryWrites=false;this.importing=Boolean(result.importing);this.cacheProgress=result.cacheProgress;this.cacheError=result.cacheError || '';this.savingPending=Boolean(result.savingPending);this.notice=result.savingError?'Some messages could not be saved':'';
         const viewport=preserveViewport && positionRevision===this.positionRevision?(this.pendingResumeViewport || this.captureViewport()):null;
         if(records){
           const page=result.records || [];
-          if(more)this.savedHits.push(...page);
-          else this.savedHits=page;
+          if(more){
+            this.savedHits.push(...page);
+            if(this.searchRevision!==result.searchRevision){
+              if(this.searchRevision && result.searchRevision)this.dirty=true;
+              this.searchRevision=undefined;
+            }
+          }else{
+            this.savedHits=page;
+            this.searchRevision=result.searchRevision;
+          }
+
           this.senderChoicesCache=null;this.hasMore=Boolean(result.hasMore);this.appliedKey=key;
         }
         this.makeItems();this.updateControls();this.renderWindow();if(viewport)this.restoreViewport(viewport);
-      }catch(error){if(generation===this.generation && !this.destroyed && JSON.stringify(this.parameters())===key){this.pendingNavigation='';this.contextInvalidated ||= error.code==='RCS_CONTEXT_INVALIDATED';this.failedKey=key;this.searchError=this.notice=error.message || 'Saved messages unavailable';this.updateControls();}}
+      }catch(error){if(error!==aborted && generation===this.generation && !this.destroyed && JSON.stringify(this.parameters())===key){this.pendingNavigation='';this.contextInvalidated ||= error.code==='RCS_CONTEXT_INVALIDATED';this.failedKey=key;this.searchError=this.notice=error.message || 'Saved messages unavailable';this.updateControls();}}
       finally{if(generation===this.generation){this.searching=false;this.loadingMore=false;this.updateControls();const nextKey=JSON.stringify(this.parameters()),needsRecords=this.scope!=='people' && nextKey!==this.appliedKey;if(this.queued || this.dirty || nextKey!==key || needsRecords && !records){this.queued=false;if(nextKey!==key || needsRecords && !records)this.searchSaved();else this.scheduleSavedRefresh();}else{this.makeItems();this.renderWindow();}if(this.pendingNavigation && !this.queryPending && !this.queued && !this.searching && this.appliedKey===JSON.stringify(this.parameters())){const action=this.pendingNavigation;this.pendingNavigation='';if(action==='Enter')this.activateFirst();else this.move(action==='ArrowDown'?1:-1);}}}
     }
     async loadSummaries(){if(this.contextInvalidated || this.suspended || this.summaryLoading || !globalThis.RCSMessages?.summaries)return;this.summaryLoading=true;this.updateControls();this.summaryDirty=false;const generation=this.generation;try{const result=await RCSMessages.summaries();if(generation!==this.generation || this.destroyed)return;if(result.owner)this.setOwner(result.owner);this.importing=Boolean(result.importing);this.cacheProgress=result.cacheProgress;this.cacheError=result.cacheError || '';this.savingPending=Boolean(result.savingPending);this.summaries=new Map((result.summaries || []).map(record=>[record.roomId,record]));if(!this.queryPending){this.makeItems();this.renderWindow();}}catch(error){if(error.code==='RCS_CONTEXT_INVALIDATED'){this.contextInvalidated=true;this.notice=error.message;}}finally{this.summaryLoading=false;this.updateControls();if(this.summaryDirty && !this.queryPending && this.shouldLoadSummaries())this.scheduleSavedRefresh();}}
@@ -495,7 +574,7 @@
             this.messagePayloadRevision=(this.messagePayloadRevision || 0)+1;
             value.messagePayload={text:r.text,preview:r.attachmentPreview,revision:this.messagePayloadRevision};
           }
-          details=[value.messagePayload.revision,r.attachmentType,r.attachmentMime,r.attachmentWidth,r.attachmentHeight,r.timestamp,r.authorSelf,r.author,r.avatar,item.chat.name,item.chat.avatar,item.chat.type,item.chat.participantIds?.length,item.chat.participants?.length,item.chat.accountUnavailable,item.chat.accountState,item.chat.historicalName,r.authorUnavailable,r.authorHistorical];
+          details=[value.messagePayload.revision,r.searchPreview,r.attachmentType,r.attachmentMime,r.attachmentWidth,r.attachmentHeight,r.timestamp,r.authorSelf,r.author,r.avatar,item.chat.name,item.chat.avatar,item.chat.type,item.chat.participantIds?.length,item.chat.participants?.length,item.chat.accountUnavailable,item.chat.accountState,item.chat.historicalName,r.authorUnavailable,r.authorHistorical];
         }else if(item.kind==='value'){
           const c=r.chat,preview=c?this.chatPreview(c):item.preview;
           details=[r.name,r.avatar,c?.timestamp,c?.membership,c?.accountUnavailable,c?.accountState,c?.historicalName,preview?.text,preview?.stale,preview?.groupName,preview?.authorSelf,preview?.author,preview?.attachmentType,preview?.attachmentPreview,preview?.attachmentMime,preview?.attachmentWidth,preview?.attachmentHeight];
@@ -604,9 +683,9 @@
       this.mediaFrame=requestAnimationFrame(()=>{this.mediaFrame=0;if(this.destroyed || this.suspended || this.queryPending)return;this.invalidateMediaMeasurements();this.renderWindow();});
     }
     invalidateMediaMeasurements(){for(const item of this.items)if(this.changedMedia.has(item.key))this.messageHeights.delete(item.renderKey);this.changedMedia.clear();this.renderedWindow='';}
-    messageRowHeight(chat,record={}){const prefix=C().messageSender(record,chat).prefix,length=(prefix+(record.text || '')).length;return Math.max(this.nativeRowHeight || 64,record.attachmentType==='image'?48+(globalThis.RCSMediaPreview?.fitSize({width:record.attachmentWidth,height:record.attachmentHeight}).height || 64)+(prefix?22:0):length>80?96:length>32?80:64);}
-    marked(record,chat=this.cache.get(record.roomId || this.room) || {},excerpt=C().excerpt(record.text,this.queryValue(),{wholeWord:this.wholeWord,max:this.snippetMax || 60})){if(record.attachmentType==='image' && this.mediaView)return this.mediaView.render(record,{owner:this.owner,prefix:C().messageSender(record,chat).prefix});const el=make('span','snippet');if(/(?:https?:\/\/|www\.)/i.test(record.text))el.classList.add('link-snippet');const sender=C().messageSender(record,chat);if(sender.prefix)el.append(make('span',sender.self?'you-prefix':'sender-prefix',sender.prefix));let at=0;for(const [start,end]of excerpt.ranges){el.append(document.createTextNode(excerpt.text.slice(at,start)),make('mark','',excerpt.text.slice(start,end)));at=end;}el.append(document.createTextNode(excerpt.text.slice(at)));return el;}
-    messageRow(record,chat){const el=make('div','message-result');const open=button('','message-open',()=>{this.active='message:'+record.roomId+':'+record.id;this.renderWindow();this.openMessage(record);});const sender=C().messageSender(record,chat),snippet=record.attachmentType==='image'?{text:globalThis.RCSMediaPreview?.label(record) || 'Image'}:C().excerpt(record.text,this.queryValue(),{wholeWord:this.wholeWord,max:this.snippetMax || 60});open.setAttribute('aria-label',`${sender.label} sent: ${snippet.text}. In ${chat.name || 'Saved conversation'}. ${C().fullTimestamp(record.timestamp)}. Open message.`);const person={...chat,avatar:chat.avatar || (!sender.group && !sender.self?record.avatar:'')};open.append(this.avatar(person,'message:'+record.roomId+':'+record.id));const copy=make('span','message-copy row-main'),heading=make('span','message-heading row-top');const name=make('span','message-name row-title',chat.name || 'Saved conversation');name.title=name.textContent;const unavailable=Boolean(chat.accountUnavailable && !sender.group || record.authorUnavailable && !sender.self),title=make('span','message-identity');title.append(name);if(unavailable){const marker=accountMarker(sender.group?'':chat.accountState),label=sender.group?'Unavailable sender: '+sender.label:marker.label,badge=make('span','unavailable-marker');badge.title=label+' · '+marker.detail.split(' · ')[1]+(chat.historicalName || record.authorHistorical?' · Retained identity':'');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.append(markerIcon(sender.group?accountMarker(''):marker));title.append(badge);open.setAttribute('aria-label',open.getAttribute('aria-label')+' '+label+'.');}heading.append(title,this.time(record.timestamp,{message:true}));copy.append(heading,this.marked(record,chat,snippet));open.append(copy);el.append(open);return el;}
+    messageRowHeight(chat,record={}){const prefix=C().messageSender(record,chat).prefix,length=prefix.length+(record.searchPreview?.length || record.text?.length || 0);return Math.max(this.nativeRowHeight || 64,record.attachmentType==='image'?48+(globalThis.RCSMediaPreview?.fitSize({width:record.attachmentWidth,height:record.attachmentHeight}).height || 64)+(prefix?22:0):length>80?96:length>32?80:64);}
+    marked(record,chat=this.cache.get(record.roomId || this.room) || {},excerpt=C().searchExcerpt(record,this.queryValue(),{wholeWord:this.wholeWord,max:this.snippetMax || 60})){if(record.attachmentType==='image' && this.mediaView)return this.mediaView.render(record,{owner:this.owner,prefix:C().messageSender(record,chat).prefix});const el=make('span','snippet');if(record.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(record.text))el.classList.add('link-snippet');const sender=C().messageSender(record,chat);if(sender.prefix)el.append(make('span',sender.self?'you-prefix':'sender-prefix',sender.prefix));let at=0;for(const [start,end]of excerpt.ranges){el.append(document.createTextNode(excerpt.text.slice(at,start)),make('mark','',excerpt.text.slice(start,end)));at=end;}el.append(document.createTextNode(excerpt.text.slice(at)));return el;}
+    messageRow(record,chat){const el=make('div','message-result');const open=button('','message-open',()=>{this.active='message:'+record.roomId+':'+record.id;this.renderWindow();this.openMessage(record);});const sender=C().messageSender(record,chat),snippet=record.attachmentType==='image'?{text:globalThis.RCSMediaPreview?.label(record) || 'Image'}:C().searchExcerpt(record,this.queryValue(),{wholeWord:this.wholeWord,max:this.snippetMax || 60});open.setAttribute('aria-label',`${sender.label} sent: ${snippet.text}. In ${chat.name || 'Saved conversation'}. ${C().fullTimestamp(record.timestamp)}. Open message.`);const person={...chat,avatar:chat.avatar || (!sender.group && !sender.self?record.avatar:'')};open.append(this.avatar(person,'message:'+record.roomId+':'+record.id));const copy=make('span','message-copy row-main'),heading=make('span','message-heading row-top');const name=make('span','message-name row-title',chat.name || 'Saved conversation');name.title=name.textContent;const unavailable=Boolean(chat.accountUnavailable && !sender.group || record.authorUnavailable && !sender.self),title=make('span','message-identity');title.append(name);if(unavailable){const marker=accountMarker(sender.group?'':chat.accountState),label=sender.group?'Unavailable sender: '+sender.label:marker.label,badge=make('span','unavailable-marker');badge.title=label+' · '+marker.detail.split(' · ')[1]+(chat.historicalName || record.authorHistorical?' · Retained identity':'');badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.append(markerIcon(sender.group?accountMarker(''):marker));title.append(badge);open.setAttribute('aria-label',open.getAttribute('aria-label')+' '+label+'.');}heading.append(title,this.time(record.timestamp,{message:true}));copy.append(heading,this.marked(record,chat,snippet));open.append(copy);el.append(open);return el;}
     chatRow(chat,key,select,query=this.input.value,overridePreview){const summary=overridePreview !== undefined ? overridePreview : this.chatPreview(chat),el=button('','result-row chat-result'+(unread(chat)?' unread':''),select || (()=>{this.active='chat:'+chat.id;this.openChat(chat);}));el.setAttribute('aria-label',`Open ${chat.name}${unread(chat)?', unread':''}`);el.append(this.avatar(chat,key));const main=make('span','row-main'),top=make('span','row-top');const title=make('span','row-title');title.title=chat.name;const excerpt=C().excerpt(chat.name,query,{max:38,shortTermsWholeWord:false});let at=0;for(const [start,end]of excerpt.ranges){title.append(document.createTextNode(excerpt.text.slice(at,start)),make('mark','',excerpt.text.slice(start,end)));at=end;}title.append(document.createTextNode(excerpt.text.slice(at)));top.append(title,this.time(Math.max(timestamp(chat),timestamp(this.summaries?.get(chat.id)),timestamp(summary))));if(unread(chat)){const dot=make('span','unread-dot');dot.setAttribute('aria-label','Unread');top.append(dot);}main.append(top);const secondary=make('span','row-secondary');if((!summary || summary.stale) && overridePreview===undefined)this.wantPreview(chat.id);const previewState=!summary && this.previewResults?.get(chat.id);if(previewState==='none' || previewState==='empty')secondary.append(make('span','row-snippet','No messages yet'));if(summary){const groupTag=summary.groupName?summary.groupName+' · ':'';if(summary.attachmentType==='image' && !summary.stale && !groupTag && this.mediaView){const media=this.mediaView.render(summary,{owner:this.owner,compact:true,prefix:C().messageSender(summary,chat).prefix});media.classList.add('row-image-preview');secondary.append(media);}else{const body=previewBodyText(summary),prefix=groupTag || C().messageSender(summary,chat).prefix,snippet=make('span','row-snippet',prefix+body);secondary.append(snippet);}}if(chat.accountUnavailable || request(chat) || !direct(chat)){const marker=chat.accountUnavailable?accountMarker(chat.accountState,chat.historicalName):null,meta=make('span','row-meta',marker?'':request(chat)?'Request':'Group');meta.title=marker?marker.detail:request(chat)?'Request pending':'Group chat';if(marker){meta.classList.add('unavailable-marker');meta.setAttribute('role','img');meta.setAttribute('aria-label',marker.label);meta.append(markerIcon(marker));}secondary.append(meta);}if(secondary.childNodes.length)main.append(secondary);el.append(main);return el;}
     buildItem(item){let el;if(item.kind==='chat')el=this.chatRow(item.record,item.key);
       else if(item.kind==='value')el=this.valueRow(item.record,item.key,item.record.chat?undefined:item.preview);
@@ -773,7 +852,7 @@
     async ensureData(force=false,reconcile=false){if(this.contextInvalidated || this.suspended || this.destroyed || this.loading || !globalThis.RCSDirectory || this.stoppedByUser && !force || this.complete && !force && !reconcile || globalThis.RCSDirectory.getStartup?.().pending)return;this.directoryStarted=true;this.stoppedByUser=false;this.loading=true;this.notice='';this.updateControls();const generation=this.generation;const scheduleProgress=()=>{if(this.ensureFrame)return;this.ensureFrame=requestAnimationFrame(()=>{this.ensureFrame=0;if(generation!==this.generation || this.destroyed)return;this.updateControls();if(!this.queryPending && !this.panel.hidden){this.makeItems();this.renderWindow();}});};const task=RCSDirectory.load(force,progress=>{if(generation!==this.generation || this.destroyed)return;if(progress?.records?.length){this.senderChoicesCache=null;this.cacheVersion=(this.cacheVersion || 0)+1;}for(const record of progress?.records || [])if(record.id)this.cache.set(record.id,{...this.cache.get(record.id),...record});scheduleProgress();});this.dataTask=task;try{const records=await task.promise;if(generation!==this.generation || this.destroyed)return;this.senderChoicesCache=null;this.cacheVersion=(this.cacheVersion || 0)+1;for(const record of records || [])if(record.id)this.cache.set(record.id,{...this.cache.get(record.id),...record});this.complete=Boolean(RCSDirectory.getStartup?.().entry?.directoryComplete);const owner=RCSDirectory.getOwner?.();if(owner)this.setOwner(owner);}catch(error){if(generation===this.generation && !this.destroyed)this.notice=this.cache.size?'Saved conversations available · updates unavailable':error.message || 'Conversations unavailable';}finally{cancelAnimationFrame(this.ensureFrame);this.ensureFrame=0;if(this.dataTask===task){this.loading=false;this.dataTask=null;if(!this.queryPending)this.render();else this.updateControls();}}}
     cancelLoad(){cancelAnimationFrame(this.ensureFrame);this.ensureFrame=0;this.stoppedByUser=true;this.dataTask?.cancel();this.dataTask=null;this.loading=false;}
     clearPreviews(){clearTimeout(this.previewTimer);this.previewTimer=null;this.previewTried?.clear();this.previewResults?.clear();this.previewQueue?.clear();}
-    resetSaved(){this.clearPreviews();this.returnViewport=this.resumeViewport=this.pendingResumeViewport=null;this.stopBackfill(false);this.backfillStoppedKey=this.backfillPausedKey=this.backfillDoneKey=this.backfillCoverageKey='';this.backfillTarget=20;this.failedKey=this.searchError=this.cacheError='';this.cacheProgress=null;cancelAnimationFrame(this.mediaFrame);this.mediaFrame=0;cancelAnimationFrame(this.ensureFrame);this.ensureFrame=0;this.changedMedia?.clear();this.mediaView?.clear();this.queryState?.clear();this.tabStates={};this.chatType=this.filter='all';this.sort='newest';this.savedMediaCounts=null;this.mediaCountKey='';this.availableMediaTypes=new Set(['image','gif','link']);this.countKey='';this.appliedKey='';this.senderPickerDismissed=false;clearTimeout(this.captureTimer);this.captureTimer=null;this.importing=false;this.cancelJump();this.generation++;this.cancelLoad();this.owner='';this.savingError='';this.senderChoicesCache=null;this.peopleCountCache?.clear();this.cacheVersion=(this.cacheVersion || 0)+1;this.stoppedByUser=false;if(!this.cache.size)this.directoryStarted=false;this.pendingNavigation='';this.closeSuggestions();this.recent=[];this.savedHits=[];this.savedTotal=this.savedRooms=0;this.hasMore=false;this.appliedKey='';this.inFlightKey='';this.searching=false;this.dirty=false;this.queued=false;this.summaries.clear();this.releaseResultWindow();this.messageHeights.clear();this.keyHeights?.clear();this.active='';this.input.removeAttribute('aria-activedescendant');}
+    resetSaved(){this.clearPreviews();this.returnViewport=this.resumeViewport=this.pendingResumeViewport=null;this.stopBackfill(false);this.backfillStoppedKey=this.backfillPausedKey=this.backfillDoneKey=this.backfillCoverageKey='';this.backfillTarget=20;this.failedKey=this.searchError=this.cacheError='';this.cacheProgress=null;cancelAnimationFrame(this.mediaFrame);this.mediaFrame=0;cancelAnimationFrame(this.ensureFrame);this.ensureFrame=0;this.changedMedia?.clear();this.mediaView?.clear();this.queryState?.clear();this.tabStates={};this.chatType=this.filter='all';this.sort='newest';this.savedMediaCounts=null;this.mediaCountKey='';this.availableMediaTypes=new Set(['image','gif','link']);this.countKey='';this.appliedKey='';this.senderPickerDismissed=false;clearTimeout(this.captureTimer);this.captureTimer=null;this.importing=false;this.cancelJump();this.generation++;this.cancelLoad();this.owner='';this.savingError='';this.senderChoicesCache=null;this.peopleCountCache?.clear();this.cacheVersion=(this.cacheVersion || 0)+1;this.stoppedByUser=false;if(!this.cache.size)this.directoryStarted=false;this.pendingNavigation='';this.closeSuggestions();this.recent=[];this.savedHits=[];this.searchRevision=undefined;this.savedTotal=this.savedRooms=0;this.hasMore=false;this.appliedKey='';this.inFlightKey='';this.searching=false;this.dirty=false;this.queued=false;this.summaries.clear();this.releaseResultWindow();this.messageHeights.clear();this.keyHeights?.clear();this.active='';this.input.removeAttribute('aria-activedescendant');}
     destroy(){globalThis.RCSFilterRail?.release?.(this.chips);this.clearPreviews();this.summaries.clear();this.returnViewport=this.resumeViewport=this.pendingResumeViewport=null;this.stopBackfill(false);this.datePicker?.close(false);this.menuOutsideGuard?.();document.fonts?.removeEventListener?.('loadingdone',this.nativeStyleChange);this.nativeThemeObserver?.disconnect();this.nativeStyleQueued=false;this.mediaView?.clear();this.adapter.releaseSearchLayer?.(this.host);this.destroyed=true;this.cancelJump();this.generation++;this.cancelLoad();clearTimeout(this.captureTimer);clearTimeout(this.queryTimer);cancelAnimationFrame(this.scrollFrame);this.scrollFrame=0;cancelAnimationFrame(this.mediaFrame);this.mediaFrame=0;cancelAnimationFrame(this.ensureFrame);this.ensureFrame=0;this.changedMedia?.clear();this.savedUnsubscribe?.();this.resizeObserver?.disconnect();document.removeEventListener('keydown',this.shortcutHandler);document.removeEventListener('pointerdown',this.outside);document.removeEventListener('focusin',this.focusOutside);this.releaseResultWindow();this.messageHeights.clear();this.host.remove();}
   }
   // Adds query tools to the existing room controller without another load loop or subscription.

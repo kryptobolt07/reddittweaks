@@ -256,3 +256,24 @@ test('native chat navigation references remain usable after a metadata merge',t=
  assert.equal(serialized.name,'Example');
  assert.equal(A.conversationNode(serialized),undefined);
 });
+
+test('compact match previews preserve exact excerpts across widths and keep deep Unicode highlights',t=>{
+  const dom=environment();t.after(()=>dom.window.close());const C=dom.window.RCSCore;
+  const texts=[
+    'old lead '.repeat(180)+'café and milk '+ 'tail '.repeat(100),
+    'old lead '.repeat(180)+'café at the very end',
+    'café early '+ 'tail '.repeat(100),
+    'a prefix '.repeat(50)+'ＨＩ near Café '+ 'tail '.repeat(60),
+    ' '.repeat(500)+'café'+ ' cafés'.repeat(150)
+  ];
+  for(const text of texts){
+    const query='café OR hi',record={text},options={wholeWord:true,sort:'relevant'};
+    const saved=C.keepSearchPreview(record,query,options);
+    assert.ok(saved.text.length<=320);
+    assert.equal(saved.searchPreview.length,text.length);
+    assert.equal(saved.searchScore,C.relevanceScore(text,query,options));
+    for(const max of [20,48,60,113,220,240]){
+      assert.deepEqual(C.searchExcerpt(saved,query,{...options,max}),C.excerpt(text,query,{...options,max}));
+    }
+  }
+});
