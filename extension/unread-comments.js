@@ -70,7 +70,7 @@
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
       unreadTrackPrivate: raw?.unreadTrackPrivate === true,
-      unreadRetentionDays: [7, 30, 90].includes(Number(raw?.unreadRetentionDays)) ? Number(raw.unreadRetentionDays) : 30,
+      unreadRetentionDays: Model.normalizeRetentionDays(raw?.unreadRetentionDays),
       unreadVisitLimit: Model.normalizeVisitLimit(raw?.unreadVisitLimit)
     };
   }

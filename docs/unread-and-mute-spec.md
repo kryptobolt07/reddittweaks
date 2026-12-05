@@ -12,7 +12,7 @@ Both are off by default, make no Reddit request of their own (except *New only*,
 | C4 | Hidden tab: one pass when shown again, no nodes kept until then, no visit recorded before it is seen |
 | C5 | Nothing unchanged is written: text, attributes, storage |
 | C6 | The worker never waits for tabs |
-| C7 | Thread visits: one IndexedDB record per account and post, 2,000 per account, dropped after the chosen days for every account |
+| C7 | Thread visits: one IndexedDB record per account and post, 2,000 per account, dropped after the chosen days for every account unless age retention is Unlimited |
 
 ## Marks on feeds
 
@@ -46,7 +46,7 @@ With no new comment loaded: Reddit's own "more comments" buttons, the thread's p
 
 **Highlight my own comments** defaults to off. Its older inverse preference is preserved when the popup updates. The highlighter uses Reddit's author account ID when present, with the signed-in username as a fallback. It updates affected comments as Reddit fills in their author information. An identified reply written in the current view credits the saved count and leaves the visit timestamp alone. Posting was tested with synthetic replies.
 
-**Visits to keep per post** defaults to one and accepts any whole number from 1 to 15. The separate **Since last visit** submenu lists the saved visits that precede the current entry, newest first, with a full date and time. **Time window** contains the relative presets. Visits are recorded when the thread is visible. The ledger preserves the latest timestamp from older builds and trims timestamps beyond the configured age or count. The previous selected cutoff is local tab state, separate from the recorded visits. Mark all as read updates the current baseline.
+**Visits to keep per post** defaults to one and accepts any whole number from 1 to 15. The separate **Since last visit** submenu lists the saved visits that precede the current entry, newest first, with a full date and time. **Time window** contains the relative presets. Visits are recorded when the thread is visible. The ledger preserves the latest timestamp from older builds and trims timestamps beyond the configured age or count. **Keep history for → Unlimited** disables age-based expiration and keeps the per-post and per-account limits. The previous selected cutoff is local tab state, separate from the recorded visits. Mark all as read updates the current baseline.
 
 Initial page settings from the mirror can prepare the interface. A visit is written after the worker confirms the setting. A newer setting wins over a pending startup response. A pre-update tab whose extension context expires removes its stale highlight UI when the connection fails. Reloading the tab loads the updated extension.
 

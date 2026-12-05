@@ -87,7 +87,7 @@ function fallbackNormalizeSettings(raw){
     unreadTheme:pick('unreadTheme',['gold','amber','teal','blue'],'gold'),
     unreadSkipOwn:raw?.unreadSkipOwn!==false,
     unreadTrackPrivate:raw?.unreadTrackPrivate===true,
-    unreadRetentionDays:[7,30,90].includes(Number(raw?.unreadRetentionDays))?Number(raw?.unreadRetentionDays):30,
+    unreadRetentionDays:[7,30,90,-1].includes(Number(raw?.unreadRetentionDays))?Number(raw?.unreadRetentionDays):30,
     unreadVisitLimit:Number.isInteger(Number(raw?.unreadVisitLimit)) && Number(raw.unreadVisitLimit)>=1 && Number(raw.unreadVisitLimit)<=15 ? Number(raw.unreadVisitLimit):1,
     contentMuting:raw?.contentMuting===true,
     muteCommentAction:pick('muteCommentAction',['placeholder','collapse','hide'],'placeholder'),
@@ -646,7 +646,7 @@ async function updateDataTab({fresh=false}={}){
   const read=messageStatsRead+1,[chats,threads,views,checks,saved]=await Promise.all([updateMessageStats({fresh}),askData({scope:'rt-thread-visits',action:'stats'}),askData({scope:'rt-viewed',action:'stats'}),askData({scope:'rt-removal',action:'stats'}),askData({scope:'rt-accounts',action:'list'})]);
   if(read!==messageStatsRead)return;
   const count=values=>Object.values(values || {}).reduce((sum,n)=>sum+(Number(n) || 0),0),say=(id,result,n,words)=>{const el=document.getElementById(id);if(el)el.textContent=!result?'Statistics unavailable. Reopen to retry.':n?words:'None saved';};
-  say('thread-visits-stats',threads?.byOwner && threads,threads?.posts,plural(threads?.posts || 0,'post')+(threads?.retentionDays?' · kept '+threads.retentionDays+' days':''));
+  say('thread-visits-stats',threads?.byOwner && threads,threads?.posts,plural(threads?.posts || 0,'post')+(threads?.retentionDays===-1?' · no age limit':threads?.retentionDays?' · kept '+threads.retentionDays+' days':''));
   say('viewed-posts-stats',views?.accounts && views,count(views?.accounts),plural(count(views?.accounts),'post')+' in longer History');
   renderDataAccounts(dataAccounts({chats:chats || [],threads:threads?.byOwner,views:views?.accounts,checks:checks?.accounts,saved:Array.isArray(saved?.accounts)?saved.accounts:[]}));
   settled();

@@ -1218,3 +1218,15 @@ test('own-comment highlight is off by default and the visit limit is stored as a
   assert.equal(p.state['rt-settings-v1'].unreadVisitLimit,15);
   assert.equal(visits.querySelector('[data-choice-value]').textContent,'15 visits');
 });
+
+test('thread history can be kept without an age limit',async t=>{
+  const p=popup(t,{settings:{'rt-settings-v1':{unreadComments:true}},openTab:'settings'});
+  await settle();
+  const doc=p.w.document, choice=doc.getElementById('unread-retention-days');
+  assert.equal(choice.querySelector('[data-choice-value]').textContent,'30 days');
+  choice.click();
+  doc.querySelector('#unread-retention-days-menu [data-value="-1"]').click();
+  await settle();
+  assert.equal(p.state['rt-settings-v1'].unreadRetentionDays,-1);
+  assert.equal(choice.querySelector('[data-choice-value]').textContent,'Unlimited');
+});

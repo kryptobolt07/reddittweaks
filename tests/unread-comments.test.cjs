@@ -1101,3 +1101,29 @@ test('Since last visit opens its own keyboard-accessible list, separate from rec
   assert.ok(menu.querySelector('[data-rt-option="preset:1h"]'));
   assert.equal(menu.querySelector('[data-rt-option^="visit:"]'), null);
 });
+
+test('unlimited retention keeps old visits through migration, reads, writes and cleanup', async () => {
+  const now = { t: 1764500000000 }, aYearAgo = now.t - 365 * 86400_000;
+  const key = 'rt-thread-visits-v1:t2_a', post = 't3_older';
+  const old = { [key]: { schema: 1, posts: { [post]: { count: 8, visits: [aYearAgo], lastVisit: aYearAgo } } } };
+  const { ctx, store } = visitsStore({ now, legacy: {
+    keys: async () => Object.keys(old),
+    get: async () => old,
+    remove: async () => { delete old[key]; }
+  } });
+  const Model = ctx.RTThreadVisitsModel;
+  const unlimited = { retentionDays: Model.UNLIMITED_RETENTION, visitLimit: 2 };
+  assert.equal((await store.read('t2_a', [post], unlimited))[post].lastVisit, aYearAgo);
+  assert.deepEqual(Object.keys(await store.read('t2_a', [post], { retentionDays: 90 })), []);
+  await store.prune(unlimited.retentionDays);
+  assert.deepEqual({ ...(await store.counts()) }, { t2_a: 1 });
+  const result = await store.update('t2_a', post, ledger => Model.recordVisit(ledger, post, { ...unlimited, now: now.t }), unlimited);
+  assert.equal(result.previousVisit, aYearAgo);
+  assert.deepEqual(Array.from(result.entry.visits), [aYearAgo, now.t]);
+  assert.deepEqual(Array.from((await store.read('t2_a', [post], { ...unlimited, visitLimit: 1 }))[post].visits), [now.t]);
+  now.t += 91 * 86400_000;
+  await store.prune(90, () => false);
+  assert.deepEqual({ ...(await store.counts()) }, { t2_a: 1 }, 'a settings change cancels outdated cleanup');
+  await store.prune(90);
+  assert.deepEqual({ ...(await store.counts()) }, {});
+});

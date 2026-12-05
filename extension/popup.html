@@ -425,13 +425,14 @@
             <button type="button" role="menuitemradio" data-value="15" aria-checked="false">15 visits</button>
           </div>
         </div>
-        <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="retention days ttl expire prune">
-          <div class="setting-copy"><label for="unread-retention-days">Keep history for</label><p id="unread-retention-days-desc">Older thread visits are cleared automatically.</p></div>
+        <div class="setting-row" data-requires="unread-comments" data-level="2" data-keywords="retention days unlimited ttl expire prune">
+          <div class="setting-copy"><label for="unread-retention-days">Keep history for</label><p id="unread-retention-days-desc">Choose when older thread visits are cleared.</p></div>
           <button id="unread-retention-days" class="setting-choice" type="button" data-choice="unreadRetentionDays" data-default="30" data-value-type="number" data-count="exclude" aria-haspopup="menu" aria-expanded="false" aria-controls="unread-retention-days-menu" aria-describedby="unread-retention-days-desc" disabled><span data-choice-value>30 days</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 7 5 5 5-5"/></svg></button>
           <div id="unread-retention-days-menu" class="setting-menu" role="menu" aria-label="Keep history for" hidden>
             <button type="button" role="menuitemradio" data-value="7" data-short="7 days" aria-checked="false">7 days</button>
             <button type="button" role="menuitemradio" data-value="30" data-short="30 days" aria-checked="true">30 days</button>
             <button type="button" role="menuitemradio" data-value="90" data-short="90 days" aria-checked="false">90 days</button>
+            <button type="button" role="menuitemradio" data-value="-1" data-short="Unlimited" aria-checked="false">Unlimited</button>
           </div>
         </div>
         <div class="setting-row" data-keywords="rainbow colors nesting depth lines">

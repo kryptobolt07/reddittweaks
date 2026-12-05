@@ -305,7 +305,7 @@
       unreadTheme:['gold','amber','teal','blue'].includes(raw?.unreadTheme)?raw.unreadTheme:'gold',
       unreadSkipOwn:raw?.unreadSkipOwn!==false,
       unreadTrackPrivate:raw?.unreadTrackPrivate===true,
-      unreadRetentionDays:[7,30,90].includes(Number(raw?.unreadRetentionDays))?Number(raw.unreadRetentionDays):30,
+      unreadRetentionDays:[7,30,90,-1].includes(Number(raw?.unreadRetentionDays))?Number(raw.unreadRetentionDays):30,
       unreadVisitLimit:Number.isInteger(Number(raw?.unreadVisitLimit)) && Number(raw.unreadVisitLimit)>=1 && Number(raw.unreadVisitLimit)<=15 ? Number(raw.unreadVisitLimit):1,
       contentMuting:raw?.contentMuting===true,
       muteCommentAction:['placeholder','collapse','hide'].includes(raw?.muteCommentAction)?raw.muteCommentAction:'placeholder',

@@ -102,7 +102,7 @@ User request: separate what is stored by account, and include visit data.
 | D1 | Any account with something stored | One group: name, picture, what it holds in one line. The signed-in account first and open, then by name, unnamed, *Signed out* last. Accounts with nothing are left out |
 | D2 | Inside a group | Saved chats (with usernames and recent searches), thread visits, viewed posts, removal checks: only those that hold something, each with Delete. Two or more: *Everything above*, Delete all |
 | D3 | Delete | Asks once, names the account and the kind, reports next to the button. Nothing else is touched. Reddit's own data never is |
-| D4 | All accounts | Totals, and Clear for one kind. Retention is named. Expired thread visits are dropped before counting |
+| D4 | All accounts | Totals, and Clear for one kind. Retention is named. Expired thread visits are dropped before counting unless the age limit is Unlimited |
 | D5 | Open tabs | Thread visits deleted: the tab's own notes (highlight choice per thread, in `sessionStorage`) for that account go too |
 | D6 | Popup opened | Nothing is read until Data is opened, then once |
 | D7 | Not tied to an account | Settings and mute rules, under *Settings & mute rules* |

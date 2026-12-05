@@ -48,11 +48,15 @@
     }
   });
   const PRUNE_EVERY_MS = 60 * 60 * 1000;
-  let prunedAt = 0;
-  function pruneSometimes(settings) {
+  let prunedAt = 0, retentionRevision = 0;
+  function pruneHistory(days, revision = retentionRevision) {
+    return store.prune(days, () => revision === retentionRevision);
+  }
+  function pruneSometimes() {
     if (Date.now() - prunedAt < PRUNE_EVERY_MS) return;
     prunedAt = Date.now();
-    store.prune(settings.unreadRetentionDays).catch(() => { prunedAt = 0; });
+    const revision = retentionRevision;
+    readSettings().then(settings => pruneHistory(settings.unreadRetentionDays, revision)).catch(() => { prunedAt = 0; });
   }
 
   // Not awaited: a frozen or busy tab must never hold up the answer, or the visits queued behind it.
@@ -76,11 +80,13 @@
     if (action === 'stats') {
       if (!popup) throw Error('Open the popup to view visit history stats.');
       // Expired visits are dropped first, so none is shown as kept.
+      const revision = retentionRevision;
       const settings = await readSettings();
-      await store.prune(settings.unreadRetentionDays);
+      const retentionDays = Model.normalizeRetentionDays(settings.unreadRetentionDays);
+      await pruneHistory(retentionDays, revision);
       const byOwner = await store.counts();
       const posts = Object.values(byOwner).reduce((sum, n) => sum + n, 0);
-      return { ok: true, posts, accounts: Object.keys(byOwner).length, byOwner, retentionDays: settings.unreadRetentionDays };
+      return { ok: true, posts, accounts: Object.keys(byOwner).length, byOwner, retentionDays };
     }
 
     if (action === 'clear') {
@@ -137,7 +143,7 @@
         isPermalink: message.isPermalink === true
       }), limits);
       if (res.changed) {
-        pruneSometimes(settings);
+        pruneSometimes();
         broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
@@ -165,7 +171,7 @@
         ...limits
       }), limits);
       if (res.changed) {
-        pruneSometimes(settings);
+        pruneSometimes();
         broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
@@ -185,7 +191,7 @@
         ...limits
       }), limits);
       if (res.changed) {
-        pruneSometimes(settings);
+        pruneSometimes();
         broadcastUpdate(
           { action: 'updated', owner, postId: id, entry: res.entry },
           { includeIncognito: settings.unreadTrackPrivate === true }
@@ -210,9 +216,15 @@
   // A shorter retention takes effect at once, for every account.
   chrome.storage.onChanged?.addListener?.((changes, area) => {
     if (area !== 'local' || !changes[SETTINGS_KEY]) return;
-    const days = value => Model.normalizeRetentionDays(value?.unreadRetentionDays);
-    const next = days(changes[SETTINGS_KEY].newValue);
-    if (next < days(changes[SETTINGS_KEY].oldValue)) store.prune(next).catch(() => {});
+    const { newValue, oldValue } = changes[SETTINGS_KEY];
+    const next = Model.normalizeRetentionDays(newValue?.unreadRetentionDays);
+    const previous = Model.normalizeRetentionDays(oldValue?.unreadRetentionDays);
+    if (next !== previous) {
+      retentionRevision++;
+      // A positive cutoff becomes larger when the expiry window shortens.
+      const now = Date.now();
+      if (Model.retentionCutoff(next, now) > Model.retentionCutoff(previous, now)) pruneHistory(next).catch(() => {});
+    }
     const limit = value => Model.normalizeVisitLimit(value?.unreadVisitLimit);
     if (limit(changes[SETTINGS_KEY].newValue) < limit(changes[SETTINGS_KEY].oldValue)) compactHistory();
   });

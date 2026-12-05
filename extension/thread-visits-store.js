@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (globalThis.RTThreadVisitsStore) return;
-  const DB = 'rt-thread-visits', STORE = 'visits', INDEX = 'owner_time', DAY_MS = 86400000;
+  const DB = 'rt-thread-visits', STORE = 'visits', INDEX = 'owner_time';
   const Model = globalThis.RTThreadVisitsModel;
 
   function create({ indexedDB = globalThis.indexedDB, now = () => Date.now(), legacy = null } = {}) {
@@ -31,7 +31,7 @@
       const tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
       for (const key of keys) {
         const owner = Model.normalizeOwner(key.slice(Model.STORAGE_PREFIX.length));
-        const { posts } = Model.normalizeLedger(stored?.[key], { now: now(), retentionDays: 90 });
+        const { posts } = Model.normalizeLedger(stored?.[key], { retentionDays: Model.UNLIMITED_RETENTION });
         for (const post of Object.keys(posts)) store.put(row(owner, post, posts[post]));
       }
       await finished;
@@ -44,19 +44,19 @@
     }
 
     async function read(owner, posts, { retentionDays = 30, visitLimit = 1 } = {}) {
-      const db = await open(), store = db.transaction(STORE, 'readonly').objectStore(STORE), cutoff = now() - retentionDays * DAY_MS;
+      const db = await open(), store = db.transaction(STORE, 'readonly').objectStore(STORE), cutoff = Model.retentionCutoff(retentionDays, now());
       const found = await Promise.all(posts.map(post => answer(store.get([owner, post]))));
       const entries = {};
       found.forEach((value, i) => {
         const entry = value && Model.normalizeEntry(value, { visitLimit, oldest: cutoff });
-        if (entry && entry.lastVisit >= cutoff) entries[posts[i]] = entry;
+        if (entry) entries[posts[i]] = entry;
       });
       return entries;
     }
     // Reads, changes and writes one post inside one transaction.
     async function update(owner, post, change, { retentionDays = 30, visitLimit = 1, max = Model.MAX_ENTRIES_PER_OWNER } = {}) {
       const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
-      const cutoff = now() - retentionDays * DAY_MS;
+      const cutoff = Model.retentionCutoff(retentionDays, now());
       const known = Model.normalizeEntry(await answer(store.get([owner, post])), { visitLimit, oldest: cutoff });
       const result = change({ schema: 1, posts: known ? { [post]: known } : {} });
       if (result?.changed && result.entry) {
@@ -76,9 +76,12 @@
       return result;
     }
     // Drops every account's posts not opened for the chosen number of days, accounts not signed in to included.
-    async function prune(retentionDays = 30) {
-      const db = await open(), cutoff = now() - retentionDays * DAY_MS;
-      const owners = await listOwners(db), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+    async function prune(retentionDays = 30, isCurrent = () => true) {
+      const cutoff = Model.retentionCutoff(retentionDays, now());
+      if (!cutoff || !isCurrent()) return;
+      const db = await open(), owners = await listOwners(db);
+      if (!isCurrent()) return;
+      const tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
       for (const owner of owners) {
         store.index(INDEX).openKeyCursor(globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, cutoff], false, true)).onsuccess = event => {
           const cursor = event.target.result;

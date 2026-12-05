@@ -7,7 +7,8 @@
   const STORAGE_PREFIX = 'rt-thread-visits-v1:';
   const MAX_ENTRIES_PER_OWNER = 2000;
   const MAX_VISITS_PER_POST = 15;
-  const RETENTION_DAYS = Object.freeze([7, 30, 90]);
+  const UNLIMITED_RETENTION = -1;
+  const RETENTION_DAYS = Object.freeze([7, 30, 90, UNLIMITED_RETENTION]);
   const DAY_MS = 24 * 60 * 60 * 1000;
 
   const RELATIVE_PRESETS = Object.freeze([
@@ -92,6 +93,11 @@
     return RETENTION_DAYS.includes(num) ? num : 30;
   }
 
+  function retentionCutoff(value, now = Date.now()) {
+    const days = normalizeRetentionDays(value);
+    return days === UNLIMITED_RETENTION ? 0 : now - days * DAY_MS;
+  }
+
   function normalizeVisitLimit(value) {
     const number = Number(value);
     return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST ? number : 1;
@@ -124,8 +130,7 @@
     const source = raw?.posts && typeof raw.posts === 'object' && !Array.isArray(raw.posts)
       ? raw.posts
       : (raw && typeof raw === 'object' && !Array.isArray(raw) && !raw.schema ? raw : {});
-    const maxAgeMs = normalizeRetentionDays(retentionDays) * DAY_MS;
-    const cutoff = now - maxAgeMs;
+    const cutoff = retentionCutoff(retentionDays, now);
     const pairs = [];
     for (const [k, v] of Object.entries(source)) {
       const id = normalizePostId(k);
@@ -305,6 +310,7 @@
     MAX_ENTRIES_PER_OWNER,
     MAX_VISITS_PER_POST,
     RETENTION_DAYS,
+    UNLIMITED_RETENTION,
     RELATIVE_PRESETS,
     THEMES,
     normalizePostId,
@@ -312,6 +318,7 @@
     normalizeOwner,
     storageKeyForOwner,
     normalizeRetentionDays,
+    retentionCutoff,
     normalizeVisitLimit,
     normalizeEntry,
     normalizeLedger,
