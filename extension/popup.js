@@ -10,7 +10,7 @@ const FALLBACK_SETTINGS_DEFAULTS={
   postDiscovery:true,feedControls:true,blockedProfiles:true,blockedAuthors:true,signedOutSearch:false,signedOutOverview:true,signedOutComments:true,archiveDiscovery:false,restoreDeletedContent:true,
   subredditArchive:false,subredditArchiveAutomatic:false,visualSearch:false,visualSearchPostMenu:true,visualClick:'post',visualSearchMediaButton:false,visualNsfw:false,reverseImageSearch:false,reverseEntry:'both',reverseCopyFrame:'manual',reverseGoogle:true,reverseBing:true,reverseYandex:true,reverseTineye:true,reverseSaucenao:false,reverseTracemoe:false,reverseCopyseeker:false,reverseAscii2d:false,reverseIqdb:false,reverseAnimetrace:false,reverseImgops:false,reverseFotoforensics:false,cleanShareLinks:false,stopAutoTranslation:false,
   commentThreadlines:'off',commentThreadlinesCvd:false,commentJump:'off',commentJumpSide:'right',backToTop:false,backForwardLoadingBar:true,collapseAutoMod:false,collapseChildComments:false,autoLoadMoreComments:false,betterComposer:false,cardTextSelect:true,
-  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,
+  unreadComments:false,unreadFeedBadge:true,unreadDimVisited:'visited',unreadUnvisitedTheme:'match',unreadBadgeHome:true,unreadBadgeSubreddits:true,unreadBadgeProfiles:true,unreadBadgeSearch:true,unreadMarkHome:true,unreadMarkSubreddits:true,unreadMarkProfiles:false,unreadMarkSearch:true,unreadDefaultMode:'lastVisit',unreadTheme:'gold',unreadSkipOwn:true,unreadTrackPrivate:false,unreadRetentionDays:30,unreadVisitLimit:1,
   contentMuting:false,muteCommentAction:'placeholder',muteCommentReplies:'keep',muteShowPeek:true,muteHidePostBody:false,muteSelection:true,muteHome:true,muteSubreddits:true,muteProfiles:true,muteSearch:true,muteComments:true,
   modUnapprovedFilter:true,raffles:false,downloadMedia:true,
   ownRemoval:false,removalCheckRecent:true,removalCheckOlder:true,removalFollowUps:true,removalCheckBrowsing:true,removalCheckOnOpen:true,removalCheckOnScroll:true,removalShowCardStatus:true,removalNotifications:false,removalNotify:false,historyLimit:20,historyNsfw:false,historyNsfwTab:true,historyNsfwRecent:false,
@@ -88,6 +88,7 @@ function fallbackNormalizeSettings(raw){
     unreadSkipOwn:raw?.unreadSkipOwn!==false,
     unreadTrackPrivate:raw?.unreadTrackPrivate===true,
     unreadRetentionDays:[7,30,90].includes(Number(raw?.unreadRetentionDays))?Number(raw?.unreadRetentionDays):30,
+    unreadVisitLimit:Number.isInteger(Number(raw?.unreadVisitLimit)) && Number(raw.unreadVisitLimit)>=1 && Number(raw.unreadVisitLimit)<=15 ? Number(raw.unreadVisitLimit):1,
     contentMuting:raw?.contentMuting===true,
     muteCommentAction:pick('muteCommentAction',['placeholder','collapse','hide'],'placeholder'),
     muteCommentReplies:pick('muteCommentReplies',['keep','collapse','hide'],'keep'),
@@ -362,7 +363,7 @@ function initChoices(){
 function applySettingsToUI(settings,{enable=false}={}){
   for(const control of document.querySelectorAll('[data-setting]')){
     if(isUnsupported(control)){storedSignedOut[control.dataset.setting]=Boolean(settings[control.dataset.setting]);if(enable)control.dataset.ready='1';control.checked=false;control.disabled=true;continue;}
-    const value=Boolean(settings[control.dataset.setting]);
+    const value=Boolean(settings[control.dataset.setting])!==control.hasAttribute('data-invert');
     if(control.checked!==value)control.checked=value;
     if(enable)control.disabled=false;
   }
@@ -410,7 +411,7 @@ const VISUAL_ORIGINS=['https://infini.wtf/*','https://video.infini.wtf/*','https
 let visualMissing=true;
 async function readVisualAccess(){try{visualMissing=!await extensionApi.permissions.contains({origins:VISUAL_ORIGINS});}catch{}}
 function saveSetting(control){
-  const key=control.dataset.setting,next=control.checked;
+  const key=control.dataset.setting,next=Boolean(control.checked)!==control.hasAttribute('data-invert');
   if(key==='visualSearch' && next && extensionApi?.permissions?.request){
     return askAccess(VISUAL_ORIGINS,{missing:visualMissing,want:'visualSearch'}).then(granted=>{
       readVisualAccess();
@@ -444,7 +445,7 @@ function writeSetting(control,key,next){
     writeMirror(normalizeSettings(merged));
     setStatus('Settings saved automatically.');
   }).catch(()=>{
-    control.checked=!next;if(isUnsupported(control))storedSignedOut[key]=!next;syncDependencies();syncSummary();settled();
+    control.checked=next===control.hasAttribute('data-invert');if(isUnsupported(control))storedSignedOut[key]=!next;syncDependencies();syncSummary();settled();
     setStatus('Could not save this setting. Please retry.',{error:true});
   }).finally(()=>{control.disabled=false;if(isUnsupported(control))syncUnsupported();});
   return settingsWrite;

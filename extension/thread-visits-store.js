@@ -43,21 +43,21 @@
       return db;
     }
 
-    async function read(owner, posts, { retentionDays = 30 } = {}) {
+    async function read(owner, posts, { retentionDays = 30, visitLimit = 1 } = {}) {
       const db = await open(), store = db.transaction(STORE, 'readonly').objectStore(STORE), cutoff = now() - retentionDays * DAY_MS;
       const found = await Promise.all(posts.map(post => answer(store.get([owner, post]))));
       const entries = {};
       found.forEach((value, i) => {
-        const entry = value && Model.normalizeEntry(value);
+        const entry = value && Model.normalizeEntry(value, { visitLimit, oldest: cutoff });
         if (entry && entry.lastVisit >= cutoff) entries[posts[i]] = entry;
       });
       return entries;
     }
     // Reads, changes and writes one post inside one transaction.
-    async function update(owner, post, change, { retentionDays = 30, max = Model.MAX_ENTRIES_PER_OWNER } = {}) {
+    async function update(owner, post, change, { retentionDays = 30, visitLimit = 1, max = Model.MAX_ENTRIES_PER_OWNER } = {}) {
       const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
-      const value = Model.normalizeEntry(await answer(store.get([owner, post])));
-      const cutoff = now() - retentionDays * DAY_MS, known = value && value.lastVisit >= cutoff ? value : null;
+      const cutoff = now() - retentionDays * DAY_MS;
+      const known = Model.normalizeEntry(await answer(store.get([owner, post])), { visitLimit, oldest: cutoff });
       const result = change({ schema: 1, posts: known ? { [post]: known } : {} });
       if (result?.changed && result.entry) {
         store.put(row(owner, post, result.entry));
@@ -103,6 +103,26 @@
       });
       return owners;
     }
+    // One pass on upgrade or when the user lowers the per-post limit.
+    // Use bounded transactions so normal opening/read work can interleave.
+    async function trimVisits(visitLimit) {
+      const db = await open();
+      let after;
+      while (true) {
+        const tx = db.transaction(STORE, 'readwrite'), finished = done(tx), store = tx.objectStore(STORE);
+        const batch = await answer(store.getAll(after ? IDBKeyRange.lowerBound(after, true) : null, 256));
+        for (const value of batch) {
+          const entry = Model.normalizeEntry(value, { visitLimit });
+          if (entry && (entry.visits.length !== value.visits?.length ||
+              entry.visits.some((ts, i) => ts !== value.visits[i]) || entry.lastVisit !== value.lastVisit)) {
+            store.put(row(value.owner, value.post, entry));
+          }
+        }
+        await finished;
+        if (batch.length < 256) return;
+        after = [batch.at(-1).owner, batch.at(-1).post];
+      }
+    }
     async function counts() {
       const db = await open(), owners = await listOwners(db), index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX);
       const found = await Promise.all(owners.map(owner => answer(index.count(range(owner)))));
@@ -114,7 +134,7 @@
       else store.delete(globalThis.IDBKeyRange.bound([owner, ''], [owner, '￿']));
       await finished;
     }
-    return Object.freeze({ read, update, prune, counts, clear });
+    return Object.freeze({ read, update, prune, trimVisits, counts, clear });
   }
   globalThis.RTThreadVisitsStore = Object.freeze({ create });
 })();

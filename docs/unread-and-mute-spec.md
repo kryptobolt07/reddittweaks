@@ -33,7 +33,7 @@ One open-ended repeat, runs of spaces between words, and a bounded number of way
 | T | Expected |
 |---|---|
 | T2 | Outgoing posts keep their marks and filters, and muted posts being shown stay shown, until Reddit replaces them |
-| T3 | Within 5 minutes (30 for Back) the thread's own cutoff and *New only* are applied in the same frame. Later it is a new visit |
+| T3 | Each visible return records a fresh timestamp, including quick Back/Forward and a restored page. Within 5 minutes (30 for Back), an explicit cutoff and *New only* can be restored before paint. An automatic visit cutoff advances when the ledger replies. |
 | T6 | New comments are filtered before they are drawn |
 | T11 | Every record, note and lookup is per account |
 | T14 | See C4; a page kept for Back reads its entries and rules again |
@@ -42,9 +42,15 @@ One open-ended repeat, runs of spaces between words, and a bounded number of way
 
 With no new comment loaded: Reddit's own "more comments" buttons, the thread's pages first, then replies; five per request, one at a time, stopping at the first new comment. Not on a single-comment page, in a hidden tab, before the thread's comments are there, or when Reddit's count says nothing is new. Stop, Show all, another cutoff and leaving end it at once. A parent it opened and you closed stays closed.
 
-## Your own replies (2026-12-03)
+## Own comments and previous visits (2026-12-05)
 
-With *Ignore my own comments* on, a reply you write is credited to the thread's saved count, so it is neither highlighted nor counted as new on return. The credit no longer depends on catching the send: with your name known, a comment by you whose time falls inside the current view of the thread (from opening it, 5 s of clock leeway) is credited, once per page view, so a reload never credits it again. The send is still detected for accounts without a known name: the submit button is found through the event's composed path (Reddit draws it inside shadow roots, where a document listener sees only the host), and Ctrl/Cmd+Enter in a composer counts. With the setting off nothing is credited and your replies count like anyone's. Other people's comments cost one attribute read; only yours have their time read. Proof: `your own reply is credited when the send was not seen…`. Not verified live (posting is out of bounds for checks).
+**Highlight my own comments** defaults to off. Its older inverse preference is preserved when the popup updates. The highlighter uses Reddit's author account ID when present, with the signed-in username as a fallback. It updates affected comments as Reddit fills in their author information. An identified reply written in the current view credits the saved count and leaves the visit timestamp alone. Posting was tested with synthetic replies.
+
+**Visits to keep per post** defaults to one and accepts any whole number from 1 to 15. The separate **Since last visit** submenu lists the saved visits that precede the current entry, newest first, with a full date and time. **Time window** contains the relative presets. Visits are recorded when the thread is visible. The ledger preserves the latest timestamp from older builds and trims timestamps beyond the configured age or count. The previous selected cutoff is local tab state, separate from the recorded visits. Mark all as read updates the current baseline.
+
+Initial page settings from the mirror can prepare the interface. A visit is written after the worker confirms the setting. A newer setting wins over a pending startup response. A pre-update tab whose extension context expires removes its stale highlight UI when the connection fails. Reloading the tab loads the updated extension.
+
+An offline Chromium fixture opened all 15 visits at 1,280 px and 412 px, selected the oldest visit, and showed only the other account’s reply as new. The desktop End key scrolled the submenu to the last choice. Automated tests cover quick returns, restored pages, late author IDs, retention trimming, and a settings update arriving before the startup response.
 
 ## Limits
 

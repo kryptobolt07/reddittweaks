@@ -70,7 +70,8 @@
       unreadTheme: ['gold', 'amber', 'teal', 'blue'].includes(raw?.unreadTheme) ? raw.unreadTheme : 'gold',
       unreadSkipOwn: raw?.unreadSkipOwn !== false,
       unreadTrackPrivate: raw?.unreadTrackPrivate === true,
-      unreadRetentionDays: [7, 30, 90].includes(Number(raw?.unreadRetentionDays)) ? Number(raw.unreadRetentionDays) : 30
+      unreadRetentionDays: [7, 30, 90].includes(Number(raw?.unreadRetentionDays)) ? Number(raw.unreadRetentionDays) : 30,
+      unreadVisitLimit: Model.normalizeVisitLimit(raw?.unreadVisitLimit)
     };
   }
 
@@ -208,16 +209,25 @@
 
   function defaultSend(message) {
     // After an extension update the page keeps this script without its runtime, and sending throws.
-    if (!globalThis.chrome?.runtime?.id) return Promise.resolve({ ok: false });
-    try { return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-thread-visits', ...message })).catch(() => ({ ok: false })); }
-    catch { return Promise.resolve({ ok: false }); }
+    const refused = error => ({ ok: false, contextInvalidated: /extension context invalidated/i.test(error?.message || '') });
+    try {
+      if (!globalThis.chrome?.runtime?.id) return Promise.resolve({ ok: false, contextInvalidated: true });
+      return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-thread-visits', ...message })).catch(refused);
+    }
+    catch (error) { return Promise.resolve(refused(error)); }
   }
 
   class Controller {
     constructor({ win = window, doc = document, send = defaultSend, readSettings, observe = true } = {}) {
       this.win = win;
       this.doc = doc;
-      this.send = send;
+      this.send = async message => {
+        const result = await send(message);
+        if (result?.contextInvalidated && !this.dead) this.destroy();
+        return result;
+      };
+      this.settingsRevision = 0;
+      this.settingsConfirmed = !readSettings;
       this.dead = false;
       this.settings = normalizeSettings({});
 
@@ -268,7 +278,7 @@
       this.onRouteChange = detail => this.onRoute(detail);
       this.onPageShow = event => {
         // A page kept for Back missed every update while it was away.
-        if (event?.persisted) { this.entryCache.clear(); this.visitRequestedFor = ''; this.routeKey = ''; this.traversed = true; }
+        if (event?.persisted) { this.entryCache.clear(); this.routeKey = ''; this.traversed = true; this.departingThread = true; }
         this.onRoute();
       };
       this.onResize = () => this.scheduleFit();
@@ -288,7 +298,10 @@
 
       this.observe=observe;
       if (readSettings) {
-        this.ready = Promise.resolve(readSettings()).then(s => this.configure(s || {}), () => this.configure({}));
+        this.ready = Promise.resolve().then(readSettings).then(settings => {
+          if (settings && !this.settingsRevision) this.configure(settings);
+          return this.settings;
+        }, () => this.settings);
       } else {
         this.ready = Promise.resolve(this.settings);
       }
@@ -301,6 +314,8 @@
       if(!enabled){
         for(const unsubscribe of this.unsubs.splice(0))unsubscribe();
         this.mo?.disconnect();
+        this.identityObserver?.disconnect();
+        this.identityApp = this.identityTree = null;
         win.removeEventListener('popstate',this.onRouteChange);
         doc.removeEventListener('reddit:route',this.onRouteChange);
         doc.removeEventListener('toggle', this.onDetailsToggle, true);
@@ -347,8 +362,17 @@
 
     }
 
-    configure(raw) {
-      if (this.dead) return this.settings;
+    configure(raw, { provisional = false } = {}) {
+      if (this.dead || provisional && this.settingsRevision) return this.settings;
+      const confirmedNow = !provisional && !this.settingsConfirmed;
+      this.settingsConfirmed = !provisional;
+      if (!provisional) this.settingsRevision++;
+      if (confirmedNow || this.visitDisabled) {
+        this.retryAt = 0;
+        this.visitDisabled = false;
+        this.win.clearTimeout(this.visitRetryTimer);
+        this.visitRetryTimer = 0;
+      }
       const prev = this.settings;
       const next = normalizeSettings(raw || {});
       this.settings = next;
@@ -358,7 +382,14 @@
         if (prev.unreadComments) this.teardownAll();
         return next;
       }
-      if (prev.unreadTrackPrivate !== next.unreadTrackPrivate || prev.unreadRetentionDays !== next.unreadRetentionDays) { this.entryCache.clear(); this.noHistory = false; }
+      if (prev.unreadTrackPrivate !== next.unreadTrackPrivate || prev.unreadRetentionDays !== next.unreadRetentionDays || prev.unreadVisitLimit !== next.unreadVisitLimit) {
+        this.entryCache.clear();
+        this.noHistory = false;
+        if (prev.unreadTrackPrivate !== next.unreadTrackPrivate && this.session?.incognitoSkipped) {
+          this.visitRequestedFor = '';
+          this.session = null;
+        }
+      }
 
       this.applyThemeCss();
       const feedStyle = next.unreadDimVisited || 'off';
@@ -388,6 +419,8 @@
         this.pendingLookupIds.clear();
         this.feedCardsById.clear();this.feedCardRefs=new WeakMap();
         this.visitRequestedFor = '';
+        this.routeGen++;
+        this.creditedSelfIds.clear();
         this.selfUsername = null;
         if (this.session && this.session.owner !== nextOwner) {
           this.teardownThread();
@@ -414,15 +447,18 @@
       if (this.dead || !this.settings.unreadComments) return;
       this.refreshOwner();
       const postId = Model.postIdFromPath(this.win.location?.pathname || '');
+      this.watchThreadIdentity();
 
       if (!postId) {
         // Left a post page (e.g. Post -> Profile or Post -> Feed): if Reddit hasn't swapped out
         // the outgoing post yet, keep its highlights & "New only" filter frozen until it detaches
         // so hidden old comments never flash back onto the screen during the SPA fetch!
         if (this.activePostId || this.bar || this.session) {
-          if (this.session && (this.session.mode !== 'off' || this.session.onlyNew)) {
+          if (this.session?.manualCutoff || this.session?.onlyNew) {
             this.saveThreadUiState(this.session);
           }
+          this.departingThread = true;
+          this.visitRequestedFor = '';
           const outgoingPost = this.activePostId ? this.findActivePostElement(this.activePostId) : null;
           if (outgoingPost) {
             this.routeGen++;
@@ -448,7 +484,7 @@
       clearTimeout(this.pendingTeardownTimer);
       this.pendingTeardownTimer = 0;
 
-      const opened = postId !== this.activePostId;
+      const opened = postId !== this.activePostId || this.departingThread;
       if (opened) {
         // Navigating Feed -> Post or Post A -> Post B
         this.routeGen++;
@@ -456,6 +492,7 @@
         this.creditedSelfIds.clear();
         this.activePostId = postId;
         this.viewStartedAt = Date.now();
+        this.watchThreadIdentity();
       }
 
       this.ensureThreadSession();
@@ -484,11 +521,12 @@
     // Looks only at what was added. A full pass over the page is for route, settings and account changes.
     onNodesAdded(added) {
       if (this.dead || !this.settings.unreadComments) return;
-      this.refreshOwner();
+      if (this.refreshOwner()) { this.syncRouteAndScan(); return; }
       // Nothing is drawn in a hidden tab: one full pass when it is shown again, and no nodes kept for it until then.
       if (this.doc.hidden) { this.fullPending = true; return; }
       const cards = new Set(), comments = new Set(), changed = new Set();
       for (const root of added) {
+        if (root.closest?.('#user-drawer-content, #hui-user-drawer-bottom-sheet') && !this.selfUsername) this.scheduleScan();
         if (root.closest?.('[data-rt-ui="unread-bar"], [data-rt-ui="unread-menu"], .rt-unread-collapsed-pill, .rt-unread-feed-badge')) continue;
         if (root.matches?.(CARDS)) cards.add(root);
         if (root.matches?.('shreddit-comment')) comments.add(root);
@@ -498,17 +536,11 @@
         if (this.activePostId) for (const comment of root.querySelectorAll('shreddit-comment')) comments.add(comment);
       }
       if (this.activePostId) {
+        for (const comment of changed) comments.add(comment);
         if (this.settings.unreadSkipOwn) for (const comment of comments) this.maybeCreditSelfComment(comment);
         if (!this.session || this.visitRequestedFor !== `${this.owner}|${this.activePostId}`) this.ensureThreadSession();
         if (!this.bar?.isConnected) this.mountOrUpdateBar();
         if (comments.size) this.applyThreadHighlights(comments);
-        else if (this.highlighted) {
-          // A comment's own parts arriving after it: its body, or the header a "+N new" pill sits in.
-          for (const comment of changed) {
-            if (comment.getAttribute('data-rt-unread-comment') === 'true') ownCommentSlot(comment)?.setAttribute('data-rt-unread-body', 'true');
-          }
-          if (changed.size) this.schedulePills();
-        }
       }
       if (cards.size) this.scanFeedCards(cards);
     }
@@ -522,7 +554,7 @@
         this.scanFrame = 0;
         this.fullPending = false;
         if (this.dead || !this.settings.unreadComments) return;
-        this.refreshOwner();
+        if (this.refreshOwner()) { this.syncRouteAndScan(); return; }
         if (this.activePostId && Model.postIdFromPath(this.win.location?.pathname || '')) {
           this.ensureThreadSession();
           this.mountOrUpdateBar();
@@ -651,7 +683,7 @@
     }
 
     async flushLookups() {
-      if (this.dead || !this.settings.unreadComments || !this.pendingLookupIds.size) return;
+      if (this.dead || !this.settings.unreadComments || !this.settingsConfirmed || !this.pendingLookupIds.size) return;
       const owner = this.owner;
       const batch = [...this.pendingLookupIds].slice(0, 200);
       for (const id of batch) this.pendingLookupIds.delete(id);
@@ -811,6 +843,7 @@
         presetId: typeof rec.presetId === 'string' ? rec.presetId : '',
         cutoffMs: Number.isFinite(Number(rec.cutoffMs)) && Number(rec.cutoffMs) > 0 ? Number(rec.cutoffMs) : 0,
         onlyNew: rec.onlyNew === true,
+        manualCutoff: rec.manualCutoff === true || rec.manualCutoff === undefined && rec.onlyNew === true,
         updatedAt: Number.isFinite(Number(rec.updatedAt)) ? Number(rec.updatedAt) : 0
       };
       this.threadUiState.set(key, clean);
@@ -825,6 +858,7 @@
         presetId: typeof session.presetId === 'string' ? session.presetId : '',
         cutoffMs: Number.isFinite(Number(session.cutoffMs)) && Number(session.cutoffMs) > 0 ? Number(session.cutoffMs) : 0,
         onlyNew: session.onlyNew === true,
+        manualCutoff: session.manualCutoff === true,
         updatedAt: Date.now()
       };
       this.threadUiState.set(key, rec);
@@ -877,7 +911,7 @@
     hydrateSavedSessionSync(owner, postId) {
       if (this.session && this.session.postId === postId && this.session.owner === owner) return;
       const saved = this.loadThreadUiState(owner, postId);
-      if (!saved) return;
+      if (!saved?.manualCutoff && !saved?.onlyNew) return;
       const age = Date.now() - saved.updatedAt;
       if (age > (this.traversed ? RESUME_BACK_MS : RESUME_MS)) return;
       let mode = 'off';
@@ -904,13 +938,10 @@
       }
       const cached = this.entryCache.get(postId) || null;
       const cachedVisits = Array.isArray(cached?.visits) ? [...cached.visits] : [];
-      if (mode === 'visit' && cutoffMs > 0 && !cachedVisits.includes(cutoffMs)) {
-        cachedVisits.unshift(cutoffMs);
-      }
       this.session = {
         postId,
         owner,
-        previousVisit: mode === 'visit' ? cutoffMs : (cached?.lastVisit || 0),
+        previousVisit: cached?.lastVisit || 0,
         previousCount: cached ? cached.count : null,
         previousVisits: cachedVisits,
         entry: cached,
@@ -918,7 +949,8 @@
         mode,
         presetId,
         cutoffMs,
-        onlyNew
+        onlyNew,
+        manualCutoff: saved.manualCutoff
       };
       if (onlyNew && mode !== 'off' && cutoffMs > 0) {
         this.doc.documentElement?.setAttribute('data-rt-unread-only-new', 'true');
@@ -927,13 +959,13 @@
 
     ensureThreadSession() {
       const postId = this.activePostId;
-      if (!postId || this.dead || !this.settings.unreadComments) return;
+      if (!postId || this.dead || !this.settings.unreadComments || !this.settingsConfirmed) return;
       const owner = this.owner;
       // Restore saved cutoff + "New only" synchronously (0ms, before IPC) to prevent any unfiltered flash!
       this.hydrateSavedSessionSync(owner, postId);
 
       const visitKey = `${owner}|${postId}`;
-      if (this.visitRequestedFor === visitKey || Date.now() < this.retryAt) return;
+      if (this.visitRequestedFor === visitKey || this.visitDisabled || Date.now() < this.retryAt) return;
       // A tab opened in the background, or a page loaded ahead of time, has not been visited until it is seen.
       if (this.doc.hidden || this.doc.prerendering) return;
 
@@ -954,9 +986,15 @@
         isPermalink: permalink
       }).then(res => {
         // Stale transition guard: if user already navigated away or disabled feature, discard!
-        if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || this.activePostId !== postId) {
-          // Back on the same post before this answer: it must be asked for again, or the bar never comes.
-          if (this.visitRequestedFor === visitKey && this.activePostId === postId) { this.visitRequestedFor = ''; this.scheduleScan(); }
+        if (this.dead || this.routeGen !== myGen || !this.settings.unreadComments || this.activePostId !== postId || this.owner !== owner) return;
+        if (res?.disabled) {
+          this.visitRequestedFor = '';
+          this.visitDisabled = true;
+          this.visitRetryTimer = this.win.setTimeout(() => {
+            this.visitRetryTimer = 0;
+            this.visitDisabled = false;
+            if (this.routeGen === myGen) this.scheduleScan();
+          }, RETRY_MS);
           return;
         }
         if (!res?.ok) {
@@ -974,10 +1012,8 @@
         if (this.session?.mode === 'visit' && !previousVisits.length && !res.incognitoSkipped) this.session = null;
 
         if (this.session && this.session.postId === postId && this.session.owner === owner) {
-          // Preserve synchronously restored / active UI state and merge ledger metadata cleanly
-          if (this.session.mode === 'visit' && this.session.cutoffMs > 0 && !previousVisits.includes(this.session.cutoffMs)) {
-            previousVisits.unshift(this.session.cutoffMs);
-          }
+          // The selected cutoff belongs to the tab. The menu comes from the ledger.
+          if (this.session.mode === 'visit' && !this.session.manualCutoff && previousVisit > 0) this.session.cutoffMs = previousVisit;
           this.session.previousVisit = previousVisit;
           this.session.previousCount = previousCount;
           this.session.previousVisits = previousVisits;
@@ -1178,25 +1214,23 @@
           ? 'preset:' + s.presetId
           : 'off';
 
-      const uniqueVisits = [...new Set(s.previousVisits)].sort((a, b) => b - a);
-      if (s.previousVisit > 0 && !uniqueVisits.includes(s.previousVisit)) {
-        uniqueVisits.unshift(s.previousVisit);
-      }
+      const uniqueVisits = [...new Set([...s.previousVisits, s.previousVisit])].filter(ts => ts > 0)
+        .sort((a, b) => b - a).slice(0, this.settings.unreadVisitLimit);
 
-      const toVisitItem = (ts, isLatest) => {
-        const rel = Model.formatRelativeDuration(ts, now);
-        const shortRel = Model.formatShortDuration ? Model.formatShortDuration(ts, now) : rel;
+      const toVisitItem = (ts, index) => {
+        const isLatest = index === 0;
+        const shortRel = Model.formatShortDuration(ts, now);
         return {
           value: 'visit:' + ts,
-          label: isLatest ? 'Since last visit' : rel,
+          label: isLatest ? 'Last visit' : `${index + 1} visits ago`,
           tail: shortRel,
-          subtitle: rel,
-          shortLabel: isLatest ? `New since last visit (${shortRel})` : `New since ${shortRel}`
+          subtitle: new Date(ts).toLocaleString(),
+          shortLabel: isLatest ? `New since last visit (${shortRel})` : `New since ${index + 1} visits ago`
         };
       };
 
       const latestVisit = uniqueVisits.length
-        ? toVisitItem(uniqueVisits[0], true)
+        ? toVisitItem(uniqueVisits[0], 0)
         : {
           value: 'visit:none',
           disabled: true,
@@ -1205,7 +1239,7 @@
           shortLabel: 'Highlight new'
         };
 
-      const earlierVisits = uniqueVisits.slice(1).map(ts => toVisitItem(ts, false));
+      const earlierVisits = uniqueVisits.slice(1).map((ts, index) => toVisitItem(ts, index + 1));
       const presets = Model.RELATIVE_PRESETS.map(preset => ({
         value: 'preset:' + preset.id,
         label: preset.label,
@@ -1220,11 +1254,11 @@
 
       const allItems = [latestVisit, ...presets, ...earlierVisits, offItem];
       const activeHit = allItems.find(it => !it.disabled && it.value === currentVal);
-      const currentLabel = activeHit ? activeHit.shortLabel : offItem.shortLabel;
-      const subHit = [...presets, ...earlierVisits].find(it => it.value === currentVal);
+      const currentLabel = activeHit?.shortLabel || (s.mode === 'visit' && s.cutoffMs > 0 ? `New since ${Model.formatShortDuration(s.cutoffMs, now)}` : offItem.shortLabel);
+      const subHit = presets.find(it => it.value === currentVal);
       const timeSummary = subHit ? subHit.label : '';
 
-      return { latestVisit, earlierVisits, presets, offItem, currentVal, currentLabel, timeSummary };
+      return { latestVisit, visitItems: latestVisit.disabled ? [] : [latestVisit, ...earlierVisits], presets, offItem, currentVal, currentLabel, timeSummary };
     }
 
     closeCutoffMenu(restoreFocus = false) {
@@ -1252,7 +1286,7 @@
       if (!this.barParts?.trigger || !this.session) return;
       this.closeCutoffMenu(false);
       const { trigger } = this.barParts;
-      const { latestVisit, earlierVisits, presets, offItem, currentVal, timeSummary } = this.buildCutoffOptions();
+      const { latestVisit, visitItems, presets, offItem, currentVal, timeSummary } = this.buildCutoffOptions();
       const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
       const isPhone = Boolean(Sheet && (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767));
 
@@ -1276,56 +1310,33 @@
 
       if (isPhone && Sheet) {
         trigger.setAttribute('aria-expanded', 'true');
-        const buildTimeSubmenu = (_body, subUi) => {
-          subUi.title('Recent');
-          for (const item of presets) {
-            subUi.row({
-              label: item.label,
-              icon: null,
-              selected: item.value === currentVal,
-              onSelect: () => this.onSelectCutoff(item.value)
-            });
-          }
-          if (earlierVisits.length) {
-            subUi.divider();
-            subUi.title('Earlier visits');
-            for (const item of earlierVisits) {
-              subUi.row({
-                label: item.label,
-                icon: null,
-                selected: item.value === currentVal,
-                onSelect: () => this.onSelectCutoff(item.value)
-              });
-            }
-          }
+        const buildSubmenu = items => (_body, ui) => {
+          for (const item of items) ui.row({
+            label: item.label,
+            subtitle: item.subtitle,
+            selected: item.value === currentVal,
+            onSelect: () => this.onSelectCutoff(item.value)
+          });
         };
+        const addSubmenu = (ui, title, subtitle, items) => ui.row({
+          label: title,
+          subtitle,
+          icon: svgGlyph(this.doc, 'clock', 20),
+          chevron: true,
+          keepOpen: true,
+          onSelect: () => {
+            ui.push({ title, build: buildSubmenu(items) });
+            return { stay: true };
+          }
+        });
 
         const sheet = Sheet.open({
           title: 'Highlight new comments',
           returnFocus: trigger,
           build: (sheetBody, ui) => {
-            if (latestVisit.disabled) {
-              sheetBody.append(makeInfoRow(latestVisit, 20));
-            } else {
-              ui.row({
-                label: latestVisit.label,
-                subtitle: latestVisit.subtitle,
-                icon: svgGlyph(this.doc, 'clock', 20),
-                selected: latestVisit.value === currentVal,
-                onSelect: () => this.onSelectCutoff(latestVisit.value)
-              });
-            }
-            ui.row({
-              label: 'Time window',
-              subtitle: timeSummary || 'Recent & earlier visits',
-              icon: svgGlyph(this.doc, 'clock', 20),
-              chevron: true,
-              keepOpen: true,
-              onSelect: () => {
-                ui.push({ title: 'Time window', build: buildTimeSubmenu });
-                return { stay: true };
-              }
-            });
+            if (latestVisit.disabled) sheetBody.append(makeInfoRow(latestVisit, 20));
+            else addSubmenu(ui, 'Since last visit', latestVisit.tail, visitItems);
+            addSubmenu(ui, 'Time window', timeSummary || 'Recent', presets);
             ui.divider();
             ui.row({
               label: offItem.label,
@@ -1415,7 +1426,7 @@
         return row;
       };
 
-      let inSubmenu = false;
+      let submenu = '';
       const place = () => {
         if (!trigger.isConnected) { this.closeCutoffMenu(false); return; }
         const a = trigger.getBoundingClientRect();
@@ -1431,73 +1442,81 @@
         menu.style.top = Math.round(top) + 'px';
       };
 
-      const renderMenu = (sub = false) => {
-        inSubmenu = sub;
+      const pages = {
+        time: { title: 'Time window', items: presets },
+        visits: { title: 'Since last visit', items: visitItems }
+      };
+      const focusRow = row => {
+        row.focus({ preventScroll: true });
+        const body = row.closest('.rt-community-menu-body');
+        if (!body) return;
+        const viewport = body.getBoundingClientRect(), bounds = row.getBoundingClientRect();
+        if (bounds.top < viewport.top) body.scrollTop += bounds.top - viewport.top;
+        else if (bounds.bottom > viewport.bottom) body.scrollTop += bounds.bottom - viewport.bottom;
+      };
+      const backToMenu = () => {
+        const from = submenu;
+        renderMenu();
+        menu.querySelector(`[data-rt-submenu="${from}"]`)?.focus({ preventScroll: true });
+      };
+      const renderMenu = (sub = '') => {
+        submenu = sub;
         menu.replaceChildren();
-        menu.toggleAttribute('data-rt-drill', sub);
-
+        menu.toggleAttribute('data-rt-drill', Boolean(sub));
+        const body = this.doc.createElement('div');
+        body.className = 'rt-community-menu-body';
+        body.addEventListener('wheel', event => {
+          const top = body.scrollTop, left = body.scrollLeft;
+          const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+          const atEdge = vertical
+            ? event.deltaY < 0 && top <= 0 || event.deltaY > 0 && top + body.clientHeight >= body.scrollHeight - 1
+            : event.deltaX < 0 && left <= 0 || event.deltaX > 0 && left + body.clientWidth >= body.scrollWidth - 1;
+          if (atEdge) event.preventDefault();
+          event.stopPropagation();
+        }, { passive: false });
         if (sub) {
-          const header = makeSubHead('Time window', () => {
-            renderMenu(false);
-            menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
-          });
-          const body = this.doc.createElement('div');
-          body.className = 'rt-community-menu-body';
-          body.append(makeSection('Recent'));
-          for (const item of presets) {
-            body.append(makeRadioRow(item, { icon: false }));
-          }
-          if (earlierVisits.length) {
-            body.append(makeSection('Earlier visits'));
-            for (const item of earlierVisits) {
-              body.append(makeRadioRow(item, { icon: false }));
-            }
+          const page = pages[sub];
+          const header = makeSubHead(page.title, backToMenu);
+          for (const item of page.items) {
+            const row = makeRadioRow(item, { tail: item.value.startsWith('visit:') ? item.tail : '' });
+            if (item.subtitle) row.title = item.subtitle;
+            body.append(row);
           }
           menu.append(header.head, body);
           place();
-          const firstFocus = body.querySelector('[aria-checked="true"]') || header.back;
-          if (firstFocus) {
-            if (firstFocus.getAttribute('role')) firstFocus.tabIndex = 0;
-            firstFocus.focus({ preventScroll: true });
-          }
+          const focus = body.querySelector('[aria-checked="true"]') || body.querySelector('[role="menuitemradio"]') || header.back;
+          focus.tabIndex = 0;
+          focusRow(focus);
           return;
         }
 
-        const body = this.doc.createElement('div');
-        body.className = 'rt-community-menu-body';
-
-        if (latestVisit.disabled) {
-          body.append(makeInfoRow(latestVisit, 16));
-        } else {
-          body.append(makeRadioRow(latestVisit, { icon: svgGlyph(this.doc, 'clock', 16), tail: latestVisit.tail }));
-        }
-
-        // Unified filter-style drill-down row for Time window (Recent presets + Earlier visits)
-        let timeRow;
-        if (navCtx) {
-          timeRow = navCtx.row('Time window', glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16));
-          timeRow.setAttribute('aria-haspopup', 'menu');
-          timeRow.dataset.rtSubmenu = 'time';
-          const trailing = this.doc.createElement('span');
-          trailing.className = 'rt-menu-value text-12 text-neutral-content-weak';
-          trailing.dataset.rtMenuValue = '';
-          trailing.textContent = timeSummary || (earlierVisits.length ? 'Recent & visits' : 'Recent');
-          timeRow.firstElementChild.append(trailing, glyph('chevron-right', 16));
-          navCtx.activate(timeRow, () => renderMenu(true));
-        } else {
-          timeRow = this.doc.createElement('button');
-          timeRow.type = 'button';
-          timeRow.className = 'rt-menu-row';
-          timeRow.setAttribute('role', 'menuitem');
-          timeRow.setAttribute('aria-haspopup', 'menu');
-          timeRow.dataset.rtSubmenu = 'time';
-          timeRow.tabIndex = -1;
-          timeRow.textContent = timeSummary ? `Time window · ${timeSummary}` : 'Time window ›';
-          timeRow.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); renderMenu(true); });
-        }
-        body.append(timeRow);
-        body.append(makeRadioRow(offItem, { icon: false }));
-
+        const addNavigationRow = (id, summary) => {
+          const title = pages[id].title;
+          const icon = glyph('calendar', 16) || svgGlyph(this.doc, 'clock', 16);
+          const row = navCtx ? navCtx.row(title, icon) : this.doc.createElement('button');
+          row.type = 'button';
+          row.setAttribute('aria-haspopup', 'menu');
+          row.dataset.rtSubmenu = id;
+          if (navCtx) {
+            const tail = this.doc.createElement('span');
+            tail.className = 'rt-menu-value text-12 text-neutral-content-weak';
+            tail.dataset.rtMenuValue = '';
+            tail.textContent = summary;
+            row.firstElementChild.append(tail, glyph('chevron-right', 16));
+            navCtx.activate(row, () => renderMenu(id));
+          } else {
+            row.className = 'rt-menu-row';
+            row.setAttribute('role', 'menuitem');
+            row.tabIndex = -1;
+            row.textContent = summary ? `${title} · ${summary}` : `${title} ›`;
+            row.addEventListener('click', () => renderMenu(id));
+          }
+          body.append(row);
+        };
+        if (latestVisit.disabled) body.append(makeInfoRow(latestVisit, 16));
+        else addNavigationRow('visits', latestVisit.tail);
+        addNavigationRow('time', timeSummary || 'Recent');
+        body.append(makeRadioRow(offItem));
         menu.append(makeSection('Highlight new'), body);
         place();
       };
@@ -1510,25 +1529,24 @@
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          if (inSubmenu) {
-            renderMenu(false);
-            menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
+          if (submenu) {
+            backToMenu();
           } else {
             this.closeCutoffMenu(true);
           }
           return;
         }
-        if (event.key === 'ArrowLeft' && inSubmenu) {
+        if (event.key === 'ArrowLeft' && submenu) {
           event.preventDefault();
           event.stopPropagation();
-          renderMenu(false);
-          menu.querySelector('[data-rt-submenu="time"]')?.focus({ preventScroll: true });
+          backToMenu();
           return;
         }
-        if (event.key === 'ArrowRight' && !inSubmenu && this.doc.activeElement?.dataset?.rtSubmenu === 'time') {
+        const nextPage = this.doc.activeElement?.dataset?.rtSubmenu;
+        if (event.key === 'ArrowRight' && !submenu && nextPage) {
           event.preventDefault();
           event.stopPropagation();
-          renderMenu(true);
+          renderMenu(nextPage);
           return;
         }
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -1542,12 +1560,12 @@
           : at < 0 ? 0 : (at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
         rows.forEach(r => { r.tabIndex = -1; });
         rows[next].tabIndex = 0;
-        rows[next].focus({ preventScroll: true });
+        focusRow(rows[next]);
       };
 
       this.doc.body.append(menu);
       trigger.setAttribute('aria-expanded', 'true');
-      renderMenu(false);
+      renderMenu();
       this.doc.addEventListener('pointerdown', outside, true);
       this.doc.addEventListener('keydown', onKey, true);
       this.win.addEventListener('resize', place);
@@ -1573,6 +1591,7 @@
       if (!this.activePostId || !this.session) return;
       const tree = this.doc.querySelector('shreddit-comment-tree');
       if (!tree) return;
+      if (!this.bar?.isConnected) this.watchThreadIdentity();
 
       if (!this.bar) this.buildBar();
       if (!this.bar.isConnected || (this.bar.nextElementSibling !== tree && this.bar.nextElementSibling !== this.emptyNotice)) {
@@ -1621,6 +1640,7 @@
           this.session.cutoffMs = Date.now() - preset.ms;
         }
       }
+      this.session.manualCutoff = rawValue !== 'visit:' + this.session.previousVisit;
       this.saveThreadUiState(this.session);
       this.mountOrUpdateBar();
       this.applyThreadHighlights();
@@ -1645,10 +1665,10 @@
           this.session.previousCount = res.entry.count;
           this.session.previousVisits = [...res.entry.visits];
         }
-        const now = Date.now();
+        this.session.manualCutoff = true;
         this.session.mode = 'visit';
         this.session.presetId = '';
-        this.session.cutoffMs = now;
+        this.session.cutoffMs = res.entry?.lastVisit || Date.now();
         this.session.onlyNew = false;
         this.saveThreadUiState(this.session);
         this.mountOrUpdateBar();
@@ -1658,9 +1678,59 @@
       }
     }
 
+    watchThreadIdentity() {
+      if (!this.observe || !this.watchingDom || !this.win.MutationObserver) return;
+      const app = this.doc.querySelector('shreddit-app');
+      const tree = this.activePostId && this.settings.unreadSkipOwn ? this.doc.querySelector('shreddit-comment-tree') : null;
+      if (app === this.identityApp && tree === this.identityTree) return;
+      this.identityApp = app;
+      this.identityTree = tree;
+      this.identityObserver ||= new this.win.MutationObserver(records => {
+        if (this.dead || !this.settings.unreadComments) return;
+        if (records.some(record => record.target === this.identityApp)) {
+          this.selfUsername = null;
+          this.syncRouteAndScan();
+          return;
+        }
+        for (const record of records) if (record.attributeName === 'created') this.created.delete(record.target);
+        const comments = new Set(records.map(record => record.target.closest('shreddit-comment')).filter(Boolean));
+        for (const comment of comments) this.maybeCreditSelfComment(comment);
+        if (comments.size && this.highlighted) this.applyThreadHighlights(comments);
+      });
+      this.identityObserver.disconnect();
+      if (app) this.identityObserver.observe(app, {
+        attributes: true,
+        attributeFilter: ['logged-in-user-id', 'user-logged-in', 'username', 'user-name']
+      });
+      if (tree) this.identityObserver.observe(tree, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['author-id', 'author-name', 'author', 'created']
+      });
+    }
+
     ownName() {
       if (!this.selfUsername) this.selfUsername = detectSelfUsername(this.doc);
       return this.selfUsername;
+    }
+
+    isOwnComment(comment, selfName) {
+      if (this.owner === 'anon') return false;
+      const read = value => Model.normalizeOwner(value);
+      const hostId = read(comment.getAttribute('author-id'));
+      if (hostId !== 'anon') return hostId === this.owner;
+      const author = comment.getAttribute('author') || comment.getAttribute('author-name');
+      const name = value => (value || '').trim().replace(/^u\//i, '').toLowerCase();
+      if (selfName && /^[\w-]{1,20}$/.test(name(author))) return name(author) === selfName.toLowerCase();
+      const meta = commentMetaSlot(comment);
+      const menu = meta?.querySelector('shreddit-overflow-menu[author-id]') ||
+        PostModel?.ownElements?.(comment, 'shreddit-overflow-menu[author-id]').next().value;
+      const menuId = read(menu?.getAttribute('author-id'));
+      if (menuId !== 'anon') return menuId === this.owner;
+      if (!selfName) return false;
+      const link = meta?.querySelector('[id^="poster-info-"] a[href^="/user/"]');
+      const linked = /^\/user\/([\w-]+)\/?$/.exec(link?.getAttribute('href') || '')?.[1];
+      return name(menu?.getAttribute('author-name') || linked) === selfName.toLowerCase();
     }
 
     writtenAt(comment) {
@@ -1677,6 +1747,7 @@
 
     // `only`: the comments that were just added. Without it, every loaded comment (a new cutoff, setting or page).
     applyThreadHighlights(only) {
+      if (!only) this.watchThreadIdentity();
       const root = this.doc.documentElement;
       const cutoffMs = this.session?.cutoffMs || 0;
       const active = Boolean(this.settings.unreadComments && this.session && this.session.mode !== 'off' && cutoffMs > 0);
@@ -1694,12 +1765,8 @@
       const comments = only || this.doc.querySelectorAll('shreddit-comment');
       const unreadList = [];
       for (const comment of comments) {
-        const selfSubmitted = this.settings.unreadSkipOwn && comment.getAttribute('data-rt-self-submitted') === 'true';
-        const unread = !selfSubmitted && Model.isCommentUnread(this.writtenAt(comment), cutoffMs, {
-          author: comment.getAttribute('author') || '',
-          selfUsername: selfUser,
-          skipOwn: this.settings.unreadSkipOwn
-        }) && !isMutedNode(comment);
+        const own = this.settings.unreadSkipOwn && this.isOwnComment(comment, selfUser);
+        const unread = !own && Model.isCommentUnread(this.writtenAt(comment), cutoffMs) && !isMutedNode(comment);
         if (unread) {
           unreadList.push(comment);
           set(comment, 'data-rt-unread-comment', 'true');
@@ -2101,25 +2168,17 @@
       if (!comment || !this.activePostId || !this.settings.unreadSkipOwn) return;
       const thingId = (comment.getAttribute('thingid') || comment.id || '').toLowerCase();
       if (!thingId || this.creditedSelfIds.has(thingId)) return;
-      const selfUser = this.ownName();
-      const author = (comment.getAttribute('author') || '').trim();
+      if (!this.isOwnComment(comment, this.ownName())) return;
       const sent = this.pendingSelfSubmitUntil > Date.now();
-      // Someone else's comment, or no send and no name to know it by: nothing more is read.
-      if (selfUser ? author.toLowerCase() !== selfUser.toLowerCase() : !sent) return;
       const createdMs = this.writtenAt(comment);
-      const isFresh = createdMs > 0 && Math.abs(Date.now() - createdMs) < 30000;
       const duringView = createdMs > 0 && createdMs >= (this.viewStartedAt || Infinity) - 5000;
-      // Without a known name, only one fresh comment per reply sent can be ours.
-      const matchesSelf = selfUser ? author.toLowerCase() === selfUser.toLowerCase() && (sent || duringView) : sent && isFresh;
-      if (matchesSelf && !selfUser) this.pendingSelfSubmitUntil = 0;
-      if (!matchesSelf) return;
+      if (!sent && !duringView) return;
 
       // A thread can stay open indefinitely. Keep recent submission deduplication.
       if (this.creditedSelfIds.size >= 256) this.creditedSelfIds.delete(this.creditedSelfIds.values().next().value);
       this.creditedSelfIds.add(thingId);
-      comment.setAttribute('data-rt-self-submitted', 'true');
       // Your own new comment: removal checks follow it up about 2 and 60 minutes after posting (own-removal.js, spec §35).
-      if (selfUser && /^t1_[a-z0-9]{1,32}$/.test(thingId) && createdMs > 0) globalThis.RTOwnRemovalInstance?.noteOwnItem?.({ fullname: thingId, created: Math.floor(createdMs / 1000) });
+      if (/^t1_[a-z0-9]{1,32}$/.test(thingId) && createdMs > 0) globalThis.RTOwnRemovalInstance?.noteOwnItem?.({ fullname: thingId, created: Math.floor(createdMs / 1000) });
       const postId = this.activePostId;
       const owner = this.owner;
       const postEl = this.findActivePostElement(postId);
@@ -2168,7 +2227,10 @@
     teardownThread() {
       clearTimeout(this.pendingTeardownTimer);
       this.pendingTeardownTimer = 0;
-      if (this.session && (this.session.mode !== 'off' || this.session.onlyNew)) {
+      this.win.clearTimeout(this.visitRetryTimer);
+      this.visitRetryTimer = 0;
+      this.visitDisabled = false;
+      if (this.session?.manualCutoff || this.session?.onlyNew) {
         this.saveThreadUiState(this.session);
       }
       this.clearHydrationRetries();
@@ -2178,6 +2240,7 @@
       this.closeCutoffMenu(false);
       this.creditedSelfIds.clear();
       this.activePostId = '';
+      this.departingThread = false;
       this.session = null;
       this.visitRequestedFor = '';
       this.lastFocusedComment = null;
@@ -2190,11 +2253,16 @@
       this.emptyNotice = null;
 
       this.postEl = null;
+      this.watchThreadIdentity();
       this.clearThreadMarks();
     }
 
     teardownAll() {
       this.routeGen++;
+      if (this.scanFrame) (this.win.cancelAnimationFrame || this.win.clearTimeout).call(this.win, this.scanFrame);
+      this.scanFrame = 0;
+      this.retryAt = 0;
+      this.visitDisabled = false;
       clearTimeout(this.lookupTimer);
       this.lookupTimer = 0;
       this.pendingLookupIds.clear();
@@ -2211,9 +2279,10 @@
       this.dead = true;
       if (this.scanFrame && this.win.cancelAnimationFrame) this.win.cancelAnimationFrame(this.scanFrame);
       this.watchDom(false);
-      if (globalThis.chrome?.runtime?.onMessage) {
-        chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
-      }
+      try {
+        this.settingsUnsubscribe?.();
+        globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onRuntimeMessage);
+      } catch { /* Older tabs can lose access to the runtime during an update. */ }
       this.teardownAll();
     }
   }
@@ -2229,22 +2298,24 @@
   if (!globalThis.__rtUnreadCommentsTest) {
     if (globalThis.RTCore?.settings) {
       const sync = globalThis.RTCore.settings.readSync();
-      const ctrl = new Controller({ readSettings: async () => await globalThis.RTCore.settings.get() || sync || {} });
-      if (sync) ctrl.configure(sync);
-      globalThis.RTCore.settings.subscribe((s, meta) => { if (!meta?.sync && s) ctrl.configure(s); });
+      const ctrl = new Controller({ readSettings: () => globalThis.RTCore.settings.get() });
+      if (sync) ctrl.configure(sync, { provisional: true });
+      ctrl.settingsUnsubscribe = globalThis.RTCore.settings.subscribe((s, meta) => { if (!meta?.sync && s) ctrl.configure(s); });
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
           const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
-          return r?.ok ? r.settings : {};
-        } catch { return {}; }
+          return r?.ok ? r.settings : null;
+        } catch { return null; }
       };
       const ctrl = new Controller({ readSettings: read });
-      chrome.runtime.onMessage?.addListener((message, sender) => {
+      const onSettings = (message, sender) => {
         if (message?.scope === 'rt-posts' && message.action === 'settings-changed' && (!sender?.id || sender.id === chrome.runtime.id)) {
           ctrl.configure(message.settings);
         }
-      });
+      };
+      chrome.runtime.onMessage?.addListener(onSettings);
+      ctrl.settingsUnsubscribe = () => globalThis.chrome?.runtime?.onMessage?.removeListener?.(onSettings);
     }
   }
 })();

@@ -1201,3 +1201,20 @@ test('popup Mute rules UI has zero raw selects, uses custom overlay menus, targe
   await settle();
   assert.ok(tabMessages.some(m=>m.msg.scope==='rt-mutes-page' && m.msg.action==='open-manager'));
 });
+
+test('own-comment highlight is off by default and the visit limit is stored as a number',async t=>{
+  const p=popup(t,{settings:{'rt-settings-v1':{unreadComments:true}},openTab:'settings'});
+  await settle();
+  const doc=p.w.document, own=doc.getElementById('unread-skip-own'), visits=doc.getElementById('unread-visit-limit');
+  assert.equal(own.checked,false);
+  assert.match(own.labels[0].textContent,/Highlight my own comments/);
+  assert.equal(visits.querySelector('[data-choice-value]').textContent,'1 visit');
+  own.click();
+  await settle();
+  assert.equal(p.state['rt-settings-v1'].unreadSkipOwn,false);
+  visits.click();
+  doc.querySelector('#unread-visit-limit-menu [data-value="15"]').click();
+  await settle();
+  assert.equal(p.state['rt-settings-v1'].unreadVisitLimit,15);
+  assert.equal(visits.querySelector('[data-choice-value]').textContent,'15 visits');
+});

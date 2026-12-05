@@ -6,8 +6,7 @@
 
   const STORAGE_PREFIX = 'rt-thread-visits-v1:';
   const MAX_ENTRIES_PER_OWNER = 2000;
-  const MAX_VISITS_PER_POST = 8;
-  const VISIT_DEDUP_MS = 2 * 60 * 1000; // 2 minutes: reloads won't erase prior baseline
+  const MAX_VISITS_PER_POST = 15;
   const RETENTION_DAYS = Object.freeze([7, 30, 90]);
   const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -93,6 +92,11 @@
     return RETENTION_DAYS.includes(num) ? num : 30;
   }
 
+  function normalizeVisitLimit(value) {
+    const number = Number(value);
+    return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST ? number : 1;
+  }
+
   function validTimestamp(ms) {
     const n = Number(ms);
     return Number.isFinite(n) && n > 946684800000 && n < 32503680000000 ? Math.floor(n) : 0;
@@ -104,23 +108,19 @@
     return Number.isFinite(n) && n >= 0 ? Math.min(1e9, Math.floor(n)) : null;
   }
 
-  function normalizeEntry(raw) {
+  function normalizeEntry(raw, { visitLimit = MAX_VISITS_PER_POST, oldest = 0 } = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const count = validCount(raw.count);
-    const visits = Array.isArray(raw.visits)
-      ? [...new Set(raw.visits.map(validTimestamp).filter(Boolean))].sort((a, b) => a - b).slice(-MAX_VISITS_PER_POST)
-      : [];
-    const lastVisit = validTimestamp(raw.lastVisit) || (visits.length ? visits[visits.length - 1] : 0);
-    if (!lastVisit) return null;
-    if (!visits.length) visits.push(lastVisit);
-    return {
-      count: count == null ? 0 : count,
-      visits,
-      lastVisit: Math.max(lastVisit, visits[visits.length - 1])
-    };
+    // Older builds wrote a fresh lastVisit during rapid revisits but left
+    // their visit list unchanged. Recover that timestamp before truncating.
+    const rawVisits = Array.isArray(raw.visits) ? raw.visits : [];
+    const visits = [...new Set([...rawVisits, raw.lastVisit].map(validTimestamp).filter(ts => ts && ts >= oldest))]
+      .sort((a, b) => a - b).slice(-normalizeVisitLimit(visitLimit));
+    if (!visits.length) return null;
+    return { count: count ?? 0, visits, lastVisit: visits.at(-1) };
   }
 
-  function normalizeLedger(raw, { now = Date.now(), retentionDays = 30 } = {}) {
+  function normalizeLedger(raw, { now = Date.now(), retentionDays = 30, visitLimit = MAX_VISITS_PER_POST } = {}) {
     const source = raw?.posts && typeof raw.posts === 'object' && !Array.isArray(raw.posts)
       ? raw.posts
       : (raw && typeof raw === 'object' && !Array.isArray(raw) && !raw.schema ? raw : {});
@@ -130,7 +130,7 @@
     for (const [k, v] of Object.entries(source)) {
       const id = normalizePostId(k);
       if (!id) continue;
-      const entry = normalizeEntry(v);
+      const entry = normalizeEntry(v, { visitLimit, oldest: cutoff });
       if (!entry || entry.lastVisit < cutoff) continue;
       pairs.push([id, entry]);
     }
@@ -143,10 +143,10 @@
     return { schema: 1, posts };
   }
 
-  function recordVisit(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, isPermalink = false } = {}) {
+  function recordVisit(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = 1, isPermalink = false } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
-    const clean = normalizeLedger(ledger, { now: ts, retentionDays });
+    const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) {
       return { ledger: clean, entry: null, previousVisit: 0, previousCount: null, previousVisits: [], changed: false };
     }
@@ -155,18 +155,7 @@
     const previousVisits = existing ? [...existing.visits] : [];
     const previousCount = existing ? existing.count : null;
 
-    // Preserve previous baseline visit cleanly across rapid reloads (< 2 minutes).
-    let previousVisit = 0;
-    if (existing) {
-      const latest = existing.visits[existing.visits.length - 1] || existing.lastVisit;
-      if (ts - latest < VISIT_DEDUP_MS) {
-        // Reload within dedup window: baseline stays the visit BEFORE this rapid reload (if any),
-        // or the latest timestamp itself if this is the first revisit right after initial visit.
-        previousVisit = existing.visits.length >= 2 ? existing.visits[existing.visits.length - 2] : latest;
-      } else {
-        previousVisit = latest;
-      }
-    }
+    const previousVisit = existing?.lastVisit || 0;
 
     // Never clobber a known count with 0/missing on permalink views or unhydrated cards.
     let nextCount;
@@ -178,23 +167,7 @@
       nextCount = parsedCount;
     }
 
-    let nextVisits;
-    if (!existing) {
-      nextVisits = [ts];
-    } else {
-      const latest = existing.visits[existing.visits.length - 1] || existing.lastVisit;
-      if (ts - latest < VISIT_DEDUP_MS) {
-        nextVisits = [...existing.visits];
-      } else {
-        nextVisits = [...existing.visits, ts].slice(-MAX_VISITS_PER_POST);
-      }
-    }
-
-    const entry = {
-      count: nextCount,
-      visits: nextVisits,
-      lastVisit: ts
-    };
+    const entry = normalizeEntry({ count: nextCount, visits: previousVisits, lastVisit: ts }, { visitLimit });
     clean.posts[id] = entry;
 
     // Enforce cap after insertion.
@@ -216,28 +189,28 @@
     };
   }
 
-  function markReadNow(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30 } = {}) {
+  function markReadNow(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = 1 } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
-    const clean = normalizeLedger(ledger, { now: ts, retentionDays });
+    const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) return { ledger: clean, entry: null, changed: false };
     const existing = clean.posts[id] || null;
     const parsedCount = validCount(count);
     const nextCount = parsedCount != null ? parsedCount : (existing ? existing.count : 0);
-    const prevVisits = existing ? existing.visits.filter(v => ts - v >= 1000) : [];
+    const prevVisits = existing ? existing.visits.slice(0, -1) : [];
     const entry = {
       count: nextCount,
-      visits: [...prevVisits, ts].slice(-MAX_VISITS_PER_POST),
+      visits: [...prevVisits, ts].slice(-normalizeVisitLimit(visitLimit)),
       lastVisit: ts
     };
     clean.posts[id] = entry;
     return { ledger: clean, entry, changed: true };
   }
 
-  function creditSelfReply(ledger, rawPostId, { delta = 1, currentCount = null, now = Date.now(), retentionDays = 30 } = {}) {
+  function creditSelfReply(ledger, rawPostId, { delta = 1, currentCount = null, now = Date.now(), retentionDays = 30, visitLimit = 1 } = {}) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
-    const clean = normalizeLedger(ledger, { now: ts, retentionDays });
+    const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) return { ledger: clean, entry: null, changed: false };
     const existing = clean.posts[id];
     const step = Number.isFinite(Number(delta)) && Number(delta) > 0 ? Math.min(20, Math.floor(Number(delta))) : 1;
@@ -247,7 +220,7 @@
     const entry = {
       count: nextCount,
       visits: existing ? [...existing.visits] : [ts],
-      lastVisit: Math.max(existing?.lastVisit || 0, ts)
+      lastVisit: existing?.lastVisit || ts
     };
     clean.posts[id] = entry;
     return { ledger: clean, entry, changed: true };
@@ -331,7 +304,6 @@
     STORAGE_PREFIX,
     MAX_ENTRIES_PER_OWNER,
     MAX_VISITS_PER_POST,
-    VISIT_DEDUP_MS,
     RETENTION_DAYS,
     RELATIVE_PRESETS,
     THEMES,
@@ -340,6 +312,7 @@
     normalizeOwner,
     storageKeyForOwner,
     normalizeRetentionDays,
+    normalizeVisitLimit,
     normalizeEntry,
     normalizeLedger,
     recordVisit,

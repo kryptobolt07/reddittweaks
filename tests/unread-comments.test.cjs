@@ -85,7 +85,7 @@ function createRuntimeEnv({ url = 'https://www.reddit.com/r/explainlikeimfive/',
   return { dom, window, document: window.document };
 }
 
-test('RTThreadVisitsModel: visit recording, 2-minute reload dedup, permalink preservation, TTL pruning, and delta math', () => {
+test('RTThreadVisitsModel: visit recording, quick revisits, permalink preservation, TTL pruning, and delta math', () => {
   const { VisitsModel } = loadModels();
   const t0 = 1764500000000;
   // First visit: previousVisit is 0
@@ -95,18 +95,18 @@ test('RTThreadVisitsModel: visit recording, 2-minute reload dedup, permalink pre
   assert.equal(r1.entry.count, 20);
   assert.deepEqual([...r1.entry.visits], [t0]);
 
-  // Rapid reload 30s later: must NOT push duplicate visit and must keep baseline
+  // A quick return updates the only retained visit and uses the earlier timestamp as its cutoff.
   const r2 = VisitsModel.recordVisit(r1.ledger, 't3_abc123', { count: 22, now: t0 + 30_000, retentionDays: 30 });
   assert.equal(r2.previousVisit, t0);
-  assert.equal(r2.entry.visits.length, 1);
+  assert.deepEqual([...r2.entry.visits], [t0 + 30_000]);
   assert.equal(r2.entry.count, 22);
 
-  // Real revisit 2 hours later: previousVisit is t0, new timestamp appended
+  // A later return uses the actual time of the quick visit.
   const t2 = t0 + 2 * 60 * 60 * 1000;
   const r3 = VisitsModel.recordVisit(r2.ledger, 't3_abc123', { count: 39, now: t2, retentionDays: 30 });
-  assert.equal(r3.previousVisit, t0);
+  assert.equal(r3.previousVisit, t0 + 30_000);
   assert.equal(r3.previousCount, 22);
-  assert.equal(r3.entry.visits.length, 2);
+  assert.deepEqual([...r3.entry.visits], [t2]);
   assert.equal(VisitsModel.computeNewCount(r3.entry, 50), 11);
   assert.equal(VisitsModel.computeNewCount(r3.entry, 35), 0);
 
@@ -117,6 +117,7 @@ test('RTThreadVisitsModel: visit recording, 2-minute reload dedup, permalink pre
   // Self-reply credit advances count without changing visit array length
   const rSelf = VisitsModel.creditSelfReply(rPerm.ledger, 't3_abc123', { delta: 1, now: t2 + 11 * 60_000 });
   assert.equal(rSelf.entry.count, 40);
+  assert.equal(rSelf.entry.lastVisit, rPerm.entry.lastVisit);
   assert.equal(VisitsModel.computeNewCount(rSelf.entry, 40), 0);
 
   // TTL pruning removes entries older than 7 days when retentionDays=7
@@ -432,7 +433,13 @@ test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace 
     open(opts) {
       sheetOpened = true;
       assert.equal(opts.title, 'Highlight new comments');
-      assert.equal(typeof opts.build, 'function');
+      const parents = [], children = [];
+      opts.build(document.createElement('div'), {
+        row: row => parents.push(row), divider() {},
+        push: view => view.build(document.createElement('div'), { row: row => children.push(row) })
+      });
+      parents.find(row => row.label === 'Since last visit').onSelect();
+      assert.deepEqual(children.map(row => row.label), ['Last visit']);
       return { close() {} };
     }
   };
@@ -727,7 +734,7 @@ test('a thread opened again later is a new visit: the old cutoff is kept only fo
   assert.equal(s.ctrl.session.cutoffMs, s.tOld);
   const key = 't2_user1|t3_big1', leave = age => {
     s.ctrl.saveThreadUiState(s.ctrl.session);
-    const all = s.ctrl.readStoredUiMap(); all[key].updatedAt = Date.now() - age; all[key].cutoffMs = s.tOld - 5000; all[key].mode = 'visit';
+    const all = s.ctrl.readStoredUiMap(); all[key].updatedAt = Date.now() - age; all[key].cutoffMs = s.tOld - 5000; all[key].mode = 'visit'; all[key].manualCutoff = true;
     s.window.sessionStorage.setItem('rt-unread-ui-v1', JSON.stringify(all)); s.ctrl.threadUiState.clear(); s.ctrl.session = null;
   };
   for (const [age, traversed, resumed] of [[60_000, false, true], [20 * 60_000, false, false], [20 * 60_000, true, true], [2 * 3600_000, true, false]]) {
@@ -972,4 +979,125 @@ test('your own reply is credited when the send was not seen, inside shadow DOM o
   assert.equal(credits().length, 1);
   assert.equal(mine2.comment.getAttribute('data-rt-unread-comment'), 'true');
   s.ctrl.destroy();
+});
+
+test('the per-post history defaults to one visit and can keep 15 distinct recent visits', async () => {
+  const { ctx, store, now } = visitsStore();
+  const Model = ctx.RTThreadVisitsModel, owner = 't2_acct', post = 't3_history', start = now.t;
+  let result;
+  for (let i = 0; i < 18; i++) {
+    now.t += 1000;
+    result = await store.update(owner, post, ledger => Model.recordVisit(ledger, post, { now: now.t, visitLimit: 15 }), { visitLimit: 15 });
+  }
+  assert.deepEqual(Array.from(result.previousVisits), Array.from({ length: 15 }, (_, i) => start + (i + 3) * 1000));
+  assert.equal(result.previousVisit, start + 17_000);
+  assert.equal(result.entry.lastVisit, start + 18_000);
+  assert.deepEqual(Array.from((await store.read(owner, [post]))[post].visits), [start + 18_000]);
+  await store.trimVisits(1);
+  assert.deepEqual(Array.from((await store.read(owner, [post], { visitLimit: 15 }))[post].visits), [start + 18_000]);
+  const migrated = Model.normalizeEntry({ count: 4, visits: [start], lastVisit: start + 1000 }, { visitLimit: 1 });
+  assert.deepEqual(Array.from(migrated.visits), [start + 1000]);
+  assert.equal(Model.normalizeVisitLimit(20), 1);
+});
+
+test('author ID hydration clears a false highlight and explicit own-comment highlighting restores it', async t => {
+  const s = openThread({ loaded: 3 });
+  t.after(() => s.ctrl.destroy());
+  s.document.querySelector('shreddit-app').removeAttribute('user-name');
+  s.document.querySelector('shreddit-app').removeAttribute('username');
+  const row = s.add('id-hydrates', 1, { author: '[deleted]' }).comment;
+  s.tree.append(row);
+  await tick(80);
+  assert.equal(row.getAttribute('data-rt-unread-comment'), 'true');
+  row.setAttribute('author-id', 't2_user1');
+  await tick(30);
+  assert.equal(row.hasAttribute('data-rt-unread-comment'), false);
+  s.ctrl.configure({ unreadComments: true, unreadSkipOwn: false });
+  assert.equal(row.getAttribute('data-rt-unread-comment'), 'true');
+  s.ctrl.configure({ unreadComments: true });
+  assert.equal(row.hasAttribute('data-rt-unread-comment'), false);
+});
+
+test('a quick same-thread return records a fresh visit even while Reddit keeps the outgoing page', async t => {
+  const { VisitsModel } = loadModels();
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/quick/slug/' });
+  const main = document.querySelector('main');
+  main.append(makeShredditPost(document, { id: 't3_quick', count: 8 }).post, document.createElement('shreddit-comment-tree'));
+  const start = Date.now() - 60_000;
+  let ledger = null, visits = 0;
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, send: async msg => {
+    if (msg.action !== 'visit') return { ok: true, entries: {} };
+    const result = VisitsModel.recordVisit(ledger, msg.postId, { count: msg.count, now: start + visits++ * 1000 });
+    ledger = result.ledger;
+    return { ok: true, ...result };
+  } });
+  t.after(() => ctrl.destroy());
+  ctrl.configure({ unreadComments: true });
+  await tick();
+  assert.equal(ctrl.session.previousVisit, 0);
+  for (let i = 1; i <= 2; i++) {
+    window.history.pushState({}, '', '/r/test/');
+    ctrl.onRoute();
+    window.history.pushState({}, '', '/r/test/comments/quick/slug/');
+    ctrl.onRoute({ navType: 'traverse' });
+    await tick();
+    assert.equal(ctrl.session.cutoffMs, start + (i - 1) * 1000);
+    assert.equal(ctrl.session.entry.lastVisit, start + i * 1000);
+    assert.equal(visits, i + 1);
+  }
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+  await tick();
+  assert.equal(ctrl.session.cutoffMs, start + 2000);
+  assert.equal(ctrl.session.entry.lastVisit, start + 3000);
+  assert.equal(visits, 4);
+});
+
+test('a provisional setting cannot record visits, and enabling supersedes a disabled or stale startup reply', async t => {
+  const { window, document } = createRuntimeEnv({ url: 'https://www.reddit.com/r/test/comments/enable/slug/' });
+  document.querySelector('main').append(makeShredditPost(document, { id: 't3_enable', count: 3 }).post, document.createElement('shreddit-comment-tree'));
+  let resolveSettings, visits = 0;
+  const settings = new Promise(resolve => { resolveSettings = resolve; });
+  const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, observe: false, readSettings: () => settings, send: async message => {
+    if (message.action !== 'visit') return { ok: true, entries: {} };
+    if (++visits === 1) return { ok: true, recorded: false, disabled: true };
+    const now = Date.now();
+    return { ok: true, recorded: true, entry: { count: 3, visits: [now], lastVisit: now }, previousVisits: [] };
+  } });
+  t.after(() => ctrl.destroy());
+  ctrl.configure({ unreadComments: true }, { provisional: true });
+  await tick();
+  assert.equal(visits, 0);
+  ctrl.configure({ unreadComments: true });
+  await tick();
+  assert.equal(visits, 1);
+  assert.equal(ctrl.session, null);
+  resolveSettings({ unreadComments: false });
+  await ctrl.ready;
+  assert.equal(ctrl.settings.unreadComments, true);
+  ctrl.configure({ unreadComments: true, unreadVisitLimit: 5 });
+  await tick();
+  assert.equal(visits, 2);
+  assert.equal(ctrl.settings.unreadVisitLimit, 5);
+  assert.equal(ctrl.session.postId, 't3_enable');
+});
+
+test('Since last visit opens its own keyboard-accessible list, separate from recent presets', async t => {
+  const now = Date.now(), earlier = [now - 600_000, now - 500_000, now - 400_000];
+  const s = openThread({ width: 1280, visit: () => ({ ok: true, entry: { count: 40, visits: [now], lastVisit: now },
+    previousVisit: earlier[2], previousVisits: earlier }) });
+  t.after(() => s.ctrl.destroy());
+  s.ctrl.configure({ unreadComments: true, unreadVisitLimit: 3 });
+  await tick(80);
+  s.document.querySelector('#rt-unread-cutoff-trigger').click();
+  const menu = s.document.querySelector('[data-rt-ui="unread-menu"]');
+  const parent = menu.querySelector('[data-rt-submenu="visits"]');
+  assert.match(parent.textContent, /Since last visit/);
+  parent.focus();
+  parent.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.deepEqual([...menu.querySelectorAll('[role=menuitemradio]')].map(row => row.dataset.rtOption), earlier.slice().reverse().map(ts => 'visit:' + ts));
+  s.document.activeElement.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(s.document.activeElement, menu.querySelector('[data-rt-submenu="visits"]'));
+  menu.querySelector('[data-rt-submenu="time"]').click();
+  assert.ok(menu.querySelector('[data-rt-option="preset:1h"]'));
+  assert.equal(menu.querySelector('[data-rt-option^="visit:"]'), null);
 });

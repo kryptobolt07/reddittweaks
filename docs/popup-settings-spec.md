@@ -107,7 +107,7 @@ User request: separate what is stored by account, and include visit data.
 | D6 | Popup opened | Nothing is read until Data is opened, then once |
 | D7 | Not tied to an account | Settings and mute rules, under *Settings & mute rules* |
 
-Stored by the features above: `rt-thread-visits` (IndexedDB, one record per account and post: up to 8 visit times, the comment count), `rt-viewed-history` (IndexedDB), `rt-removal-*` and chat (as before), `rt-mute-rules-v1`.
+Stored by the features above: `rt-thread-visits` (IndexedDB, one record per account and post: 1–15 visit times per post (1 by default), the comment count), `rt-viewed-history` (IndexedDB), `rt-removal-*` and chat (as before), `rt-mute-rules-v1`.
 
 ## 8. Settings search (2026-12-02)
 

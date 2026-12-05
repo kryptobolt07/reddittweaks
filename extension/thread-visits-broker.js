@@ -109,17 +109,18 @@
     }
 
     const owner = Model.normalizeOwner(message.owner);
+    const limits = { retentionDays: settings.unreadRetentionDays, visitLimit: Model.normalizeVisitLimit(settings.unreadVisitLimit) };
 
     if (action === 'lookup-batch') {
       if (!Array.isArray(message.postIds)) throw Error('Invalid post IDs.');
       const ids = [...new Set(message.postIds.slice(0, 200).map(Model.normalizePostId).filter(Boolean))];
-      return { ok: true, owner, entries: await store.read(owner, ids, { retentionDays: settings.unreadRetentionDays }) };
+      return { ok: true, owner, entries: await store.read(owner, ids, limits) };
     }
 
     if (action === 'read-post') {
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const entries = await store.read(owner, [id], { retentionDays: settings.unreadRetentionDays });
+      const entries = await store.read(owner, [id], limits);
       return { ok: true, owner, postId: id, entry: entries[id] || null };
     }
 
@@ -132,9 +133,9 @@
       const res = await store.update(owner, id, ledger => Model.recordVisit(ledger, id, {
         count: message.count,
         now: Date.now(),
-        retentionDays: settings.unreadRetentionDays,
+        ...limits,
         isPermalink: message.isPermalink === true
-      }), { retentionDays: settings.unreadRetentionDays });
+      }), limits);
       if (res.changed) {
         pruneSometimes(settings);
         broadcastUpdate(
@@ -161,8 +162,8 @@
       const res = await store.update(owner, id, ledger => Model.markReadNow(ledger, id, {
         count: message.count,
         now: Date.now(),
-        retentionDays: settings.unreadRetentionDays
-      }), { retentionDays: settings.unreadRetentionDays });
+        ...limits
+      }), limits);
       if (res.changed) {
         pruneSometimes(settings);
         broadcastUpdate(
@@ -174,15 +175,15 @@
     }
 
     if (action === 'self-reply') {
-      if (!settings.unreadComments) return { ok: true, recorded: false, disabled: true };
+      if (!settings.unreadComments || settings.unreadSkipOwn === false) return { ok: true, recorded: false, disabled: true };
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
       const res = await store.update(owner, id, ledger => Model.creditSelfReply(ledger, id, {
         delta: message.delta,
         currentCount: message.currentCount,
         now: Date.now(),
-        retentionDays: settings.unreadRetentionDays
-      }), { retentionDays: settings.unreadRetentionDays });
+        ...limits
+      }), limits);
       if (res.changed) {
         pruneSometimes(settings);
         broadcastUpdate(
@@ -212,6 +213,18 @@
     const days = value => Model.normalizeRetentionDays(value?.unreadRetentionDays);
     const next = days(changes[SETTINGS_KEY].newValue);
     if (next < days(changes[SETTINGS_KEY].oldValue)) store.prune(next).catch(() => {});
+    const limit = value => Model.normalizeVisitLimit(value?.unreadVisitLimit);
+    if (limit(changes[SETTINGS_KEY].newValue) < limit(changes[SETTINGS_KEY].oldValue)) compactHistory();
+  });
+
+  function compactHistory() {
+    writeQueue = writeQueue.catch(() => {}).then(async () => {
+      const settings = await readSettings();
+      await store.trimVisits(Model.normalizeVisitLimit(settings.unreadVisitLimit));
+    }).catch(() => {});
+  }
+  chrome.runtime.onInstalled?.addListener(details => {
+    if (details.reason === 'update') compactHistory();
   });
 
   globalThis.RTThreadVisitsBroker = Object.freeze({ handle });
