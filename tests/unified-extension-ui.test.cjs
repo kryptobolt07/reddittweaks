@@ -90,13 +90,13 @@ test('calendar range can be selected in one popover and date filters cleared wit
 
 test('flat results virtualize every loaded message and pagination retains correct global counts',async t=>{
   const p=await setup(t,{large:true});p.control.input.focus();await p.search('coffee');await p.click('[data-scope="messages"]');
-  assert.ok(p.control.savedTotal>1400);assert.equal(p.control.savedHits.length,500);assert.equal(p.control.hasMore,true);
+  assert.ok(p.control.savedTotal>1400);assert.equal(p.control.savedHits.length,50);assert.equal(p.control.hasMore,true);
   assert.ok(p.control.shadow.querySelectorAll('.message-result').length<15);assert.equal(p.control.shadow.querySelector('.more-matches'),null);
-  assert.ok(p.control.items.filter(item=>item.kind==='message').length>490);
+  assert.equal(p.control.items.filter(item=>item.kind==='message').length,50);
   assert.ok(p.control.shadow.querySelectorAll('.message-result').length<15);
-  await p.control.searchSaved(true);await settle();assert.equal(p.control.savedHits.length,1000);
-  assert.ok(p.control.items.filter(item=>item.kind==='message').length>990);assert.ok(p.control.shadow.querySelectorAll('.message-result').length<15);
-  assert.equal(p.searches.at(-1).offset,500);assert.equal(p.requests.filter(item=>item.method==='history').length,0);
+  await p.control.searchSaved(true);await settle();assert.equal(p.control.savedHits.length,150);
+  assert.equal(p.control.items.filter(item=>item.kind==='message').length,150);assert.ok(p.control.shadow.querySelectorAll('.message-result').length<15);
+  assert.equal(p.searches.at(-1).offset,50);assert.equal(p.searches.at(-1).limit,100);assert.equal(p.requests.filter(item=>item.method==='history').length,0);
 });
 
 test('message row keys stay small and still rebuild the snippet when a saved message is edited',async t=>{
@@ -311,6 +311,7 @@ test('global chronological results show times under day dividers and relevance r
 
 test('virtualized chronological results retain the current sticky day beyond unloaded earlier rows',async t=>{
   const p=await setup(t,{large:true}),c=p.control;await p.search('coffee');await p.click('[data-scope="messages"]');
+  await c.searchSaved(true);await c.searchSaved(true);
   c.results.scrollTop=12000;c.renderWindow();const heading=p.find('.carried-day'),record=c.items.find(item=>item.kind==='message' && item.offset>=11760).record;
   assert.equal(heading.textContent,p.w.RCSCore.dayLabel(record.timestamp));assert.ok(c.shadow.querySelectorAll('.message-result').length<15);
   const height=[...c.results.children].reduce((sum,el)=>sum+Number.parseFloat(el.style.height||'0'),0);assert.equal(height,c.totalHeight,'carried header retains virtual height and scroll position');
@@ -437,7 +438,7 @@ test('global media menu and autocomplete stay limited to Reddit types even when 
 
 test('a pending People count read upgrades to full records when switching tabs and capture bursts remain bounded',async t=>{
   const p=await setup(t,{scope:'people',deferSearch:true}),c=p.control;p.type('coffee');await p.tick(180);assert.equal(p.searches[0].limit,1);await p.click('[data-scope="messages"]');assert.equal(p.searches.length,1);
-  p.pending.shift()();await settle();assert.equal(p.searches.length,2);assert.equal(p.searches[1].limit,500);p.pending.shift()();await settle();assert.ok(c.savedHits.length);
+  p.pending.shift()();await settle();assert.equal(p.searches.length,2);assert.equal(p.searches[1].limit,50);p.pending.shift()();await settle();assert.ok(c.savedHits.length);
   const node=p.find('.message-open');for(let i=0;i<100;i++)p.emit({owner:c.owner,changed:true});await p.tick(749);assert.equal(p.searches.length,2);assert.equal(p.find('.message-open'),node);
   await p.tick(1);assert.equal(p.searches.length,3);p.pending.shift()();await settle();assert.equal(p.find('.message-open'),node);
 });
@@ -660,8 +661,8 @@ test('discarded row heights keep the result on screen where it was',async t=>{
 
 
 test('suspended mobile search retains filters, paged results and return viewport through catch-up',async t=>{
-  const p=await setup(t,{scope:'messages',large:true}),c=p.control;await p.search('coffee from:me ');await c.searchSaved(true);await settle();assert.ok(c.savedHits.length>500);
-  const wanted=c.savedHits.length,anchor=c.items.filter(item=>item.kind==='message')[550];assert.ok(anchor);
+  const p=await setup(t,{scope:'messages',large:true}),c=p.control;await p.search('coffee from:me ');await c.searchSaved(true);await settle();assert.equal(c.savedHits.length,150);
+  const wanted=c.savedHits.length,anchor=c.items.filter(item=>item.kind==='message')[110];assert.ok(anchor);
   c.results.scrollTop=anchor.offset+5;c.lastScrollTop=c.results.scrollTop;c.returnViewport=c.captureViewport();
   const scope=c.scope,query=c.input.value,filters=JSON.stringify(c.queryState.filters),calendar=c.datePicker.applied;
   c.results.dispatchEvent(new p.w.Event('scroll'));assert.ok(c.scrollFrame);
@@ -801,7 +802,7 @@ test('quick dates remain a local draft until Apply and reuse the existing saved-
 
 test('a new query discards old mobile return positions but same-query refresh retains the current viewport',async t=>{
   const p=await setup(t,{scope:'messages',large:true}),c=p.control;await p.search('coffee');
-  const anchor=c.items.filter(item=>item.kind==='message')[70];c.results.scrollTop=anchor.offset+7;c.lastScrollTop=c.results.scrollTop;
+  const anchor=c.items.filter(item=>item.kind==='message')[30];c.results.scrollTop=anchor.offset+7;c.lastScrollTop=c.results.scrollTop;
   c.returnViewport=c.captureViewport();c.resumeViewport=c.returnViewport;c.pendingResumeViewport=c.returnViewport;c.active=anchor.key;
   p.type('tomorrow');assert.equal(c.results.scrollTop,0);assert.equal(c.lastScrollTop,0);assert.equal(c.active,'');assert.equal(c.returnViewport,null);assert.equal(c.resumeViewport,null);assert.equal(c.pendingResumeViewport,null);
   await p.tick(180);assert.equal(c.results.scrollTop,0);c.suspend();c.resume();assert.equal(c.results.scrollTop,0);
@@ -813,7 +814,7 @@ test('background query completion anchors where the user scrolled during the rea
   const p=await setup(t,{scope:'messages',large:true}),c=p.control;await p.search('coffee');
   const original=p.w.RCSMessages.search;let release;p.w.RCSMessages.search=parameters=>new Promise(resolve=>{release=async()=>resolve(await original(parameters));});
   c.results.scrollTop=150;c.dirty=true;const refresh=c.searchSaved();assert.ok(release);
-  const target=c.items.filter(item=>item.kind==='message')[90];c.results.scrollTop=target.offset+9;c.renderWindow();
+  const target=c.items.filter(item=>item.kind==='message')[40];c.results.scrollTop=target.offset+9;c.renderWindow();
   await release();await refresh;await settle();const updated=c.items.find(item=>item.key===target.key);assert.equal(c.results.scrollTop,updated.offset+9);
 });
 
@@ -1148,7 +1149,7 @@ test('Messages tab defers summary reloads and skips people filtering on saved up
   assert.equal(summaryCalls,1,'switching to People loads the deferred summaries once');
 });
 
-test('certified watermark hides uncertified older hits so nothing inserts between displayed rows, with aligned bottom loading shimmer and clean status',async t=>{
+test('matches remain visible while older history is checked, with a stable loading footer and a way to continue an empty search',async t=>{
   const p=await setup(t,{scope:'messages'}),c=p.control;
   p.w.customElements.define('faceplate-shimmer',class extends p.w.HTMLElement{});
   const base=Date.UTC(2026,10,20,12,0,0);
@@ -1160,15 +1161,15 @@ test('certified watermark hides uncertified older hits so nothing inserts betwee
   await p.search('coffee');
   c.savedHits=hits;c.savedTotal=hits.length;c.savedRooms=1;c.hasMore=false;
   const plan=c.backfillPlan();
-  // Active running backfill with watermark at day -5: only m1 and m2 (> watermark + 60s) are shown; m3 stays hidden.
+  // The newest-first scan has verified the first two matches. All saved rows can be opened.
   c.backfillState={queryKey:plan.queryKey,coverageKey:plan.coverageKey,state:'running',watermark:base-5*86400_000,searchedRooms:3,totalRooms:100};
   c.importing=true;c.updateControls();c.makeItems();c.renderWindow();
-  assert.deepEqual([...c.items.filter(i=>i.kind==='message').map(i=>i.record.id)],['m1','m2']);
+  assert.deepEqual([...c.items.filter(i=>i.kind==='message').map(i=>i.record.id)],['m1','m2','m3']);
   assert.doesNotMatch(c.status.textContent,/0 of 0|Checking cache/);
-  assert.match(c.status.textContent,/^2\+ matches · Searching back to /);
+  assert.match(c.status.textContent,/^3\+ matches · Searching back to /);
   assert.match(c.status.title,/Checked 3 of 100 chats/);
   const footer=c.shadow.querySelector('.loading-more-footer');
-  assert.ok(footer,'bottom loading footer renders below certified results');
+  assert.ok(footer,'bottom loading footer renders below saved results');
   assert.equal(footer.querySelectorAll('.skeleton-row-more').length,2);
   assert.ok(footer.querySelectorAll('faceplate-shimmer').length>=6,'reuses native faceplate-shimmer');
   // Updating the watermark date updates the footer text in place without recreating the shimmer DOM node.
@@ -1176,19 +1177,20 @@ test('certified watermark hides uncertified older hits so nothing inserts betwee
   c.updateControls();c.makeItems();c.renderWindow();
   assert.equal(c.shadow.querySelector('.loading-more-footer'),footer,'reuses the same footer node so animations stay smooth');
   // ArrowDown skips the loading-more footer and only focuses real result rows.
-  c.active='message:alex:m2';c.move(1);
-  assert.equal(c.active,'message:alex:m2','keyboard navigation never focuses the loading-more footer');
-  // When all saved matches are older than the running watermark, show the loading shimmer instead of false "No matches yet".
+  c.active='message:alex:m3';c.move(1);
+  assert.equal(c.active,'message:alex:m3','keyboard navigation never focuses the loading-more footer');
+  // A watermark above all matches still shows the saved rows.
   c.backfillState={...c.backfillState,state:'running',watermark:base+86400_000,searchedRooms:1};
   c.updateControls();c.makeItems();c.renderWindow();
-  assert.deepEqual([...c.items.filter(i=>i.kind==='message').map(i=>i.record.id)],[]);
-  assert.ok(c.shadow.querySelector('.loading-more-footer'),'shows bottom shimmer while certifying older matches');
-  assert.equal(c.shadow.querySelector('.empty-state'),null,'does not show false empty state when older matches wait behind watermark');
+  assert.deepEqual([...c.items.filter(i=>i.kind==='message').map(i=>i.record.id)],['m1','m2','m3']);
+  assert.equal(c.shadow.querySelector('.empty-state'),null);
   // If backfill pauses on budget before reaching the first match, empty state offers a Continue action so user is never stuck without a scrollbar.
   c.backfillState={...c.backfillState,state:'paused',reason:'budget',watermark:base+86400_000};
+  c.savedHits=[];c.savedTotal=0;c.results.scrollTop=0;
   c.updateControls();c.makeItems();c.renderWindow();
   assert.ok(c.shadow.querySelector('.empty-state button'),'budget-paused empty state provides a Search older messages button');
-  // Advancing the watermark past m3 appends m3 strictly at the bottom, and paused status removes the footer.
+  // After results are saved, paused status removes the footer.
+  c.savedHits=hits;c.savedTotal=hits.length;
   c.backfillState={...c.backfillState,state:'paused',reason:'target',watermark:base-15*86400_000};
   c.updateControls();c.makeItems();c.renderWindow();
   assert.deepEqual([...c.items.filter(i=>i.kind==='message').map(i=>i.record.id)],['m1','m2','m3']);
@@ -1210,9 +1212,9 @@ test('a proven room change repairs an ordered prefix without fetching its unchan
     return {...result,searchRevision:revision,...(parameters.searchSince?{searchRooms:[roomId]}:{})};
   };
   await p.search('coffee');
-  await c.searchSaved(true);
+  for(let page=0;page<5;page++)await c.searchSaved(true);
   const before=c.savedHits.map(row=>row.id),calls=p.searches.length;
-  assert.equal(before.length,1000);
+  assert.equal(before.length,550);
   const timestamp=1791432000000+2000000;
   await p.store.ingest({owner,roomId,events:[{event_id:'$new-at-top',room_id:roomId,type:'m.room.message',sender:owner,origin_server_ts:timestamp,content:{body:'Coffee after the update'}}]});
   revision='new';
@@ -1231,5 +1233,5 @@ test('a proven room change repairs an ordered prefix without fetching its unchan
   p.emit({owner,roomIds:[roomId]});
   await p.tick(800);
   assert.deepEqual(Array.from(c.savedHits,row=>row.id),Array.from(before));
-  assert.equal(p.searches.at(-1).offset,999,'only the newly exposed row is fetched from the rest of the account');
+  assert.equal(p.searches.at(-1).offset,549,'only the newly exposed row is fetched from the rest of the account');
 });

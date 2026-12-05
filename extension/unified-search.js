@@ -19,6 +19,7 @@
     for(const [tag,attrs] of parts){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [name,value] of attrs)node.setAttribute(name,value);target.append(node);}
   }
   const C = () => globalThis.RCSCore;
+  const INITIAL_MESSAGE_PAGE = 50, NEXT_MESSAGE_PAGE = 100, SAVED_READ_LIMIT = 500;
   const make = (tag, cls, text) => { const element = document.createElement(tag); if (cls) element.className = cls; if (text !== undefined) element.textContent = text; return element; };
   // Radius sqrt(8² + 4²) keeps the refresh arc centered at (12,12).
   const paths = {search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',filter:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',calendar:'<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4M16 3v4M4 11h16"/>',sort:'<path d="M7 4v16m-3-3 3 3 3-3M14 6h6M14 11h4M14 16h2"/>',refresh:'<path d="M20 8a8.9443 8.9443 0 1 0 0 8M20 3v5h-5"/>',chevron:'<path d="m8 10 4 4 4-4"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',group:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-13a3 3 0 0 1 0 6m1 2a5 5 0 0 1 3 5"/>',unavailable:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 12-7m1 3 5 5m0-5-5 5"/>',history:'<path d="M4 5v5h5M4 10a8 8 0 1 1 1 7M12 7v5l3 2"/>'};
@@ -152,7 +153,21 @@
     shouldSearchMessages(){if(this.searchDismissed || this.suspended)return false;return Boolean(this.input.value.trim() || this.scope==='messages' || this.filter!=='all' || this.chatType && this.chatType!=='all' || this.queryState.filters.length || this.dates.from || this.dates.to);}
     clearQuery(){this.pendingNavigation='';this.suggestionDismissedPrefix=null;this.closeSuggestions();clearTimeout(this.queryTimer);this.queryPending=false;this.input.value=this.query='';this.senderPickerDismissed=false;this.active='';this.input.removeAttribute('aria-activedescendant');this.invalidate();this.input.focus({preventScroll:true});}
     shouldLoadSummaries(){return !(this.scope==='messages' && !this.valuePicker() || this.backfillTask && this.scope==='all' && this.searchingMode());}
-    scheduleSavedRefresh(){if(this.contextInvalidated || this.destroyed || this.suspended || this.captureTimer)return;const delay=this.backfillTask?1500:750;this.captureTimer=setTimeout(()=>{this.captureTimer=null;if(this.destroyed)return;if(this.queryPending || this.searching || Date.now()-(this.lastScrollAt || 0)<250){this.scheduleSavedRefresh();return;}this.senderChoicesCache=null;if(this.senderChips)this.senderChips.dataset.senders='';if(this.shouldLoadSummaries())this.loadSummaries();this.searchSaved();},delay);}
+    scheduleSavedRefresh(){
+      if(this.contextInvalidated || this.destroyed || this.suspended || this.captureTimer)return;
+      const waitingForMatch=Boolean(this.backfillTask && !this.visibleMessageCount);
+      // Give long cold searches breathing room if commits keep arriving faster than the index can answer.
+      const delay=Math.max(waitingForMatch?250:750,Math.min(1500,this.savedRefreshCost || 0));
+      this.captureTimer=setTimeout(()=>{
+        this.captureTimer=null;
+        if(this.destroyed)return;
+        if(this.queryPending || this.searching || !waitingForMatch && Date.now()-(this.lastScrollAt || 0)<250){this.scheduleSavedRefresh();return;}
+        this.senderChoicesCache=null;
+        if(this.senderChips)this.senderChips.dataset.senders='';
+        if(this.shouldLoadSummaries())this.loadSummaries();
+        this.searchSaved();
+      },delay);
+    }
     invalidate(){clearTimeout(this.queryTimer);this.queryPending=false;clearTimeout(this.captureTimer);this.captureTimer=null;this.active='';this.input.removeAttribute('aria-activedescendant');this.panel.hidden=!this.shouldShowResults();this.resetSearchPosition();this.render();}
     setScope(value){clearTimeout(this.queryTimer);this.queryPending=false;this.pendingNavigation='';this.tabStates ||= {};this.tabStates[this.scope]={filter:this.filter,chatType:this.chatType || 'all',sort:this.sort};Object.assign(this,this.tabStates[value] || {filter:'all',chatType:'all',sort:'newest'});this.scope=value;this.resetSearchPosition();this.active='';this.panel.hidden=!this.shouldShowResults();this.closeMenu();this.closeSuggestions();if(value==='people'){this.datePicker?.close(false);this.stopBackfill(false);}this.render();if(this.summaryDirty && this.shouldLoadSummaries())this.loadSummaries();}
     messageScope(){return this.scope!=='people';}
@@ -193,13 +208,11 @@
       const countContext=key=>{if(!key)return '';const {sort,...criteria}=typeof key==='string'?JSON.parse(key):key;return JSON.stringify(criteria);},currentCountContext=countContext(this.parameters()),messageKnown=messageContextMatches && countContext(this.countKey)===currentCountContext,messagePending=messageContextMatches && this.searching && countContext(this.inFlightKey)===currentCountContext,messageCount=messageKnown?count(this.savedTotal):messagePending?'…':'';
       for(const [value,el] of Object.entries(this.scopeButtons)){const state=value===this.scope?this:this.tabStates?.[value],badge=(state?.filter && state.filter!=='all'?1:0)+(state?.chatType && state.chatType!=='all'?1:0)+(state?.sort && state.sort!=='newest'?1:0)+(value!=='people'?this.queryState.filters.filter(item=>!['before','after'].includes(item.kind)).length:0);el.dataset.filterCount=badge || '';el.title=badge?`${badge} applied ${badge===1?'filter':'filters'}`:'';if(this.scopeCounts[value])this.scopeCounts[value].textContent=showCounts?(value==='people'?count(peopleCount):messageCount):'';el.classList.toggle('active',this.scope===value);el.setAttribute('aria-selected',String(this.scope===value));el.setAttribute('aria-label',(value==='all'?'All':value==='people'?'People':'Messages')+(showCounts && value!=='all' && (value==='people' || messageCount)?` (${value==='people'?peopleCount.toLocaleString():messageKnown?this.savedTotal.toLocaleString():'updating'})`:''));}
       const filter=this.controlButtons.filter,date=this.controlButtons.date,filterActive=this.filterIsActive(),dateActive=Boolean(this.dates.from || this.dates.to || parsed.after.length || parsed.before.length);filter.classList.toggle('active',filterActive);filter.setAttribute('aria-pressed',String(filterActive));date.hidden=!messages;date.disabled=!messages;date.title=messages?'Filter messages by date':'Date filters are available in Messages and All';date.classList.toggle('active',messages && dateActive);date.setAttribute('aria-pressed',String(messages && dateActive));this.updateFilterIndicator();this.renderAppliedFilters();
-      const activeBf=this.activeBackfillState(),bs=activeBf?.bs || null,cutoff=this.certifiedCutoff();
+      const activeBf=this.activeBackfillState(),bs=activeBf?.bs || null;
       const directoryBusy=this.loading && (this.scope==='people' || !this.savedHits.length),backfillRunning=bs?.state==='running',busy=!this.contextInvalidated && Boolean(directoryBusy || this.searching && !this.loadingMore && !this.backgroundSearch || this.summaryLoading || this.importing || this.savingPending || backfillRunning);this.refresh.disabled=Boolean(this.contextInvalidated || this.loading || this.searching && !this.loadingMore || this.summaryLoading);this.refresh.classList.toggle('busy',busy);this.refresh.setAttribute('aria-busy',String(busy));this.refresh.title=this.contextInvalidated?'Refresh this Reddit tab to reconnect':this.loading?'Checking conversations…':this.importing?'Checking Reddit’s local cache…':backfillRunning?'Searching older messages…':this.savingPending?'Saving captured messages…':this.searching && !this.loadingMore && !this.backgroundSearch?'Searching saved messages…':this.summaryLoading?'Reading saved previews…':'Refresh saved results';this.refresh.setAttribute('aria-label',this.refresh.title);const moreButton=this.rowCache.get('more')?.node;if(moreButton){moreButton.textContent=this.loadingMore?'Loading more saved matches…':'Load more saved matches';moreButton.disabled=Boolean(this.loadingMore);moreButton.setAttribute('aria-busy',String(Boolean(this.loadingMore)));}
       const paramsKey=JSON.stringify(this.parameters()),appliedCurrent=this.appliedKey===paramsKey;
-      const certifiedHits=cutoff && appliedCurrent?this.visibleSavedHits(this.savedHits):null;
-      const displayTotal=certifiedHits?(certifiedHits.length<this.savedHits.length || !this.hasMore?certifiedHits.length:this.savedTotal):this.savedTotal;
-      const displayRooms=certifiedHits && certifiedHits.length<this.savedHits.length?new Set(certifiedHits.map(r=>r.roomId)).size:this.savedRooms;
-      const plusMark=Boolean(bs && (bs.state==='paused' || bs.state==='running') && bs.watermark>0 && displayTotal>0)?'+':'';
+      const displayTotal=this.savedTotal,displayRooms=this.savedRooms;
+      const plusMark=Boolean(bs && (bs.state==='paused' || bs.state==='running') && displayTotal>0)?'+':'';
       const watermarkMode=Boolean(bs && (bs.state==='running' || bs.state==='paused'));
       this.status.textContent=messages && this.searchingMode()?known?(watermarkMode?`${displayTotal.toLocaleString()}${plusMark} ${displayTotal===1 && !plusMark?'match':'matches'}`:`${displayTotal.toLocaleString()} ${displayTotal===1?'match':'matches'} · ${displayRooms.toLocaleString()} ${displayRooms===1?'chat':'chats'}`):'Searching saved messages…':`${people.toLocaleString()} ${this.filter==='requests'?'requests':'chats'}`;
       if(this.scope==='all' && this.searchingMode())this.status.textContent=`${people.toLocaleString()} ${people===1?'chat':'chats'} · ${known?displayTotal.toLocaleString()+plusMark:'…'} ${watermarkMode?(known && displayTotal===1 && !plusMark?'match':'matches'):'message '+(known && displayTotal===1 && !plusMark?'match':'matches')}`;
@@ -272,22 +285,6 @@
       if(bs.queryKey===plan.queryKey || (bs.coverageKey===plan.coverageKey && ['complete','window-complete','partial'].includes(bs.state)))return {plan,bs};
       return null;
     }
-    // Certified watermark boundary: every unscanned chat is at or below watermark, so hits strictly newer than
-    // watermark + 60s are guaranteed not to have messages from other chats inserted between them.
-    certifiedCutoff(){
-      const active=this.activeBackfillState();
-      if(!active || !active.plan.earlyStop)return 0;
-      const {bs}=active;
-      if((bs.state==='running' || bs.state==='paused') && bs.watermark>0 && bs.reason!=='stopped' && bs.reason!=='error')return bs.watermark+60000;
-      return 0;
-    }
-    visibleSavedHits(hits=this.savedHits){
-      const cutoff=this.certifiedCutoff();
-      if(!cutoff || !hits?.length)return hits || [];
-      let end=0;
-      while(end<hits.length && timestamp(hits[end])>cutoff)end++;
-      return end===hits.length?hits:hits.slice(0,end);
-    }
     currentBackfillPlanKey(){
       return this.backfillPlan()?.queryKey || '';
     }
@@ -328,8 +325,7 @@
     }
     checkScrollLoad(){
       const nearBottom=this.results.scrollTop+this.results.clientHeight>=this.totalHeight-300;
-      const hasUncertifiedHidden=Boolean(this.certifiedCutoff() && (this.visibleMessageCount ?? this.savedHits.length)<this.savedHits.length);
-      if(nearBottom && this.hasMore && !hasUncertifiedHidden){this.searchSaved(true);return;}
+      if(nearBottom && this.hasMore){this.searchSaved(true);return;}
       const bs=this.backfillState;
       const bottomIdx=this.bottomVisibleMessageIndex();
       // Proactively advance the certified watermark before the user scrolls into uncertified older matches.
@@ -399,16 +395,27 @@
       this.backfillState={queryKey,coverageKey,state:'running',watermark:0,searchedRooms:0,totalRooms:0,inaccessibleCount:0,unreadableCount:0,requestsUsed:0,rateLimited:false};
       this.updateControls();
       if(!this.queryPending && !this.panel.hidden){this.makeItems();this.renderWindow();}
+      let lastProgressPaint=-Infinity;
       const task=RCSData.request('backfill',{plan:{roomIds:plan.roomIds,excludeRoomIds:plan.excludeRoomIds,start:plan.start,end:plan.end,targetMatches,queryCriteria,...(Number.isInteger(maxRequests) && maxRequests>0?{maxRequests}:{}),...(doRefreshHeads?{refreshHeads:true}:{})}},progress=>{
         if(this.destroyed || generation!==this.generation || bfGen!==this.backfillGeneration || this.backfillTask!==task)return;
-        const prevWm=this.backfillState?.watermark || 0,prevState=this.backfillState?.state || '',prevRate=Boolean(this.backfillState?.rateLimited);
+        const prevState=this.backfillState?.state || '',prevRate=Boolean(this.backfillState?.rateLimited);
         if(progress?.state){
           this.backfillState={...this.backfillState,...progress,queryKey:this.backfillPlanKey,coverageKey:this.backfillCoverageKey,rateLimited:false};
         }else if(progress?.label){
           this.backfillState={...(this.backfillState || {queryKey:this.backfillPlanKey,coverageKey:this.backfillCoverageKey,state:'running'}),queryKey:this.backfillPlanKey,coverageKey:this.backfillCoverageKey,label:progress.label,rateLimited:/request limit/i.test(progress.label)};
         }
+        const stateChanged=this.backfillState.state!==prevState,now=performance.now();
+        if(!stateChanged && this.backfillState.rateLimited===prevRate && now-lastProgressPaint<250)return;
+        lastProgressPaint=now;
         this.updateControls();
-        if(!this.queryPending && !this.panel.hidden && ((this.backfillState?.watermark || 0)!==prevWm || this.backfillState?.state!==prevState || Boolean(this.backfillState?.rateLimited)!==prevRate)){this.makeItems();this.renderWindow();}
+        if(this.queryPending || this.panel.hidden)return;
+        if(stateChanged){this.makeItems();this.renderWindow();return;}
+        const footer=this.itemsByKey?.get('loading-more');
+        if(footer){
+          footer.text=this.backfillFooterLabel(this.backfillState);
+          const label=this.rowCache.get(footer.key)?.node.querySelector('.loading-more-text');
+          if(label && label.textContent!==footer.text)label.textContent=footer.text;
+        }
       });
       this.backfillTask=task;
       task.promise.then(result=>{
@@ -458,7 +465,7 @@
       if(rooms.length && boundary){
         let offset=0;
         while(offset<wanted){
-          const page=await readSnapshot({...parameters,roomIds:rooms,offset,limit:Math.min(500,wanted-offset)});
+          const page=await readSnapshot({...parameters,roomIds:rooms,offset,limit:Math.min(SAVED_READ_LIMIT,wanted-offset)});
           const records=page.records || [];
           for(const record of records){
             if(compare(record,boundary)>0)break;
@@ -475,7 +482,7 @@
       const seen=new Set(sorted.map(savedHitKey));
       let offset=sorted.length;
       while(offset<expected){
-        const page=await readSnapshot({...parameters,offset,limit:Math.min(500,expected-offset)});
+        const page=await readSnapshot({...parameters,offset,limit:Math.min(SAVED_READ_LIMIT,expected-offset)});
         const records=page.records || [];
         if(!records.length)return null;
         for(const record of records){
@@ -495,7 +502,8 @@
       const parameters=this.parameters(),key=JSON.stringify(parameters),records=this.scope!=='people';if(this.captureTimer && key===(records?this.appliedKey:this.countKey) && !more && !this.retryWrites)return;
       if(this.searching){if(key!==this.inFlightKey || records && !this.inFlightRecords || this.dirty)this.queued=true;return;}
       if(this.failedKey===key && !this.retryWrites)return;if(!more && key===(records?this.appliedKey:this.countKey) && !this.dirty)return;if(more && (!this.hasMore || key!==this.appliedKey))return;
-      const preserveViewport=key===this.appliedKey,positionRevision=this.positionRevision,wanted=records && !more && key===this.appliedKey?Math.max(500,this.savedHits.length):records?500:1;const generation=this.generation;this.loadingMore=Boolean(more);this.backgroundSearch=key===this.countKey && !this.retryWrites;this.searching=true;this.inFlightKey=key;this.inFlightPositionRevision=this.positionRevision;this.inFlightRecords=records;this.dirty=more && this.dirty;this.queued=false;if(this.searchError)this.notice='';this.searchError='';this.updateControls();if(more)this.makeItems();this.renderWindow();
+      const preserveViewport=key===this.appliedKey,positionRevision=this.positionRevision,wanted=records && !more && preserveViewport?Math.max(INITIAL_MESSAGE_PAGE,this.savedHits.length):records?INITIAL_MESSAGE_PAGE:1;const generation=this.generation;this.loadingMore=Boolean(more);this.backgroundSearch=key===this.countKey && !this.retryWrites;this.searching=true;this.inFlightKey=key;this.inFlightPositionRevision=this.positionRevision;this.inFlightRecords=records;this.dirty=more && this.dirty;this.queued=false;if(this.searchError)this.notice='';this.searchError='';this.updateControls();if(more)this.makeItems();this.renderWindow();
+      const readStartedAt=performance.now();
       try{
         const parsed=C().parseQuery(parameters.query);
         const stale=()=>this.destroyed || generation!==this.generation || JSON.stringify(this.parameters())!==key;
@@ -506,12 +514,12 @@
           return records?{...page,records:(page.records || []).map(record=>C().keepSearchPreview(record,parsed,parameters))}:page;
         };
         let result;
-        if(records && !more && preserveViewport && this.savedHits.length>=500 && this.searchRevision && !this.retryWrites){
+        if(records && !more && preserveViewport && this.savedHits.length>=SAVED_READ_LIMIT && this.searchRevision && !this.retryWrites){
           try{result=await this.refreshSavedRooms(parameters,wanted,read);}
           catch(error){if(error!==changedSnapshot)throw error;}
         }
         if(!result){
-          result=await read({...parameters,limit:records?500:1,offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});
+          result=await read({...parameters,limit:more?NEXT_MESSAGE_PAGE:Math.min(SAVED_READ_LIMIT,wanted),offset:more?this.savedHits.length:0,...(this.retryWrites?{retryWrites:true}:{})});
           if(records && !more){
             const fetched=new Map();
             let offset=0,revision=result.searchRevision;
@@ -520,13 +528,14 @@
               for(const record of page)fetched.set(savedHitKey(record),record);
               offset+=page.length;
               if(!result.hasMore || offset>=wanted || !page.length)break;
-              result=await read({...parameters,limit:Math.min(500,wanted-offset),offset});
+              result=await read({...parameters,limit:Math.min(SAVED_READ_LIMIT,wanted-offset),offset});
               if(revision!==result.searchRevision)revision=undefined;
             }
             result={...result,records:[...fetched.values()],searchRevision:revision};
           }
         }
         if(stale())return;
+        if(records && !more)this.savedRefreshCost=performance.now()-readStartedAt;
         if(this.owner && result.owner && result.owner!==this.owner){this.resetSaved();return;}if(result.owner)this.setOwner(result.owner);this.savedTotal=result.total || 0;this.savedComplete=result.coverage?.complete===true;this.savedRooms=Array.isArray(result.matchedRooms)?result.matchedRooms.length:Number(result.matchedRooms) || new Set((result.records || []).map(record=>record.roomId)).size;this.countKey=key;this.savedMediaCounts=result.mediaCounts || null;this.mediaCountKey=result.mediaCounts?key:'';this.availableMediaTypes=new Set(['image','gif','link',...(result.availableMediaTypes || [])]);this.failedKey='';this.savingError=result.savingError || '';this.retryWrites=false;this.importing=Boolean(result.importing);this.cacheProgress=result.cacheProgress;this.cacheError=result.cacheError || '';this.savingPending=Boolean(result.savingPending);this.notice=result.savingError?'Some messages could not be saved':'';
         const viewport=preserveViewport && positionRevision===this.positionRevision?(this.pendingResumeViewport || this.captureViewport()):null;
         if(records){
@@ -659,23 +668,24 @@
       return new Map([...namesByKey].map(([name,key])=>[name,previews.get(key)]));
     }
     chatRowHeight(){return this.nativeRowHeight || 64;}
+    backfillFooterLabel(state){
+      if(this.loadingMore)return 'Loading more matches…';
+      if(state?.rateLimited)return 'Paused for Reddit’s rate limit…';
+      return state?.watermark>0?`Searching older messages (back to ${C().dayLabel(state.watermark)})…`:'Searching older messages…';
+    }
     makeItems(peopleRecords){if(this.suspended || this.destroyed || this.queryPending)return;if(this.panel.hidden){this.setItems([]);return;}const picker=this.valuePicker();if(!picker && C().parseQuery(this.queryValue()).invalid){this.setItems([]);return;}if(picker){const choices=this.valueChoices(),previews=this.groupPreviewsForSenders(choices.filter(choice=>!choice.chat).map(choice=>choice.name));
       const items=choices.map(choice=>{
         const preview=choice.chat?null:previews.get(choice.name) || null;
         const rich=choice.chat?(this.chatPreview(choice.chat) || choice.chat.accountUnavailable || request(choice.chat)):preview;
         return {kind:'value',record:choice,key:'value:'+choice.token,preview,height:rich?this.chatRowHeight(choice.chat):52};
-      });if(!choices.length)items.push({kind:'empty',height:160});this.setItems(items);return;}const items=[],people=this.scope==='messages'?[]:(peopleRecords || this.people()),parametersKey=JSON.stringify(this.parameters()),currentHits=this.appliedKey===parametersKey?this.savedHits:[],visibleHits=this.visibleSavedHits(currentHits),activeBf=this.activeBackfillState(),bs=activeBf?.bs || null,backfillRunning=bs?.state==='running',hasUncertifiedHidden=visibleHits.length<currentHits.length;this.visiblePeopleCount=people.length;this.visibleMessageCount=visibleHits.length;if(!this.input.value && !this.filtersActive() && this.scope!=='messages' && this.focused && this.recent.length){items.push({kind:'heading',text:'Recent searches',height:32});for(const query of this.recent)items.push({kind:'recent',query,key:'recent:'+query,height:42});}
+      });if(!choices.length)items.push({kind:'empty',height:160});this.setItems(items);return;}const items=[],people=this.scope==='messages'?[]:(peopleRecords || this.people()),parametersKey=JSON.stringify(this.parameters()),visibleHits=this.appliedKey===parametersKey?this.savedHits:[],activeBf=this.activeBackfillState(),bs=activeBf?.bs || null,backfillRunning=bs?.state==='running';this.visiblePeopleCount=people.length;this.visibleMessageCount=visibleHits.length;if(!this.input.value && !this.filtersActive() && this.scope!=='messages' && this.focused && this.recent.length){items.push({kind:'heading',text:'Recent searches',height:32});for(const query of this.recent)items.push({kind:'recent',query,key:'recent:'+query,height:42});}
       if(this.scope!=='messages'){if(this.searchingMode() && this.scope==='all')items.push({kind:'heading',text:`People · ${people.length}`,height:32});for(const record of people)items.push({kind:'chat',record,key:'chat:'+record.id,height:this.chatRowHeight(record)});}
-      if(this.searchingMode() && this.scope!=='people'){const headingTotal=hasUncertifiedHidden || (this.certifiedCutoff() && !this.hasMore)?visibleHits.length:this.savedTotal,headingPlus=Boolean(bs && (bs.state==='running' || bs.state==='paused') && bs.watermark>0 && headingTotal>0)?'+':'';if(this.scope==='all')items.push({kind:'heading',text:`Messages · ${this.countKey===parametersKey?headingTotal.toLocaleString()+headingPlus:'…'}`,height:32});let lastDay=null;for(const record of visibleHits){const chat=this.cache.get(record.roomId) || {id:record.roomId,name:'Saved conversation'};const day=C().dayKey(record.timestamp);if(this.sort!=='relevant' && day!==lastDay){items.push({kind:'day',text:C().dayLabel(record.timestamp),height:Math.max(28,parseFloat(this.nativeAppearance?.['--rcs-row-time-line-height']) || 28)});lastDay=day;}items.push({kind:'message',chat,record,key:'message:'+record.roomId+':'+record.id,height:this.messageRowHeight(chat,record)});}
-        if(this.hasMore && !hasUncertifiedHidden && this.appliedKey===parametersKey)items.push({kind:'more',key:'more',height:44});
-        const showLoadingMore=Boolean((visibleHits.length && (this.loadingMore || backfillRunning)) || (hasUncertifiedHidden && backfillRunning));
-        if(showLoadingMore){
-          const wm=bs?.watermark>0?C().dayLabel(bs.watermark):'';
-          const footerLabel=this.loadingMore?'Loading more matches…':bs?.rateLimited?'Paused for Reddit’s rate limit…':wm?`Searching older messages (back to ${wm})…`:'Searching older messages…';
-          items.push({kind:'loading-more',key:'loading-more',text:footerLabel,height:this.chatRowHeight()*2+28});
+      if(this.searchingMode() && this.scope!=='people'){const headingPlus=Boolean(bs && (bs.state==='running' || bs.state==='paused') && this.savedTotal>0)?'+':'';if(this.scope==='all')items.push({kind:'heading',text:`Messages · ${this.countKey===parametersKey?this.savedTotal.toLocaleString()+headingPlus:'…'}`,height:32});let lastDay=null;for(const record of visibleHits){const chat=this.cache.get(record.roomId) || {id:record.roomId,name:'Saved conversation'};const day=C().dayKey(record.timestamp);if(this.sort!=='relevant' && day!==lastDay){items.push({kind:'day',text:C().dayLabel(record.timestamp),height:Math.max(28,parseFloat(this.nativeAppearance?.['--rcs-row-time-line-height']) || 28)});lastDay=day;}items.push({kind:'message',chat,record,key:'message:'+record.roomId+':'+record.id,height:this.messageRowHeight(chat,record)});}
+        if(this.hasMore && this.appliedKey===parametersKey)items.push({kind:'more',key:'more',height:44});
+        if(visibleHits.length && (this.loadingMore || backfillRunning)){
+          items.push({kind:'loading-more',key:'loading-more',text:this.backfillFooterLabel(bs),height:this.chatRowHeight()*2+28});
         }}
-      const hideEmptyForPendingCert=Boolean(this.scope!=='people' && hasUncertifiedHidden && backfillRunning);
-      if((this.scope==='people'?!people.length:this.scope==='messages'?!visibleHits.length && !hideEmptyForPendingCert:!people.length && (!this.searchingMode() || (!visibleHits.length && !hideEmptyForPendingCert))) && !(this.searching && !this.cache.size))items.push({kind:'empty',height:200});this.setItems(items);}
+      if((this.scope==='people'?!people.length:this.scope==='messages'?!visibleHits.length:!people.length && (!this.searchingMode() || !visibleHits.length)) && !(this.searching && !this.cache.size))items.push({kind:'empty',height:200});this.setItems(items);}
     time(value,{message=false}={}){const known=Boolean(value) && Number.isFinite(new Date(value).getTime()),el=make('time','row-time',known?(message?C().messageTime(value,{sort:this.sort}):C().compactTime(value)):'');el.title=C().fullTimestamp(known?value:NaN);if(known)el.dateTime=new Date(value).toISOString();return el;}
     avatar(chat,key){const raw=typeof chat.avatar==='string' && /^https:\/\//.test(chat.avatar)?chat.avatar:'';const source=(()=>{if(!raw)return '';try{const u=new URL(raw);if(u.hostname==='i.redd.it' && /^\/snoovatar\/avatars\/[0-9a-z_-]+\.png$/i.test(u.pathname) && !/-headshot\.png$/i.test(u.pathname)){u.pathname=u.pathname.replace(/\.png$/i,'-headshot.png');u.search='';return u.href;}}catch{}return raw;})();if(!source){const el=make('span','avatar initials',String(chat.name || '?').split(/[\s_-]+/).slice(0,2).map(part=>part[0]).join('').toUpperCase());el.setAttribute('aria-hidden','true');return el;}const cached=this.imageCache.get(key);if(cached?.source===source){this.imageCache.delete(key);this.imageCache.set(key,cached);return cached.element;}const snoo=/\/snoovatar\/avatars\/|redditstatic\.com\/avatars\//i.test(source),element=make('img','avatar'+(snoo?' avatar-snoovatar':''));element.alt='';element.width=32;element.height=32;element.loading='lazy';element.referrerPolicy='no-referrer';if(source!==raw)element.addEventListener('error',()=>{if(element.src===source)element.src=raw;},{once:true});element.src=source;this.imageCache.set(key,{source,element});while(this.imageCache.size>160)this.imageCache.delete(this.imageCache.keys().next().value);return element;}
     mediaResized(record){

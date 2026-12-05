@@ -570,6 +570,34 @@ test('lifecycle: minimize keeps backfill running, panel close stops it, Stop/Con
   assert.equal(res.reason,'contract');
 });
 
+test('a committed Reddit match displays while another room is still being checked',async t=>{
+  const owner='@me:reddit.com',now=Date.UTC(2026,10,20,12),first='!first:reddit.com',second='!second:reddit.com';
+  const event=(room,seq,ts,body)=>({event_id:`$${room}_${seq}`,room_id:room,type:'m.room.message',sender:owner,
+    origin_server_ts:ts,seq_id:`m${seq}`,_seq:seq,content:{body}});
+  const homeserver=createFixtureHomeserver({owner,rooms:[
+    {roomId:first,lastSeq:'m2',timestamp:now,events:[event(first,1,now-120_000,'streaming needle'),event(first,2,now,'ordinary message')]},
+    {roomId:second,lastSeq:'m1',timestamp:now-10_000,events:[event(second,1,now-10_000,'another ordinary message')]}
+  ]});
+  const request=homeserver.authedRequest;
+  let unblock,waiting=false;
+  const hold=new Promise(resolve=>{unblock=resolve;});
+  homeserver.authedRequest=async (method,url,params)=>{
+    if(url.includes(encodeURIComponent(second))){waiting=true;await hold;}
+    return request(method,url,params);
+  };
+  const {ui}=mountFullStack(t,{idb:new IDBFactory(),dbName:'bf-stream-first',owner,homeserver});
+  ui.open(false);ui.setScope('messages');ui.setQuery('needle');
+  try{
+    await waitFor(()=>waiting && ui.shadow.querySelector('.message-result')?.textContent.includes('streaming needle'),{timeout:8000});
+    assert.equal(ui.backfillState.state,'running');
+    assert.equal(ui.savedTotal,1);
+    assert.equal(homeserver.eventCalls.length,1);
+    assert.match(ui.status.textContent,/Searching back to/);
+  }finally{unblock();}
+  await waitFor(()=>ui.backfillState?.state==='complete' && !ui.searching,{timeout:8000});
+  assert.equal(ui.savedTotal,1);
+});
+
 test('certified-watermark early stop saves >80% of requests on common queries, preserves exact top-N oracle order, advances on scroll, resumes on rare queries, and disables on oldest sort',async t=>{
   const idb=new IDBFactory(),dbName='bf-cert-'+crypto.randomUUID();
   const owner='@me:reddit.com';
@@ -613,6 +641,13 @@ test('certified-watermark early stop saves >80% of requests on common queries, p
 
   // 2. Scroll down -> raises certified target and advances watermark with 0 refetched pages!
   const callsBeforeScroll=homeserver.eventCalls.length;
+  // The first local page is smaller than the saved batch from Reddit. Scroll through that batch first.
+  while(ui.hasMore){
+    const loaded=ui.savedHits.length;
+    ui.results.scrollTop=ui.totalHeight;
+    ui.results.dispatchEvent(new W.Event('scroll'));
+    await waitFor(()=>!ui.searching && ui.savedHits.length>loaded);
+  }
   ui.results.scrollTop=ui.totalHeight;
   ui.results.dispatchEvent(new W.Event('scroll'));
   await waitFor(()=>homeserver.eventCalls.length>callsBeforeScroll && ui.backfillState?.state==='paused' && !ui.backfillTask && !ui.searching,{timeout:15000});
