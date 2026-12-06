@@ -8,6 +8,7 @@ node_modules/
 /extension/post-model.js
 /extension/native-removal.js
 /extension/worker-settings.js
+/extension/live-subreddit-filters.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

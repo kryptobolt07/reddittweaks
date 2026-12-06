@@ -43,7 +43,12 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/core/rt-runtime.ts', outfile: 'extension/rt-runtime.js', fixture: true },
   { entry: 'src/entries/post-model.ts', outfile: 'extension/post-model.js', fixture: true },
   { entry: 'src/entries/native-removal-main.ts', outfile: 'extension/native-removal.js', fixture: true },
-  { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true }
+  { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
+  {
+    entry: 'src/feeds/live-subreddit-filters.js',
+    outfile: 'extension/live-subreddit-filters.js',
+    fixture: true
+  }
 ]);
 
 /**

@@ -1,4 +1,25 @@
 /* Keep native community feeds and search results in charge of loading and rendering. */
+import {
+  fold,
+  globalSorts,
+  inspectFeedMeta,
+  inspectReloadUrl,
+  inspectSortBar,
+  route,
+  scopeKey,
+  scopePath
+} from './feed-routes';
+import {
+  feedFlair,
+  flairName,
+  nsfwParam,
+  searchParts,
+  searchUrl,
+  setSearchOption,
+  withFlair,
+  withNsfw
+} from './feed-url-filters';
+
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTLiveSubredditFilters) return;
@@ -91,8 +112,7 @@
   const sortReplaced = 'data-rt-community-sort-replaced';
   const sortBoot = 'data-rt-community-sort-boot';
   const sortNative = 'data-rt-community-sort-native';
-  const nsfwParam = 'rt_nsfw',
-    nsfwGlyph = 'nsfw-fill-12';
+  const nsfwGlyph = 'nsfw-fill-12';
   const menuLabel = 'Sort & filter';
   const subParam = 'rt_sub',
     hideParam = 'rt_hide';
@@ -177,7 +197,6 @@
     if (explicit === 'image') return 'image';
     return image ? 'image' : '';
   }
-  const fold = (value) => String(value || '').toLowerCase();
   const postId = (path) =>
     /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(path)?.[1].toLowerCase();
   const historyEntry = () => window.navigation?.currentEntry?.key || location.href;
@@ -218,7 +237,6 @@
     return svg;
   }
 
-  const globalSorts = ['best', 'hot', 'new', 'top', 'rising', 'controversial'];
   const archiveRootAttrs = [
     'data-rt-subreddit-archive',
     'data-rt-subreddit-archive-search',
@@ -234,146 +252,6 @@
   const isArchiveNode = (node) =>
     node?.nodeType === 1 &&
     (node.matches(archiveSelectors) || Boolean(node.querySelector?.(archiveSelectors)));
-
-  function route(url = location) {
-    const home = /^\/(?:(best|hot|new|top|rising|controversial)\/?)?$/i.exec(url.pathname);
-    if (home) return { surface: 'home', global: true, name: 'home', sort: fold(home[1]), kind: 'feed' };
-    const multi =
-      /^\/user\/([a-z0-9_-]{1,20})\/m\/([a-z0-9_-]{1,50})(?:\/(hot|new|top|rising|search))?\/?$/i.exec(
-        url.pathname
-      );
-    if (multi)
-      return {
-        surface: 'custom',
-        owner: multi[1],
-        name: multi[2],
-        sort: fold(multi[3]),
-        kind: fold(multi[3]) === 'search' ? 'search' : 'feed'
-      };
-    const match = /^\/r\/([a-z0-9_]{2,21})(?:\/(best|hot|new|top|rising|controversial|search))?\/?$/i.exec(
-      url.pathname
-    );
-    if (!match) return null;
-    const sub = fold(match[1]),
-      subSort = fold(match[2]);
-    if (sub === 'all' || sub === 'popular') {
-      if (subSort === 'search') return null;
-      return { surface: sub, global: true, name: sub, sort: subSort, kind: 'feed' };
-    }
-    return {
-      surface: 'subreddit',
-      name: match[1],
-      sort: subSort,
-      kind: subSort === 'search' ? 'search' : 'feed'
-    };
-  }
-  const scopePath = (scope) =>
-    scope.owner
-      ? '/user/' + scope.owner + '/m/' + scope.name + '/'
-      : scope.surface === 'home'
-        ? '/'
-        : '/r/' + scope.name + '/';
-  const scopeKey = (scope) =>
-    !scope
-      ? ''
-      : scope.owner
-        ? fold(scopePath(scope))
-        : scope.global
-          ? ':' + scope.surface
-          : fold(scope.name);
-
-  function inspectReloadUrl(reloadUrl, scope) {
-    if (!reloadUrl) return 'unknown';
-    let parsed;
-    try {
-      parsed = new URL(reloadUrl, location.href);
-    } catch {
-      return 'unknown';
-    }
-    const path = fold(parsed.pathname),
-      params = parsed.searchParams;
-    const curator = params.get('curator'),
-      multi = params.get('feedName'),
-      name = params.get('name');
-    const feedParam = fold(params.get('feed'));
-    if (/\/profiles?\//.test(path)) return 'mismatch';
-    const globalPath =
-      /\/(?:feeds\/)?(home|popular|all)(?:[-_](?:feed|more-posts))?(?:\/|$)/.exec(path)?.[1] || '';
-    const globalKind = globalPath || (['home', 'popular', 'all'].includes(feedParam) ? feedParam : '');
-    const isCustom = Boolean(curator || multi || /\/custom-feed\b/.test(path));
-    const isCommunity = Boolean(/\/community-more-posts\b|\/community-feed\b/.test(path));
-    if (scope.owner) {
-      if (name || globalKind || isCommunity) return 'mismatch';
-      if (curator && fold(curator) !== fold(scope.owner)) return 'mismatch';
-      if (multi && fold(multi) !== fold(scope.name)) return 'mismatch';
-      return (curator && multi) || isCustom ? 'match' : 'unknown';
-    }
-    if (scope.global) {
-      if (isCustom) return 'mismatch';
-      if (name) return fold(name) === fold(scope.name) ? 'match' : 'mismatch';
-      if (isCommunity) return 'mismatch';
-      if (globalKind)
-        return globalKind === scope.surface ||
-          (scope.surface === 'home' && globalKind === 'popular' && signedOut())
-          ? 'match'
-          : 'mismatch';
-      return 'unknown';
-    }
-    if (isCustom || globalKind) return 'mismatch';
-    if (name) return fold(name) === fold(scope.name) ? 'match' : 'mismatch';
-    return 'unknown';
-  }
-
-  function inspectFeedMeta(feed, scope) {
-    const feedName = fold(feed.getAttribute('feed-name') || feed.getAttribute('page-type'));
-    if (!feedName) return 'unknown';
-    if (/^profile/.test(feedName)) return 'mismatch';
-    if (['home', 'popular', 'all'].includes(feedName))
-      return scope.surface === feedName || (scope.surface === 'home' && feedName === 'popular' && signedOut())
-        ? 'match'
-        : 'mismatch';
-    if (['custom_feed', 'custom-feed', 'multireddit'].includes(feedName))
-      return scope.owner ? 'match' : 'mismatch';
-    if (['subreddit', 'community'].includes(feedName))
-      return scope.surface === 'subreddit' ? 'match' : 'mismatch';
-    return 'unknown';
-  }
-
-  function inspectSortBar(main, scope, url, links) {
-    const dropDown = main.querySelector(
-      'shreddit-sort-dropdown[sort-event="feed-sort-change"]:not([hidden])'
-    );
-    if (!dropDown) return 'unknown';
-    let matched = 0,
-      foreign = 0;
-    for (const link of dropDown.querySelectorAll('a[href],rpl-menu-item[href]')) {
-      const hrefNow = link.getAttribute('href');
-      const patched = links?.get(link);
-      const href = patched?.applied === hrefNow ? patched.original : hrefNow;
-      let parsed;
-      try {
-        parsed = new URL(href, url);
-      } catch {
-        continue;
-      }
-      if (parsed.origin !== url.origin) continue;
-      const target = route(parsed);
-      if (!target) {
-        if (/^\/user\/[^/]+\/?$/i.test(parsed.pathname)) foreign++;
-        continue;
-      }
-      if (target.kind === 'feed' && scopeKey(target) === scopeKey(scope)) matched++;
-      else foreign++;
-    }
-    if (matched) return 'match';
-    if (foreign) return 'mismatch';
-    return 'unknown';
-  }
-
-  function flairName(value) {
-    const label = String(value || '').trim();
-    return label.length <= 100 && !/[\u0000-\u001f]/.test(label) ? label : '';
-  }
 
   const flairTones = ['text-global-white', 'text-global-black', 'text-secondary'];
   const flairImages = new Set([
@@ -443,92 +321,10 @@
     return pill;
   }
 
-  function feedFlair(url) {
-    const text = url.searchParams.get('f') || '';
-    const quoted = /^flair_name:("(?:[^"\\]|\\.)*")$/i.exec(text);
-    if (!quoted) return '';
-    try {
-      return flairName(JSON.parse(quoted[1]));
-    } catch {
-      return '';
-    }
-  }
-
   function cardFlair(node) {
     const link = node.querySelector('a[href*="flair_name"]');
     const label = link && feedFlair(new URL(link.href));
     return label || flairName((node.querySelector('.flair-content') || node).textContent);
-  }
-
-  function searchParts(url) {
-    let query = (url.searchParams.get('q') || '').trim(),
-      flair = '';
-    const match = /(?:^|\s)flair:("(?:[^"\\]|\\.)*")$/i.exec(query);
-    if (match) {
-      try {
-        flair = flairName(JSON.parse(match[1]));
-        if (flair) query = query.slice(0, match.index).trim();
-      } catch {}
-    }
-    const nsfw = /(?:^|\s)nsfw:yes$/i.exec(query);
-    return { query: nsfw ? query.slice(0, nsfw.index).trim() : query, flair, nsfw: Boolean(nsfw) };
-  }
-
-  function setSearchParts(url, scope, { query, flair, nsfw }) {
-    url.searchParams.set(
-      'q',
-      [
-        query || (scope.owner ? '' : 'subreddit:' + scope.name),
-        nsfw ? 'nsfw:yes' : '',
-        flair ? 'flair:' + JSON.stringify(flair) : ''
-      ]
-        .filter(Boolean)
-        .join(' ')
-    );
-  }
-
-  function withNsfw(url, enabled) {
-    const next = new URL(url),
-      scope = route(next);
-    if (scope?.global) return next;
-    if (scope?.kind === 'feed') {
-      if (enabled) next.searchParams.set(nsfwParam, '1');
-      else next.searchParams.delete(nsfwParam);
-    } else if (scope) setSearchParts(next, scope, { ...searchParts(next), nsfw: enabled });
-    return next;
-  }
-
-  function withFlair(url, label) {
-    const next = new URL(url);
-    const value = flairName(label);
-    const scope = route(next);
-    if (!scope || scope.global) return next;
-    if (scope.kind === 'feed') {
-      if (value) next.searchParams.set('f', 'flair_name:' + JSON.stringify(value));
-      else next.searchParams.delete('f');
-    } else {
-      setSearchParts(next, scope, { ...searchParts(next), flair: value });
-    }
-    return next;
-  }
-
-  function setSearchOption(url, key, value) {
-    const next = new URL(url);
-    next.searchParams.set(key, value);
-    for (const name of ['iId', 'cId', 'cursor', 'after', 'before']) next.searchParams.delete(name);
-    return next;
-  }
-
-  function searchUrl(url, subreddit) {
-    const source = route(url);
-    if (source?.kind === 'search') return url;
-    const result = new URL((source?.owner ? scopePath(source) : '/r/' + subreddit + '/') + 'search/', url);
-    result.searchParams.set('q', source?.owner ? '' : 'subreddit:' + subreddit);
-    result.searchParams.set('type', 'posts');
-    result.searchParams.set('sort', 'new');
-    const flair = feedFlair(url);
-    const scoped = flair ? withFlair(result, flair) : result;
-    return url.searchParams.get(nsfwParam) === '1' ? withNsfw(scoped, true) : scoped;
   }
 
   function navigate(url) {
@@ -1475,12 +1271,17 @@
       }
       // Native SPA changes the URL before replacing its outgoing feed.
       if (feed) {
-        const reloadVerdict = inspectReloadUrl(feed.getAttribute('reload-url'), scope);
+        const reloadVerdict = inspectReloadUrl(
+          feed.getAttribute('reload-url'),
+          scope,
+          location.href,
+          signedOut
+        );
         if (reloadVerdict === 'mismatch') {
           this.giveUp();
           return;
         }
-        const metaVerdict = inspectFeedMeta(feed, scope);
+        const metaVerdict = inspectFeedMeta(feed, scope, signedOut);
         if (metaVerdict === 'mismatch') {
           this.giveUp();
           return;

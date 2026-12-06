@@ -1,3 +1,4 @@
+const { importSource } = require('./helpers/import-source.cjs');
 const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
@@ -123,8 +124,9 @@ test('live post-type and flair changes recheck the owning post and reveal its se
   assert.equal(second.nextElementSibling.hasAttribute(stop), false);
   assert.equal(refreshes, 0);
 });
-test('only supported live feed and search routes qualify', (t) => {
-  const { api, W } = setup(t);
+test('only supported live feed and search routes qualify', async () => {
+  const { route } = await importSource('src/feeds/feed-routes.ts');
+  const base = 'https://www.reddit.com';
   for (const path of [
     '/r/all/search/',
     '/r/popular/search/',
@@ -133,7 +135,7 @@ test('only supported live feed and search routes qualify', (t) => {
     '/user/Example/',
     '/r/Example/wiki/'
   ])
-    assert.equal(api.route(new W.URL(path, W.location)), null, path);
+    assert.equal(route(new URL(path, base)), null, path);
   for (const [path, surface, sort] of [
     ['/', 'home', ''],
     ['/best/', 'home', 'best'],
@@ -146,13 +148,13 @@ test('only supported live feed and search routes qualify', (t) => {
     ['/r/all/', 'all', ''],
     ['/r/all/new/', 'all', 'new']
   ]) {
-    const parsed = api.route(new W.URL(path, W.location));
+    const parsed = route(new URL(path, base));
     assert.deepEqual({ ...parsed }, { surface, global: true, name: surface, sort, kind: 'feed' }, path);
   }
-  const subFeed = api.route(new W.URL('/r/Example/top/', W.location));
+  const subFeed = route(new URL('/r/Example/top/', base));
   assert.equal(subFeed.kind, 'feed');
   assert.equal(Boolean(subFeed.global), false);
-  const subSearch = api.route(new W.URL('/r/Example/search/', W.location));
+  const subSearch = route(new URL('/r/Example/search/', base));
   assert.equal(subSearch.kind, 'search');
   assert.equal(Boolean(subSearch.global), false);
 });
@@ -450,25 +452,26 @@ test('Back and DOM replacements read the URL and never leave duplicate controls 
   controller.setEnabled(false);
   assert.equal(D.querySelectorAll('[' + stop + '],[data-rt-ui=community-filters]').length, 0);
 });
-test('native flair feed and search destinations preserve independent filters and quote exact flair', (t) => {
-  const { api, W } = setup(t);
-  const feedUrl = api.withFlair(new W.URL('/r/Example/new/?rt_type=image&t=week', W.location), 'News & Q&A');
+test('native flair feed and search destinations preserve independent filters and quote exact flair', async () => {
+  const { searchUrl, withFlair } = await importSource('src/feeds/feed-url-filters.ts');
+  const base = 'https://www.reddit.com';
+  const feedUrl = withFlair(new URL('/r/Example/new/?rt_type=image&t=week', base), 'News & Q&A');
   assert.equal(feedUrl.pathname, '/r/Example/new/');
   assert.equal(feedUrl.searchParams.get('f'), 'flair_name:"News & Q&A"');
   assert.equal(feedUrl.searchParams.get('rt_type'), 'image');
-  const search = api.searchUrl(new W.URL('/r/Example/?f=flair_name%3A%22News%22', W.location), 'Example');
+  const search = searchUrl(new URL('/r/Example/?f=flair_name%3A%22News%22', base), 'Example');
   assert.equal(search.searchParams.get('q'), 'subreddit:Example flair:"News"');
   assert.equal(search.searchParams.get('type'), 'posts');
   assert.equal(search.searchParams.get('sort'), 'new');
-  const typed = api.withFlair(
-    new W.URL('/r/Example/search/?q=words+flair%3A%22News%22&t=week&sort=top&type=media', W.location),
+  const typed = withFlair(
+    new URL('/r/Example/search/?q=words+flair%3A%22News%22&t=week&sort=top&type=media', base),
     'Q&A'
   );
   assert.equal(typed.searchParams.get('q'), 'words flair:"Q&A"');
   assert.equal(typed.searchParams.get('t'), 'week');
   assert.equal(typed.searchParams.get('sort'), 'top');
   assert.equal(typed.searchParams.get('type'), 'media');
-  assert.equal(api.withFlair(typed, '').searchParams.get('q'), 'words');
+  assert.equal(withFlair(typed, '').searchParams.get('q'), 'words');
 });
 test('empty Enter opens scoped community search while typed, unscoped, and composing inputs retain native behavior', (t) => {
   const { W, D, targets } = setup(t);

@@ -9,4 +9,4 @@ import '../../extension/text-select.js';
 import '../../extension/feed-filters.js';
 import '../../extension/feed-sheet.js';
 import '../../extension/mobile-home-header.js';
-import '../../extension/live-subreddit-filters.js';
+import '../feeds/live-subreddit-filters.js';
