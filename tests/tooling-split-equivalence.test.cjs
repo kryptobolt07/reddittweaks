@@ -248,3 +248,32 @@ test('split equivalence keeps boot statements in the entry unless the config all
   const relaxed = await run(files, { statementsInEntry: false });
   assert.deepEqual(relaxed.errors, []);
 });
+
+test('split equivalence reads esbuild shadow renames back as the written name', async () => {
+  const { checkSplit } = await loadChecker();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-split-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'src/a.js'),
+      '(() => {\n  const shown = (x) => x > 0;\n  class A {\n    pick(list) {\n      const shown = list.filter((x) => x);\n      return shown;\n    }\n  }\n  globalThis.A = A;\n})();\n'
+    );
+    git('add', '.');
+    git('commit', '-qm', 'original');
+    fs.writeFileSync(path.join(root, 'src/a-helpers.ts'), 'export const shown = (x: number) => x > 0;\n');
+    fs.writeFileSync(
+      path.join(root, 'src/a.ts'),
+      '(() => {\n  class A {\n    pick(list: number[]) {\n      const shown = list.filter((x) => x);\n      return shown;\n    }\n  }\n  globalThis.A = A;\n})();\n'
+    );
+    const config = { base: 'HEAD', original: 'src/a.js', entry: 'src/a.ts', files: ['src/a-*.ts'] };
+    fs.writeFileSync(path.join(root, 'split.json'), JSON.stringify(config));
+    const { errors } = await checkSplit(path.join(root, 'split.json'), root);
+    assert.deepEqual(errors, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
