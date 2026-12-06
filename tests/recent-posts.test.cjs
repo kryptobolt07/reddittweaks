@@ -38,10 +38,12 @@ test('nothing for another account’s list, a signed-out page, an empty list or 
  const gone=page(t,{answer:async()=>{await tick(2);gone.D.querySelector('shreddit-app').setAttribute('logged-in-user-id','t2_next');return answer();}});await tick(30);assert.equal(gone.list(),'a b c','the account changed meanwhile');
 });
 test('Reddit drawing its list again, or a post Reddit now lists itself, keeps one copy of each; an unchanged list is left alone',async t=>{
- const s=page(t,{answer:()=>({ok:true,since:0,opened:{},items:[item('n1',9),item('n2',8)]})});await tick(40);assert.equal(s.list(),'*n1 *n2 a b c');
- const first=s.el().querySelector('[data-rt-ui]');s.r.sync();await tick(30);assert.equal(s.el().querySelector('[data-rt-ui]'),first,'not drawn again');
- s.el().querySelector('[slot=posts]').innerHTML=['n1','a','b'].map(native).join('');await tick(60);assert.equal(s.list(),'*n2 n1 a b');
- s.D.querySelector('aside').innerHTML=widget(['x','y']);await tick(60);assert.equal(s.list(),'*n1 *n2 x y','a new page’s list');
+ let rows=[item('n1',9),item('n2',8)];
+ const s=page(t,{answer:()=>({ok:true,since:0,opened:{},items:rows})});await tick(40);assert.equal(s.list(),'*n1 *n2 a b c');assert.equal(s.sent.length,1,'own rules do not re-trigger sync');
+ const first=s.el().querySelector('[data-rt-ui]');s.r.sync();await tick(40);assert.equal(s.el().querySelector('[data-rt-ui]'),first,'not drawn again');assert.equal(s.sent.length,2);
+ rows=[item('n3',10)];s.r.sync();await tick(40);assert.equal(s.list(),'*n3 a b c');assert.equal(s.sent.length,3,'replacing own rows does not re-trigger sync');
+ rows=[item('n1',9),item('n2',8)];s.el().querySelector('[slot=posts]').innerHTML=['n1','a','b'].map(native).join('');await tick(60);assert.equal(s.list(),'*n2 n1 a b');assert.equal(s.sent.length,4);
+ s.D.querySelector('aside').innerHTML=widget(['x','y']);await tick(60);assert.equal(s.list(),'*n1 *n2 x y','a new page’s list');assert.equal(s.sent.length,5);
 });
 test('Reddit’s Clear takes ours with it, once Reddit’s own list is empty; pressing anything else does not',async t=>{
  const s=page(t,{answer:m=>m.action==='recent'?{ok:true,since:0,opened:{},items:[item('n1',9)]}:{ok:true}});const el=s.el();el.attachShadow({mode:'open'}).innerHTML='<aside><button>Clear</button><slot name="posts"></slot></aside>';await tick(40);

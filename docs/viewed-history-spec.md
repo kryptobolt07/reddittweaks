@@ -100,3 +100,7 @@ Recent Posts reads from an account-scoped index of actual NSFW visits. Upgrading
 ## Saved History paging (2026-12-06)
 
 The extended History tab reads up to 25 matching saved records per IndexedDB cursor page. It retains Reddit’s native recent order, reads the view times for those IDs on the first page, and continues as the reader approaches the tail. The date and type filters apply before a page is sent to the tab. Explicit List → History search and the separate Recent Posts module keep their existing entry points.
+
+## Recent Posts observer guard (2026-12-06)
+
+`recent-posts.js` ignores its own injected `hr[data-rt-ui="recent-rule"]` separators and self-stripped rows in `RTCore.observer` callbacks, and clears its Clear-button timer on completion or teardown, so rendering or updating the widget never triggers a duplicate `recent` IPC.

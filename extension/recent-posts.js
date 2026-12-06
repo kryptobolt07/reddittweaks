@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTRecentPosts) return;
-  const M = globalThis.RTPostModel, SHOWN = 5, OURS = '[data-rt-ui="recent-post"]';
+  const M = globalThis.RTPostModel, SHOWN = 5, OURS = '[data-rt-ui="recent-post"]', OUR_UI = '[data-rt-ui="recent-post"], [data-rt-ui="recent-rule"]';
   const ownerOK = value => /^t2_[a-z0-9]{1,13}$/i.test(value || '');
   const signedIn = doc => {
     const app = doc.querySelector('shreddit-app'), owner = app?.getAttribute('logged-in-user-id') || '';
@@ -47,7 +47,7 @@
 
   class Recent {
     constructor({ doc = document, send = message => Promise.resolve(globalThis.chrome?.runtime?.id ? chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message }) : null).catch(() => null), observe = true } = {}) {
-      this.doc = doc; this.send = send; this.on = false; this.dead = false; this.runs = new WeakMap(); this.unsubs = []; this.clearing = null;
+      this.doc = doc; this.send = send; this.on = false; this.dead = false; this.runs = new WeakMap(); this.stripped = new WeakSet(); this.unsubs = []; this.clearing = null; this.clearTimer = 0;
       this.onClick = event => this.noticeClear(event);
       this.onShow = event => { if (event.persisted) this.sync(); };
       this.observe = observe;
@@ -61,7 +61,7 @@
       this.doc.defaultView.addEventListener('pageshow', this.onShow);
       // Reddit draws the list again with each page and after changes to it.
       if (this.observe && globalThis.RTCore?.observer) this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => {
-        if (added.some(node => node.localName === 'recent-posts' || node.querySelector?.('recent-posts') || node.closest?.('recent-posts') && !node.closest(OURS)) || removed.some(node => node.matches?.(OURS) || node.querySelector?.(OURS))) this.sync();
+        if (added.some(node => node.localName === 'recent-posts' || node.querySelector?.('recent-posts') || node.closest?.('recent-posts') && !node.closest(OUR_UI)) || removed.some(node => !this.stripped.has(node) && (node.matches?.(OURS) || node.querySelector?.(OURS)))) this.sync();
         if (this.clearing) this.checkCleared();
       }));
       this.sync();
@@ -69,6 +69,7 @@
     sync() { if (this.on && !this.dead) for (const el of this.doc.querySelectorAll('recent-posts')) this.render(el); }
     strip(el) {
       for (const row of el.querySelectorAll(OURS)) {
+        this.stripped.add(row);
         if (row.nextElementSibling?.matches('hr[data-rt-ui="recent-rule"]')) row.nextElementSibling.remove();
         row.remove();
       }
@@ -112,7 +113,8 @@
       const path = event.composedPath(), el = path.find(node => node?.localName === 'recent-posts');
       if (!el || !path.some(node => node?.localName === 'button' && node.getRootNode() === el.shadowRoot)) return;
       this.clearing = { el, owner: signedIn(this.doc), path: location.pathname, until: Date.now() + 15000 };
-      setTimeout(() => this.checkCleared(), 600);
+      clearTimeout(this.clearTimer);
+      this.clearTimer = setTimeout(() => { this.clearTimer = 0; this.checkCleared(); }, 600);
     }
     checkCleared() {
       const c = this.clearing;
@@ -121,6 +123,8 @@
       const slot = slotOf(c.el);
       if (c.el.isConnected && slot && rowsOf(slot).length) return;
       this.clearing = null;
+      clearTimeout(this.clearTimer);
+      this.clearTimer = 0;
       this.strip(c.el);
       if (c.owner) this.send({ action: 'recent-cleared', owner: c.owner });
     }
@@ -129,6 +133,8 @@
       this.doc.defaultView?.removeEventListener('pageshow', this.onShow);
       for (const off of this.unsubs.splice(0)) off();
       this.clearing = null;
+      clearTimeout(this.clearTimer);
+      this.clearTimer = 0;
       for (const el of this.doc.querySelectorAll('recent-posts')) { this.runs.delete(el); this.strip(el); }
     }
     destroy() { this.dead = true; this.on = false; this.stop(); }
