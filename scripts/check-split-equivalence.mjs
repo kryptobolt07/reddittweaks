@@ -46,7 +46,7 @@ const CONFIG_DIR = path.join(ROOT, 'scripts', 'split-equivalence');
  *   base: string, original: string, entry: string, files: string[],
  *   aliases?: string[], allow?: AllowEntry[], statementsInEntry?: boolean
  * }} SplitConfig
- * @typedef {{ name: string, kind: UnitKind, tokens: string, file: string, start: number, ordered?: boolean }} Unit
+ * @typedef {{ name: string, kind: UnitKind, tokens: string, file: string, start: number, ordered?: boolean, owner?: string }} Unit
  */
 
 const RUNTIME_GLOBALS = new Set([
@@ -369,19 +369,20 @@ function propertyUnit(/** @type {any} */ node, /** @type {string} */ code, /** @
 function splitUnits(program, code, file, aliases) {
   /** @type {Unit[]} */
   const units = [];
-  /** @param {any[]} statements @param {boolean} moduleLevel */
-  const level = (statements, moduleLevel) => {
-    units.push(...statementUnits(statements, code, file, aliases));
+  /** @param {any[]} statements @param {boolean} moduleLevel @param {string} [owner] module-level function */
+  const level = (statements, moduleLevel, owner) => {
+    for (const unit of statementUnits(statements, code, file, aliases)) units.push(owner ? { ...unit, owner } : unit);
     for (const raw of statements) {
       const statement =
         raw.type === 'ExportNamedDeclaration' || raw.type === 'ExportDefaultDeclaration' ? raw.declaration : raw;
       if (!statement) continue;
       if (statement.type === 'FunctionDeclaration') {
-        if (moduleLevel) level(statement.body.body, false);
+        if (moduleLevel) level(statement.body.body, false, statement.id.name);
       }
       else if (statement.type === 'ClassDeclaration') units.push(...classUnits(statement, code, file, aliases));
       else if (statement.type === 'VariableDeclaration') {
-        for (const declarator of statement.declarations) value(declarator.init, moduleLevel);
+        for (const declarator of statement.declarations)
+          value(declarator.init, moduleLevel, declarator.id.type === 'Identifier' ? declarator.id.name : undefined);
       } else if (statement.type === 'ExpressionStatement') {
         const expression = statement.expression;
         const callee = expression.type === 'CallExpression' ? expression.callee : null;
@@ -391,8 +392,8 @@ function splitUnits(program, code, file, aliases) {
       }
     }
   };
-  /** @param {any} node @param {boolean} moduleLevel */
-  const value = (node, moduleLevel) => {
+  /** @param {any} node @param {boolean} moduleLevel @param {string} [owner] */
+  const value = (node, moduleLevel, owner) => {
     while (node && (node.type === 'TSAsExpression' || node.type === 'ParenthesizedExpression')) node = node.expression;
     if (!node) return;
     if (node.type === 'ObjectExpression') {
@@ -406,7 +407,7 @@ function splitUnits(program, code, file, aliases) {
       (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') &&
       node.body.type === 'BlockStatement'
     )
-      level(node.body.body, false);
+      level(node.body.body, false, owner);
   };
   level(program.body, true);
   return units;
@@ -460,6 +461,34 @@ function moduleSideEffects(program, code) {
     problems.push(`top-level ${statement.type}: ${code.slice(statement.start, statement.start + 60)}`);
   }
   return problems;
+}
+
+/**
+ * Bare `name();` calls at the entry's top levels, by position; a name called more than once is left out.
+ * @param {any} program
+ */
+function installCalls(program) {
+  /** @type {Map<string, number>} */
+  const calls = new Map();
+  const repeated = new Set();
+  /** @param {any[]} statements */
+  const scan = (statements) => {
+    for (const statement of statements) {
+      const expression = statement.type === 'ExpressionStatement' ? statement.expression : null;
+      if (expression?.type !== 'CallExpression') continue;
+      if (expression.callee.type === 'Identifier') {
+        if (calls.has(expression.callee.name)) repeated.add(expression.callee.name);
+        calls.set(expression.callee.name, statement.start);
+      } else if (
+        (expression.callee.type === 'ArrowFunctionExpression' || expression.callee.type === 'FunctionExpression') &&
+        expression.callee.body.type === 'BlockStatement'
+      )
+        scan(expression.callee.body.body);
+    }
+  };
+  scan(program.body);
+  for (const name of repeated) calls.delete(name);
+  return calls;
 }
 
 /** @param {string} a @param {string} b */
@@ -537,6 +566,8 @@ export async function checkSplit(configPath, root = ROOT) {
   const files = [...new Set([config.entry, ...config.files.flatMap((pattern) => expandFiles(pattern, root))])];
   /** @type {Unit[]} */
   const split = [];
+  /** @type {Map<string, number>} */
+  let entryCalls = new Map();
   /** @type {Array<[string, number]>} */
   const lineCounts = [];
   for (const file of files) {
@@ -552,6 +583,7 @@ export async function checkSplit(configPath, root = ROOT) {
     sourceWords = wordsOf(source);
     const program = parse(code);
     split.push(...splitUnits(program, code, file, aliases));
+    if (file === config.entry) entryCalls = installCalls(program);
     if (file !== config.entry) for (const problem of moduleSideEffects(program, code)) errors.push(`${file}: ${problem}`);
   }
 
@@ -578,15 +610,19 @@ export async function checkSplit(configPath, root = ROOT) {
   };
   const allow = new Map((config.allow ?? []).map((entry) => [`${entry.kind}\u0000${entry.name}`, entry]));
   const usedAllow = new Set();
-  /** @type {Map<string, Array<[number, number]>>} */
+  /** @type {Map<string, number[][]>} */
   const orderedMatches = new Map();
   for (const [index, unit] of original.entries()) {
     const match = take(unit);
     if (match) {
       if (unit.ordered) {
-        const matches = orderedMatches.get(match.file) ?? [];
-        matches.push([match.start, index]);
-        orderedMatches.set(match.file, matches);
+        // Code inside a module-level function the entry calls once runs where that call stands.
+        const call = match.owner && match.file !== config.entry ? entryCalls.get(match.owner) : undefined;
+        const at = match.file === config.entry ? [match.start, 0] : call !== undefined ? [call, match.start] : null;
+        const key = at ? config.entry : match.file;
+        const matches = orderedMatches.get(key) ?? [];
+        matches.push(at ? [at[0], at[1], index] : [match.start, 0, index]);
+        orderedMatches.set(key, matches);
       }
       continue;
     }
@@ -609,10 +645,10 @@ export async function checkSplit(configPath, root = ROOT) {
   for (const key of allow.keys())
     if (!usedAllow.has(key)) errors.push(`stale allow entry ${key.replace('\u0000', ' ')}`);
   for (const [file, matches] of orderedMatches) {
-    matches.sort((a, b) => a[0] - b[0]);
+    matches.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     for (let i = 1; i < matches.length; i += 1)
-      if (matches[i][1] < matches[i - 1][1]) {
-        const unit = original[matches[i][1]];
+      if (matches[i][2] < matches[i - 1][2]) {
+        const unit = original[matches[i][2]];
         errors.push(`${file}: order changed — ${unit.kind} ${unit.name.slice(0, 60)} now runs before earlier code`);
         break;
       }
