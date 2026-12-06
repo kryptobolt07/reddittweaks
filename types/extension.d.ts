@@ -315,6 +315,7 @@ interface RTCore {
   }>;
   readonly observer: Readonly<{
     subscribe(fn: (batch: RTObserverBatch) => void): () => void;
+    subscribeRecords(fn: (records: MutationRecord[]) => void): () => void;
     watchSelector(selector: string, options?: RTWatchSelectorOptions): () => void;
   }>;
   readonly routes: Readonly<{

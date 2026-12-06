@@ -236,12 +236,16 @@ test('RTCore.observer pools a single MutationObserver lazily, batches per frame,
     onRemove: (el) => removedIds.push(el.id)
   });
   assert.deepEqual(addedIds, ['i0'], 'existing elements delivered synchronously');
+  const nativeRecords = [];
+  const offRecords = core.observer.subscribeRecords((records) => nativeRecords.push(...records));
 
   const n1 = D.createElement('div');
   n1.className = 'wrap';
   n1.innerHTML = '<div class="item" id="i1"></div>';
   D.body.append(n1);
   await settle();
+  assert.ok(nativeRecords.some((record) => record.target === D.body && record.addedNodes[0] === n1));
+  assert.deepEqual(addedIds, ['i0'], 'frame subscriber has not flushed yet');
   flushRaf();
   assert.deepEqual(addedIds, ['i0', 'i1']);
 
@@ -257,6 +261,8 @@ test('RTCore.observer pools a single MutationObserver lazily, batches per frame,
   assert.deepEqual(addedIds, ['i0', 'i1', 'i1']);
 
   off1();
+  assert.equal(disconnects, 0, 'native delivery still owns the shared observer');
+  offRecords();
   const n2 = D.createElement('div');
   n2.className = 'item';
   n2.id = 'i2';

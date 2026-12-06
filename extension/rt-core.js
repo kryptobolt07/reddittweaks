@@ -217,6 +217,8 @@
 
   // Pooled MutationObserver hub with per-frame batching.
   const observerSubscribers = new Set();
+  /** @type {Set<(records: MutationRecord[]) => void>} */
+  const recordSubscribers = new Set();
   const pendingAdded = new Set();
   const pendingRemoved = new Set();
   let rootObserver = null;
@@ -256,6 +258,16 @@
     if (rootObserver || typeof MutationObserver !== 'function') return;
     const target = document;
     rootObserver = new MutationObserver((records) => {
+      // Deliver native records during the mutation checkpoint. These consumers pace
+      // continuations or need the parent of a detached node.
+      for (const fn of [...recordSubscribers]) {
+        if (recordSubscribers.has(fn)) {
+          try {
+            fn(records);
+          } catch {}
+        }
+      }
+      if (!observerSubscribers.size && !routeSubscribers.size) return;
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (node.nodeType === 1) {
@@ -276,7 +288,7 @@
   }
 
   function teardownRootObserverIfIdle() {
-    if (observerSubscribers.size || routeSubscribers.size) return;
+    if (observerSubscribers.size || routeSubscribers.size || recordSubscribers.size) return;
     if (rootObserver) {
       rootObserver.disconnect();
       rootObserver = null;
@@ -299,6 +311,19 @@
     ensureRootObserver();
     return () => {
       observerSubscribers.delete(fn);
+      teardownRootObserverIfIdle();
+    };
+  }
+
+  /**
+   * @param {(records: MutationRecord[]) => void} fn
+   * @returns {() => void}
+   */
+  function subscribeRecords(fn) {
+    recordSubscribers.add(fn);
+    ensureRootObserver();
+    return () => {
+      recordSubscribers.delete(fn);
       teardownRootObserverIfIdle();
     };
   }
@@ -350,6 +375,7 @@
 
   const observer = Object.freeze({
     subscribe: subscribeObserver,
+    subscribeRecords,
     watchSelector
   });
 

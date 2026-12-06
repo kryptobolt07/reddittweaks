@@ -23,7 +23,7 @@ Giveaway hosts pick random winners from a post's commenters with Reddit Raffler 
 | P9 | Randomness | Server-side | `crypto.getRandomValues`, unbiased (rejection sampling), Fisher–Yates order |
 | P10 | Works on very large threads | Reddit API through their server | **Yes**: the same requests Reddit's own client makes (comments partial + "more comments" chain) until the chain ends, from any page |
 
-**Loading.** The raffle bundle loads when Raffles is enabled and a native post overflow menu is present. Disabled pages have no raffle menu observer or provider lookup.
+**Loading.** The raffle bundle loads when Raffles is enabled and a native post overflow menu is present. The controller shares the document observer for active menus and releases its subscription on disable. Disabled pages have no raffle menu observer or provider lookup.
 
 ## 3. Behaviour
 

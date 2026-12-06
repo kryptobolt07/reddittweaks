@@ -3,6 +3,7 @@
    place of the feed. Moderators read the community's Unmoderated queue (exact); everyone else reads the newest posts
    of the last 7 days from Arctic Shift and asks Reddit for their current state. The feed menu turns it on and off
    (RTUnapprovedFilter.setActive); without a menu, moderators get a standalone button next to Reddit's sort. Read-only. */
+import { watchDocumentChildren } from '../core/document-observer';
 import { moderationCommunity } from './page-tool-policy';
 
 (() => {
@@ -130,12 +131,11 @@ import { moderationCommunity } from './page-tool-policy';
       this.button = null;
       this.generation = 0;
       this.observeEnabled = Boolean(observe);
-      this.observing = false;
       primary = this;
       this.onRoute = () => this.sync();
       const useCoreSettings = readSettings === defaultSettings && Boolean(globalThis.RTCore?.settings);
       if (observe) {
-        this.observer = new MutationObserver((records) => {
+        this.onRecords = (records) => {
           if (globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) return;
           if (!this.queued) {
             this.queued = true;
@@ -144,7 +144,7 @@ import { moderationCommunity } from './page-tool-policy';
               this.sync();
             });
           }
-        });
+        };
         addEventListener('popstate', this.onRoute);
         document.addEventListener('reddit:route', this.onRoute);
         window.navigation?.addEventListener?.('currententrychange', this.onRoute);
@@ -187,19 +187,26 @@ import { moderationCommunity } from './page-tool-policy';
       this.archiveOn = settings.archiveDiscovery === true;
       this.sync();
     }
-    updateObserver(active) {
-      if (!this.observer) return;
-      if (active && !this.observing) {
-        this.observer.observe(document.documentElement, {
-          childList: true,
-          subtree: true,
+    updateObserver(active, app = null) {
+      if (!this.onRecords) return;
+      if (!active) {
+        this.stopWatching?.();
+        this.stopWatching = undefined;
+        this.identityObserver?.disconnect();
+        this.identityObserver = undefined;
+        this.observedApp = null;
+        return;
+      }
+      this.stopWatching ||= watchDocumentChildren(this.onRecords);
+      if (this.observedApp === app) return;
+      this.identityObserver?.disconnect();
+      this.observedApp = app;
+      if (app) {
+        this.identityObserver ||= new MutationObserver(this.onRecords);
+        this.identityObserver.observe(app, {
           attributes: true,
           attributeFilter: ['user-logged-in', 'logged-in-user-id']
         });
-        this.observing = true;
-      } else if (!active && this.observing) {
-        this.observer.disconnect();
-        this.observing = false;
       }
     }
     // A failed settings read keeps the default and retries with backoff, instead of disabling the filter for the page.
@@ -245,8 +252,7 @@ import { moderationCommunity } from './page-tool-policy';
       this.listeners.clear();
       if (primary === this) primary = null;
     }
-    syncOwner() {
-      const app = document.querySelector('shreddit-app');
+    syncOwner(app = document.querySelector('shreddit-app')) {
       const owner =
         (app?.getAttribute('logged-in-user-id') || '') + '|' + (app?.getAttribute('user-logged-in') || '');
       if (owner === this.owner) return;
@@ -382,7 +388,8 @@ import { moderationCommunity } from './page-tool-policy';
     }
     sync() {
       if (this.dead) return;
-      this.syncOwner();
+      const app = document.querySelector('shreddit-app');
+      this.syncOwner(app);
       const name = this.enabled ? feedRoute() : null;
       if (!name) {
         if (!this.enabled) this.status.clear();
@@ -397,7 +404,7 @@ import { moderationCommunity } from './page-tool-policy';
       const active = requested();
       const menuOn = this.menuActive();
       // Only observe subreddit DOM mutations when maintaining the standalone button or the mounted unapproved list.
-      this.updateObserver(Boolean(active || (source === 'modqueue' && !menuOn)));
+      this.updateObserver(Boolean(active || (source === 'modqueue' && !menuOn)), app);
       // The standalone button is for moderators only, and only while no feed menu offers the filter (B2).
       if (source === 'modqueue' && !menuOn) this.ensureButton(name);
       else this.removeButton();

@@ -1,6 +1,7 @@
 /* Raffles from a post's ⋯ menu (docs/raffle-spec.md). The menu item sits in the menu's own action slot
    (devvit-context-actions), measured identical to Reddit's items; the dialog uses Reddit's rpl-modal-card.
    Read-only: comments and account facts are read through the page bridge; nothing is posted or stored. */
+import { watchDocumentChildren } from '../core/document-observer';
 import { bridgeRead } from './page-tool-request';
 
 (() => {
@@ -246,7 +247,7 @@ import { bridgeRead } from './page-tool-request';
       this.dead = false;
       this.dialog = null;
       if (observe) {
-        this.observer = new MutationObserver((records) => {
+        this.onRecords = (records) => {
           if (!this.enabled) return;
           const menus = new Set();
           let portalChanged = false;
@@ -263,7 +264,7 @@ import { bridgeRead } from './page-tool-request';
           }
           for (const menu of menus) this.syncMenu(menu);
           if (menus.size || portalChanged) this.dedupe();
-        });
+        };
         this.onSettings = (changes, area) => {
           if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
         };
@@ -329,8 +330,11 @@ import { bridgeRead } from './page-tool-request';
       const action = enabled ? 'addEventListener' : 'removeEventListener';
       for (const type of ['pointerdown', 'keydown']) document[action](type, this.onPress, true);
       for (const type of ['pointerover', 'focusin']) document[action](type, this.onNear, true);
-      if (enabled) this.observer?.observe(document, { childList: true, subtree: true });
-      else this.observer?.disconnect();
+      if (enabled && this.onRecords) this.stopWatching ||= watchDocumentChildren(this.onRecords);
+      else {
+        this.stopWatching?.();
+        this.stopWatching = undefined;
+      }
     }
     destroy() {
       this.dead = true;
@@ -339,7 +343,8 @@ import { bridgeRead } from './page-tool-request';
       document.removeEventListener('keydown', this.onPress, true);
       document.removeEventListener('pointerover', this.onNear, true);
       document.removeEventListener('focusin', this.onNear, true);
-      this.observer?.disconnect();
+      this.stopWatching?.();
+      this.stopWatching = undefined;
       try {
         chrome.storage?.onChanged?.removeListener(this.onSettings);
       } catch {}

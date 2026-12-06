@@ -1,4 +1,5 @@
 /* Keep native community feeds and search results in charge of loading and rendering. */
+import { watchDocumentChildren } from '../core/document-observer';
 import {
   fold,
   globalSorts,
@@ -529,15 +530,8 @@ import {
       this.onKeys = (event) => this.handleKey(event);
       this.onFocus = (event) => this.prepareInput(event);
       this.onScroll = () => this.resumeWhenScrolled();
-      this.observer = new MutationObserver((records) => this.onMutations(records));
       this.factObserver = new MutationObserver((records) => this.onMutations(records));
-      this.observer.observe(document, { childList: true, subtree: true });
-      this.rootObserver = new MutationObserver(() => this.schedule());
-      if (document.documentElement)
-        this.rootObserver.observe(document.documentElement, {
-          attributes: true,
-          attributeFilter: archiveRootAttrs
-        });
+      this.onPageMutations = (records) => this.onMutations(records);
       window.addEventListener('popstate', this.onHistory);
       window.navigation?.addEventListener('navigate', this.onNavigate);
       document.addEventListener('rt-leaving-page', this.onLeaving);
@@ -567,6 +561,24 @@ import {
         });
     }
 
+    observePage(active) {
+      if (active) {
+        this.stopPageObservation ||= watchDocumentChildren(this.onPageMutations);
+        if (!this.rootObserver && document.documentElement) {
+          this.rootObserver = new MutationObserver(() => this.schedule());
+          this.rootObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: archiveRootAttrs
+          });
+        }
+      } else {
+        this.stopPageObservation?.();
+        this.stopPageObservation = undefined;
+        this.rootObserver?.disconnect();
+        this.rootObserver = undefined;
+      }
+    }
+
     onMutations(records) {
       if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
       this.notePageArrival(records);
@@ -576,7 +588,7 @@ import {
         postId(location.pathname) === this.departure.id
       ) {
         this.releaseDeparture();
-        this.clear();
+        this.refresh();
         return;
       }
       const feed = this.feed,
@@ -1228,6 +1240,9 @@ import {
       const url = new URL(location.href);
       if (!this.enabled || (this.returnEntry && this.returnEntry !== historyEntry())) this.finishReturn();
       const current = route(url);
+      this.observePage(
+        Boolean((this.enabled || this.waitingForSettings) && (current || this.departure || this.leaving))
+      );
       const archive = Boolean(current && isArchiveActive());
       const boot = Boolean((this.enabled || this.waitingForSettings) && current?.kind === 'feed' && !archive);
       // While the outgoing feed is still on screen, Reddit may re-render its sort and View switches for the new
@@ -1255,6 +1270,7 @@ import {
         return;
       }
       document.documentElement?.toggleAttribute(sortBoot, boot);
+      if (!current) this.observePage(false);
       const scope = this.enabled && current;
       const main = document.querySelector('main');
       const feed = scope?.kind === 'feed' && main?.querySelector('shreddit-feed');
@@ -3720,9 +3736,8 @@ import {
       this.awaitingOff?.();
       document.documentElement?.removeAttribute(sortBoot);
       document.documentElement?.removeAttribute('data-rt-unapproved-menu');
-      this.observer.disconnect();
+      this.observePage(false);
       this.pagerPacer?.destroy();
-      this.rootObserver?.disconnect();
       window.removeEventListener('popstate', this.onHistory);
       window.navigation?.removeEventListener('navigate', this.onNavigate);
       document.removeEventListener('rt-leaving-page', this.onLeaving);
