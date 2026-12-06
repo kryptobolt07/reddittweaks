@@ -179,7 +179,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - The native page bridge uses one HTML parser in its own world. Chromium injects a file only once at a given timing, so the isolated runtime is kept out of the same-time MAIN group. The serialized removal sweep remains self-contained.
   - The worker, popup, and content scripts share one `SETTINGS_STORAGE_KEY` declaration. The storage key and data format are unchanged.
   - *Verified:* Account switch, sign-out, and delayed custom-element upgrade fixtures passed. Source and unpacked files matched both packages and Firefox lint was clean.
-- [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`extension/post-page-bridge.js`, `extension/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
+- [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`src/posts/post-page-bridge.js`, `extension/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
   - Completed so far (`9 / 11`): all legacy read endpoints (`S01`–`S09`) are migrated to Shreddit partials/GraphQL — `subreddit-archive.js`, `raffle-model.js`, `account-switcher.js`, `video-control.js`, and `visual-search.js` are all at `0`, and `post-page-bridge.js` shrunk from `6` to `2` (only `redactIdentity` `/api/me.json` modhash and `redactItem` `/api/editusertext` / `/api/del` remain, pending `S10`–`S11`).
   - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
 
@@ -226,6 +226,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - Raffles, Redaction, and Awaiting approval have separate on-demand bundles. The loader uses `chrome.scripting.executeScript` on the validated top frame so it can check the current route and dependencies before loading. Redaction loads from the popup or its deep link, Raffles from enabled post menus, and Awaiting approval from enabled community feeds. The 6 manifest injection groups are unchanged.
   - The phone navigation controller now uses the shared observer on active routes and releases it on route, viewport, and setting transitions. The controller is TypeScript and covered by replacement and subscription lifecycle fixtures.
   - Raffles, Awaiting approval, and live feed filters now share the document child-list observer. The shared observer delivers native records before paint for pager pacing and menu anchoring. Targeted attribute and text watches retain their own scopes and release on teardown.
+  - Installed desktop and phone-width Chromium fixtures verified gated injection, the popup opening Redaction in place, and adding/removing the raffle action in response to the setting. The ordinary posts-idle bundle fell from 2,481,593 to 2,242,843 bytes (238,750 fewer bytes, 9.6%). These figures measure shipped script size.
   - *Verify:* Live Chromium desktop + phone benchmark confirms lower startup script/style cost and zero idle observers when disabled.
 
 ---

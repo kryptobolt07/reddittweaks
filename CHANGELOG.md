@@ -1,3 +1,10 @@
+# 0.72.8 preview
+
+- **Startup.** Raffles, Redaction, and Awaiting approval load on demand. Feed filters and active post menus share the document observer.
+- **Maintenance.** TypeScript modules now handle media uploads and native previews, embedded player messages, post route keys, and search resume cursors.
+- **Patch increment.** Less startup script parsing and fewer document observers improve the performance of existing features.
+- **Verification.** All 2,988 tests passed. Chromium desktop and phone-width fixtures verified on-demand loading and observer teardown with the affected features disabled. Firefox loaded the popup and background, both packages verified, and the Firefox source ZIP rebuilt byte-for-byte offline. Live Reddit performance and native redaction writes remain open.
+
 # 0.72.7 preview
 
 - **Native Reddit reads.** Community Archive, raffle accounts and threads, video and Visual Search previews, your profile lists, and the moderation queue use Reddit’s current page partials or queries.
