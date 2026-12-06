@@ -20,6 +20,8 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 | P8 | Scheduling, other sites | Yes | No |
 | P9 | Runs on their servers with your token | Yes | **No**: runs in your Reddit tab with Reddit's own session; nothing leaves the browser |
 
+**Loading.** The popup's existing open message and the `#rt-redact` link load the dialog on demand into the current Reddit top frame. The modal and its request code are separate from the normal page scripts. Concurrent opens share one load.
+
 ## 3. Behaviour
 
 - **B1. Entry.** The popup's Home tab has a Redaction card; its "Start redaction" asks the active Reddit tab's page to open the dialog in place by extension message (no address change, so Reddit's router doesn't redraw the sidebar or other parts); only if that page's script isn't connected does it open `#rt-redact` on the active Reddit tab, or `/user/me/#rt-redact` in a new tab when outside Reddit; on any Reddit page that address fragment opens the dialog (and is removed from the address). The dialog is Reddit's `rpl-modal-card`, as in the raffle.

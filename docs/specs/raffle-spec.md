@@ -23,6 +23,8 @@ Giveaway hosts pick random winners from a post's commenters with Reddit Raffler 
 | P9 | Randomness | Server-side | `crypto.getRandomValues`, unbiased (rejection sampling), Fisher–Yates order |
 | P10 | Works on very large threads | Reddit API through their server | **Yes**: the same requests Reddit's own client makes (comments partial + "more comments" chain) until the chain ends, from any page |
 
+**Loading.** The raffle bundle loads when Raffles is enabled and a native post overflow menu is present. Disabled pages have no raffle menu observer or provider lookup.
+
 ## 3. Behaviour
 
 - **B1. Entry point.** Every post's ⋯ menu (`shreddit-post-overflow-menu`) gets "Run a raffle" as the last item, in the menu's own action slot (`devvit-context-actions`), including your own posts' longer menu. Measured: identical to Reddit's items (175×40, or 32 px rows in the owner menu). It is added when the menu appears and again as the ⋯ button is pressed (capture phase). Opening the menu also checks the post's Reddit Raffler status (cached 5 minutes per post): when a public raffle exists the item reads "View raffle results" with "Drawn on Reddit Raffler · verified" as its caption; and a failed settings read keeps the default (on) and retries with backoff, so no route to a post leaves it missing (checked live 2026-11-15: direct load, feed → post, Back, Forward, search → post, home → post, profile → post, comment permalink, cold worker).

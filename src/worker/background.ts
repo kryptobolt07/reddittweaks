@@ -32,3 +32,4 @@ import '../../extension/mute-model.js';
 import '../../extension/mute-broker.js';
 import '../../extension/mute-menu.js';
 import '../../extension/access-broker.js';
+import './page-tools';

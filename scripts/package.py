@@ -10,8 +10,9 @@ import shutil
 import sys
 import zipfile
 
-# Registered after optional media host access or injected into an open tab after an update.
-EXTRA_FILES = {'embed-player.js', 'embed-player-main.js', 'embed-player-hosts.js', 'bundles/account-refresh.js'}
+# Registered for optional media hosts or injected into an eligible Reddit document.
+EXTRA_FILES = {'embed-player.js', 'embed-player-main.js', 'embed-player-hosts.js', 'bundles/account-refresh.js',
+               'bundles/raffle.js', 'bundles/redaction.js', 'bundles/moderation.js'}
 REQUIRED_FILES = {'bundles/popup.js', 'popup.css', 'icons/96.png'}
 BUILD_INVENTORY = 'bundles/inputs.json'
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)

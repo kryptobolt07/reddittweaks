@@ -14,6 +14,9 @@ node_modules/
 /extension/visual-search.js
 /extension/post-page-bridge.js
 /extension/post-discovery.js
+/extension/raffle-ui.js
+/extension/page-tools.js
+/extension/unapproved-filter.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

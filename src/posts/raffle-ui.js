@@ -1,6 +1,8 @@
 /* Raffles from a post's ⋯ menu (docs/raffle-spec.md). The menu item sits in the menu's own action slot
    (devvit-context-actions), measured identical to Reddit's items; the dialog uses Reddit's rpl-modal-card.
    Read-only: comments and account facts are read through the page bridge; nothing is posted or stored. */
+import { bridgeRead } from './page-tool-request';
+
 (() => {
   'use strict';
   if (globalThis.RTRaffle) return;
@@ -185,59 +187,6 @@
     const hour = (Number(m[4]) % 12) + (m[6] === 'pm' ? 12 : 0);
     return dateText(Date.UTC(Number(m[3]), month, Number(m[2]), hour, Number(m[5])) / 1000);
   };
-  // Page-bridge request with its own timeout (a raffle read can be slow on large threads).
-  function bridgeRead(parameters, { signal, timeout = 30000 } = {}) {
-    const channel = 'rt-raffle-' + crypto.randomUUID(),
-      id = crypto.randomUUID();
-    let timer;
-    return new Promise((resolve, reject) => {
-      const finish = (error, result) => {
-        clearTimeout(timer);
-        document.removeEventListener('rt-post-response', receive);
-        signal?.removeEventListener('abort', cancel);
-        error ? reject(error) : resolve(result);
-      };
-      const send = (detail) =>
-        document.dispatchEvent(new CustomEvent('rt-post-request', { detail: JSON.stringify(detail) }));
-      const cancel = () => {
-        send({ channel, id, action: 'cancel' });
-        finish(Error('Request cancelled.'));
-      };
-      const receive = (event) => {
-        let response;
-        try {
-          response = JSON.parse(event.detail);
-        } catch {
-          return;
-        }
-        if (response.channel !== channel || response.id !== id) return;
-        if (response.deferred) {
-          clearTimeout(timer);
-          setTimeout(
-            () => {
-              send({ channel, id, ...parameters });
-              timer = setTimeout(expire, timeout);
-            },
-            Math.min(2000, Number(response.retryAfterMs) || 500)
-          );
-          return;
-        }
-        finish(response.ok ? null : Error(response.error || 'Reddit request failed.'), response);
-      };
-      const expire = () => {
-        send({ channel, id, action: 'cancel' });
-        finish(Error('Reddit took too long to answer. Try again.'));
-      };
-      document.addEventListener('rt-post-response', receive);
-      signal?.addEventListener('abort', cancel, { once: true });
-      timer = setTimeout(expire, timeout);
-      if (signal?.aborted) {
-        cancel();
-        return;
-      }
-      send({ channel, id, ...parameters });
-    });
-  }
   // Reddit Raffler requests run in the extension worker (raffler-broker.js), which holds the host permission.
   async function defaultRaffler(message) {
     const response = await chrome.runtime.sendMessage({ scope: 'rt-raffler', ...message });

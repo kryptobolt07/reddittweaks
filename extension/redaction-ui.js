@@ -1574,6 +1574,4 @@
     }
   }
   globalThis.RTRedaction = Object.freeze({ Redaction, FRAGMENT });
-  if (window.top === window && globalThis.chrome?.runtime?.id && location.hostname !== 'old.reddit.com')
-    Object.defineProperty(globalThis, 'RTRedactionInstance', { value: new Redaction() });
 })();

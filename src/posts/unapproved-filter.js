@@ -3,6 +3,8 @@
    place of the feed. Moderators read the community's Unmoderated queue (exact); everyone else reads the newest posts
    of the last 7 days from Arctic Shift and asks Reddit for their current state. The feed menu turns it on and off
    (RTUnapprovedFilter.setActive); without a menu, moderators get a standalone button next to Reddit's sort. Read-only. */
+import { moderationCommunity } from './page-tool-policy';
+
 (() => {
   'use strict';
   if (globalThis.RTUnapprovedFilter) return;
@@ -26,8 +28,7 @@
     modqueue: 'From your mod queue',
     archive: 'From Arctic Shift · last 7 days'
   });
-  const feedRoute = (path = location.pathname) =>
-    path.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/(?:hot|new|top|rising|best))?\/?$/i)?.[1] || null;
+  const feedRoute = (path = location.pathname) => moderationCommunity(path);
   const requested = () => new URLSearchParams(location.search).get(PARAM) === VALUE;
   // Reddit's custom elements reject createElement once defined; parse once and clone an inert prototype (contract F7).
   const customPrototypes = new Map();

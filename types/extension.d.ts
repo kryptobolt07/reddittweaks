@@ -641,6 +641,15 @@ declare var RTDownloadModel: {
   galleryCurrent?(post?: Element | null): { url: string; index: number } | null;
   mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
 } | undefined;
+declare var RTRaffle: object | undefined;
+declare var RTUnapprovedFilter: object | undefined;
+declare var RTRedaction: {
+  Redaction: new (options: {
+    observe: boolean;
+    read: typeof import('../src/posts/page-tool-request').bridgeRead;
+  }) => { open(): unknown };
+} | undefined;
+declare var RTOpenRedaction: (() => boolean) | undefined;
 declare var RTPostModel: RTPostModel;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;

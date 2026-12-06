@@ -1618,6 +1618,7 @@ test('the popup’s open message opens the dialog in place, without touching the
     this.removeAttribute('open');
   };
   const listeners = [];
+  let loads = 0;
   let replaced = 0;
   W.history.replaceState = () => {
     replaced++;
@@ -1626,34 +1627,35 @@ test('the popup’s open message opens the dialog in place, without touching the
     runtime: {
       id: 'ext',
       onMessage: { addListener: (fn) => listeners.push(fn), removeListener() {} },
-      sendMessage: async () => ({ ok: true, settings: {} })
+      sendMessage: async (message) => {
+        if (message.scope === 'rt-page-tools') {
+          loads++;
+          W.eval(read('bundles/redaction.js'));
+        }
+        return { ok: true, settings: {} };
+      }
     }
   };
   W.eval(withRuntime(read('feed-filters.js')));
   W.eval(read('date-picker.js'));
-  W.eval(read('redaction-model.js'));
-  W.eval(withRuntime(read('redaction-ui.js')));
+  W.eval(read('page-tools.js'));
+  assert.equal(W.RTRedaction, undefined, 'redaction code is absent until requested');
   assert.equal(listeners.length, 1);
-  let answer;
-  const kept = listeners[0]({ scope: 'rt-redact', action: 'open' }, { id: 'ext' }, (value) => {
-    answer = value;
-  });
-  assert.equal(answer.ok, true);
+  const open = () =>
+    new Promise((resolve) => {
+      assert.equal(listeners[0]({ scope: 'rt-redact', action: 'open' }, { id: 'ext' }, resolve), true);
+    });
+  const answers = await Promise.all([open(), open()]);
+  assert.ok(answers.every((answer) => answer.ok && answer.opened));
+  assert.equal(loads, 1);
   assert.ok(W.document.querySelector('[data-rt-redact="dialog"][open]'));
   assert.equal(W.location.href, 'https://www.reddit.com/r/Alpha/');
   assert.equal(replaced, 0);
-  listeners[0]({ scope: 'rt-redact', action: 'open' }, { id: 'ext' }, () => {});
-  assert.equal(
-    W.document.querySelectorAll('[data-rt-redact="dialog"]').length,
-    1,
-    'a second open reuses the dialog'
-  );
+  assert.equal(W.document.querySelectorAll('[data-rt-redact="dialog"]').length, 1);
   assert.equal(
     listeners[0]({ scope: 'other' }, { id: 'ext' }, () => {}),
     undefined
   );
-  assert.equal(kept, undefined);
-  W.RTRedactionInstance.destroy();
 });
 test('the finding spinner is centred in its own space, with the status line centred under it', async (t) => {
   const css = compactCss(read('post-discovery.css'));

@@ -30,7 +30,10 @@ export const ENTRIES = Object.freeze([
     'posts-boot',
     'posts-idle',
     'popup',
-    'account-refresh'
+    'account-refresh',
+    'raffle',
+    'redaction',
+    'moderation'
   ].map((name) => ({
     entry: `src/entries/${name}.ts`,
     outfile: `extension/bundles/${name}.js`
@@ -48,6 +51,9 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/visual-search/visual-search.js', outfile: 'extension/visual-search.js', fixture: true },
   { entry: 'src/posts/post-page-bridge.js', outfile: 'extension/post-page-bridge.js', fixture: true },
   { entry: 'src/posts/post-discovery.js', outfile: 'extension/post-discovery.js', fixture: true },
+  { entry: 'src/posts/raffle-ui.js', outfile: 'extension/raffle-ui.js', fixture: true },
+  { entry: 'src/posts/unapproved-filter.js', outfile: 'extension/unapproved-filter.js', fixture: true },
+  { entry: 'src/entries/page-tools.ts', outfile: 'extension/page-tools.js', fixture: true },
   { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
   {
     entry: 'src/feeds/live-subreddit-filters.js',

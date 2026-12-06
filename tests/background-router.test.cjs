@@ -182,10 +182,11 @@ const EXPECTED_SCOPES = [
   'rt-mutes',
   'rt-access',
   'rt-embed-direct',
-  'rt-embed-player'
+  'rt-embed-player',
+  'rt-page-tools'
 ];
 
-test('background.js registers exactly one chrome.runtime.onMessage listener and all 16 broker scopes', () => {
+test('background.js registers exactly one chrome.runtime.onMessage listener and all 17 broker scopes', () => {
   const worker = bootWorker();
   assert.equal(
     worker.onMessageListeners.length,
@@ -314,6 +315,34 @@ test('messages for every registered scope dispatch to their owning broker', asyn
   const player = await worker.send({ scope: 'rt-embed-player' }, playerSender);
   assert.equal(player.responded, true);
   assert.equal(player.value.authorized, true);
+});
+
+test('the page-tools broker gates on-demand injection by browser sender, settings and route', async () => {
+  const worker = bootWorker();
+  const requests = [];
+  worker.chrome.scripting.executeScript = async (details) =>
+    requests.push(JSON.parse(JSON.stringify(details)));
+  const url = 'https://www.reddit.com/r/Test/';
+  const sender = { id: 'test-ext-id', frameId: 0, url, origin: new URL(url).origin, tab: { id: 2, url } };
+  const load = (feature, source = sender) =>
+    worker.send({ scope: 'rt-page-tools', feature, files: ['caller.js'], tabId: 5 }, source);
+
+  assert.equal((await load('redaction')).value.ok, true);
+  assert.equal((await load('raffle')).value.ok, false);
+  assert.equal((await load('moderation')).value.ok, true);
+  for (const source of [
+    { ...sender, frameId: 3 },
+    { ...sender, origin: 'null' },
+    { ...sender, url: 'https://old.reddit.com/' }
+  ]) {
+    assert.equal((await load('redaction', source)).value.ok, false);
+  }
+  assert.equal((await load('moderation', { ...sender, url: url + 'search/' })).value.ok, false);
+  assert.equal((await load('unlisted')).value.ok, false);
+  assert.deepEqual(requests, [
+    { target: { tabId: 2, frameIds: [0] }, files: ['bundles/redaction.js'] },
+    { target: { tabId: 2, frameIds: [0] }, files: ['bundles/moderation.js'] }
+  ]);
 });
 
 test('foreign sender.id is blocked centrally before reaching any scoped or fallback handler', () => {

@@ -4,6 +4,8 @@ Status: moderator source implemented 2026-11-14; any-community source and the fe
 
 ## 1. The problem
 
+**Loading.** The Awaiting approval bundle loads on an eligible community feed while the setting is enabled. The existing feed menu waits for the controller’s ready event and keeps the same route and account checks.
+
 A moderator browsing their community's feed can't tell which posts no moderator has looked at yet. Reddit lists them in the mod queue's **Unmoderated** tab, a separate tool with a different layout. The user wants a feed filter in the community itself: "show me only the posts nobody has approved yet". Since 2026-11-23 the user also wants it in communities they don't moderate: which recent posts are held by AutoModerator or Reddit's filters and not yet approved.
 
 ## 2. Parity target
