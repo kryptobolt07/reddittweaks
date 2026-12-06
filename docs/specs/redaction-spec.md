@@ -40,7 +40,7 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 | Native profile lists (`new`, `top`, `controversial`) | Reuse loaded own-profile cards when sort/range match, otherwise `GET /user/<you>/{'',submitted/,comments/}?sort=<sort>` (adding `&t=all` for `top` and `controversial`), then Reddit’s supplied `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` continuation | Same-origin, signed-in, read-only; parsed authored metadata registers allowed IDs (bounded to 50,000); continuation cursors scoped by `source:sort` (bounded to 1,000); legacy `.json` profile listing removed 2026-12-06 |
 | Overwrite | `POST /api/editusertext` `thing_id`, `text`, `api_type=json`, header `X-Modhash` | Comments and self posts with text |
 | Delete | `POST /api/del` `id`, header `X-Modhash` | Every item |
-| Shreddit writes (no modhash, or a legacy write answered 403/404/410) | `POST /svc/shreddit/graphql` with the `csrf_token` cookie: `DeletePost {input:{postId}}`, `DeleteComment {input:{commentId}}`, `UpdateComment {input:{commentId, content:{markdown}}}` | Shapes read from Reddit's own bundles on 2026-12-07. Success only when `data.<operation>.ok` is `true`; `errors`/`fieldErrors` messages are shown. Post edits have no GraphQL caller in Reddit's code, so on this path a post overwrite fails with a reason and, in overwrite-then-delete runs, the post is not deleted |
+| Shreddit writes (no modhash, or a legacy write answered 403/404/410) | `POST /svc/shreddit/graphql` with the `csrf_token` cookie: `DeletePost {input:{postId}}`, `DeleteComment {input:{commentId}}`, `UpdateComment {input:{commentId, content:{markdown}}}`. Post edits: `POST /svc/shreddit/edit-post/<t3_id>`, URL-encoded `content`, `mode=markdown`, `csrf_token` | Shapes read from Reddit's own bundles and our own test post's edit form on 2026-12-07; requests and answers live in `src/posts/redaction-writes.ts`. Success only when `data.<operation>.ok` is `true` or the edit answer's `div[data-edit-post-result]` says `success`; Reddit's messages are shown otherwise |
 
 **Unverified (no live test allowed):** whether `www.reddit.com` still accepts these legacy write endpoints with cookie + modhash, and the Shreddit writes on a real account. A legacy 403/404/410 switches to the Shreddit write for that item and every later one. Other failures show Reddit's HTTP status or message, and the run stops after three failures. Nothing is reported as deleted unless Reddit answered success.
 
@@ -88,7 +88,6 @@ User report: redaction on phones isn't implemented properly. It kept the centred
 | L3 | Archives that already captured the original keep it | Stated in the dialog's intro |
 | L4 | Media in posts isn't overwritten (only text) | Posts without text are deleted only, stated in the preview |
 | L5 | Write endpoints unverified live | The first failure shows Reddit's reason |
-| L6 | Post edits without the legacy endpoint | "Reddit no longer accepts post edits from this tool. Comment edits and deletes still work." until a post-edit request is captured (plan S10) |
 
 ## 8. How the user tests it (dry run first)
 

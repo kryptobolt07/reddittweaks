@@ -42,7 +42,8 @@ export const PERMISSION_PRIVACY_KEYWORDS = Object.freeze({
 // Explicit shrinking allowlist of existing legacy Reddit endpoint call sites (filename -> max count).
 // Do NOT add new files or increase counts; migrate callers to live DOM or /svc/shreddit/* instead.
 export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
-  'src/posts/post-page-bridge.js': 2, // legacy-first redaction identity and writes; Shreddit fallback in place, post edits wait on S10
+  'src/posts/post-page-bridge.js': 1, // legacy-first redaction identity (/api/me.json) until the user's live write test
+  'src/posts/redaction-writes.ts': 2, // legacy-first /api/editusertext and /api/del; Shreddit fallback in place
 });
 
 const REDDIT_CORE_HOSTS = new Set([

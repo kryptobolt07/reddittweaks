@@ -426,8 +426,9 @@ test('a gone legacy write switches this page to Shreddit’s own delete and comm
     'a deleted comment is no longer writable'
   );
 });
-test('without /api/me.json the account comes from Shreddit and post edits are refused without a request', async (t) => {
+test('without /api/me.json the account comes from Shreddit and posts are edited through the edit-post form', async (t) => {
   let answer = { ok: true };
+  let edited = '<div data-edit-post-result="success"></div>';
   const b = bridge(t, {
     html: signedInApp,
     cookie: 'csrf_token=tok123',
@@ -438,6 +439,7 @@ test('without /api/me.json the account comes from Shreddit and post edits are re
         return {
           text: '<main><shreddit-feed>' + nativePostCard({ id: 'p1' }) + '</shreddit-feed></main>'
         };
+      if (u.pathname.startsWith('/svc/shreddit/edit-post/')) return { text: edited };
       if (answer === 429) return { status: 429, headers: { 'retry-after': '7' } };
       return { body: answer.top ? { errors: [answer.top] } : { data: { deletePost: answer } } };
     }
@@ -446,17 +448,42 @@ test('without /api/me.json the account comes from Shreddit and post edits are re
   assert.equal(me.username, 'Example');
   assert.equal(me.canWrite, true);
   await b.send({ action: 'redact-list', username: 'Example', source: 'submitted', sort: 'new' });
-  const before = b.calls.length;
   const edit = await b.send({
     action: 'redact-item',
     fullname: 't3_p1',
     step: 'overwrite',
-    text: 'x',
+    text: 'x & y',
     username: 'Example'
   });
-  assert.equal(edit.written, false);
-  assert.match(edit.reason, /post edits/);
-  assert.equal(b.calls.length, before, 'no request for an unsupported post edit');
+  assert.equal(edit.written, true, edit.reason);
+  const form = b.calls.at(-1);
+  assert.equal(form.url.pathname, '/svc/shreddit/edit-post/t3_p1');
+  assert.equal(form.options.method, 'POST');
+  assert.equal(form.options.headers['Content-Type'], 'application/x-www-form-urlencoded');
+  assert.equal(String(form.options.body), 'content=x+%26+y&mode=markdown&csrf_token=tok123');
+  edited = '<div data-edit-post-result="error">  Title   is locked </div>';
+  const refusedEdit = await b.send({
+    action: 'redact-item',
+    fullname: 't3_p1',
+    step: 'overwrite',
+    text: 'z',
+    username: 'Example'
+  });
+  assert.equal(refusedEdit.written, false);
+  assert.equal(refusedEdit.reason, 'Reddit refused the edit: Title is locked.');
+  edited = '<html><body>Server Error</body></html>';
+  assert.match(
+    (
+      await b.send({
+        action: 'redact-item',
+        fullname: 't3_p1',
+        step: 'overwrite',
+        text: 'z',
+        username: 'Example'
+      })
+    ).reason,
+    /unexpected answer/
+  );
   answer = { ok: false, errors: [{ message: 'not yours' }] };
   const refused = await b.send({
     action: 'redact-item',
