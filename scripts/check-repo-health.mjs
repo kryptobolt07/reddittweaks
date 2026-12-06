@@ -644,7 +644,7 @@ export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
 
 function main() {
   const args = new Set(process.argv.slice(2));
-  const strict = args.has('--strict');
+  const strict = !args.has('--no-strict');
   const start = performance.now();
   const { ok, results } = runAllChecks(DEFAULT_ROOT, { strict });
   const elapsedMs = Math.round(performance.now() - start);

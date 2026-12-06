@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Checkpoint A: Phases 1 & 2 executing on `chore/repo-overhaul`)
-- **Progress:** `0 / 23` items complete
+- **Status:** `in-progress` (Checkpoint A: Phases 1 & 2 complete on `chore/repo-overhaul`; Phases 3–5 queued)
+- **Progress:** `12 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -116,54 +116,54 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 ### Phase 1 — Agent-Agnostic Operating System & Docs Reorganization
 *Zero runtime code risk. Establishes the structure, tracking system, and slim context footprint first so every subsequent phase benefits from it.*
 
-- [ ] **O01** Create `docs/templates/plan.md` and `docs/templates/spec.md`, plus `docs/plans/README.md`, `docs/TODO.md`, and `docs/FEATURE-MAP.md` (mapping every feature to its `extension/` files, `tests/` files, and canonical spec).
+- [x] **O01** Create `docs/templates/plan.md` and `docs/templates/spec.md`, plus `docs/plans/README.md`, `docs/TODO.md`, and `docs/FEATURE-MAP.md` (mapping every feature to its `extension/` files, `tests/` files, and canonical spec).
   - *Verify:* `FEATURE-MAP.md` covers 100% of `extension/` feature modules; all paths exist.
-- [ ] **O02** Reorganize `docs/` into `docs/specs/`, `docs/guides/`, `docs/plans/active/`, `docs/plans/archive/`, and `docs/archive/`:
+- [x] **O02** Reorganize `docs/` into `docs/specs/`, `docs/guides/`, `docs/plans/active/`, `docs/plans/archive/`, and `docs/archive/`:
   - Move active specs to `docs/specs/`.
   - Move active plans (`chat-ux-audit-plan-2026-12-03.md`, `shreddit-endpoint-fallback-plan-2026-12-03.md`, `feed-retention-plan-2026-12-06.md`, and this plan) to `docs/plans/active/`.
   - Reconcile `performance-audit-plan-2026-12-03.md` checkboxes against what actually landed on `main` (mark completed items `- [x]`, carry any still-open items into `docs/TODO.md` or keep in `active/` with accurate `X/Y` progress).
   - Move completed/superseded plans and dated one-off audits (`implementation-plan.md`, `improvement-plan-2026-10.md`, `reddit-tweaks-plan.md`, `resource-handling-audit-2026-12-04.md`, `reddit-api-phaseout-audit-2026-11-15.md`, etc.) to `docs/plans/archive/` or `docs/archive/`.
   - Update internal doc links in `README.md`, `extension/` header comments, and `tests/` where referenced.
   - *Verify:* `npm test` passes; zero broken links in `AGENTS.md`, `README.md`, and `docs/FEATURE-MAP.md`.
-- [ ] **O03** Extract canonical on-demand guides into `docs/guides/` (`verify-loop.md`, `perf-and-memory.md`, `live-testing.md`, `release-process.md`, `interaction-lifecycle-contract.md`) — deduplicating rules currently repeated 3× across `AGENTS.md`, `verify-loop/SKILL.md`, and `interaction-lifecycle-contract.md`.
+- [x] **O03** Extract canonical on-demand guides into `docs/guides/` (`verify-loop.md`, `perf-and-memory.md`, `live-testing.md`, `release-process.md`, `interaction-lifecycle-contract.md`) — deduplicating rules currently repeated 3× across `AGENTS.md`, `verify-loop/SKILL.md`, and `interaction-lifecycle-contract.md`.
   - *Verify:* Each rule exists in exactly one canonical guide.
-- [ ] **O04** Slim `AGENTS.md` down from 13.7 KB to ~2.5–3 KB (hard invariants, Follow-Up Rule, routing table, commands). Add thin `CLAUDE.md` shim and replace `.claude/skills/verify-loop/SKILL.md` with a thin wrapper referencing `docs/guides/verify-loop.md`. Delete tracked `.claude/skills-archived/` (preserved in git history).
+- [x] **O04** Slim `AGENTS.md` down from 13.7 KB to ~2.5–3 KB (hard invariants, Follow-Up Rule, routing table, commands). Add thin `CLAUDE.md` shim and replace `.claude/skills/verify-loop/SKILL.md` with a thin wrapper referencing `docs/guides/verify-loop.md`. Delete tracked `.claude/skills-archived/` (preserved in git history).
   - *Verify:* `wc -c AGENTS.md` <= 4,000 bytes; works identically without `.claude/`.
-- [ ] **O05** Add `.aiignore` (and `.claudeignore`) excluding `CHANGELOG.md`, `docs/archive/`, `docs/plans/archive/`, `artifacts/`, `analysis/`, `.claude/worktrees/`, and `demo/prototype/`.
+- [x] **O05** Add `.aiignore` (and `.claudeignore`) excluding `CHANGELOG.md`, `docs/archive/`, `docs/plans/archive/`, `artifacts/`, `analysis/`, `.claude/worktrees/`, and `demo/prototype/`.
   - *Verify:* Ignore patterns match actual noisy paths.
-- [ ] **O06** Archive pre-`0.65.0` entries out of `CHANGELOG.md` (currently 420 KB / 2,277 lines) into `docs/archive/CHANGELOG-0.1-to-0.64.md`, keeping recent releases in root `CHANGELOG.md`.
+- [x] **O06** Archive pre-`0.65.0` entries out of `CHANGELOG.md` (currently 420 KB / 2,277 lines) into `docs/archive/CHANGELOG-0.1-to-0.64.md`, keeping recent releases in root `CHANGELOG.md`.
   - *Verify:* `npm run verify:package` still locates current version section cleanly.
-- [ ] **O07** Compact the 5 largest bloated docs into crisp living documents (moving historical diaries/logs to `docs/archive/`):
+- [x] **O07** Compact the 5 largest bloated docs into crisp living documents (moving historical diaries/logs to `docs/archive/`):
   - `docs/specs/own-removal-detection-spec.md` (108 KB → <=15 KB)
   - `docs/specs/video-control-spec.md` (85.6 KB → <=15 KB)
   - `docs/guides/development.md` (76.3 KB, stale `v0.66.0` → <=8 KB)
   - `docs/specs/visual-search-spec.md` (40.2 KB → <=15 KB)
   - `docs/specs/popup-settings-spec.md` (19.5 KB → concise + up-to-date)
   - *Verify:* All current invariants/DOM contracts/limits preserved; size drops >75%.
-- [ ] **O08** Seed `docs/TODO.md` with current real follow-ups already identified (e.g. refreshing Nov 30 `docs/media/*.webp` screenshots, wiring missing worker scopes in `demo/tweaks/popup-mock.js`, reconciling `cf.preview.redd.it` & `video.infini.wtf` in `PRIVACY.md`).
+- [x] **O08** Seed `docs/TODO.md` with current real follow-ups already identified (e.g. refreshing Nov 30 `docs/media/*.webp` screenshots, wiring missing worker scopes in `demo/tweaks/popup-mock.js`, reconciling `cf.preview.redd.it` & `video.infini.wtf` in `PRIVACY.md`).
 
 ### Phase 2 — Automated Drift Checks, Dead-Weight Removal & Fast Feedback
 *Turns "things agents forget" into automated <1s checks and removes dead repo weight.*
 
-- [ ] **O09** Add `scripts/check-repo-health.mjs` + `npm run check` (and wire into CI `.github/workflows/build.yml` + `tests/tooling-drift.test.cjs`) validating:
+- [x] **O09** Add `scripts/check-repo-health.mjs` + `npm run check` (and wire into CI `.github/workflows/build.yml` + `tests/tooling-drift.test.cjs`) validating:
   1. `RTPostModel.SETTINGS_DEFAULTS` ↔ `RTCore` `BOOT_SETTING_KEYS` ↔ `popup.html`/`popup.js` 100% key parity.
   2. Every `manifest.json` permission and `host_permissions` / image-host entry is documented in `PRIVACY.md`.
   3. Every path listed in `docs/FEATURE-MAP.md` exists on disk.
   4. Every plan in `docs/plans/active/*.md` has valid `Progress: X / Y` matching its actual `- [x]` / `- [ ]` count (catching forgotten checkboxes!).
   5. No new legacy `.json` / `.rss` / `/api/*` Reddit URLs introduced outside an explicit shrinking allowlist.
   - *Verify:* `npm run check` exits 0 in <1s and fails when any drift is injected.
-- [ ] **O10** Fix current drift immediately:
+- [x] **O10** Fix current drift immediately:
   - Update `PRIVACY.md` to explicitly account for `cf.preview.redd.it` and `video.infini.wtf`.
   - Update `package.json` `name` (`reddit-tweaks`) and `description` (replacing `redditchat` / "Reddit chat" fossil).
   - Add `"test:quiet": "node --test --test-reporter=dot tests/*.test.cjs"` and `"check": "node scripts/check-repo-health.mjs"` to `package.json`.
   - Add `"sync": "npm run package && npm run package:firefox"` so agents have one obvious command to refresh local unpacked folders after `extension/` edits.
   - *Note on `artifacts/reddit-chat-search/` folder name:* Keep the unpacked folder path `artifacts/reddit-chat-search/` (or keep it as a mirror) until you explicitly want to re-load the extension in Chrome/Brave, because changing the unpacked path changes the browser's unpacked extension ID and separates local storage.
-- [ ] **O11** Remove dead/retired repo baggage:
-  - Remove retired CDP scripts in `scripts/live/` (`relay.mjs`, `cdp.mjs`, `relay-client.mjs`, `relay-guard.mjs`, `fixture-browser.mjs`, `probe-ui.mjs`, `probe-shot.mjs`, `probe-sheet.mjs`, `probe-timeline.mjs`, `probe-inventory.mjs`, `probe-pngdiff.mjs`, `png.mjs`) and their retired tests (`tests/tooling-probes.test.cjs`, `tests/tooling-relay.test.cjs`) — keeping `browser.mjs` and `brave-memory.mjs`.
+- [x] **O11** Remove dead/retired repo baggage:
+  - Remove retired CDP scripts in `scripts/live/` (`relay.mjs`, `cdp.mjs`, `relay-client.mjs`, `relay-guard.mjs`, `fixture-browser.mjs`, `probe-ui.mjs`, `probe-shot.mjs`, `probe-sheet.mjs`, `probe-timeline.mjs`, `probe-inventory.mjs`, `probe-pngdiff.mjs`; kept `png.mjs` since `tests/icon-assets.test.cjs` imports `decodePng`) and their retired tests (`tests/tooling-probes.test.cjs`, `tests/tooling-relay.test.cjs`) — keeping `browser.mjs` and `brave-memory.mjs`.
   - Remove obsolete October chat prototype `demo/prototype/` and its 3 tests (`tests/prototype-*.test.cjs`).
-  - Clean local workspace junk (outside git): prune the 6 stale `.claude/worktrees/` (84 MB), delete stray root `gecko.log`, and ask before pruning old `artifacts/research/` captures (3.0 GB).
+  - Clean local workspace junk (outside git): prune the 6 stale `.claude/worktrees/` (84 MB), delete stray root `gecko.log`, and ask before pruning old `artifacts/research/` captures (3.0 GB — tracked in `docs/TODO.md` `T-012`).
   - *Verify:* `npm run test:quiet`, `npm run check`, `npm run verify:package`, `npm run verify:firefox` all pass.
-- [ ] **O12** Update `demo/tweaks/popup-mock.js` so offline popup preview handles all current popup worker scopes (`rt-mutes`, `rt-viewed`, `rt-removal`, `rt-thread-visits`, `rt-access`, `rt-accounts`, `rt-posts`).
+- [x] **O12** Update `demo/tweaks/popup-mock.js` so offline popup preview handles all current popup worker scopes (`rt-mutes`, `rt-viewed`, `rt-removal`, `rt-thread-visits`, `rt-access`, `rt-accounts`, `rt-posts`).
   - *Verify:* Local `/demo/tweaks/` popup renders and switches tabs with zero console errors.
 
 ### Phase 3 — Code Formatting, Linting & Low-Risk Deduplication

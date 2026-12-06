@@ -252,7 +252,7 @@ test('checkLegacyEndpoints blocks new legacy Reddit URLs while allowing comments
 test('live repository passes all health checks and CLI exits 0', async () => {
   const { runAllChecks } = await loadChecker();
   const repoRoot = path.resolve(__dirname, '..');
-  const res = runAllChecks(repoRoot);
+  const res = runAllChecks(repoRoot, { strict: true });
   assert.equal(
     res.ok,
     true,
@@ -265,6 +265,8 @@ test('live repository passes all health checks and CLI exits 0', async () => {
   });
   assert.match(output, /\[PASS\] settings-parity/);
   assert.match(output, /\[PASS\] privacy-parity/);
+  assert.match(output, /\[PASS\] feature-map/);
+  assert.match(output, /\[PASS\] active-plan-progress/);
   assert.match(output, /\[PASS\] legacy-endpoints/);
   assert.match(output, /Repo health check passed/);
 });
