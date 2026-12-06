@@ -70,7 +70,7 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/accounts/account-switcher.js', outfile: 'extension/account-switcher.js', fixture: true },
   { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
   {
-    entry: 'src/feeds/live-subreddit-filters.js',
+    entry: 'src/feeds/live-subreddit-filters.ts',
     outfile: 'extension/live-subreddit-filters.js',
     fixture: true
   }
