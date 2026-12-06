@@ -1,0 +1,181 @@
+# Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
+
+> **Status:** Research & Planning Complete — awaiting user approval before implementation.  
+> **Scope:** Strictly covers (1) **primary-only** legacy Reddit `.json` / `/api/*` endpoints that have no Shreddit fallback today, and (2) **existing fallbacks with proven feature-parity gaps** vs. the legacy JSON responses.  
+> **Live Evidence:** Measured read-only on signed-in Reddit via Playwright (`scripts/live/browser.mjs`) and Shreddit's live in-memory `SML.moduleRegistry` / `redditstatic.com/js/concat` frontend bundles (`artifacts/research/verify/shreddit-fallbacks/run1.json`–`run9.json`, `2026-12-03`).  
+> **Companion Plans:** [Performance & Memory Audit Plan](performance-audit-plan-2026-12-03.md) · [Chat UX Audit Plan](chat-ux-audit-plan-2026-12-03.md).
+
+---
+
+## Live Research Summary (What Native Shreddit Actually Uses)
+
+Inspecting Shreddit's live DOM, partials, and `SML.moduleRegistry` / `concat` frontend modules (`BCS08t2ESI`, `wGG0Lc_Ddv`, `IliGCTcQFx`, `B2740jw3WY`, `BrVsww9LLX`, `D2YuQpQ0h8`, `RwFFvksg4Q`) confirmed **one unified first-party GraphQL transport** plus **six native HTML partial/form families** that cover every legacy endpoint we still rely on:
+
+| Native Shreddit Endpoint | Verified Live (`2026-12-03`) | What It Replaces |
+|---|---|---|
+| `POST /svc/shreddit/graphql` `{ operation, variables, csrf_token }` (`csrf_token` from `document.cookie`, `credentials: 'include'`) | `200 OK` (exact transport from `BCS08t2ESI.Ti`) | Legacy JSON metadata + writes (`modhash` not required!) |
+| ↳ `operation: "Identity"` | `200 OK` → `redditor.{ name, id ("t2_..."), icon.url }`, `isModerator` | `/api/me.json` (identity, avatar, `t2_` owner) |
+| ↳ `operation: "ModPermissions"` `{ subredditName }` / `"MyModeratedSubreddits"` | `200 OK` → `subredditInfoByName.modPermissions` / moderated sub edges | `/r/<sub>/about.json` (`user_is_moderator`) |
+| ↳ `operation: "SubredditByName"` `{ name }` | `200 OK` → `{ __typename:"Subreddit", ... }` for live subs; `{}` for banned/private/quarantined | Fast ~150 B pre-filter replacing `/r/<sub>/about.json` |
+| ↳ `operation: "RedditorIdByName"` / `"RedditorByName"` `{ name }` | `200 OK` → `redditorInfoByName.id` (`t2_...`), avatar, handle | Missing `userId` in `raffleUser` fallback |
+| ↳ `operation: "PostWithoutSubreddit"` `{ id: "t3_..." }` | `200 OK` → `page.permalink` (`/r/<sub>/comments/...`) | Resolving post subreddit without `/comments/<id>.json` |
+| ↳ `operation: "DeletePost"` (`{ input: { postId } }`), `"DeleteComment"`, `"UpdatePost"`, `"UpdateComment"` + `<edit-post-form>` (`/svc/shreddit/edit-post/<postId>`) & `/svc/shreddit/edit-comment` | `DeletePost` schema verified in `IliGCTcQFx` (`data.deletePost.{ok,errors}`); `<edit-post-form>` (`BrVsww9LLX`) verified to parse `<div data-edit-post-result="success\|error">`; `DeleteComment`/`UpdatePost`/`UpdateComment` confirmed in `wGG0Lc_Ddv` | `POST /api/del`, `POST /api/editusertext` (pending 1-step read-only check on an authored post/comment for `DeleteComment` & edit form/GQL field names) |
+| `GET /svc/shreddit/mod/queue/<sub>/list?queueType=unmoderated&contentType=posts&sort=new&page=1&first=25` (+ `&after=<cursor>`) | Exact URL, pagination (`itemsPerPage=25`, `after`), and card selectors (`[slot="mod-queue-feed"] mod-queue-list-item, shreddit-post`) extracted from `B2740jw3WY` | `/r/<sub>/about/unmoderated.json` |
+| `GET /user/<me>/{saved,upvoted,downvoted,hidden}/` + `/svc/shreddit/profiles/profile_<list>-more-posts/new/?name=<me>&after=...` | All 4 continuation endpoints returned `200 OK` | `/user/<me>/<list>.json` |
+| `GET /user/<me>/{'',submitted/,comments/}?sort=<top\|controversial>&t=all` + `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` | Verified `200 OK`, 25 cards/page with `after` cursor | `/user/<me>/<source>.json?sort=top\|controversial` |
+| `GET /svc/shreddit/comment/t1_<id>` | `200 OK` → `<shreddit-comment>` (`author`, `thingid`, `parentid`, `postid`, `permalink`, `created`, `score`, `.md` body) | `/comments/<p>/_/<c>.json` & `/api/info.json` (`kind:'comment'`) |
+| `GET /svc/shreddit/partial-feed-post/t3_<id>` | `200 OK` → `<shreddit-post>` (`id`, `author`, `post-title`, `subreddit-name`, `comment-count`, `permalink`, `created-timestamp`, `moderation-verdict`, `<shreddit-player poster preview>`, `<shreddit-embed html>`) | `/api/info.json` (`kind:'post'`), `raffleThread` post metadata, embed stills |
+| `GET /svc/shreddit/user-hover-card/<name>` | `200 OK` → exact unabbreviated `<span data-testid="karma-number">`, exact ISO `<time datetime="..." data-testid="cake-day">`, `t2_` ID in `data-faceplate-tracking-context` & `chat.reddit.com/user/t2_...` | `/user/<name>/about.json` (fixes all 3 existing parity gaps!) |
+| `GET /r/<sub>/` (`<guard-community-modal>`) | `200 OK` → explicit `is banned`, `is a private/premium community`, `is quarantined` | Banned/private/quarantined classification when `SubredditByName` returns `{}` |
+| `GET /user/me/` (`redirect: 'follow'`) | `200 OK` → resolves to `/user/<me>/` | Final signed-in username fallback when DOM & `csrf_token` are absent |
+
+---
+
+## Architecture & Efficiency Principles
+
+To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth across features:
+
+1. **One shared Shreddit GraphQL helper (`shredditGql(operation, variables, signal)` in `post-page-bridge.js`)**:
+   - Reads `csrf_token` from `document.cookie` once per call (never exposed outside page world), validates same-origin `/svc/shreddit/graphql`, enforces response byte cap + `429` cooldown + `AbortSignal`.
+   - Zero `modhash` dependency for any Shreddit GraphQL read or write.
+2. **Session-sticky transport latches (zero repeated `403`/`410` probes)**:
+   - Maintain per-endpoint sticky latches (e.g. `preferShreddit = { info, aboutSub, aboutUser, ownList, modQueue, comments, redactWrites }`, TTL 24h on `403`/`410`). Once Reddit refuses a legacy `.json` or `/api/*` route once in a tab, every subsequent call jumps straight to the Shreddit path with **zero wasted round-trips**.
+   - For endpoints already confirmed `403` live (`/api/info.json`), default directly to Shreddit first without probing `/api/info.json` at all.
+3. **Zero-network DOM fast paths first, tiny JSON before heavy HTML**:
+   - Always read already-mounted DOM first (`RTNativeRemoval.identity`, `<shreddit-app logged-in-user-id>`, `guard-community-modal`, `shreddit-post-overflow-menu[is-moderator]`, already-loaded `/user/<me>/<list>/` page 1).
+   - For community state (`SubredditByName`, ~150 B) and mod status (`MyModeratedSubreddits` / `ModPermissions`, ~200 B, cached per session), prefer compact GraphQL JSON over 300 KB full-page HTML; fetch `/r/<sub>/` HTML **only** for the rare non-live community.
+4. **One shared native profile card/list parser**:
+   - Unify `historyListing`, `redactNativePage`, and the new `ownListNativePage` so `shreddit-post` and `shreddit-profile-comment` parsing + `faceplate-partial` continuation handling live in one tested helper.
+
+---
+
+## Implementation Plan (`11` Items across `4` Waves)
+
+### Wave 1 — Shared Infrastructure & Already-Broken / High-Impact Parity Fixes
+
+- [ ] **S01 `[HIGH]` — Shared `shredditGql()` helper + sticky `403`/`410` transport latches + `Identity` fallback for `/api/me.json`**
+  - **Files:** `extension/post-page-bridge.js` (`signedInUsername:2376`, `redactIdentity:2757`), `extension/account-switcher.js` (`readAccount:113-141`).
+  - **Changes:**
+    - Add `readCsrfToken()` and `shredditGql(operation, variables, signal)` in `post-page-bridge.js`.
+    - Update `signedInUsername()` to try: `RTNativeRemoval.identity(document)` → `shredditGql('Identity')` → `/user/me/` redirect → `/api/me.json` (last resort).
+    - Update `account-switcher.js` `readAccount(owner)` to try: DOM / `user-drawer-menu` partial → `POST /svc/shreddit/graphql` (`Identity`, verifying `id === owner`) → `/api/me.json`.
+    - Update `redactIdentity()` so if `/api/me.json` returns `403`/`410` (or lacks `modhash`), it resolves `{ username, canWrite: Boolean(csrf), transport: 'shreddit-gql' }` via `Identity` + `csrf_token` cookie.
+  - **Efficiency:** 1 tiny ~200 B POST only when DOM identity is missing; cached per session/owner.
+
+- [ ] **S02 `[HIGH]` — Fix `action: 'info'` (already returning `403` live) with `/svc/shreddit/comment/t1_<id>` & `/svc/shreddit/partial-feed-post/t3_<id>`**
+  - **Files:** `extension/post-page-bridge.js` (`read:2905,2922-2927`), `extension/post-discovery.js` (`enrichReplyContexts:3982,3984`, post recovery `4057`).
+  - **Gap today:** `action: 'info'` hits `/api/info.json` with zero fallback, failing 100% on `www.reddit.com` (`403`).
+  - **Changes:**
+    - When `infoBlockedUntil > Date.now()` (or on first `403`/`410` — and default to Shreddit when `info` fails once), resolve `kind === 'comment'` via `GET /svc/shreddit/comment/t1_<id>` (extracting `id`, `fullname`, `author`, `parentId` from `parentid`, `linkId` from `postid`, `permalink`, `created_utc` from `created`, `score`, `body`) and `kind === 'post'` via `GET /svc/shreddit/partial-feed-post/t3_<id>` (extracting normalized post + `moderation-verdict` / `nsfw` / `spoiler`).
+    - Bound concurrency to 3, deduplicate in-flight IDs, and cache results in a bounded LRU (max 200 entries, 5 min TTL) so repeated reply-context lookups don't re-fetch the same parent comment.
+
+- [ ] **S03 `[HIGH]` — Close all 3 parity gaps in `raffleUser` (`/svc/shreddit/user-hover-card/<name>`)**
+  - **Files:** `extension/post-page-bridge.js` (`raffleUser:2725-2752`, `parseBlockedHoverCard:2033-2063`).
+  - **Gaps proven live (`run1.json`, `run2.json`):**
+    1. `userId` was hardcoded `''` → broke `chatRecipients.set(userId, username)` (messaging/group-chatting raffle winners).
+    2. `cakeDay` parsed fuzzy text instead of exact `<time datetime="2005-06-06T00:00:00.000Z" data-testid="cake-day">`.
+    3. Re-attempted `/user/<name>/about.json` on every candidate even after `403`/`410`.
+  - **Changes:**
+    - Extract `userId` (`t2_...` stripped to base36 ID) from `data-faceplate-tracking-context` (`target_user.id`) or `a[href*="chat.reddit.com/user/t2_"]` (and fallback to `shredditGql('RedditorIdByName', { name })` only if hover-card omits it), populating `chatRecipients.set(userId, input.username)` identically to `about.json`.
+    - Parse `<time data-testid="cake-day" datetime="...">` first before text fallback, and parse exact integer values from `<span data-testid="karma-number">` (strip commas).
+    - Pin `preferHoverUser = true` for 24h after the first `403`/`410` so multi-winner raffles skip dead `about.json` requests.
+
+- [ ] **S04 `[HIGH]` — Close embed-still parity gaps in `video-control.js` (`readPostStills`) & `visual-search.js` (`postStill`)**
+  - **Files:** `extension/video-control.js` (`partialPostStills:146-185`), `extension/visual-search.js` (`postStill:347-370`).
+  - **Gaps proven live (`run1.json`, `run2.json` `embedCompare` on `t3_1ybskuf`, `run8.json` `gifsCompare` on `r/gifs`):**
+    1. `i.redd.it` GIFs and `v.redd.it` videos **already have full parity** in `partial-feed-post` via `<shreddit-player poster="https://preview.redd.it/..." preview="...">` + `<img src="https://preview.redd.it/...">`.
+    2. **External embeds (`shreddit-embed`) lack preview `<img>` tags** — e.g. YouTube posts render `<shreddit-embed html="<iframe src='https://www.youtube.com/embed/...'>">` with **no preview `<img>`**, so both `video-control.js` and `visual-search.js` return empty on YouTube/embed posts when `.json` is unavailable.
+    3. `visual-search.js` misses `<shreddit-player preview="...">` (proven present on `v.redd.it` in `run1.json`) and never pins `preferPartialStills` on `403`/`410`.
+  - **Changes:**
+    - Extend `partialPostStills(html)` to inspect: (a) `<shreddit-player>` `preview` & `poster` attributes, (b) `<shreddit-embed html="...">` iframe `src` (synthesizing `https://i.ytimg.com/vi/<id>/hqdefault.jpg` for YouTube embeds directly with 0 extra requests, plus `cdn.embedly.com?image=`), and (c) `shreddit-post[content-href]` / `embed-poster-broker` fallback for Vimeo/Streamable/RedGIFs when no still attribute exists.
+    - Reuse the same extractor + session-sticky `preferPartialStills` latch in `visual-search.js` (keeping its 480px+ preference).
+
+---
+
+### Wave 2 — Raffles & Subreddit Archive Primary Fallbacks
+
+- [ ] **S05 `[HIGH]` — Full Shreddit fallback for `raffleWinnerComments` + complete `raffleThread` post metadata**
+  - **Files:** `extension/post-page-bridge.js` (`raffleWinnerComments:2601-2615`, `raffleThread:2621-2638`), `extension/raffle-ui.js:435-443,516-521`.
+  - **Changes:**
+    - In `raffleWinnerComments`: on `403`/`410` (and latched for the session), fetch `GET /svc/shreddit/comment/t1_<id>` (3 concurrent), parsing `<shreddit-comment>` into exact `raffleEntry` fields (`id`, `author`, `created_utc` from `created`, `parent_id` from `parentid`, `body` from `.md`/`[slot="comment"]`, `permalink`, `removed_by_category`).
+    - In `raffleThread` fallback (`raffle-ui.js` / bridge): when `/comments/<postId>.json` returns `403`/`410`, fetch `GET /svc/shreddit/partial-feed-post/t3_<postId>` (1 request; backup `shredditGql('PostWithoutSubreddit', { id: 't3_' + postId })` if subreddit missing) to populate `post.{ id, author, title, subreddit, numComments, permalink }`, then stream comments via existing `raffle-tree` (`/svc/shreddit/comments/...` + `/svc/shreddit/more-comments/...`). Now works even if opened without DOM post metadata and preserves `excludeAuthor` + `numComments`!
+
+- [ ] **S06 `[HIGH]` — 2-step Shreddit fallback for `subreddit-archive.js` (`defaultCommunityState`)**
+  - **Files:** `extension/subreddit-archive.js:109-135` (and optional bridge helper if page-world `csrf_token` is needed).
+  - **Changes:**
+    - Keep DOM `guard-community-modal[subredditname]` fast path first (0 requests).
+    - When `/r/<sub>/about.json` returns `403`/`410` without `reason` (or latched for the session):
+      1. If signed in (`csrf_token` available), call `POST /svc/shreddit/graphql` `{ operation: "SubredditByName", variables: { name } }` (~150 B). If `data.subredditInfoByName?.__typename === 'Subreddit'`, return `''` (live!) immediately — avoids downloading full HTML for live communities.
+      2. Only when `subredditInfoByName` is empty `{}` (or signed out), fetch `GET /r/<name>/` (`Accept: text/html`) and inspect `<guard-community-modal>` via the existing `unavailable(modal)` classifier (`is banned` → `'banned'`, `is a private community` / `is a premium community` → `'private'`, `is quarantined` → `''`).
+    - Cache definitive answers (`''`, `'banned'`, `'private'`) in bounded `communityCache` (cap 200 entries).
+
+---
+
+### Wave 3 — Own-Profile Lists, Redaction Listing & Moderator Unapproved Queue
+
+- [ ] **S07 `[HIGH]` — Native Shreddit fallback for Own-Profile List Search (`saved`, `upvoted`, `downvoted`, `hidden`)**
+  - **Files:** `extension/post-page-bridge.js` (`readOwnList:2503-2528`, `historyListing:2419-2434`).
+  - **Changes:**
+    - Add `readOwnListNative(input, username, signal)` using the verified Shreddit endpoints:
+      - Page 1: Reuse already-loaded `document` if the user is on `/user/<me>/<list>/` with unvirtualized cards; otherwise `GET /user/<me>/<list>/` (`Accept: text/html`).
+      - Continuation pages: Follow `faceplate-partial[src*="/svc/shreddit/profiles/profile_<list>-more-posts/new/"]` (all 4 endpoints verified `200 OK` in `run3.json`), validated strictly against same-origin + exact pathname + `name === username` + cursor allow-map (mirroring `removalCursors`).
+      - Parse `shreddit-post` (all 4 lists) AND `shreddit-profile-comment` (`saved`, matching `.json` behavior) into `M.normalizePost` / `M.normalizeComment`.
+    - Trigger automatically on `403`/`410` from `/user/<me>/<list>.json` and latch `preferNativeOwnList = true` for the session so pagination never bounces through `.json`.
+
+- [ ] **S08 `[HIGH]` — Extend `redactNativeList()` to `top` & `controversial` sorts (zero `.json` dependency for Redaction discovery)**
+  - **Files:** `extension/post-page-bridge.js` (`redactNativePage:2766-2801`, `redactNativeList:2802-2821`, `redactList:2822-2846`), `extension/redaction-ui.js:291`.
+  - **Changes:**
+    - Remove the `input.sort !== 'new'` rejection in `redactNativeList()`.
+    - Build page-1 URL `/user/<me>/{''|'submitted/'|'comments/'}?sort=${sort}${sort === 'new' ? '' : '&t=all'}`.
+    - Validate continuation URLs against `/svc/shreddit/profiles/profile_${view}-more-posts/${sort}/` (verified live for `top` and `controversial` in `run2.json`, 25 items/page).
+    - Fall back automatically from `/user/<me>/<source>.json` to `redactNativeList()` on `403`/`410` (and latch `preferNativeRedactList = true`), or use `native: true` for all sorts directly.
+
+- [ ] **S09 `[HIGH]` — Native Shreddit fallback for Not Yet Approved (Mod) Filter (`mod-status` & `unapproved`)**
+  - **Files:** `extension/post-page-bridge.js` (`readModeration:2544-2561`), `extension/unapproved-filter.js`.
+  - **Changes:**
+    - **`mod-status`**:
+      1. Fast DOM check: if signed in and current subreddit page already has `shreddit-post-overflow-menu[is-moderator]` or `unpacking-overflow-menu[is-moderator]`, confirm `moderator: true` with 0 requests (still verify non-mod via GQL so a page with 0 posts isn't misclassified).
+      2. Fallback on `/r/<sub>/about.json` `403`/`410` (or direct): `shredditGql('ModPermissions', { subredditName: name })` (verified live `200 OK` in `run6.json`; returns `identity.isModerator` and `subredditInfoByName.modPermissions`). Cache `MyModeratedSubreddits` once per session for instant O(1) lookups across subreddit switches!
+    - **`unapproved` queue**:
+      - On `/r/<sub>/about/unmoderated.json` `403`/`410` (and latched for session), **first confirm moderator status via `ModPermissions`** (critical: non-mods get `200 OK` `"Queue is clean"` from the partial!).
+      - Fetch `GET /svc/shreddit/mod/queue/${encodeURIComponent(name)}/list?queueType=unmoderated&contentType=posts&sort=new&page=${page}&first=25` (+ `&after=${cursor}`, exact params verified from `B2740jw3WY.getModQueueParams()`).
+      - Parse `[slot="mod-queue-feed"] mod-queue-list-item, [slot="mod-queue-feed"] shreddit-post` (exact selectors verified in `B2740jw3WY`, `run8.json`; `mod-queue-list-item` exposes `id`, `permalink`, `subreddit-id`, `item-state`, `moderation-verdict`, `approved`, `removed`, `nsfw`, `spoiler`, `a[slot="full-post-link"]`) into `M.normalizePost(...)`, and extract the next cursor (`after` from pagination controls / partial).
+    - **`awaiting-status` (non-mod)**: Keep existing Arctic Shift bulk fallback, and stop wasting the initial doomed `/api/info.json` round-trip once `infoBlockedUntil` is active.
+
+---
+
+### Wave 4 — Redaction Native Write Fallback (`DeletePost`, `DeleteComment`, `UpdatePost` / `<edit-post-form>`, `UpdateComment` / `edit-comment`)
+
+- [ ] **S10 `[HIGH]` — Pre-implementation read-only verification of `DeleteComment`, post-edit, and comment-edit schemas**
+  - **Already verified from Shreddit frontend (`run6.json`, `run8.json`, `run9.json`):**
+    - `DeletePost`: `POST /svc/shreddit/graphql` `{ operation: "DeletePost", variables: { input: { postId: "t3_..." } }, csrf_token }` → `data.deletePost.{ ok, errors }` (module `IliGCTcQFx`).
+    - Post edit UI (`EditPost_wP71xp`, module `BrVsww9LLX`): `<edit-post-form>` extends `faceplate-form` and submits to `/svc/shreddit/edit-post/<postId>`, returning `<div data-edit-post-result="success|error">`; `UpdatePost` is also registered in `wGG0Lc_Ddv`.
+    - Comment delete & edit: `CommentDeletionModal_NHxzSQ` + `DeleteComment` and `/svc/shreddit/edit-comment` + `UpdateComment` are registered in `BCS08t2ESI` / `wGG0Lc_Ddv` / `RwFFvksg4Q`.
+  - **Remaining verification (1 read-only check on an authored item — do not submit):** Because the test profile has 0 authored posts/comments (`GET /svc/shreddit/edit-post/<otherId>` returned `"Post is not authored by the current user"`), inspect one authored post + comment once (open native `⋯` Edit / Delete UI without confirming) to record the exact `<edit-post-form>` / `/svc/shreddit/edit-comment` POST fields (or `UpdatePost`/`UpdateComment` GQL `variables.input`) and `DeleteComment` `variables.input` (`commentId`).
+
+- [ ] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
+  - **Files:** `extension/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
+  - **Changes:**
+    - When `redaction.modhash` is unavailable or `POST /api/editusertext` / `POST /api/del` returns `403`/`410`, latch `preferNativeRedactWrites = true` and dispatch via Shreddit's native endpoints using the `csrf_token` cookie:
+      - `delete` + `post` → `shredditGql('DeletePost', { input: { postId: fullname } })`
+      - `delete` + `comment` → `shredditGql('DeleteComment', ...)` (exact `input` from `S10`)
+      - `overwrite` + `post` → `<edit-post-form>` `/svc/shreddit/edit-post/<postId>` or `shredditGql('UpdatePost', ...)` (whichever is cleaner from `S10`)
+      - `overwrite` + `comment` → `/svc/shreddit/edit-comment` or `shredditGql('UpdateComment', ...)` (from `S10`)
+    - Preserve every existing safety invariant in `redactItem()`: item must be in `redaction.allowed` (authored by verified `redaction.username`), strict `429` retry-after handling, clear error reporting, and `redaction.allowed.delete(fullname)` on delete.
+
+---
+
+## Verification Gate
+
+1. **Unit & contract tests (`npm test`):**
+   - Add synthetic HTML/JSON fixture tests in `tests/post-page-bridge.test.cjs`, `tests/raffle-ui.test.cjs`, `tests/redaction-ui.test.cjs`, `tests/unapproved-filter.test.cjs`, `tests/subreddit-archive.test.cjs`, `tests/video-control.test.cjs`, `tests/visual-search-ui.test.cjs`, and `tests/account-switcher.test.cjs` covering:
+     - `403`/`410` automatic fallback AND sticky latch (second call makes 0 requests to the legacy `.json` endpoint).
+     - `raffleUser` hover-card extraction of `t2_` `userId` → `chatRecipients`, exact `karma-number`, and exact ISO `cake-day`.
+     - `video-control` / `visual-search` extraction of YouTube `shreddit-embed[html]` + `shreddit-player[preview]` stills.
+     - `readOwnListNative` (`saved` posts + comments, `upvoted`, `downvoted`, `hidden`) and `redactNativeList` (`top`, `controversial`).
+     - `mod-status` non-mod guard (never treats non-mod `"Queue is clean"` as a valid empty mod queue).
+     - `SubredditByName` fast-path live short-circuit + `/r/<sub>/` `<guard-community-modal>` banned/private/quarantined classification.
+2. **Read-only live checks (`scripts/live/browser.mjs`):**
+   - Verify every read fallback (`S01`–`S09`) live on signed-in Reddit with legacy `.json` forced to `403` in probe context, confirming 1:1 field parity and zero console errors.
+   - Verify `S10` SML chunk schemas before enabling `S11` writes; leave live write smoke-test for the user on a disposable test comment/post per read-only testing policy.
+3. **Spec updates (`AGENTS.md`):** Update affected feature specs (`docs/raffle-spec.md`, `docs/redaction-spec.md`, `docs/unmoderated-filter-spec.md`, `docs/archive-spec.md`, `docs/video-control-spec.md`, `docs/visual-search-spec.md`, `docs/account-switcher-spec.md`) in the same commits as implementation.

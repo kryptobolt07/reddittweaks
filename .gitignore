@@ -13,6 +13,9 @@ web-ext-artifacts/
 .chrome-dev-profile/
 .firefox-profile/
 
+# Third-party minified bundles kept locally for feed-memory analysis (never shipped or committed)
+analysis/
+
 # Test and tool output
 test-results/
 playwright-report/

@@ -124,3 +124,12 @@ The key sequence is that Blink's heap counter fell by about **556 MiB** within t
 - The local aggregate records are `artifacts/research/verify/removed-control/follow-1796498326063.jsonl` for the reproduction and `artifacts/research/verify/removed-control/run.json` for the controls. They are in the ignored research folder.
 - In the reproduction, `DOM.getDetachedDomNodes` returned **146,078** unique serialized nodes at 00:50:37. The later **283,526** figure came from walking `topStack` on a surviving feed instance. The methods covered different objects at different times. The detached result can contain overlapping subtrees, so totals need deduplication before comparing them with renderer counters.
 - [The Brave memory probe](brave-memory-probe.md) documents the available commands and their overhead. Let the lightweight counters record the rise before using a detached-element inventory or a feed-instance query. The earlier full-snapshot attempts on bloated renderers crashed. Use a smaller reproduction when a full retainer graph is required.
+
+## Scope note (2026-12-06)
+
+The 556 MiB drop at post-open is transient renderer work around the feed → post swap, not
+proof that the old feed's DOM was freed: the node count barely moved and the stack
+survived. The mechanism, the comparison with X's timeline, the extension's ownership
+boundary and what is and is not addressable are written up in
+`docs/feed-retention-analysis-2026-12-06.md`. Implementation order, bounds, guards and
+tests are in `docs/feed-retention-plan-2026-12-06.md`.
