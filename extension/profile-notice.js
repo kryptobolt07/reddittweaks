@@ -57,6 +57,9 @@
   // has loaded into this same isolated world, its shared test is used instead.
   const noticePattern=/^(?:\[deleted\]|comment deleted by user|\[\s*deleted by user\s*\]|\[removed\]|comment removed by moderator|\[\s*removed by (?:moderator|reddit)\s*\])$/i;
   const isNotice=text=>globalThis.RTPostModel?.noticeStatus?Boolean(globalThis.RTPostModel.noticeStatus(text)):noticePattern.test(String(text || '').trim());
+  const isRemoval=text=>globalThis.RTPostModel?.noticeStatus
+    ? globalThis.RTPostModel.noticeStatus(text)==='removed'
+    : /^\[\s*removed(?: by (?:moderator|reddit))?\s*\]$|^comment removed by moderator$/i.test(text.trim());
   // A comment's own notice is its first non-empty own body paragraph; a later "[removed]"
   // paragraph is user text.
   const ownNotice=comment=>{
@@ -83,7 +86,7 @@
     if(Array.isArray(records)){for(const record of records){if(record.target.nodeType===1){const parent=record.target.closest(selector);if(parent)candidates.add(parent);}for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches(selector))candidates.add(node);for(const comment of node.querySelectorAll(selector))candidates.add(comment);}}}else for(const comment of doc.querySelectorAll(selector))candidates.add(comment);
     const post=window.location.pathname.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]?.toLowerCase();
     for(const comment of candidates){if(comment.closest('[data-rt-ui="archive-subreddit"]') || comment.hasAttribute('data-rt-settled') || comment.getAttribute('postid') && comment.getAttribute('postid').toLowerCase()!=='t3_'+post)continue;
-      const notice=ownNotice(comment);if(!notice)continue;
+      const notice=ownNotice(comment);if(!notice || isRemoval(notice.textContent))continue;
       notice.dataset.rtNotice='true';notice.dataset.rtHold='';comment.setAttribute('data-rt-pending','');
       if(notice.nextElementSibling?.hasAttribute('data-rt-skeleton'))continue;
       const skeleton=doc.createElement('div');skeleton.className='rt-skeleton';skeleton.dataset.rtSkeleton='true';skeleton.setAttribute('aria-hidden','true');

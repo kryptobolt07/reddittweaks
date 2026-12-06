@@ -12,6 +12,14 @@ Restore an author only where Reddit marks the author deleted and Arctic Shift su
 
 The author-only request uses the existing Arctic Shift post-ID endpoint, bounded to 25 IDs and three fields. The worker still checks both preferences, the current Reddit community and the archive response. Archive gaps leave Reddit's native label in place.
 
+## In-thread comment removal and Share
+
+Updated: 2026-12-06
+
+An explicit Reddit moderator-removal notice is visible from the first paint. Archive restoration can replace the text when it has a snapshot for that exact comment. Confirmed removals skip the signed-out account-block check. A deletion that may represent a blocker still uses the signed-out check when enabled. An archive miss preserves the native notice and leaves no recovery placeholder.
+
+A deleted or removed comment’s native Share trigger uses its comment permalink even when no text can be recovered. Restore it again if Reddit replaces the action row after the archive has answered. Votes and Reply retain Reddit’s state. Disabling restoration restores the affected native controls when no other enabled thread-recovery feature uses them.
+
 ## Posts whose author deleted them
 
 Measured on 2026-11-23 on r/TeenIndia post `1y1x74o`. Signed in and signed out, Reddit showed the same thing: the title, `author="[deleted]"` and `is-author-deleted`, with no `post-type`, no body, no media and no deletion notice. Arctic Shift had the body. A deleted account's surviving post keeps its `post-type` and content.
