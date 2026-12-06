@@ -91,6 +91,22 @@ async function toJs(code, file) {
   return result.code;
 }
 
+/**
+ * esbuild renames a nested binding that shadows an outer one (`shown` → `shown2`) differently depending on
+ * what else the file declares. Names that occur in the esbuild output but not in the file's own source are
+ * those renames; reading them back as the source name compares the code as written.
+ * @type {Set<string>}
+ */
+let sourceWords = new Set();
+/** @param {string} source */
+const wordsOf = (source) => new Set(source.match(/[A-Za-z_$][\w$]*/g) ?? []);
+/** @param {string} name */
+function unrenamed(name) {
+  if (sourceWords.has(name)) return name;
+  const base = name.match(/^(.*?)\d+$/)?.[1];
+  return base && sourceWords.has(base) ? base : name;
+}
+
 /** @param {string} code */
 function parse(code) {
   return acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
@@ -118,7 +134,7 @@ function tokensOf(code, start, end, aliases) {
       i += 1;
       continue;
     }
-    out.push(text);
+    out.push(raw[i].type.label === 'name' ? unrenamed(text) : text);
   }
   return out.join(' ');
 }
@@ -430,6 +446,7 @@ export async function checkSplit(configPath, root = ROOT) {
     maxBuffer: 64 * 1024 * 1024
   });
   const originalCode = await toJs(originalSource, config.original);
+  sourceWords = wordsOf(originalSource);
   const originalProgram = parse(originalCode);
   for (const alias of aliases) {
     let seen = false;
@@ -469,6 +486,7 @@ export async function checkSplit(configPath, root = ROOT) {
     if (/@ts-nocheck|@ts-ignore/.test(source)) errors.push(`${file} uses @ts-nocheck or @ts-ignore`);
     lineCounts.push([file, source.split('\n').length]);
     const code = await toJs(source, file);
+    sourceWords = wordsOf(source);
     const program = parse(code);
     split.push(...splitUnits(program, code, file, aliases));
     if (file !== config.entry) for (const problem of moduleSideEffects(program, code)) errors.push(`${file}: ${problem}`);
@@ -542,7 +560,11 @@ export async function checkSplit(configPath, root = ROOT) {
       if (unit.kind === 'field' && originalClasses.has(unit.name.split('.')[0]))
         errors.push(`${unit.file}: class field ${unit.name} is new and runs on construction (use declare)`);
 
-  const originalNames = new Set(original.map((unit) => unit.name.replace(/^[^.]+\./, '')));
+  const originalNames = new Set(
+    [...original, ...splitUnits(originalProgram, originalCode, config.original, none)].map((unit) =>
+      unit.name.replace(/^[^.]*\./, '')
+    )
+  );
   const added = [
     ...new Set(
       [...available.values()]
