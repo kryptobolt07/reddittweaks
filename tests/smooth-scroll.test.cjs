@@ -143,3 +143,32 @@ test('removing offscreen comments releases observation without an intersection c
  assert.equal(comment.hasAttribute('data-rt-skip'),false);
  smooth.destroy();
 });
+
+test('the shared route signal switches the active area after pushState on desktop and touch',async t=>{
+ for(const coarse of [false,true]){
+  const {W,d,io}=page(t);W.matchMedia=()=>({matches:coarse});
+  W.eval(fs.readFileSync('extension/rt-core.js','utf8'));
+  const s=new W.RTSmoothScroll.Smooth({readSettings:async()=>({smoothHome:true,smoothComments:false})});
+  t.after(()=>s.destroy());
+  await s.ready;
+  if(d.readyState!=='complete')await new Promise(resolve=>W.addEventListener('load',resolve,{once:true}));
+  const afterPaint=()=>new Promise(resolve=>W.requestAnimationFrame(()=>W.requestAnimationFrame(resolve)));
+  assert.equal(d.documentElement.hasAttribute('data-rt-smooth-site'),true);
+  assert.equal(io.observed.size,coarse?0:3);
+  W.history.pushState({},'','/r/pics/comments/abc/title/');
+  const original=d.querySelector('shreddit-feed');
+  original.replaceWith(d.createElement('shreddit-comment-tree'));
+  await afterPaint();
+  assert.equal(s.currentArea,'comments');
+  assert.equal(d.documentElement.hasAttribute('data-rt-smooth-site'),false);
+  assert.equal(io.observed.size,0);
+  W.history.pushState({},'','/');
+  d.querySelector('shreddit-comment-tree').replaceWith(original);
+  await afterPaint();
+  assert.equal(d.documentElement.hasAttribute('data-rt-smooth-site'),true);
+  assert.equal(io.observed.size,coarse?0:3);
+  s.configure({smoothFeeds:false});
+  assert.equal(s.stopRoute,null);
+  s.destroy();
+ }
+});

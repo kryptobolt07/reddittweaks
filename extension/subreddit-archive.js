@@ -174,7 +174,10 @@
       this.getOwner=getOwner || (()=>globalThis.RCSDirectory?.getOwner?.() || globalThis.RCSMessages?.getSelfIdentity?.()?.id || '');
       this.enabled=null;this.mounted=null;this.search=null;this.states=new Map();this.top=false;this.openMenuEl=null;this.dead=false;this.meta=null;this.metaName='';
       this.avatarCandidates=new Set();this.avatarWatching=new Set();
-      this.onRoute=()=>this.scan();this.initialHref=location.href;
+      this.onRoute=event=>{
+        if(event?.href && event.href===event.prevHref && event.navType!=='pageshow')return;
+        if(this.enabled || this.mounted || this.search)this.scan();
+      };this.initialHref=location.href;
       this.onThreadViewport=()=>{
         const mobile=this.threadViewport?.matches===true;
         this.threadState?.postEl?.querySelector('shreddit-post')?.toggleAttribute('compact-ui',mobile);
@@ -201,7 +204,8 @@
           this.scanQueued=true;
           queueMicrotask(()=>{this.scanQueued=false;const batch=this.pendingRecords;this.pendingRecords=[];if(!this.dead)this.scan(batch || undefined);});
         });this.observer.observe(document.documentElement,{childList:true,subtree:true});
-        window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);
+        this.unsubscribeRoute=globalThis.RTCore?.routes?.subscribe(this.onRoute);
+        if(!this.unsubscribeRoute){window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);}
         this.onSettings=(changes,area)=>{if(area==='local' && changes['rt-settings-v1'])this.loadSettings();};
         this.onSettingsMessage=message=>{if(message?.scope==='rt-posts' && message.action==='settings-changed')this.loadSettings();};
         try{chrome.runtime?.onMessage?.addListener(this.onSettingsMessage);}catch{}
@@ -220,7 +224,7 @@
       this.avatarIO?.disconnect();
       for(const img of this.avatarWatching)img.removeAttribute('data-rt-avatar-watched');
       this.avatarWatching.clear();this.avatarCandidates.clear();
-      window.removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
+      this.unsubscribeRoute?.();window.removeEventListener('popstate',this.onRoute);document.removeEventListener('reddit:route',this.onRoute);
       removeEventListener('scroll',this.onScroll);document.removeEventListener('click',this.onDocClick,true);document.removeEventListener('keydown',this.onKey,true);
       try{chrome.storage?.onChanged?.removeListener(this.onSettings);chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);}catch{}this.unmount();this.unmountSearch();this.clearFeedStash();this.recentPosts?.clear();this.keptNavigationController?.abort();this.keptNavigation=this.keptNavigationController=null;
     }
@@ -309,7 +313,6 @@
         }
         this.restoreFeedScroll(stash.scrollY);
       }
-      modal.setAttribute(mountedAttr,'true');hold(modal);
       const layout=this.layout=make('div','grid-container theme-rpl grid '+this.navigationClass());layout.dataset.rtUi='archive-subreddit';layout.dataset.rtSubreddit=name;layout.dir='ltr';
       const subgrid=make('div','subgrid-container m:col-start-2 box-border flex flex-col order-2 w-full m:w-[1120px] xs:px-md m:px-lg mx-auto min-h-[calc(100dvh_-_var(--shreddit-header-height))] justify-stretch');subgrid.id='subgrid-container';
       this.headerEl=make('div','masthead w-full relative subreddit-feed-masthead rt-sra-header');this.headerEl.dataset.rtUi='archive-header';this.renderHeader();
@@ -333,6 +336,7 @@
       this.mobileAboutEl=thread?null:make('div','rt-sra-mobile-about');if(this.mobileAboutEl){this.mobileAboutEl.dataset.rtUi='archive-mobile-about';this.mobileAboutEl.hidden=true;}
       this.renderSidebar();
       columns.append(main,sidebar);if(this.mobileAboutEl)columns.append(this.mobileAboutEl);subgrid.append(...(thread?[]:[this.headerEl,...(this.mobileTabsEl?[this.mobileTabsEl]:[])]),columns);layout.append(subgrid);this.mountNavigation(layout,name);modal.before(layout);
+      modal.setAttribute(mountedAttr,'true');hold(modal);
       document.documentElement.setAttribute('data-rt-subreddit-archive','');
       this.mounted={modal,kind,name,thread};this.loadNavigation();
       if(typeof IntersectionObserver==='function'){

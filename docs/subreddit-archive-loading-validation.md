@@ -1,5 +1,9 @@
 # Unavailable-community loading validation — 0.27.0
 
+Updated: 2026-12-06
+
+When the extension holds a matching banned or private community notice, it shows one loading halo. The archive takes ownership as soon as its shell is attached. If startup stalls, the native notice returns after two seconds. The timer starts only when a notice is held and clears on handoff, navigation, or opt-out.
+
 Date: November 4, 2026.
 
 ## Automated and package checks

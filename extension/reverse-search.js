@@ -57,7 +57,7 @@
       this.observe = observe;
       this.watchingMenu = this.watchingLens = this.watchingRoute = false;
       this.dirtyPosts = new Set();
-      this.onRoute = () => { this.close(false); if (this.lens) this.schedule(); };
+      this.onRoute = () => { if (this.lens) this.schedule(); };
     }
 
     watch(menu, lens) {
@@ -70,8 +70,8 @@
         }
         if (!menu) clearTimeout(this.menuTimer);
       }
-      if ((menu || lens) !== this.watchingRoute) {
-        this.watchingRoute = menu || lens;
+      if (lens !== this.watchingRoute) {
+        this.watchingRoute = lens;
         if (this.watchingRoute) {
           window.addEventListener('popstate', this.onRoute);
           document.addEventListener('reddit:route', this.onRoute);
@@ -333,12 +333,26 @@
       };
       const { list, title } = this.choices(post, { ...options, held });
       const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20, item.lens) : icon(item.copy ? 'collection' : 'search', 20);
-      if (isPhone() && Sheet) {
-        let handle = null;
-        const gone = () => this.close(false);
-        const cleanup = () => {
+      const href = location.href;
+      const gone = () => this.close(false);
+      const unsubscribe = globalThis.RTCore?.routes?.subscribe(detail => {
+        if (detail.href !== href || detail.navType === 'traverse' || detail.navType === 'pageshow') gone();
+      });
+      if (!unsubscribe) {
+        window.addEventListener('popstate', gone);
+        document.addEventListener('reddit:route', gone);
+      }
+      const cleanupRoute = () => {
+        if (unsubscribe) unsubscribe();
+        else {
           window.removeEventListener('popstate', gone);
           document.removeEventListener('reddit:route', gone);
+        }
+      };
+      if (isPhone() && Sheet) {
+        let handle = null;
+        const cleanup = () => {
+          cleanupRoute();
           if (this.sheet === entry) this.sheet = null;
           release();
         };
@@ -351,8 +365,6 @@
             cleanup();
           }
         };
-        window.addEventListener('popstate', gone);
-        document.addEventListener('reddit:route', gone);
         this.sheet = entry;
         handle = Sheet.open({ title, returnFocus: anchor, onClose: cleanup, build: (body, ui) => {
           for (const item of list) {
@@ -413,19 +425,15 @@
         event.stopPropagation();
         rows[(rows.indexOf(document.activeElement) + step + rows.length) % rows.length]?.focus({ preventScroll: true });
       };
-      const gone = () => this.close(false);
       document.addEventListener('pointerdown', outside, true);
       menu.addEventListener('keydown', keys);
       window.addEventListener('scroll', place, { passive: true, capture: true });
       window.addEventListener('resize', place);
-      window.addEventListener('popstate', gone);
-      document.addEventListener('reddit:route', gone);
       this.popup = { anchor, menu, undo: () => {
         document.removeEventListener('pointerdown', outside, true);
         window.removeEventListener('scroll', place, { capture: true });
         window.removeEventListener('resize', place);
-        window.removeEventListener('popstate', gone);
-        document.removeEventListener('reddit:route', gone);
+        cleanupRoute();
         release();
       } };
       place();

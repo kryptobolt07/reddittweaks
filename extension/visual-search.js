@@ -977,7 +977,8 @@
           this.activeKey = '';
         }
       }
-      const changed = nextEnabled !== this.enabled || nextMenu !== this.postMenuEnabled || nextLens !== this.mediaLensEnabled || nsfwChanged || reverseChanged;
+      const postEntriesChanged = nextEnabled !== this.enabled || nextMenu !== this.postMenuEnabled || nextLens !== this.mediaLensEnabled;
+      const changed = postEntriesChanged || nsfwChanged || reverseChanged;
       this.enabled = nextEnabled;
       this.postMenuEnabled = nextMenu;
       this.mediaLensEnabled = nextLens;
@@ -991,6 +992,7 @@
       this.syncObserver();
       if (!nextMenu) this.teardownPostMenus();
       if (!nextLens) this.teardownMediaLenses();
+      if (this.observer && postEntriesChanged) this.syncPostEntries();
       if (changed) this.sync();
       else if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
     }
@@ -1403,12 +1405,11 @@
         if (this.restoreState) this.restoreState.tryNow();
       }
 
-      // 3. Global entry points: Visual tab on search routes, Header camera trigger, Post ⋯ menu.
+      // 3. Route chrome. Native mutations reconcile post entries as the new cards arrive.
       if (scanEntries) {
         this.syncSearchTabGroup(parsed);
         this.syncHeaderTriggers();
-        if (this.postMenuEnabled) this.syncPostMenus();
-        if (this.mediaLensEnabled) this.syncMediaLenses();
+        if (!this.observer) this.syncPostEntries();
         this.syncNativeMediaViewer();
       }
     }
@@ -4403,6 +4404,13 @@
     }
 
     // ---- Entry Point 3: Post ⋯ Overflow Menu ("Find visually similar") --------------------------------------
+
+    syncPostEntries() {
+      if (!this.postMenuEnabled && !this.mediaLensEnabled) return;
+      const posts = document.querySelectorAll('shreddit-post');
+      if (this.postMenuEnabled) this.syncPostMenus(posts);
+      if (this.mediaLensEnabled) this.syncMediaLenses(posts);
+    }
 
     syncPostMenus(posts = document.querySelectorAll('shreddit-post')) {
       if (!this.postMenuEnabled) return;

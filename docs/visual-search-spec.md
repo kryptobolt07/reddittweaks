@@ -1,5 +1,7 @@
 # Visual Search Spec (`infini.wtf`)
 
+Updated: 2026-12-06
+
 ## Overview & Opt-In Contract
 
 Visual Search integrates credential-free visual media search and reverse image similarity from `infini.wtf` directly into Reddit Search, the header search box, and Reddit media posts.
@@ -230,7 +232,7 @@ The extension keeps up to six parked views for 15 minutes, four saved search see
 
 ## Performance update (2026-12-04)
 
-The broker reads result cells and pagination in one HTML pass. Local mutations update affected posts, menus, and native Media tiles. Full entry-point scans happen on settings and route transitions. Leaving Reddit’s search tabs disconnects their shadow-root observer. Video preview selection runs after scrolling pauses and measures the intersecting posters, plus the current player if present. A preview still starts at 60% visibility and stays selected while at least half visible. With Play only or hover-only modes, there is no viewport preview observer. Restoring a video on Back checks when its post appears and backs off to 500 ms between retries, for at most 10 seconds.
+The broker reads result cells and pagination in one HTML pass. Local mutations update affected posts, menus, and native Media tiles. The overflow menu and media lens share one post pass when they first enable or their availability setting changes. Ordinary route refreshes update the tabs and header. The mutation observer handles arriving or changed post cards. Leaving Reddit’s search tabs disconnects their shadow-root observer. Video preview selection runs after scrolling pauses and measures the intersecting posters, plus the current player if present. A preview still starts at 60% visibility and stays selected while at least half visible. With Play only or hover-only modes, there is no viewport preview observer. Restoring a video on Back checks when its post appears and backs off to 500 ms between retries, for at most 10 seconds.
 
 An active gallery stops at 50 pages or 2,000 results. Each result keeps its masonry position, title, links, and keyboard controls. The thumbnail, community icon, and button icons mount within 800 px above and below the viewport or when a tile receives keyboard focus. They are released as the tile leaves that range, with the active player retained until preview playback stops. Without IntersectionObserver, the gallery renders all details and measures eligible posters as before. In the pagination fixture, 80 results keep their links while the mounted thumbnail count follows the intersecting tiles.
 
@@ -240,4 +242,4 @@ Synthetic checks cover mutation scoping, a 160-tile gallery rebuilt on Back with
 
 ### Reverse lens updates (2026-12-04)
 
-When Reverse search owns the lens, the first scan adds it to eligible posts. Later DOM and blur updates recheck affected posts, with one repass on route change. Ordinary scrolling schedules no Reverse search lens scan. The menu and lens watchers follow their settings and disconnect on disable. Visual Search continues to own the shared lens when both options are enabled.
+When Reverse search owns the lens, the first scan adds it to eligible posts. Later DOM and blur updates recheck affected posts, with one repass on route change. Ordinary scrolling schedules no Reverse search lens scan. The menu and lens watchers follow their settings and disconnect on disable. Visual Search continues to own the shared lens when both options are enabled. The desktop popup and phone sheet subscribe to the shared route signal while open. Navigation dismisses them and releases any held media frame.

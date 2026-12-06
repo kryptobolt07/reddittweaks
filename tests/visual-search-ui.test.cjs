@@ -2046,3 +2046,37 @@ test('scroll settling only measures intersecting video posters and keeps the exi
   controller.applySettings({ visualSearch: true, videoStart: 'play', gifStart: 'play' });
   assert.equal(observer.targets.size, 0, 'Play only does not observe candidates');
 });
+
+test('Visual Search seeds post entries once and ordinary refreshes never scan all posts', async t => {
+  const postHtml = id => `<shreddit-post id="t3_${id}" post-type="image" permalink="/r/pics/comments/${id}/pic/" content-href="https://i.redd.it/abcdefgh12345.jpg">
+    <shreddit-post-overflow-menu><div slot="devvit-context-actions"></div></shreddit-post-overflow-menu>
+    <div slot="post-media-container"><div><img src="https://i.redd.it/abcdefgh12345.jpg"></div></div>
+  </shreddit-post>`;
+  const html = '<main><shreddit-feed>'+postHtml('one1')+'</shreddit-feed></main>';
+  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  const originalQuery = D.querySelectorAll.bind(D);
+  let fullScans = 0;
+  D.querySelectorAll = selector => {
+    if (selector === 'shreddit-post') fullScans++;
+    return originalQuery(selector);
+  };
+  await controller.ready;
+  assert.equal(fullScans,1,'the overflow and lens share one startup pass');
+  assert.ok(D.querySelector('#t3_one1 [data-rt-ui="visual-media-lens"]'));
+  assert.ok(D.querySelector('#t3_one1 [data-rt-visual-menu="item"]'));
+  controller.sync();
+  W.history.pushState({},'','/r/pics/new/');
+  controller.handleRoute({type:'currententrychange',navigationType:'push'});
+  assert.equal(fullScans,1);
+  D.querySelector('shreddit-feed').insertAdjacentHTML('beforeend',postHtml('two2'));
+  await flush();
+  assert.ok(D.querySelector('#t3_two2 [data-rt-visual-menu="item"]'));
+  assert.ok(D.querySelector('#t3_two2 [data-rt-ui="visual-media-lens"]'));
+  assert.equal(fullScans,1,'the arriving card is handled by the mutation observer');
+  controller.applySettings({...lensOn,visualSearchPostMenu:false});
+  assert.equal(D.querySelector('[data-rt-visual-menu="item"]'),null);
+  const beforeEnable=fullScans;
+  controller.applySettings(lensOn);
+  assert.equal(fullScans,beforeEnable+1);
+  assert.ok(D.querySelector('#t3_two2 [data-rt-visual-menu="item"]'));
+});
