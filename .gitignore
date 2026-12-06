@@ -19,6 +19,13 @@ node_modules/
 /extension/subreddit-archive.js
 /extension/visual-search-boot.js
 /extension/chat-startup.js
+/extension/android-app-prompt.js
+/extension/thread-restore.js
+/extension/viewed-history.js
+/extension/reverse-search.js
+/extension/download-ui.js
+/extension/profile-notice.js
+/extension/account-switcher.js
 /extension/unapproved-filter.js
 
 # Build output, packages, local research captures and validation records

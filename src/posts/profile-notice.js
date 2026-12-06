@@ -1,4 +1,6 @@
 /* Early profile presentation only; independent of the discovery/model scripts. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (window.top !== window || !globalThis.chrome?.runtime?.id) return;
@@ -552,15 +554,12 @@
     permalinkComment
   });
   // Observe the Document: the root may not exist yet at document_start.
-  const observer = new MutationObserver((records) => {
-    if (!globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) refresh(records);
-  });
-  observer.observe(document, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['user-logged-in', 'logged-in-user-id', mountedAttr]
-  });
+  watchDocumentChildren(
+    (records) => {
+      if (!globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) refresh(records);
+    },
+    ['user-logged-in', 'logged-in-user-id', mountedAttr]
+  );
   if (
     !globalThis.RTCore?.routes?.subscribe(({ href, prevHref, navType }) => {
       if (href !== prevHref || navType === 'pageshow') refresh();

@@ -89,3 +89,7 @@ User report (phones and private windows): switching or restoring an account alwa
 ## Performance update (2026-12-03)
 
 A worker-session index contains only the active Add account tab IDs and cookie-store IDs. Once the index is loaded, closing an unrelated tab does not read saved accounts or session storage. Repeated account reports skip rewriting the saved snapshot when the session, profile details and state match.
+
+## Shared document observation
+
+The active account drawer shares document observation with its original login and menu attributes. Closing the drawer releases that subscription and its attribute filters.

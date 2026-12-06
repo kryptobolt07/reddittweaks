@@ -1,4 +1,6 @@
 /* Keep mobile visitors on the web when Reddit presents an app promotion. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   const mobile = /\b(?:Android|iOS|iPhone|iPad|iPod)\b/i;
@@ -289,7 +291,7 @@
     pendingScans.clear();
   }
 
-  const observer = new MutationObserver((records) => {
+  const onRecords = (records) => {
     if (!anyEnabled()) return;
     let queued = false;
     for (const record of records) {
@@ -313,18 +315,24 @@
       }
     }
     if (queued) queueFlush();
-  });
+  };
+  const shadowObserver = new MutationObserver(onRecords);
+  let stopDocumentObservation;
 
   function observe(root) {
     if (!anyEnabled() || observed.has(root)) return;
     observed.add(root);
-    observer.observe(root, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: OBSERVER_ATTRS
-    });
-    if (root === document) observingDoc = true;
+    if (root === document) {
+      stopDocumentObservation = watchDocumentChildren(onRecords, OBSERVER_ATTRS);
+      observingDoc = true;
+    } else {
+      shadowObserver.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: OBSERVER_ATTRS
+      });
+    }
     scan(root);
   }
 
@@ -332,7 +340,9 @@
     if (anyEnabled()) {
       if (!observingDoc) observe(document);
     } else if (observingDoc) {
-      observer.disconnect();
+      stopDocumentObservation?.();
+      stopDocumentObservation = undefined;
+      shadowObserver.disconnect();
       observingDoc = false;
       observed = new WeakSet();
       clearPending();

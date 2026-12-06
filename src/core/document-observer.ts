@@ -1,8 +1,17 @@
-// This fallback also supports standalone fixtures which do not start RTCore.
-export function watchDocumentChildren(callback: (records: MutationRecord[]) => void): () => void {
+// Use the shared observer in the extension document. Standalone fixtures and other documents keep their own watcher.
+export function watchDocumentChildren(
+  callback: (records: MutationRecord[]) => void,
+  attributeFilter: readonly string[] = [],
+  doc: Document = document
+): () => void {
   const hub = globalThis.RTCore?.observer;
-  if (hub?.subscribeRecords) return hub.subscribeRecords(callback);
-  const observer = new MutationObserver(callback);
-  observer.observe(document, { childList: true, subtree: true });
+  if (doc === document && hub?.subscribeRecords) return hub.subscribeRecords(callback, attributeFilter);
+  const Observer = doc.defaultView?.MutationObserver || MutationObserver;
+  const observer = new Observer(callback);
+  observer.observe(doc, {
+    childList: true,
+    subtree: true,
+    ...(attributeFilter.length ? { attributes: true, attributeFilter: [...attributeFilter] } : {})
+  });
   return () => observer.disconnect();
 }

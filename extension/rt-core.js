@@ -217,11 +217,12 @@
 
   // Pooled MutationObserver hub with per-frame batching.
   const observerSubscribers = new Set();
-  /** @type {Set<(records: MutationRecord[]) => void>} */
-  const recordSubscribers = new Set();
+  /** @type {Map<(records: MutationRecord[]) => void, Set<string>>} */
+  const recordSubscribers = new Map();
   const pendingAdded = new Set();
   const pendingRemoved = new Set();
   let rootObserver = null;
+  let rootAttributeKey = null;
   let flushFrame = 0;
   let hiddenFlush = 0;
 
@@ -255,20 +256,27 @@
   }
 
   function ensureRootObserver() {
-    if (rootObserver || typeof MutationObserver !== 'function') return;
-    const target = document;
-    rootObserver = new MutationObserver((records) => {
-      // Deliver native records during the mutation checkpoint. These consumers pace
-      // continuations or need the parent of a detached node.
-      for (const fn of [...recordSubscribers]) {
-        if (recordSubscribers.has(fn)) {
+    if (typeof MutationObserver !== 'function') return;
+    rootObserver ||= new MutationObserver((records) => {
+      // Child-list clients keep their native targets and pre-paint timing. Attribute
+      // clients only receive their own filtered records in original delivery order.
+      const children = records.every((record) => record.type === 'childList')
+        ? records
+        : records.filter((record) => record.type === 'childList');
+      for (const [fn, attributes] of [...recordSubscribers]) {
+        if (!recordSubscribers.has(fn)) continue;
+        const matching =
+          attributes.size && children !== records
+            ? records.filter((record) => record.type === 'childList' || attributes.has(record.attributeName))
+            : children;
+        if (matching.length) {
           try {
-            fn(records);
+            fn(matching);
           } catch {}
         }
       }
       if (!observerSubscribers.size && !routeSubscribers.size) return;
-      for (const record of records) {
+      for (const record of children) {
         for (const node of record.addedNodes) {
           if (node.nodeType === 1) {
             pendingAdded.add(node);
@@ -284,14 +292,26 @@
       // A hidden tab runs no frames: waiting for one would keep every node removed meanwhile.
       if (document.hidden) hiddenFlush ||= setTimeout(flushObserver, 250);
     });
-    rootObserver.observe(target, { childList: true, subtree: true });
+    const attributeFilter = [...new Set([...recordSubscribers.values()].flatMap((set) => [...set]))].sort();
+    const key = attributeFilter.join(',');
+    if (key === rootAttributeKey) return;
+    rootAttributeKey = key;
+    rootObserver.observe(document, {
+      childList: true,
+      subtree: true,
+      ...(attributeFilter.length ? { attributes: true, attributeFilter } : {})
+    });
   }
 
   function teardownRootObserverIfIdle() {
-    if (observerSubscribers.size || routeSubscribers.size || recordSubscribers.size) return;
+    if (observerSubscribers.size || routeSubscribers.size || recordSubscribers.size) {
+      ensureRootObserver();
+      return;
+    }
     if (rootObserver) {
       rootObserver.disconnect();
       rootObserver = null;
+      rootAttributeKey = null;
     }
     pendingAdded.clear();
     pendingRemoved.clear();
@@ -317,10 +337,11 @@
 
   /**
    * @param {(records: MutationRecord[]) => void} fn
+   * @param {readonly string[]} [attributeFilter]
    * @returns {() => void}
    */
-  function subscribeRecords(fn) {
-    recordSubscribers.add(fn);
+  function subscribeRecords(fn, attributeFilter = []) {
+    recordSubscribers.set(fn, new Set(attributeFilter));
     ensureRootObserver();
     return () => {
       recordSubscribers.delete(fn);

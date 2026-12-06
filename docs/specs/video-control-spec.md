@@ -93,3 +93,7 @@ All media settings default to passive Reddit/provider behavior. When `isPassive(
 - **Security:** Optional host permissions per provider; worker-only dynamic `scripting` registration (re-synced on startup/reload/grant change); non-Reddit top-ancestor frames bail before binding; worker checks provider grant per message.
 - **Performance/memory:** Cached grant snapshot; shared pointer query; delta mutation discovery; batch read→write parking/posters; detached embeds disconnect local observers; ≤48 pending poster preloads (8 s TTL, `WeakRef` consumers); YouTube restore 4.5 s TTL; native restore 10 s deadline; disable clears timers/previews/listeners/preloads and blocks late repaints.
 - **Honest limits:** Browser governs unmuted autoplay without gesture (fallback: muted + **Turn on sound** button). Full document navigation cannot move an iframe/`<video>`. Closed shadow roots / nested cross-site frames get bottom 52 px strip + ARIA rules only; X/Instagram/Facebook photo cards fall back after 3.5 s. Chromium phone emulator scales cross-origin iframes `1/2.625` (emulator bug). Pictureless non-YouTube/non-Embedly embeds fall back to `/svc/shreddit/partial-feed-post/t3_<id>?fvt=compactView` (140×105 `external-preview.redd.it` thumbnail; 403/429 guarded, 5-min backoff).
+
+## Shared document observation
+
+Active playback enhancements share document child-list, blur, and collapse observation. Passive mode releases that subscription. The download action shares document observation while enabled and releases it when switched off.

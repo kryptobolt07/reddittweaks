@@ -104,3 +104,7 @@ The extended History tab reads up to 25 matching saved records per IndexedDB cur
 ## Recent Posts observer guard (2026-12-06)
 
 `recent-posts.js` ignores its own injected `hr[data-rt-ui="recent-rule"]` separators and self-stripped rows in `RTCore.observer` callbacks, and clears its Clear-button timer on completion or teardown, so rendering or updating the widget never triggers a duplicate `recent` IPC.
+
+## Shared document observation
+
+Viewed-history recording subscribes to shared document mutations while active. Identity changes stay scoped to the app element, and disabling or leaving the active recording surface releases its subscription.

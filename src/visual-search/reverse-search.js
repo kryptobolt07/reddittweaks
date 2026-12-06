@@ -1,3 +1,5 @@
+import { watchDocumentChildren } from '../core/document-observer';
+
 /* Reverse image search: a post's picture on Google Lens, Bing, Yandex, TinEye and others, from the post's ⋯ menu and the
    lens on its media. Off unless turned on. Nothing is sent anywhere until a site is picked; that opens it in a new tab
    with the address of the picture, which the site then reads from Reddit itself. */
@@ -115,26 +117,19 @@
       if (lens === this.watchingLens) return;
       this.watchingLens = lens;
       if (!lens) {
-        this.unsubscribe?.();
-        this.unsubscribe = null;
-        this.blurObserver?.disconnect();
+        this.stopLensObservation?.();
+        this.stopLensObservation = null;
         return;
       }
-      this.unsubscribe = globalThis.RTCore?.observer?.subscribe(({ added }) => {
-        for (const node of added || []) this.addLensCandidates(node);
-      });
-      this.blurObserver ||= new MutationObserver((records) => {
-        for (const record of records) {
-          if (record.type === 'attributes') this.addLensCandidates(record.target);
-          else for (const node of record.addedNodes) this.addLensCandidates(node);
-        }
-      });
-      this.blurObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['blurred', 'post-type'],
-        subtree: true,
-        childList: !this.unsubscribe
-      });
+      this.stopLensObservation = watchDocumentChildren(
+        (records) => {
+          for (const record of records) {
+            if (record.type === 'attributes') this.addLensCandidates(record.target);
+            else for (const node of record.addedNodes) this.addLensCandidates(node);
+          }
+        },
+        ['blurred', 'post-type']
+      );
     }
 
     addLensCandidates(node) {

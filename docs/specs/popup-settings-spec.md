@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-06
-- **Files:** `extension/popup.html`, `extension/popup.js`, `extension/popup.css`, `extension/popup-accounts.js`, `extension/popup-mutes.js`, `extension/access-broker.js`, `extension/post-model.js`, `extension/text-select.js`, `extension/post-discovery.js`, `extension/thread-restore.js`
+- **Files:** `extension/popup.html`, `extension/popup.js`, `extension/popup.css`, `extension/popup-accounts.js`, `extension/popup-mutes.js`, `extension/access-broker.js`, `extension/post-model.js`, `extension/text-select.js`, `extension/post-discovery.js`, `src/posts/thread-restore.js`
 - **Tests:** `tests/tweaks-popup.test.cjs`, `tests/access-broker.test.cjs`, `tests/post-model.test.cjs`, `tests/discovery-engine.test.cjs`, `tests/thread-restore.test.cjs`, `tests/post-discovery.test.cjs`, `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/text-select.test.cjs`
 - **History Archive:** `docs/archive/popup-settings-history.md`
 
@@ -99,3 +99,7 @@ Every multi-region setting uses one collapsed **Choose surfaces** disclosure ben
 
 - Unverified live: signed-out per-tab toggles on live Reddit, real embed sites on live Reddit, Chrome toolbar popup directly (verified as tab), Firefox for Android prompt on hardware, pen input for `cardTextSelect`, physical phone popup startup.
 - Players loaded while Direct embed controls was off receive the frame script only after refresh.
+
+## Shared document observation
+
+Thread restoration uses the shared document observer while active, with the existing authentication and comment presentation attribute filters. Disabling restoration releases its subscription.

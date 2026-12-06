@@ -2,6 +2,8 @@
    Only comments Reddit itself labels deleted/removed are changed. Archive text
    is never proof of deletion, and it is shown with a cue naming its source.
    Requires the separate Arctic Shift and automatic-restoration preferences. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   const M = globalThis.RTPostModel;
@@ -152,7 +154,7 @@
       this.observe = observe;
       if (observe) {
         // Only added elements can bring new comments or a new post.
-        this.observer = new MutationObserver((records) => {
+        this.onRecords = (records) => {
           const shares = new Set();
           for (const record of records) {
             const comment = record.target.closest?.('shreddit-comment');
@@ -173,7 +175,7 @@
             )
           )
             this.schedule();
-        });
+        };
         this.onRoute = () => {
           this.syncObserver();
           this.schedule();
@@ -233,22 +235,18 @@
       if (active === this.observing) return;
       this.observing = active;
       if (active)
-        this.observer.observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: [
-            'author',
-            'is-author-deleted',
-            'user-logged-in',
-            'logged-in-user-id',
-            'data-rt-community-filtered',
-            'disabled',
-            'aria-disabled'
-          ]
-        });
+        this.stopDocumentObservation = watchDocumentChildren(this.onRecords, [
+          'author',
+          'is-author-deleted',
+          'user-logged-in',
+          'logged-in-user-id',
+          'data-rt-community-filtered',
+          'disabled',
+          'aria-disabled'
+        ]);
       else {
-        this.observer.disconnect();
+        this.stopDocumentObservation?.();
+        this.stopDocumentObservation = undefined;
         clearTimeout(this.timer);
         this.timer = null;
       }
@@ -1566,7 +1564,8 @@
       for (const label of document.querySelectorAll('[' + pendingAuthor + ']')) unmarkAuthor(label);
     }
     destroy() {
-      this.observer?.disconnect();
+      this.stopDocumentObservation?.();
+      this.stopDocumentObservation = undefined;
       this.unsubscribeRoute?.();
       clearTimeout(this.timer);
       clearTimeout(this.retryTimer);

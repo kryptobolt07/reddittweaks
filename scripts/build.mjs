@@ -61,6 +61,13 @@ export const ENTRIES = Object.freeze([
     fixture: true
   },
   { entry: 'src/chat/chat-startup.js', outfile: 'extension/chat-startup.js', fixture: true },
+  { entry: 'src/feeds/android-app-prompt.js', outfile: 'extension/android-app-prompt.js', fixture: true },
+  { entry: 'src/posts/thread-restore.js', outfile: 'extension/thread-restore.js', fixture: true },
+  { entry: 'src/posts/viewed-history.js', outfile: 'extension/viewed-history.js', fixture: true },
+  { entry: 'src/visual-search/reverse-search.js', outfile: 'extension/reverse-search.js', fixture: true },
+  { entry: 'src/media/download-ui.js', outfile: 'extension/download-ui.js', fixture: true },
+  { entry: 'src/posts/profile-notice.js', outfile: 'extension/profile-notice.js', fixture: true },
+  { entry: 'src/accounts/account-switcher.js', outfile: 'extension/account-switcher.js', fixture: true },
   { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
   {
     entry: 'src/feeds/live-subreddit-filters.js',

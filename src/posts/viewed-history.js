@@ -2,6 +2,8 @@
    post you open (the card whose ID is the post in the address bar) is sent to the worker once per visit, for the
    account signed in to this tab. Reddit's 20 records nothing, except NSFW posts while those are kept (Reddit's own list leaves
    them out). */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (globalThis.RTViewedHistory) return;
@@ -43,7 +45,7 @@
         }, 0);
       };
       if (observe) {
-        this.observer = new MutationObserver(this.schedule);
+        this.observePost = true;
         this.identityObserver = new MutationObserver(this.schedule);
         this.beforeNavigate = (event) => {
           if (event.composedPath().some((node) => node?.matches?.('a[href]'))) this.scan();
@@ -102,14 +104,16 @@
       }
       if (this.observing === active) return;
       this.observing = active;
-      if (active)
-        this.observer?.observe(this.doc, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['id', 'created-timestamp', 'post-title', 'permalink']
-        });
-      else this.observer?.disconnect();
+      if (active && this.observePost) {
+        this.stopWatching ||= watchDocumentChildren(
+          this.schedule,
+          ['id', 'created-timestamp', 'post-title', 'permalink'],
+          this.doc
+        );
+      } else {
+        this.stopWatching?.();
+        this.stopWatching = undefined;
+      }
     }
     async scan() {
       if (!this.active) return;

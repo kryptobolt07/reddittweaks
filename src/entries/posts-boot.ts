@@ -1,8 +1,8 @@
 import '../../extension/page-scrollbar.js';
 import '../../extension/post-menu-dom.js';
-import '../../extension/profile-notice.js';
+import '../posts/profile-notice.js';
 import '../../extension/share-links-settings.js';
-import '../../extension/android-app-prompt.js';
+import '../feeds/android-app-prompt.js';
 import '../visual-search/visual-search-boot.js';
 import '../../extension/page-arrival.js';
 import '../../extension/text-select.js';

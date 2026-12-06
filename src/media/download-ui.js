@@ -1,3 +1,5 @@
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (globalThis.RTDownloadUI) return;
@@ -144,7 +146,7 @@
       if (this.mobile.addEventListener) this.mobile.addEventListener('change', this.onViewport);
       else this.mobile.addListener?.(this.onViewport);
       this.dirtyPosts = new Set();
-      if (observe) this.observer = new MutationObserver((records) => this.postsChanged(records));
+      if (observe) this.onRecords = (records) => this.postsChanged(records);
       if (this.enabled) {
         this.syncStyles(true);
         this.startObserver();
@@ -220,15 +222,11 @@
       }
     }
     startObserver() {
-      this.observer?.observe(document, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['post-type']
-      });
+      if (this.onRecords) this.stopWatching ||= watchDocumentChildren(this.onRecords, ['post-type']);
     }
     stopObserver() {
-      this.observer?.disconnect();
+      this.stopWatching?.();
+      this.stopWatching = undefined;
       clearTimeout(this.scanTimer);
       this.scanTimer = 0;
       this.dirtyPosts.clear();

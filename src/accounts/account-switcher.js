@@ -4,6 +4,8 @@
    out, the first row is Log In. One "Switch accounts" row goes right after that first row, built by cloning it.
    Selecting it shows, in the same menu, a panel: Back, saved accounts, Anonymous browsing and Add account (phones: an Accounts sheet instead).
    Session cookies stay in the worker; this script only sees names, avatars and states. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (globalThis.RTAccountSwitcher || window.top !== window) return;
@@ -148,40 +150,37 @@
       this.queued = false;
       this.dead = false;
       this.reconnected = reconnected;
-      this.observer = new MutationObserver((records) => {
-        if (this.openMenu && !this.openMenu.isConnected) this.closePanel(this.openMenu);
-        const header = MENUS + ',#expand-user-drawer-button';
-        const selector = header + ',shreddit-app';
-        for (const record of records) {
-          if (record.type === 'attributes' && record.target.localName === 'shreddit-app') {
-            this.schedule();
-            return;
+      this.stopWatching = watchDocumentChildren(
+        (records) => {
+          if (this.openMenu && !this.openMenu.isConnected) this.closePanel(this.openMenu);
+          const header = MENUS + ',#expand-user-drawer-button';
+          const selector = header + ',shreddit-app';
+          for (const record of records) {
+            if (record.type === 'attributes' && record.target.localName === 'shreddit-app') {
+              this.schedule();
+              return;
+            }
+            if (
+              record.target.closest?.(header) &&
+              !record.target.closest('[data-rt-ui]') &&
+              [...record.addedNodes, ...record.removedNodes].some((node) => !node.matches?.('[data-rt-ui]'))
+            ) {
+              this.schedule();
+              return;
+            }
+            if (record.target.closest?.('main,shreddit-feed,shreddit-comment-tree')) continue;
+            if (
+              [...record.addedNodes].some(
+                (node) => node.matches?.(selector) || (node.firstElementChild && node.querySelector(selector))
+              )
+            ) {
+              this.schedule();
+              return;
+            }
           }
-          if (
-            record.target.closest?.(header) &&
-            !record.target.closest('[data-rt-ui]') &&
-            [...record.addedNodes, ...record.removedNodes].some((node) => !node.matches?.('[data-rt-ui]'))
-          ) {
-            this.schedule();
-            return;
-          }
-          if (record.target.closest?.('main,shreddit-feed,shreddit-comment-tree')) continue;
-          if (
-            [...record.addedNodes].some(
-              (node) => node.matches?.(selector) || (node.firstElementChild && node.querySelector(selector))
-            )
-          ) {
-            this.schedule();
-            return;
-          }
-        }
-      });
-      this.observer.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['user-logged-in', 'logged-in-user-id']
-      });
+        },
+        ['user-logged-in', 'logged-in-user-id']
+      );
       // Opening Reddit's menu again always starts from its own view.
       this.onPress = (event) => {
         if (this.openMenu && event.target?.closest?.('#expand-user-drawer-button'))
@@ -948,7 +947,7 @@
     }
     destroy() {
       this.dead = true;
-      this.observer.disconnect();
+      this.stopWatching();
       document.removeEventListener('pointerdown', this.onPress, true);
       document.removeEventListener('keydown', this.onKey, true);
       if (this.accountSheet?.root.isConnected) this.accountSheet.close();

@@ -274,6 +274,54 @@ test('RTCore.observer pools a single MutationObserver lazily, batches per frame,
   assert.equal(disconnects, 1, 'unsubscribing the sole watcher disconnects the pooled observer');
 });
 
+test('the shared native observer isolates attribute subscriptions and removes their filters on unsubscribe', async (t) => {
+  const { W, D, core } = setupCore(t);
+  const configs = [];
+  const Observer = W.MutationObserver;
+  let creates = 0;
+  W.MutationObserver = class extends Observer {
+    constructor(callback) {
+      super(callback);
+      creates++;
+    }
+    observe(target, config) {
+      configs.push(config);
+      return super.observe(target, config);
+    }
+  };
+  const children = [],
+    name = [],
+    state = [];
+  const offChildren = core.observer.subscribeRecords((records) => children.push(...records));
+  const offName = core.observer.subscribeRecords((records) => name.push(...records), ['aria-label']);
+  const offState = core.observer.subscribeRecords((records) => state.push(...records), ['hidden']);
+  assert.equal(creates, 1);
+  assert.deepEqual([...configs.at(-1).attributeFilter], ['aria-label', 'hidden']);
+
+  D.body.append(D.createElement('main'));
+  D.body.setAttribute('aria-label', 'Subreddit');
+  D.body.setAttribute('hidden', '');
+  await settle();
+  assert.deepEqual(
+    children.map((record) => record.type),
+    ['childList']
+  );
+  assert.deepEqual(
+    name.map((record) => record.attributeName),
+    [null, 'aria-label']
+  );
+  assert.deepEqual(
+    state.map((record) => record.attributeName),
+    [null, 'hidden']
+  );
+
+  offName();
+  assert.deepEqual([...configs.at(-1).attributeFilter], ['hidden']);
+  offState();
+  assert.equal(configs.at(-1).attributeFilter, undefined);
+  offChildren();
+});
+
 test('RTCore.observer tears down its MutationObserver when the last subscriber leaves and restarts on next subscribe', async (t) => {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/',

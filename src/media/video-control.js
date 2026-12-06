@@ -3,6 +3,7 @@
    video in view on phones), and keep playing the same video when its post opens. Reddit's player (shreddit-player)
    keeps its <video> in an open shadow root and starts it from script, so its non-bubbling play event is caught there
    in the capture phase. */
+import { watchDocumentChildren } from '../core/document-observer';
 import {
   ANY_EMBED,
   EMBED,
@@ -899,13 +900,13 @@ import {
               { rootMargin: `${Math.round(screen * 1.5)}px 0px ${screen * 5}px 0px` }
             )
           : null;
-      this.mo = this.observe ? new MutationObserver((records) => this.handleMutations(records)) : null;
-      this.mo?.observe(doc.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['collapsed', 'blurred']
-      });
+      if (this.observe) {
+        this.stopDocumentObservation = watchDocumentChildren(
+          (records) => this.handleMutations(records),
+          ['collapsed', 'blurred'],
+          doc
+        );
+      }
       if (this.observe && win.customElements && !this.waitingForMediaDefinitions) {
         this.waitingForMediaDefinitions = true;
         for (const tag of ['shreddit-player', 'shreddit-player-2', 'shreddit-embed']) {
@@ -926,8 +927,8 @@ import {
       }
       const doc = this.doc,
         win = this.win;
-      this.mo?.disconnect();
-      this.mo = null;
+      this.stopDocumentObservation?.();
+      this.stopDocumentObservation = undefined;
       win.clearTimeout(this.scanTimer);
       this.scanTimer = 0;
       if (this.directScrollFrame) win.cancelAnimationFrame(this.directScrollFrame);

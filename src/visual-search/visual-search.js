@@ -1,5 +1,6 @@
 /* Visual Search UI (infini.wtf) — Visual tab beside Media, header image upload/paste trigger,
    post ⋯ "Find visually similar" shortcut, 1:1 Reddit media grid, and flicker-free SPA transitions. */
+import { watchDocumentChildren } from '../core/document-observer';
 import { base64ToBlob, prepareImageBlob } from './image-preparation';
 import {
   NATIVE_MEDIA_PLAYER,
@@ -773,7 +774,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       }
 
       if (observe) {
-        this.observer = new MutationObserver((records) => this.handleMutations(records));
+        this.onRecords = (records) => this.handleMutations(records);
 
         const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
         const storage = (globalThis.browser || globalThis.chrome)?.storage;
@@ -859,7 +860,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       this.syncObserver();
       if (!nextMenu) this.teardownPostMenus();
       if (!nextLens) this.teardownMediaLenses();
-      if (this.observer && postEntriesChanged) this.syncPostEntries();
+      if (this.onRecords && postEntriesChanged) this.syncPostEntries();
       if (changed) this.sync();
       else if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
     }
@@ -889,16 +890,19 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
     }
 
     syncObserver() {
-      if (!this.observer || this.observing === this.enabled) return;
-      this.observing = this.enabled;
-      if (this.enabled)
-        this.observer.observe(document, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['blurred', 'post-type', 'src', 'srcset', 'poster', 'html']
-        });
-      else this.observer.disconnect();
+      if (this.enabled && this.onRecords) {
+        this.stopDocumentObservation ||= watchDocumentChildren(this.onRecords, [
+          'blurred',
+          'post-type',
+          'src',
+          'srcset',
+          'poster',
+          'html'
+        ]);
+      } else {
+        this.stopDocumentObservation?.();
+        this.stopDocumentObservation = undefined;
+      }
     }
 
     handleMutations(records) {
@@ -1346,7 +1350,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       if (scanEntries) {
         this.syncSearchTabGroup(parsed);
         this.syncHeaderTriggers();
-        if (!this.observer) this.syncPostEntries();
+        if (!this.onRecords) this.syncPostEntries();
         this.syncNativeMediaViewer();
       }
     }
@@ -5624,7 +5628,8 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       this.cancelRestore();
       clearTimeout(this.leavingTimer);
       this.leavingTimer = 0;
-      this.observer?.disconnect();
+      this.stopDocumentObservation?.();
+      this.stopDocumentObservation = undefined;
       this.moreIO?.disconnect();
       this.videoIO?.disconnect();
       this.phoneMedia?.removeEventListener?.('change', this.onMediaChange);

@@ -1,4 +1,5 @@
 /* Inline public-post discovery. Does not change Reddit's posts or chat client. */
+import { watchDocumentChildren } from '../core/document-observer';
 import { discoveryRoute, searchSorts } from './discovery-route';
 
 (() => {
@@ -1085,7 +1086,7 @@ import { discoveryRoute, searchSorts } from './discovery-route';
       // Changes inside the observed feed are handled by its own observer; only
       // route/page-level changes need a scan.
       if (observe) {
-        this.observer = new MutationObserver((records) => {
+        this.onDocumentRecords = (records) => {
           if (this.orphaned() || this.settingsError || globalThis.RTPostMenuDOM?.onlyMenuChanges(records))
             return;
           this.syncProfileNotice(true);
@@ -1133,7 +1134,7 @@ import { discoveryRoute, searchSorts } from './discovery-route';
             )
           )
             this.schedule(true);
-        });
+        };
         this.unsubscribeRoute = globalThis.RTCore?.routes?.subscribe(this.onRoute);
         if (!this.unsubscribeRoute) {
           window.addEventListener('popstate', this.onRoute);
@@ -1315,7 +1316,7 @@ import { discoveryRoute, searchSorts } from './discovery-route';
     }
     // Nothing is mounted and the page is not one discovery acts on.
     syncDiscoveryWatch(route = pageRoute()) {
-      if (!this.observer) return;
+      if (!this.onDocumentRecords) return;
       const active =
         !this.dead &&
         !this.settingsPending &&
@@ -1325,19 +1326,18 @@ import { discoveryRoute, searchSorts } from './discovery-route';
       if (Boolean(active) === Boolean(this.watchingDiscovery)) return;
       this.watchingDiscovery = Boolean(active);
       if (active) {
-        this.observer.observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['user-logged-in', 'logged-in-user-id']
-        });
+        this.stopDiscoveryObservation = watchDocumentChildren(this.onDocumentRecords, [
+          'user-logged-in',
+          'logged-in-user-id'
+        ]);
         window.addEventListener('scroll', this.onUserScroll, { passive: true });
         document.addEventListener('click', this.onFeedClick, true);
         document.addEventListener('submit', this.onOwnSubmit, true);
         document.addEventListener('focusin', this.onOwnFocus, true);
         document.addEventListener('keydown', this.onEmptyProfileSearch, true);
       } else {
-        this.observer.disconnect();
+        this.stopDiscoveryObservation?.();
+        this.stopDiscoveryObservation = undefined;
         window.removeEventListener('scroll', this.onUserScroll);
         document.removeEventListener('click', this.onFeedClick, true);
         document.removeEventListener('submit', this.onOwnSubmit, true);
@@ -14964,7 +14964,8 @@ import { discoveryRoute, searchSorts } from './discovery-route';
       this.discardAllParked();
       this.avatarUnsubscribe?.();
       clearTimeout(this.timer);
-      this.observer?.disconnect();
+      this.stopDiscoveryObservation?.();
+      this.stopDiscoveryObservation = undefined;
       // An orphaned script can no longer reach its extension's APIs.
       try {
         globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);
