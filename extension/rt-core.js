@@ -343,7 +343,7 @@
   function startTraverseBar(destination) {
     if (!destination || navBar?.destination === destination || !isTraverseBarEnabled() || !document.documentElement) return;
     const outgoing = document.querySelector(`main :is(${NAV_UNITS})`) ||
-      document.querySelector(NAV_SURFACE);
+      document.querySelector('main shreddit-feed') || document.querySelector(NAV_UNITS);
     clearTraverseBar();
     const element = document.createElement('div');
     element.className = 'rt-nav-progress';

@@ -331,6 +331,22 @@ test('RTCore starts the Firefox popstate fallback before Reddit handles Back and
   off();
 });
 
+test('RTCore finishes a popstate traversal when a reused main replaces an empty feed', async t => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+  const W = dom.window;
+  t.after(() => W.close());
+  W.eval(coreSource);
+  const off = W.RTCore.routes.subscribe(() => {});
+  W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
+  assert.ok(bar);
+  W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(bar.classList.contains('is-finishing'), true);
+  off();
+});
+
 test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async t => {
   const { W, D, core } = setupCore(t);
   Object.defineProperty(D, 'hidden', { configurable: true, get: () => true });
