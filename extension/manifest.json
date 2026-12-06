@@ -179,7 +179,7 @@
   ],
   "optional_permissions": ["notifications"],
   "background": {
-    "service_worker": "cache-broker.js"
+    "service_worker": "background.js"
   },
   "version_name": "0.72.6 preview",
   "optional_host_permissions": [

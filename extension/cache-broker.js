@@ -1,5 +1,4 @@
 /* Directory coordination and saved-message storage. Reddit credentials stay in the page. */
-importScripts('rt-runtime.js', 'directory-model.js', 'post-model.js', 'worker-settings.js');
 const Model = RCSDirectoryModel;
 const cachePrefix = 'rcs-directory-v2:';
 const oldPrefix = 'rcs-directory-v1:';
@@ -345,7 +344,7 @@ async function handle(message, sender) {
   }
   throw Error('Unknown cache operation');
 }
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
+const onDirectoryMessage = (message, sender, respond) => {
   if (message?.scope !== 'rcs-directory') return;
   const traffic = typeof message.action === 'string' && message.action.startsWith('traffic-');
   const result = traffic
@@ -357,10 +356,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     () => respond({ ok: false, error: 'Unable to coordinate the username cache. Please retry.' })
   );
   return true;
-});
+};
+if (globalThis.RTBackground) {
+  globalThis.RTBackground.register('rcs-directory', onDirectoryMessage);
+} else {
+  chrome.runtime.onMessage.addListener(onDirectoryMessage);
+}
 
 /* Independent write queue: directory refreshes cannot block saved-message searches. */
-importScripts('search-core.js', 'message-store-shared.js', 'message-store.js', 'message-accounts.js');
 const messageStatsKey = 'rcs-message-stats-v2';
 const oldMessageStatsKey = 'rcs-message-stats-v1';
 const messageStatsDirtyKey = 'rcs-message-stats-dirty';
@@ -765,13 +768,13 @@ async function handleMessages(message, sender, sendRoomRecords) {
   }
   throw Error('Unknown message operation');
 }
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
+const onHealthMessage = (message, sender, respond) => {
   // Answer without opening storage or joining any queue. A timeout probe must
   // distinguish a slow database read from a worker that cannot receive work.
-  if (message?.scope === 'rcs-cache-health') {
-    respond({ ok: sender.id === chrome.runtime.id });
-    return;
-  }
+  if (message?.scope !== 'rcs-cache-health') return;
+  respond({ ok: sender.id === chrome.runtime.id });
+};
+const onMessagesMessage = (message, sender, respond) => {
   if (message?.scope !== 'rcs-messages') return;
   // Reads see committed data without joining the capture/clear mutation queue.
   // Mutations retain their order and native producers still wait for their ack.
@@ -794,7 +797,19 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     (error) => respond({ ok: false, error: error?.message || 'Unable to save messages. Please retry.' })
   );
   return true;
-});
+};
+if (globalThis.RTBackground) {
+  globalThis.RTBackground.register('rcs-cache-health', onHealthMessage);
+  globalThis.RTBackground.register('rcs-messages', onMessagesMessage);
+} else {
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.scope === 'rcs-cache-health') {
+      onHealthMessage(message, sender, respond);
+      return;
+    }
+    return onMessagesMessage(message, sender, respond);
+  });
+}
 
 chrome.runtime.onConnect?.addListener((port) => {
   if (port.name !== 'rcs-room-snapshot') return;
@@ -819,19 +834,3 @@ chrome.runtime.onConnect?.addListener((port) => {
   };
   port.onMessage.addListener(read);
 });
-
-/* Public post archives have their own bounded transport and never join chat queues. */
-importScripts('feed-filters.js', 'removal-model.js', 'removal-store.js', 'removal-broker.js');
-importScripts('archive-memo.js', 'post-broker.js');
-// Viewed-posts History beyond Reddit's 20 (docs/viewed-history-spec.md); needs post-model from post-broker.
-importScripts('viewed-store.js', 'viewed-broker.js');
-importScripts('raffler-broker.js');
-importScripts('download-model.js', 'download-broker.js');
-// Saved Reddit accounts and session swaps (docs/account-switcher-spec.md); needs post-model from post-broker.
-importScripts('account-broker.js');
-importScripts('embed-player-hosts.js');
-importScripts('embed-poster-broker.js');
-importScripts('visual-search-model.js', 'reverse-sites.js', 'visual-search-broker.js');
-importScripts('thread-visits-model.js', 'thread-visits-store.js', 'thread-visits-broker.js');
-importScripts('mute-model.js', 'mute-broker.js', 'mute-menu.js');
-importScripts('access-broker.js');

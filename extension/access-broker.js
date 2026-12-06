@@ -74,7 +74,11 @@
   const fromOwnPage = (sender) =>
     sender?.id === api.runtime.id &&
     String(sender.url || '').startsWith(api.runtime.getURL?.('') || '\u0000');
-  api.runtime.onMessage.addListener((message, sender, respond) => {
+  const registerScope = (scope, fn) => {
+    if (globalThis.RTBackground) globalThis.RTBackground.register(scope, fn);
+    else api.runtime.onMessage.addListener(fn);
+  };
+  registerScope('rt-access', (message, sender, respond) => {
     if (message?.scope !== 'rt-access') return;
     if (!fromOwnPage(sender)) {
       respond({ ok: false });
@@ -107,7 +111,7 @@
 
   // A Reddit page asks what it may control: {core, origins}. A page expects a frame to drive itself only where its
   // provider is granted.
-  api.runtime.onMessage.addListener((message, sender, respond) => {
+  registerScope('rt-embed-direct', (message, sender, respond) => {
     if (message?.scope !== 'rt-embed-direct') return;
     let origin = '';
     try {
@@ -121,7 +125,7 @@
     return true;
   });
   // A player's frame script asks whether it may act: inside Reddit, and only while its own site is granted.
-  api.runtime.onMessage.addListener((message, sender, respond) => {
+  registerScope('rt-embed-player', (message, sender, respond) => {
     if (message?.scope !== 'rt-embed-player') return;
     let origin = '';
     try {

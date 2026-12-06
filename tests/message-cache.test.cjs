@@ -386,9 +386,18 @@ test('broker validates origins, restricts clearing to popup, aggregates stats an
       session: { get: async () => ({}), set: async () => {}, remove: async () => {} }
     }
   };
-  ctx.importScripts = (...files) =>
-    files.forEach((file) => vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx));
-  vm.runInContext(fs.readFileSync('extension/cache-broker.js', 'utf8'), ctx);
+  for (const file of [
+    'rt-runtime.js',
+    'directory-model.js',
+    'post-model.js',
+    'worker-settings.js',
+    'search-core.js',
+    'message-store-shared.js',
+    'message-store.js',
+    'message-accounts.js',
+    'cache-broker.js'
+  ])
+    vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx);
   const send = (message, sender) =>
     new Promise((resolve) =>
       listeners.find((listener) => listener({ scope: 'rcs-messages', ...message }, sender, resolve))
@@ -1431,9 +1440,18 @@ test('popup global stats are cached persistently and updated incrementally witho
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} }
       }
     };
-    ctx.importScripts = (...files) =>
-      files.forEach((file) => vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx));
-    vm.runInContext(fs.readFileSync('extension/cache-broker.js', 'utf8'), ctx);
+    for (const file of [
+      'rt-runtime.js',
+      'directory-model.js',
+      'post-model.js',
+      'worker-settings.js',
+      'search-core.js',
+      'message-store-shared.js',
+      'message-store.js',
+      'message-accounts.js',
+      'cache-broker.js'
+    ])
+      vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx);
     const send = (message, sender) =>
       new Promise((resolve) =>
         listeners.find((listener) => listener({ scope: 'rcs-messages', ...message }, sender, resolve))
@@ -1593,9 +1611,18 @@ test('broker caches the directory in memory across repeated searches and skips d
       storage: { local: makeStorage(storageData, true), session: makeStorage(sessionData, false) }
     }
   });
-  ctx.importScripts = (...files) =>
-    files.forEach((file) => vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx));
-  vm.runInContext(fs.readFileSync('extension/cache-broker.js', 'utf8'), ctx);
+  for (const file of [
+    'rt-runtime.js',
+    'directory-model.js',
+    'post-model.js',
+    'worker-settings.js',
+    'search-core.js',
+    'message-store-shared.js',
+    'message-store.js',
+    'message-accounts.js',
+    'cache-broker.js'
+  ])
+    vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx);
   const send = (scope, message, sender) =>
     new Promise((resolve) => listeners.find((listener) => listener({ scope, ...message }, sender, resolve)));
   const tab = { id: 'extension', url: 'https://chat.reddit.com/', tab: { id: 1 }, documentId: 'd1' },

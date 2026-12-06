@@ -177,7 +177,7 @@
     throw Error('Unknown mute action.');
   }
 
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-mutes') return;
     const isRead = message.action === 'get';
     const work = isRead
@@ -185,7 +185,9 @@
       : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
     work.then(respond, (err) => respond({ ok: false, error: err?.message || 'Mute rules unavailable.' }));
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-mutes', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
 
   globalThis.RTMuteBroker = Object.freeze({ handle });
 })();

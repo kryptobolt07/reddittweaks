@@ -281,10 +281,12 @@
       return fail(error.message || 'Reddit Raffler request failed.', 'network-error');
     }
   }
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const onMessage = (message, sender, sendResponse) => {
     if (message?.scope !== 'rt-raffler') return;
     handle(message, sender).then(sendResponse, () => sendResponse(fail('Reddit Raffler request failed.')));
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-raffler', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
   globalThis.RTRafflerBroker = Object.freeze({ parseResults, signedInName, handle });
 })();

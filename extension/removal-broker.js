@@ -493,13 +493,15 @@
     }
     throw Error('Unknown monitoring action.');
   }
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-removal' || ['context', 'cleared'].includes(message.action)) return;
     handle(message, sender).then(respond, (error) =>
       respond({ ok: false, error: error.message || 'Removal history is unavailable.' })
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-removal', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
   chrome.storage.onChanged?.addListener(async (changes, area) => {
     if (area !== 'local' || !changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
     const cfg = (cachedSettings = changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue || {});

@@ -198,13 +198,15 @@
       limit
     };
   }
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-viewed') return;
     handle(message, sender).then(respond, (error) =>
       respond({ ok: false, error: error.message || 'History is unavailable.' })
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-viewed', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
   // Reddit's 20 means nothing is kept (but NSFW posts, if chosen): recorded views are deleted. A lower limit trims the
   // stored views, and turning NSFW posts off deletes those.
   chrome.storage.onChanged?.addListener(async (changes, area) => {

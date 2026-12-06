@@ -955,15 +955,17 @@
     }
   }
 
+  const onMessage = (message, sender, sendResponse) => {
+    if (message?.scope !== 'rt-visual-search') return;
+    handle(message, sender).then(
+      (result) => sendResponse(result),
+      () => sendResponse(fail('Visual search request failed.', 'network-error'))
+    );
+    return true;
+  };
   try {
-    api()?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
-      if (message?.scope !== 'rt-visual-search') return;
-      handle(message, sender).then(
-        (result) => sendResponse(result),
-        () => sendResponse(fail('Visual search request failed.', 'network-error'))
-      );
-      return true;
-    });
+    if (globalThis.RTBackground) globalThis.RTBackground.register('rt-visual-search', onMessage);
+    else api()?.runtime?.onMessage?.addListener(onMessage);
   } catch {}
 
   globalThis.RTVisualSearchBroker = Object.freeze({ handle, clearCache });

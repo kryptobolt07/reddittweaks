@@ -848,11 +848,18 @@ function worker(idb, local = {}) {
     storage: { local: area(local), session: area(session) },
     tabs: { query: async () => [], sendMessage: async () => {} }
   };
-  context.importScripts = (...files) =>
-    files.forEach((file) =>
-      vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension', file), 'utf8'), context)
-    );
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension/cache-broker.js'), 'utf8'), context);
+  for (const file of [
+    'rt-runtime.js',
+    'directory-model.js',
+    'post-model.js',
+    'worker-settings.js',
+    'search-core.js',
+    'message-store-shared.js',
+    'message-store.js',
+    'message-accounts.js',
+    'cache-broker.js'
+  ])
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension', file), 'utf8'), context);
   const send = (message, sender) =>
     new Promise((resolve) =>
       listeners.find((listener) => listener({ scope: 'rcs-messages', ...message }, sender, resolve))

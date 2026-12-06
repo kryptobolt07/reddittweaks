@@ -62,12 +62,14 @@
     return { ok: files.every((file) => file.ok), files };
   }
   globalThis.RTDownloadBroker = Object.freeze({ handle, cleanFilename, downloadOne, startDownload });
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-download') return;
     handle(message, sender).then(
       (value) => respond(value),
       (error) => respond({ ok: false, error: error?.message || 'Unable to download this media.' })
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-download', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
 })();

@@ -60,7 +60,7 @@ test('Firefox export uses an event background with static local imports and pres
   assert.equal(s.run('verify-package.py', '--target', 'firefox', '--tag', 'v' + m.version).status, 0);
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(s.root, 'extension/manifest.json'))).background.service_worker,
-    'cache-broker.js'
+    'background.js'
   );
 });
 test('Firefox verifier rejects a modified generated manifest, background or shared source', (t) => {

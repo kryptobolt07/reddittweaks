@@ -61,10 +61,18 @@ function broker() {
     Promise,
     TextEncoder
   });
-  context.importScripts = (...files) => {
-    for (const file of files) vm.runInContext(source('extension/' + file), context);
-  };
-  vm.runInContext(source('extension/cache-broker.js'), context);
+  for (const file of [
+    'rt-runtime.js',
+    'directory-model.js',
+    'post-model.js',
+    'worker-settings.js',
+    'search-core.js',
+    'message-store-shared.js',
+    'message-store.js',
+    'message-accounts.js',
+    'cache-broker.js'
+  ])
+    vm.runInContext(source('extension/' + file), context);
   const sender = (tab) => ({ id: chrome.runtime.id, tab: { id: tab }, documentId: 'doc-' + tab });
   return {
     local,

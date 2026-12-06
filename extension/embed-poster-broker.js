@@ -90,7 +90,7 @@
     if (cache.size > 96) cache.delete(cache.keys().next().value);
     return entry.result;
   }
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-embed-posters') return;
     let origin = '';
     try {
@@ -121,5 +121,7 @@
       respond(Object.fromEntries(entries.filter(([, url]) => url)))
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-embed-posters', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
 })();

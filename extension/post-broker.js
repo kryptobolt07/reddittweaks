@@ -1,7 +1,6 @@
 /* Opt-in, credential-free public archive requests. Own-removal responses reuse bounded browser-session memory. */
 (() => {
   'use strict';
-  if (!globalThis.RTPostModel) importScripts('post-model.js');
   // limit is the profile page size (API maximum 100); ID lookups are bounded separately by their validated input.
   const Model = globalThis.RTPostModel,
     limit = 100,
@@ -1408,7 +1407,7 @@
       ).catch(() => subscribers.delete(id));
     }
   });
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const onMessage = (message, sender, sendResponse) => {
     if (message?.scope !== 'rt-posts') return;
     sender = {
       ...sender,
@@ -1442,5 +1441,7 @@
       )
       .catch(() => sendResponse(fail('Archive request failed.')));
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-posts', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
 })();

@@ -657,13 +657,15 @@
     queue = next.catch(() => {});
     return next;
   };
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-accounts') return;
     serial(() => handle(message, sender)).then(respond, (error) =>
       respond({ ok: false, error: error.message || 'Accounts are unavailable.' })
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-accounts', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
   // Content scripts in an existing tab lose messaging when the extension is
   // replaced. Reconnect only the account menu, without navigating the document.
   chrome.runtime.onInstalled?.addListener(async ({ reason }) => {

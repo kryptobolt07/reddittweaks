@@ -1613,7 +1613,7 @@ test('cache-broker reports rt-embed-player holdFeed from embedStart and gates ch
       action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {} }
     }
   });
-  vm.runInContext(fs.readFileSync('extension/cache-broker.js', 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync('extension/background.js', 'utf8'), ctx);
   const dispatch = (msg, sender) =>
     new Promise((resolve) => {
       let responded = false;

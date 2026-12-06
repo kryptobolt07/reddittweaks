@@ -248,7 +248,7 @@
     throw Error('Unknown thread visit action.');
   }
 
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const onMessage = (message, sender, respond) => {
     if (message?.scope !== 'rt-thread-visits') return;
     const isRead = ['lookup-batch', 'read-post', 'stats'].includes(message.action);
     const work = isRead
@@ -258,7 +258,9 @@
       respond({ ok: false, error: err?.message || 'Thread visit history unavailable.' })
     );
     return true;
-  });
+  };
+  if (globalThis.RTBackground) globalThis.RTBackground.register('rt-thread-visits', onMessage);
+  else chrome.runtime.onMessage.addListener(onMessage);
 
   // A shorter retention takes effect at once, for every account.
   chrome.storage.onChanged?.addListener?.((changes, area) => {

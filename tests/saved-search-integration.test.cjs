@@ -38,9 +38,18 @@ function worker(t, idb = new IDBFactory()) {
       sendMessage: async (id, message) => tabs.get(id)?.(message)
     }
   };
-  context.importScripts = (...files) =>
-    files.forEach((file) => vm.runInContext(source('extension/' + file), context));
-  vm.runInContext(source('extension/cache-broker.js'), context);
+  for (const file of [
+    'rt-runtime.js',
+    'directory-model.js',
+    'post-model.js',
+    'worker-settings.js',
+    'search-core.js',
+    'message-store-shared.js',
+    'message-store.js',
+    'message-accounts.js',
+    'cache-broker.js'
+  ])
+    vm.runInContext(source('extension/' + file), context);
   t.after(() => vm.runInContext('messages.close()', context));
   const send = (message, sender) =>
     new Promise((resolve) => {
