@@ -36,8 +36,9 @@ test('package.py builds a deterministic, allowlisted archive and the stable fold
   const version = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8')).version;
   const zip = path.join(root, 'artifacts', `reddit-tweaks-v${version}.zip`),
     before = fs.readFileSync(zip);
-  for (const name of ['reddit-tweaks.zip', 'reddit-chat-search.zip'])
-    assert.deepEqual(fs.readFileSync(path.join(root, 'artifacts', name)), before);
+  assert.deepEqual(fs.readFileSync(path.join(root, 'artifacts', 'reddit-tweaks.zip')), before);
+  // The old product name survives only as the unpacked folder path (it keeps the local extension ID).
+  assert.equal(fs.existsSync(path.join(root, 'artifacts', 'reddit-chat-search.zip')), false);
   // Rewriting source mtimes must not change the archive.
   const later = new Date(Date.now() + 86400000);
   fs.utimesSync(path.join(root, 'extension/popup.js'), later, later);

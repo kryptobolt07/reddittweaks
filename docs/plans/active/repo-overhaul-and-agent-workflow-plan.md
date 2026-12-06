@@ -251,4 +251,4 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 1. **Scope to execute first:** Checkpoint A landed on `chore/repo-overhaul`, followed by the start of Checkpoint B.
 2. **Formatter and linter:** Biome is pinned and runs in CI.
 3. **Phase 5 build:** The user chose ES modules with esbuild, Firefox AMO rebuild instructions, and TypeScript for the remaining work.
-4. **Unpacked folder path:** Keep `artifacts/reddit-chat-search/` as the stable unpacked Chrome folder (to preserve your local browser extension ID & storage), or rename it to `artifacts/reddit-tweaks/`?
+4. **Unpacked folder path:** Decided 2026-12-07: keep `artifacts/reddit-chat-search/`. The manifest has no `key`, so Chrome derives the unpacked ID from the path, and renaming would strand local chat indexes, History, thread visits and saved accounts. Packaging no longer writes the `reddit-chat-search.zip` copy.

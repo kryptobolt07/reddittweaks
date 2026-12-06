@@ -161,7 +161,6 @@ def package(root, target='chromium'):
         build_zip(firefox_source_files(extension, manifest), output.with_name(f'reddit-tweaks-firefox-source-v{manifest["version"]}.zip'))
     else:
         shutil.copy2(output, output.parent / 'reddit-tweaks.zip')
-        shutil.copy2(output, output.parent / 'reddit-chat-search.zip')
     print(f'Loadable folder: {unpacked}')
     return output
 
