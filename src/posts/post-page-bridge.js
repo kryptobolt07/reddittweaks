@@ -6523,43 +6523,74 @@ import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
   }
   // Redaction (docs/redaction-spec.md): writes only to items this page read from the signed-in account's own lists.
   // The modhash stays here, in the page world; the extension's other scripts never receive it.
-  const redaction = { username: '', modhash: '', allowed: new Map(), cursors: new Map(), dirty: false };
+  const redaction = {
+    username: '',
+    modhash: '',
+    native: false,
+    allowed: new Map(),
+    cursors: new Map(),
+    dirty: false
+  };
   const redactSources = {
     overview: ['new'],
     submitted: ['new', 'top', 'controversial'],
     comments: ['new', 'top', 'controversial']
   };
-  async function redactIdentity(signal) {
-    const response = await fetch(new URL('/api/me.json', location.origin).href, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { Accept: 'application/json' },
-      signal
-    });
-    if (!response.ok)
-      throw Error(
-        response.status === 401 || response.status === 403
-          ? 'Sign in to Reddit to redact your posts and comments.'
-          : 'Reddit could not confirm your account (HTTP ' + response.status + ').'
-      );
-    let data;
+  // S10-S11 (docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md): when /api/me.json or a legacy write is
+  // refused as gone (403/404/410), the page latches Shreddit's own GraphQL writes, which use the csrf_token cookie.
+  // Reddit's bundles (read 2026-12-07) send DeletePost {postId}, DeleteComment {commentId} and UpdateComment
+  // {commentId, content: {markdown}}. Post edits have no GraphQL caller there, so they still need the modhash.
+  const redactGone = (status) => status === 403 || status === 404 || status === 410;
+  const redactCsrf = () => {
     try {
-      data = JSON.parse(await boundedText(response))?.data;
+      return /(?:^|;\s*)csrf_token=[^;]+/.test(document.cookie);
     } catch {
-      throw Error('Reddit could not confirm your account.');
+      return false;
     }
-    if (!M.validateUsername(data?.name)) throw Error('Sign in to Reddit to redact your posts and comments.');
-    if (redaction.username && redaction.username.toLowerCase() !== data.name.toLowerCase()) {
+  };
+  async function redactIdentity(signal) {
+    let name = '',
+      modhash = '';
+    const response = redaction.native
+      ? null
+      : await fetch(new URL('/api/me.json', location.origin).href, {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          redirect: 'error',
+          headers: { Accept: 'application/json' },
+          signal
+        });
+    if (response && !response.ok && response.status !== 401 && !redactGone(response.status))
+      throw Error('Reddit could not confirm your account (HTTP ' + response.status + ').');
+    if (response?.ok) {
+      let data;
+      try {
+        data = JSON.parse(await boundedText(response))?.data;
+      } catch {
+        throw Error('Reddit could not confirm your account.');
+      }
+      if (!M.validateUsername(data?.name))
+        throw Error('Sign in to Reddit to redact your posts and comments.');
+      name = data.name;
+      modhash =
+        typeof data.modhash === 'string' && /^[a-z0-9]{10,100}$/i.test(data.modhash) ? data.modhash : '';
+    } else if (response?.status === 401) {
+      throw Error('Sign in to Reddit to redact your posts and comments.');
+    } else {
+      if (response) redaction.native = true;
+      const identity = await shredditIdentity(signal);
+      if (!identity) throw Error('Sign in to Reddit to redact your posts and comments.');
+      name = identity.username;
+    }
+    if (redaction.username && redaction.username.toLowerCase() !== name.toLowerCase()) {
       redaction.allowed.clear();
       redaction.cursors.clear();
       redaction.dirty = false;
     }
-    redaction.username = data.name;
-    redaction.modhash =
-      typeof data.modhash === 'string' && /^[a-z0-9]{10,100}$/i.test(data.modhash) ? data.modhash : '';
-    return { username: data.name, canWrite: Boolean(redaction.modhash) };
+    redaction.username = name;
+    redaction.modhash = modhash;
+    return { username: name, canWrite: Boolean(modhash) || redactCsrf() };
   }
   function redactNativePage(root, source, sort = 'new') {
     const feed = root.querySelector('shreddit-feed') || root,
@@ -6747,6 +6778,59 @@ import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
       throw Error('Invalid list.');
     return redactNativeList(input, signal);
   }
+  const redactRefused = (step, detail) =>
+    'Reddit refused the ' + (step === 'overwrite' ? 'edit' : 'delete') + detail;
+  const redactLimited = (seconds) => ({
+    written: false,
+    rateLimited: true,
+    retryAfterMs: Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 60000,
+    reason: 'Reddit is limiting requests.'
+  });
+  async function redactNativeItem(input, signal) {
+    const comment = input.fullname.startsWith('t1_');
+    if (input.step === 'overwrite' && !comment)
+      return {
+        written: false,
+        reason: 'Reddit no longer accepts post edits from this tool. Comment edits and deletes still work.'
+      };
+    const [operation, key, variables] =
+      input.step === 'delete'
+        ? comment
+          ? ['DeleteComment', 'deleteComment', { input: { commentId: input.fullname } }]
+          : ['DeletePost', 'deletePost', { input: { postId: input.fullname } }]
+        : [
+            'UpdateComment',
+            'updateComment',
+            { input: { commentId: input.fullname, content: { markdown: input.text } } }
+          ];
+    if (Date.now() < cooldown) return redactLimited(Math.ceil((cooldown - Date.now()) / 1000));
+    const response = await shredditGraphql(operation, variables, signal);
+    if (!response)
+      return {
+        written: false,
+        reason: 'Reddit didn’t provide the token needed to edit or delete. Reload the page and try again.'
+      };
+    if (response.status === 429) return redactLimited(Number(response.headers.get('retry-after')));
+    if (!response.ok)
+      return { written: false, reason: redactRefused(input.step, ' (HTTP ' + response.status + ').') };
+    let data;
+    try {
+      data = JSON.parse(await boundedText(response, 64000));
+    } catch {
+      return { written: false, reason: 'Reddit returned an unexpected answer.' };
+    }
+    const result = data?.data?.[key],
+      error = data?.errors?.[0] || result?.fieldErrors?.[0] || result?.errors?.[0];
+    if (result?.ok !== true)
+      return {
+        written: false,
+        reason: redactRefused(
+          input.step,
+          ': ' + String(error?.message || 'unknown error').slice(0, 200) + '.'
+        )
+      };
+    return { written: true };
+  }
   async function redactItem(input, signal) {
     if (
       !['overwrite', 'delete'].includes(input.step) ||
@@ -6758,74 +6842,68 @@ import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
       throw Error('Invalid redaction request.');
     if (!redaction.allowed.has(input.fullname))
       throw Error('This item wasn’t read from your own lists on this page, so it can’t be changed.');
-    if (!redaction.modhash || input.username !== redaction.username)
+    if (!redaction.username || input.username !== redaction.username)
       throw Error('Confirm your account first.');
     if (
       input.step === 'overwrite' &&
       (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 1000)
     )
       throw Error('Invalid replacement text.');
-    const body =
-      input.step === 'overwrite'
-        ? new URLSearchParams({ thing_id: input.fullname, text: input.text, api_type: 'json' })
-        : new URLSearchParams({ id: input.fullname });
-    const response = await fetch(
-      new URL(input.step === 'overwrite' ? '/api/editusertext' : '/api/del', location.origin).href,
-      {
-        method: 'POST',
-        credentials: 'include',
-        cache: 'no-store',
-        redirect: 'error',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Modhash': redaction.modhash,
-          Accept: 'application/json'
-        },
-        body,
-        signal
+    let result;
+    if (redaction.native || !redaction.modhash) result = await redactNativeItem(input, signal);
+    else {
+      const body =
+        input.step === 'overwrite'
+          ? new URLSearchParams({ thing_id: input.fullname, text: input.text, api_type: 'json' })
+          : new URLSearchParams({ id: input.fullname });
+      const response = await fetch(
+        new URL(input.step === 'overwrite' ? '/api/editusertext' : '/api/del', location.origin).href,
+        {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          redirect: 'error',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-Modhash': redaction.modhash,
+            Accept: 'application/json'
+          },
+          body,
+          signal
+        }
+      );
+      if (response.status === 429) return redactLimited(Number(response.headers.get('retry-after')));
+      if (redactGone(response.status)) {
+        // The legacy write is gone for this page: every later write goes through Shreddit.
+        redaction.native = true;
+        result = await redactNativeItem(input, signal);
+      } else if (!response.ok)
+        return { written: false, reason: redactRefused(input.step, ' (HTTP ' + response.status + ').') };
+      else {
+        let data = null;
+        try {
+          const text = await boundedText(response);
+          data = text ? JSON.parse(text) : {};
+        } catch {
+          data = null;
+        }
+        const errors = data?.json?.errors;
+        if (data == null) return { written: false, reason: 'Reddit returned an unexpected answer.' };
+        if (Array.isArray(errors) && errors.length)
+          return {
+            written: false,
+            reason: redactRefused(
+              input.step,
+              ': ' + String(errors[0]?.[1] || errors[0]?.[0] || 'unknown error').slice(0, 200) + '.'
+            )
+          };
+        result = { written: true };
       }
-    );
-    if (response.status === 429) {
-      const seconds = Number(response.headers.get('retry-after'));
-      return {
-        written: false,
-        rateLimited: true,
-        retryAfterMs: Number.isFinite(seconds) ? seconds * 1000 : 60000,
-        reason: 'Reddit is limiting requests.'
-      };
     }
-    if (!response.ok)
-      return {
-        written: false,
-        reason:
-          'Reddit refused the ' +
-          (input.step === 'overwrite' ? 'edit' : 'delete') +
-          ' (HTTP ' +
-          response.status +
-          ').'
-      };
-    let data = null;
-    try {
-      const text = await boundedText(response);
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = null;
-    }
-    const errors = data?.json?.errors;
-    if (data == null) return { written: false, reason: 'Reddit returned an unexpected answer.' };
-    if (Array.isArray(errors) && errors.length)
-      return {
-        written: false,
-        reason:
-          'Reddit refused the ' +
-          (input.step === 'overwrite' ? 'edit' : 'delete') +
-          ': ' +
-          String(errors[0]?.[1] || errors[0]?.[0] || 'unknown error').slice(0, 200) +
-          '.'
-      };
+    if (!result.written) return result;
     if (input.step === 'delete') redaction.allowed.delete(input.fullname);
     redaction.dirty = true;
-    return { written: true };
+    return result;
   }
   function redditAccountScope() {
     const app = document.querySelector('shreddit-app');

@@ -3,7 +3,7 @@
 - **Status:** `in-progress` (Phase 5 bundles and typecheck landed, with lazy CSS shipped)
 - **Progress:** `21 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
-- **Last Updated:** `2026-12-06`
+- **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
 - **Scope:** Repo organization, agent-agnostic instructions & tracking (`TODO.md`, structured plans, living specs), automated drift & lint checks, dead-code cleanup, and staged architectural refactor.
 - **Compatibility:** Must work identically across Claude Code, Codex, Antigravity, Cursor, Gemini CLI, OpenCode, and human contributors; must preserve Chrome + Firefox AMO reproducible packaging (`npm run verify:package`, `npm run verify:firefox`, `npm run lint:firefox`).
@@ -181,6 +181,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - *Verified:* Account switch, sign-out, and delayed custom-element upgrade fixtures passed. Source and unpacked files matched both packages and Firefox lint was clean.
 - [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`src/posts/post-page-bridge.js`, `src/feeds/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
   - Completed so far (`9 / 11`): all legacy read endpoints (`S01`–`S09`) are migrated to Shreddit partials/GraphQL — `subreddit-archive.js`, `raffle-model.js`, `account-switcher.js`, `video-control.js`, and `visual-search.js` are all at `0`, and `post-page-bridge.js` shrunk from `6` to `2` (only `redactIdentity` `/api/me.json` modhash and `redactItem` `/api/editusertext` / `/api/del` remain, pending `S10`–`S11`).
+  - 2026-12-07: Redaction now falls back to Shreddit's `DeletePost`, `DeleteComment` and `UpdateComment` when the legacy identity or write endpoints are gone. The legacy calls stay primary until the user tests writes live. Post edits still need the S10 capture.
   - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
 
 ### Phase 4 — Shared Test Harness & Service Worker / Settings Consolidation

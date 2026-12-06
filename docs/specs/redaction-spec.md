@@ -25,7 +25,7 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 ## 3. Behaviour
 
 - **B1. Entry.** The popup's Home tab has a Redaction card; its "Start redaction" asks the active Reddit tab's page to open the dialog in place by extension message (no address change, so Reddit's router doesn't redraw the sidebar or other parts); only if that page's script isn't connected does it open `#rt-redact` on the active Reddit tab, or `/user/me/#rt-redact` in a new tab when outside Reddit; on any Reddit page that address fragment opens the dialog (and is removed from the address). The dialog is Reddit's `rpl-modal-card`, as in the raffle.
-- **B2. Identity.** The dialog first confirms the signed-in account in the page world (`/api/me.json`). Signed out → "Sign in to Reddit to redact your posts and comments." The modhash Reddit needs for writes stays in the page world and is never sent to the extension's other scripts.
+- **B2. Identity.** The dialog first confirms the signed-in account in the page world (`/api/me.json`). If Reddit answers that endpoint with 403, 404 or 410, the page names the account the way own-list search does (page markup, else the `/user/me/` redirect) and uses Shreddit writes for the rest of the page. Signed out → "Sign in to Reddit to redact your posts and comments." Writing needs either the modhash or Reddit's `csrf_token` cookie; with neither, the dialog stops before listing. The modhash and token stay in the page world and are never sent to the extension's other scripts.
 - **B3. Find (dry run).** "Find matching items" reads your own native Shreddit profile lists (newest-first; unbounded scans also read native `top` and `controversial` lists with `t=all`), up to 10 pages per source, with progress and explicit limit reporting. The preview shows: "N items match (P posts, C comments) out of M found", the oldest date reached, all matches in a separate scrollable review screen, loaded into the DOM in batches of 50 (type, community, date, score, text, link), individual selection, select/deselect all, and "Download a copy" for the selected items. Filters reuse the shared community picker, icon menu rows and calendar. Content type, date and include/exclude community controls share a 40px height. Only one anchored popover opens at a time; Escape and outside interaction dismiss it, keyboard arrows navigate rows, and dates open outside the form layout within the modal. Include/exclude selectors remain independent and accept exact community names. The vote threshold protects items with that many votes or more, with a concrete example and empty meaning no vote protection. Filters are grouped into Find items, Keep items safe, and Replacement text. A bounded date range uses only the relevant native newest-first feed (Overview, Posts or Comments) and stops after passing the start date, ignoring older pinned items for this decision. It never starts score-sorted scans. Unbounded scans also attempt native score-sorted lists (`top`, `controversial`) for deeper coverage; a failed source or later page preserves the items already found and explicitly labels the review and confirmation incomplete. Irrelevant post/comment sources are skipped. Each discovery starts fresh; reached page limits are reported. Changing any rule clears the preview.
 - **B4. Confirm.** "Review N selected items" opens a separate confirmation screen showing the account, selected post/comment counts and replacement text. Back returns to the selection; a new confirmation always clears the typed phrase. The run button stays disabled until you type `overwrite N` for overwrite-only, or `delete N` for either deletion action (N = the selected count). The button and summary identify the chosen action; delete-only hides the replacement message.
 - **B5. Run.** Items are processed one at a time, oldest first, using the chosen action: overwrite only, delete only, or overwrite then delete. Overwrite-only excludes items without editable text and never sends a delete; delete-only never sends an overwrite. The combined action overwrites comments and text posts with text before deleting, and deletes textless posts directly. At most one write per 1.1 s; HTTP 429 waits for `Retry-After` (at most 5 minutes); three failures in a row stop the run. Progress: "Done X of N · F failed · about M min left", with Stop. Closing the dialog stops after the current request.
@@ -36,12 +36,13 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 
 | Step | Request | Notes |
 |---|---|---|
-| Identity | `GET /api/me.json` | Name and modhash (kept in the page world; remains only until write migration S11) |
+| Identity | `GET /api/me.json`; on 403/404/410 the page's account markup or the `/user/me/` redirect | Name and modhash (kept in the page world). A gone endpoint latches Shreddit writes for the page |
 | Native profile lists (`new`, `top`, `controversial`) | Reuse loaded own-profile cards when sort/range match, otherwise `GET /user/<you>/{'',submitted/,comments/}?sort=<sort>` (adding `&t=all` for `top` and `controversial`), then Reddit’s supplied `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` continuation | Same-origin, signed-in, read-only; parsed authored metadata registers allowed IDs (bounded to 50,000); continuation cursors scoped by `source:sort` (bounded to 1,000); legacy `.json` profile listing removed 2026-12-06 |
 | Overwrite | `POST /api/editusertext` `thing_id`, `text`, `api_type=json`, header `X-Modhash` | Comments and self posts with text |
 | Delete | `POST /api/del` `id`, header `X-Modhash` | Every item |
+| Shreddit writes (no modhash, or a legacy write answered 403/404/410) | `POST /svc/shreddit/graphql` with the `csrf_token` cookie: `DeletePost {input:{postId}}`, `DeleteComment {input:{commentId}}`, `UpdateComment {input:{commentId, content:{markdown}}}` | Shapes read from Reddit's own bundles on 2026-12-07. Success only when `data.<operation>.ok` is `true`; `errors`/`fieldErrors` messages are shown. Post edits have no GraphQL caller in Reddit's code, so on this path a post overwrite fails with a reason and, in overwrite-then-delete runs, the post is not deleted |
 
-**Unverified (no live test allowed):** whether `www.reddit.com` still accepts these legacy write endpoints with cookie + modhash. If it doesn't, each item fails with Reddit's HTTP status and the run stops after three failures; nothing is reported as deleted unless Reddit answered success.
+**Unverified (no live test allowed):** whether `www.reddit.com` still accepts these legacy write endpoints with cookie + modhash, and the Shreddit writes on a real account. A legacy 403/404/410 switches to the Shreddit write for that item and every later one. Other failures show Reddit's HTTP status or message, and the run stops after three failures. Nothing is reported as deleted unless Reddit answered success.
 
 ## 5. Requirements and acceptance checks (synthetic)
 
@@ -50,8 +51,8 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 | R1 | Filters select exactly the stated items | A1: unit, every rule and combination |
 | R2 | The run uses exactly the previewed set and needs the typed confirmation | A2: unit |
 | R3 | Pacing, 429 back-off, stop after three failures, Stop button | A3: unit with a fake clock |
-| R4 | Ownership guard | A4: unit: unread IDs, another account, missing modhash are refused before any write |
-| R5 | Overwrite only where there is text; delete always; success only on Reddit's success | A5: unit on the bridge with a fake `fetch`, including `json.errors` |
+| R4 | Ownership guard | A4: unit: unread IDs, another account, and a missing modhash and token are refused before any write |
+| R5 | Overwrite only where there is text; delete always; success only on Reddit's success | A5: unit on the bridge with a fake `fetch`, including `json.errors`, the latched Shreddit operations and their `errors` |
 | R6 | Honest reporting | A6: unit: partial failures, overwritten-not-deleted, stop |
 
 ### Phones (2026-12-01)
@@ -87,6 +88,7 @@ User report: redaction on phones isn't implemented properly. It kept the centred
 | L3 | Archives that already captured the original keep it | Stated in the dialog's intro |
 | L4 | Media in posts isn't overwritten (only text) | Posts without text are deleted only, stated in the preview |
 | L5 | Write endpoints unverified live | The first failure shows Reddit's reason |
+| L6 | Post edits without the legacy endpoint | "Reddit no longer accepts post edits from this tool. Comment edits and deletes still work." until a post-edit request is captured (plan S10) |
 
 ## 8. How the user tests it (dry run first)
 

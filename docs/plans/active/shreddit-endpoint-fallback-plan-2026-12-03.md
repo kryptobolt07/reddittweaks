@@ -1,9 +1,9 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `in-progress` (Waves 1–3 read migrations complete; only S10–S11 redaction writes remain)
+- **Status:** `in-progress` (Waves 1–3 read migrations complete; S11 fallback covers deletes and comment edits; post edits still wait on one S10 capture)
 - **Progress:** `9 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
-- **Last Updated:** `2026-12-06`
+- **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
 
 > **Scope:** Strictly covers (1) **primary-only** legacy Reddit `.json` / `/api/*` endpoints that have no Shreddit fallback today, and (2) **existing fallbacks with proven feature-parity gaps** vs. the legacy JSON responses.  
@@ -132,8 +132,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
     - Comment delete & edit: `CommentDeletionModal_NHxzSQ` + `DeleteComment` and `/svc/shreddit/edit-comment` + `UpdateComment` are registered in `BCS08t2ESI` / `wGG0Lc_Ddv` / `RwFFvksg4Q`.
   - **Remaining verification (1 read-only check on an authored item — do not submit):** Because the test profile has 0 authored posts/comments (`GET /svc/shreddit/edit-post/<otherId>` returned `"Post is not authored by the current user"`), inspect one authored post + comment once (open native `⋯` Edit / Delete UI without confirming) to record the exact `<edit-post-form>` / `/svc/shreddit/edit-comment` POST fields (or `UpdatePost`/`UpdateComment` GQL `variables.input`) and `DeleteComment` `variables.input` (`commentId`).
   - **2026-12-06 recheck:** The signed-in test profile still had zero verified authored posts and comments on its native Overview. The remaining capture needs one authored post and one authored comment. The probe only read the native profile.
+  - **2026-12-07, Reddit's public static bundles (no Reddit page load):** The `CommentDeletionModal_NHxzSQ` chunks send `DeleteComment` `{ input: { commentId: "t1_…" } }` → `data.deleteComment.{ ok, errors }`. The comment composer's `updateComment()` sends `UpdateComment` `{ input: { commentId, content: { markdown } | { richText } } }` → `data.updateComment.{ ok, errors, fieldErrors }`. `PostDeletionModal_dTjGQh` sends `DeletePost` `{ input: { postId } }`. `UpdatePost` is only in the operation registry and nothing calls it; `<edit-post-form>` posts server-rendered fields to `/svc/shreddit/edit-post/<postId>`.
+  - **Still needed:** one authored post's edit form, to read its field names (do not submit). Comment edits and both deletes no longer need it.
 
 - [ ] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
+  - **2026-12-07, partly landed:** `redactIdentity()` latches Shreddit writes when `/api/me.json` answers 403/404/410 and names the account from the page or the `/user/me/` redirect. `redactItem()` latches them when a legacy write answers 403/404/410 or there is no modhash. `DeletePost`, `DeleteComment` and `UpdateComment` are covered by synthetic tests in `tests/redaction.test.cjs`. A post overwrite on that path fails with a reason and makes no request. The legacy calls stay primary until the user's live write test, so the allowlist keeps 2 entries. Remaining: post edits after S10, then the user's live test, then dropping the legacy calls.
   - **Files:** `src/posts/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
   - **Changes:**
     - When `redaction.modhash` is unavailable or `POST /api/editusertext` / `POST /api/del` returns `403`/`410`, latch `preferNativeRedactWrites = true` and dispatch via Shreddit's native endpoints using the `csrf_token` cookie:

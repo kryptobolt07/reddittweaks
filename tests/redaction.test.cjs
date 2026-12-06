@@ -335,7 +335,7 @@ test('bridge reports Reddit’s refusals and rate limits without claiming succes
               }
             : mode === '429'
               ? { status: 429, headers: { 'retry-after': '42' } }
-              : { status: 403 }
+              : { status: 500 }
   });
   await b.send({ action: 'redact-identity' });
   await b.send({ action: 'redact-list', username: 'Example', source: 'overview', sort: 'new' });
@@ -352,14 +352,167 @@ test('bridge reports Reddit’s refusals and rate limits without claiming succes
   const r = await b.send({ action: 'redact-item', fullname: 't3_p1', step: 'delete', username: 'Example' });
   assert.equal(r.rateLimited, true);
   assert.equal(r.retryAfterMs, 42000);
-  mode = '403';
+  mode = '500';
   const f = await b.send({ action: 'redact-item', fullname: 't3_p1', step: 'delete', username: 'Example' });
   assert.equal(f.written, false);
-  assert.match(f.reason, /HTTP 403/);
+  assert.match(f.reason, /HTTP 500/);
   assert.equal(
     (await b.send({ action: 'redact-list', username: 'Example', source: 'saved', sort: 'new' })).ok,
     false
   );
+});
+
+const signedInApp =
+  '<body><shreddit-app user-logged-in="true" logged-in-user-id="t2_abc"></shreddit-app></body>';
+const gql = (call) => JSON.parse(call.options.body);
+test('a gone legacy write switches this page to Shreddit’s own delete and comment-edit operations', async (t) => {
+  const b = bridge(t, {
+    html: signedInApp,
+    cookie: 'csrf_token=tok123',
+    fetcher: (u, o) => {
+      if (u.pathname === '/api/me.json') return meBody;
+      if (o.method === 'GET')
+        return {
+          text: u.pathname.endsWith('/comments/')
+            ? nativeComments([{ id: 'c1', author: 'Example', text: 'mine' }])
+            : '<main><shreddit-feed>' + nativePostCard({ id: 'p1' }) + '</shreddit-feed></main>'
+        };
+      if (u.pathname.startsWith('/api/')) return { status: 410 };
+      const { operation } = JSON.parse(o.body);
+      const key = operation[0].toLowerCase() + operation.slice(1);
+      return { body: { data: { [key]: { ok: true, errors: null } } } };
+    }
+  });
+  assert.equal((await b.send({ action: 'redact-identity' })).canWrite, true);
+  await b.send({ action: 'redact-list', username: 'Example', source: 'overview', sort: 'new' });
+  await b.send({ action: 'redact-list', username: 'Example', source: 'comments', sort: 'new' });
+  const del = await b.send({ action: 'redact-item', fullname: 't3_p1', step: 'delete', username: 'Example' });
+  assert.equal(del.written, true, del.reason);
+  assert.deepEqual(
+    b.calls.slice(-2).map((c) => c.url.pathname),
+    ['/api/del', '/svc/shreddit/graphql']
+  );
+  assert.deepEqual(gql(b.calls.at(-1)), {
+    operation: 'DeletePost',
+    variables: { input: { postId: 't3_p1' } },
+    csrf_token: 'tok123'
+  });
+  const before = b.calls.length;
+  const edit = await b.send({
+    action: 'redact-item',
+    fullname: 't1_c1',
+    step: 'overwrite',
+    text: 'gone',
+    username: 'Example'
+  });
+  assert.equal(edit.written, true, edit.reason);
+  assert.equal(b.calls.length, before + 1, 'the legacy endpoint is not asked again');
+  assert.deepEqual(gql(b.calls.at(-1)).variables, {
+    input: { commentId: 't1_c1', content: { markdown: 'gone' } }
+  });
+  assert.equal(gql(b.calls.at(-1)).operation, 'UpdateComment');
+  const gone = await b.send({
+    action: 'redact-item',
+    fullname: 't1_c1',
+    step: 'delete',
+    username: 'Example'
+  });
+  assert.equal(gone.written, true, gone.reason);
+  assert.deepEqual(gql(b.calls.at(-1)).variables, { input: { commentId: 't1_c1' } });
+  assert.equal(gql(b.calls.at(-1)).operation, 'DeleteComment');
+  assert.equal(
+    (await b.send({ action: 'redact-item', fullname: 't1_c1', step: 'delete', username: 'Example' })).ok,
+    false,
+    'a deleted comment is no longer writable'
+  );
+});
+test('without /api/me.json the account comes from Shreddit and post edits are refused without a request', async (t) => {
+  let answer = { ok: true };
+  const b = bridge(t, {
+    html: signedInApp,
+    cookie: 'csrf_token=tok123',
+    fetcher: (u, o) => {
+      if (u.pathname === '/api/me.json') return { status: 404 };
+      if (u.pathname === '/user/me/') return { url: 'https://www.reddit.com/user/Example/', text: '' };
+      if (o.method === 'GET')
+        return {
+          text: '<main><shreddit-feed>' + nativePostCard({ id: 'p1' }) + '</shreddit-feed></main>'
+        };
+      if (answer === 429) return { status: 429, headers: { 'retry-after': '7' } };
+      return { body: answer.top ? { errors: [answer.top] } : { data: { deletePost: answer } } };
+    }
+  });
+  const me = await b.send({ action: 'redact-identity' });
+  assert.equal(me.username, 'Example');
+  assert.equal(me.canWrite, true);
+  await b.send({ action: 'redact-list', username: 'Example', source: 'submitted', sort: 'new' });
+  const before = b.calls.length;
+  const edit = await b.send({
+    action: 'redact-item',
+    fullname: 't3_p1',
+    step: 'overwrite',
+    text: 'x',
+    username: 'Example'
+  });
+  assert.equal(edit.written, false);
+  assert.match(edit.reason, /post edits/);
+  assert.equal(b.calls.length, before, 'no request for an unsupported post edit');
+  answer = { ok: false, errors: [{ message: 'not yours' }] };
+  const refused = await b.send({
+    action: 'redact-item',
+    fullname: 't3_p1',
+    step: 'delete',
+    username: 'Example'
+  });
+  assert.equal(refused.written, false);
+  assert.match(refused.reason, /Reddit refused the delete: not yours\./);
+  answer = { top: { message: 'bad input' } };
+  assert.match(
+    (await b.send({ action: 'redact-item', fullname: 't3_p1', step: 'delete', username: 'Example' })).reason,
+    /bad input/
+  );
+  answer = 429;
+  const limited = await b.send({
+    action: 'redact-item',
+    fullname: 't3_p1',
+    step: 'delete',
+    username: 'Example'
+  });
+  assert.equal(limited.rateLimited, true);
+  assert.equal(limited.retryAfterMs, 7000);
+  answer = { ok: true };
+  assert.equal(
+    (await b.send({ action: 'redact-item', fullname: 't3_p1', step: 'delete', username: 'Example' })).written,
+    true
+  );
+  assert.equal(
+    b.calls.some((c) => c.url.pathname === '/api/del' || c.url.pathname === '/api/editusertext'),
+    false
+  );
+  assert.equal(
+    b.calls.filter((c) => c.url.pathname === '/api/me.json').length,
+    1,
+    'later identity reads skip the gone endpoint'
+  );
+});
+test('native writes need the csrf cookie, and a signed-out page is still refused', async (t) => {
+  const b = bridge(t, {
+    html: '<body><shreddit-app user-logged-in="false"></shreddit-app></body>',
+    fetcher: (u) => (u.pathname === '/api/me.json' ? { status: 403 } : { text: '' })
+  });
+  const me = await b.send({ action: 'redact-identity' });
+  assert.equal(me.ok, false);
+  assert.match(me.error, /Sign in/);
+  const c = bridge(t, {
+    html: signedInApp,
+    fetcher: (u) =>
+      u.pathname === '/api/me.json'
+        ? { status: 410 }
+        : { url: 'https://www.reddit.com/user/Example/', text: '' }
+  });
+  const noToken = await c.send({ action: 'redact-identity' });
+  assert.equal(noToken.username, 'Example');
+  assert.equal(noToken.canWrite, false, 'without a token or modhash the dialog stops before listing');
 });
 
 // --- Dialog
