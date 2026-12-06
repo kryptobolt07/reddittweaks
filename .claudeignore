@@ -1,0 +1,19 @@
+# High-noise, historical, and generated paths excluded from default agent search
+
+# Historical records & archives
+CHANGELOG.md
+docs/archive/
+docs/plans/archive/
+
+# Build outputs, research captures & local analysis
+artifacts/
+analysis/
+
+# Local worktrees & browser profiles
+.claude/worktrees/
+.chrome-dev-profile/
+.firefox-profile/
+
+# Dependencies & lockfile
+node_modules/
+package-lock.json
