@@ -1,0 +1,84 @@
+# Developer Setup & Architecture Guide
+
+Concise contributor guide for **Reddit Tweaks** (`v0.72.4`). For user-facing feature descriptions see [README.md](../../README.md); for exact file-to-feature routing see [docs/FEATURE-MAP.md](../FEATURE-MAP.md); for legacy pre-overhaul notes see [docs/archive/development-legacy.md](../archive/development-legacy.md).
+
+---
+
+## Prerequisites & Quick Start
+
+- **Node.js** (with built-in `node:test` runner) and **Python 3** (standard library only for packaging & preview server).
+- The shipped extension (`extension/`) has **zero runtime npm dependencies** — `package.json` installs only test/lint tools (`jsdom`, `fake-indexeddb`, `web-ext`).
+
+```bash
+npm ci                 # install test & Firefox lint devDependencies
+npm run check          # fast (<1s) settings/privacy/feature-map/plan-progress/endpoint drift checks
+npm run test:quiet     # full unit test suite (dot reporter; or `npm test` for verbose)
+node --test tests/<file>.test.cjs  # run a single test suite
+npm run preview        # local synthetic fixture server on http://127.0.0.1:8765/
+npm run sync           # package Chromium + Firefox unpacked builds & ZIPs
+```
+
+Optional tools:
+- `python3 scripts/icons.py` regenerates `extension/icons/*.png` (requires `Pillow`).
+- `node scripts/measure-cache.cjs` runs a synthetic IndexedDB chat cache size/latency benchmark.
+- Global `playwright-core` + `/usr/bin/google-chrome-unstable` + `Xvfb` for live checks (`docs/guides/live-testing.md`).
+
+---
+
+## Loading the Extension Locally
+
+### Chromium (Chrome, Brave, Edge, Opera, Vivaldi)
+
+1. Run `npm run package` (builds `artifacts/reddit-chat-search/` and `artifacts/reddit-tweaks-v<ver>.zip`).
+2. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, and select `artifacts/reddit-chat-search/`.
+3. After code edits, run `npm run package`, click **Reload** on the same extension card, and refresh open Reddit tabs.
+   - Always keep `artifacts/reddit-chat-search/` as the unpacked folder path so Chrome keeps the same unpacked extension ID and local IndexedDB/storage data.
+
+### Firefox (140+ Desktop)
+
+1. Run `npm run package:firefox && npm run verify:firefox && npm run lint:firefox`.
+2. Open `about:debugging` → **This Firefox** → **Load Temporary Add-on**, and select `artifacts/reddit-tweaks-firefox/manifest.json` (or `artifacts/reddit-tweaks-firefox-v<ver>.zip`).
+3. See `docs/guides/release-process.md` and `docs/specs/firefox-build-spec.md` for AMO submission and Firefox platform differences.
+
+---
+
+## Local Synthetic Previews
+
+`npm run preview` serves `demo/` and `extension/` on `http://127.0.0.1:8765/` with zero network calls to Reddit:
+- `http://127.0.0.1:8765/demo/` — Chat search fixture (full-screen, floating, dark mode). Try searching `sample_friend`, `river`, or `archive`.
+- `http://127.0.0.1:8765/demo/tweaks/` — Profile discovery, archive fallback cards, and offline popup preview (`demo/tweaks/popup-mock.js`).
+
+---
+
+## Runtime Architecture Overview
+
+Reddit Tweaks is a Manifest V3 extension targeting modern Shreddit (`www.reddit.com`, `new.reddit.com`, `sh.reddit.com`, and `chat.reddit.com`):
+
+1. **Page-World (`MAIN`) Bridges (`run_at: document_start`):**
+   - Chat bridge (`chat-ownership.js`, `chat-cache-read.js`, `history-store.js`, `native-identities.js`, `page-bridge.js`) hooks Reddit's native Matrix chat client (`rs-matrix-client`) and cached chat store without starting a second sync loop.
+   - Page/profile bridge (`post-model.js`, `native-removal.js`, `public-browser.js`, `post-page-bridge.js`, `share-links-page.js`) handles Shreddit navigation, native card hydration, signed-out credentialless-iframe reads (Chromium), and first-party `/svc/shreddit/*` calls so Reddit credentials stay in the page world.
+2. **Isolated-World Content Scripts (`document_start` & `document_idle`):**
+   - `rt-core.js` provides shared settings bootstrap (`RTCore.settings`), route tracking (`RTCore.routes`), shared DOM observation (`RTCore.observer`), and lazy style adoption.
+   - `document_start` scripts handle anti-FOUC boot guards (scrollbar reservation, profile notice hold, feed filters/sheets, text selection, visual search boot, mobile headers/prompts).
+   - `document_idle` scripts mount feature controllers (chat search UI, profile discovery & archives, own-removal monitoring, viewed history, unread comments, content muting, comment ergonomics, video/embed controls, visual & reverse search, downloads, raffles, redaction, account switcher).
+3. **Background Service Worker (`extension/cache-broker.js`, event script on Firefox):**
+   - Orchestrates worker-only storage and cross-origin brokers: chat IndexedDB cache (`message-store.js`, `message-accounts.js`), account session cookie snapshots (`account-broker.js`), Arctic Shift/post cache (`post-broker.js`), own-removal store (`removal-store.js`, `removal-broker.js`), viewed history (`viewed-store.js`, `viewed-broker.js`), thread visits (`thread-visits-store.js`, `thread-visits-broker.js`), mute rules (`mute-broker.js`), visual search (`visual-search-broker.js`), downloads (`download-broker.js`), embed permissions & posters (`access-broker.js`, `embed-poster-broker.js`), and RedditRaffler (`raffler-broker.js`).
+4. **Popup (`popup.html`, `popup.js`, `popup-accounts.js`, `popup-mutes.js`):**
+   - Three tabs (**Home**, **Settings**, **Data**) reading/writing `rt-settings-v1` (normalized by `RTPostModel.SETTINGS_DEFAULTS`), per-account stored data controls, account switching, and mute rule management.
+
+See [docs/FEATURE-MAP.md](../FEATURE-MAP.md) for the complete module-to-test-to-spec mapping.
+
+---
+
+## Workflow & Documentation Map
+
+- **Entrypoint & guardrails:** [AGENTS.md](../../AGENTS.md)
+- **Feature routing:** [docs/FEATURE-MAP.md](../FEATURE-MAP.md)
+- **Active plans & backlog:** [docs/plans/README.md](../plans/README.md) · [docs/TODO.md](../TODO.md)
+- **Living feature specs:** `docs/specs/` (edit in place when behavior changes; target `<= 15 KB`)
+- **Runbooks:**
+  - `docs/guides/verify-loop.md` — spec-first, measure-native-first build & verify loop
+  - `docs/guides/perf-and-memory.md` — performance, memory, DOM, scroll & shadow-DOM rules
+  - `docs/guides/interaction-lifecycle-contract.md` — Reddit transition rules & T-rows
+  - `docs/guides/live-testing.md` — signed-in Playwright `browser.mjs` probes
+  - `docs/guides/release-process.md` — versioning, Chromium & Firefox AMO builds, CI/release workflows

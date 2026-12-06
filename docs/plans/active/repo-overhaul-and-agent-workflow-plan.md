@@ -1,0 +1,236 @@
+# Repository Overhaul & Agent-Agnostic Development System Plan
+
+- **Status:** `in-progress` (Checkpoint A: Phases 1 & 2 executing on `chore/repo-overhaul`)
+- **Progress:** `0 / 23` items complete
+- **Branch:** `chore/repo-overhaul`
+- **Last Updated:** `2026-12-06`
+- **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
+- **Scope:** Repo organization, agent-agnostic instructions & tracking (`TODO.md`, structured plans, living specs), automated drift & lint checks, dead-code cleanup, and staged architectural refactor.
+- **Compatibility:** Must work identically across Claude Code, Codex, Antigravity, Cursor, Gemini CLI, OpenCode, and human contributors; must preserve Chrome + Firefox AMO reproducible packaging (`npm run verify:package`, `npm run verify:firefox`, `npm run lint:firefox`).
+
+---
+
+## Core Design Principles
+
+1. **Git-native & tool-agnostic:** Every workflow, template, checklist, and check lives in plain Markdown + standard Node/Python CLI scripts (`npm run …`). No agent-specific lock-in (no Claude-only or IDE-only source of truth).
+2. **Progressive disclosure over prompt bloat:** Keep the always-loaded `AGENTS.md` tiny (~2.5–3 KB) so every agent starts fast, and load specialized runbooks (`docs/guides/*.md`) only when relevant.
+3. **Automated gates over prose reminders:** Anything agents routinely forget (settings parity, `PRIVACY.md` host sync, plan progress counts, broken map links, line length) becomes a fast automated test (`npm run check`) instead of another paragraph in `AGENTS.md`.
+4. **Living specs, structured plans, rolling TODO:** Separate *what is true today* (`docs/specs/`), *multi-step work in flight* (`docs/plans/active/`), and *follow-up backlog* (`docs/TODO.md`), and archive finished history out of active search paths.
+5. **Safe, incremental phases:** Every phase is independently committable and keeps `npm test` + Chrome/Firefox packaging green at all times.
+
+---
+
+## Target Repository Structure
+
+```text
+.
+├── AGENTS.md                       # Slim (~2.5–3 KB) universal entrypoint (all agents + humans)
+├── CLAUDE.md                       # 2-line shim -> "Read and follow AGENTS.md."
+├── .aiignore                       # Universal search-noise ignore list (mirrored as .claudeignore)
+├── README.md
+├── PRIVACY.md
+├── CHANGELOG.md                    # Recent releases only (older releases in docs/archive/CHANGELOG-0.x.md)
+├── extension/                      # Shipped extension (later built from src/ in Phase 5)
+├── tests/
+│   ├── helpers/                    # Shared JSDOM / chrome / IDB / flush test kit (Phase 4)
+│   └── *.test.cjs
+├── scripts/
+│   ├── check-repo-health.mjs       # Fast (<1s) drift, plan-progress, privacy & map validator
+│   ├── package.py
+│   ├── verify-package.py
+│   └── live/                       # Active Playwright launcher only (retired CDP tools removed)
+├── docs/
+│   ├── FEATURE-MAP.md              # 1-page lookup: Feature -> files -> tests -> spec
+│   ├── TODO.md                     # Rolling follow-up & debt tracker (capped, structured)
+│   ├── guides/                     # On-demand runbooks (loaded only when needed)
+│   │   ├── verify-loop.md          # Canonical agent-agnostic verify workflow
+│   │   ├── perf-and-memory.md      # Performance, memory & DOM guardrails
+│   │   ├── interaction-lifecycle-contract.md
+│   │   ├── live-testing.md         # Signed-in Playwright rules & commands
+│   │   ├── release-process.md      # Versioning, packaging, Chrome/AMO verification
+│   │   └── development.md          # Concise contributor setup (replaces 76 KB monolith)
+│   ├── templates/
+│   │   ├── plan.md                 # Standard checklist plan template
+│   │   ├── spec.md                 # Standard living feature spec template
+│   │   └── validation.json         # Release live-measurement record template
+│   ├── specs/                      # Living current-state feature specs (edit in place, <=15 KB target)
+│   ├── plans/
+│   │   ├── README.md               # Auto-checked or concise index of active plans
+│   │   ├── active/                 # Only queued / in-progress plans
+│   │   └── archive/                # Completed or superseded plans (ignored by default search)
+│   ├── media/
+│   └── archive/                    # Historical audits, old findings, archived changelog
+└── .claude/
+    └── skills/verify-loop/SKILL.md # Thin shim pointing to docs/guides/verify-loop.md
+```
+
+---
+
+## The Agent-Agnostic Tracking & Follow-Up System
+
+This is the operating model every agent (and human) will follow going forward:
+
+### 1. The Follow-Up Rule ("Fix Now or Log It")
+Before finishing any task, the agent runs a 30-second **Impact & Follow-Up Check**:
+
+| Follow-up discovered during a change | Required action |
+|---|---|
+| **Small & directly caused** (<10 min, low risk: spec update, plan checkbox, `PRIVACY.md` host/permission, `FEATURE-MAP.md` entry, rebuilding local unpacked folder) | **Handle immediately** in the same commit/turn. |
+| **Medium/large or outside current scope** (refactoring a god file, updating `demo/` mocks, re-capturing README screenshots, migrating an unrelated `.json` call noticed while reading) | **Do not derail the task and do not drop it silently.** Log a structured item in `docs/TODO.md` (with ID, target files, reason, and originating commit/PR). |
+| **Multi-step work (3+ coordinated tasks or architectural change)** | Create a structured plan in `docs/plans/active/<slug>.md` from `docs/templates/plan.md` and link it from `docs/plans/README.md` (and `docs/TODO.md` if triggered as a follow-up). |
+
+### 2. Rolling `docs/TODO.md` Format
+Kept short (target `< 120` lines) with three fixed buckets:
+- **`## Now / High Priority`** — Bugs, drift, release blockers, broken parity.
+- **`## Follow-Ups & Hygiene`** — Secondary updates created by recent feature changes (demo mocks, README screenshots, minor cleanups, legacy endpoint migrations).
+- **`## Needs Decision`** — Items waiting on user input.
+
+Each line follows one strict, greppable format (see `docs/TODO.md` for live examples):
+`[ ] **T-001** [area] Short imperative summary — *Files:* path/a.js, path/b.md — *Why/Origin:* concise context (from commit or plan) — *Done when:* verifiable condition.`
+- When an agent finishes a TODO item, it checks `- [x]` in the same commit.
+- Completed `[x]` items are pruned at release time (or when >15 accumulate) so `TODO.md` never bloats into a changelog.
+
+### 3. Standard Plan Format (`docs/templates/plan.md`)
+Every plan created by any agent must live in `docs/plans/active/<slug>.md` and include:
+1. **Header metadata:** `Status`, `Progress: X / Y`, `Branch`, `Last Updated`, `Related Specs`.
+2. **Goal & Non-Goals** (3–6 lines max — prevents scope creep).
+3. **Phased Checklists:** Every item has a stable ID (`A01`, `P01`, …), a real checkbox (`- [ ]`), explicit file paths, and a concrete verification check.
+4. **Progress Sync Rule:** Every commit that completes plan items **must** flip `- [ ]` → `- [x]` and update `Progress: X / Y` in the same commit. When `X == Y`, move the file to `docs/plans/archive/` and remove it from `docs/plans/README.md`.
+
+### 4. Living Spec Rule (`docs/specs/*.md`)
+- **Edit in place, never append chronological diaries.** Update the relevant section/table directly and bump the top `Updated:` date.
+- Keep active specs concise (target `<= 15 KB`): current behavior, DOM contracts, edge cases/transitions, limits, and latest measured numbers. Archive old investigation logs to `docs/archive/`.
+
+### 5. Agent-Agnostic Wiring
+- `AGENTS.md` is the **single canonical instruction file** (~2.5–3 KB) containing:
+  1. Hard guardrails (git safety, no deprecated Reddit endpoints, read-only live tests, cookie boundary).
+  2. The **Follow-Up Rule** (`docs/TODO.md` + `docs/plans/active/`).
+  3. A **When to Read What** routing table pointing to `docs/FEATURE-MAP.md` and `docs/guides/*.md`.
+  4. Standard commands (`npm run check`, `npm run test:quiet`, `npm run package`).
+- Tool-specific files (`CLAUDE.md`, `.claude/skills/verify-loop/SKILL.md`) become thin pointers to `AGENTS.md` and `docs/guides/verify-loop.md`.
+
+---
+
+## Phased Execution Plan
+
+### Phase 1 — Agent-Agnostic Operating System & Docs Reorganization
+*Zero runtime code risk. Establishes the structure, tracking system, and slim context footprint first so every subsequent phase benefits from it.*
+
+- [ ] **O01** Create `docs/templates/plan.md` and `docs/templates/spec.md`, plus `docs/plans/README.md`, `docs/TODO.md`, and `docs/FEATURE-MAP.md` (mapping every feature to its `extension/` files, `tests/` files, and canonical spec).
+  - *Verify:* `FEATURE-MAP.md` covers 100% of `extension/` feature modules; all paths exist.
+- [ ] **O02** Reorganize `docs/` into `docs/specs/`, `docs/guides/`, `docs/plans/active/`, `docs/plans/archive/`, and `docs/archive/`:
+  - Move active specs to `docs/specs/`.
+  - Move active plans (`chat-ux-audit-plan-2026-12-03.md`, `shreddit-endpoint-fallback-plan-2026-12-03.md`, `feed-retention-plan-2026-12-06.md`, and this plan) to `docs/plans/active/`.
+  - Reconcile `performance-audit-plan-2026-12-03.md` checkboxes against what actually landed on `main` (mark completed items `- [x]`, carry any still-open items into `docs/TODO.md` or keep in `active/` with accurate `X/Y` progress).
+  - Move completed/superseded plans and dated one-off audits (`implementation-plan.md`, `improvement-plan-2026-10.md`, `reddit-tweaks-plan.md`, `resource-handling-audit-2026-12-04.md`, `reddit-api-phaseout-audit-2026-11-15.md`, etc.) to `docs/plans/archive/` or `docs/archive/`.
+  - Update internal doc links in `README.md`, `extension/` header comments, and `tests/` where referenced.
+  - *Verify:* `npm test` passes; zero broken links in `AGENTS.md`, `README.md`, and `docs/FEATURE-MAP.md`.
+- [ ] **O03** Extract canonical on-demand guides into `docs/guides/` (`verify-loop.md`, `perf-and-memory.md`, `live-testing.md`, `release-process.md`, `interaction-lifecycle-contract.md`) — deduplicating rules currently repeated 3× across `AGENTS.md`, `verify-loop/SKILL.md`, and `interaction-lifecycle-contract.md`.
+  - *Verify:* Each rule exists in exactly one canonical guide.
+- [ ] **O04** Slim `AGENTS.md` down from 13.7 KB to ~2.5–3 KB (hard invariants, Follow-Up Rule, routing table, commands). Add thin `CLAUDE.md` shim and replace `.claude/skills/verify-loop/SKILL.md` with a thin wrapper referencing `docs/guides/verify-loop.md`. Delete tracked `.claude/skills-archived/` (preserved in git history).
+  - *Verify:* `wc -c AGENTS.md` <= 4,000 bytes; works identically without `.claude/`.
+- [ ] **O05** Add `.aiignore` (and `.claudeignore`) excluding `CHANGELOG.md`, `docs/archive/`, `docs/plans/archive/`, `artifacts/`, `analysis/`, `.claude/worktrees/`, and `demo/prototype/`.
+  - *Verify:* Ignore patterns match actual noisy paths.
+- [ ] **O06** Archive pre-`0.65.0` entries out of `CHANGELOG.md` (currently 420 KB / 2,277 lines) into `docs/archive/CHANGELOG-0.1-to-0.64.md`, keeping recent releases in root `CHANGELOG.md`.
+  - *Verify:* `npm run verify:package` still locates current version section cleanly.
+- [ ] **O07** Compact the 5 largest bloated docs into crisp living documents (moving historical diaries/logs to `docs/archive/`):
+  - `docs/specs/own-removal-detection-spec.md` (108 KB → <=15 KB)
+  - `docs/specs/video-control-spec.md` (85.6 KB → <=15 KB)
+  - `docs/guides/development.md` (76.3 KB, stale `v0.66.0` → <=8 KB)
+  - `docs/specs/visual-search-spec.md` (40.2 KB → <=15 KB)
+  - `docs/specs/popup-settings-spec.md` (19.5 KB → concise + up-to-date)
+  - *Verify:* All current invariants/DOM contracts/limits preserved; size drops >75%.
+- [ ] **O08** Seed `docs/TODO.md` with current real follow-ups already identified (e.g. refreshing Nov 30 `docs/media/*.webp` screenshots, wiring missing worker scopes in `demo/tweaks/popup-mock.js`, reconciling `cf.preview.redd.it` & `video.infini.wtf` in `PRIVACY.md`).
+
+### Phase 2 — Automated Drift Checks, Dead-Weight Removal & Fast Feedback
+*Turns "things agents forget" into automated <1s checks and removes dead repo weight.*
+
+- [ ] **O09** Add `scripts/check-repo-health.mjs` + `npm run check` (and wire into CI `.github/workflows/build.yml` + `tests/tooling-drift.test.cjs`) validating:
+  1. `RTPostModel.SETTINGS_DEFAULTS` ↔ `RTCore` `BOOT_SETTING_KEYS` ↔ `popup.html`/`popup.js` 100% key parity.
+  2. Every `manifest.json` permission and `host_permissions` / image-host entry is documented in `PRIVACY.md`.
+  3. Every path listed in `docs/FEATURE-MAP.md` exists on disk.
+  4. Every plan in `docs/plans/active/*.md` has valid `Progress: X / Y` matching its actual `- [x]` / `- [ ]` count (catching forgotten checkboxes!).
+  5. No new legacy `.json` / `.rss` / `/api/*` Reddit URLs introduced outside an explicit shrinking allowlist.
+  - *Verify:* `npm run check` exits 0 in <1s and fails when any drift is injected.
+- [ ] **O10** Fix current drift immediately:
+  - Update `PRIVACY.md` to explicitly account for `cf.preview.redd.it` and `video.infini.wtf`.
+  - Update `package.json` `name` (`reddit-tweaks`) and `description` (replacing `redditchat` / "Reddit chat" fossil).
+  - Add `"test:quiet": "node --test --test-reporter=dot tests/*.test.cjs"` and `"check": "node scripts/check-repo-health.mjs"` to `package.json`.
+  - Add `"sync": "npm run package && npm run package:firefox"` so agents have one obvious command to refresh local unpacked folders after `extension/` edits.
+  - *Note on `artifacts/reddit-chat-search/` folder name:* Keep the unpacked folder path `artifacts/reddit-chat-search/` (or keep it as a mirror) until you explicitly want to re-load the extension in Chrome/Brave, because changing the unpacked path changes the browser's unpacked extension ID and separates local storage.
+- [ ] **O11** Remove dead/retired repo baggage:
+  - Remove retired CDP scripts in `scripts/live/` (`relay.mjs`, `cdp.mjs`, `relay-client.mjs`, `relay-guard.mjs`, `fixture-browser.mjs`, `probe-ui.mjs`, `probe-shot.mjs`, `probe-sheet.mjs`, `probe-timeline.mjs`, `probe-inventory.mjs`, `probe-pngdiff.mjs`, `png.mjs`) and their retired tests (`tests/tooling-probes.test.cjs`, `tests/tooling-relay.test.cjs`) — keeping `browser.mjs` and `brave-memory.mjs`.
+  - Remove obsolete October chat prototype `demo/prototype/` and its 3 tests (`tests/prototype-*.test.cjs`).
+  - Clean local workspace junk (outside git): prune the 6 stale `.claude/worktrees/` (84 MB), delete stray root `gecko.log`, and ask before pruning old `artifacts/research/` captures (3.0 GB).
+  - *Verify:* `npm run test:quiet`, `npm run check`, `npm run verify:package`, `npm run verify:firefox` all pass.
+- [ ] **O12** Update `demo/tweaks/popup-mock.js` so offline popup preview handles all current popup worker scopes (`rt-mutes`, `rt-viewed`, `rt-removal`, `rt-thread-visits`, `rt-access`, `rt-accounts`, `rt-posts`).
+  - *Verify:* Local `/demo/tweaks/` popup renders and switches tabs with zero console errors.
+
+### Phase 3 — Code Formatting, Linting & Low-Risk Deduplication
+*Eliminates 3,000–4,400-character lines and stops repeated boilerplate without altering runtime architecture.*
+
+- [ ] **O13** Adopt **Biome** (single fast binary, zero config sprawl, formats + lints JS/JSON/CSS in <200 ms) with a clean `biome.json` (`lineWidth: 110`, 2-space indent, single quotes, `noUnusedVariables`, `noUndef` via globals config or ESLint if needed for `globalThis.RT*`).
+  - Add `"lint"` and `"format:check"` scripts to `package.json` and run them in `.github/workflows/build.yml`.
+  - Do a single, isolated formatting-only commit (`style: format extension and tests with Biome`) so `git blame` can ignore it via `.git-blame-ignore-revs`.
+  - *Verify:* Zero lines > 140 chars outside SVG path literals; `npm run test:quiet` + `npm run lint:firefox` pass 100%.
+- [ ] **O14** Add `.git-blame-ignore-revs` pointing at the Phase 3 formatting commit so contributor and agent `git blame` stays clean.
+- [ ] **O15** Deduplicate the highest-frequency cross-file boilerplate into `extension/rt-core.js`:
+  - `RTCore.account(doc)` — replaces 23 duplicated `shreddit-app[logged-in-user-id]` readers across 14 files.
+  - `RTCore.parseElement(doc, html)` — replaces 50 ad-hoc `new DOMParser()` call sites across 19 files.
+  - Shared `SETTINGS_STORAGE_KEY = 'rt-settings-v1'` constant — replaces 36 hardcoded string literals across 19 files.
+  - *Verify:* Unit tests pass; grep confirms duplicates dropped.
+- [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`extension/post-page-bridge.js`, `extension/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
+  - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
+
+### Phase 4 — Shared Test Harness & Service Worker / Settings Consolidation
+*Cuts test runtime and boilerplate dramatically, and cleans up background worker architecture.*
+
+- [ ] **O17** Create `tests/helpers/` (`dom.cjs`, `chrome-mock.cjs`, `worker-env.cjs`, `flush.cjs`) with deterministic microtask/rAF flush helpers so new and migrated tests stop copy-pasting 40 lines of mock `chrome`/`JSDOM` setup and flaky `setTimeout(40)` sleeps.
+  - Migrate the slowest/flakiest test suites first (`recent-posts`, `video-control`, `visual-search-ui`, `post-discovery`).
+  - *Verify:* Full `npm run test:quiet` runtime drops significantly (target `< 40s`) with zero flakes across 3 consecutive runs.
+- [ ] **O18** Rename/split the service worker entry point into a clean `background.js` router:
+  - One centralized `chrome.runtime.onMessage.addListener` that validates `sender` (extension ID, frame, tab, allowed Reddit/extension origin) once and dispatches by `message.scope` to registered broker handlers — replacing 16 separate `onMessage` listeners across 12 files.
+  - Keep `cache-broker.js` focused strictly on chat directory/message caching.
+  - *Verify:* All worker tests + `scripts/package.py` Chromium & Firefox builds + `web-ext lint` pass.
+- [ ] **O19** Unify the 121-key settings registry into a single declarative schema in `post-model.js` (default, validator, `bootMirror: true/false`) so `rt-core.js`, `worker-settings.js`, and `popup.js` derive from one source of truth instead of duplicating key lists.
+  - *Verify:* Adding a test setting requires editing 1 schema entry (plus its UI control if user-facing).
+
+### Phase 5 — Modular Architecture, God-File Split & Reproducible Build (Long-Term)
+*Transforms the flat 117-file `extension/` directory into a cleanly layered, type-checked codebase while keeping Firefox AMO source reviews effortless.*
+
+- [ ] **O20** Introduce a lightweight, deterministic **ES Modules + `esbuild`** pipeline (`src/` → `extension/` or `dist/`):
+  - Group source by domain: `src/core/`, `src/chat/`, `src/feeds/`, `src/media/`, `src/visual-search/`, `src/comments/`, `src/accounts/`, `src/worker/`, `src/popup/`.
+  - Emit a small, readable set of non-minified bundles (`main-world.js`, `isolated-boot.js`, `isolated-idle.js`, `chat.js`, `background.js`, `popup.js`) so Firefox AMO reviewers can inspect clean output AND reproduce it offline from the source ZIP via `esbuild` (update `scripts/package.py` + `BUILDING.md` accordingly, replacing the regex `importScripts` inliner).
+  - Eliminate duplicate parsing of `post-model.js` and `native-removal.js` by tree-shaking only the functions MAIN world actually uses.
+  - *Verify:* Byte-for-byte reproducible builds on Chromium & Firefox; `web-ext lint --warnings-as-errors` passes; `manifest.json` content-script list shrinks from ~79 files to ~6–8 bundles.
+- [ ] **O21** Enable `tsc --noEmit` (starting with `checkJs: true` + JSDoc types on `src/core/`, `src/worker/`, and message/settings contracts) and add `npm run typecheck` to CI.
+  - *Verify:* `npm run typecheck` runs in <2s and catches broken cross-module calls statically.
+- [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
+  - `visual-search.js` (5,224 lines) → triggers, masonry grid, preview controller, lightbox viewer, uploader.
+  - `post-discovery.js` (4,900 lines) → feed host, native-row lifecycle, archive/history/removed views, card renderer.
+  - `video-control.js` (3,724 lines) → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.
+  - `post-page-bridge.js` (3,030 lines) → route/navigation bridge, feed/profile interceptors, search/archive fetchers.
+  - `live-subreddit-filters.js` (2,870 lines) → filter state, toolbar UI, feed coordinator.
+  - *Verify:* No source file exceeds ~800 lines; full unit + live Playwright checks pass.
+- [ ] **O23** Consolidate ad-hoc DOM observers (`47 MutationObserver`s across 28 files) onto `RTCore.observer` and lazy-adopt non-boot CSS (`visual-search.css`, `subreddit-archive.css`, `content-mute.css`, `download-media.css`) via `RTCore.adoptStyles` + dynamic `chrome.scripting` registration for heavy opt-in features (raffles, redaction, mod unapproved filter).
+  - *Verify:* Live Chromium desktop + phone benchmark confirms lower startup script/style cost and zero idle observers when disabled.
+
+---
+
+## Rollout Order & Recommended Checkpoints
+
+| Checkpoint | Phases | What you get immediately | Risk |
+|---|---|---|---|
+| **Checkpoint A** *(recommended first)* | **Phase 1 + Phase 2** (`O01`–`O12`) | Clean `docs/` layout, slim `AGENTS.md`, `FEATURE-MAP.md`, `TODO.md` + Follow-Up Rule, plan templates, `.aiignore`, automated `npm run check` drift gate, dead/retired code removed. | Very low (docs, scripts, dead-code removal) |
+| **Checkpoint B** | **Phase 3** (`O13`–`O16`) | Biome formatting/linting in CI (no more 4k-char lines!), shared `RTCore` helpers, zero legacy `.json` callers. | Low (formatting + small helper swaps) |
+| **Checkpoint C** | **Phase 4** (`O17`–`O19`) | Fast shared test harness, single background worker message router, single 121-key settings schema. | Medium (well-covered by 2,950+ tests) |
+| **Checkpoint D** | **Phase 5** (`O20`–`O23`) | Domain-organized `src/` + `esbuild` + `tsc --noEmit` + split god files + lazy CSS/scripts. | Medium-high (do one domain at a time) |
+
+---
+
+## Open Decisions Before Starting
+
+1. **Scope to execute first:** Should we start with **Checkpoint A (Phases 1–2)** right now on a dedicated branch (e.g. `chore/repo-overhaul-phase-1-2`), then review before **Phase 3 (Biome formatting)**?
+2. **Formatter/Linter choice (Phase 3):** **Biome** (fast, single devDependency, formats + lints JS/CSS/JSON) vs **Prettier + ESLint**?
+3. **Phase 5 (`esbuild` + AMO source review):** Are you okay adding `esbuild` as a devDependency (bundled into AMO's `BUILDING.md` offline build instructions), or do you want to keep **zero build step** for Firefox AMO simplicity and instead organize `extension/` into subfolders (`extension/core/`, `extension/feeds/`, etc.) + JSDoc `tsc --noEmit` without a bundler?
+4. **Unpacked folder path:** Keep `artifacts/reddit-chat-search/` as the stable unpacked Chrome folder (to preserve your local browser extension ID & storage), or rename it to `artifacts/reddit-tweaks/`?

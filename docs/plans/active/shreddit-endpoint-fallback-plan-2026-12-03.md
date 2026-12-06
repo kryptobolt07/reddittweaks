@@ -1,6 +1,11 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-> **Status:** Research & Planning Complete — awaiting user approval before implementation.  
+- **Status:** `draft` (research & live verification complete — awaiting implementation approval)
+- **Progress:** `0 / 11` items complete
+- **Branch:** `main`
+- **Last Updated:** `2026-12-06`
+- **Related Specs:** `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
+
 > **Scope:** Strictly covers (1) **primary-only** legacy Reddit `.json` / `/api/*` endpoints that have no Shreddit fallback today, and (2) **existing fallbacks with proven feature-parity gaps** vs. the legacy JSON responses.  
 > **Live Evidence:** Measured read-only on signed-in Reddit via Playwright (`scripts/live/browser.mjs`) and Shreddit's live in-memory `SML.moduleRegistry` / `redditstatic.com/js/concat` frontend bundles (`artifacts/research/verify/shreddit-fallbacks/run1.json`–`run9.json`, `2026-12-03`).  
 > **Companion Plans:** [Performance & Memory Audit Plan](performance-audit-plan-2026-12-03.md) · [Chat UX Audit Plan](chat-ux-audit-plan-2026-12-03.md).
@@ -178,4 +183,4 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 2. **Read-only live checks (`scripts/live/browser.mjs`):**
    - Verify every read fallback (`S01`–`S09`) live on signed-in Reddit with legacy `.json` forced to `403` in probe context, confirming 1:1 field parity and zero console errors.
    - Verify `S10` SML chunk schemas before enabling `S11` writes; leave live write smoke-test for the user on a disposable test comment/post per read-only testing policy.
-3. **Spec updates (`AGENTS.md`):** Update affected feature specs (`docs/raffle-spec.md`, `docs/redaction-spec.md`, `docs/unmoderated-filter-spec.md`, `docs/archive-spec.md`, `docs/video-control-spec.md`, `docs/visual-search-spec.md`, `docs/account-switcher-spec.md`) in the same commits as implementation.
+3. **Spec updates (`AGENTS.md`):** Update affected feature specs (`docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`) in the same commits as implementation.

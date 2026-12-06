@@ -1,9 +1,13 @@
 # Extension Performance & Memory Audit Plan (2026-12-03)
 
-> **Status:** Two implementation passes on the 0.72.0 preview. Open findings remain in the checklist.
-> **Scope:** Full read-only audit of `extension/` (~58.8k lines across 5 disjoint static audit slices) plus true baseline-vs-extension live Chrome profiling on signed-in Reddit (`artifacts/research/verify/perf-audit/`; `live-profiler` paused after completing 5 runs, ready to re-benchmark after Phase 2).
+- **Status:** `in-progress` (Passes 1 & 2 landed in `0.72.0` via `ea83590`; remaining open/partial items tracked below)
+- **Progress:** `40 / 71` items complete
+- **Branch:** `main` (Passes 1 & 2 merged from `fix/december-performance-audit`)
+- **Last Updated:** `2026-12-06`
+- **Related Specs:** `docs/guides/perf-and-memory.md`, `docs/archive/resource-handling-audit-2026-12-04.md`
+
+> **Scope:** Full read-only audit of `extension/` (~58.8k lines across 5 disjoint static audit slices) plus true baseline-vs-extension live Chrome profiling on signed-in Reddit (`artifacts/research/verify/perf-audit/`; `live-profiler` paused after completing 5 runs, ready to re-benchmark after remaining Phase 2 items).
 > **Companion Plans:** [Chat Behavioral, Transitional & Scrolling Audit Plan (2026-12-03)](chat-ux-audit-plan-2026-12-03.md) (`C01`–`C38`, overlapping chat files with `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`, overlapping `post-page-bridge.js`, `video-control.js`, `visual-search.js`, `subreddit-archive.js`, `unapproved-filter.js`, `account-switcher.js`).
-> **Baseline Commit:** `18448e5` (`feat/visual-search-muting-and-text-selection`).
 
 
 ## Implementation update
@@ -24,7 +28,7 @@ The signed-in Chromium desktop and phone-sized smoke checks each counted one get
 
 ## Resource-handling follow-up (2026-12-04)
 
-The [resource-handling findings register](resource-handling-audit-2026-12-04.md) records which findings this pass addressed and which still need work. Its Part 12 corrects claims in the original checklist. In particular, video embed bookkeeping was already weak, thread restore already used weak keys for comment and share patches, Visual Search had six park slots and up to four live object URLs, and the former multi-megabyte session seeds were already reduced. The previous pass had already fixed smooth-scroll detached-node cleanup, shared post menu styles, and disabled muting observers. Current measurements and release checks are listed separately from these static findings.
+The [resource-handling findings register](../../archive/resource-handling-audit-2026-12-04.md) records which findings this pass addressed and which still need work. Its Part 12 corrects claims in the original checklist. In particular, video embed bookkeeping was already weak, thread restore already used weak keys for comment and share patches, Visual Search had six park slots and up to four live object URLs, and the former multi-megabyte session seeds were already reduced. The previous pass had already fixed smooth-scroll detached-node cleanup, shared post menu styles, and disabled muting observers. Current measurements and release checks are listed separately from these static findings.
 
 ## Executive Summary
 
@@ -91,32 +95,32 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Every `www.reddit.com` load parses 78 JS files (3.34 MB; 1.05 MB at `document_start`) + 8 `document_start` CSS files (240 KB, including default-OFF/route-specific sheets). Blocks 1–3 (`all_frames: true`, `*://*.reddit.com/*`) inject 822 KB of chat code — including the full 127.6 KB IDB v2 engine `message-store.js` (content scripts only use `ownerOK`/`previewURL`) — into every `*.reddit.com` iframe (including `old.reddit.com` and `public-browser.js:80`'s hidden credentialless iframe where `chat-startup.js` still attaches a `document` observer and fires `get-settings`). `post-model.js` (49 KB) and `native-removal.js` (14 KB) are parsed twice (MAIN + ISOLATED).
   - **Fix:** Extract `ownerOK`/`previewURL` (~20 lines) into a tiny shared helper so `message-store.js` stays SW-only (`-127.6 KB` per frame at `document_start`); add `window.credentialless === true` early-return across Block 1–3 chat scripts; lazy-load/gate chat UI and move default-OFF/route-specific CSS out of `manifest.json` into `RTCore.adoptStyles`.
 
-- [ ] **P02 `[CRITICAL]` — `access-broker.js` + `embed-player-hosts.js` run 18–36 sequential `chrome.permissions.contains` + `chrome.scripting.*` IPCs on every page load, tab switch, and settings toggle**
+- [x] **P02 `[CRITICAL]` — `access-broker.js` + `embed-player-hosts.js` run 18–36 sequential `chrome.permissions.contains` + `chrome.scripting.*` IPCs on every page load, tab switch, and settings toggle**
   - **Files:** `extension/access-broker.js:10-11,39-40,47-53`, `extension/embed-player-hosts.js:56-62,64-103`
   - **Cause:** `rt-embed-direct` calls `Hosts.sync(api)` -> `Hosts.access(api)` (18 sequential `await permissions.contains()` calls, still checking all 17 extra origins when `core === false`, then calling `access()` a *second* time when `core === true` -> **36 sequential IPCs**), serialized on one global `work` chain with zero caching despite `permissions.onAdded`/`onRemoved` listeners. Toggling one setting across 10 open tabs queues 180–360 sequential permission round-trips.
   - **Fix:** Replace the 18-step loop with a single `permissions.getAll()` (or `Promise.all` fallback after short-circuiting `!core`); return `{core, hosts}` from `ensureScripts` so `access()` runs once; cache `{core, origins}` in `access-broker.js` (invalidated on `onInstalled`/`onStartup`/`permissions.onAdded`/`onRemoved`/`rt-access:sync`) and serve `rt-embed-direct` from cache.
 
-- [ ] **P03 `[HIGH]` — Page-load IPC storm (verified live: `12× get-settings`, 18 total SW IPCs/load) with uncached SW `storage.local.get` + 115-field `normalizeSettings()` on every request**
+- [x] **P03 `[HIGH]` — Page-load IPC storm (verified live: `12× get-settings`, 18 total SW IPCs/load) with uncached SW `storage.local.get` + 115-field `normalizeSettings()` on every request**
   - **Files:** `extension/chat-startup.js:112-118,139`, `extension/post-broker.js:75-78,470-477,521-533`, `extension/cache-broker.js:26`, `extension/thread-visits-broker.js:29`, `extension/viewed-broker.js:9`, `extension/removal-broker.js:6`, `extension/raffler-broker.js:119`, `extension/access-broker.js:62`
   - **Cause:** ~12 content scripts bypass `RTCore.settings` and fire independent `get-settings` IPCs at load; in the SW, `post-broker.js` and 6 other brokers each call uncached `chrome.storage.local.get('rt-settings-v1')` + `Model.normalizeSettings()` on every message despite listening to `storage.onChanged`.
   - **Fix:** Add one shared SW in-memory cached `getNormalizedSettings()` invalidated on `storage.onChanged`; load `rt-core.js` before `chat-startup.js` and migrate remaining content scripts onto `RTCore.settings` so each tab sends at most 1 `get-settings` IPC.
 
-- [ ] **P04 `[HIGH]` — `cache-broker.js` broadcasts `rcs-messages-changed` to every browser tab (`tabs.query({})`) and `await`s all replies inside serialized `messageQueue`**
+- [x] **P04 `[HIGH]` — `cache-broker.js` broadcasts `rcs-messages-changed` to every browser tab (`tabs.query({})`) and `await`s all replies inside serialized `messageQueue`**
   - **Files:** `extension/cache-broker.js:296-299,343,345,370`
   - **Cause:** Every chat `ingest` calls `await notifyMessageTabs(...)` inside `messageQueue`, querying all non-Reddit tabs too and blocking subsequent ingests on `Promise.all`.
   - **Fix:** Filter `tabs.query({url:['https://reddit.com/*','https://*.reddit.com/*']})` (or tracked active chat `tabId`s), fire-and-forget outside `messageQueue`, and coalesce bursts during backfill.
 
-- [ ] **P05 `[HIGH]` — `account-broker.js` reads ALL `storage.session` (`get(null)`) + `rt-accounts-v1` on every tab close browser-wide, and rewrites `rt-accounts-v1` on every Reddit navigation**
+- [x] **P05 `[HIGH]` — `account-broker.js` reads ALL `storage.session` (`get(null)`) + `rt-accounts-v1` on every tab close browser-wide, and rewrites `rt-accounts-v1` on every Reddit navigation**
   - **Files:** `extension/account-broker.js:155-170,257-263`
   - **Cause:** (a) `tabs.onRemoved` runs on every closed tab in Chrome, calling `storage.session.get(null)` (pulling up to 2 MB of `rt-own-archive-session-v1`) + `storage.local.get` even when no "Add account" flow is active. (b) `action === 'remember'` unconditionally updates `savedAt` and calls `storage.local.set` on every Reddit load even when cookies/metadata are unchanged.
   - **Fix:** Track active add-account tabs in an in-memory Set / tiny key to early-return in `onRemoved`; in `remember`, skip `save(s)` when metadata and the 5 cookie values/expirations match (or throttle timestamp refresh to 5–10 min).
 
-- [ ] **P06 `[HIGH]` — `removal-store.js` re-validates (up to 10k `new URL()`) and rewrites a monolithic 5,000-item `storage.local` blob per write; `removal-broker.js` sequentially pings all bound tabs**
+- [x] **P06 `[HIGH]` — `removal-store.js` re-validates (up to 10k `new URL()`) and rewrites a monolithic 5,000-item `storage.local` blob per write; `removal-broker.js` sequentially pings all bound tabs**
   - **Files:** `extension/removal-store.js:17-36,61-68`, `extension/removal-broker.js:18-20,36-41,45,56`
   - **Cause:** Every `record()` reads the entire 1–3 MB `rt-removal-v1:<owner>` JSON, runs `clean()` (`new URL()` + regexes) on all 5,000 stored items + their nested `known` duplicates, sorts all 5,000, and rewrites the whole blob. `removal-broker.js` sequentially awaits `context(tabId)` + `badge()` across every bound tab (and double-pings the active tab).
   - **Fix:** Move verdicts/proofs to IndexedDB keyed by `[owner, fullname]` (or cache in memory with debounced flush and clean only incoming records); skip `update()` when unread count is unchanged and use `Promise.all` for badge updates.
 
-- [ ] **P07 `[HIGH]` — `cache-broker.js` writes `storage.local` on every chat `ingest`, calls `storage.local.get(null)` on clear, and serializes Matrix traffic permits through the directory queue**
+- [x] **P07 `[HIGH]` — `cache-broker.js` writes `storage.local` on every chat `ingest`, calls `storage.local.get(null)` on clear, and serializes Matrix traffic permits through the directory queue**
   - **Files:** `extension/cache-broker.js:72,100-129,199,229-247,336`, `extension/viewed-broker.js:24-25`
   - **Cause:** `updateMessageStatsCache` writes `storage.local` on every ingest delta; `traffic-acquire`/`renew`/`release` serialize on the directory `queue` with 3 storage IPCs per API call; `cache-broker.js:72,336` and `viewed-broker.js:24` call `storage.local.get(null)` just to inspect key names.
   - **Fix:** Debounce `messageStatsCache` persistence (~1s); move traffic permits/cooldowns to SW memory on a separate lock (writing cooldown only on `traffic-cooldown`); replace `storage.local.get(null)` with `storage.local.getKeys()`.
@@ -131,17 +135,17 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** `record()` runs `trimOwner` (`openKeyCursor` + `advance`) on every post open; `recent()` walks backward across all SFW rows to find 5 `over18` items.
   - **Fix:** Trim every N writes (or when in-memory count exceeds `limit + 50`); add a `['owner','over18','viewedAt']` index so `recent()` reads at most 5 rows.
 
-- [ ] **P10 `[MEDIUM]` — `rt-core.js` capture-phase scroll listener reads `window.scrollY` on every scroll event across Reddit even outside active navigations**
+- [x] **P10 `[MEDIUM]` — `rt-core.js` capture-phase scroll listener reads `window.scrollY` on every scroll event across Reddit even outside active navigations**
   - **Files:** `extension/rt-core.js:378-382,463`
   - **Cause:** `window.addEventListener('scroll', onUserScroll, {capture:true, passive:true})` fires on every scroll of any scrollable pane and reads `window.scrollY` even when `navPushAt === 0` (99.9% of browsing).
   - **Fix:** Early-return `if (!navPushAt) return;` in `onUserScroll` and `onUserInput` before reading `window.scrollY`.
 
-- [ ] **P11 `[MEDIUM]` — `rt-core.js` root `MutationObserver` stays permanently active when all subscribers are default-OFF modules**
+- [x] **P11 `[MEDIUM]` — `rt-core.js` root `MutationObserver` stays permanently active when all subscribers are default-OFF modules**
   - **Files:** `extension/rt-core.js:218-260,489-499` *(coordinated with W6 lazy subscriptions)*
   - **Cause:** Default-OFF modules permanently subscribe to `RTCore.observer` at startup, keeping the root `{childList:true, subtree:true}` observer allocating node arrays every mutating frame.
   - **Fix:** Support clean subscribe/unsubscribe refcounting in `RTCore.observer` (disconnecting when subscriber count hits 0) and ensure consumers subscribe only when enabled.
 
-- [ ] **P12 `[MEDIUM]` — `post-model.js:726-730` (`surfaceOn`) compiles up to ~100 fresh `RegExp` objects per call on comment pages** *(coordinated with W6)*
+- [x] **P12 `[MEDIUM]` — `post-model.js:726-730` (`surfaceOn`) compiles up to ~100 fresh `RegExp` objects per call on comment pages** *(coordinated with W6)*
   - **Files:** `extension/post-model.js:726-730`
   - **Cause:** When `surface === 'comments'` and keys like `unreadBadgeComments` aren't in `SETTINGS_DEFAULTS`, `Object.keys(SETTINGS_DEFAULTS).some(name => new RegExp(...).test(name))` compiles ~100 regexes per `feedStyle()`/`badgesOn()` call.
   - **Fix:** Replace regex scan with `['Home', 'Subreddits', 'Profiles', 'Search'].some(s => settings?.[prefix + s] ?? SETTINGS_DEFAULTS[prefix + s])`.
@@ -160,22 +164,22 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
 
 ### Workstream 2 (W2): Chat Bridge, Content Idle Storm, Search & Message Store
 
-- [ ] **P15 `[CRITICAL]` — `page-bridge.js` scans `document.querySelectorAll('div')` (3k–10k+ divs) periodically and on every `visibilitychange` on every non-chat Reddit page & iframe**
+- [x] **P15 `[CRITICAL]` — `page-bridge.js` scans `document.querySelectorAll('div')` (3k–10k+ divs) periodically and on every `visibilitychange` on every non-chat Reddit page & iframe**
   - **Files:** `extension/page-bridge.js:77-90,104,1874-1916`
   - **Cause:** Whenever chat is closed (`!matrix`), `context()` scans every `<div>` in the document (`shells.includes()` + `shadowRoot?.querySelector(...)`) at `document_start`, `t=0`, on a permanent `setInterval` (1.5s backing off to 30s), AND resets backoff to 1.5s on every tab switch (`visibilitychange`). Confirmed live (`67× rcs-native-identities-clear` across 13 non-chat steps + `2×` during 3s complete idle).
   - **Fix:** Remove the `document.querySelectorAll('div')` fallback from periodic discovery (rely on the existing `customElements.define('rs-matrix-client')` + `connectedCallback` hook + shallow `shreddit-app > div, body > div, reddit-chat-host > div`); stop polling on non-chat pages when no `rs-*` custom elements exist, waking only on `noteChat`/`rcs-chat-starting`.
 
-- [ ] **P16 `[CRITICAL]` — Closed floating-chat shell defeats `content.js` idle backoff -> full-`document` `MutationObserver` runs 7-clause `querySelector` on every Reddit DOM mutation + 1.8s heartbeat forever**
+- [x] **P16 `[CRITICAL]` — Closed floating-chat shell defeats `content.js` idle backoff -> full-`document` `MutationObserver` runs 7-clause `querySelector` on every Reddit DOM mutation + 1.8s heartbeat forever**
   - **Files:** `extension/content.js:869-883,900-933,975,1003-1015`, `extension/adapter.js:69-72`, `extension/chat-startup.js:95-97,124-128`
   - **Cause:** Reddit mounts the floating chat shell `div` on every page even when closed. `chat-startup.js:97` checks for `rs-app, rs-rooms-nav, [data-testid="chat-room-list"]`, but `content.js:921` does not — so `idle` stays `false` permanently. Every feed/comment DOM mutation runs `node.querySelector('[data-rcs-ui]')` + ancestor walks + 7-clause `routeSelector`, scheduling `refresh()` every 120ms, while `setInterval(..., 1800)` runs `refresh()` + `RCSNativeLabels.update()` (`native-bindings` IPC + `TreeWalker` + `getComputedStyle`) forever. Also two permanent full-`document` observers run in every frame even when idle.
   - **Fix:** Apply the `chat-startup.js:97` open-chat element check to `content.js:921` so closed shells stay idle; disconnect full-`document` subtree observers while idle (waking via `rcs-chat-present`/`rcs-chat-starting` from `page-bridge.js` and observing only active chat roots); gate `RCSNativeLabels.update()` on `controls.size > 0`.
 
-- [ ] **P17 `[HIGH]` — `message-store.js` & `search-core.js` evaluate text predicates 3× per candidate message in `search()`**
+- [x] **P17 `[HIGH]` — `message-store.js` & `search-core.js` evaluate text predicates 3× per candidate message in `search()`**
   - **Files:** `extension/message-store.js:1599-1620`, `extension/search-core.js:676-703`
   - **Cause:** Each candidate message runs (1) `requiredNeedles` loop (`wordAt`), (2) `matchIgnoreMedia` -> `textTest(fText)`, and (3) `matchFinal` -> `textTest(fText)` again.
   - **Fix:** Evaluate `textTest` once per message (skip duplicate `requiredNeedles` pass on simple AND queries; have `matchFinal` check only media bitmask when `!structured`).
 
-- [ ] **P18 `[HIGH]` — `search-core.js` recomputes `toISOString()`, `normalize()`, `foldedValue()`, `Date.parse()`, and `dateBounds()` regexes on every record in structured queries**
+- [x] **P18 `[HIGH]` — `search-core.js` recomputes `toISOString()`, `normalize()`, `foldedValue()`, `Date.parse()`, and `dateBounds()` regexes on every record in structured queries**
   - **Files:** `extension/search-core.js:190-226,376`
   - **Cause:** `prepareQuery()` formats dates as ISO strings and `matchRecord()` re-normalizes query terms, re-folds text per term/phrase, and re-parses date bounds for every single record.
   - **Fix:** Compile structured query AST once up front (pre-normalized needles, numeric timestamp bounds, single-pass text folding per record).
@@ -185,7 +189,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** `coverage()` awaits `_getSpans(tx, a, rm.n)` one room at a time (1,000+ sequential IDB queries for 1,000 rooms); `_streamRoom()` awaits `_getPerson` per message in-loop; `writeDimensions()` awaits 3 sequential lookups per record.
   - **Fix:** Replace `coverage()` loop with one account-range `spans.getAll(IDBKeyRange.bound(...))` grouped in JS; batch unique sender lookups per 256-message batch in `_streamRoom`; parallelize/cache lookups in `writeDimensions()`.
 
-- [ ] **P20 `[HIGH]` — Unbounded `AccountProjection` RAM retention in SW `message-store.js` (plus undeclared global `coverageChanged`)**
+- [x] **P20 `[HIGH]` — Unbounded `AccountProjection` RAM retention in SW `message-store.js` (plus undeclared global `coverageChanged`)**
   - **Files:** `extension/message-store.js:184-296,495,1102,1334`, `extension/message-accounts.js:22,92-99`
   - **Cause:** `AccountProjection` retains all `folded` strings, `ids`, `keyToPos` Map, and typed arrays for every searched account in `Accounts.stores` indefinitely with no idle eviction/LRU cap. Line 1102 also leaks undeclared global `coverageChanged = true` (missing `'use strict'`).
   - **Fix:** Evict idle `AccountProjection`s after 2–5 min or cap active projections to 1 account; declare `let coverageChanged` and add `'use strict'`.
@@ -200,7 +204,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** `renderWindow` / `renderResults` write DOM, immediately read `getBoundingClientRect().height`, and recursively re-invoke `renderWindow(true)` / `renderResults()` synchronously during scroll.
   - **Fix:** Measure variable row heights via `ResizeObserver` (or single read pass + next-rAF scroll adjustment without synchronous double DOM reconciliation).
 
-- [ ] **P23 `[HIGH]` — `chat-filter-rail.js:45` alternates DOM writes (`textContent`/`setAttribute`) with `scrollWidth`/`clientWidth` reads in a `while` loop**
+- [x] **P23 `[HIGH]` — `chat-filter-rail.js:45` alternates DOM writes (`textContent`/`setAttribute`) with `scrollWidth`/`clientWidth` reads in a `while` loop**
   - **Files:** `extension/chat-filter-rail.js:45`
   - **Cause:** O(K) consecutive forced synchronous layouts per resize/filter update.
   - **Fix:** Read pill `offsetWidth`s once in a read pass, compute how many fit, then apply all visibility/label writes once.
@@ -210,7 +214,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Probing image cache with `new Image()` triggers immediate HTTP fetches for every uncached avatar instead of letting `avatarObserver` load visible rows lazily.
   - **Fix:** Check only the in-memory `loadedAvatars` Set without constructing `new Image()`.
 
-- [ ] **P25 `[MEDIUM]` — `global-search-model.js` constructs uncached `localeCompare` collators and re-runs `Date.parse()` O(N log N) times per chat-search keystroke**
+- [x] **P25 `[MEDIUM]` — `global-search-model.js` constructs uncached `localeCompare` collators and re-runs `Date.parse()` O(N log N) times per chat-search keystroke**
   - **Files:** `extension/global-search-model.js:75,124-131`
   - **Cause:** `matchPeople()` sorts 500–3,000+ chat rooms on every keystroke calling `localeCompare(..., {sensitivity:'base'})` and `Date.parse()` inside the comparator.
   - **Fix:** Hoist a module-level `new Intl.Collator(undefined, {sensitivity:'base'})` and precompute numeric timestamps before sorting.
@@ -219,22 +223,22 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
 
 ### Workstream 3 (W3): Feeds, Filtering, Profile Discovery & Archive
 
-- [ ] **P26 `[CRITICAL]` — `post-discovery.js` (`observeNativeLoading`) observes `<shreddit-feed>` subtree `{childList, subtree, attributes: ['hidden','class','style']}`, causing unbatched O(N) feed walks + forced reflow on every video tick/hover/virtualization swap**
+- [x] **P26 `[CRITICAL]` — `post-discovery.js` (`observeNativeLoading`) observes `<shreddit-feed>` subtree `{childList, subtree, attributes: ['hidden','class','style']}`, causing unbatched O(N) feed walks + forced reflow on every video tick/hover/virtualization swap**
   - **Files:** `extension/post-discovery.js:419,1011,3366,3822-3847`
   - **Cause:** Every video progress `style`, hover class, gallery slide, or `.virtualized-placeholder` swap inside any profile card synchronously triggers `updateProfileLoading()` -> 3 full O(N) feed walks (`pendingProfilePosts`, `prefetchProfilePage`, `updateActivityEmptyState`), `getComputedStyle`, and `this.loading.getBoundingClientRect()`. Directly matches live `profile_scroll` `+200 ms` TBT / `+52 ms` forced layout / `166.6 ms` rAF drop.
   - **Fix:** Observe `feed` with `subtree: false` (or only `feed.shadowRoot` + loader/pager nodes), add `[data-rt-ui="profile-loading"]` to `ownsMutation`, ignore `.virtualized-placeholder` swaps, and coalesce `updateProfileLoading()` into rAF.
 
-- [ ] **P27 `[CRITICAL]` — `post-discovery.js` (`suppressSearchPage`) runs unthrottled `main.querySelectorAll('*')` + O(depth × triggers²) scan on every non-feed mutation during profile search**
+- [x] **P27 `[CRITICAL]` — `post-discovery.js` (`suppressSearchPage`) runs unthrottled `main.querySelectorAll('*')` + O(depth × triggers²) scan on every non-feed mutation during profile search**
   - **Files:** `extension/post-discovery.js:351,1667-1723`
   - **Cause:** Runs synchronously on every non-feed mutation, scanning EVERY DOM element in `<main>` (including all search cards) with regex over every text node + nested ancestor/sibling trigger walks + doc-wide link queries.
   - **Fix:** Remove `main.querySelectorAll('*')`; coalesce `suppressSearchPage()` and inspect only newly added non-`[data-rt-ui]` nodes (or `TreeWalker(SHOW_TEXT)` rejecting `this.feed`/`[data-rt-ui]`).
 
-- [ ] **P28 `[CRITICAL]` — `profile-notice.js` global `document_start` synchronous `MutationObserver` runs full-doc queries + triple-`:has()` selectors on every Reddit mutation across ALL routes**
+- [x] **P28 `[CRITICAL]` — `profile-notice.js` global `document_start` synchronous `MutationObserver` runs full-doc queries + triple-`:has()` selectors on every Reddit mutation across ALL routes**
   - **Files:** `extension/profile-notice.js:7,16,62,65-77,111-158,165,180,191-193`
   - **Cause:** No batching, no `[data-rt-ui]` skip, no route early-exit. Every mutation anywhere on Reddit runs `holdModals()`, `linkSuspendedCards()` (`querySelectorAll('[data-testid="user-hover-card"]')`), and `#profile-feed-tabgroup` queries. On profiles it evaluates triple-`:has()` selectors on every mutated/added node; on comment threads `ownNotice(comment)` calls `comment.querySelectorAll('p')` across all nested descendant replies.
   - **Fix:** Track held modals in a `Set`; gate work strictly by route and skip `[data-rt-ui]`/`[data-rt-skeleton]`; check `notFoundSelector`/`unavailableSelector` only on relevant `addedNodes`; restrict `ownNotice` to direct own body slot children (`[slot="comment"] > p`).
 
-- [ ] **P29 `[HIGH]` — `live-subreddit-filters.js` detached `<main>` / `<shreddit-feed>` DOM retention across SPA navigations (`this.feedView`, `this.departure`, UI refs)**
+- [x] **P29 `[HIGH]` — `live-subreddit-filters.js` detached `<main>` / `<shreddit-feed>` DOM retention across SPA navigations (`this.feedView`, `this.departure`, UI refs)**
   - **Files:** `extension/live-subreddit-filters.js:454-458,739,767-771,857-880,1076`
   - **Cause:** `clear()` never nulls `this.feedView` (holding native dropdown `<a>`/`<svg>` nodes inside `<main>`), `this.chips`, `this.options`, `this.endNote`, `this.more`, or `this.searchButtons`. Also in `holdDeparture()` / `:454`, once `!state.feed.isConnected`, it removes toolbar/chips/note and returns early without calling `releaseDeparture()` + `clear()`, retaining the detached `feed`, `main`, `parked`, `hidden`, `released`, and `archiveCont` for the entire post visit.
   - **Fix:** Null all DOM/menu refs in `clear()`; in `holdDeparture()` / `:454`, once `!state.feed.isConnected`, immediately call `releaseDeparture()` + `clear()` (scroll anchor is already saved in `this.positions`).
@@ -244,17 +248,17 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Every mutation on a feed (even with 0 filters active) queues `refresh()`, unconditionally running `collectFlairs()` (doc-wide `querySelectorAll`, `closest` inside `.sort()`, `JSON.stringify`), `updateLinks()` (doc-wide `querySelectorAll` + `new URL`), and re-evaluating every visible post when filtered. `this.chips` lacks `data-rt-ui` and is moved outside `this.toolbar`, so `fitRail()` (2 forced layouts on `scrollWidth`/`clientWidth`) re-triggers the observer as `urgent`.
   - **Fix:** Add `data-rt-ui="community-chips"` to `this.chips`; short-circuit `updateLinks()` when no filters active and `!this.links.size`; memoize evaluated cards in `WeakMap<card, filterKey>` so `filterResults()`/`collectFlairs()` only inspect new posts or filter changes; ignore already-evaluated in-card mutations.
 
-- [ ] **P31 `[HIGH]` — `post-discovery.js` (`scheduleRecovery`) calls `getBoundingClientRect()` & attaches `IntersectionObserver` to EVERY normal card on profile feeds**
+- [x] **P31 `[HIGH]` — `post-discovery.js` (`scheduleRecovery`) calls `getBoundingClientRect()` & attaches `IntersectionObserver` to EVERY normal card on profile feeds**
   - **Files:** `extension/post-discovery.js:2745-2756,3014`
   - **Cause:** Evaluates `this.recoveryInView(node)` BEFORE checking `['deleted','removed'].includes(status)`, forcing synchronous layout right after DOM writes and observing every normal off-screen card.
   - **Fix:** Check `['deleted','removed'].includes(status) && !this.recoveryChecked.has(...) && !this.archived.has(...)` before calling `recoveryInView()`.
 
-- [ ] **P32 `[HIGH]` — `post-discovery.js` `this.searchParks` & `this.profileClickScroll` detached DOM leaks + `onOwnListLink` listener leak**
+- [x] **P32 `[HIGH]` — `post-discovery.js` `this.searchParks` & `this.profileClickScroll` detached DOM leaks + `onOwnListLink` listener leak**
   - **Files:** `extension/post-discovery.js:324,476-484,571,1176,4074-4077`
   - **Cause:** `discardAllParked()` clears only `this.parked`, never `this.searchParks` (up to 3 full detached `<shreddit-feed>`s + 20k items) across account switches, sign-outs, settings changes, and `destroy()`. `this.profileClickScroll` pins a detached card node indefinitely. `window` capture `click` listener `onOwnListLink` is never removed in `destroy()`.
   - **Fix:** Clear/discard `this.searchParks` and `this.profileClickScroll` in `discardAllParked()`/`destroy()` (store fullname key instead of node); remove `onOwnListLink` in `destroy()`; add TTL eviction to `this.parked`.
 
-- [ ] **P33 `[HIGH]` — Per-card never-disconnected `ResizeObserver` leak + N-card rAF layout thrashing in `clipFade()` (`post-discovery.js` & `subreddit-archive.js`)**
+- [x] **P33 `[HIGH]` — Per-card never-disconnected `ResizeObserver` leak + N-card rAF layout thrashing in `clipFade()` (`post-discovery.js` & `subreddit-archive.js`)**
   - **Files:** `extension/post-discovery.js:204,3779`, `extension/subreddit-archive.js:663`
   - **Cause:** Creates a fresh, never-disconnected `ResizeObserver` per comment search card (100+ observers/session) and interleaves 25–100 `scrollHeight`/`clientHeight` reads with `fade.hidden` writes in separate per-card rAF callbacks.
   - **Fix:** Use one shared `ResizeObserver` + `WeakMap<content, fade>` and batch all geometry reads before all `fade.hidden` writes in one rAF pass.
@@ -288,12 +292,12 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
 
 ### Workstream 4 (W4): Media, Video Control, Embeds, Text Select & Page Ergonomics
 
-- [ ] **P39 `[CRITICAL]` — `download-ui.js` (default ON) unfiltered `documentElement` `MutationObserver` runs full-page + ShadowRoot `shreddit-post` re-scans in `queueMicrotask` on every DOM mutation (never disconnects)**
+- [x] **P39 `[CRITICAL]` — `download-ui.js` (default ON) unfiltered `documentElement` `MutationObserver` runs full-page + ShadowRoot `shreddit-post` re-scans in `queueMicrotask` on every DOM mutation (never disconnects)**
   - **Files:** `extension/download-ui.js:45-48,59-88,109-114,137-176,359`, `extension/download-model.js:214-232`
   - **Cause:** On every non-menu mutation anywhere on Reddit, runs `document.querySelectorAll('shreddit-post')`, pierces `post.shadowRoot` before checking `SUPPORTED.has(type)`, re-queries already-decorated posts, and runs `:has()` via `picture:has(source[srcset]) img` on unloaded media posts. Never disconnects when disabled, bypasses `RTCore.settings`, and fires duplicate IPC + double `sync()` on settings edits.
   - **Fix:** Subscribe to `RTCore.settings`; disconnect observer when `!this.enabled`; process only newly added/dirty `shreddit-post` nodes via `RTCore.observer` with a `WeakSet` of handled posts, checking `SUPPORTED.has(type)` before entering `shadowRoot`.
 
-- [ ] **P40 `[CRITICAL]` — `text-select.js` (default ON) forces 600–2,400+ uncached `getComputedStyle()` + rect calls synchronously on EVERY left `mousedown` on a card + per-`mousemove` `getClientRects()` while selected**
+- [x] **P40 `[CRITICAL]` — `text-select.js` (default ON) forces 600–2,400+ uncached `getComputedStyle()` + rect calls synchronously on EVERY left `mousedown` on a card + per-`mousemove` `getClientRects()` while selected**
   - **Files:** `extension/text-select.js:42,74-103,141-154,166-170,172-185,194-215,242-245`
   - **Cause:** Even ordinary clicks to open a post synchronously invoke `lines(found.unit)` walking up to 4,000 text nodes and walking every ancestor calling uncached `getComputedStyle(box)` + `getBoundingClientRect()`. While text is selected, every unthrottled `mousemove` calls `getRangeAt(0).getClientRects()` and toggles `html[data-rt-text-selected]`; fallback `measure()` does linear per-character `getClientRects()`.
   - **Fix:** In `down()`, defer full `lines(unit)` until drag exceeds `START_PX` (or prune to text nodes near `(clientX, clientY)`); memoize ancestor clip rects (`Map<Element, Clip>`) and `MAIN` rect inside `lines()`; cache selection rects (invalidated on `selectionchange`/`scroll`/`resize`); binary-search character offsets in `measure()`.
@@ -303,17 +307,17 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Unfiltered `documentElement` observer triggers full `MEDIA_NODES`/`ANY_EMBED` + 2-level shadow-DOM scans every 200ms (`video-overlay.js:167` runs `closest`/`matches`/`isGif` before checking `bindings.get(player)`). `parkIdle()`/`preparePosters()` interleave DOM/style writes with `getBoundingClientRect()`/`getComputedStyle()` (2N–3N forced reflows per batch). `watchEmbed()` doesn't ignore our own injected `[data-rt-*]` nodes (self-triggering `getBoundingClientRect()` + `elementFromPoint()`!) and never disconnects detached embeds in `this.watchedEmbeds`.
   - **Fix:** Incrementally process added/removed media nodes (check `bindings.get(player)` first in `video-overlay.js`); split read and write passes in `parkIdle`/`preparePosters`/`paintPoster`; ignore extension-owned nodes in `watchEmbed` (rAF-coalesced) and disconnect detached entries from `watchedEmbeds` in `scan()`.
 
-- [ ] **P42 `[HIGH]` — `embed-player.js` & `embed-player-main.js` run on every matching 3rd-party iframe across the ENTIRE non-Reddit web, waking the SW and attaching 19 listeners + `window.open` patch**
+- [x] **P42 `[HIGH]` — `embed-player.js` & `embed-player-main.js` run on every matching 3rd-party iframe across the ENTIRE non-Reddit web, waking the SW and attaching 19 listeners + `window.open` patch**
   - **Files:** `extension/embed-player.js:5-14,41-44,137-168,441`, `extension/embed-player-main.js:5-29`
   - **Cause:** Once optional embed access is granted, dynamic scripts match YouTube/Vimeo/TikTok/X/Twitch/GIPHY iframes on *all* sites (`allFrames: true`), firing `chrome.runtime.sendMessage({scope:'rt-embed-player'})`, registering 19 capture listeners, arming a 3s timer, and patching `window.open` without checking `location.ancestorOrigins` first.
   - **Fix:** Bail immediately at line 5 of both files when `location.ancestorOrigins?.length` is present and the top ancestor origin is not a Reddit origin.
 
-- [ ] **P43 `[HIGH]` — `android-app-prompt.js` (default ON on mobile) unbatched `characterData` + 14-attribute `document` observer repeatedly scans every open non-xpromo dialog and never disconnects when disabled**
+- [x] **P43 `[HIGH]` — `android-app-prompt.js` (default ON on mobile) unbatched `characterData` + 14-attribute `document` observer repeatedly scans every open non-xpromo dialog and never disconnects when disabled**
   - **Files:** `extension/android-app-prompt.js:120-169,176-194,209-221`
   - **Cause:** Watches `characterData: true` + high-frequency attributes (`hidden`, `aria-hidden`, `aria-label`, `disabled`, `role`, `data-testid`, `open`) across all of `document` + dialog shadow roots; every keystroke or list update inside any normal Search/Composer/Feed dialog re-runs `inspect(dialog)` with duplicate `HEADING`/`BUTTON` `querySelectorAll` scans and regex text checks. Never disconnects when disabled.
   - **Fix:** Disconnect observer when both settings are `false`; drop document-wide `characterData: true`; batch/dedupe candidate dialogs per frame; skip extension dialogs (`[data-rt-ui]`/`rt-fsheet-root`) and remove duplicate `HEADING`/`BUTTON` queries.
 
-- [ ] **P44 `[HIGH]` — `mobile-home-header.js` runs an unconditional `document` observer on Desktop, `:has()` queries on every Mobile Home mutation, and unconditional `:root` CSS var writes every mobile scroll frame**
+- [x] **P44 `[HIGH]` — `mobile-home-header.js` runs an unconditional `document` observer on Desktop, `:has()` queries on every Mobile Home mutation, and unconditional `:root` CSS var writes every mobile scroll frame**
   - **Files:** `extension/mobile-home-header.js:47-56,77-95,119-124,140-174`
   - **Cause:** Attaches whole-document observer + 4 touch listeners even on desktop; on mobile Home synchronously runs `querySelector('reddit-header-small:has(> prominent-search)')` on every mutation; writes `--rt-visible-header-height` on `:root` every scroll rAF frame even when unchanged.
   - **Fix:** Only observe and bind touch listeners when `mobile.matches && modeFor(pathname) !== 'default'`; cache `--rt-visible-header-height` before writing; resync header only when `!this.header?.isConnected`.
@@ -333,7 +337,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** `hello` adds detail embeds to `managedViewport` without tracking in `detailEmbeds`; `restoreYouTubePost` has no TTL timer in `activeRestores`; `deactivate()` leaves 8 strong refs/timers uncleared and `preparePosters()` misses `!this.active`; `setupLoadObserver` overwrites `this.loadObserver` without calling `disconnect()`.
   - **Fix:** Call `trackDetailEmbed` at `:511` and sweep `!node.isConnected` directly on `managedViewport`; add 4500ms TTL to `restoreYouTubePost`; clear all refs/timers in `deactivate()` and guard `preparePosters()`; disconnect prior `this.loadObserver` before replacing in `post-page-bridge.js:362`.
 
-- [ ] **P48 `[MEDIUM]` — `smooth-scroll.js` background-tab detached-node leak + leaf `querySelectorAll` + 3× startup sync; `page-arrival.js` full-`<main>` `querySelectorAll` on every Space/Enter keystroke & click**
+- [x] **P48 `[MEDIUM]` — `smooth-scroll.js` background-tab detached-node leak + leaf `querySelectorAll` + 3× startup sync; `page-arrival.js` full-`<main>` `querySelectorAll` on every Space/Enter keystroke & click**
   - **Files:** `extension/smooth-scroll.js:32-38,51-69,104-108`, `extension/page-arrival.js:16-28,63-65`
   - **Cause:** `smooth-scroll.js` flushes `pending`/`removed` Sets only in rAF (leaking unboundedly in background tabs), runs 6-clause `querySelectorAll` on leaf nodes, and runs full `sync()` 3× at startup. `page-arrival.js` scans all 50–300 cards in `<main>` + allocates 40 `WeakRef`s on every spacebar press while typing comments and every non-link click.
   - **Fix:** Migrate `smooth-scroll.js` to `RTCore.observer` (with hidden-tab timer flush), skip leaf nodes (`!node.firstElementChild`), prune disconnected entries on route change, deduplicate startup `configure()`. In `page-arrival.js`, skip editable targets on `keydown`, skip clicks without a link ancestor (or rely on `window.navigation` `navigate` event), and add short cooldown when `at.units.length > 0`.
@@ -347,7 +351,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Permanent `documentElement` observer always calls `schedule(true)` (making the rAF branch dead code) and `:1016` (`!n.dataset.rtUi.startsWith('visual-')`) fails to ignore our own `visual-*` insertions, causing self-triggered double microtask `sync()` passes. Every mutation runs `syncHeaderTriggers()`, `syncPostMenus()` (full `shreddit-post` scan + eager menu injection), `syncMediaLenses()` (2nd full `shreddit-post` scan), `syncSearchTabGroup()` (unconditional class/attr overwrites), and `syncNativeMediaViewer()` (per-tile `:has()`).
   - **Fix:** Disconnect observer when `!this.enabled`; move post tracking onto `RTCore.observer` (rAF-batched, added/mutated posts only); inject the `⋯` menu row lazily on `pointerdown`/`keydown` of `shreddit-post-overflow-menu`; coalesce to rAF and ignore `data-rt-ui^="visual-"` additions.
 
-- [ ] **P50 `[CRITICAL]` — `visual-search-boot.js` broken microtask/rAF coalescing causes stacked rAF storms & duplicate shadow-DOM scans on every mutation**
+- [x] **P50 `[CRITICAL]` — `visual-search-boot.js` broken microtask/rAF coalescing causes stacked rAF storms & duplicate shadow-DOM scans on every mutation**
   - **Files:** `extension/visual-search-boot.js:61-115`, `extension/visual-search.js:4148-4149`
   - **Cause:** `schedule()` queues BOTH `queueMicrotask(check)` and `requestAnimationFrame(check)`, while `check()` clears BOTH `queued` and `microQueued` on the microtask — so K mutations in one frame stack K back-to-back rAF callbacks before paint, each querying search hosts twice + shadow roots. `visual-search.js:4148-4149` adds `Lens.set(true); Lens.attach();` on every `sync()`. (`lens.set(false)` also leaves `watched` WeakSet stale.)
   - **Fix:** Coalesce strictly with one pending `rafId` / distinct flags, filter records to header/search hosts ignoring `visual-search-trigger`, deduplicate the two `querySelectorAll(HOSTS)` loops, reset `watched` on disable, and stop calling `Lens.set(true); Lens.attach()` on every `sync()`.
@@ -357,7 +361,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Both `syncMediaLenses()` and `ReverseSearchController.syncLenses()` interleave `getComputedStyle(box).position` reads with `box.dataset.rtLensHost = ''` + `box.append(btn)` writes across all `shreddit-post` nodes, and call `extractPostMedia()` -> `DownloadModel.galleryCurrent()` (which forces `getBoundingClientRect()` + `getComputedStyle()` per slide) during passive feed scans.
   - **Fix:** Two-phase read-then-write batching; check lightweight media presence during feed scans and defer `extractPostMedia()` / `galleryCurrent()` until user interaction; track processed posts via `WeakSet`.
 
-- [ ] **P52 `[HIGH]` — Detached-DOM & bitmap memory leaks across SPA navigations in `visual-search.js` (`parks`/`urlParks`, `hiddenNodes`, `this.state`, `tabShadowTarget`, `suppressClickTarget`, `videoBlobs`)**
+- [x] **P52 `[HIGH]` — Detached-DOM & bitmap memory leaks across SPA navigations in `visual-search.js` (`parks`/`urlParks`, `hiddenNodes`, `this.state`, `tabShadowTarget`, `suppressClickTarget`, `videoBlobs`)**
   - **Files:** `extension/visual-search.js:22-24,782-783,1383-1388,1417-1436,1461-1486,1594-1636,1672-1704,3217-3240,4013-4031,4082,4469,4893-4933`
   - **Cause:** Desynced `parks`/`urlParks` can pin up to 12 full detached masonry trees forever (no TTL sweep); `hiddenNodes` retains detached `<main>` search trees across Visual route swaps and `releaseOutgoing`; `this.state` is never nulled on unmount/teardown/destroy; `tabShadowObserver`/`tabShadowTarget`/`visualTabScrolled` leak on leaving `/search/`; `suppressClickTarget` leaks if no click follows within 500ms; `videoBlobs` (up to 64 MB) aren't revoked on Visual unmount.
   - **Fix:** Unify park storage with atomic eviction + TTL sweep (or store data instead of live detached DOM); prune disconnected `hiddenNodes` and restore unconditionally in `releaseOutgoing`; null `this.state` on unmount/destroy; disconnect `tabShadowObserver` and null targets when `!tg`; add 500ms timeout cleanup for `suppressClickTarget`; revoke `videoBlobs` on unmount.
@@ -377,7 +381,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** All 1,411 lines load at `document_start` everywhere, registering `html[data-rt-vs-closing] *` and 3 document-wide `:has()` rules triggered on any `[data-rt-ui]` mutation. `closeLightbox()` toggles `data-rt-vs-closing` with `void root.offsetWidth` -> 2 synchronous full-document style/layout flushes across 5k–20k elements.
   - **Fix:** Remove `html[data-rt-vs-closing] *` + `void root.offsetWidth` (use `scrollbar-gutter: stable` or scoped shell rule); replace the 3 `:has()` rules with explicit JS attributes; lazy-adopt non-boot CSS via `RTCore.adoptStyles`.
 
-- [ ] **P56 `[HIGH]` — Unbounded `sessionStorage` growth with multi-MB base64 video frames (`QuotaExceededError`)**
+- [x] **P56 `[HIGH]` — Unbounded `sessionStorage` growth with multi-MB base64 video frames (`QuotaExceededError`)**
   - **Files:** `extension/visual-search.js:455-463,511,541-543,4647-4672`
   - **Cause:** Stores up to 4 MB `data:` frames under timestamp-unique `rt-visual-seed:*` and `rt-visual-upload:*` keys with zero eviction, exhausting Reddit's shared ~5 MB origin `sessionStorage` quota.
   - **Fix:** Cap/LRU-evict seed & upload keys (max 4 seeds / 8 uploads) and keep full base64 frames out of `sessionStorage` (in-memory/IDB or `<= 30 KB` thumbnail only).
@@ -396,32 +400,32 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
 
 ### Workstream 6 (W6): Thread Restore, Muting, Unread Comments, Comment Ergonomics, Menus, Raffle & Account Switcher
 
-- [ ] **P59 `[CRITICAL]` — `post-model.js` + `thread-restore.js` (default ON on Chromium): O(N × D) triple nested-subtree `querySelectorAll` per comment (~1M–2M visits on 1k-comment threads), full-thread rescan on every mutation, & detached-DOM `Map` retention**
+- [x] **P59 `[CRITICAL]` — `post-model.js` + `thread-restore.js` (default ON on Chromium): O(N × D) triple nested-subtree `querySelectorAll` per comment (~1M–2M visits on 1k-comment threads), full-thread rescan on every mutation, & detached-DOM `Map` retention**
   - **Files:** `extension/post-model.js:136,139,619-640`, `extension/thread-restore.js:46,49-50,67,75,83-101,180,198,218,221,224,300-308,490-500`
   - **Cause:** Because Shreddit nests child `<shreddit-comment>` replies inside `#comment-children`, `domStatus()` + `noticeParagraph()` run 3 full nested-subtree `querySelectorAll` scans per comment (including post-only `[slot="post-removed-banner"]`!). Global observer stays attached when disabled, misses `[data-rt-skeleton]`/`[data-rt-archived-author]` in `ownsMutation()`, checks `closest()`+regex on all N comments before `this.checked.has(comment)`, runs nested `restoreShare()` repeatedly, scans all `postAuthorLabel` links before checking `watching`, and holds detached comments in strong `Map`s (`patches`/`sharePatches`). Directly matches live `post_open` `+361 ms` LoAF (`2.2×` unattrib).
   - **Fix:** Walk only a comment's own non-`#comment-children` descendants in `noticeParagraph()`; skip `[slot="post-removed-banner"]` on comments; share `notice` between `domStatus` and `scan()`; disconnect observer when `!this.active()`; check `this.checked.has(comment)` first (or added nodes only); guard `restoreShare()` with `WeakSet`; complete `ownsMutation()`; cache `sample` class per batch; use `WeakElementMap` (or prune `!isConnected`) for `patches`/`sharePatches`.
 
-- [ ] **P60 `[CRITICAL]` — `raffle-ui.js` always-on `documentElement` `MutationObserver` + microtask full-doc `sync()` runs on EVERY Reddit page even when `raffles: false` (default), plus O(N²) rescans & `composedPath()` hover overhead when enabled**
+- [x] **P60 `[CRITICAL]` — `raffle-ui.js` always-on `documentElement` `MutationObserver` + microtask full-doc `sync()` runs on EVERY Reddit page even when `raffles: false` (default), plus O(N²) rescans & `composedPath()` hover overhead when enabled**
   - **Files:** `extension/raffle-ui.js:97-107,120-121,136-155,1020`
   - **Cause:** `sync()` has no early exit when `!this.enabled`, running `document.querySelectorAll('shreddit-post-overflow-menu')` + `syncMenu()` + `dedupe()` + `close(true)` in a microtask on *every* non-menu DOM mutation across Reddit by default. When enabled, eagerly mounts SVG+shadow `<style>` into every closed post menu and calls `composedPath()` on every `pointerover` across shadow hosts.
   - **Fix:** Do not observe DOM or bind `onPress`/`onNear` while `!this.enabled` (connect/disconnect dynamically in `loadSettings()`); inject raffle row lazily on `onPress`/sheet open and fast-path `onNear` to skip unrelated shadow hosts.
 
-- [ ] **P61 `[CRITICAL]` — `comment-ergonomics.js` unthrottled `scroll` & `focusin`/`focusout` handlers run a 5-selector full-document `document.querySelector()` at 60–120 Hz (even when pill is hidden)**
+- [x] **P61 `[CRITICAL]` — `comment-ergonomics.js` unthrottled `scroll` & `focusin`/`focusout` handlers run a 5-selector full-document `document.querySelector()` at 60–120 Hz (even when pill is hidden)**
   - **Files:** `extension/comment-ergonomics.js:56-59,192-193,199-201,326-362`
   - **Cause:** Every scroll tick calls `syncPillVisibility()` -> `modalOrFullscreenOpen()` -> full-DOM `doc.querySelector('[data-rt-modal-open], dialog[open], ...')` across 10k–50k nodes, even when `this.pill.hidden === true`.
   - **Fix:** Early-return when `!(showJump || showTop)`; attach scroll listener only when `backToTop` is on and trigger only on `scrollY > 300` threshold crossing (rAF-throttled or sentinel IO); track modal state on `focusin`/dialog mutations instead of during scroll.
 
-- [ ] **P62 `[HIGH]` — `account-switcher.js` always-on `documentElement` observer + uncoalesced `queueMicrotask(() => this.scan())` scans account menus & avatars on every Reddit mutation**
+- [x] **P62 `[HIGH]` — `account-switcher.js` always-on `documentElement` observer + uncoalesced `queueMicrotask(() => this.scan())` scans account menus & avatars on every Reddit mutation**
   - **Files:** `extension/account-switcher.js:40-65,70-73,149-179`
   - **Cause:** Every non-post-menu mutation anywhere on Reddit schedules a microtask `scan()` running `signedIn()` twice, `querySelectorAll` on drawers, `avatarOf()` + `new URL()`, and iterating all `<li>` rows with `closest` + regex.
   - **Fix:** Filter mutation records to `shreddit-app` attr changes and drawer/button mutations; coalesce to rAF; call `signedIn()` once; skip `avatarOf()` once `reportedAvatar` matches unless the drawer button mutated.
 
-- [ ] **P63 `[HIGH]` — `content-mute.js` unfiltered child-mutation rescanning, full-doc `refreshPeekBar()` per mutation, 4× full-DOM route rescans, unnecessary comment `.textContent` extraction, & `ownCommentSlot` O(N × D) fallback**
+- [x] **P63 `[HIGH]` — `content-mute.js` unfiltered child-mutation rescanning, full-doc `refreshPeekBar()` per mutation, 4× full-DOM route rescans, unnecessary comment `.textContent` extraction, & `ownCommentSlot` O(N × D) fallback**
   - **Files:** `extension/content-mute.js:60-84,108-121,367-377,388-397,450-451,489-508`
   - **Cause:** Any video overlay, vote tick, hovercard, or extension badge inside a card re-extracts metadata/text and re-matches all rules; every `applyTo()` runs full-doc `querySelectorAll` in `refreshPeekBar()`; `onRoute()` runs 4× `applyAll()` (`0/200/700/1600ms`); `applyComment()` extracts `.textContent` on 1,500 comments even with 0 comment rules, and `ownCommentSlot`/`ownCommentMeta` fall back into `#comment-children`.
   - **Fix:** Ignore mutations inside `[data-rt-ui]`, `shreddit-post-overflow-menu`, `.rt-unread-collapsed-pill`, `shreddit-composer`; skip `applyComment()` / `.textContent` when no matching rule kinds exist; memoize `(ruleRev, bodyLen)` per unit in a `WeakMap`; maintain live muted counts/Sets instead of full-doc queries; drop redundant timed rescans; exclude `#comment-children` in `ownCommentSlot`/`ownCommentMeta`.
 
-- [ ] **P64 `[HIGH]` — `mute-model.js` O(N × R) unindexed linear scan over up to 500 rules with repeated `.toLowerCase()` allocations on 12k-char bodies inside the inner loop**
+- [x] **P64 `[HIGH]` — `mute-model.js` O(N × R) unindexed linear scan over up to 500 rules with repeated `.toLowerCase()` allocations on 12k-char bodies inside the inner loop**
   - **Files:** `extension/mute-model.js:327-367,396-485`
   - **Cause:** All 500 rules live in one flat array; exact `user`/`subreddit`/`domain` rules do linear scans; `scopeAllows()` and user/sub normalizers re-run per rule; `contains` rules re-run `text.toLowerCase()` per rule per item.
   - **Fix:** Index unscoped `user`/`subreddit`/`domain` rules into `Map`s in `compileRules()`, partition remaining rules by target, expose capability flags (`hasCommentRules`, `hasCommentBodyRules`, `hasFlairRules`), hoist lowercased/normalized fields once per item, and pass pre-normalized `sub` to `scopeAllows()`.
@@ -436,7 +440,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Loops `level = 0..3` writing `bar.dataset.fit` (toggling `display: none`) and immediately reading `scrollWidth`/`clientWidth` synchronously inside `updateBarStats()` right after DOM mutations.
   - **Fix:** Coalesce `fitBar()` into one rAF (or `ResizeObserver` on `bar`), add `contain: layout style` to `.rt-unread-bar`, and compute fit level in one read pass before writing `data-fit` once.
 
-- [ ] **P67 `[HIGH]` — `comment-ergonomics.js` (`autoLoadMoreComments`) forces sync `getBoundingClientRect()` inside MutationObserver callbacks right after collapsing `<details>`, repeatedly re-scans 6k–8k tree buttons, & fails to disconnect `moreIo` on route change**
+- [x] **P67 `[HIGH]` — `comment-ergonomics.js` (`autoLoadMoreComments`) forces sync `getBoundingClientRect()` inside MutationObserver callbacks right after collapsing `<details>`, repeatedly re-scans 6k–8k tree buttons, & fails to disconnect `moreIo` on route change**
   - **Files:** `extension/comment-ergonomics.js:171,178-179,269-278,428-432,469-490,542-595`
   - **Cause:** Calls `isNearViewport(btn)` (`getBoundingClientRect()`) + `candidate.click()` synchronously inside `scanNodes` right after mutating `details.open = false` (defeating `IntersectionObserver`); `handleDetailsToggle` measures every observed button; non-"more" buttons (6k–8k vote/reply/share buttons) aren't cached in `moreWatched` so they're re-scanned repeatedly; `onRoute()` clears `moreObserved` without calling `this.moreIo.disconnect()`; strong `Set`s retain detached elements.
   - **Fix:** Rely on `IntersectionObserver` instead of synchronous `isNearViewport()`; call `this.moreIo.disconnect()` on route change; cache checked non-more buttons in a `WeakSet` (or exclude `shreddit-comment-action-row button, summary button`); prune disconnected elements or use `WeakElementMap`.
@@ -451,7 +455,7 @@ All **71 items** are partitioned into **6 strictly disjoint file-ownership works
   - **Cause:** Even with all three features OFF (default install), all three stay subscribed to `RTCore.observer`/`routes` and global DOM listeners forever.
   - **Fix:** Subscribe to `RTCore.observer`/`routes` and bind feature listeners lazily only when active, unsubscribing cleanly on disable.
 
-- [ ] **P70 `[MEDIUM]` — `post-menu-dom.js` dispatches synthetic `window.dispatchEvent(new Event('resize'))` on EVERY `⋯` click (even with 0 extension rows) & injects separate `<style>` elements into 100+ shadow roots**
+- [x] **P70 `[MEDIUM]` — `post-menu-dom.js` dispatches synthetic `window.dispatchEvent(new Event('resize'))` on EVERY `⋯` click (even with 0 extension rows) & injects separate `<style>` elements into 100+ shadow roots**
   - **Files:** `extension/post-menu-dom.js:44-63,72-75,321-324`, `extension/unread-comments.js:201-207`
   - **Cause:** Directly matches live `post_menu` `3.2×` visible latency (`+123 ms` LoAF, `31 ms` forced layout + `45 ms` styleLayout), `phone_sub_menu` `+134 ms` forced layout, and monotonic `styleSheets: 36 -> 99` growth during filtered scroll: every `⋯` click triggers all Reddit + extension global `resize` listeners even when no extension items exist, and `clampMenu()`/`ensureShadowStyle()` clone & parse a new `<style>` tag inside every card's shadowRoot.
   - **Fix:** Gate `scheduleResize()` on menus actually containing extension rows; share one constructable `CSSStyleSheet` via `shadowRoot.adoptedStyleSheets` (and defer `clampMenu` until menu open).

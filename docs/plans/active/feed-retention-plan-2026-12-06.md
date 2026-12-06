@@ -1,9 +1,15 @@
 # Feed retention implementation plan
 
+- **Status:** `draft` (plan only — no code changed yet)
+- **Progress:** `0 / 7` items complete
+- **Branch:** `main`
+- **Last Updated:** `2026-12-06`
+- **Related Specs:** `docs/specs/smooth-feeds-sitewide-spec.md`, `docs/specs/profile-tab-transition-spec.md`
+
 2026-12-06. Plan only; no code changed by this document. The evidence and the X
-comparison are in `docs/feed-retention-analysis-2026-12-06.md`. The baseline findings are
-in `docs/reddit-feed-memory-findings.md`; extension-side IDs (D-05, D-06, D-09, D-10…)
-refer to `docs/resource-handling-audit-2026-12-04.md`.
+comparison are in `docs/archive/feed-retention-analysis-2026-12-06.md`. The baseline findings are
+in `docs/archive/reddit-feed-memory-findings.md`; extension-side IDs (D-05, D-06, D-09, D-10…)
+refer to `docs/archive/resource-handling-audit-2026-12-04.md`.
 
 ## 0. Decision
 
@@ -18,8 +24,8 @@ specific symptoms: anything that cannot pass it is out of scope, whatever it sav
 - Evicting loaded records/cards that the list can scroll back to is **not** part of this
   plan.
 
-The design notes for those options stay in `docs/feed-retention-analysis-2026-12-06.md`
-(§8) and `docs/reddit-feed-memory-findings.md` (options for a `topStack` cap), so the
+The design notes for those options stay in `docs/archive/feed-retention-analysis-2026-12-06.md`
+(§8) and `docs/archive/reddit-feed-memory-findings.md` (options for a `topStack` cap), so the
 knowledge is kept without committing to a visible change.
 
 What remains is work that is invisible by construction: our own hidden, retired, queued
@@ -75,25 +81,18 @@ Line numbers drift; use the function names.
 
 ## 4. Phase 0 — measurement harness
 
-- Add a debug-only (setting-gated, default off) snapshot returning cheap counters:
-  `nodes.size`, `virtualNodes.size`, `renderedPosts.length`, published keys,
-  `topStack.length`, placeholder count, queue length, per-view map sizes,
-  `document.getElementsByTagName('*').length`. No timers; on demand or at most once per
-  second while a diagnostic surface is open.
+- [ ] **F00** Add a debug-only (setting-gated, default off) snapshot returning cheap counters (`nodes.size`, `virtualNodes.size`, `renderedPosts.length`, published keys, `topStack.length`, placeholder count, queue length, per-view map sizes, `document.getElementsByTagName('*').length`) with no timers and no always-on IPC/storage writes.
 - Reuse the December 6 capture shape (RSS + DOM + stack + heap counters) for before/after.
   `topStack.length` is measured for context, not changed.
 - Baseline to beat on the Deleted view with a 100-record synthetic archive: one verified
   card, hidden staging empty, node count bounded (the paging follow-up already showed
   25 cards and ~30k nodes after GC; use that as the reference).
-- No new always-on IPC or storage writes.
 
 ## 5. Phase 1 — invisible own-layer retention
 
 ### 5.1 Centralize `dropCard()` ownership
 
-- `dropCard(key)` deletes `nodes`, `postMetadata`, the removal-recheck `near` entry, and
-  the `publishedCards` key. Remove the manual `publishedCards.delete()` call sites so one
-  path owns the invariant.
+- [ ] **F01** Centralize `dropCard(key)` in `extension/post-discovery.js` so one path deletes `nodes`, `postMetadata`, removal-recheck `near`, and `publishedCards`, removing manual `publishedCards.delete()` call sites.
 - Keep dropping the outer virtual slot and pruning it.
 - Invisible because the card is already being dropped by an existing decision.
 - Tests: drop a published card; assert `nodes`, `postMetadata`, `publishedCards` and the
@@ -101,51 +100,31 @@ Line numbers drift; use the function names.
 
 ### 5.2 D-09 — retired cards leave `nodes` (gated)
 
-- Only when the slot chain is discarded **and** the node cannot be restored by Reddit
-  (not connected, not referenced by a live placeholder/entry), delete `nodes`,
-  `postMetadata`, decorations and recovery entries for that key.
-- If Reddit's `topStack` still holds the node, keep the bookkeeping (or a weak reference)
-  so a restored card is not re-decorated with a visible flash.
-- If invisibility cannot be proven for a case, leave it alone; this item is optional.
+- [ ] **F02** Prune `nodes`, `postMetadata`, decorations, and recovery entries for retired slot chains that cannot be restored by Reddit (`topStack` restorable chains keep bookkeeping/weak refs to prevent re-decoration flashes; skip if invisibility cannot be proven).
 - Tests: simulate a retired chain that is gone; assert maps shrink. Simulate a chain that
   Reddit restores; assert no re-decoration flash and the pill/state survives.
 
 ### 5.3 D-05 — bound `queueNative()`
 
-- Cap the accepted queue (proposal: 64) with a `Set` for dedupe by node, drop entries
-  whose node left the document or is hidden, and keep visible-first order.
-- Preserve concurrency 1–4 and the existing batch membership rules.
-- Invisible because it only delays offscreen hydration; visible cards stay first.
+- [ ] **F03** Cap `queueNative()` (proposal: 64) with a dedupe `Set`, drop disconnected/hidden entries, and preserve visible-first order and concurrency 1–4.
 - Tests: enqueue 500 nodes; assert queue length ≤ cap, stale nodes dropped, visible nodes
   kept, and the next visible node still hydrates first.
 
 ### 5.4 D-06 — bound auxiliary maps only (narrowed)
 
-- Cap maps that do not drive the rendered list: statuses, reply authors, decorations,
-  source bookkeeping, recovery entries. Evict oldest entries; the visible item stays.
-- Do **not** evict `live`/`archived`/`nodes`/`renderedPosts` entries that the list can
-  scroll back to. If a record cap is ever wanted, it needs a placeholder-and-rebuild path
-  first, which is out of scope here.
+- [ ] **F04** Bound auxiliary per-view maps (statuses, reply authors, decorations, source bookkeeping, recovery entries) with oldest-entry eviction while leaving scroll-back rendered lists (`live`, `archived`, `nodes`, `renderedPosts`) untouched.
 - Tests: load 10 pages in a fixture; assert auxiliary maps stay under cap while the item
   list and cards are unchanged; scrolling back shows the same items.
 
 ### 5.5 D-10 — complete teardown
 
-- Enumerate every timer/frame/handle (`scrollDeferTimer`, `stripShowTimer`, `holdTimer`,
-  `removedTabWrites.frame`, per-card enter timers, batch frames) and zero them in
-  `reset()`/`detach()`. Cancel controllers; disconnect observers.
-- Reset suspended and minimized views on route/account change, not only the active one.
-- Invisible because it only runs when the surface is already going away.
+- [ ] **F05** Enumerate and zero every timer/frame/handle (`scrollDeferTimer`, `stripShowTimer`, `holdTimer`, `removedTabWrites.frame`, per-card enter timers, batch frames) in `reset()`/`detach()`, including suspended and minimized views on route/account change.
 - Tests: start every timer, then reset/detach; assert no pending handle remains and no
   callback runs afterwards.
 
 ### 5.6 Release parked work on route change
 
-- Ensure the route-change path calls the full reset (or `destroy()` where appropriate),
-  including `discardAllParked()`, `pendingProfilePosts()`, `activeProfileBatch`,
-  `nativeBatch.queue` and the hidden results container.
-- Verify the suspended-view path resets too.
-- Do not touch Reddit's feed or its `topStack`.
+- [ ] **F06** Ensure route-change and suspended-view teardown release parked work (`discardAllParked()`, `pendingProfilePosts()`, `activeProfileBatch`, `nativeBatch.queue`, hidden results container) without touching Reddit's feed or `topStack`.
 - Tests: mount, park, navigate away; assert parked nodes, batch nodes and queue are gone.
 
 **Phase 1 exit criteria:** Deleted view with a 100-record archive keeps one verified card
@@ -164,8 +143,8 @@ Kept here as a pointer, not as work:
 - **Per-view eviction of rendered records.** Items would disappear or change on
   scroll-back.
 
-Design details, bounds and risks are in `docs/feed-retention-analysis-2026-12-06.md` §8;
-the earlier `topStack` cap options remain in `docs/reddit-feed-memory-findings.md`.
+Design details, bounds and risks are in `docs/archive/feed-retention-analysis-2026-12-06.md` §8;
+the earlier `topStack` cap options remain in `docs/archive/reddit-feed-memory-findings.md`.
 
 ## 7. Edge cases
 

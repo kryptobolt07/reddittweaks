@@ -1,9 +1,13 @@
 # Chat Behavioral, Transitional & Scrolling Audit Plan (2026-12-03)
 
-> **Status:** Phase 1 Discovery Complete — awaiting user approval before starting Phase 2 fixes.  
+- **Status:** `draft` (Phase 1 discovery complete — awaiting implementation approval)
+- **Progress:** `0 / 38` items complete
+- **Branch:** `main` (baseline `18448e5`)
+- **Last Updated:** `2026-12-06`
+- **Related Specs:** `docs/specs/chat-history-search-spec.md`, `docs/specs/chat-scroll-spec.md`, `docs/specs/chat-startup-spec.md`, `docs/specs/date-picker-mobile-spec.md`, `docs/specs/filter-pills-spec.md`
+
 > **Scope:** Full read-only behavioral, transitional, scrolling, message-opening, and lifecycle audit across Reddit Chat (full-screen, floating drawer, minimized, and mobile/phone layouts), covering `unified-search.js`, `unified-search-styles.js`, `content.js`, `adapter.js`, `page-bridge.js`, `date-picker.js`, `chat-filter-rail.js`, `smooth-scroll.js`, `message-store.js`, `message-accounts.js`, `message-cache-client.js`, `history-store.js`, `search-core.js`, `directory-store.js`, `cache-broker.js`, `account-broker.js`, `chat-ownership.js`, `chat-startup.js`, `chat-cache-read.js`, `native-identities.js`, and `native-labels.js`.  
-> **Companion Plans:** [Performance & Memory Audit Plan (2026-12-03)](performance-audit-plan-2026-12-03.md) (`P01`–`P71`; chat performance items live in `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`).  
-> **Baseline Commit:** `18448e5` (`feat/visual-search-muting-and-text-selection`).
+> **Companion Plans:** [Performance & Memory Audit Plan (2026-12-03)](performance-audit-plan-2026-12-03.md) (`P01`–`P71`; chat performance items live in `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`).
 
 ---
 

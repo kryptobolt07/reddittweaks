@@ -159,7 +159,7 @@ Long threads, made readable. These are all off until you pick the ones you like.
 - **Private windows:** accounts saved there are forgotten when the browser closes, unless you choose to keep them.
 - **Per-account Data controls:** Popup → **Data** groups saved chats, thread visits, viewed posts and removal checks by account, each with its own **Delete**.
 - **Raffles:** draw random winners from a post's commenters, with account-age, karma and keyword rules. Draw privately in your browser, or publicly on RedditRaffler. *(off until you turn it on)*
-- **One search language** for chats, profiles, Saved, History and the rest: `"exact phrases"`, `OR`, `-exclusions`, `(groups)`, `title:`, `flair:` and more. See the [search guide](docs/search-syntax.md).
+- **One search language** for chats, profiles, Saved, History and the rest: `"exact phrases"`, `OR`, `-exclusions`, `(groups)`, `title:`, `flair:` and more. See the [search guide](docs/specs/search-syntax.md).
 
 </details>
 
@@ -275,8 +275,8 @@ npm run package      # builds artifacts/reddit-chat-search/ (load unpacked) and 
 npm run preview      # local demo pages with made-up data
 ```
 
-- [docs/development.md](docs/development.md): building, testing, releasing, and how each feature works.
-- [docs/](docs): the specification of each feature.
+- [docs/guides/development.md](docs/guides/development.md): building, testing, releasing, and architecture overview.
+- [docs/FEATURE-MAP.md](docs/FEATURE-MAP.md) & [docs/specs/](docs/specs): feature-to-file routing and living specifications.
 - [AGENTS.md](AGENTS.md): the contribution workflow.
 - [scripts/readme/](scripts/readme): retakes the pictures on this page.
 
