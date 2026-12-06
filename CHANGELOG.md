@@ -1,3 +1,11 @@
+# 0.72.6 preview
+
+- **Navigation.** Smooth Scrolling follows the destination’s settings after same-document navigation. Reverse Image Search closes its desktop popup and phone sheet when the reader leaves.
+- **Community Archive.** Show a loading halo during the startup handoff and restore Reddit’s notice after two seconds if the archive hasn’t mounted.
+- **Visual Search.** The post menu and lens share one startup scan. Ordinary route refreshes process post changes as the cards arrive.
+- **Patch increment.** Fixes existing navigation, loading feedback, and refresh behavior.
+- **Verification.** All 2,960 tests passed. Local Brave and Firefox fixtures passed at desktop and phone widths, including Firefox with the Navigation API disabled. Both packages verified and Firefox lint passed.
+
 # 0.72.5 preview
 
 - **Profiles.** Filters → Sort → Top opens its own panel with Reddit’s time choices. View Profile initializes Removed on the signed-in account’s profile without a reload.

@@ -1,7 +1,7 @@
 # Route and loader follow-ups
 
-- **Status:** `in-progress`
-- **Progress:** 3 / 4 items complete
+- **Status:** `completed`
+- **Progress:** 4 / 4 items complete
 - **Branch:** `main`
 - **Last Updated:** 2026-12-06
 - **Related Specs:** `docs/smooth-feeds-sitewide-spec.md`, `docs/visual-search-spec.md`, `docs/subreddit-archive-loading-validation.md`
@@ -15,4 +15,10 @@ Apply the right Smooth Scrolling settings on same-document navigation and dismis
 - [x] **A01** Exercise route changes on desktop and touch, including the Reverse Image Search popup and sheet.
 - [x] **A02** Exercise delayed, disabled, abandoned, and successfully mounted community archives.
 - [x] **A03** Count Visual Search post scans on startup, refresh, and late native post arrival.
-- [ ] **A04** Run the full suite and verify Chromium and Firefox packages.
+- [x] **A04** Run the full suite and verify Chromium and Firefox packages.
+
+## Results
+
+Local Brave 158 and Firefox 161 fixtures passed at desktop and phone widths. The phone-width Firefox fixture also passed with the Navigation API disabled. Each fixture measured one Visual Search startup post scan and no additional full post scans on the route refresh, verified Reverse Image Search dismissal and Smooth Scrolling area changes, and found the native notice visible at the first sample after the two-second archive deadline (2.145–2.156 seconds). Live Reddit and physical phones were outside these browser fixtures.
+
+All 2,960 tests passed. Both unpacked packages matched their archives, and Firefox lint passed with zero errors, warnings or notices.
