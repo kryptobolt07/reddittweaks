@@ -1,10 +1,10 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `draft` (research & live verification complete — awaiting implementation approval)
-- **Progress:** `0 / 11` items complete
-- **Branch:** `main`
+- **Status:** `in-progress` (subreddit archive migration verified)
+- **Progress:** `1 / 11` items complete
+- **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
-- **Related Specs:** `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
+- **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
 
 > **Scope:** Strictly covers (1) **primary-only** legacy Reddit `.json` / `/api/*` endpoints that have no Shreddit fallback today, and (2) **existing fallbacks with proven feature-parity gaps** vs. the legacy JSON responses.  
 > **Live Evidence:** Measured read-only on signed-in Reddit via Playwright (`scripts/live/browser.mjs`) and Shreddit's live in-memory `SML.moduleRegistry` / `redditstatic.com/js/concat` frontend bundles (`artifacts/research/verify/shreddit-fallbacks/run1.json`–`run9.json`, `2026-12-03`).  
@@ -105,14 +105,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
     - In `raffleWinnerComments`: on `403`/`410` (and latched for the session), fetch `GET /svc/shreddit/comment/t1_<id>` (3 concurrent), parsing `<shreddit-comment>` into exact `raffleEntry` fields (`id`, `author`, `created_utc` from `created`, `parent_id` from `parentid`, `body` from `.md`/`[slot="comment"]`, `permalink`, `removed_by_category`).
     - In `raffleThread` fallback (`raffle-ui.js` / bridge): when `/comments/<postId>.json` returns `403`/`410`, fetch `GET /svc/shreddit/partial-feed-post/t3_<postId>` (1 request; backup `shredditGql('PostWithoutSubreddit', { id: 't3_' + postId })` if subreddit missing) to populate `post.{ id, author, title, subreddit, numComments, permalink }`, then stream comments via existing `raffle-tree` (`/svc/shreddit/comments/...` + `/svc/shreddit/more-comments/...`). Now works even if opened without DOM post metadata and preserves `excludeAuthor` + `numComments`!
 
-- [ ] **S06 `[HIGH]` — 2-step Shreddit fallback for `subreddit-archive.js` (`defaultCommunityState`)**
-  - **Files:** `extension/subreddit-archive.js:109-135` (and optional bridge helper if page-world `csrf_token` is needed).
-  - **Changes:**
-    - Keep DOM `guard-community-modal[subredditname]` fast path first (0 requests).
-    - When `/r/<sub>/about.json` returns `403`/`410` without `reason` (or latched for the session):
-      1. If signed in (`csrf_token` available), call `POST /svc/shreddit/graphql` `{ operation: "SubredditByName", variables: { name } }` (~150 B). If `data.subredditInfoByName?.__typename === 'Subreddit'`, return `''` (live!) immediately — avoids downloading full HTML for live communities.
-      2. Only when `subredditInfoByName` is empty `{}` (or signed out), fetch `GET /r/<name>/` (`Accept: text/html`) and inspect `<guard-community-modal>` via the existing `unavailable(modal)` classifier (`is banned` → `'banned'`, `is a private community` / `is a premium community` → `'private'`, `is quarantined` → `''`).
-    - Cache definitive answers (`''`, `'banned'`, `'private'`) in bounded `communityCache` (cap 200 entries).
+- [x] **S06** Replace subreddit archive search's legacy community probe.
+  - Read an exact matching native guard in the current document without a request.
+  - On scoped search pages, ask the existing page-world bridge for Reddit's community state. A confirmed live response from Shreddit's SubredditByName operation ends the read. When the operation cannot confirm the state, read the canonical community page and accept only its exact matching guard.
+  - Unknown, failed, quarantined, challenged, and rate-limited pages remain native. Only definitive answers last ten minutes. Share in-flight reads for the same account and community within the existing 50-entry bound.
+  - Verified on December 6: signed-in Chromium received HTTP 200 for both GraphQL reads and the matching native banned guard. Unit fixtures covered exact guard matching, absent metadata, private and quarantined state, cooldown, owner changes, and the credential-free reply.
 
 ---
 

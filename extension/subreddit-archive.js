@@ -82,10 +82,12 @@
       !nameOK(modal.getAttribute('subredditname'))
     )
       return '';
-    const title = (modal.querySelector('[slot="title"]')?.textContent || '').replace(/\s+/g, ' ').trim();
+    return unavailableTitle(modal.querySelector('[slot="title"]')?.textContent);
+  }
+  function unavailableTitle(text) {
+    const title = (text || '').replace(/\s+/g, ' ').trim();
     if (/\bis banned\.?$/i.test(title)) return 'banned';
-    // Private pages were not observed live; the same slot/wording is assumed.
-    if (/\bis private\.?$/i.test(title)) return 'private';
+    if (/\bis (?:a )?(?:private|premium)(?: community)?\.?$/i.test(title)) return 'private';
     return '';
   }
   function hold(modal) {
@@ -336,63 +338,45 @@
       clearTimeout(timer);
     }
   }
-  // Reddit's public about.json says why a community is gone ("banned"/"private"); anything else is not ours.
   const communityCache = new Map(),
     COMMUNITY_CACHE_MAX = 50,
     COMMUNITY_TTL = 10 * 60 * 1000,
     COMMUNITY_RETRY_TTL = 10000;
-  async function defaultCommunityState(name) {
+  function communityAccountScope() {
+    const app = document.querySelector('shreddit-app');
+    return (app?.getAttribute('user-logged-in') || '') + ':' + (app?.getAttribute('logged-in-user-id') || '');
+  }
+  async function defaultCommunityState(name, reddit) {
     const slug = name.toLowerCase(),
       modal = document.querySelector('guard-community-modal[subredditname]');
-    if (modal?.getAttribute('subredditname')?.toLowerCase() === slug) {
-      const kind = unavailable(modal);
-      if (kind) return kind;
-    }
-    const owner = document.querySelector('shreddit-app')?.getAttribute('logged-in-user-id') || '';
-    const key = owner + '|' + slug,
+    if (modal?.getAttribute('subredditname')?.toLowerCase() === slug) return unavailable(modal);
+
+    const account = communityAccountScope(),
+      key = account + '|' + slug,
       now = Date.now(),
       saved = communityCache.get(key);
-    if (saved && saved.expires > now) {
+    if (saved && (saved.inFlight || saved.expires > now)) {
       communityCache.delete(key);
       communityCache.set(key, saved);
       return saved.pending;
     }
-    const entry = { expires: now + COMMUNITY_RETRY_TTL };
+    const entry = { inFlight: true, expires: now + COMMUNITY_RETRY_TTL };
     communityCache.set(key, entry);
     while (communityCache.size > COMMUNITY_CACHE_MAX)
       communityCache.delete(communityCache.keys().next().value);
     entry.pending = (async () => {
       try {
-        // Same-origin read of a public endpoint; logged-out JSON requests are refused outright.
-        const response = await fetch('/r/' + encodeURIComponent(name) + '/about.json', {
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' }
-        });
-        if (response.ok) {
+        const result = await reddit({ action: 'community-state', name });
+        if (account !== communityAccountScope()) return '';
+        const title = typeof result?.title === 'string' && result.title.length <= 160 ? result.title : '';
+        const kind = unavailableTitle(title);
+        if (kind || result?.live === true || /\bis quarantined\.?$/i.test(title))
           entry.expires = Date.now() + COMMUNITY_TTL;
-          return '';
-        }
-        const data = await response.json().catch(() => null);
-        if (['banned', 'private'].includes(data?.reason)) {
-          entry.expires = Date.now() + COMMUNITY_TTL;
-          return data.reason;
-        }
-        // Quarantined communities are live (any other reason is not ours), and a rate limit or server error says
-        // nothing about the community: it isn't taken over, and that answer isn't kept for the tab. Signed out,
-        // Reddit refuses JSON reads without a reason, so the search page's own error decides.
-        if (data?.reason) return '';
-        if (response.status === 429 || response.status >= 500) return '';
-        if (
-          document.querySelector('[data-testid="search-error-message"]') &&
-          globalThis.RTArchiveQuery?.subreddit
-        ) {
-          const sub = await globalThis.RTArchiveQuery.subreddit(name).catch(() => null);
-          if (sub?.subreddit) return 'banned';
-        }
-        // Reddit's search page may not have rendered its error yet: ask again a little later.
-        return '';
+        return kind;
       } catch {
         return '';
+      } finally {
+        entry.inFlight = false;
       }
     })();
     return entry.pending;
@@ -3374,7 +3358,7 @@
       });
       let kind = '';
       try {
-        kind = await this.communityState(route.name);
+        kind = await this.communityState(route.name, this.reddit);
       } catch {}
       if (this.search !== search) return;
       search.checking = false;

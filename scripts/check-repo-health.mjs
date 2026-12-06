@@ -43,7 +43,6 @@ export const PERMISSION_PRIVACY_KEYWORDS = Object.freeze({
 export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
   'account-switcher.js': 1,   // /api/me.json fallback
   'post-page-bridge.js': 14,  // legacy info/me/user/mod/comments/search/redaction endpoints
-  'subreddit-archive.js': 1,  // /r/<sub >/about.json ban/private reason lookup
   'video-control.js': 1,      // /comments/<id>.json fallback still lookup
   'visual-search.js': 1,      // /comments/<id>.json fallback media lookup
 });

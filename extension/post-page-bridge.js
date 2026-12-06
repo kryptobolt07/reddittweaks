@@ -6790,6 +6790,75 @@
     redaction.dirty = true;
     return { written: true };
   }
+  async function subredditState(input, signal) {
+    const name = typeof input.name === 'string' ? input.name.toLowerCase() : '';
+    const current = () =>
+      /^\/r\/([a-z0-9_]{2,21})\/search\/?$/i.exec(location.pathname)?.[1]?.toLowerCase() === name;
+    if (!name || !current() || Date.now() < cooldown) return {};
+
+    const accountScope = () => {
+      const app = document.querySelector('shreddit-app');
+      return (
+        (app?.getAttribute('user-logged-in') || '') + ':' + (app?.getAttribute('logged-in-user-id') || '')
+      );
+    };
+    const account = accountScope();
+    const stillCurrent = () => !signal.aborted && current() && accountScope() === account;
+
+    const limited = (response) => {
+      if (response.status !== 429) return false;
+      const retry = Number(response.headers.get('retry-after'));
+      cooldown = Math.max(
+        cooldown,
+        Date.now() + Math.max(1000, Math.min(3600000, (retry > 0 ? retry : 60) * 1000))
+      );
+      return true;
+    };
+
+    if (account.startsWith('true:')) {
+      let csrfToken;
+      try {
+        csrfToken = decodeURIComponent(document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1] || '');
+      } catch {}
+      if (csrfToken) {
+        const response = await fetch(new URL('/svc/shreddit/graphql', location.origin).href, {
+          method: 'POST',
+          credentials: 'same-origin',
+          redirect: 'error',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            operation: 'SubredditByName',
+            variables: { name },
+            csrf_token: csrfToken
+          }),
+          signal
+        });
+        if (limited(response) || response.status >= 500 || !stillCurrent()) return {};
+        if (response.ok) {
+          const sub = JSON.parse(await boundedText(response, 64000)).data?.subredditInfoByName;
+          if (sub?.__typename === 'Subreddit' && sub.prefixedName?.toLowerCase() === 'r/' + name)
+            return stillCurrent() ? { live: true } : {};
+        }
+      }
+    }
+
+    if (!stillCurrent()) return {};
+    const response = await fetch(new URL('/r/' + name + '/', location.origin).href, {
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { Accept: 'text/html' },
+      signal
+    });
+    if (limited(response) || !response.ok || !stillCurrent()) return {};
+    const page = parseHtml(await boundedText(response));
+    if (!stillCurrent()) return {};
+    const guard = [...page.querySelectorAll('guard-community-modal[subredditname]')].find(
+      (element) => element.getAttribute('subredditname')?.toLowerCase() === name
+    );
+    const title = guard?.querySelector('[slot="title"]')?.textContent?.replace(/\s+/g, ' ').trim();
+    return title && title.length <= 160 ? { title } : {};
+  }
+
   async function read(input, signal) {
     if (input.action === 'removal-public') return readRemovalPublic(input, signal);
     if (input.action === 'removal-public-profile') return readRemovalPublicProfile(input, signal);
@@ -6798,6 +6867,7 @@
     if (input.action === 'blocked-probe') return blockedProbe(input, signal);
     if (input.action === 'blocked-profile-page') return blockedProfilePage(input, signal);
     if (input.action === 'blocked-thread-items') return blockedThreadItems(input, signal);
+    if (input.action === 'community-state') return subredditState(input, signal);
     if (input.action === 'community-suggestions') return readCommunitySuggestions(input, signal);
     if (['own-list', 'own-list-identity'].includes(input.action)) return readOwnList(input, signal);
     if (['mod-status', 'unapproved', 'awaiting-status'].includes(input.action))
@@ -7073,6 +7143,7 @@
         'unapproved',
         'mod-status',
         'awaiting-status',
+        'community-state',
         'community-suggestions',
         'redact-identity',
         'redact-list',

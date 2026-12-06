@@ -91,6 +91,103 @@ function setup(
   }
   return { W, calls, send };
 }
+test('community state uses verified Shreddit metadata without reading a community page', async (t) => {
+  const { calls, send } = setup(t, {
+    url: 'https://www.reddit.com/r/example/search/?q=search',
+    before(W) {
+      W.TextDecoder = TextDecoder;
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_test"></shreddit-app>';
+      W.document.cookie = 'csrf_token=fixture; Path=/';
+    },
+    fetcher: async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            subredditInfoByName: {
+              __typename: 'Subreddit',
+              prefixedName: 'r/Example'
+            }
+          }
+        })
+      )
+  });
+  const result = await send({ action: 'community-state', name: 'Example' });
+  assert.equal(result.live, true);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0][0]).pathname, '/svc/shreddit/graphql');
+  const options = calls[0][1];
+  assert.equal(options.method, 'POST');
+  assert.equal(options.credentials, 'same-origin');
+  assert.deepEqual(JSON.parse(options.body), {
+    operation: 'SubredditByName',
+    variables: { name: 'example' },
+    csrf_token: 'fixture'
+  });
+  assert.doesNotMatch(JSON.stringify(result), /csrf_token|fixture/);
+  assert.equal((await send({ action: 'community-state', name: 'another' })).title, undefined);
+  assert.equal(calls.length, 1, 'another community cannot be queried from this search route');
+});
+
+test('community state reads an exact native guard and honors Reddit rate limits', async (t) => {
+  const { W, calls, send } = setup(t, {
+    url: 'https://www.reddit.com/r/example/search/',
+    before(W) {
+      W.TextDecoder = TextDecoder;
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_test"></shreddit-app>';
+      W.document.cookie = 'csrf_token=fixture; Path=/';
+    },
+    fetcher: async (url) => {
+      switch (new URL(url).pathname) {
+        case '/svc/shreddit/graphql':
+          return new Response(JSON.stringify({ data: { subredditInfoByName: {} } }));
+        case '/r/example/':
+          return new Response(
+            '<guard-community-modal subredditname="other"><span slot="title">r/other is banned</span></guard-community-modal><guard-community-modal subredditname="Example"><span slot="title">r/example is a private community</span></guard-community-modal>'
+          );
+        case '/r/limit/':
+          return new Response('', { status: 429, headers: { 'Retry-After': '2' } });
+        default:
+          throw Error('Unexpected response');
+      }
+    }
+  });
+  const result = await send({ action: 'community-state', name: 'example' });
+  assert.equal(result.title, 'r/example is a private community');
+  assert.deepEqual(
+    calls.map(([url]) => new URL(url).pathname),
+    ['/svc/shreddit/graphql', '/r/example/']
+  );
+  W.history.pushState({}, '', '/r/limit/search/');
+  assert.equal((await send({ action: 'community-state', name: 'limit' })).title, undefined);
+  W.history.pushState({}, '', '/r/example/search/');
+  assert.equal((await send({ action: 'community-state', name: 'example' })).title, undefined);
+  assert.equal(calls.length, 4, 'the cooldown prevents both network stages');
+});
+
+test('community state drops a page-world read when the account changes', async (t) => {
+  let complete;
+  const { W, calls, send } = setup(t, {
+    url: 'https://www.reddit.com/r/example/search/',
+    before(W) {
+      W.TextDecoder = TextDecoder;
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_first"></shreddit-app>';
+      W.document.cookie = 'csrf_token=fixture; Path=/';
+    },
+    fetcher: async () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      })
+  });
+  const request = send({ action: 'community-state', name: 'example' });
+  W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_second');
+  complete(new Response(JSON.stringify({ data: { subredditInfoByName: {} } })));
+  assert.equal((await request).title, undefined);
+  assert.equal(calls.length, 1, 'an old account cannot initiate the HTML request');
+});
+
 test('YouTube sound requested before API readiness is applied to the same player', async (t) => {
   const { W } = setup(t),
     embed = W.document.createElement('shreddit-embed');

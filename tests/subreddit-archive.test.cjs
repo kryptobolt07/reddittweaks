@@ -152,7 +152,7 @@ async function boot(opts) {
     observe: false,
     readSettings: async () => ({ enabled: o.enabled, automatic: o.automatic }),
     getOwner: () => o.owner,
-    communityState: async () => o.communityKind ?? 'banned',
+    communityState: o.nativeCommunityState ? undefined : async () => o.communityKind ?? 'banned',
     reddit:
       o.reddit ||
       (async (message) => {
@@ -217,6 +217,48 @@ function archiveIntersections() {
     }
   };
 }
+
+test('scoped archive search trusts an exact native guard and caches a verified bridge answer per account', async () => {
+  const reads = [];
+  const ctx = await boot({
+    url: 'https://www.reddit.com/r/gone/search/?q=first',
+    html: searchHtml,
+    nativeCommunityState: true,
+    reddit: async (message) => {
+      if (message.action !== 'community-state') return {};
+      reads.push(message);
+      return reads.length === 1 ? { title: 'r/gone is banned' } : { live: true };
+    }
+  });
+  await tick();
+  assert.equal(ctx.sa.search.kind, 'banned');
+  assert.deepEqual(
+    reads.map((read) => read.name),
+    ['gone']
+  );
+
+  ctx.W.history.pushState({}, '', '?q=next');
+  ctx.sa.scan();
+  await tick();
+  assert.equal(ctx.sa.search.kind, 'banned');
+  assert.equal(reads.length, 1);
+
+  const app = ctx.doc.querySelector('shreddit-app');
+  app.setAttribute('user-logged-in', 'true');
+  app.setAttribute('logged-in-user-id', 't2_other');
+  ctx.W.history.pushState({}, '', '?q=new-account');
+  ctx.sa.scan();
+  await tick();
+  assert.equal(ctx.sa.search.inactive, true);
+  assert.equal(reads.length, 2);
+
+  app.insertAdjacentHTML('afterbegin', quarantineHtml);
+  ctx.W.history.pushState({}, '', '?q=quarantined');
+  ctx.sa.scan();
+  await tick();
+  assert.equal(ctx.sa.search.inactive, true);
+  assert.equal(reads.length, 2, 'a matching native quarantine guard is definitive');
+});
 
 test('archive feed pages past 400, recycles distant cards, and restores them on scroll back', async () => {
   const io = archiveIntersections();
