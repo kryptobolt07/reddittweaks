@@ -236,29 +236,29 @@ function bridge(t, { fetcher, html = '<body></body>', url = 'https://www.reddit.
     });
   return { calls, send };
 }
-const listing = (children) => ({ body: { kind: 'Listing', data: { after: null, children } } });
 const meBody = { body: { data: { name: 'Example', modhash: 'abcdef1234567890' } } };
+const nativePostCard = ({
+  id = 'p1',
+  author = 'Example',
+  subreddit = 'Alpha',
+  title = 'T',
+  text = 'x',
+  date = '2023-05-02T00:00:00Z',
+  score = 4
+} = {}) =>
+  `<shreddit-post id="t3_${id}" author="${author}" post-title="${title}" permalink="/r/${subreddit}/comments/${id}/title/" created-timestamp="${date}" post-type="text" score="${score}"><div slot="text-body"><p>${text}</p></div></shreddit-post>`;
 test('bridge never reveals the modhash and writes only to items it read from your own lists', async (t) => {
   const b = bridge(t, {
-    fetcher: (u) =>
+    fetcher: (u, o) =>
       u.pathname === '/api/me.json'
         ? meBody
-        : u.pathname.endsWith('.json')
-          ? listing([
-              {
-                kind: 't1',
-                data: {
-                  id: 'own1',
-                  author: 'Example',
-                  body: 'mine',
-                  subreddit: 'Alpha',
-                  created_utc: NOW,
-                  score: 2,
-                  permalink: '/r/Alpha/comments/p/x/own1/'
-                }
-              },
-              { kind: 't1', data: { id: 'other', author: 'Someone', body: 'theirs' } }
-            ])
+        : o.method === 'GET'
+          ? {
+              text: nativeComments([
+                { id: 'own1', author: 'Example', text: 'mine', score: 2 },
+                { id: 'other', author: 'Someone', text: 'theirs', score: 1 }
+              ])
+            }
           : { body: { json: { errors: [] } } }
   });
   assert.equal(
@@ -271,11 +271,13 @@ test('bridge never reveals the modhash and writes only to items it read from you
   assert.equal(me.canWrite, true);
   assert.equal(JSON.stringify(me).includes('abcdef1234567890'), false);
   const list = await b.send({ action: 'redact-list', username: 'Example', source: 'comments', sort: 'top' });
+  assert.equal(list.ok, true, list.error);
   assert.deepEqual(
     list.items.map((i) => i.fullname),
     ['t1_own1']
   );
-  assert.equal(b.calls[1].url.pathname, '/user/Example/comments.json');
+  assert.equal(b.calls[1].url.pathname, '/user/Example/comments/');
+  assert.equal(b.calls[1].url.searchParams.get('sort'), 'top');
   assert.equal(b.calls[1].url.searchParams.get('t'), 'all');
   const before = b.calls.length;
   for (const input of [
@@ -322,24 +324,11 @@ test('bridge never reveals the modhash and writes only to items it read from you
 test('bridge reports Reddit’s refusals and rate limits without claiming success', async (t) => {
   let mode = 'errors';
   const b = bridge(t, {
-    fetcher: (u) =>
+    fetcher: (u, o) =>
       u.pathname === '/api/me.json'
         ? meBody
-        : u.pathname.endsWith('.json')
-          ? listing([
-              {
-                kind: 't3',
-                data: {
-                  id: 'p1',
-                  author: 'Example',
-                  selftext: 'x',
-                  is_self: true,
-                  title: 'T',
-                  subreddit: 'Alpha',
-                  created_utc: NOW
-                }
-              }
-            ])
+        : o.method === 'GET'
+          ? { text: '<main><shreddit-feed>' + nativePostCard({ id: 'p1' }) + '</shreddit-feed></main>' }
           : mode === 'errors'
             ? {
                 body: { json: { errors: [['DELETED_COMMENT', 'that comment has been deleted', 'thing_id']] } }
@@ -849,6 +838,102 @@ test('native discovery reads the own profile HTML outside that view and never ca
   assert.equal(b.calls[1].url.pathname, '/user/Example/comments/');
   assert.equal(b.calls[1].url.searchParams.get('sort'), 'new');
   assert.ok(!b.calls.some((c) => c.url.pathname.endsWith('comments.json')));
+});
+test('native redaction discovery supports top and controversial sorts with strict continuation checks', async (t) => {
+  const nextTop =
+      '/svc/shreddit/profiles/profile_comments-more-posts/top/?sort=top&t=all&after=tok1&name=Example',
+    nextContro =
+      '/svc/shreddit/profiles/profile_posts-more-posts/controversial/?sort=controversial&t=all&after=tok2&name=Example';
+  const b = bridge(t, {
+    fetcher: (u) => {
+      if (u.pathname === '/api/me.json') return meBody;
+      if (u.pathname === '/user/Example/comments/' && u.searchParams.get('sort') === 'top')
+        return { text: nativeComments([{ id: 't1', score: 99 }], nextTop) };
+      if (u.pathname === '/svc/shreddit/profiles/profile_comments-more-posts/top/')
+        return { text: nativeComments([{ id: 't2', score: 50 }]) };
+      if (u.pathname === '/user/Example/submitted/' && u.searchParams.get('sort') === 'controversial')
+        return {
+          text:
+            '<main><shreddit-feed>' +
+            nativePostCard({ id: 'c1', score: 0 }) +
+            '<faceplate-partial src="' +
+            nextContro.replaceAll('&', '&amp;') +
+            '"></faceplate-partial></shreddit-feed></main>'
+        };
+      if (u.pathname === '/svc/shreddit/profiles/profile_posts-more-posts/controversial/')
+        return {
+          text: '<main><shreddit-feed>' + nativePostCard({ id: 'c2', score: -3 }) + '</shreddit-feed></main>'
+        };
+      return { status: 404 };
+    }
+  });
+  await b.send({ action: 'redact-identity' });
+  const top1 = await b.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'comments',
+    sort: 'top',
+    native: true
+  });
+  assert.equal(top1.ok, true, top1.error);
+  assert.equal(top1.items[0].fullname, 't1_t1');
+  assert.equal(top1.after, nextTop);
+  assert.equal(b.calls[1].url.searchParams.get('t'), 'all');
+  // Replaying a top cursor against controversial is rejected with 0 fetches.
+  const callsBefore = b.calls.length;
+  const wrongSort = await b.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'comments',
+    sort: 'controversial',
+    after: top1.after
+  });
+  assert.equal(wrongSort.ok, false);
+  assert.equal(b.calls.length, callsBefore);
+  const top2 = await b.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'comments',
+    sort: 'top',
+    after: top1.after
+  });
+  assert.equal(top2.ok, true, top2.error);
+  assert.equal(top2.items[0].fullname, 't1_t2');
+  assert.equal(top2.hasMore, false);
+  const c1 = await b.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'submitted',
+    sort: 'controversial'
+  });
+  assert.equal(c1.ok, true, c1.error);
+  assert.equal(c1.items[0].fullname, 't3_c1');
+  assert.equal(c1.after, nextContro);
+  const c2 = await b.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'submitted',
+    sort: 'controversial',
+    after: c1.after
+  });
+  assert.equal(c2.ok, true, c2.error);
+  assert.equal(c2.items[0].fullname, 't3_c2');
+  assert.equal(
+    b.calls.some((c) => c.url.pathname.endsWith('.json') && c.url.pathname !== '/api/me.json'),
+    false,
+    'no legacy profile .json calls for any sort'
+  );
+});
+test('native redaction rejects mismatched continuation sort paths', async (t) => {
+  const wrongPath = '/svc/shreddit/profiles/profile_comments-more-posts/new/?after=tok&name=Example';
+  const b = bridge(t, {
+    fetcher: (u) =>
+      u.pathname === '/api/me.json' ? meBody : { text: nativeComments([{ id: 'x1' }], wrongPath) }
+  });
+  await b.send({ action: 'redact-identity' });
+  const r = await b.send({ action: 'redact-list', username: 'Example', source: 'comments', sort: 'top' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /continuation changed/);
 });
 
 test('loaded profile communities appear in the picker without another discovery request', async (t) => {

@@ -282,34 +282,75 @@ test('Reddit re-rendering the feed header gets the button back next to the new s
 });
 
 // --- Page bridge
-function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', respond } = {}) {
-  const dom = new JSDOM('<body></body>', { url, runScripts: 'outside-only' }),
+const modPermsResponse = ({
+  moderator = true,
+  globalMod = moderator,
+  subreddit = 'Alpha',
+  signedIn = true
+} = {}) => ({
+  data: {
+    identity: signedIn ? { isModerator: globalMod } : null,
+    subredditInfoByName: {
+      __typename: 'Subreddit',
+      id: 't5_alpha',
+      prefixedName: 'r/' + subreddit,
+      modPermissions: moderator ? ['ALL'] : null
+    }
+  },
+  errors: []
+});
+const queueItemHtml = ({
+  id = 'q1',
+  subreddit = 'Alpha',
+  author = 'Writer',
+  title = 'Queued ' + id,
+  created = '2023-11-14T22:13:20.000Z',
+  nsfw = false,
+  spoiler = false,
+  score = 1
+} = {}) =>
+  `<mod-queue-list-item id="t3_${id}" permalink="/r/${subreddit}/comments/${id}/slug/" item-state="unmoderated"${nsfw ? ' nsfw' : ''}${spoiler ? ' spoiler' : ''} score="${score}" comment-count="0"><a slot="full-post-link" href="/r/${subreddit}/comments/${id}/slug/">${title}</a><a href="/user/${author}/">u/${author}</a><faceplate-timeago ts="${created}"></faceplate-timeago></mod-queue-list-item>`;
+const modQueueHtml = (items, after = '') =>
+  '<div slot="mod-queue-feed">' +
+  items.join('') +
+  '</div>' +
+  (after ? `<button data-action="after" after="${after}">Next</button>` : '');
+function bridge(
+  t,
+  { url = 'https://www.reddit.com/r/Alpha/', respond, signedIn = true, bodyHtml = '', csrf = true } = {}
+) {
+  const dom = new JSDOM(
+      '<body>' +
+        `<shreddit-app user-logged-in="${signedIn ? 'true' : 'false'}"${signedIn ? ' logged-in-user-id="t2_mod"' : ''}></shreddit-app>` +
+        bodyHtml +
+        '</body>',
+      { url, runScripts: 'outside-only' }
+    ),
     W = dom.window,
     calls = [];
   t.after(() => W.close());
   W.AbortController = AbortController;
+  if (csrf) W.document.cookie = 'csrf_token=synthetic-csrf';
   W.fetch = async (href, options) => {
     const u = new URL(href);
     calls.push({ url: u, options });
     const value = respond
-      ? respond(u)
-      : u.pathname.endsWith('/about.json')
-        ? { data: { user_is_moderator: true, display_name: 'Alpha' } }
+      ? respond(u, options)
+      : u.pathname === '/svc/shreddit/graphql'
+        ? modPermsResponse()
         : {
-            kind: 'Listing',
-            data: {
-              children: [
-                { kind: 't3', data: raw('q1') },
-                { kind: 't3', data: raw('q2', { subreddit: 'Other' }) }
-              ],
-              after: null
-            }
+            text: modQueueHtml([
+              queueItemHtml({ id: 'q1', subreddit: 'Alpha' }),
+              queueItemHtml({ id: 'q2', subreddit: 'Other' })
+            ])
           };
+    const status = value.status || 200;
+    const headers = new Headers(value.headers || {});
     return {
-      ok: value.status == null,
-      status: value.status || 200,
-      headers: new Headers(),
-      text: async () => JSON.stringify(value)
+      ok: status >= 200 && status < 300,
+      status,
+      headers,
+      text: async () => (typeof value.text === 'string' ? value.text : JSON.stringify(value))
     };
   };
   for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(withRuntime(read(file)));
@@ -329,40 +370,122 @@ function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', respond } = {}) {
         })
       );
     });
-  return { calls, send };
+  return { W, calls, send };
 }
-test('bridge reads only fixed same-origin moderation paths with Reddit’s session', async (t) => {
-  const b = bridge(t);
+test('bridge reads only fixed same-origin Shreddit moderation endpoints with Reddit’s session', async (t) => {
+  let pageCalls = 0;
+  const b = bridge(t, {
+    respond: (u) => {
+      if (u.pathname === '/svc/shreddit/graphql') return modPermsResponse();
+      pageCalls++;
+      return pageCalls === 1
+        ? {
+            text: modQueueHtml(
+              [
+                queueItemHtml({ id: 'q1', subreddit: 'Alpha', nsfw: true, spoiler: true }),
+                queueItemHtml({ id: 'q2', subreddit: 'Other' })
+              ],
+              'cursor_p2'
+            )
+          }
+        : { text: modQueueHtml([queueItemHtml({ id: 'q3', subreddit: 'Alpha' })]) };
+    }
+  });
   const status = await b.send({ action: 'mod-status', subreddit: 'alpha' });
-  assert.equal(status.ok, true);
+  assert.equal(status.ok, true, status.error);
   assert.equal(status.moderator, true);
-  const queue = await b.send({ action: 'unapproved', subreddit: 'Alpha', after: 't3_abc' });
-  assert.equal(queue.ok, true);
+  assert.equal(status.signedIn, true);
+  // Cached per account/session: second mod-status makes 0 extra requests.
+  const cachedStatus = await b.send({ action: 'mod-status', subreddit: 'alpha' });
+  assert.equal(cachedStatus.moderator, true);
+  assert.equal(b.calls.length, 1);
+  // Unapproved page 1 reuses confirmed ModPermissions GQL cache and fetches Shreddit mod queue partial.
+  const page1 = await b.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(page1.ok, true, page1.error);
   assert.deepEqual(
-    queue.posts.map((p) => p.id),
+    page1.posts.map((p) => p.id),
     ['q1'],
     'posts from other communities are dropped'
   );
+  assert.equal(page1.posts[0].over18, true);
+  assert.equal(page1.posts[0].spoiler, true);
+  assert.equal(page1.after, 'cursor_p2');
+  assert.equal(page1.hasMore, true);
+  // Page 2 follows the issued cursor with page=2&after=cursor_p2.
+  const page2 = await b.send({ action: 'unapproved', subreddit: 'Alpha', after: page1.after });
+  assert.equal(page2.ok, true, page2.error);
+  assert.deepEqual(
+    page2.posts.map((p) => p.id),
+    ['q3']
+  );
+  assert.equal(page2.hasMore, false);
   assert.deepEqual(
     b.calls.map((c) => c.url.pathname),
-    ['/r/Alpha/about.json', '/r/Alpha/about/unmoderated.json']
+    ['/svc/shreddit/graphql', '/svc/shreddit/mod/queue/Alpha/list', '/svc/shreddit/mod/queue/Alpha/list']
   );
-  const q = b.calls[1].url.searchParams;
-  assert.equal(q.get('limit'), '100');
-  assert.equal(q.get('only'), 'links');
-  assert.equal(q.get('after'), 't3_abc');
-  for (const c of b.calls) {
+  const gqlBody = JSON.parse(b.calls[0].options.body);
+  assert.equal(gqlBody.operation, 'ModPermissions');
+  assert.deepEqual(gqlBody.variables, { subredditName: 'Alpha' });
+  assert.equal(gqlBody.csrf_token, 'synthetic-csrf');
+  const q1 = b.calls[1].url.searchParams;
+  assert.equal(q1.get('queueType'), 'unmoderated');
+  assert.equal(q1.get('contentType'), 'posts');
+  assert.equal(q1.get('sort'), 'new');
+  assert.equal(q1.get('page'), '1');
+  assert.equal(q1.get('first'), '25');
+  assert.equal(q1.get('after'), null);
+  const q2 = b.calls[2].url.searchParams;
+  assert.equal(q2.get('page'), '2');
+  assert.equal(q2.get('after'), 'cursor_p2');
+  for (const c of b.calls.slice(1)) {
     assert.equal(c.url.origin, 'https://www.reddit.com');
     assert.equal(c.options.credentials, 'include');
     assert.equal(c.options.method, 'GET');
     assert.equal(c.options.redirect, 'error');
   }
 });
-test('bridge rejects another community, bad names, cursors and URLs before any fetch', async (t) => {
+test('bridge uses zero-request DOM fast path for mod-status and clears cache on account switch', async (t) => {
+  const b = bridge(t, {
+    bodyHtml:
+      '<shreddit-post subreddit-name="Alpha"><shreddit-post-overflow-menu is-moderator=""></shreddit-post-overflow-menu></shreddit-post>',
+    respond: () => modPermsResponse({ moderator: false })
+  });
+  const fast = await b.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(fast.ok, true);
+  assert.equal(fast.moderator, true);
+  assert.equal(fast.signedIn, true);
+  assert.equal(b.calls.length, 0, 'DOM is-moderator marker requires 0 requests');
+  // Switching account clears cached mod-status and re-verifies via ModPermissions.
+  b.W.document.querySelector('shreddit-post').remove();
+  b.W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_other');
+  const afterSwitch = await b.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(afterSwitch.ok, true);
+  assert.equal(afterSwitch.moderator, false);
+  assert.equal(b.calls.length, 1);
+  assert.equal(b.calls[0].url.pathname, '/svc/shreddit/graphql');
+});
+test('bridge confirms ModPermissions before requesting mod queue so non-mods never see "Queue is clean"', async (t) => {
+  const b = bridge(t, {
+    respond: (u) =>
+      u.pathname === '/svc/shreddit/graphql'
+        ? modPermsResponse({ moderator: false, globalMod: true })
+        : { text: '<div>Queue is clean. Kitteh is pleased.</div>' }
+  });
+  const r = await b.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /don’t moderate/);
+  assert.deepEqual(
+    b.calls.map((c) => c.url.pathname),
+    ['/svc/shreddit/graphql'],
+    'mod queue partial is never fetched for a non-moderator'
+  );
+});
+test('bridge rejects another community, bad names, unissued cursors and URLs before any fetch', async (t) => {
   const b = bridge(t);
   for (const input of [
     { action: 'mod-status', subreddit: 'Beta' },
     { action: 'unapproved', subreddit: 'a/b' },
+    { action: 'unapproved', subreddit: 'Alpha', after: 't3_unissued' },
     { action: 'unapproved', subreddit: 'Alpha', after: 'https://evil.test' },
     { action: 'unapproved', subreddit: 'Alpha', url: 'https://evil.test' }
   ]) {
@@ -373,11 +496,32 @@ test('bridge rejects another community, bad names, cursors and URLs before any f
   assert.equal((await off.send({ action: 'unapproved', subreddit: 'Alpha' })).ok, false);
   assert.equal(b.calls.length + off.calls.length, 0);
 });
-test('bridge reports a 403 as not a moderator, not an empty queue', async (t) => {
-  const b = bridge(t, { respond: () => ({ status: 403 }) });
-  const r = await b.send({ action: 'unapproved', subreddit: 'Alpha' });
-  assert.equal(r.ok, false);
-  assert.match(r.error, /don’t moderate/);
+test('bridge reports 403 and #shreddit-forbidden as not a moderator, and enforces 429 cooldown', async (t) => {
+  const b403 = bridge(t, {
+    respond: (u) => (u.pathname === '/svc/shreddit/graphql' ? modPermsResponse() : { status: 403 })
+  });
+  const r403 = await b403.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(r403.ok, false);
+  assert.match(r403.error, /don’t moderate/);
+  const bForbid = bridge(t, {
+    respond: (u) =>
+      u.pathname === '/svc/shreddit/graphql'
+        ? modPermsResponse()
+        : { text: '<div id="shreddit-forbidden">Forbidden</div>' }
+  });
+  const rForbid = await bForbid.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(rForbid.ok, false);
+  assert.match(rForbid.error, /don’t moderate/);
+  const b429 = bridge(t, {
+    respond: () => ({ status: 429, headers: { 'retry-after': '30' } })
+  });
+  const first = await b429.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(first.ok, false);
+  assert.match(first.error, /rate limit/i);
+  const second = await b429.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(second.ok, false);
+  assert.match(second.error, /wait/i);
+  assert.equal(b429.calls.length, 1, '429 cooldown suppresses immediate retry');
 });
 
 // --- Any community: source selection, archive source, menu API (spec B7-B10)
@@ -766,15 +910,18 @@ test('bridge rejects more than 100 IDs and anything that is not a bare base36 ID
   assert.equal(ok.refused, true);
   assert.equal(b.calls.length, 0);
 });
-test('bridge reports a signed-out moderation reader as signed out', async (t) => {
-  const out = bridge(t, { respond: () => ({ data: { user_is_moderator: null, display_name: 'Alpha' } }) });
+test('bridge reports a signed-out moderation reader as signed out with zero requests', async (t) => {
+  const out = bridge(t, { signedIn: false });
   const r = await out.send({ action: 'mod-status', subreddit: 'Alpha' });
   assert.equal(r.moderator, false);
   assert.equal(r.signedIn, false);
+  assert.equal(out.calls.length, 0);
   const member = bridge(t, {
-    respond: () => ({ data: { user_is_moderator: false, display_name: 'Alpha' } })
+    respond: () => modPermsResponse({ moderator: false })
   });
-  assert.equal((await member.send({ action: 'mod-status', subreddit: 'Alpha' })).signedIn, true);
+  const m = await member.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(m.signedIn, true);
+  assert.equal(m.moderator, false);
 });
 
 test('when Reddit refuses the status check, Arctic Shift’s recorded state is listed and the summary says so', async (t) => {

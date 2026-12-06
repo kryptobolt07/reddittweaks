@@ -5104,19 +5104,6 @@
     }
   }
   const ownLists = new Set(['saved', 'history', 'hidden', 'upvoted', 'downvoted', 'removed']);
-  // The Removed list reads your own overview and keeps only the moderation facts Reddit gives the author
-  // (docs/own-removal-detection-spec.md §4.1 E1). The content script classifies them with RTRemovalModel.
-  const moderationOf = (raw, kind) => {
-    const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : null);
-    return {
-      category: text(raw.removed_by_category, 40),
-      removalReason: Boolean(raw.removal_reason),
-      locked: raw.locked === true,
-      subredditType: text(raw.subreddit_type, 40) || 'public',
-      quarantined: raw.quarantine === true,
-      authorBody: text(kind === 't1' ? raw.body : raw.selftext, 40000) ?? ''
-    };
-  };
   function ownListContext(input) {
     const context = route();
     if (
@@ -5612,6 +5599,164 @@
     }
     return value;
   }
+  // Own-profile list search (S07): read /user/<me>/{saved,upvoted,downvoted,hidden}/ and Reddit's
+  // /svc/shreddit/profiles/profile_<list>-more-posts/new/ continuations without legacy .json endpoints.
+  const ownListCursors = new Map();
+  let ownListOwner = '';
+  function ownListScope(username) {
+    const key = redditAccountScope() + ':' + username.toLowerCase();
+    if (ownListOwner !== key) {
+      ownListCursors.clear();
+      ownListOwner = key;
+    }
+    return key;
+  }
+  function profilePostTitle(card, postId) {
+    const pattern = new RegExp('^/(?:r|user)/[\\w-]+/comments/' + postId + '/[^/]*/?$', 'i');
+    for (const anchor of card.querySelectorAll('a[href]')) {
+      let pathname;
+      try {
+        pathname = new URL(anchor.getAttribute('href'), location.origin).pathname;
+      } catch {
+        continue;
+      }
+      if (pattern.test(pathname)) {
+        const text = anchor.textContent.trim();
+        if (text) return text.slice(0, 300);
+      }
+    }
+    return '';
+  }
+  function nativeProfileCommentRaw(card) {
+    const own = (selector) =>
+      [...card.querySelectorAll(selector)].find(
+        (node) => node.closest('shreddit-profile-comment,shreddit-post') === card
+      );
+    const fullname = (
+      card.getAttribute('comment-id') ||
+      card.getAttribute('thingid') ||
+      card.id ||
+      ''
+    ).toLowerCase();
+    if (!/^t1_[a-z0-9]{1,32}$/.test(fullname)) return null;
+    const overflow = own('shreddit-overflow-menu'),
+      action = own('shreddit-comment-action-row');
+    const author =
+      card.getAttribute('author') ||
+      overflow?.getAttribute('author-name') ||
+      own('[id^="poster-info-"] a[href*="/user/"]')
+        ?.getAttribute('href')
+        ?.match(/\/user\/([\w-]{1,20})\/?$/)?.[1] ||
+      '';
+    const href =
+      card.getAttribute('permalink') ||
+      card.getAttribute('href') ||
+      action?.getAttribute('permalink') ||
+      overflow?.getAttribute('permalink') ||
+      '';
+    let url;
+    try {
+      url = new URL(href, location.origin);
+    } catch {
+      return null;
+    }
+    const postId = url.pathname.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1];
+    if (url.origin !== location.origin || !postId) return null;
+    const profileSub = url.pathname.match(/^\/user\/([\w-]{1,20})\/comments\//)?.[1];
+    const subreddit =
+      card.getAttribute('subreddit-name') ||
+      (card.getAttribute('subreddit-prefixed-name') || '').replace(/^r\//i, '') ||
+      url.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\//)?.[1] ||
+      (profileSub ? 'u_' + profileSub : '');
+    const created =
+      Date.parse(
+        card.getAttribute('created-timestamp') ||
+          overflow?.getAttribute('comment-created-timestamp') ||
+          own('faceplate-timeago[ts]')?.getAttribute('ts') ||
+          own('time[datetime]')?.getAttribute('datetime')
+      ) / 1000;
+    const content = own(
+      '.md,[slot="comment"],[id$="-comment-rtjson-content"],[id$="-post-rtjson-content"],[id$="-rtjson-content"]'
+    );
+    const paragraphs = [...(content?.querySelectorAll('p') || [])],
+      body = paragraphs.length
+        ? paragraphs.map((p) => p.textContent.trim()).join('\n\n')
+        : content?.textContent?.trim() || '';
+    const score = Number(card.getAttribute('score') ?? action?.getAttribute('score'));
+    return {
+      id: fullname,
+      author,
+      body,
+      link_id: 't3_' + postId,
+      parent_id: card.getAttribute('parentid') || card.getAttribute('parent-id') || 't3_' + postId,
+      subreddit,
+      created_utc: created,
+      score: Number.isFinite(score) ? score : 0,
+      permalink: url.pathname + url.search,
+      link_title: card.getAttribute('post-title') || profilePostTitle(card, postId)
+    };
+  }
+  function parseOwnListPage(root, list, username, { continuation = false, rawText = '' } = {}) {
+    if (root.querySelector('form[action*="challenge"],#challenge-form'))
+      throw Error('Reddit returned a challenge.');
+    const feed = root.querySelector('shreddit-feed') || root;
+    const cards = [...feed.querySelectorAll('shreddit-post,shreddit-profile-comment')].filter(
+      (card) =>
+        !card.closest('[data-rt-ui]') &&
+        card.parentElement?.closest('shreddit-post,shreddit-profile-comment') == null
+    );
+    if (cards.length > 100) throw Error('Reddit returned an unexpected own-list listing.');
+    if (!cards.length) {
+      const hasFeedOrEmpty = Boolean(
+        root.querySelector('shreddit-feed,main #empty-feed-content,main [data-testid="empty-state"]')
+      );
+      if (!continuation && !hasFeedOrEmpty) throw Error('Reddit returned an unexpected own-list response.');
+      if (
+        continuation &&
+        /<(?:html|body)\b/i.test(rawText) &&
+        !root.querySelector('shreddit-feed,#empty-feed-content,[data-testid="empty-state"]')
+      )
+        throw Error('Reddit returned an unexpected own-list response.');
+    }
+    const posts = cards.map((card) =>
+      card.tagName === 'SHREDDIT-POST'
+        ? M.normalizePost(nativePostRaw(card))
+        : list === 'saved'
+          ? M.normalizeComment(nativeProfileCommentRaw(card))
+          : null
+    );
+    // A malformed item is an explicit partial load, never silent exhaustion.
+    if (posts.some((post) => !post))
+      throw Error('Some ' + list + ' items could not be read. The list search is incomplete.');
+    let after = null;
+    for (const partial of feed.querySelectorAll('faceplate-partial[src*="/svc/shreddit/profiles/"]')) {
+      let url;
+      try {
+        url = new URL(partial.getAttribute('src'), location.origin);
+      } catch {
+        throw Error('Reddit’s native profile continuation changed.');
+      }
+      if (!url.pathname.includes('more-posts')) continue;
+      if (
+        url.origin !== location.origin ||
+        url.pathname !== '/svc/shreddit/profiles/profile_' + list + '-more-posts/new/' ||
+        url.searchParams.get('name')?.toLowerCase() !== username.toLowerCase() ||
+        url.href.length > 2048
+      )
+        throw Error('Reddit’s native profile continuation changed.');
+      after = url.pathname + url.search;
+      break;
+    }
+    if (!cards.length && after) throw Error('Reddit returned an unexpected own-list listing.');
+    return {
+      posts,
+      after,
+      hasMore: Boolean(after),
+      scanned: cards.length,
+      incomplete: true,
+      source: 'reddit'
+    };
+  }
   async function readOwnList(input, signal) {
     ownListContext(input);
     if (
@@ -5620,41 +5765,79 @@
         new URLSearchParams(location.search).get('rt_list') === 'removed')
     )
       return nativeRemovedList(input, signal);
-    if (
-      input.action !== 'own-list-identity' &&
-      (!ownLists.has(input.list) ||
-        (input.list === 'history' && input.after != null) ||
-        (input.after != null &&
-          (typeof input.after !== 'string' || !/^t[13]_[a-z0-9]{1,32}$/i.test(input.after))))
-    )
-      throw Error('Invalid own-list name or cursor.');
+    const expectedScope = redditAccountScope() + ':' + input.username.toLowerCase();
+    if (input.action !== 'own-list-identity') {
+      if (!ownLists.has(input.list) || (input.list === 'history' && input.after != null))
+        throw Error('Invalid own-list name or cursor.');
+      if (
+        input.after != null &&
+        (typeof input.after !== 'string' ||
+          !input.after.startsWith('/svc/shreddit/profiles/profile_' + input.list + '-more-posts/new/') ||
+          ownListCursors.get(input.after) !== expectedScope + ':' + input.list)
+      )
+        throw Error('Invalid own-list name or cursor.');
+    }
     const path = pageKey(),
       username = await signedInUsername(signal);
     if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
     if (input.action === 'own-list-identity') return { username };
     if (username.toLowerCase() !== input.username.toLowerCase())
       throw Error('You can only search your own lists. The signed-in account changed.');
-    const url = new URL(
-      '/user/' +
-        encodeURIComponent(username) +
-        '/' +
-        (input.list === 'removed' ? 'overview' : input.list) +
-        (input.list === 'history' ? '/' : '.json'),
-      location.origin
-    );
-    if (input.list !== 'history') {
-      url.searchParams.set('limit', '100');
-      url.searchParams.set('raw_json', '1');
-      if (input.after) url.searchParams.set('after', input.after);
+    if (input.list === 'history') {
+      const url = new URL('/user/' + encodeURIComponent(username) + '/history/', location.origin);
+      const response = await fetch(url.href, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: { Accept: 'text/html' },
+        signal
+      });
+      if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
+      if (!response.ok)
+        throw Error(
+          response.status === 401
+            ? 'Sign in to Reddit to search your lists.'
+            : response.status === 403
+              ? 'Reddit denied access to your history list (HTTP 403).'
+              : 'Reddit could not load your history list (HTTP ' + response.status + ').'
+        );
+      const text = await boundedText(response);
+      if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
+      return historyListing(text);
     }
+    const scope = ownListScope(username),
+      cursorKey = scope + ':' + input.list;
+    if (input.after != null && ownListCursors.get(input.after) !== cursorKey)
+      throw Error('Invalid own-list name or cursor.');
+    const listPath = '/user/' + encodeURIComponent(username) + '/' + input.list + '/';
+    const params = new URLSearchParams(location.search);
+    // Page 1: reuse already-loaded live cards when viewing /user/<me>/<list>/ without virtualization.
+    if (
+      input.after == null &&
+      location.pathname.replace(/\/$/, '').toLowerCase() === listPath.replace(/\/$/, '').toLowerCase() &&
+      ![...params.keys()].some((k) => k.startsWith('rt_')) &&
+      !document.querySelector('shreddit-feed .virtualized-placeholder') &&
+      document.querySelector('shreddit-feed shreddit-post,shreddit-feed shreddit-profile-comment')
+    ) {
+      const value = parseOwnListPage(document, input.list, username, { continuation: false });
+      if (value.after) {
+        if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value);
+        ownListCursors.set(value.after, cursorKey);
+      }
+      return value;
+    }
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const url = new URL(input.after || listPath, location.origin);
     const response = await fetch(url.href, {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
       redirect: 'error',
-      headers: { Accept: input.list === 'history' ? 'text/html' : 'application/json' },
+      headers: { Accept: input.after ? 'text/vnd.reddit.partial+html, text/html;q=0.9' : 'text/html' },
       signal
     });
+    if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
     if (!response.ok)
       throw Error(
         response.status === 401
@@ -5663,54 +5846,37 @@
             ? 'Reddit denied access to your ' + input.list + ' list (HTTP 403).'
             : 'Reddit could not load your ' + input.list + ' list (HTTP ' + response.status + ').'
       );
-    const text = await boundedText(response);
-    if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-    if (input.list === 'history') return historyListing(text);
-    let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw Error('Reddit returned an unexpected own-list response.');
+    const text = await boundedText(response, 6000000);
+    if (signal.aborted || pageKey() !== path || ownListScope(username) !== scope)
+      throw Error('Page changed. Try again.');
+    const value = parseOwnListPage(parseHtml(text), input.list, username, {
+      continuation: Boolean(input.after),
+      rawText: text
+    });
+    if (value.after && value.after === input.after) throw Error('Reddit repeated the own-list continuation.');
+    if (value.after) {
+      if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value);
+      ownListCursors.set(value.after, cursorKey);
     }
-    const listing = data?.data;
-    if (
-      data.kind !== 'Listing' ||
-      !Array.isArray(listing?.children) ||
-      listing.children.length > 100 ||
-      (listing.after != null && !/^t[13]_[a-z0-9]{1,32}$/i.test(listing.after))
-    )
-      throw Error('Reddit returned an unexpected own-list listing.');
-    const posts = listing.children.map((item) =>
-      item.kind === 't3'
-        ? M.normalizePost(item.data)
-        : item.kind === 't1' && ['saved', 'removed'].includes(input.list)
-          ? M.normalizeComment(item.data)
-          : null
-    );
-    if (input.list === 'removed')
-      listing.children.forEach((item, index) => {
-        const post = posts[index];
-        if (post) {
-          // Only the signed-in author's own items are classified (spec §7); anything else is a malformed page.
-          if (post.author.toLowerCase() !== username.toLowerCase()) posts[index] = null;
-          else post.moderation = moderationOf(item.data, item.kind);
-        }
-      });
-    // A malformed item is an explicit partial load, never silent exhaustion.
-    if (posts.some((post) => !post))
-      throw Error('Some ' + input.list + ' items could not be read. The list search is incomplete.');
-    return {
-      posts,
-      after: listing.after || null,
-      hasMore: Boolean(listing.after),
-      scanned: listing.children.length,
-      incomplete: true,
-      source: 'reddit'
-    };
+    return value;
   }
-  // "Not yet approved" filter (docs/unmoderated-filter-spec.md): moderator check and the Unmoderated queue for the
-  // community this page shows. Fixed same-origin paths, the reader's own session, read-only.
+  // "Not yet approved" filter (docs/specs/unmoderated-filter-spec.md, S09): moderator check via DOM fast path
+  // or Shreddit ModPermissions GraphQL, and Unmoderated queue via /svc/shreddit/mod/queue/<sub>/list.
   const communityName = /^[A-Za-z0-9_]{2,21}$/;
+  const modStatusCache = new Map(),
+    modQueueCursors = new Map(),
+    MOD_STATUS_TTL = 600000,
+    MOD_STATUS_MAX = 50;
+  let modOwner = '';
+  function modScope() {
+    const account = redditAccountScope();
+    if (modOwner !== account) {
+      modStatusCache.clear();
+      modQueueCursors.clear();
+      modOwner = account;
+    }
+    return account;
+  }
   function modContext(input) {
     const page = location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/(?:hot|new|top|rising|best))?\/?$/i);
     if (
@@ -5725,71 +5891,288 @@
       throw Error('Invalid moderation request.');
     return page[1];
   }
-  async function modJson(path, params, signal) {
-    const url = new URL(path, location.origin);
-    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  function hasModDomMarker(name) {
+    const app = document.querySelector('shreddit-app');
+    if (app?.getAttribute('user-logged-in') !== 'true') return false;
+    const wanted = name.toLowerCase();
+    for (const el of document.querySelectorAll(
+      'shreddit-post-overflow-menu[is-moderator],unpacking-overflow-menu[is-moderator]'
+    )) {
+      if (el.closest('[data-rt-ui]')) continue;
+      const raw = (el.getAttribute('is-moderator') || '').toLowerCase();
+      if (raw === 'false' || raw === '0') continue;
+      const post = el.closest('shreddit-post');
+      const sub = (
+        el.getAttribute('subreddit-name') ||
+        post?.getAttribute('subreddit-name') ||
+        ''
+      ).toLowerCase();
+      if (sub && sub !== wanted) continue;
+      return true;
+    }
+    return false;
+  }
+  function hasModPermissions(perms) {
+    if (!perms) return false;
+    if (Array.isArray(perms)) return perms.length > 0;
+    if (typeof perms === 'object')
+      return Object.entries(perms).some(
+        ([key, value]) =>
+          key !== '__typename' && (value === true || (Array.isArray(value) && value.length > 0))
+      );
+    return false;
+  }
+  function cacheModStatus(key, value) {
+    modStatusCache.delete(key);
+    if (modStatusCache.size >= MOD_STATUS_MAX) modStatusCache.delete(modStatusCache.keys().next().value);
+    modStatusCache.set(key, { ...value, expires: Date.now() + MOD_STATUS_TTL });
+  }
+  async function confirmModeratorStatus(name, signal, path, { requireGql = false } = {}) {
+    const account = modScope(),
+      key = name.toLowerCase(),
+      app = document.querySelector('shreddit-app');
+    if (app?.getAttribute('user-logged-in') === 'false')
+      return { moderator: false, signedIn: false, subreddit: name };
+    const cached = modStatusCache.get(key);
+    if (cached && cached.expires > Date.now() && (!requireGql || cached.verifiedGql)) {
+      modStatusCache.delete(key);
+      modStatusCache.set(key, cached);
+      return { moderator: cached.moderator, signedIn: cached.signedIn, subreddit: cached.subreddit };
+    }
+    if (!requireGql && hasModDomMarker(name)) {
+      const value = { moderator: true, signedIn: true, subreddit: name, verifiedGql: false };
+      cacheModStatus(key, value);
+      return { moderator: true, signedIn: true, subreddit: name };
+    }
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const response = await shredditGraphql('ModPermissions', { subredditName: name }, signal);
+    if (signal.aborted || pageKey() !== path || modScope() !== account)
+      throw Error('Page changed. Try again.');
+    if (!response) {
+      if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+      if (app?.getAttribute('user-logged-in') !== 'true')
+        return { moderator: false, signedIn: false, subreddit: name };
+      throw Error('Reddit could not confirm moderator status.');
+    }
+    if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
+    if (response.status === 401) return { moderator: false, signedIn: false, subreddit: name };
+    if (!response.ok)
+      throw Error('Reddit could not load the moderation queue (HTTP ' + response.status + ').');
+    let payload;
+    try {
+      payload = JSON.parse(await boundedText(response, 64000));
+    } catch {
+      throw Error('Reddit returned an unexpected moderation response.');
+    }
+    if (signal.aborted || pageKey() !== path || modScope() !== account)
+      throw Error('Page changed. Try again.');
+    if (!payload?.data || (Array.isArray(payload.errors) && payload.errors.length && !payload.data.identity))
+      throw Error('Reddit returned an unexpected moderation response.');
+    const identity = payload.data.identity,
+      sub = payload.data.subredditInfoByName;
+    const signedIn = Boolean(identity && typeof identity === 'object');
+    const moderator = signedIn && identity.isModerator !== false && hasModPermissions(sub?.modPermissions);
+    const display = (sub?.name || sub?.prefixedName?.replace(/^r\//i, '') || '').trim();
+    const result = {
+      moderator,
+      signedIn,
+      subreddit: communityName.test(display) ? display : name
+    };
+    cacheModStatus(key, { ...result, verifiedGql: true });
+    return result;
+  }
+  function modQueuePostRaw(item) {
+    const nested = item.tagName === 'MOD-QUEUE-LIST-ITEM' ? item.querySelector('shreddit-post') : null;
+    if (item.tagName === 'SHREDDIT-POST') return nativePostRaw(item);
+    const flag = (el, attr) =>
+      Boolean(el?.hasAttribute(attr) && !['false', '0'].includes(el.getAttribute(attr)));
+    const fullLink = item.querySelector('a[slot="full-post-link"]');
+    const permalink =
+      item.getAttribute('permalink') ||
+      nested?.getAttribute('permalink') ||
+      fullLink?.getAttribute('href') ||
+      '';
+    const rawId =
+      item.id ||
+      nested?.id ||
+      item.getAttribute('post-id') ||
+      permalink.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1] ||
+      '';
+    if (/^t1_/i.test(rawId)) return null;
+    const title =
+      item.getAttribute('post-title') ||
+      nested?.getAttribute('post-title') ||
+      fullLink?.textContent?.trim() ||
+      item.querySelector('[slot="title"],h1,h2,h3')?.textContent?.trim() ||
+      '';
+    const author =
+      item.getAttribute('author') ||
+      nested?.getAttribute('author') ||
+      item
+        .querySelector('a[href*="/user/"]')
+        ?.getAttribute('href')
+        ?.match(/\/user\/([\w-]{1,20})\/?$/)?.[1] ||
+      '';
+    const subreddit =
+      item.getAttribute('subreddit-name') ||
+      nested?.getAttribute('subreddit-name') ||
+      (item.getAttribute('subreddit-prefixed-name') || '').replace(/^r\//i, '') ||
+      permalink.match(/^\/r\/([A-Za-z0-9_]{2,21})\//)?.[1] ||
+      '';
+    const created =
+      Date.parse(
+        item.getAttribute('created-timestamp') ||
+          nested?.getAttribute('created-timestamp') ||
+          item.querySelector('faceplate-timeago[ts]')?.getAttribute('ts') ||
+          item.querySelector('time[datetime]')?.getAttribute('datetime')
+      ) / 1000;
+    const postType = item.getAttribute('post-type') || nested?.getAttribute('post-type') || undefined;
+    const selftext = item.querySelector('[slot="text-body"],[id$="-post-rtjson-content"]')?.textContent || '';
+    const thumb =
+      item
+        .querySelector(
+          '[slot="thumbnail"] img[src],[slot="post-media-container"] img[src],img[data-testid="post-thumbnail"]'
+        )
+        ?.getAttribute('src') ||
+      item.getAttribute('thumbnail') ||
+      nested?.getAttribute('thumbnail') ||
+      '';
+    return {
+      id: rawId,
+      author,
+      title,
+      selftext,
+      subreddit,
+      created_utc: created,
+      permalink,
+      url: item.getAttribute('content-href') || nested?.getAttribute('content-href') || '',
+      thumbnail: thumb,
+      postType,
+      is_self: ['text', 'textmedia'].includes(postType),
+      over_18: flag(item, 'nsfw') || flag(item, 'is-nsfw') || flag(nested, 'nsfw') || flag(nested, 'is-nsfw'),
+      spoiler: flag(item, 'spoiler') || flag(nested, 'spoiler'),
+      score: Number(item.getAttribute('score') ?? nested?.getAttribute('score') ?? 0),
+      num_comments: Number(item.getAttribute('comment-count') ?? nested?.getAttribute('comment-count') ?? 0),
+      link_flair_text: item.querySelector('[slot="post-flair"]')?.textContent || ''
+    };
+  }
+  const modQueueCursorRe = /^[A-Za-z0-9_=+-]{1,256}$/;
+  function extractModQueueAfter(doc, name) {
+    const candidates = [];
+    for (const el of doc.querySelectorAll(
+      '[data-action="after"][after],[data-action="after"][data-after],[next-cursor],[end-cursor],mod-queue-pagination[after],faceplate-pagination[after],button[after],a[after]'
+    )) {
+      if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') continue;
+      for (const attr of ['after', 'data-after', 'next-cursor', 'end-cursor']) {
+        const value = (el.getAttribute(attr) || '').trim();
+        if (value) candidates.push(value);
+      }
+    }
+    const expectedList = ('/svc/shreddit/mod/queue/' + encodeURIComponent(name) + '/list').toLowerCase(),
+      expectedPage = ('/mod/' + encodeURIComponent(name) + '/queue').toLowerCase();
+    for (const el of doc.querySelectorAll(
+      'faceplate-partial[src*="/svc/shreddit/mod/queue/"],a[href*="after="]'
+    )) {
+      const raw = el.getAttribute('src') || el.getAttribute('href') || '';
+      try {
+        const url = new URL(raw, location.origin);
+        const pathLower = url.pathname.replace(/\/$/, '').toLowerCase();
+        if (url.origin === location.origin && (pathLower === expectedList || pathLower === expectedPage)) {
+          const after = (url.searchParams.get('after') || '').trim();
+          if (after) candidates.push(after);
+        }
+      } catch {}
+    }
+    for (const value of candidates) {
+      if (modQueueCursorRe.test(value)) return value;
+    }
+    return null;
+  }
+  async function readModeration(input, signal) {
+    const name = modContext(input),
+      path = pageKey();
+    if (input.action === 'mod-status') return confirmModeratorStatus(name, signal, path);
+    if (input.action === 'awaiting-status') return awaitingStatus(input);
+    const account = modScope(),
+      cursorScope = account + ':' + name.toLowerCase();
+    let page = 1;
+    if (input.after != null) {
+      const saved = typeof input.after === 'string' ? modQueueCursors.get(input.after) : null;
+      if (!saved || saved.key !== cursorScope) throw Error('Invalid moderation queue cursor.');
+      page = saved.page;
+    }
+    // Critical: non-mods receive 200 OK "Queue is clean" from the mod queue partial, so confirm moderator
+    // permissions via ModPermissions before ever requesting the queue partial.
+    const status = await confirmModeratorStatus(name, signal, path, { requireGql: true });
+    if (!status.moderator) throw Error('Reddit says you don’t moderate this community.');
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const url = new URL('/svc/shreddit/mod/queue/' + encodeURIComponent(name) + '/list', location.origin);
+    url.searchParams.set('queueType', 'unmoderated');
+    url.searchParams.set('contentType', 'posts');
+    url.searchParams.set('sort', 'new');
+    url.searchParams.set('page', String(page));
+    url.searchParams.set('first', '25');
+    if (input.after) url.searchParams.set('after', input.after);
     const response = await fetch(url.href, {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
       redirect: 'error',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' },
       signal
     });
+    if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
+    if (response.status === 401 || response.status === 403) {
+      modStatusCache.delete(name.toLowerCase());
+      throw Error('Reddit says you don’t moderate this community.');
+    }
     if (!response.ok)
-      throw Object.assign(
-        Error(
-          response.status === 403 || response.status === 401
-            ? 'Reddit says you don’t moderate this community.'
-            : 'Reddit could not load the moderation queue (HTTP ' + response.status + ').'
-        ),
-        { status: response.status }
-      );
-    try {
-      return JSON.parse(await boundedText(response));
-    } catch {
-      throw Error('Reddit returned an unexpected moderation response.');
+      throw Error('Reddit could not load the moderation queue (HTTP ' + response.status + ').');
+    const text = await boundedText(response, 6000000);
+    if (signal.aborted || pageKey() !== path || modScope() !== account)
+      throw Error('Page changed. Try again.');
+    const doc = parseHtml(text);
+    if (doc.querySelector('#shreddit-forbidden')) {
+      modStatusCache.delete(name.toLowerCase());
+      throw Error('Reddit says you don’t moderate this community.');
     }
-  }
-  async function readModeration(input, signal) {
-    const name = modContext(input),
-      path = pageKey();
-    if (input.action === 'mod-status') {
-      const data = await modJson('/r/' + name + '/about.json', { raw_json: '1' }, signal);
-      if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-      // Signed-out readers get null for every user_is_* field; signed-in readers get a boolean.
-      return {
-        moderator: data?.data?.user_is_moderator === true,
-        signedIn: data?.data?.user_is_moderator !== null,
-        subreddit:
-          typeof data?.data?.display_name === 'string' && communityName.test(data.data.display_name)
-            ? data.data.display_name
-            : name
-      };
-    }
-    if (input.action === 'awaiting-status') return awaitingStatus(input);
-    if (input.after != null && (typeof input.after !== 'string' || !/^t3_[a-z0-9]{1,10}$/i.test(input.after)))
-      throw Error('Invalid moderation queue cursor.');
-    const params = { limit: '100', only: 'links', raw_json: '1' };
-    if (input.after) params.after = input.after;
-    const data = await modJson('/r/' + name + '/about/unmoderated.json', params, signal),
-      listing = data?.data;
-    if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
+    if (doc.querySelector('form[action*="challenge"],#challenge-form'))
+      throw Error('Reddit returned a challenge.');
+    const feed = doc.querySelector('[slot="mod-queue-feed"]');
+    const rawItems = [
+      ...(feed
+        ? feed.querySelectorAll('mod-queue-list-item,shreddit-post')
+        : doc.querySelectorAll('mod-queue-list-item,shreddit-post'))
+    ].filter((el) => el.tagName === 'MOD-QUEUE-LIST-ITEM' || !el.closest('mod-queue-list-item'));
+    if (rawItems.length > 100) throw Error('Reddit returned an unexpected moderation queue.');
     if (
-      data?.kind !== 'Listing' ||
-      !Array.isArray(listing?.children) ||
-      listing.children.length > 100 ||
-      (listing.after != null && !/^t3_[a-z0-9]{1,10}$/i.test(listing.after))
+      !rawItems.length &&
+      !feed &&
+      !doc.querySelector(
+        '#empty-feed-content,[data-testid="empty-state"],[data-testid="empty-queue"],mod-queue-empty-state'
+      ) &&
+      !/queue is clean/i.test(doc.body?.textContent || '')
     )
       throw Error('Reddit returned an unexpected moderation queue.');
-    const posts = listing.children
-      .filter((item) => item?.kind === 't3')
-      .map((item) => M.normalizePost(item.data));
-    if (posts.some((post) => !post)) throw Error('Some queued posts could not be read.');
+    const posts = [];
+    for (const el of rawItems) {
+      const raw = modQueuePostRaw(el);
+      if (raw === null) continue;
+      const post = M.normalizePost(raw);
+      if (!post) throw Error('Some queued posts could not be read.');
+      posts.push(post);
+    }
+    const nextAfter = extractModQueueAfter(doc, name);
+    if (nextAfter && nextAfter === input.after)
+      throw Error('Reddit repeated a queue cursor; the list may be incomplete.');
+    if (nextAfter) {
+      if (modQueueCursors.size >= 1000) modQueueCursors.delete(modQueueCursors.keys().next().value);
+      modQueueCursors.set(nextAfter, { key: cursorScope, page: page + 1 });
+    }
     return {
       posts: posts.filter((post) => post.subreddit.toLowerCase() === name.toLowerCase()),
-      after: listing.after || null,
-      hasMore: Boolean(listing.after)
+      after: nextAfter || null,
+      hasMore: Boolean(nextAfter)
     };
   }
   // Awaiting approval for non-moderators (docs/unmoderated-filter-spec.md B8): Reddit's current state of up to 100
@@ -6343,7 +6726,7 @@
       typeof data.modhash === 'string' && /^[a-z0-9]{10,100}$/i.test(data.modhash) ? data.modhash : '';
     return { username: data.name, canWrite: Boolean(redaction.modhash) };
   }
-  function redactNativePage(root, source) {
+  function redactNativePage(root, source, sort = 'new') {
     const feed = root.querySelector('shreddit-feed') || root,
       items = [];
     let unread = 0;
@@ -6418,26 +6801,34 @@
           deleted: body === '[deleted]',
           pinned: card.hasAttribute('stickied') || card.getAttribute('is-stickied') === 'true'
         };
-        redaction.allowed.set(item.fullname, item.kind);
+        if (redaction.allowed.size < 50000 || redaction.allowed.has(item.fullname))
+          redaction.allowed.set(item.fullname, item.kind);
         items.push(item);
       } catch {
         unread++; /* Keep readable authored items; skipped cards never enter the write allow-list. */
       }
     }
     let after = null;
-    const view = source === 'submitted' ? 'posts' : source;
+    const view = source === 'submitted' ? 'posts' : source,
+      cursorKey = source + ':' + sort;
     for (const partial of feed.querySelectorAll('faceplate-partial[src*="/svc/shreddit/profiles/"]')) {
-      const url = new URL(partial.getAttribute('src'), location.origin);
+      let url;
+      try {
+        url = new URL(partial.getAttribute('src'), location.origin);
+      } catch {
+        throw Error('Reddit’s native profile continuation changed.');
+      }
       if (!url.pathname.includes('more-posts')) continue;
       if (
         url.origin !== location.origin ||
-        url.pathname !== '/svc/shreddit/profiles/profile_' + view + '-more-posts/new/' ||
+        url.pathname !== '/svc/shreddit/profiles/profile_' + view + '-more-posts/' + sort + '/' ||
         url.searchParams.get('name')?.toLowerCase() !== redaction.username.toLowerCase() ||
         url.href.length > 2048
       )
         throw Error('Reddit’s native profile continuation changed.');
       after = url.pathname + url.search;
-      redaction.cursors.set(after, source);
+      if (redaction.cursors.size >= 1000) redaction.cursors.delete(redaction.cursors.keys().next().value);
+      redaction.cursors.set(after, cursorKey);
       break;
     }
     return {
@@ -6450,10 +6841,11 @@
     };
   }
   async function redactNativeList(input, signal) {
-    if (input.sort !== 'new') throw Error('Native profile discovery requires newest first.');
+    const sort = input.sort,
+      cursorKey = input.source + ':' + sort;
     let url;
     if (input.after != null) {
-      if (typeof input.after !== 'string' || redaction.cursors.get(input.after) !== input.source)
+      if (typeof input.after !== 'string' || redaction.cursors.get(input.after) !== cursorKey)
         throw Error('Invalid native profile cursor.');
       url = new URL(input.after, location.origin);
     } else {
@@ -6462,22 +6854,29 @@
         encodeURIComponent(redaction.username) +
         '/' +
         (input.source === 'overview' ? '' : input.source + '/');
-      // Reuse the actual signed-in profile only when it still contains its newest native page.
+      // Reuse the actual signed-in profile only when it matches the requested sort/range without virtualization.
       const current =
           location.pathname.replace(/\/$/, '').toLowerCase() === path.replace(/\/$/, '').toLowerCase(),
-        params = new URLSearchParams(location.search);
+        params = new URLSearchParams(location.search),
+        pageSort = (params.get('sort') || '').toLowerCase(),
+        sameSort =
+          sort === 'new'
+            ? !pageSort || pageSort === 'new'
+            : pageSort === sort && /^all$/i.test(params.get('t') || '');
       if (
         !redaction.dirty &&
         current &&
-        (!params.get('sort') || params.get('sort') === 'new') &&
+        sameSort &&
         ![...params.keys()].some((k) => k.startsWith('rt_')) &&
         !document.querySelector('shreddit-feed .virtualized-placeholder') &&
         document.querySelector('shreddit-feed shreddit-post,shreddit-feed shreddit-profile-comment')
       )
-        return redactNativePage(document, input.source);
+        return redactNativePage(document, input.source, sort);
       url = new URL(path, location.origin);
-      url.searchParams.set('sort', 'new');
+      url.searchParams.set('sort', sort);
+      if (sort !== 'new') url.searchParams.set('t', 'all');
     }
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
     const response = await fetch(url.href, {
       method: 'GET',
       credentials: 'include',
@@ -6486,6 +6885,7 @@
       headers: { Accept: input.after ? 'text/vnd.reddit.partial+html, text/html;q=0.9' : 'text/html' },
       signal
     });
+    if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
     if (!response.ok)
       throw Error(
         'Reddit could not load your native ' + input.source + ' profile (HTTP ' + response.status + ').'
@@ -6500,110 +6900,17 @@
       !doc.querySelector('shreddit-feed,shreddit-post,shreddit-profile-comment')
     )
       throw Error('Reddit returned an unexpected native profile page.');
-    return redactNativePage(doc, input.source);
+    const value = redactNativePage(doc, input.source, sort);
+    if (value.after && value.after === input.after)
+      throw Error('Reddit repeated the native profile continuation.');
+    return value;
   }
   async function redactList(input, signal) {
     if (!redaction.username || input.username !== redaction.username)
       throw Error('Confirm your account first.');
     if (!Object.hasOwn(redactSources, input.source) || !redactSources[input.source].includes(input.sort))
       throw Error('Invalid list.');
-    if (input.native === true) return redactNativeList(input, signal);
-    if (
-      input.after != null &&
-      (typeof input.after !== 'string' || !/^t[13]_[a-z0-9]{1,32}$/i.test(input.after))
-    )
-      throw Error('Invalid list cursor.');
-    const url = new URL(
-      '/user/' + encodeURIComponent(redaction.username) + '/' + input.source + '.json',
-      location.origin
-    );
-    for (const [k, v] of Object.entries({
-      sort: input.sort,
-      limit: '100',
-      raw_json: '1',
-      ...(input.sort === 'new' ? {} : { t: 'all' }),
-      ...(input.after ? { after: input.after } : {})
-    }))
-      url.searchParams.set(k, v);
-    const response = await fetch(url.href, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { Accept: 'application/json' },
-      signal
-    });
-    if (!response.ok)
-      throw Error(
-        'Reddit could not list your ' +
-          (input.source === 'overview'
-            ? 'posts and comments'
-            : input.source === 'submitted'
-              ? 'posts'
-              : 'comments') +
-          ' (HTTP ' +
-          response.status +
-          ').'
-      );
-    let data;
-    try {
-      data = JSON.parse(await boundedText(response, 6000000));
-    } catch {
-      throw Error('Reddit returned an unexpected list.');
-    }
-    const listing = data?.data;
-    if (
-      data?.kind !== 'Listing' ||
-      !Array.isArray(listing?.children) ||
-      listing.children.length > 100 ||
-      (listing.after != null && !/^t[13]_[a-z0-9]{1,32}$/i.test(listing.after))
-    )
-      throw Error('Reddit returned an unexpected list.');
-    const items = [];
-    for (const child of listing.children) {
-      const raw = child?.data;
-      if (
-        !raw ||
-        !['t1', 't3'].includes(child.kind) ||
-        typeof raw.id !== 'string' ||
-        !/^[a-z0-9]{1,32}$/i.test(raw.id)
-      )
-        continue;
-      // Your own lists only ever hold your items; anything else is skipped and never becomes writable.
-      if (String(raw.author).toLowerCase() !== redaction.username.toLowerCase()) continue;
-      const kind = child.kind === 't1' ? 'comment' : 'post',
-        fullname = child.kind + '_' + raw.id.toLowerCase(),
-        body = kind === 'comment' ? raw.body : raw.selftext;
-      const item = {
-        fullname,
-        kind,
-        subreddit: typeof raw.subreddit === 'string' ? raw.subreddit : '',
-        created: Number(raw.created_utc) || 0,
-        score: Number(raw.score) || 0,
-        title:
-          kind === 'post' && typeof raw.title === 'string'
-            ? raw.title.slice(0, 300)
-            : typeof raw.link_title === 'string'
-              ? raw.link_title.slice(0, 300)
-              : '',
-        body: typeof body === 'string' ? body.slice(0, 100000) : '',
-        isSelf: kind === 'post' ? raw.is_self === true : undefined,
-        permalink:
-          typeof raw.permalink === 'string' && raw.permalink.startsWith('/')
-            ? raw.permalink.slice(0, 300)
-            : '',
-        deleted: body === '[deleted]' || raw.removed_by_category === 'deleted'
-      };
-      if (redaction.allowed.size < 50000 || redaction.allowed.has(fullname))
-        redaction.allowed.set(fullname, kind);
-      items.push(item);
-    }
-    return {
-      items,
-      after: listing.after || null,
-      hasMore: Boolean(listing.after),
-      scanned: listing.children.length
-    };
+    return redactNativeList(input, signal);
   }
   async function redactItem(input, signal) {
     if (
@@ -6777,10 +7084,20 @@
       author: card.getAttribute('author'),
       title,
       selftext,
-      subreddit: card.getAttribute('subreddit-name'),
+      subreddit:
+        card.getAttribute('subreddit-name') ||
+        (card.getAttribute('subreddit-prefixed-name') || '').replace(/^r\//i, '') ||
+        (card.getAttribute('permalink') || '').match(/^\/r\/([A-Za-z0-9_]{2,21})\//)?.[1] ||
+        '',
       created_utc: created,
       permalink: card.getAttribute('permalink'),
       url: card.getAttribute('content-href'),
+      thumbnail:
+        own(
+          '[slot="thumbnail"] img[src],[slot="post-media-container"] img[src],img[data-testid="post-thumbnail"]'
+        )?.getAttribute('src') ||
+        card.getAttribute('thumbnail') ||
+        '',
       postType: card.getAttribute('post-type'),
       is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')),
       over_18: flag('nsfw') || flag('is-nsfw'),

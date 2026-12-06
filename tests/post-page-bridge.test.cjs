@@ -5665,3 +5665,193 @@ test('a YouTube player held into its post is still its embed’s player: Unmute 
   await y.settle();
   assert.deepEqual(y.state(), [false, 70, true], 'sound on, at its own volume');
 });
+
+test('S07 own-list clears issued cursors on account switch and enforces 429 cooldown', async (t) => {
+  const next = '/svc/shreddit/profiles/profile_upvoted-more-posts/new/?name=Example&after=u2';
+  const card =
+    '<main><shreddit-feed><shreddit-post id="t3_u1" author="Other" subreddit-name="Alpha" post-title="Upvoted" created-timestamp="2023-11-14T22:13:20.000Z" post-type="text" permalink="/r/Alpha/comments/u1/test/" score="5" comment-count="0"><div slot="text-body">Body</div></shreddit-post><faceplate-partial src="' +
+    next.replaceAll('&', '&amp;') +
+    '"></faceplate-partial></shreddit-feed></main>';
+  let rateLimit = false;
+  const s = setup(t, {
+    url: 'https://www.reddit.com/user/Example/search/?rt_list=upvoted',
+    before: (W) => {
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_one"></shreddit-app>';
+    },
+    fetcher: async (href) => {
+      const u = new URL(href);
+      if (u.pathname === '/user/me/')
+        return {
+          ok: true,
+          status: 200,
+          url: 'https://www.reddit.com/user/Example/',
+          headers: new Headers(),
+          text: async () => ''
+        };
+      if (rateLimit)
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '45' }),
+          text: async () => ''
+        };
+      return { ok: true, status: 200, headers: new Headers(), text: async () => card };
+    }
+  });
+  const p1 = await s.send({ action: 'own-list', username: 'Example', list: 'upvoted' });
+  assert.equal(p1.ok, true, p1.error);
+  assert.equal(p1.after, next);
+  // Account switch invalidates previously issued cursors before any fetch.
+  s.W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_two');
+  const callsBefore = s.calls.length;
+  const stale = await s.send({ action: 'own-list', username: 'Example', list: 'upvoted', after: p1.after });
+  assert.equal(stale.ok, false);
+  assert.equal(s.calls.length, callsBefore);
+  // HTTP 429 starts shared cooldown and blocks immediate retries.
+  rateLimit = true;
+  const limited = await s.send({ action: 'own-list', username: 'Example', list: 'upvoted' });
+  assert.equal(limited.ok, false);
+  assert.match(limited.error, /rate limit/i);
+  const callsAfter429 = s.calls.length;
+  const blocked = await s.send({ action: 'own-list', username: 'Example', list: 'upvoted' });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /wait/i);
+  assert.equal(s.calls.length, callsAfter429);
+});
+
+test('S08 redaction reuses live DOM only when sort and t=all match', async (t) => {
+  const html =
+    '<main><shreddit-feed><shreddit-post id="t3_top1" author="Example" post-title="Top post" permalink="/r/Alpha/comments/top1/slug/" created-timestamp="2023-05-02T00:00:00Z" post-type="text" score="42"><div slot="text-body"><p>Top body</p></div></shreddit-post></shreddit-feed></main>';
+  const matching = setup(t, {
+    url: 'https://www.reddit.com/user/Example/submitted/?sort=top&t=all',
+    before: (W) => {
+      W.document.body.innerHTML = html;
+    },
+    fetcher: async (href) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        new URL(href).pathname === '/api/me.json'
+          ? JSON.stringify({ data: { name: 'Example', modhash: 'abcdef1234567890' } })
+          : html
+    })
+  });
+  await matching.send({ action: 'redact-identity' });
+  const reused = await matching.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'submitted',
+    sort: 'top'
+  });
+  assert.equal(reused.ok, true, reused.error);
+  assert.equal(reused.items[0].fullname, 't3_top1');
+  assert.equal(matching.calls.length, 1, 'live DOM reused when sort=top&t=all matches');
+
+  const wrongRange = setup(t, {
+    url: 'https://www.reddit.com/user/Example/submitted/?sort=top&t=week',
+    before: (W) => {
+      W.document.body.innerHTML = html;
+    },
+    fetcher: async (href) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        new URL(href).pathname === '/api/me.json'
+          ? JSON.stringify({ data: { name: 'Example', modhash: 'abcdef1234567890' } })
+          : html
+    })
+  });
+  await wrongRange.send({ action: 'redact-identity' });
+  const fetched = await wrongRange.send({
+    action: 'redact-list',
+    username: 'Example',
+    source: 'submitted',
+    sort: 'top'
+  });
+  assert.equal(fetched.ok, true, fetched.error);
+  assert.equal(wrongRange.calls.length, 2, 't=week page is not reused for t=all discovery');
+  assert.equal(new URL(wrongRange.calls[1][0]).searchParams.get('t'), 'all');
+});
+
+test('S09 mod-status validates unpacking-overflow-menu and unapproved parses shreddit-post items and rejects broken HTML', async (t) => {
+  const s = setup(t, {
+    url: 'https://www.reddit.com/r/Alpha/',
+    before: (W) => {
+      W.document.cookie = 'csrf_token=tok';
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_m1"></shreddit-app>' +
+        '<div data-rt-ui="fake"><shreddit-post-overflow-menu is-moderator=""></shreddit-post-overflow-menu></div>' +
+        '<shreddit-post subreddit-name="Other"><shreddit-post-overflow-menu is-moderator=""></shreddit-post-overflow-menu></shreddit-post>' +
+        '<shreddit-post subreddit-name="Alpha"><unpacking-overflow-menu is-moderator=""></unpacking-overflow-menu></shreddit-post>';
+    },
+    fetcher: async (href) => {
+      const u = new URL(href);
+      if (u.pathname === '/svc/shreddit/graphql')
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              data: {
+                identity: { isModerator: true },
+                subredditInfoByName: { __typename: 'Subreddit', modPermissions: { posts: true } }
+              },
+              errors: []
+            })
+        };
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          '<div slot="mod-queue-feed"><shreddit-post id="t3_mq1" author="Poster" subreddit-name="Alpha" post-title="Queued Post" created-timestamp="2023-11-14T22:13:20.000Z" permalink="/r/Alpha/comments/mq1/slug/" score="2" comment-count="1"></shreddit-post></div>'
+      };
+    }
+  });
+  const fast = await s.send({ action: 'mod-status', subreddit: 'Alpha' });
+  assert.equal(fast.ok, true);
+  assert.equal(fast.moderator, true);
+  assert.equal(s.calls.length, 0, 'unpacking-overflow-menu[is-moderator] confirms mod with 0 requests');
+  // Unapproved still confirms ModPermissions via GQL before reading the mod queue partial.
+  const queue = await s.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(queue.ok, true, queue.error);
+  assert.deepEqual(
+    queue.posts.map((p) => p.id),
+    ['mq1']
+  );
+  assert.deepEqual(
+    s.calls.map((c) => new URL(c[0]).pathname),
+    ['/svc/shreddit/graphql', '/svc/shreddit/mod/queue/Alpha/list']
+  );
+  // Unexpected non-queue HTML never masquerades as an empty queue.
+  const broken = setup(t, {
+    url: 'https://www.reddit.com/r/Alpha/',
+    before: (W) => {
+      W.document.cookie = 'csrf_token=tok';
+      W.document.body.innerHTML =
+        '<shreddit-app user-logged-in="true" logged-in-user-id="t2_m1"></shreddit-app>';
+    },
+    fetcher: async (href) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        new URL(href).pathname === '/svc/shreddit/graphql'
+          ? JSON.stringify({
+              data: {
+                identity: { isModerator: true },
+                subredditInfoByName: { __typename: 'Subreddit', modPermissions: ['ALL'] }
+              },
+              errors: []
+            })
+          : '<html><body>Unexpected error page</body></html>'
+    })
+  });
+  const bad = await broken.send({ action: 'unapproved', subreddit: 'Alpha' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /unexpected moderation queue/i);
+});

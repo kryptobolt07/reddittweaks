@@ -2,30 +2,48 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-const post = {
-  id: 'synthetic',
-  author: 'Writer',
-  subreddit: 'Alpha',
-  title: 'Synthetic post',
-  selftext: 'Synthetic body',
-  created_utc: 1700000000,
-  is_self: true
-};
-const listing = (children, after = null) => ({ kind: 'Listing', data: { children, after } });
 const json = (value) => JSON.stringify(value);
+const postCard = ({
+  id = 'synthetic',
+  author = 'Writer',
+  subreddit = 'Alpha',
+  title = 'Synthetic post',
+  body = 'Synthetic body',
+  created = '2023-11-14T22:13:20.000Z'
+} = {}) =>
+  `<shreddit-post id="t3_${id}" author="${author}" subreddit-name="${subreddit}" post-title="${title}" created-timestamp="${created}" post-type="text" permalink="/r/${subreddit}/comments/${id}/test/" score="5" comment-count="2"><div slot="text-body"><p>${body}</p></div></shreddit-post>`;
+const commentCard = ({
+  id = 'comment',
+  postId = 'synthetic',
+  author = 'Another',
+  subreddit = 'Alpha',
+  body = 'Synthetic comment',
+  created = '2023-11-14T22:13:21.000Z',
+  score = 4
+} = {}) =>
+  `<shreddit-profile-comment comment-id="t1_${id}" href="/r/${subreddit}/comments/${postId}/test/comment/${id}/"><div id="poster-info-t1_${id}"><a href="/user/${author}/">${author}</a></div><faceplate-timeago ts="${created}"></faceplate-timeago><div class="md"><p>${body}</p></div><shreddit-comment-action-row score="${score}" permalink="/r/${subreddit}/comments/${postId}/test/comment/${id}/"></shreddit-comment-action-row></shreddit-profile-comment>`;
+const feedHtml = (cards, next = '') =>
+  '<main><shreddit-feed>' +
+  cards.join('') +
+  (next ? '<faceplate-partial src="' + next.replaceAll('&', '&amp;') + '"></faceplate-partial>' : '') +
+  '</shreddit-feed></main>';
 function setup(
   t,
   {
     url = 'https://www.reddit.com/user/Example/search/?rt_list=saved',
     username = 'Example',
     fetcher,
-    signedIn = true
+    signedIn = true,
+    bodyHtml = ''
   } = {}
 ) {
   const dom = new JSDOM(
-      signedIn
-        ? '<body><shreddit-app user-logged-in="true" logged-in-user-id="t2_example"></shreddit-app></body>'
-        : '<body><shreddit-app user-logged-in="false"></shreddit-app></body>',
+      '<body>' +
+        (signedIn
+          ? '<shreddit-app user-logged-in="true" logged-in-user-id="t2_example"></shreddit-app>'
+          : '<shreddit-app user-logged-in="false"></shreddit-app>') +
+        bodyHtml +
+        '</body>',
       { url, runScripts: 'outside-only' }
     ),
     W = dom.window,
@@ -45,7 +63,7 @@ function setup(
           : 'https://www.reddit.com/login/'
         : url,
       headers: new Headers(),
-      text: async () => (me ? '<html></html>' : json(listing([{ kind: 't3', data: post }])))
+      text: async () => (me ? '<html></html>' : feedHtml([postCard()]))
     };
     return fetcher ? fetcher(new URL(url), options, response) : response;
   };
@@ -68,24 +86,41 @@ function setup(
 }
 for (const list of ['saved', 'hidden', 'upvoted', 'downvoted'])
   test(
-    'own ' + list + ' uses only fixed same-origin cookie-authenticated GET and 100-item cursors',
+    'own ' + list + ' uses native Shreddit HTML page 1 and validated profile_<list>-more-posts continuations',
     async (t) => {
-      const s = setup(t);
-      const result = await s.send({ action: 'own-list', username: 'EXAMPLE', list, after: 't3_cursor' });
-      assert.equal(result.ok, true);
-      assert.equal(result.posts[0].author, 'Writer');
-      assert.equal(result.scanned, 1);
-      assert.equal(result.hasMore, false);
-      assert.equal(result.incomplete, true);
+      const next = '/svc/shreddit/profiles/profile_' + list + '-more-posts/new/?name=Example&after=opaque1';
+      const s = setup(t, {
+        fetcher: (url, options, response) =>
+          url.pathname === '/user/me/'
+            ? response
+            : url.pathname.includes('more-posts')
+              ? { ...response, text: async () => feedHtml([postCard({ id: 'page2', author: 'Second' })]) }
+              : { ...response, text: async () => feedHtml([postCard()], next) }
+      });
+      const page1 = await s.send({ action: 'own-list', username: 'EXAMPLE', list });
+      assert.equal(page1.ok, true, page1.error);
+      assert.equal(page1.posts[0].author, 'Writer');
+      assert.equal(page1.scanned, 1);
+      assert.equal(page1.hasMore, true);
+      assert.equal(page1.after, next);
+      assert.equal(page1.incomplete, true);
+      const page2 = await s.send({ action: 'own-list', username: 'EXAMPLE', list, after: page1.after });
+      assert.equal(page2.ok, true, page2.error);
+      assert.equal(page2.posts[0].id, 'page2');
+      assert.equal(page2.posts[0].author, 'Second');
+      assert.equal(page2.hasMore, false);
       assert.deepEqual(
         s.calls.map((c) => c.url.pathname),
-        ['/user/me/', '/user/Example/' + list + '.json']
+        [
+          '/user/me/',
+          '/user/Example/' + list + '/',
+          '/svc/shreddit/profiles/profile_' + list + '-more-posts/new/'
+        ]
       );
       assert.equal(s.calls[0].options.redirect, 'follow');
-      const url = s.calls[1].url;
-      assert.equal(url.searchParams.get('limit'), '100');
-      assert.equal(url.searchParams.get('raw_json'), '1');
-      assert.equal(url.searchParams.get('after'), 't3_cursor');
+      assert.equal(s.calls[1].options.headers.Accept, 'text/html');
+      assert.match(s.calls[2].options.headers.Accept, /partial/);
+      assert.equal(s.calls[2].url.searchParams.get('after'), 'opaque1');
       for (const call of s.calls.slice(1)) {
         assert.equal(call.url.origin, 'https://www.reddit.com');
         assert.equal(call.options.method, 'GET');
@@ -93,47 +128,84 @@ for (const list of ['saved', 'hidden', 'upvoted', 'downvoted'])
         assert.equal(call.options.redirect, 'error');
         assert.equal(call.options.cache, 'no-store');
       }
-      assert.equal(result.cookie, undefined);
+      assert.equal(page1.cookie, undefined);
     }
   );
 test('Saved bridge normalizes comments and preserves Reddit order without an author restriction', async (t) => {
-  const comment = {
-    id: 'comment',
-    link_id: 't3_synthetic',
-    parent_id: 't3_synthetic',
-    author: 'Another',
-    subreddit: 'Alpha',
-    body: 'Synthetic comment',
-    created_utc: 1700000001
-  };
+  const next = '/svc/shreddit/profiles/profile_saved-more-posts/new/?name=Example&after=c1';
   const s = setup(t, {
     fetcher: async (url, options, response) =>
       url.pathname === '/user/me/'
         ? response
         : {
             ...response,
-            text: async () =>
-              json(
-                listing(
-                  [
-                    { kind: 't1', data: comment },
-                    { kind: 't3', data: post }
-                  ],
-                  't1_comment'
-                )
-              )
+            text: async () => feedHtml([commentCard(), postCard()], next)
           }
   });
   const result = await s.send({ action: 'own-list', username: 'Example', list: 'saved' });
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, result.error);
   assert.deepEqual(
     result.posts.map((p) => p.fullname),
     ['t1_comment', 't3_synthetic']
   );
   assert.equal(result.posts[0].kind, 'comment');
+  assert.equal(result.posts[0].author, 'Another');
   assert.equal(result.posts[0].body, 'Synthetic comment');
-  assert.equal(result.after, 't1_comment');
+  assert.equal(result.after, next);
   assert.equal(result.hasMore, true);
+});
+test('own-list reuses unvirtualized live cards on /user/<me>/<list>/ with zero list fetches', async (t) => {
+  const next = '/svc/shreddit/profiles/profile_saved-more-posts/new/?name=Example&after=live1';
+  const s = setup(t, {
+    url: 'https://www.reddit.com/user/Example/saved/',
+    bodyHtml: feedHtml([postCard({ id: 'live1', title: 'Live saved' }), commentCard({ id: 'lc1' })], next)
+  });
+  const result = await s.send({ action: 'own-list', username: 'Example', list: 'saved' });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(
+    result.posts.map((p) => p.fullname),
+    ['t3_live1', 't1_lc1']
+  );
+  assert.equal(result.after, next);
+  assert.deepEqual(
+    s.calls.map((c) => c.url.pathname),
+    ['/user/me/'],
+    'no network request for page 1 when live unvirtualized cards are present'
+  );
+});
+test('own-list rejects forged, cross-list, wrong-name, and repeated continuations', async (t) => {
+  for (const badNext of [
+    'https://evil.test/svc/shreddit/profiles/profile_saved-more-posts/new/?name=Example&after=x',
+    '/svc/shreddit/profiles/profile_hidden-more-posts/new/?name=Example&after=x',
+    '/svc/shreddit/profiles/profile_saved-more-posts/new/?name=Other&after=x'
+  ]) {
+    const s = setup(t, {
+      fetcher: (url, options, response) =>
+        url.pathname === '/user/me/'
+          ? response
+          : { ...response, text: async () => feedHtml([postCard()], badNext) }
+    });
+    const r = await s.send({ action: 'own-list', username: 'Example', list: 'saved' });
+    assert.equal(r.ok, false, badNext);
+  }
+  const next = '/svc/shreddit/profiles/profile_saved-more-posts/new/?name=Example&after=c1';
+  const s = setup(t, {
+    fetcher: (url, options, response) =>
+      url.pathname === '/user/me/'
+        ? response
+        : { ...response, text: async () => feedHtml([postCard()], next) }
+  });
+  const p1 = await s.send({ action: 'own-list', username: 'Example', list: 'saved' });
+  assert.equal(p1.ok, true);
+  // Cross-list replay rejected with 0 extra fetches.
+  const callsBefore = s.calls.length;
+  const cross = await s.send({ action: 'own-list', username: 'Example', list: 'hidden', after: p1.after });
+  assert.equal(cross.ok, false);
+  assert.equal(s.calls.length, callsBefore);
+  // Repeated cursor from Reddit is rejected.
+  const repeated = await s.send({ action: 'own-list', username: 'Example', list: 'saved', after: p1.after });
+  assert.equal(repeated.ok, false);
+  assert.match(repeated.error, /repeated/);
 });
 test('identity action returns only the authenticated account name', async (t) => {
   const s = setup(t);
@@ -226,25 +298,22 @@ test('signed out and network failures do not become empty successful listings', 
   assert.equal(failed.ok, false);
   assert.match(failed.error, /network failure/);
 });
-for (const data of [
-  { data: { children: [], after: null } },
-  listing([{ kind: 't1', data: { ...post, body: 'comment', link_id: 't3_synthetic' } }]),
-  listing([{ kind: 't3', data: { id: 'broken' } }]),
-  listing([], 'https://other.test'),
-  listing(Array.from({ length: 101 }, () => ({ kind: 't3', data: post })))
+for (const html of [
+  '<html>Login or error page</html>',
+  feedHtml([commentCard()]),
+  feedHtml(['<shreddit-post id="t3_broken"></shreddit-post>']),
+  feedHtml([], '/svc/shreddit/profiles/profile_hidden-more-posts/new/?name=Example&after=empty'),
+  feedHtml(Array.from({ length: 101 }, (_, i) => postCard({ id: 'p' + i })))
 ])
-  test(
-    'malformed list pages are never treated as a complete/empty list: ' + json(data).slice(0, 100),
-    async (t) => {
-      const s = setup(t, {
-        fetcher: (url, options, response) =>
-          url.pathname === '/user/me/' ? response : { ...response, text: async () => json(data) }
-      });
-      const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
-      assert.equal(result.ok, false);
-      assert.equal(result.posts, undefined);
-    }
-  );
+  test('malformed list pages are never treated as a complete/empty list: ' + html.slice(0, 80), async (t) => {
+    const s = setup(t, {
+      fetcher: (url, options, response) =>
+        url.pathname === '/user/me/' ? response : { ...response, text: async () => html }
+    });
+    const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
+    assert.equal(result.ok, false);
+    assert.equal(result.posts, undefined);
+  });
 test('History fetches HTML once and returns only normalized posts, never HTML/scripts', async (t) => {
   const html =
     '<main><shreddit-post id="t3_synthetic" author="Writer" subreddit-name="Alpha" post-title="Synthetic History" created-timestamp="2023-11-14T22:13:20.000Z" post-type="image" content-href="https://example.test/synthetic.jpg" permalink="/r/Alpha/comments/synthetic/test/" nsfw="false" spoiler="false" score="3" comment-count="2"><span slot="text-body">Synthetic body</span><span slot="post-flair">News</span></shreddit-post></main><script>privateState="synthetic-secret"</script>';

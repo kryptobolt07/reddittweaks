@@ -990,7 +990,7 @@
                   source,
                   sort,
                   after,
-                  ...(sort === 'new' ? { native: true } : {})
+                  native: true
                 },
                 { signal }
               );
