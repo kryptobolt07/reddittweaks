@@ -318,6 +318,7 @@
   // Some browsers report history success before Reddit starts its popstate route.
   const NAV_SETTLE_MS = 100;
   const NAV_FAILSAFE_MS = 6000;
+  const NAV_INTENT_MS = 250;
 
   function pathAndSearch(href) {
     if (!href) return '';
@@ -340,8 +341,16 @@
     return true;
   }
 
-  function startTraverseBar(destination) {
-    if (!destination || navBar?.destination === destination || !isTraverseBarEnabled() || !document.documentElement) return;
+  function startTraverseBar(destination, awaiting = false) {
+    if (!destination || !isTraverseBarEnabled() || !document.documentElement) return;
+    if (navBar?.destination === destination) {
+      if (!awaiting && navBar.awaiting) {
+        clearTimeout(navBar.capTimer);
+        navBar.awaiting = false;
+        navBar.capTimer = setTimeout(finishTraverseBar, NAV_FAILSAFE_MS);
+      }
+      return;
+    }
     const outgoing = document.querySelector(`main :is(${NAV_UNITS})`) ||
       document.querySelector('main shreddit-feed') || document.querySelector(NAV_UNITS);
     clearTraverseBar();
@@ -352,9 +361,9 @@
     element.setAttribute('aria-label', 'Loading page');
     document.documentElement.append(element);
     navBar = {
-      element, destination, started: performance.now(),
+      element, destination, awaiting, started: performance.now(),
       outgoing: outgoing ? new WeakRef(outgoing) : null,
-      finishTimer: 0, capTimer: setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
+      finishTimer: 0, capTimer: awaiting ? setTimeout(clearTraverseBar, NAV_INTENT_MS) : setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
     };
   }
 
@@ -368,7 +377,7 @@
 
   function finishTraverseBar() {
     const bar = navBar;
-    if (!bar || bar.finishTimer) return;
+    if (!bar || bar.awaiting || bar.finishTimer) return;
     clearTimeout(bar.capTimer);
     bar.capTimer = 0;
     const finish = () => {
@@ -385,7 +394,20 @@
   // threw them back to the top. A reset after the reader scrolled is undone.
   let navPushAt = 0, userAt = 0, userY = 0;
   const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
+  function showHistoryShortcut(event) {
+    const back = event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft');
+    const forward = event.key === 'BrowserForward' || (event.altKey && event.key === 'ArrowRight');
+    if ((!back && !forward) || !event.isTrusted || event.defaultPrevented || event.repeat || event.ctrlKey || event.shiftKey || event.metaKey) return;
+    const nav = window.navigation;
+    const entry = nav?.currentEntry;
+    if (!entry || !(back ? nav.canGoBack : nav.canGoForward)) return;
+    if (event.composedPath().some(node => node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return;
+    const target = nav.entries()[entry.index + (back ? -1 : 1)];
+    const destination = target?.sameDocument ? pathAndSearch(target.url) : '';
+    if (destination !== pathAndSearch(location.href)) startTraverseBar(destination, true);
+  }
   const onUserInput = event => {
+    if (event.type === 'keydown') showHistoryShortcut(event);
     if (!navPushAt) return;
     if (event.type === 'keydown' && (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))) return;
     userAt = performance.now();
@@ -470,8 +492,8 @@
     if (routeEventsBound) return;
     routeEventsBound = true;
     lastHref = location.href;
-    window.navigation?.addEventListener?.('navigate', onNavStart);
-    window.navigation?.addEventListener?.('currententrychange', onNavEvent);
+    window.navigation?.addEventListener?.('navigate', onNavStart, true);
+    window.navigation?.addEventListener?.('currententrychange', onNavEvent, true);
     window.navigation?.addEventListener?.('navigatesuccess', onNavSuccess);
     window.navigation?.addEventListener?.('navigateerror', onNavError);
     window.addEventListener('popstate', onPopState, true);
@@ -487,8 +509,8 @@
     routeEventsBound = false;
     try {
       if (typeof window !== 'undefined') {
-        window?.navigation?.removeEventListener?.('navigate', onNavStart);
-        window?.navigation?.removeEventListener?.('currententrychange', onNavEvent);
+        window?.navigation?.removeEventListener?.('navigate', onNavStart, true);
+        window?.navigation?.removeEventListener?.('currententrychange', onNavEvent, true);
         window?.navigation?.removeEventListener?.('navigatesuccess', onNavSuccess);
         window?.navigation?.removeEventListener?.('navigateerror', onNavError);
         window?.removeEventListener?.('popstate', onPopState, true);

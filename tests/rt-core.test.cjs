@@ -252,6 +252,10 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   t.after(() => W.close());
   const navBus = new W.EventTarget();
   W.navigation = navBus;
+  let barSeenByRouter = null;
+  navBus.addEventListener('navigate', () => {
+    barSeenByRouter = W.document.querySelector('[data-rt-ui="nav-progress"]');
+  });
   W.eval(coreSource);
 
   const seen = [];
@@ -263,6 +267,7 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   navBus.dispatchEvent(start);
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
   assert.ok(bar, 'the bar is present before the destination commits');
+  assert.equal(barSeenByRouter, bar, 'capture starts the bar before a previously registered page handler');
   assert.match(W.location.pathname, /comments/);
 
   W.history.pushState({}, '', '/r/pics/');

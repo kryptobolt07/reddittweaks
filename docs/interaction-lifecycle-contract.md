@@ -6,6 +6,8 @@ Applies to every feature that injects UI or data into Reddit's pages. Written 20
 
 In the delayed same-document fixture, 0.71.0 and 0.72.1 began fading at about 60–75 ms after a change in the outgoing page. The updated bar was visible by 15 ms in Firefox 161 and phone-width Chromium. It held until the destination arrived about 520 ms later. Firefox was exercised both with the Navigation API and with it disabled in the fixture, including a reused `main` that swaps out an empty feed. Signed-in Chromium Back began showing the bar before the new feed on desktop. At phone width, Back and Forward both showed it before the destination arrived.
 
+For a trusted history shortcut delivered to the page, start feedback from the shortcut when the browser exposes a same-document destination with a different path or query. Its traversal event confirms the same bar. An unconfirmed shortcut expires after 250 ms. The route bus uses capture-phase navigation listeners at document start. The browser toolbar and system gestures reach the page through browser history events. A page can paint a new frame only once the rendering thread yields.
+
 Each feature spec lists which transitions apply (T…) and adds its own. The verify-loop's standing check S9 means: every applicable T-row has a `probe-timeline` run, native vs ours, with the expected sequence written down **before** the run.
 
 ## 1. How Reddit behaves (facts we must design around)
