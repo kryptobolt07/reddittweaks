@@ -112,11 +112,11 @@ test('account rules are checked only for users reached; failures and suspensions
   }));
   const asked = [];
   const accounts = {
-    user_a: { created: 0, commentKarma: 500, postKarma: 0 },
+    user_a: { created: 1600000000, commentKarma: 500, postKarma: 0 },
     user_b: { suspended: true },
     user_c: { created: 1699990000, commentKarma: 500, postKarma: 0 },
     user_d: null,
-    user_e: { created: 0, commentKarma: 5, postKarma: 0 }
+    user_e: { created: 1600000000, commentKarma: 5, postKarma: 0 }
   };
   const seq = [0, 0, 0, 0];
   let s = 0; // all-zero words → reverse-rotation order, deterministic
@@ -152,6 +152,21 @@ test('account rules are checked only for users reached; failures and suspensions
   assert.deepEqual(plain(all.winners.map((w) => w.author)), ['user_a']);
   assert.equal(all.shortBy, 4);
   assert.deepEqual({ ...all.skipped }, { suspended: 1, age: 1, unchecked: 1, commentKarma: 1 });
+  const rules = R.normalizeRules({ minAccountAgeDays: 30, minPostKarma: 1 });
+  assert.equal(
+    R.accountReason({ created: 0, commentKarma: 1, postKarma: 1 }, rules, 1700000000),
+    'unavailable'
+  );
+  assert.equal(
+    R.accountReason({ created: 1600000000, commentKarma: 1, postKarma: null }, rules, 1700000000),
+    'unavailable',
+    'a card without readable karma never passes a karma rule'
+  );
+  assert.equal(
+    R.accountReason({ created: 0, commentKarma: null, postKarma: null }, R.normalizeRules({}), 1700000000),
+    '',
+    'facts no rule asks for are not required'
+  );
 });
 test('results Markdown lists winners with links and states the rules', () => {
   const R = model();
@@ -959,6 +974,20 @@ test('phone ↔ desktop follows the screen: Reddit’s bottom sheet below 640 px
 });
 
 // --- Bridge
+
+// Synthetic Shreddit /svc/shreddit/user-hover-card partial (structure measured 2026-12-03, values invented).
+function hoverCard(
+  name,
+  { id = '', created = '2020-09-13T12:26:40.000Z', post = '5', comment = '10', avatar = '' } = {}
+) {
+  const icon = avatar
+    ? `<a href="/user/${name}/"><span avatar=""><span><img src="${avatar}" alt="u/${name} avatar"></span></span></a>`
+    : '';
+  const chat = id ? `<a href="https://chat.reddit.com/user/t2_${id}">Start Chat</a>` : '';
+  return `<div class="user-hover-card" data-testid="user-hover-card"><div>${icon}<a href="/user/${name}/"><span data-testid="nameplate"><span class="truncate">${name}</span></span></a><span class="truncate">u/${name}</span><time datetime="${created}" data-testid="cake-day">Sep 13, 2020</time></div><div class="flex flex-row"><div class="flex flex-col"><span data-testid="karma-number"> ${post} </span><div>Post karma</div></div><div class="flex flex-col"><span data-testid="karma-number"> ${comment} </span><div>Comment karma</div></div></div>${chat}</div>`;
+}
+const hoverName = (u) =>
+  decodeURIComponent(/^\/svc\/shreddit\/user-hover-card\/([^/]+)$/.exec(u.pathname)?.[1] || '');
 function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', body, html, cookie = '' } = {}) {
   const dom = new JSDOM(html || '<body></body>', { url, runScripts: 'outside-only' }),
     W = dom.window,
@@ -1140,30 +1169,74 @@ test('bridge raffle-tree reports Reddit’s rate limit instead of failing', asyn
   assert.equal(r.rateLimited, true);
   assert.equal(r.retryAfterMs, 12000);
 });
-test('bridge account facts: suspended, missing, invalid names and profile picture', async (t) => {
+test('bridge account facts come from Shreddit’s hover card: suspended, missing, invalid names and profile picture', async (t) => {
+  const suspended = `<div data-testid="user-hover-card"><img src="https://www.redditstatic.com/shreddit/assets/suspended-snoo.png"><p>Account suspended</p></div>`;
   const b = bridge(t, {
-    body: (u) =>
-      u.pathname.includes('Gone')
-        ? { status: 404 }
-        : u.pathname.includes('Banned')
-          ? { data: { is_suspended: true } }
-          : {
-              data: {
-                created_utc: 1600000000,
-                comment_karma: 10,
-                link_karma: 5,
-                icon_img: 'https://styles.redditmedia.com/t5_x/icon.png?width=256&amp;s=abc',
-                snoovatar_img: 'https://i.redd.it/snoovatar/avatars/abc-123.png'
-              }
-            }
+    body: (u) => {
+      const name = hoverName(u);
+      if (name === 'Gone') return { status: 404 };
+      if (name === 'Banned') return { text: suspended };
+      if (name === 'Other') return { text: hoverCard('Someone') };
+      return {
+        text: hoverCard(name, {
+          id: 'abc',
+          post: '1,250',
+          comment: '3,500',
+          avatar: 'https://styles.redditmedia.com/t5_x/styles/profileIcon_abc.png?width=256&amp;s=abc'
+        })
+      };
+    }
   });
   const ok = await b.send({ action: 'raffle-user', username: 'Alice' });
-  assert.deepEqual([ok.created, ok.commentKarma, ok.postKarma], [1600000000, 10, 5]);
-  assert.equal(ok.avatar, 'https://styles.redditmedia.com/t5_x/icon.png?width=256&s=abc');
+  assert.deepEqual([ok.userId, ok.created, ok.commentKarma, ok.postKarma], ['abc', 1600000000, 3500, 1250]);
+  assert.equal(ok.avatar, 'https://styles.redditmedia.com/t5_x/styles/profileIcon_abc.png?width=256&s=abc');
   assert.equal((await b.send({ action: 'raffle-user', username: 'Gone' })).unavailable, true);
   assert.equal((await b.send({ action: 'raffle-user', username: 'Banned' })).suspended, true);
+  assert.equal(
+    (await b.send({ action: 'raffle-user', username: 'Other' })).unavailable,
+    true,
+    'a card for a different account is never used'
+  );
   assert.equal((await b.send({ action: 'raffle-user', username: 'a/b' })).ok, false);
-  assert.equal(b.calls.length, 3);
+  assert.equal(b.calls.length, 4);
+  for (const call of b.calls) {
+    assert.match(call.url.pathname, /^\/svc\/shreddit\/user-hover-card\//);
+    assert.equal(call.options.credentials, 'same-origin');
+  }
+  assert.equal(
+    b.calls.some((c) => c.url.pathname.endsWith('.json')),
+    false,
+    'never reads about.json'
+  );
+});
+
+test('bridge raffle-user reads the account ID from Shreddit GraphQL only when the card has none, and honours 429', async (t) => {
+  let limited = false;
+  const b = bridge(t, {
+    html: '<body><shreddit-app user-logged-in="true" logged-in-user-id="t2_me"></shreddit-app></body>',
+    cookie: 'csrf_token=tok%3D1',
+    body: (u, options) => {
+      if (limited) return { status: 429, headers: { 'retry-after': '30' } };
+      if (u.pathname === '/svc/shreddit/graphql') {
+        const req = JSON.parse(options.body);
+        assert.deepEqual(req, {
+          operation: 'RedditorIdByName',
+          variables: { name: 'Alice' },
+          csrf_token: 'tok=1'
+        });
+        return { data: { redditorInfoByName: { id: 't2_ZZZ' } } };
+      }
+      return { text: hoverCard(hoverName(u)) };
+    }
+  });
+  const ok = await b.send({ action: 'raffle-user', username: 'Alice' });
+  assert.equal(ok.userId, 'zzz');
+  assert.equal(b.calls.length, 2);
+  limited = true;
+  assert.equal((await b.send({ action: 'raffle-user', username: 'Bob' })).ok, false);
+  const before = b.calls.length;
+  assert.equal((await b.send({ action: 'raffle-user', username: 'Carol' })).ok, false);
+  assert.equal(b.calls.length, before, 'the Retry-After cooldown skips further reads');
 });
 
 test('bridge chat actions use Reddit’s chat client, reuse existing chats and only message resolved winners', async (t) => {
@@ -1197,12 +1270,10 @@ test('bridge chat actions use Reddit’s chat client, reuse existing chats and o
   };
   const b = bridge(t, {
     html: '<body><div id="host"></div></body>',
-    body: (u) =>
-      u.pathname.includes('Alice')
-        ? { data: { id: 'aaa', created_utc: 1 } }
-        : u.pathname.includes('Bob')
-          ? { data: { id: 'bbb', created_utc: 1 } }
-          : { data: { id: 'ccc', created_utc: 1 } }
+    body: (u) => {
+      const name = hoverName(u);
+      return { text: hoverCard(name, { id: { Alice: 'aaa', Bob: 'bbb' }[name] || 'ccc' }) };
+    }
   });
   const W = b.window;
   const host = W.document.getElementById('host').attachShadow({ mode: 'open' });
@@ -1281,7 +1352,7 @@ test('bridge chat reports Reddit’s new-chat limit and finds an existing room f
   };
   const b = bridge(t, {
     html: '<body><rs-matrix-client></rs-matrix-client></body>',
-    body: () => ({ data: { id: 'aaa' } })
+    body: (u) => ({ text: hoverCard(hoverName(u), { id: 'aaa' }) })
   });
   b.window.document.querySelector('rs-matrix-client').client = client;
   await b.send({ action: 'raffle-user', username: 'Alice' });
@@ -1293,6 +1364,36 @@ test('bridge chat reports Reddit’s new-chat limit and finds an existing room f
   assert.equal(known.sent, true);
   assert.equal(known.existing, true);
   assert.deepEqual(client.sent, ['!known:reddit.com']);
+});
+
+test('bridge forgets resolved chat recipients when the signed-in Reddit account changes', async (t) => {
+  const client = {
+    getUserId: () => '@t2_me:reddit.com',
+    makeTxnId: () => 't',
+    getRoom: () => ({}),
+    on() {},
+    off() {},
+    async getRoomList() {
+      return { rooms: [{ room_id: '!dm:reddit.com' }] };
+    },
+    async createRoom() {
+      return { room_id: '!new:reddit.com' };
+    },
+    async sendTextMessage() {}
+  };
+  const b = bridge(t, {
+    html: '<body><shreddit-app user-logged-in="true" logged-in-user-id="t2_one"></shreddit-app><rs-matrix-client></rs-matrix-client></body>',
+    body: (u) => ({ text: hoverCard(hoverName(u), { id: 'aaa' }) })
+  });
+  b.window.document.querySelector('rs-matrix-client').client = client;
+  await b.send({ action: 'raffle-user', username: 'Alice' });
+  assert.equal((await b.send({ action: 'chat-send', userId: 'aaa', text: 'Hi' })).sent, true);
+  b.window.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_two');
+  assert.equal(
+    (await b.send({ action: 'chat-send', userId: 'aaa', text: 'Hi' })).ok,
+    false,
+    'a recipient resolved under another account cannot be messaged'
+  );
 });
 
 // --- Public draws on Reddit Raffler (§4b)
@@ -1822,18 +1923,13 @@ test('guest sign-in opens separately and refreshes status on return without draw
   assert.equal(calls.includes('create'), false);
   assert.equal(s.q('.rt-raffle-option-state a'), null);
 });
-test('raffle account avatars use native comment icons or headshots instead of full-body Snoovatars', async (t) => {
+test('raffle account avatars use the hover card headshot instead of full-body Snoovatars', async (t) => {
   const full = 'https://i.redd.it/snoovatar/avatars/abc-123.png',
-    native = 'https://cf.preview.redd.it/snoovatar/avatars/abc-123-headshot.png?width=64&height=64&s=signed';
-  const profiles = {
-    Alice: { icon_img: native, snoovatar_img: full },
-    Bob: { snoovatar_img: full },
-    Carol: {
-      icon_img: 'https://evil.test/avatar.png',
-      snoovatar_img: 'https://preview.redd.it/snoovatar/avatars/abc-123.png'
-    }
-  };
-  const b = bridge(t, { body: (u) => ({ data: profiles[u.pathname.split('/')[2]] }) });
+    native = 'https://styles.redditmedia.com/t5_x/styles/profileIcon_abc.png?width=64&height=64&s=signed';
+  const avatars = { Alice: native, Bob: full, Carol: 'https://evil.test/avatar.png' };
+  const b = bridge(t, {
+    body: (u) => ({ text: hoverCard(hoverName(u), { avatar: avatars[hoverName(u)] }) })
+  });
   assert.equal((await b.send({ action: 'raffle-user', username: 'Alice' })).avatar, native);
   assert.equal(
     (await b.send({ action: 'raffle-user', username: 'Bob' })).avatar,
@@ -2470,30 +2566,7 @@ test('opening Raffle paints a cancellable skeleton before building the rules', a
   assert.ok(!s.calls.some((call) => call.action === 'raffle-thread'), 'opening never scans entrants');
 });
 
-test('bridge raffle-user falls back to user-hover-card when about.json returns 403 or 410, and raffle-ui falls back to raffle-tree on 403', async (t) => {
-  const hoverCard = `<div data-testid="user-hover-card"><a href="/user/Alice/"><span data-testid="nameplate"><span class="truncate">Alice</span></span></a><img alt="u/Alice avatar" src="https://styles.redditmedia.com/t5_x/headshot.png"><time data-testid="cake-day">Nov 14, 2020</time><div data-testid="post-karma">1,250</div><div data-testid="comment-karma">3.5k</div></div>`;
-  const suspendedCard = `<div data-testid="user-hover-card"><img src="https://www.redditstatic.com/shreddit/assets/suspended-snoo.png"><p>Account suspended</p></div>`;
-  const b = bridge(t, {
-    body: (u) => {
-      if (u.pathname.endsWith('/about.json')) return { status: u.pathname.includes('Gone') ? 404 : 403 };
-      if (u.pathname === '/svc/shreddit/user-hover-card/Alice') return { text: hoverCard };
-      if (u.pathname === '/svc/shreddit/user-hover-card/Banned') return { text: suspendedCard };
-      return { status: 404 };
-    }
-  });
-  const ok = await b.send({ action: 'raffle-user', username: 'Alice' });
-  assert.equal(ok.postKarma, 1250);
-  assert.equal(ok.commentKarma, 3500);
-  assert.equal(ok.avatar, 'https://styles.redditmedia.com/t5_x/headshot.png');
-  assert.ok(ok.created > 1600000000);
-  assert.equal((await b.send({ action: 'raffle-user', username: 'Banned' })).suspended, true);
-  assert.equal((await b.send({ action: 'raffle-user', username: 'Gone' })).unavailable, true);
-  assert.equal(
-    b.calls.some((c) => c.url.pathname === '/svc/shreddit/user-hover-card/Gone'),
-    false,
-    '404 keeps direct unavailable result'
-  );
-
+test('raffle-ui falls back to raffle-tree when the thread read returns 403', async (t) => {
   const s = await ui(t, {
     thread: () => {
       throw Error('Reddit could not load the comments (HTTP 403).');

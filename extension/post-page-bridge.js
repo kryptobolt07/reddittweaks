@@ -4344,7 +4344,6 @@
     };
     const postEl = root.querySelector('[data-testid="post-karma"]');
     const commentEl = root.querySelector('[data-testid="comment-karma"]');
-    const totalEl = root.querySelector('[data-testid="karma-number"]');
     if (postEl) postKarma = readCount(postEl);
     if (commentEl) commentKarma = readCount(commentEl);
     const totalEls = [...root.querySelectorAll('[data-testid="karma-number"]')];
@@ -4352,7 +4351,7 @@
     for (const num of root.querySelectorAll('faceplate-number[number],[data-testid="karma-number"]')) {
       const val = readCount(num);
       if (val === null) continue;
-      const block = num.closest('div,li,p,span,dl') || num.parentElement;
+      const block = num.parentElement?.closest('div,li,p,dl') || num.parentElement;
       const label = visibleText(block);
       if (postKarma === null && /\bpost\s+karma\b/i.test(label) && !/\bcomment\s+karma\b/i.test(label))
         postKarma = val;
@@ -4398,7 +4397,7 @@
     const match = visibleText(root).match(dateRe);
     return match ? match[0] : '';
   }
-  function parseBlockedHoverCard(html, expectedUsername) {
+  function parseBlockedHoverCard(html, expectedUsername, { raffle = false } = {}) {
     const doc = parseHtml(html);
     const card = doc.querySelector('[data-testid="user-hover-card"]');
     if (!card) {
@@ -4456,7 +4455,17 @@
     const avatar = extractHoverAvatar(card);
     const { postKarma, commentKarma } = extractKarmaStats(card);
     const cakeDay = extractCakeDay(card);
-    return { blocked: true, profile: { username, displayName, avatar, postKarma, commentKarma, cakeDay } };
+    const profile = { username, displayName, avatar, postKarma, commentKarma, cakeDay };
+    if (!raffle) return { blocked: true, profile };
+    if (!handle) return { blocked: false, reason: 'unavailable' };
+    const realDate = card.querySelector('time[data-testid="cake-day"][datetime]')?.getAttribute('datetime');
+    const created = Date.parse(realDate || '');
+    return {
+      blocked: true,
+      profile,
+      userId: hoverChatId(card),
+      created: Number.isFinite(created) ? Math.floor(created / 1000) : 0
+    };
   }
   function blockedContext(input) {
     const context = route();
@@ -6188,7 +6197,16 @@
   // Messaging raffle winners (docs/raffle-spec.md §B7) through Reddit's own chat client, which Reddit preloads
   // (hidden) on every page: the same calls its composer makes (FINDINGS.md, 2026-11-15). Only accounts this page
   // resolved for a raffle (raffle-user) can be messaged, at most 100 per send; the chat token stays in Reddit's client.
-  const chatRecipients = new Map();
+  const chatRecipients = new Set();
+  let raffleChatOwner;
+  function raffleChatRecipients() {
+    const owner = redditAccountScope();
+    if (raffleChatOwner !== owner) {
+      chatRecipients.clear();
+      raffleChatOwner = owner;
+    }
+    return chatRecipients;
+  }
   function chatClient() {
     const walk = (root, depth = 0) => {
       for (const el of root.querySelectorAll('rs-matrix-client')) if (el.client) return el.client;
@@ -6256,7 +6274,7 @@
     if (
       ['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined) ||
       typeof input.userId !== 'string' ||
-      !chatRecipients.has(input.userId) ||
+      !raffleChatRecipients().has(input.userId) ||
       !chatText(input.text)
     )
       throw Error('Invalid chat request.');
@@ -6299,11 +6317,12 @@
   }
   async function chatGroup(input) {
     const ids = Array.isArray(input.userIds) ? [...new Set(input.userIds)] : [];
+    const recipients = raffleChatRecipients();
     if (
       ['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined) ||
       !ids.length ||
       ids.length > 100 ||
-      !ids.every((id) => typeof id === 'string' && chatRecipients.has(id)) ||
+      !ids.every((id) => typeof id === 'string' && recipients.has(id)) ||
       !chatText(input.text) ||
       typeof input.name !== 'string' ||
       input.name.length > 64
@@ -6343,69 +6362,79 @@
     }
     return { sent: true, roomId, failedInvites };
   }
+  function redditorId(fullname) {
+    return typeof fullname === 'string'
+      ? /^t2_([a-z0-9]{1,13})$/i.exec(fullname)?.[1]?.toLowerCase() || ''
+      : '';
+  }
+
+  function hoverChatId(card) {
+    const ids = new Set();
+    for (const anchor of card.querySelectorAll('a[href^="https://chat.reddit.com/user/"]')) {
+      const id = /^https:\/\/chat\.reddit\.com\/user\/(t2_[a-z0-9]{1,13})\/?$/i.exec(
+        anchor.getAttribute('href')
+      )?.[1];
+      if (id) ids.add(redditorId(id));
+    }
+    for (const tracker of card.querySelectorAll('[data-faceplate-tracking-context]')) {
+      const raw = tracker.getAttribute('data-faceplate-tracking-context');
+      if (!raw || raw.length > 4096) continue;
+      try {
+        const id = redditorId(JSON.parse(raw).target_user?.id);
+        if (id) ids.add(id);
+      } catch {}
+    }
+    return ids.size === 1 ? ids.values().next().value : '';
+  }
+
   async function raffleUser(input, signal) {
     if (!M.validateUsername(input.username)) throw Error('Invalid username.');
-    const response = await fetch(
-      new URL('/user/' + encodeURIComponent(input.username) + '/about.json?raw_json=1', location.origin).href,
-      {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-        redirect: 'error',
-        headers: { Accept: 'application/json' },
-        signal
-      }
-    );
-    if (response.status === 404) return { unavailable: true };
-    if (response.status === 403 || response.status === 410) {
-      // Fall back to Shreddit's first-party hover card partial when legacy about.json is refused/sunset.
-      const hoverUrl = new URL(
-        '/svc/shreddit/user-hover-card/' + encodeURIComponent(input.username),
-        location.origin
-      ).href;
-      const hoverRes = await fetch(hoverUrl, {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-        redirect: 'error',
-        headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' },
-        signal
-      });
-      if (hoverRes.status === 404 || hoverRes.status === 403 || hoverRes.status === 410)
-        return { unavailable: true };
-      if (!hoverRes.ok)
-        throw Error('Reddit could not load u/' + input.username + ' (HTTP ' + hoverRes.status + ').');
-      const parsed = parseBlockedHoverCard(await boundedText(hoverRes), input.username);
-      if (!parsed.blocked) return parsed.reason === 'suspended' ? { suspended: true } : { unavailable: true };
-      const profile = parsed.profile,
-        createdMs = profile.cakeDay ? Date.parse(profile.cakeDay) : NaN;
-      return {
-        userId: '',
-        created: Number.isFinite(createdMs) ? Math.floor(createdMs / 1000) : 0,
-        commentKarma: Number(profile.commentKarma) || 0,
-        postKarma: Number(profile.postKarma) || 0,
-        avatar: profile.avatar || ''
-      };
-    }
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const account = redditAccountScope();
+    const hoverUrl = new URL(
+      '/svc/shreddit/user-hover-card/' + encodeURIComponent(input.username),
+      location.origin
+    ).href;
+    const response = await fetch(hoverUrl, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' },
+      signal
+    });
+    if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
+    if ([403, 404, 410].includes(response.status)) return { unavailable: true };
     if (!response.ok)
       throw Error('Reddit could not load u/' + input.username + ' (HTTP ' + response.status + ').');
-    let data;
-    try {
-      data = JSON.parse(await boundedText(response))?.data;
-    } catch {
-      throw Error('Reddit returned an unexpected profile.');
+    const parsed = parseBlockedHoverCard(await boundedText(response, 160000), input.username, {
+      raffle: true
+    });
+    if (!parsed.blocked) return parsed.reason === 'suspended' ? { suspended: true } : { unavailable: true };
+
+    let userId = parsed.userId;
+    if (!userId && account.startsWith('true:')) {
+      try {
+        const identity = await shredditGraphql('RedditorIdByName', { name: input.username }, signal);
+        if (identity && !redditRateLimited(identity) && identity.ok) {
+          const data = JSON.parse(await boundedText(identity, 64000)).data;
+          userId = redditorId(data?.redditorInfoByName?.id);
+        }
+      } catch {}
     }
-    if (!data || data.is_suspended === true) return { suspended: true };
-    const userId =
-      typeof data.id === 'string' && /^[a-z0-9]{1,13}$/i.test(data.id) ? data.id.toLowerCase() : '';
-    if (userId) chatRecipients.set(userId, input.username);
-    const commentAvatar = (value) => safeAvatar(headshotOf(String(value || '').replace(/&amp;/g, '&')));
+    if (signal.aborted || account !== redditAccountScope())
+      throw Error('Reddit account changed. Please retry.');
+    if (userId) {
+      const recipients = raffleChatRecipients();
+      recipients.delete(userId);
+      recipients.add(userId);
+      if (recipients.size > 25000) recipients.delete(recipients.values().next().value);
+    }
     return {
       userId,
-      created: Number(data.created_utc) || 0,
-      commentKarma: Number(data.comment_karma) || 0,
-      postKarma: Number(data.link_karma) || 0,
-      avatar: commentAvatar(data.icon_img) || commentAvatar(data.snoovatar_img)
+      created: parsed.created,
+      commentKarma: parsed.profile.commentKarma,
+      postKarma: parsed.profile.postKarma,
+      avatar: parsed.profile.avatar || ''
     };
   }
   // Redaction (docs/redaction-spec.md): writes only to items this page read from the signed-in account's own lists.
@@ -6790,55 +6819,56 @@
     redaction.dirty = true;
     return { written: true };
   }
+  function redditAccountScope() {
+    const app = document.querySelector('shreddit-app');
+    return (app?.getAttribute('user-logged-in') || '') + ':' + (app?.getAttribute('logged-in-user-id') || '');
+  }
+
+  function redditRateLimited(response) {
+    if (response.status !== 429) return false;
+    const retry = Number(response.headers.get('retry-after'));
+    cooldown = Math.max(
+      cooldown,
+      Date.now() + Math.max(1000, Math.min(3600000, (retry > 0 ? retry : 60) * 1000))
+    );
+    return true;
+  }
+
+  async function shredditGraphql(operation, variables, signal) {
+    if (signal.aborted || Date.now() < cooldown) return null;
+    let csrfToken;
+    try {
+      csrfToken = decodeURIComponent(document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1] || '');
+    } catch {
+      return null;
+    }
+    if (!csrfToken) return null;
+    return fetch(new URL('/svc/shreddit/graphql', location.origin).href, {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation, variables, csrf_token: csrfToken }),
+      signal
+    });
+  }
+
   async function subredditState(input, signal) {
     const name = typeof input.name === 'string' ? input.name.toLowerCase() : '';
     const current = () =>
       /^\/r\/([a-z0-9_]{2,21})\/search\/?$/i.exec(location.pathname)?.[1]?.toLowerCase() === name;
     if (!name || !current() || Date.now() < cooldown) return {};
 
-    const accountScope = () => {
-      const app = document.querySelector('shreddit-app');
-      return (
-        (app?.getAttribute('user-logged-in') || '') + ':' + (app?.getAttribute('logged-in-user-id') || '')
-      );
-    };
-    const account = accountScope();
-    const stillCurrent = () => !signal.aborted && current() && accountScope() === account;
-
-    const limited = (response) => {
-      if (response.status !== 429) return false;
-      const retry = Number(response.headers.get('retry-after'));
-      cooldown = Math.max(
-        cooldown,
-        Date.now() + Math.max(1000, Math.min(3600000, (retry > 0 ? retry : 60) * 1000))
-      );
-      return true;
-    };
+    const account = redditAccountScope();
+    const stillCurrent = () => !signal.aborted && current() && redditAccountScope() === account;
 
     if (account.startsWith('true:')) {
-      let csrfToken;
-      try {
-        csrfToken = decodeURIComponent(document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1] || '');
-      } catch {}
-      if (csrfToken) {
-        const response = await fetch(new URL('/svc/shreddit/graphql', location.origin).href, {
-          method: 'POST',
-          credentials: 'same-origin',
-          redirect: 'error',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            operation: 'SubredditByName',
-            variables: { name },
-            csrf_token: csrfToken
-          }),
-          signal
-        });
-        if (limited(response) || response.status >= 500 || !stillCurrent()) return {};
-        if (response.ok) {
-          const sub = JSON.parse(await boundedText(response, 64000)).data?.subredditInfoByName;
-          if (sub?.__typename === 'Subreddit' && sub.prefixedName?.toLowerCase() === 'r/' + name)
-            return stillCurrent() ? { live: true } : {};
-        }
+      const response = await shredditGraphql('SubredditByName', { name }, signal);
+      if (response && (redditRateLimited(response) || response.status >= 500 || !stillCurrent())) return {};
+      if (response?.ok) {
+        const sub = JSON.parse(await boundedText(response, 64000)).data?.subredditInfoByName;
+        if (sub?.__typename === 'Subreddit' && sub.prefixedName?.toLowerCase() === 'r/' + name)
+          return stillCurrent() ? { live: true } : {};
       }
     }
 
@@ -6849,7 +6879,7 @@
       headers: { Accept: 'text/html' },
       signal
     });
-    if (limited(response) || !response.ok || !stillCurrent()) return {};
+    if (redditRateLimited(response) || !response.ok || !stillCurrent()) return {};
     const page = parseHtml(await boundedText(response));
     if (!stillCurrent()) return {};
     const guard = [...page.querySelectorAll('guard-community-modal[subredditname]')].find(

@@ -2448,7 +2448,7 @@
       avatar.append(img);
       return avatar;
     }
-    /* Each winner's account (about.json, one read per winner and dialog, shared with account checks): the picture, and
+    /* Each winner's account (Shreddit hover card, one read per winner and dialog, shared with account checks): the picture, and
        for a private draw the age and karma line. A public draw already has those facts from Reddit Raffler. */
     async fillAccounts(winners) {
       const state = this.dialog;

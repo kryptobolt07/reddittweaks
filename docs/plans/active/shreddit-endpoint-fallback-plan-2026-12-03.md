@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `in-progress` (subreddit archive migration verified)
-- **Progress:** `1 / 11` items complete
+- **Status:** `in-progress` (subreddit archive and raffle account reads migrated)
+- **Progress:** `2 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -74,16 +74,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
     - When `infoBlockedUntil > Date.now()` (or on first `403`/`410` — and default to Shreddit when `info` fails once), resolve `kind === 'comment'` via `GET /svc/shreddit/comment/t1_<id>` (extracting `id`, `fullname`, `author`, `parentId` from `parentid`, `linkId` from `postid`, `permalink`, `created_utc` from `created`, `score`, `body`) and `kind === 'post'` via `GET /svc/shreddit/partial-feed-post/t3_<id>` (extracting normalized post + `moderation-verdict` / `nsfw` / `spoiler`).
     - Bound concurrency to 3, deduplicate in-flight IDs, and cache results in a bounded LRU (max 200 entries, 5 min TTL) so repeated reply-context lookups don't re-fetch the same parent comment.
 
-- [ ] **S03 `[HIGH]` — Close all 3 parity gaps in `raffleUser` (`/svc/shreddit/user-hover-card/<name>`)**
-  - **Files:** `extension/post-page-bridge.js` (`raffleUser:2725-2752`, `parseBlockedHoverCard:2033-2063`).
-  - **Gaps proven live (`run1.json`, `run2.json`):**
-    1. `userId` was hardcoded `''` → broke `chatRecipients.set(userId, username)` (messaging/group-chatting raffle winners).
-    2. `cakeDay` parsed fuzzy text instead of exact `<time datetime="2005-06-06T00:00:00.000Z" data-testid="cake-day">`.
-    3. Re-attempted `/user/<name>/about.json` on every candidate even after `403`/`410`.
-  - **Changes:**
-    - Extract `userId` (`t2_...` stripped to base36 ID) from `data-faceplate-tracking-context` (`target_user.id`) or `a[href*="chat.reddit.com/user/t2_"]` (and fallback to `shredditGql('RedditorIdByName', { name })` only if hover-card omits it), populating `chatRecipients.set(userId, input.username)` identically to `about.json`.
-    - Parse `<time data-testid="cake-day" datetime="...">` first before text fallback, and parse exact integer values from `<span data-testid="karma-number">` (strip commas).
-    - Pin `preferHoverUser = true` for 24h after the first `403`/`410` so multi-winner raffles skip dead `about.json` requests.
+- [x] **S03** Replace `raffleUser`'s `/user/<name>/about.json` read with Shreddit's user hover card.
+  - The hover card is the only source; `about.json` is never requested, so no latch is needed. The card's `/user/<name>/` link must match the requested name.
+  - Exact creation time comes from `time[data-testid=cake-day][datetime]`; exact karma from each `[data-testid=karma-number]` and its label. The chat ID comes from the `chat.reddit.com/user/t2_<id>` link or `target_user.id` tracking context when exactly one is present, else `RedditorIdByName` (signed in only).
+  - Account rules treat a missing creation date or karma as unavailable rather than passing. Resolved chat recipients are cleared on account change and capped at 25,000. HTTP 429 sets the shared Retry-After cooldown.
+  - *Verified 2026-12-06:* synthetic hover-card fixtures for facts, mismatched cards, suspension, 404, GraphQL ID fallback, 429 cooldown, account change and avatars. Not yet re-checked live; markup matches the 2026-12-03 capture.
 
 - [ ] **S04 `[HIGH]` — Close embed-still parity gaps in `video-control.js` (`readPostStills`) & `visual-search.js` (`postStill`)**
   - **Files:** `extension/video-control.js` (`partialPostStills:146-185`), `extension/visual-search.js` (`postStill:347-370`).

@@ -160,10 +160,16 @@
     return word[0];
   }
 
-  // Account rule check from /user/<name>/about.json facts. Unknown accounts never pass.
+  // Account rule check from verified native account facts. Unknown accounts never pass.
   function accountReason(account, rules, now = Date.now() / 1000) {
     if (!account || account.unavailable) return 'unavailable';
     if (account.suspended) return 'suspended';
+    if (rules.minAccountAgeDays && !(Number(account.created) > 0)) return 'unavailable';
+    if (
+      ((rules.minCommentKarma || rules.minTotalKarma) && account.commentKarma == null) ||
+      ((rules.minPostKarma || rules.minTotalKarma) && account.postKarma == null)
+    )
+      return 'unavailable';
     if (rules.minAccountAgeDays && (now - Number(account.created)) / 86400 < rules.minAccountAgeDays)
       return 'age';
     if (Number(account.commentKarma) < rules.minCommentKarma) return 'commentKarma';

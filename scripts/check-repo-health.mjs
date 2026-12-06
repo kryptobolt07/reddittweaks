@@ -42,7 +42,7 @@ export const PERMISSION_PRIVACY_KEYWORDS = Object.freeze({
 // Do NOT add new files or increase counts; migrate callers to live DOM or /svc/shreddit/* instead.
 export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
   'account-switcher.js': 1,   // /api/me.json fallback
-  'post-page-bridge.js': 14,  // legacy info/me/user/mod/comments/search/redaction endpoints
+  'post-page-bridge.js': 13,  // legacy info/me/user/mod/comments/search/redaction endpoints
   'video-control.js': 1,      // /comments/<id>.json fallback still lookup
   'visual-search.js': 1,      // /comments/<id>.json fallback media lookup
 });
