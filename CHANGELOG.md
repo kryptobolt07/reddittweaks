@@ -1,3 +1,12 @@
+# 0.72.5 preview
+
+- **Profiles.** Filters → Sort → Top opens its own panel with Reddit’s time choices. View Profile initializes Removed on the signed-in account’s profile without a reload.
+- **Profile navigation.** Keep Reddit’s own loader available while the profile arrives. A stalled, blank profile shows a loading halo and retries the current address once.
+- **Removed comments.** Show moderator removal notices immediately. Share stays usable when the archive has no text, and archive misses leave no recovery placeholder.
+- **Account menu.** Skip feed mutations and avoid cloning the portrait when building the Switch accounts row. The menu keeps its existing layout and controls.
+- **Patch increment.** Fixes existing profile navigation, filters, and comment recovery behavior.
+- **Verification.** All 2,956 tests passed. Signed-in desktop and phone Chrome confirmed Removed and the Top range drill-in. An offline Brave fixture confirmed archive-miss Share and the blank-profile retry. Both browser packages verified, and Firefox lint passed. Live Brave drawer latency was not measured.
+
 # 0.72.4 preview
 
 - **Popup layout.** Restores the original desktop and phone appearance. Home can paint while the deferred scripts, settings and account data load.

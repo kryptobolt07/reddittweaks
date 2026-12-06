@@ -1,5 +1,3 @@
 # Active Plans
 
-| Plan | Status | Progress |
-|---|---|---|
-| [Profile and removed-comment fixes](active/profile-and-comment-fixes.md) | in progress | 3 / 4 |
+Register new coordinated work here while it is active.
