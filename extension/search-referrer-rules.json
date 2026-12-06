@@ -15,15 +15,9 @@
     "condition": {
       "regexFilter": "^https://(www\\.|new\\.|sh\\.)?reddit\\.com/svc/shreddit/search/\\?([^#]*&)?rt_public_search=1(&|$)",
       "isUrlFilterCaseSensitive": true,
-      "initiatorDomains": [
-        "reddit.com"
-      ],
-      "requestMethods": [
-        "get"
-      ],
-      "resourceTypes": [
-        "xmlhttprequest"
-      ]
+      "initiatorDomains": ["reddit.com"],
+      "requestMethods": ["get"],
+      "resourceTypes": ["xmlhttprequest"]
     }
   }
 ]

@@ -15,16 +15,9 @@
     "condition": {
       "regexFilter": "^https://www\\.redditraffler\\.com/api/raffles/new$",
       "isUrlFilterCaseSensitive": true,
-      "excludedInitiatorDomains": [
-        "redditraffler.com"
-      ],
-      "requestMethods": [
-        "post"
-      ],
-      "resourceTypes": [
-        "xmlhttprequest",
-        "other"
-      ]
+      "excludedInitiatorDomains": ["redditraffler.com"],
+      "requestMethods": ["post"],
+      "resourceTypes": ["xmlhttprequest", "other"]
     }
   }
 ]

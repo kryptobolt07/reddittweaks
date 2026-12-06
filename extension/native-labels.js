@@ -1,278 +1,482 @@
 /* Presentation only. Stable room/sender bindings come from the native client. */
 (() => {
-  if(globalThis.window?.credentialless===true)return;
+  if (globalThis.window?.credentialless === true) return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
-  const safeSvgParts=new Map();
-  function appendSvgParts(target,markup){
-    if(typeof markup!=='string' || markup.length>20000)return;
-    let parts=safeSvgParts.get(markup);
-    if(!parts){
-      const parsed=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">'+markup+'</svg>','image/svg+xml');if(parsed.querySelector('parsererror'))return;
-      const shapes=new Set(['path','circle','rect','ellipse','line','polyline','polygon']),numbers=new Set(['x','y','x1','x2','y1','y2','cx','cy','r','rx','ry','width','height','stroke-width','opacity']);parts=[];
-      for(const source of parsed.documentElement.children){if(!shapes.has(source.localName))continue;const attrs=[];
-        for(const {name,value} of source.attributes){const safe=name==='d'?/^[MmZzLlHhVvCcSsQqTtAaEe0-9.,+\-\s]+$/.test(value):name==='points'?/^[0-9eE.,+\-\s]+$/.test(value):numbers.has(name)?/^[+\-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+\-]?\d+)?$/.test(value):['fill','stroke'].includes(name)?/^(?:none|currentColor|#[0-9a-f]{3,8})$/i.test(value):['fill-rule','clip-rule'].includes(name)?/^(?:nonzero|evenodd)$/.test(value):name==='stroke-linecap'?/^(?:butt|round|square)$/.test(value):name==='stroke-linejoin'?/^(?:miter|round|bevel)$/.test(value):false;if(safe)attrs.push([name,value]);}
-        parts.push([source.localName,attrs]);
+  const safeSvgParts = new Map();
+  function appendSvgParts(target, markup) {
+    if (typeof markup !== 'string' || markup.length > 20000) return;
+    let parts = safeSvgParts.get(markup);
+    if (!parts) {
+      const parsed = new DOMParser().parseFromString(
+        '<svg xmlns="http://www.w3.org/2000/svg">' + markup + '</svg>',
+        'image/svg+xml'
+      );
+      if (parsed.querySelector('parsererror')) return;
+      const shapes = new Set(['path', 'circle', 'rect', 'ellipse', 'line', 'polyline', 'polygon']),
+        numbers = new Set([
+          'x',
+          'y',
+          'x1',
+          'x2',
+          'y1',
+          'y2',
+          'cx',
+          'cy',
+          'r',
+          'rx',
+          'ry',
+          'width',
+          'height',
+          'stroke-width',
+          'opacity'
+        ]);
+      parts = [];
+      for (const source of parsed.documentElement.children) {
+        if (!shapes.has(source.localName)) continue;
+        const attrs = [];
+        for (const { name, value } of source.attributes) {
+          const safe =
+            name === 'd'
+              ? /^[MmZzLlHhVvCcSsQqTtAaEe0-9.,+\-\s]+$/.test(value)
+              : name === 'points'
+                ? /^[0-9eE.,+\-\s]+$/.test(value)
+                : numbers.has(name)
+                  ? /^[+\-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+\-]?\d+)?$/.test(value)
+                  : ['fill', 'stroke'].includes(name)
+                    ? /^(?:none|currentColor|#[0-9a-f]{3,8})$/i.test(value)
+                    : ['fill-rule', 'clip-rule'].includes(name)
+                      ? /^(?:nonzero|evenodd)$/.test(value)
+                      : name === 'stroke-linecap'
+                        ? /^(?:butt|round|square)$/.test(value)
+                        : name === 'stroke-linejoin'
+                          ? /^(?:miter|round|bevel)$/.test(value)
+                          : false;
+          if (safe) attrs.push([name, value]);
+        }
+        parts.push([source.localName, attrs]);
       }
-      if(safeSvgParts.size>=64)safeSvgParts.delete(safeSvgParts.keys().next().value);safeSvgParts.set(markup,parts);
+      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value);
+      safeSvgParts.set(markup, parts);
     }
-    for(const [tag,attrs] of parts){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [name,value] of attrs)node.setAttribute(name,value);target.append(node);}
+    for (const [tag, attrs] of parts) {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of attrs) node.setAttribute(name, value);
+      target.append(node);
+    }
   }
-  const A=RCSAdapter;
-  const scopes=new Map(),pending=new Set(),classificationScopes=new Map();
-  const {row,room,header,introduction,message}=A.selectors;
-  const units=[row,room,header,introduction,message].join(', ');
-  const chatShell='rs-app, reddit-chat-host, #resizable, '+A.selectors.list;
-  let refreshAll=true, directoryDirty=true, rootsSeen=new WeakSet(), boundPayload='', identities=null, wasActive=false;
+  const A = RCSAdapter;
+  const scopes = new Map(),
+    pending = new Set(),
+    classificationScopes = new Map();
+  const { row, room, header, introduction, message } = A.selectors;
+  const units = [row, room, header, introduction, message].join(', ');
+  const chatShell = 'rs-app, reddit-chat-host, #resizable, ' + A.selectors.list;
+  let refreshAll = true,
+    directoryDirty = true,
+    rootsSeen = new WeakSet(),
+    boundPayload = '',
+    identities = null,
+    wasActive = false;
   let requestedOwner, requestedRestoring;
   function scoped(scope) {
-    let state=scopes.get(scope);
-    if(!state){state={text:new Map(),attributes:new Map(),badge:null};scopes.set(scope,state);}
+    let state = scopes.get(scope);
+    if (!state) {
+      state = { text: new Map(), attributes: new Map(), badge: null };
+      scopes.set(scope, state);
+    }
     return state;
   }
-  let generation=0,inFlight=null;
-  const placeholders=new Set(['[deleted]','Someone']);
-  const previewSelector='.last-message,.preview,[data-testid="last-message"]',iconSize=14;
-  const svgNS='http://www.w3.org/2000/svg';
+  let generation = 0,
+    inFlight = null;
+  const placeholders = new Set(['[deleted]', 'Someone']);
+  const previewSelector = '.last-message,.preview,[data-testid="last-message"]',
+    iconSize = 14;
+  const svgNS = 'http://www.w3.org/2000/svg';
   // Deleted, banned or merely unavailable: one compact, labelled icon. Wording and glyphs live in the directory model.
   function describe(person) {
-    return globalThis.RCSDirectoryModel?.accountMarker?.(person.accountState,person.historicalName) ||
-      {kind:'unavailable',label:'Unavailable account',title:'Unavailable account · Retained username',path:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 12-7m1 3 5 5m0-5-5 5"/>'};
+    return (
+      globalThis.RCSDirectoryModel?.accountMarker?.(person.accountState, person.historicalName) || {
+        kind: 'unavailable',
+        label: 'Unavailable account',
+        title: 'Unavailable account · Retained username',
+        path: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 12-7m1 3 5 5m0-5-5 5"/>'
+      }
+    );
   }
   function buildBadge(person) {
-    const marker=describe(person),badge=document.createElement('span');
-    badge.setAttribute('data-rcs-ui','identity-status');badge.dataset.kind=marker.kind;badge.setAttribute('role','img');
-    badge.setAttribute('aria-label',marker.label);badge.title=marker.title;
-    const icon=document.createElementNS(svgNS,'svg');
-    for(const [key,value]of Object.entries({viewBox:'0 0 24 24',width:iconSize,height:iconSize,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))icon.setAttribute(key,value);
-    appendSvgParts(icon,marker.path);badge.append(icon);
-    badge.style.cssText='display:inline-flex;align-items:center;justify-content:center;flex:none;width:'+iconSize+'px;height:'+iconSize+'px;color:var(--color-neutral-content-weak,#829198);line-height:0;';
+    const marker = describe(person),
+      badge = document.createElement('span');
+    badge.setAttribute('data-rcs-ui', 'identity-status');
+    badge.dataset.kind = marker.kind;
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', marker.label);
+    badge.title = marker.title;
+    const icon = document.createElementNS(svgNS, 'svg');
+    for (const [key, value] of Object.entries({
+      viewBox: '0 0 24 24',
+      width: iconSize,
+      height: iconSize,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.8,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    }))
+      icon.setAttribute(key, value);
+    appendSvgParts(icon, marker.path);
+    badge.append(icon);
+    badge.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;flex:none;width:' +
+      iconSize +
+      'px;height:' +
+      iconSize +
+      'px;color:var(--color-neutral-content-weak,#829198);line-height:0;';
     return badge;
   }
   // The icon lives on the row's meta line, right-aligned. In a flex line it is one more item that pushes itself to
   // the end; otherwise it floats over the row's right edge, leaving the row's own box (and its height) untouched.
-  function placeInRow(scope,badge,person) {
-    const preview=A.query(previewSelector,scope),line=preview?.parentElement,flex=line && /flex/.test(getComputedStyle(line).display);
-    if(flex) {
-      badge.style.marginInlineStart='auto';badge.style.position='';badge.style.top=badge.style.insetInlineEnd='';
-      if(preview.nextSibling!==badge)preview.after(badge);return;
+  function placeInRow(scope, badge, person) {
+    const preview = A.query(previewSelector, scope),
+      line = preview?.parentElement,
+      flex = line && /flex/.test(getComputedStyle(line).display);
+    if (flex) {
+      badge.style.marginInlineStart = 'auto';
+      badge.style.position = '';
+      badge.style.top = badge.style.insetInlineEnd = '';
+      if (preview.nextSibling !== badge) preview.after(badge);
+      return;
     }
-    const frame=A.query('.container,a',scope) || scope,anchor=preview || A.query(A.selectors.name,scope) || frame;
-    if(getComputedStyle(frame).position==='static')setAttribute(scope,frame,'style',(frame.getAttribute('style') || '')+';position:relative;');
-    const box=anchor.getBoundingClientRect(),outer=frame.getBoundingClientRect();
-    badge.style.position='absolute';badge.style.insetInlineEnd='12px';badge.style.margin='0';
-    badge.style.top=Math.max(0,Math.round(box.top-outer.top+(box.height-iconSize)/2))+'px';
+    const frame = A.query('.container,a', scope) || scope,
+      anchor = preview || A.query(A.selectors.name, scope) || frame;
+    if (getComputedStyle(frame).position === 'static')
+      setAttribute(scope, frame, 'style', (frame.getAttribute('style') || '') + ';position:relative;');
+    const box = anchor.getBoundingClientRect(),
+      outer = frame.getBoundingClientRect();
+    badge.style.position = 'absolute';
+    badge.style.insetInlineEnd = '12px';
+    badge.style.margin = '0';
+    badge.style.top = Math.max(0, Math.round(box.top - outer.top + (box.height - iconSize) / 2)) + 'px';
     // Keep the preview's text clear of the icon without changing its box.
-    if(preview && !patchedPadding(scope,preview))setAttribute(scope,preview,'style',(preview.getAttribute('style') || '')+';padding-inline-end:'+(iconSize+16)+'px;box-sizing:border-box;');
-    if(badge.parentNode!==frame)frame.append(badge);
+    if (preview && !patchedPadding(scope, preview))
+      setAttribute(
+        scope,
+        preview,
+        'style',
+        (preview.getAttribute('style') || '') +
+          ';padding-inline-end:' +
+          (iconSize + 16) +
+          'px;box-sizing:border-box;'
+      );
+    if (badge.parentNode !== frame) frame.append(badge);
   }
-  const patchedPadding=(scope,node)=>scopes.get(scope)?.attributes.get(node)?.has('style');
+  const patchedPadding = (scope, node) => scopes.get(scope)?.attributes.get(node)?.has('style');
   function restore(patch) {
-    if(patch.node.data===patch.replacement)patch.node.data=patch.original;
+    if (patch.node.data === patch.replacement) patch.node.data = patch.original;
   }
-  function restoreAttribute(target,key,patch) {
-    if(target.getAttribute(key)!==patch.replacement)return;
-    if(patch.original===null)target.removeAttribute(key);
-    else target.setAttribute(key,patch.original);
+  function restoreAttribute(target, key, patch) {
+    if (target.getAttribute(key) !== patch.replacement) return;
+    if (patch.original === null) target.removeAttribute(key);
+    else target.setAttribute(key, patch.original);
   }
   function restoreScope(scope) {
-    const state=scopes.get(scope);
-    if(!state)return;
-    for(const patch of state.text.values())restore(patch);
-    for(const [target,attrs] of state.attributes)for(const [key,patch] of attrs)restoreAttribute(target,key,patch);
+    const state = scopes.get(scope);
+    if (!state) return;
+    for (const patch of state.text.values()) restore(patch);
+    for (const [target, attrs] of state.attributes)
+      for (const [key, patch] of attrs) restoreAttribute(target, key, patch);
     state.badge?.remove();
     scopes.delete(scope);
   }
-  function prune(){
-    for(const scope of scopes.keys())if(!scope.isConnected)restoreScope(scope);
-    for(const scope of classificationScopes.keys())if(!scope.isConnected)classificationScopes.delete(scope);
+  function prune() {
+    for (const scope of scopes.keys()) if (!scope.isConnected) restoreScope(scope);
+    for (const scope of classificationScopes.keys())
+      if (!scope.isConnected) classificationScopes.delete(scope);
   }
   function clear() {
     generation++;
     document.dispatchEvent(new CustomEvent('rcs-native-identities-clear'));
-    for(const scope of scopes.keys())restoreScope(scope);
+    for (const scope of scopes.keys()) restoreScope(scope);
     classificationScopes.clear();
-    pending.clear();refreshAll=directoryDirty=true;rootsSeen=new WeakSet();
-    boundPayload='';identities=null;wasActive=false;
-    globalThis.RCSDirectory?.classify?.('native',[]);
+    pending.clear();
+    refreshAll = directoryDirty = true;
+    rootsSeen = new WeakSet();
+    boundPayload = '';
+    identities = null;
+    wasActive = false;
+    globalThis.RCSDirectory?.classify?.('native', []);
   }
-  function setAttribute(scope,target,key,replacement) {
-    const current=target.getAttribute(key);
-    if(current===replacement)return;
-    const {attributes}=scoped(scope);
-    let attrs=attributes.get(target);
-    if(!attrs)attributes.set(target,attrs=new Map());
-    const previous=attrs.get(key);
-    attrs.set(key,{original:previous?.replacement===current?previous.original:current,replacement});
-    target.setAttribute(key,replacement);
+  function setAttribute(scope, target, key, replacement) {
+    const current = target.getAttribute(key);
+    if (current === replacement) return;
+    const { attributes } = scoped(scope);
+    let attrs = attributes.get(target);
+    if (!attrs) attributes.set(target, (attrs = new Map()));
+    const previous = attrs.get(key);
+    attrs.set(key, {
+      original: previous?.replacement === current ? previous.original : current,
+      replacement
+    });
+    target.setAttribute(key, replacement);
   }
   function eligible(person) {
-    return person?.accountUnavailable && person.historicalName && /^[A-Za-z0-9_-]{3,20}$/.test(person.name || '');
+    return (
+      person?.accountUnavailable && person.historicalName && /^[A-Za-z0-9_-]{3,20}$/.test(person.name || '')
+    );
   }
-  function label(scope,target,person) {
-    if(!target || !person){restoreScope(scope);return;}
-    if(scopes.get(scope)?.person!==person.id)restoreScope(scope);
-    const state=scoped(scope);
-    state.person=person.id;
-    for(const [node,patch] of state.text)if(!node.isConnected || node.data!==patch.replacement)state.text.delete(node);
-    for(const [node] of state.attributes)if(!node.isConnected)state.attributes.delete(node);
-    let anchor=null;
-    for(const root of A.roots(target)) {
-      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  function label(scope, target, person) {
+    if (!target || !person) {
+      restoreScope(scope);
+      return;
+    }
+    if (scopes.get(scope)?.person !== person.id) restoreScope(scope);
+    const state = scoped(scope);
+    state.person = person.id;
+    for (const [node, patch] of state.text)
+      if (!node.isConnected || node.data !== patch.replacement) state.text.delete(node);
+    for (const [node] of state.attributes) if (!node.isConnected) state.attributes.delete(node);
+    let anchor = null;
+    for (const root of A.roots(target)) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let text;
-      while((text=walker.nextNode())) {
-        if(text.parentElement?.closest('style,script,[data-rcs-ui]'))continue;
-        const value=text.data.trim();
-        if(placeholders.has(value)) {
-          const replacement=text.data.replace(value,person.name);
-          state.text.set(text,{node:text,original:text.data,replacement});
-          text.data=replacement;if(!anchor || !A.visible(anchor))anchor=text.parentElement;
-        } else if(value===person.name && (!anchor || !A.visible(anchor)))anchor=text.parentElement;
+      while ((text = walker.nextNode())) {
+        if (text.parentElement?.closest('style,script,[data-rcs-ui]')) continue;
+        const value = text.data.trim();
+        if (placeholders.has(value)) {
+          const replacement = text.data.replace(value, person.name);
+          state.text.set(text, { node: text, original: text.data, replacement });
+          text.data = replacement;
+          if (!anchor || !A.visible(anchor)) anchor = text.parentElement;
+        } else if (value === person.name && (!anchor || !A.visible(anchor))) anchor = text.parentElement;
       }
     }
-    if(!anchor){restoreScope(scope);return;}
-    for(const element of [scope,...A.queryAll('a[aria-label], [aria-label^="Current chat"]',scope)]) {
-      const value=element.getAttribute('aria-label');
-      if(value && (value.startsWith('Direct chat with ') || value.startsWith('Current chat,') || value.startsWith('View profile of user ') || value.startsWith('[deleted] said '))) {
-        const replacement=value.replace('[deleted]',person.name);
-        if(replacement!==value)setAttribute(scope,element,'aria-label',replacement);
-        setAttribute(scope,element,'aria-description',describe(person).label);
+    if (!anchor) {
+      restoreScope(scope);
+      return;
+    }
+    for (const element of [scope, ...A.queryAll('a[aria-label], [aria-label^="Current chat"]', scope)]) {
+      const value = element.getAttribute('aria-label');
+      if (
+        value &&
+        (value.startsWith('Direct chat with ') ||
+          value.startsWith('Current chat,') ||
+          value.startsWith('View profile of user ') ||
+          value.startsWith('[deleted] said '))
+      ) {
+        const replacement = value.replace('[deleted]', person.name);
+        if (replacement !== value) setAttribute(scope, element, 'aria-label', replacement);
+        setAttribute(scope, element, 'aria-description', describe(person).label);
       }
     }
-    const row=scope.matches?.(A.selectors.row),kind=describe(person).kind;
-    let badge=state.badge;
-    if(badge && badge.dataset.kind!==kind){badge.remove();badge=null;}
-    if(!badge)state.badge=badge=buildBadge(person);
-    if(row)placeInRow(scope,badge,person);
-    else {badge.style.marginInlineStart='6px';badge.style.verticalAlign='middle';if(badge.parentNode!==anchor)anchor.append(badge);}
+    const row = scope.matches?.(A.selectors.row),
+      kind = describe(person).kind;
+    let badge = state.badge;
+    if (badge && badge.dataset.kind !== kind) {
+      badge.remove();
+      badge = null;
+    }
+    if (!badge) state.badge = badge = buildBadge(person);
+    if (row) placeInRow(scope, badge, person);
+    else {
+      badge.style.marginInlineStart = '6px';
+      badge.style.verticalAlign = 'middle';
+      if (badge.parentNode !== anchor) anchor.append(badge);
+    }
   }
   function readDirectory(directory) {
-    const people=new Map(),rooms=new Map();
-    for(const record of directory.values()) {
-      for(const person of record.identities || [])if(eligible(person))people.set(person.id,person);
-      if(record.type==='direct' && record.accountUnavailable && record.historicalName && record.participantIds?.length===1) {
-        const person={id:record.participantIds[0],name:record.name,avatar:record.avatar || '',accountUnavailable:true,historicalName:true,accountState:record.accountState || ''};
-        if(eligible(person)){people.set(person.id,people.get(person.id)||person);rooms.set(record.id,people.get(person.id));}
+    const people = new Map(),
+      rooms = new Map();
+    for (const record of directory.values()) {
+      for (const person of record.identities || []) if (eligible(person)) people.set(person.id, person);
+      if (
+        record.type === 'direct' &&
+        record.accountUnavailable &&
+        record.historicalName &&
+        record.participantIds?.length === 1
+      ) {
+        const person = {
+          id: record.participantIds[0],
+          name: record.name,
+          avatar: record.avatar || '',
+          accountUnavailable: true,
+          historicalName: true,
+          accountState: record.accountState || ''
+        };
+        if (eligible(person)) {
+          people.set(person.id, people.get(person.id) || person);
+          rooms.set(record.id, people.get(person.id));
+        }
       }
     }
-    return {people,rooms};
+    return { people, rooms };
   }
-  function parent(node) {return node.parentElement || node.host || node.getRootNode?.().host;}
-  function closest(node,selector) {
-    for(let el=node;el;el=parent(el))if(el.matches?.(selector))return el;
+  function parent(node) {
+    return node.parentElement || node.host || node.getRootNode?.().host;
+  }
+  function closest(node, selector) {
+    for (let el = node; el; el = parent(el)) if (el.matches?.(selector)) return el;
     return null;
   }
   function queue(scope) {
-    if(refreshAll || !scope)return;
+    if (refreshAll || !scope) return;
     // A whole-panel replacement is cheaper as one reconciliation. Ordinary
     // virtual-list appends and recycled rows fit in the incremental queue.
-    if(pending.size>=256){pending.clear();refreshAll=true;}
-    else pending.add(scope);
+    if (pending.size >= 256) {
+      pending.clear();
+      refreshAll = true;
+    } else pending.add(scope);
   }
   function mutations(records) {
-    if(refreshAll || !wasActive)return;
-    for(const record of records){
-      const scope=closest(record.target,units);
-      if(scope && (!scope.matches(room) || record.type==='attributes'))queue(scope);
-      if(record.type!=='childList' || !scope && !closest(record.target,chatShell))continue;
-      for(const node of record.addedNodes){
-        if(node.nodeType!==1 || node.hasAttribute('data-rcs-ui'))continue;
-        if(node.matches(units))queue(node);
-        for(const child of node.querySelectorAll(units))queue(child);
+    if (refreshAll || !wasActive) return;
+    for (const record of records) {
+      const scope = closest(record.target, units);
+      if (scope && (!scope.matches(room) || record.type === 'attributes')) queue(scope);
+      if (record.type !== 'childList' || (!scope && !closest(record.target, chatShell))) continue;
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1 || node.hasAttribute('data-rcs-ui')) continue;
+        if (node.matches(units)) queue(node);
+        for (const child of node.querySelectorAll(units)) queue(child);
       }
     }
   }
-  function invalidate() {directoryDirty=true;refreshAll=true;}
-  async function update(directory,index,owner,restoring=false,nativeRoots) {
-    if(inFlight || !globalThis.RCSData)return;
-    if(nativeRoots && !restoring && !directoryDirty && !wasActive && identities)return;
-    const roots=nativeRoots || A.chatRoots();
-    if(nativeRoots){
-      for(const root of roots)if(!rootsSeen.has(root)){
-        rootsSeen.add(root);
-        const host=root.host || root;
-        if(host.matches?.(row) || host.matches?.(message))queue(host);
-        else {
-          const enclosing=closest(host,units);
-          if(enclosing)queue(enclosing);
-          else if(A.structuralChatRoots([root]).length)refreshAll=true;
+  function invalidate() {
+    directoryDirty = true;
+    refreshAll = true;
+  }
+  async function update(directory, index, owner, restoring = false, nativeRoots) {
+    if (inFlight || !globalThis.RCSData) return;
+    if (nativeRoots && !restoring && !directoryDirty && !wasActive && identities) return;
+    const roots = nativeRoots || A.chatRoots();
+    if (nativeRoots) {
+      for (const root of roots)
+        if (!rootsSeen.has(root)) {
+          rootsSeen.add(root);
+          const host = root.host || root;
+          if (host.matches?.(row) || host.matches?.(message)) queue(host);
+          else {
+            const enclosing = closest(host, units);
+            if (enclosing) queue(enclosing);
+            else if (A.structuralChatRoots([root]).length) refreshAll = true;
+          }
         }
-      }
-    }else invalidate();
+    } else invalidate();
 
-    const epoch=generation;
-    inFlight=(async()=>{
-      const changed=directoryDirty || !identities;
-      if(changed){identities=readDirectory(directory);directoryDirty=false;refreshAll=true;}
-      const {people,rooms}=identities;
-      if(!people.size && !restoring){if(wasActive)clear();return;}
-      wasActive=true;
-      const checkBindings=changed || requestedOwner!==owner || requestedRestoring!==restoring || !boundPayload;
-      if(!checkBindings && !refreshAll && !pending.size){prune();return;}
-      const full=refreshAll;
-      const work=full?new Set(roots.flatMap(root=>[...(root.matches?.(units)?[root]:[]),...root.querySelectorAll(units)])):new Set(pending);
-      pending.clear();refreshAll=false;
-      const needsBinding=[...work].some(scope=>scope.localName==='rs-timeline-event' && (!scope.hasAttribute('data-rcs-event-id') || !A.messageIdentity(scope).bound) ||
-        ['rs-room','rs-rooms-nav-room','rs-room-list-item'].includes(scope.localName) && !scope.hasAttribute('data-rcs-room-id'));
-      if(checkBindings || needsBinding || !nativeRoots) {
-        const payload={owner,people:[...people.values()].map(p=>({id:p.id,name:p.name,avatar:p.avatar || ''})),rooms:[...rooms].map(([id,p])=>({id,person:p.id})),restoring};
-        const signature=JSON.stringify(payload);
-        if(boundPayload!==signature || needsBinding || !nativeRoots){
-          const bindings=await RCSData.request('native-bindings',payload).promise;
-          if(epoch!==generation || owner && bindings.owner!==owner)return;
-          boundPayload=signature;
+    const epoch = generation;
+    inFlight = (async () => {
+      const changed = directoryDirty || !identities;
+      if (changed) {
+        identities = readDirectory(directory);
+        directoryDirty = false;
+        refreshAll = true;
+      }
+      const { people, rooms } = identities;
+      if (!people.size && !restoring) {
+        if (wasActive) clear();
+        return;
+      }
+      wasActive = true;
+      const checkBindings =
+        changed || requestedOwner !== owner || requestedRestoring !== restoring || !boundPayload;
+      if (!checkBindings && !refreshAll && !pending.size) {
+        prune();
+        return;
+      }
+      const full = refreshAll;
+      const work = full
+        ? new Set(
+            roots.flatMap((root) => [
+              ...(root.matches?.(units) ? [root] : []),
+              ...root.querySelectorAll(units)
+            ])
+          )
+        : new Set(pending);
+      pending.clear();
+      refreshAll = false;
+      const needsBinding = [...work].some(
+        (scope) =>
+          (scope.localName === 'rs-timeline-event' &&
+            (!scope.hasAttribute('data-rcs-event-id') || !A.messageIdentity(scope).bound)) ||
+          (['rs-room', 'rs-rooms-nav-room', 'rs-room-list-item'].includes(scope.localName) &&
+            !scope.hasAttribute('data-rcs-room-id'))
+      );
+      if (checkBindings || needsBinding || !nativeRoots) {
+        const payload = {
+          owner,
+          people: [...people.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar || '' })),
+          rooms: [...rooms].map(([id, p]) => ({ id, person: p.id })),
+          restoring
+        };
+        const signature = JSON.stringify(payload);
+        if (boundPayload !== signature || needsBinding || !nativeRoots) {
+          const bindings = await RCSData.request('native-bindings', payload).promise;
+          if (epoch !== generation || (owner && bindings.owner !== owner)) return;
+          boundPayload = signature;
         }
-        requestedOwner=owner;requestedRestoring=restoring;
+        requestedOwner = owner;
+        requestedRestoring = restoring;
       }
       prune();
-      if(!work.size)return;
-      if(full)classificationScopes.clear();
-      const classifyScope=(scope,person)=>{
-        if(person && !person.accountState)classificationScopes.set(scope,person.id);
+      if (!work.size) return;
+      if (full) classificationScopes.clear();
+      const classifyScope = (scope, person) => {
+        if (person && !person.accountState) classificationScopes.set(scope, person.id);
         else classificationScopes.delete(scope);
       };
-      const roomIds=new Map();
-      const getRoomId=scope=>{
-        if(!scope)return '';
-        if(!roomIds.has(scope))roomIds.set(scope,A.roomKey(scope));
+      const roomIds = new Map();
+      const getRoomId = (scope) => {
+        if (!scope) return '';
+        if (!roomIds.has(scope)) roomIds.set(scope, A.roomKey(scope));
         return roomIds.get(scope);
       };
-      for(const scope of work){
-        if(!scope.isConnected)continue;
-        if(scope.matches(row)){
-          const person=rooms.get(A.conversation(scope).id);
-          label(scope,A.query(A.selectors.name,scope),person);
-          classifyScope(scope,person);
+      for (const scope of work) {
+        if (!scope.isConnected) continue;
+        if (scope.matches(row)) {
+          const person = rooms.get(A.conversation(scope).id);
+          label(scope, A.query(A.selectors.name, scope), person);
+          classifyScope(scope, person);
           continue;
         }
-        const activeRoom=closest(scope,room);
-        if(!activeRoom)continue;
-        const roomId=getRoomId(activeRoom),person=rooms.get(roomId);
-        classifyScope(activeRoom,person);
-        if(scope===activeRoom){
+        const activeRoom = closest(scope, room);
+        if (!activeRoom) continue;
+        const roomId = getRoomId(activeRoom),
+          person = rooms.get(roomId);
+        classifyScope(activeRoom, person);
+        if (scope === activeRoom) {
           // A recycled room can reuse the same header and timeline elements.
-          if(!full)for(const nested of A.queryAll([header,introduction,message].join(', '),scope))work.add(nested);
-        }else if(scope.matches(header)){
-          if(A.query(header,activeRoom)===scope)label(scope,scope,person);
-        }else if(scope.matches(introduction))label(scope,A.query('.font-semibold, [data-testid="room-name"]',scope),person);
-        else{
-          const binding=A.messageIdentity(scope);
-          const id=binding.id || (binding.sender?null:A.message(scope).id);
-          const sender=binding.sender || index.rooms.get(roomId)?.get(id)?.sender;
-          label(scope,A.query(A.selectors.author,scope),people.get(sender));
+          if (!full)
+            for (const nested of A.queryAll([header, introduction, message].join(', '), scope))
+              work.add(nested);
+        } else if (scope.matches(header)) {
+          if (A.query(header, activeRoom) === scope) label(scope, scope, person);
+        } else if (scope.matches(introduction))
+          label(scope, A.query('.font-semibold, [data-testid="room-name"]', scope), person);
+        else {
+          const binding = A.messageIdentity(scope);
+          const id = binding.id || (binding.sender ? null : A.message(scope).id);
+          const sender = binding.sender || index.rooms.get(roomId)?.get(id)?.sender;
+          label(scope, A.query(A.selectors.author, scope), people.get(sender));
         }
       }
       // Only people on screen are classified (deleted vs banned).
-      const onScreen=new Set();
-      for(const [scope,id] of classificationScopes){
-        if(onScreen.size===200)break;
-        if(A.visible(scope))onScreen.add(id);
+      const onScreen = new Set();
+      for (const [scope, id] of classificationScopes) {
+        if (onScreen.size === 200) break;
+        if (A.visible(scope)) onScreen.add(id);
       }
-      globalThis.RCSDirectory?.classify?.('native',[...onScreen]);
-    })().catch(()=>{refreshAll=true;}).finally(()=>{inFlight=null;});
+      globalThis.RCSDirectory?.classify?.('native', [...onScreen]);
+    })()
+      .catch(() => {
+        refreshAll = true;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
     await inFlight;
   }
-  globalThis.RCSNativeLabels=Object.freeze({update,clear,mutations,invalidate,queue,prune});
-  for(const name of ['rcs-native-identities-start','rcs-native-identities-clear']){
-    document.addEventListener(name,()=>{boundPayload='';});
+  globalThis.RCSNativeLabels = Object.freeze({ update, clear, mutations, invalidate, queue, prune });
+  for (const name of ['rcs-native-identities-start', 'rcs-native-identities-clear']) {
+    document.addEventListener(name, () => {
+      boundPayload = '';
+    });
   }
 })();

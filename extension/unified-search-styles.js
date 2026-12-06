@@ -235,7 +235,8 @@
     .sender-result .row-meta { display:block;margin-top:2px;font-size:10px;color:var(--rcs-muted); }
     .query-tools-overlay [hidden] { display:none !important; }
   `;
-  globalThis.RCSUnifiedStyles += `
+  globalThis.RCSUnifiedStyles +=
+    `
     :host { z-index:1; isolation:isolate; }
     .bar.unified-search { display:block; padding:0 12px; container:rcs-search / inline-size; }
     .bar.unified-search .search-toolbar { display:flex;align-items:center;height:var(--rcs-native-header-height,52px); }
@@ -358,11 +359,13 @@
     .empty-state p { margin:0 0 12px; font-size:11px; line-height:1.55; }
     :host([data-rcs-compact]) .bar.unified-search { display:block; padding:0 14px; }
     :host([data-rcs-compact]) .scope.scope-tabs { gap:4px;margin:5px 0 0;padding:0;border-bottom:1px solid var(--rcs-line); }
-  ` + globalThis.RCSUnifiedToolStyles + (globalThis.RCSMediaPreview?.styles || "");
+  ` +
+    globalThis.RCSUnifiedToolStyles +
+    (globalThis.RCSMediaPreview?.styles || '');
 })();
 
 (() => {
-  const rail=`
+  const rail = `
     .scope-tab:focus-visible{outline:2px solid var(--rcs-focus,#167cb0);outline-offset:-2px;box-shadow:none}
     .result-row:focus-visible,.message-open:focus-visible,.sender-result:focus-visible,.recent-row:focus-visible,.recent-row button:focus-visible{outline:0;box-shadow:none}
     .row.keyboard-focus,.message-row.keyboard-focus,.recent-row.keyboard-focus,.result-row.keyboard-focus,.message-result.keyboard-focus,.sender-result.keyboard-focus,.suggestion-option[aria-selected=true]{position:relative;outline:0;box-shadow:none}
@@ -383,7 +386,7 @@
     .row-secondary .row-meta{flex:none;max-width:45%;margin-top:0;font-size:var(--rcs-row-time-size,10px)}
 
   `;
-  globalThis.RCSLoadingStyles=`
+  globalThis.RCSLoadingStyles = `
     .skeleton-row { display:flex; align-items:flex-start; gap:var(--rcs-row-gap,var(--spacer-xs,8px)); padding:var(--rcs-row-padding-block,var(--spacer-xs,8px)) var(--rcs-row-padding-inline,var(--spacer-sm,12px)); min-height:var(--rcs-row-min-height,64px); box-sizing:border-box; }
     .skeleton-shimmer { position:relative; display:block; overflow:hidden; background:var(--color-shimmer-background,var(--rcs-hover)); border-radius:4px; }
     .skeleton-avatar { flex:none; width:var(--rcs-row-avatar-size,var(--size-xl,32px)); height:var(--rcs-row-avatar-size,var(--size-xl,32px)); border-radius:50%; }
@@ -403,7 +406,7 @@
     @keyframes rcs-result-shimmer { to { transform:translateX(100%); } }
     @media(prefers-reduced-motion:reduce) { .skeleton-fallback::after { display:none; } .loading-more-spinner { animation:none; border-top-color:currentColor; opacity:.45; } }
   `;
-  globalThis.RCSRefreshStyles=`
+  globalThis.RCSRefreshStyles = `
     .rcs-refresh{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;min-height:20px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--rcs-muted);cursor:pointer}
     .rcs-refresh:hover{background:var(--rcs-hover);color:var(--rcs-text)}
     .rcs-refresh .refresh-motion > svg{display:block;width:12px;height:12px}
@@ -412,12 +415,12 @@
     @keyframes rcs-refresh-busy{from{transform:translate3d(0,0,0) rotate(0deg)}to{transform:translate3d(0,0,0) rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.rcs-refresh.busy .refresh-motion{animation:none}}
   `;
-  globalThis.RCSUnifiedStyles+=globalThis.RCSRefreshStyles+globalThis.RCSLoadingStyles;
-  globalThis.RCSUnifiedStyles+=rail;
-  globalThis.RCSUnifiedToolStyles+=rail;
+  globalThis.RCSUnifiedStyles += globalThis.RCSRefreshStyles + globalThis.RCSLoadingStyles;
+  globalThis.RCSUnifiedStyles += rail;
+  globalThis.RCSUnifiedToolStyles += rail;
   // Apply the same control geometry after each host's layout rules. In
   // particular, room .icon rules must not shrink its filter/date glyphs.
-  const searchSizing=`
+  const searchSizing = `
     :host([data-rcs-ui]) .bar.unified-search { padding-inline:8px; }
     :host([data-rcs-ui]) .field { height:clamp(28px,calc(var(--rcs-native-header-height,52px) - 12px),40px);padding:0 10px;gap:8px;border-radius:22px;font:var(--rcs-row-title-font,var(--font-12,12px/1.5 var(--font-sans,Arial,sans-serif))); }
     :host([data-rcs-ui]) .field input { flex:1;min-width:0;width:0;height:100%;max-height:100%;padding:0;margin:0;font:inherit; }
@@ -439,19 +442,19 @@
     :host([data-rcs-ui]) :is(.global-filter-rail,.room-applied-filters) .sender-chip > button { flex:0 0 18px;width:18px;height:18px; }
     :host([data-rcs-ui]) :is(.global-filter-rail,.room-applied-filters) .sender-chip > button svg { width:11px;height:11px; }
   `;
-  globalThis.RCSUnifiedStyles+=searchSizing;
-  globalThis.RCSUnifiedToolStyles+=searchSizing;
+  globalThis.RCSUnifiedStyles += searchSizing;
+  globalThis.RCSUnifiedToolStyles += searchSizing;
 })();
 
 (() => {
   // Account markers (deleted / banned / unavailable) sit at the row's right edge, with or without a preview line.
-  const markers=`
+  const markers = `
     .row-secondary .row-meta.unavailable-marker { margin-inline-start:auto;margin-inline-end:-2px;justify-content:flex-end;width:14px;max-width:14px; }
     .row-meta.unavailable-marker svg,.unavailable-marker svg { width:14px;height:14px; }
   `;
   // Reddit's phone layout (below its tablet breakpoint) uses 40 px controls with 12 px side padding; the desktop and
   // floating looks are unchanged. The floating chat is already 40 px through data-rcs-compact.
-  const phone=`
+  const phone = `
     @media (max-width:767.98px) {
       :host([data-rcs-ui="list"]:not([data-rcs-compact])) .bar.unified-search { padding-inline:12px; }
       :host([data-rcs-ui="list"]:not([data-rcs-compact])) .bar.unified-search .search-toolbar { height:max(var(--rcs-native-header-height,52px),56px); }
@@ -459,8 +462,8 @@
       :host([data-rcs-ui="list"]:not([data-rcs-compact])) .field input { height:100%; }
     }
   `;
-  globalThis.RCSUnifiedStyles+=markers+phone;
-  globalThis.RCSUnifiedToolStyles+=markers+phone;
+  globalThis.RCSUnifiedStyles += markers + phone;
+  globalThis.RCSUnifiedToolStyles += markers + phone;
 })();
 
 (() => {
@@ -468,7 +471,7 @@
   // from rpl-input-chip appearance="bordered": 32 px, 3/5/3/11 padding, 1 px 20% border, 8 px radius, 600 12/16,
   // 16 px leading icon, 16 px remove button 4 px after the label). Reddit's element isn't defined on every chat page,
   // so the look is reproduced here.
-  const chips=`
+  const chips = `
     :host { --rcs-chip-border:color-mix(in srgb,var(--rcs-text,#172328) 20%,transparent); }
     :host([data-rcs-ui]) :is(.global-filter-rail,.room-applied-filters),.bar.unified-search .global-filter-rail { height:auto;min-height:32px;padding-top:0;padding-bottom:0;gap:6px;align-items:center; }
     :host([data-rcs-ui]) :is(.global-filter-rail > .global-filter-add,.room-applied-filters .room-add-sender) { box-sizing:border-box;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--rcs-chip-border);border-radius:50%;background:transparent;color:var(--rcs-text,#172328); }
@@ -495,6 +498,6 @@
     .rcs-rail-list-remove { display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--rcs-muted);cursor:pointer; }
     :host([data-rcs-ui]) :is(.global-filter-rail,.room-applied-filters) > .rcs-rail-more { box-sizing:border-box;height:32px;min-height:32px;padding:3px 11px;border:1px solid var(--rcs-chip-border);border-radius:8px;background:transparent;font-size:12px;line-height:16px; }
   `;
-  globalThis.RCSUnifiedStyles+=chips;
-  globalThis.RCSUnifiedToolStyles+=chips;
+  globalThis.RCSUnifiedStyles += chips;
+  globalThis.RCSUnifiedToolStyles += chips;
 })();

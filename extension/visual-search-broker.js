@@ -25,8 +25,19 @@
   const BACKOFF_KEY = 'rt-visual-backoff-v1';
   const MAX_COOLDOWN_MS = 3_600_000;
 
-  const REDDIT_PAGE_HOSTS = new Set(['reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'sh.reddit.com']);
-  const REDDIT_IMAGE_HOSTS = new Set(['i.redd.it', 'preview.redd.it', 'cf.preview.redd.it', 'external-preview.redd.it']);
+  const REDDIT_PAGE_HOSTS = new Set([
+    'reddit.com',
+    'www.reddit.com',
+    'old.reddit.com',
+    'new.reddit.com',
+    'sh.reddit.com'
+  ]);
+  const REDDIT_IMAGE_HOSTS = new Set([
+    'i.redd.it',
+    'preview.redd.it',
+    'cf.preview.redd.it',
+    'external-preview.redd.it'
+  ]);
   const ALLOWED_IMAGE_TYPES = new Map([
     ['image/webp', 'webp'],
     ['image/jpeg', 'jpg'],
@@ -52,21 +63,26 @@
 
   function senderAuthorized(sender) {
     const extId = api()?.runtime?.id;
-    if (!sender || (extId && sender.id !== extId) || (sender.frameId != null && sender.frameId !== 0)) return false;
+    if (!sender || (extId && sender.id !== extId) || (sender.frameId != null && sender.frameId !== 0))
+      return false;
     try {
       const url = new URL(sender.url || sender.tab?.url || '');
       return url.protocol === 'https:' && REDDIT_PAGE_HOSTS.has(url.hostname) && !url.port;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
 
   async function featureEnabled() {
     try {
-      if(globalThis.RTWorkerSettings)return (await RTWorkerSettings.get()).visualSearch;
+      if (globalThis.RTWorkerSettings) return (await RTWorkerSettings.get()).visualSearch;
       const stored = await api()?.storage?.local?.get?.('rt-settings-v1');
       const raw = stored?.['rt-settings-v1'];
       if (PostModel?.normalizeSettings) return PostModel.normalizeSettings(raw).visualSearch;
       return raw?.visualSearch === true;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
 
   function clearCache({ nsfwOnly = false } = {}) {
@@ -92,16 +108,20 @@
     api()?.storage?.onChanged?.addListener((changes, area) => {
       if (area !== 'local' || !changes?.['rt-settings-v1']) return;
       const raw = changes['rt-settings-v1'].newValue;
-      const enabled = PostModel?.normalizeSettings ? PostModel.normalizeSettings(raw).visualSearch : raw?.visualSearch === true;
+      const enabled = PostModel?.normalizeSettings
+        ? PostModel.normalizeSettings(raw).visualSearch
+        : raw?.visualSearch === true;
       if (!enabled) disable();
     });
   } catch {}
 
   function persistBackoff() {
     try {
-      Promise.resolve(api()?.storage?.session?.set?.({
-        [BACKOFF_KEY]: { cooldownUntil, unavailableUntil, unavailableCount }
-      })).catch(() => {});
+      Promise.resolve(
+        api()?.storage?.session?.set?.({
+          [BACKOFF_KEY]: { cooldownUntil, unavailableUntil, unavailableCount }
+        })
+      ).catch(() => {});
     } catch {}
   }
 
@@ -111,7 +131,7 @@
       const saved = stored?.[BACKOFF_KEY];
       const now = Date.now();
       if (!saved || typeof saved !== 'object') return;
-      const clamp = v => Number.isFinite(v) ? Math.min(Math.max(0, v), now + MAX_COOLDOWN_MS) : 0;
+      const clamp = (v) => (Number.isFinite(v) ? Math.min(Math.max(0, v), now + MAX_COOLDOWN_MS) : 0);
       cooldownUntil = Math.max(cooldownUntil, clamp(saved.cooldownUntil));
       unavailableUntil = Math.max(unavailableUntil, clamp(saved.unavailableUntil));
       if (Number.isInteger(saved.unavailableCount)) {
@@ -124,8 +144,13 @@
   async function withSlot(fn) {
     if (activeCount >= MAX_CONCURRENT) {
       if (waiters.length >= MAX_WAITERS) return fail('Visual Search is busy. Try again shortly.', 'busy');
-      const admitted = await new Promise(resolve => {
-        const waiter = { finish: value => { clearTimeout(timer); resolve(value); } };
+      const admitted = await new Promise((resolve) => {
+        const waiter = {
+          finish: (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          }
+        };
         const timer = setTimeout(() => {
           const index = waiters.indexOf(waiter);
           if (index !== -1) waiters.splice(index, 1);
@@ -182,7 +207,7 @@
     let until = 0;
     if (retry) {
       const seconds = Number(retry);
-      until = Number.isFinite(seconds) ? now + Math.max(1, seconds) * 1000 : (Date.parse(retry) || 0);
+      until = Number.isFinite(seconds) ? now + Math.max(1, seconds) * 1000 : Date.parse(retry) || 0;
     }
     if (response.status === 429 && until <= now) until = now + 60_000;
     until = Math.min(until, now + MAX_COOLDOWN_MS);
@@ -272,7 +297,7 @@
   }
 
   function bytesToBase64(bytes) {
-    if(typeof bytes.toBase64==='function')return bytes.toBase64();
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
     const chunk = 0x8000;
     let binary = '';
     for (let i = 0; i < bytes.length; i += chunk) {
@@ -282,8 +307,10 @@
   }
 
   function base64ToBytes(b64) {
-    if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(b64);
-    const clean = String(b64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(b64);
+    const clean = String(b64 || '')
+      .replace(/^data:[^;]+;base64,/, '')
+      .trim();
     if (!clean || clean.length > Math.ceil(MAX_IMAGE_BYTES * 1.4)) return null;
     const binary = atob(clean);
     if (binary.length > MAX_IMAGE_BYTES) return null;
@@ -294,15 +321,23 @@
 
   async function sha256Hex(bytes) {
     const digest = await crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
   async function fetchInfini(url, init = {}, { timeoutMs = QUERY_TIMEOUT_MS, force = false, maxBytes } = {}) {
     await backoffLoaded;
 
     const now = Date.now();
-    if (cooldownUntil > now) return { early: fail('infini.wtf rate limit reached. Try again shortly.', 'rate-limited', { retryAt: cooldownUntil }) };
-    if (unavailableUntil > now && !force) return { early: fail('infini.wtf is temporarily unavailable.', 'unavailable', { retryAt: unavailableUntil }) };
+    if (cooldownUntil > now)
+      return {
+        early: fail('infini.wtf rate limit reached. Try again shortly.', 'rate-limited', {
+          retryAt: cooldownUntil
+        })
+      };
+    if (unavailableUntil > now && !force)
+      return {
+        early: fail('infini.wtf is temporarily unavailable.', 'unavailable', { retryAt: unavailableUntil })
+      };
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -318,15 +353,20 @@
       });
       recordCooldown(response);
       if (response.status === 429) {
-        return { early: fail('infini.wtf rate limit reached. Try again shortly.', 'rate-limited', { retryAt: cooldownUntil || Date.now() + 60_000 }) };
+        return {
+          early: fail('infini.wtf rate limit reached. Try again shortly.', 'rate-limited', {
+            retryAt: cooldownUntil || Date.now() + 60_000
+          })
+        };
       }
       if ([502, 503, 504].includes(response.status)) {
         return { early: markUnavailable(force && unavailableUntil > now) };
       }
       markAvailable();
-      const text = maxBytes && response.ok && response.status !== 204
-        ? await readBoundedText(response, controller, maxBytes)
-        : null;
+      const text =
+        maxBytes && response.ok && response.status !== 204
+          ? await readBoundedText(response, controller, maxBytes)
+          : null;
       return { response, text };
     } catch {
       return {
@@ -358,12 +398,19 @@
   }
 
   async function runQuery(message) {
-    const kind = ['search', 'subreddit', 'user', 'popular', 'view', 'upload'].includes(message.kind) ? message.kind : '';
+    const kind = ['search', 'subreddit', 'user', 'popular', 'view', 'upload'].includes(message.kind)
+      ? message.kind
+      : '';
     if (!kind) return fail('Unsupported visual search mode.', 'invalid-request');
     const pageRaw = Number.parseInt(message.page, 10);
     const page = Number.isInteger(pageRaw) && pageRaw >= 1 && pageRaw <= Model.MAX_PAGE ? pageRaw : 1;
     const filters = kind === 'view' ? Model.normalizeFilters(null) : Model.normalizeFilters(message.filters);
-    const spec = { kind, target: message.target || message.slug || message.viewId || message.uuid || '', filters, page };
+    const spec = {
+      kind,
+      target: message.target || message.slug || message.viewId || message.uuid || '',
+      filters,
+      page
+    };
     const endpoint = Model.buildEndpoint(spec);
     if (!endpoint) return fail('Invalid visual search query.', 'invalid-request');
 
@@ -373,19 +420,35 @@
       if (hit) return { ...hit, cached: true };
     }
 
-    return dedupeRead('q:' + key, async cacheResult => {
+    return dedupeRead('q:' + key, async (cacheResult) => {
       const accept = kind === 'user' ? 'text/vnd.turbo-stream.html, text/html' : 'text/vnd.turbo-stream.html';
-      const first = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: accept } }, { force: Boolean(message.force), maxBytes: MAX_HTML_BYTES });
+      const first = await fetchInfini(
+        endpoint,
+        { method: 'GET', headers: { Accept: accept } },
+        { force: Boolean(message.force), maxBytes: MAX_HTML_BYTES }
+      );
       if (first.early) return first.early;
 
       let { response, text } = first;
       if (response.status === 204) {
-        const result = { ok: true, items: [], skippedCount: 0, page, hasMore: false, nextPage: 0, endpointKind: kind, filterable: kind !== 'view', cached: false };
+        const result = {
+          ok: true,
+          items: [],
+          skippedCount: 0,
+          page,
+          hasMore: false,
+          nextPage: 0,
+          endpointKind: kind,
+          filterable: kind !== 'view',
+          cached: false
+        };
         cacheResult(key, result);
         return result;
       }
       if (!response.ok) {
-        return fail('Visual search returned HTTP ' + response.status + '.', 'http-error', { status: response.status });
+        return fail('Visual search returned HTTP ' + response.status + '.', 'http-error', {
+          status: response.status
+        });
       }
 
       if (text == null) return fail('Visual search response exceeded the size limit.', 'invalid-response');
@@ -396,18 +459,22 @@
         if (canonical && canonical !== spec.target && !String(response.url || '').includes('.turbo_stream')) {
           const retryUrl = Model.buildEndpoint({ kind: 'view', target: canonical, page });
           if (retryUrl) {
-            const second = await fetchInfini(retryUrl, { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html' } }, { force: Boolean(message.force), maxBytes: MAX_HTML_BYTES });
+            const second = await fetchInfini(
+              retryUrl,
+              { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html' } },
+              { force: Boolean(message.force), maxBytes: MAX_HTML_BYTES }
+            );
             if (second.text != null) text = second.text;
           }
         }
       }
 
-      const parsed = Model.parseGridCells(text,page);
+      const parsed = Model.parseGridCells(text, page);
       let items = parsed.items;
-      if (filters.mediaType === 'videos') items = items.filter(it => it.isVideo && !it.isGif);
-      else if (filters.mediaType === 'gifs') items = items.filter(it => it.isGif);
-      else if (filters.mediaType === 'images') items = items.filter(it => !it.isVideo);
-      const paging={hasMore:parsed.hasMore,nextPage:parsed.nextPage};
+      if (filters.mediaType === 'videos') items = items.filter((it) => it.isVideo && !it.isGif);
+      else if (filters.mediaType === 'gifs') items = items.filter((it) => it.isGif);
+      else if (filters.mediaType === 'images') items = items.filter((it) => !it.isVideo);
+      const paging = { hasMore: parsed.hasMore, nextPage: parsed.nextPage };
       const result = {
         ok: true,
         items,
@@ -425,7 +492,9 @@
   }
 
   async function runRelated(message) {
-    const query = String(message.query || '').trim().slice(0, 200);
+    const query = String(message.query || '')
+      .trim()
+      .slice(0, 200);
     if (!query) return { ok: true, items: [] };
     const endpoint = Model.buildEndpoint({ kind: 'related', query });
     if (!endpoint) return { ok: true, items: [] };
@@ -433,8 +502,12 @@
     const hit = getCached(key);
     if (hit) return { ...hit, cached: true };
 
-    return dedupeRead(key, async cacheResult => {
-      const res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } }, { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 250_000 });
+    return dedupeRead(key, async (cacheResult) => {
+      const res = await fetchInfini(
+        endpoint,
+        { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } },
+        { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 250_000 }
+      );
       if (res.early) return { ok: true, items: [] };
       const { response, text } = res;
       if (!response.ok || response.status === 204) return { ok: true, items: [] };
@@ -446,7 +519,9 @@
   }
 
   async function runAutocomplete(message) {
-    const query = String(message.query || '').trim().slice(0, 200);
+    const query = String(message.query || '')
+      .trim()
+      .slice(0, 200);
     if (!query) return { ok: true, items: [] };
     const endpoint = Model.buildEndpoint({ kind: 'autocomplete', query });
     if (!endpoint) return { ok: true, items: [] };
@@ -454,8 +529,12 @@
     const hit = getCached(key);
     if (hit) return hit;
 
-    return dedupeRead(key, async cacheResult => {
-      const res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } }, { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 150_000 });
+    return dedupeRead(key, async (cacheResult) => {
+      const res = await fetchInfini(
+        endpoint,
+        { method: 'GET', headers: { Accept: 'text/vnd.turbo-stream.html, application/json, text/html' } },
+        { timeoutMs: RELATED_TIMEOUT_MS, maxBytes: 150_000 }
+      );
       if (res.early) return { ok: true, items: [] };
       const { response, text } = res;
       if (!response.ok || response.status === 204) return { ok: true, items: [] };
@@ -467,8 +546,14 @@
   }
 
   async function resolvePost(message) {
-    const sub = String(message.subreddit || '').replace(/^r\//i, '').trim().toLowerCase();
-    const postId = String(message.postId || '').replace(/^t3_/i, '').trim().toLowerCase();
+    const sub = String(message.subreddit || '')
+      .replace(/^r\//i, '')
+      .trim()
+      .toLowerCase();
+    const postId = String(message.postId || '')
+      .replace(/^t3_/i, '')
+      .trim()
+      .toLowerCase();
     const endpoint = Model.buildEndpoint({ kind: 'permalink', subreddit: sub, postId });
     if (!endpoint) return fail('Invalid Reddit post reference.', 'invalid-request');
 
@@ -478,10 +563,14 @@
       if (hit) return { ...hit, cached: true };
     }
 
-    return dedupeRead(key, async cacheResult => {
+    return dedupeRead(key, async (cacheResult) => {
       let res = await fetchInfini(endpoint, { method: 'HEAD' }, { force: Boolean(message.force) });
       if (!res.early && (res.response.status === 405 || res.response.status === 501)) {
-        res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'text/html' } }, { force: Boolean(message.force) });
+        res = await fetchInfini(
+          endpoint,
+          { method: 'GET', headers: { Accept: 'text/html' } },
+          { force: Boolean(message.force) }
+        );
       }
       if (res.early) return res.early;
       const { response } = res;
@@ -496,26 +585,40 @@
         cacheResult(key, result, MISS_TTL_MS);
         return result;
       }
-      return fail('Could not check this post on infini.wtf (HTTP ' + response.status + ').', 'http-error', { status: response.status });
+      return fail('Could not check this post on infini.wtf (HTTP ' + response.status + ').', 'http-error', {
+        status: response.status
+      });
     });
   }
 
   async function checkImageQuery(message) {
-    const hash = String(message.hash || '').trim().toLowerCase();
+    const hash = String(message.hash || '')
+      .trim()
+      .toLowerCase();
     const endpoint = Model.buildEndpoint({ kind: 'image-query', hash });
     if (!endpoint) return fail('Invalid image hash.', 'invalid-request');
 
     return withSlot(async () => {
-      const res = await fetchInfini(endpoint, { method: 'GET', headers: { Accept: 'application/json' } }, { force: Boolean(message.force), maxBytes: 100_000 });
+      const res = await fetchInfini(
+        endpoint,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        { force: Boolean(message.force), maxBytes: 100_000 }
+      );
       if (res.early) return res.early;
       const { response, text } = res;
       if (response.status === 404) return { ok: true, exists: false, hasEmbedding: false, uuid: '' };
       if (!response.ok) {
-        return fail('Could not check upload status (HTTP ' + response.status + ').', 'http-error', { status: response.status });
+        return fail('Could not check upload status (HTTP ' + response.status + ').', 'http-error', {
+          status: response.status
+        });
       }
       if (text == null) return fail('Upload status response too large.', 'invalid-response');
       let json;
-      try { json = JSON.parse(text); } catch { return fail('Unreadable upload status response.', 'invalid-response'); }
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return fail('Unreadable upload status response.', 'invalid-response');
+      }
       const uuid = typeof json?.uuid === 'string' && Model.UUID_RE.test(json.uuid) ? json.uuid : '';
       return {
         ok: true,
@@ -530,17 +633,23 @@
     try {
       const url = new URL(String(value || '').replace(/&amp;/gi, '&'));
       if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-      const youtube = url.hostname === 'i.ytimg.com' && /^\/vi\/[A-Za-z0-9_-]{11}\/hqdefault\.jpg$/.test(url.pathname);
+      const youtube =
+        url.hostname === 'i.ytimg.com' && /^\/vi\/[A-Za-z0-9_-]{11}\/hqdefault\.jpg$/.test(url.pathname);
       return REDDIT_IMAGE_HOSTS.has(url.hostname) || youtube ? url : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
   async function fetchStill(message) {
     const url = safePostStill(message.url);
     const error = 'Couldn’t read this post’s picture. Save it and search with the file instead.';
     if (!url) return fail(error, 'invalid-request');
-    if (!await hostAccess(url.origin + '/*')) {
-      return fail('Reddit Tweaks needs access to the post’s image host. Open the extension popup, turn Visual search off and on, and choose Allow.', 'permission-required');
+    if (!(await hostAccess(url.origin + '/*'))) {
+      return fail(
+        'Reddit Tweaks needs access to the post’s image host. Open the extension popup, turn Visual search off and on, and choose Allow.',
+        'permission-required'
+      );
     }
 
     return withSlot(async () => {
@@ -548,14 +657,21 @@
       const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
       try {
         const response = await fetch(url.href, {
-          credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: controller.signal
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          redirect: 'error',
+          signal: controller.signal
         });
         if (!response.ok) return fail(error, 'reddit-image-error');
-        const type = String(response.headers.get('Content-Type') || '').split(';', 1)[0].trim().toLowerCase();
+        const type = String(response.headers.get('Content-Type') || '')
+          .split(';', 1)[0]
+          .trim()
+          .toLowerCase();
         const mimeType = type === 'image/jpg' ? 'image/jpeg' : type;
         if (!ALLOWED_IMAGE_TYPES.has(mimeType)) return fail(error, 'reddit-image-error');
         const bytes = await readBoundedBytes(response, controller, MAX_IMAGE_BYTES);
-        if (!bytes?.byteLength) return fail('Post image is empty or exceeds the 10 MB visual search limit.', 'invalid-request');
+        if (!bytes?.byteLength)
+          return fail('Post image is empty or exceeds the 10 MB visual search limit.', 'invalid-request');
         return { ok: true, base64: bytesToBase64(bytes), mimeType };
       } catch {
         return fail(error, 'reddit-image-error');
@@ -570,29 +686,45 @@
   const ADDRESS_POLLS = 20;
   const UPLOAD_STORE = /^https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\//;
   async function uploadAddress(message) {
-    const uuid = String(message.uuid || ''), hash = String(message.hash || '').toLowerCase();
+    const uuid = String(message.uuid || ''),
+      hash = String(message.hash || '').toLowerCase();
     if (!Model.UUID_RE.test(uuid)) return fail('Invalid upload.', 'invalid-request');
-    return dedupeRead('upload-address:'+uuid+':'+hash,()=>readUploadAddress(uuid,hash));
+    return dedupeRead('upload-address:' + uuid + ':' + hash, () => readUploadAddress(uuid, hash));
   }
 
-  async function readUploadAddress(uuid,hash) {
+  async function readUploadAddress(uuid, hash) {
     // The page exists once infini.wtf has analysed the picture (measured: 4 to 10 s); until then it sends you home.
     if (Model.HASH_RE.test(hash)) {
       for (let i = 0; i < ADDRESS_POLLS; i++) {
-        const check = await fetchInfini(Model.buildEndpoint({ kind: 'image-query', hash }), { method: 'GET', headers: { Accept: 'application/json' } }, { force: true, maxBytes: 100_000 });
-        if(check.early)return check.early;
+        const check = await fetchInfini(
+          Model.buildEndpoint({ kind: 'image-query', hash }),
+          { method: 'GET', headers: { Accept: 'application/json' } },
+          { force: true, maxBytes: 100_000 }
+        );
+        if (check.early) return check.early;
         let ready = false;
-        try { ready = check.response.ok && JSON.parse(check.text || '')?.has_embedding === true; } catch {}
+        try {
+          ready = check.response.ok && JSON.parse(check.text || '')?.has_embedding === true;
+        } catch {}
         if (ready) break;
-        await new Promise(resolve => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 1500));
       }
     }
-    const res = await fetchInfini(Model.BASE + '/search-by-upload/' + encodeURIComponent(uuid), { method: 'GET', headers: { Accept: 'text/html' } }, { force: true, maxBytes: 600_000 });
+    const res = await fetchInfini(
+      Model.BASE + '/search-by-upload/' + encodeURIComponent(uuid),
+      { method: 'GET', headers: { Accept: 'text/html' } },
+      { force: true, maxBytes: 600_000 }
+    );
     if (res.early) return res.early;
     if (!res.response.ok || !res.text) return fail('The frame’s address could not be read.', 'http-error');
-    for (const match of res.text.matchAll(/https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\/[^"'\s<>]+/g)) {
+    for (const match of res.text.matchAll(
+      /https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\/[^"'\s<>]+/g
+    )) {
       const url = match[0].replace(/&amp;/g, '&');
-      try { if (UPLOAD_STORE.test(url) && new URL(url).pathname.startsWith('/' + uuid + '.')) return { ok: true, url }; } catch {}
+      try {
+        if (UPLOAD_STORE.test(url) && new URL(url).pathname.startsWith('/' + uuid + '.'))
+          return { ok: true, url };
+      } catch {}
     }
     return fail('The frame’s address could not be read.', 'invalid-response');
   }
@@ -600,10 +732,17 @@
   // A site the reader picked, opened by the worker: a page may open a tab only within a few seconds of a press. Only the
   // sites on the list, on an https address.
   async function openSite(message, sender) {
-    const href = globalThis.RTReverseSites?.siteUrl?.(String(message.site || ''), String(message.image || ''));
+    const href = globalThis.RTReverseSites?.siteUrl?.(
+      String(message.site || ''),
+      String(message.image || '')
+    );
     if (!href) return fail('Unknown site.', 'invalid-request');
     const tab = sender?.tab;
-    await api().tabs.create({ url: href, ...(Number.isInteger(tab?.index) ? { index: tab.index + 1 } : {}), ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {}) });
+    await api().tabs.create({
+      url: href,
+      ...(Number.isInteger(tab?.index) ? { index: tab.index + 1 } : {}),
+      ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {})
+    });
     return { ok: true };
   }
 
@@ -616,14 +755,22 @@
     if (!ext) return fail('Unsupported image format.', 'invalid-request');
     const mimeType = type === 'image/jpg' ? 'image/jpeg' : type;
     let bytes;
-    try { bytes = base64ToBytes(message.dataBase64); } catch { return fail('Invalid image data.', 'invalid-request'); }
+    try {
+      bytes = base64ToBytes(message.dataBase64);
+    } catch {
+      return fail('Invalid image data.', 'invalid-request');
+    }
     if (!bytes?.byteLength) return fail('Image file is empty or too large (max 10 MB).', 'invalid-request');
 
     const hash = await sha256Hex(bytes);
     return withSlot(async () => {
       // Hash check first: skip uploading completely when infini.wtf already indexed this image.
       const statusUrl = Model.buildEndpoint({ kind: 'image-query', hash });
-      const checkRes = await fetchInfini(statusUrl, { method: 'GET', headers: { Accept: 'application/json' } }, { force: Boolean(message.force), maxBytes: 100_000 });
+      const checkRes = await fetchInfini(
+        statusUrl,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        { force: Boolean(message.force), maxBytes: 100_000 }
+      );
       if (!checkRes.early && checkRes.response.ok) {
         try {
           const json = JSON.parse(checkRes.text || '');
@@ -639,12 +786,18 @@
       form.append('image_hash', hash);
 
       const postUrl = Model.buildEndpoint({ kind: 'image-upload' });
-      const uploadRes = await fetchInfini(postUrl, { method: 'POST', body: form, headers: { Accept: 'application/json, text/vnd.turbo-stream.html' } }, { timeoutMs: UPLOAD_TIMEOUT_MS, force: Boolean(message.force), maxBytes: 250_000 });
+      const uploadRes = await fetchInfini(
+        postUrl,
+        { method: 'POST', body: form, headers: { Accept: 'application/json, text/vnd.turbo-stream.html' } },
+        { timeoutMs: UPLOAD_TIMEOUT_MS, force: Boolean(message.force), maxBytes: 250_000 }
+      );
       if (uploadRes.early) return uploadRes.early;
 
       const { response, text: bodyText } = uploadRes;
       if (!response.ok) {
-        return fail('Image upload failed (HTTP ' + response.status + ').', 'http-error', { status: response.status });
+        return fail('Image upload failed (HTTP ' + response.status + ').', 'http-error', {
+          status: response.status
+        });
       }
 
       let uuid = '';
@@ -664,7 +817,11 @@
         if (match && Model.UUID_RE.test(match[1])) uuid = match[1];
       }
       if (!uuid) {
-        const pollRes = await fetchInfini(statusUrl, { method: 'GET', headers: { Accept: 'application/json' } }, { maxBytes: 100_000 });
+        const pollRes = await fetchInfini(
+          statusUrl,
+          { method: 'GET', headers: { Accept: 'application/json' } },
+          { maxBytes: 100_000 }
+        );
         if (!pollRes.early && pollRes.response.ok) {
           try {
             const json = JSON.parse(pollRes.text || '');
@@ -711,7 +868,10 @@
       const base = String(value || '').replace(/[\\/]/g, '-');
       return DownloadModel.safeFilename(base, fallback);
     }
-    const clean = String(value || '').replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '-').trim().slice(0, 140);
+    const clean = String(value || '')
+      .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '-')
+      .trim()
+      .slice(0, 140);
     return clean || fallback;
   }
 
@@ -719,11 +879,19 @@
     const rawUrl = message.url;
     const safeUrl = Model.safeDownloadUrl(rawUrl) || Model.safeImageUrl(rawUrl) || Model.safeVideoUrl(rawUrl);
     if (!safeUrl) return fail('Invalid visual media download URL.', 'invalid-request');
-    const filename = cleanDownloadFilename(message.filename, safeUrl.includes('.mp4') ? 'visual-result.mp4' : 'visual-result.webp');
+    const filename = cleanDownloadFilename(
+      message.filename,
+      safeUrl.includes('.mp4') ? 'visual-result.mp4' : 'visual-result.webp'
+    );
     const runtime = api();
     if (!runtime?.downloads?.download) return fail('Downloads are unavailable.', 'unavailable');
     try {
-      const id = await runtime.downloads.download({ url: safeUrl, filename, conflictAction: 'uniquify', saveAs: false });
+      const id = await runtime.downloads.download({
+        url: safeUrl,
+        filename,
+        conflictAction: 'uniquify',
+        saveAs: false
+      });
       if (!Number.isInteger(id) || id <= 0) throw Error('Download did not start.');
       return { ok: true };
     } catch (error) {
@@ -734,8 +902,11 @@
   async function hostAccess(origin) {
     const perms = api()?.permissions;
     if (!perms?.contains) return true;
-    try { return await perms.contains({ origins: [origin] }); }
-    catch { return true; }
+    try {
+      return await perms.contains({ origins: [origin] });
+    } catch {
+      return true;
+    }
   }
 
   async function handle(message, sender) {
@@ -744,28 +915,43 @@
       clearCache({ nsfwOnly: message.nsfwOnly === true });
       return { ok: true, cleared: true };
     }
-    if (!await featureEnabled()) {
+    if (!(await featureEnabled())) {
       disable();
       return fail('Enable Visual search in Reddit Tweaks settings.', 'disabled');
     }
     if (message?.action === 'fetch-still') return fetchStill(message);
-    const serviceOrigin = message?.action === 'fetch-video' ? 'https://video.infini.wtf/*' : 'https://infini.wtf/*';
+    const serviceOrigin =
+      message?.action === 'fetch-video' ? 'https://video.infini.wtf/*' : 'https://infini.wtf/*';
     // Site access can be withheld after install (Chrome site access, Firefox optional host permissions).
-    if (message?.action !== 'download' && !await hostAccess(serviceOrigin)) {
-      return fail('Reddit Tweaks needs access to infini.wtf. Open the extension popup, turn Visual search off and on, and choose Allow.', 'permission-required');
+    if (message?.action !== 'download' && !(await hostAccess(serviceOrigin))) {
+      return fail(
+        'Reddit Tweaks needs access to infini.wtf. Open the extension popup, turn Visual search off and on, and choose Allow.',
+        'permission-required'
+      );
     }
     switch (message?.action) {
-      case 'query': return runQuery(message);
-      case 'related': return runRelated(message);
-      case 'autocomplete': return runAutocomplete(message);
-      case 'resolve-post': return resolvePost(message);
-      case 'check-image-query': return checkImageQuery(message);
-      case 'upload-image': return uploadImage(message);
-      case 'upload-address': return uploadAddress(message);
-      case 'open-site': return openSite(message, sender);
-      case 'fetch-video': return fetchVideo(message);
-      case 'download': return downloadMedia(message);
-      default: return fail('Unknown visual search action.', 'invalid-request');
+      case 'query':
+        return runQuery(message);
+      case 'related':
+        return runRelated(message);
+      case 'autocomplete':
+        return runAutocomplete(message);
+      case 'resolve-post':
+        return resolvePost(message);
+      case 'check-image-query':
+        return checkImageQuery(message);
+      case 'upload-image':
+        return uploadImage(message);
+      case 'upload-address':
+        return uploadAddress(message);
+      case 'open-site':
+        return openSite(message, sender);
+      case 'fetch-video':
+        return fetchVideo(message);
+      case 'download':
+        return downloadMedia(message);
+      default:
+        return fail('Unknown visual search action.', 'invalid-request');
     }
   }
 
@@ -773,7 +959,7 @@
     api()?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
       if (message?.scope !== 'rt-visual-search') return;
       handle(message, sender).then(
-        result => sendResponse(result),
+        (result) => sendResponse(result),
         () => sendResponse(fail('Visual search request failed.', 'network-error'))
       );
       return true;

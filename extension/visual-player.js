@@ -14,20 +14,30 @@
   const id = (params.get('id') || '').slice(0, 40);
   const video = document.querySelector('video');
   let parentOrigin = '';
-  try { parentOrigin = new URL(document.referrer || params.get('origin') || '').origin; } catch {}
-  if (!PARENT_RE.test(parentOrigin)) parentOrigin = params.get('origin') && PARENT_RE.test(params.get('origin')) ? params.get('origin') : '';
+  try {
+    parentOrigin = new URL(document.referrer || params.get('origin') || '').origin;
+  } catch {}
+  if (!PARENT_RE.test(parentOrigin))
+    parentOrigin = params.get('origin') && PARENT_RE.test(params.get('origin')) ? params.get('origin') : '';
   document.body.dataset.mode = mode;
 
   const post = (type, extra = {}) => {
     if (!parentOrigin || window.parent === window) return;
-    window.parent.postMessage({
-      rt: 'visual-player', id, type,
-      time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
-      duration: Number.isFinite(video.duration) ? video.duration : 0,
-      paused: video.paused, muted: video.muted, volume: video.volume,
-      rendered: video.readyState >= 2 && !video.seeking && video.currentTime > 0,
-      ...extra
-    }, parentOrigin);
+    window.parent.postMessage(
+      {
+        rt: 'visual-player',
+        id,
+        type,
+        time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
+        paused: video.paused,
+        muted: video.muted,
+        volume: video.volume,
+        rendered: video.readyState >= 2 && !video.seeking && video.currentTime > 0,
+        ...extra
+      },
+      parentOrigin
+    );
   };
 
   post('hello');
@@ -44,17 +54,25 @@
   video.preload = deferred ? 'none' : 'auto';
   if (mode === 'viewer') video.setAttribute('controlslist', 'nodownload noremoteplayback');
   video.src = src;
-  video.addEventListener('loadedmetadata', () => {
-    if (Number.isFinite(start) && start > 0 && start < (video.duration || Infinity)) video.currentTime = start;
-    post('ready');
-  }, { once: true });
+  video.addEventListener(
+    'loadedmetadata',
+    () => {
+      if (Number.isFinite(start) && start > 0 && start < (video.duration || Infinity))
+        video.currentTime = start;
+      post('ready');
+    },
+    { once: true }
+  );
   const playButton = mode === 'viewer' ? RTVideoOverlay.button(document, params.get('gif') === '1') : null;
   if (playButton) {
     RTVideoOverlay.show(playButton, false);
-    playButton.addEventListener('click', () => { RTVideoOverlay.loading(playButton, true); play(); });
+    playButton.addEventListener('click', () => {
+      RTVideoOverlay.loading(playButton, true);
+      play();
+    });
     document.body.append(playButton);
   }
-  const blocked = error => {
+  const blocked = (error) => {
     if (error?.name !== 'NotAllowedError') return;
     if (playButton) {
       RTVideoOverlay.loading(playButton, false);
@@ -62,12 +80,13 @@
     }
     post('blocked');
   };
-  const play = () => video.play().catch(error => {
-    if (!video.muted && error?.name === 'NotAllowedError') {
-      video.muted = true;
-      video.play().catch(blocked);
-    } else blocked(error);
-  });
+  const play = () =>
+    video.play().catch((error) => {
+      if (!video.muted && error?.name === 'NotAllowedError') {
+        video.muted = true;
+        video.play().catch(blocked);
+      } else blocked(error);
+    });
   const playing = () => {
     document.body.dataset.playing = 'true';
     if (playButton) {
@@ -75,57 +94,97 @@
       RTVideoOverlay.show(playButton, false);
     }
   };
-  video.addEventListener('playing', () => { playing(); post('playing'); });
+  video.addEventListener('playing', () => {
+    playing();
+    post('playing');
+  });
   if (!deferred && !preloadOnly) play();
 
   let last = 0;
   video.addEventListener('timeupdate', () => {
-    if (!video.paused && !video.seeking && video.readyState >= 2 && video.currentTime > 0 &&
-        (!document.body.hasAttribute('data-playing') || playButton && !playButton.hidden)) playing();
+    if (
+      !video.paused &&
+      !video.seeking &&
+      video.readyState >= 2 &&
+      video.currentTime > 0 &&
+      (!document.body.hasAttribute('data-playing') || (playButton && !playButton.hidden))
+    )
+      playing();
     const now = performance.now();
     if (now - last < 250) return;
     last = now;
     post('time');
   });
-  for (const type of ['pause', 'play', 'volumechange', 'ended']) video.addEventListener(type, () => post(type));
+  for (const type of ['pause', 'play', 'volumechange', 'ended'])
+    video.addEventListener(type, () => post(type));
   video.addEventListener('error', () => post('error', { error: video.error?.code || 'media' }));
 
   // Touches on the clip land in this frame, never in the viewer around it: report swipes so the viewer can move to
   // the next result (left / right) or close (down) the same as it does for images.
   if (mode === 'viewer') {
-    document.addEventListener('keydown', e => {
-      if (e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-      e.preventDefault();
-      post('navigate', { direction: e.key === 'ArrowRight' ? 'next' : 'previous' });
-    }, true);
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+        e.preventDefault();
+        post('navigate', { direction: e.key === 'ArrowRight' ? 'next' : 'previous' });
+      },
+      true
+    );
     let touch = null;
-    document.addEventListener('touchstart', e => {
-      const t = e.touches.length === 1 ? e.touches[0] : null;
-      touch = t ? { x: t.clientX, y: t.clientY, at: performance.now() } : null;
-    }, { passive: true });
-    document.addEventListener('touchend', e => {
-      const t = e.changedTouches[0];
-      if (!touch || !t) return;
-      const dx = t.clientX - touch.x, dy = t.clientY - touch.y, quick = performance.now() - touch.at < 800;
-      touch = null;
-      if (!quick) return;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) post('swipe', { direction: dx < 0 ? 'next' : 'previous' });
-      else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.5) post('swipe', { direction: 'down' });
-    }, { passive: true });
+    document.addEventListener(
+      'touchstart',
+      (e) => {
+        const t = e.touches.length === 1 ? e.touches[0] : null;
+        touch = t ? { x: t.clientX, y: t.clientY, at: performance.now() } : null;
+      },
+      { passive: true }
+    );
+    document.addEventListener(
+      'touchend',
+      (e) => {
+        const t = e.changedTouches[0];
+        if (!touch || !t) return;
+        const dx = t.clientX - touch.x,
+          dy = t.clientY - touch.y,
+          quick = performance.now() - touch.at < 800;
+        touch = null;
+        if (!quick) return;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5)
+          post('swipe', { direction: dx < 0 ? 'next' : 'previous' });
+        else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.5) post('swipe', { direction: 'down' });
+      },
+      { passive: true }
+    );
   }
 
-  window.addEventListener('message', event => {
+  window.addEventListener('message', (event) => {
     if (event.source !== window.parent || event.origin !== parentOrigin) return;
     const msg = event.data;
     if (!msg || msg.rt !== 'visual-player' || msg.id !== id) return;
     switch (msg.cmd) {
-      case 'play': play(); break;
-      case 'pause': video.pause(); break;
-      case 'mute': video.muted = true; break;
-      case 'unmute': video.muted = false; if (video.paused) play(); break;
-      case 'seek': if (Number.isFinite(msg.time)) video.currentTime = Math.max(0, msg.time); break;
-      case 'state': post('state'); break;
-      case 'focus-play': playButton?.focus({ preventScroll: true }); break;
+      case 'play':
+        play();
+        break;
+      case 'pause':
+        video.pause();
+        break;
+      case 'mute':
+        video.muted = true;
+        break;
+      case 'unmute':
+        video.muted = false;
+        if (video.paused) play();
+        break;
+      case 'seek':
+        if (Number.isFinite(msg.time)) video.currentTime = Math.max(0, msg.time);
+        break;
+      case 'state':
+        post('state');
+        break;
+      case 'focus-play':
+        playButton?.focus({ preventScroll: true });
+        break;
       case 'stop':
         video.pause();
         video.removeAttribute('src');

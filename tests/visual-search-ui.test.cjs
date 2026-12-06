@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 
-const read = file => fs.readFileSync('extension/' + file, 'utf8');
+const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 const SAMPLE_ITEMS = [
@@ -62,19 +62,22 @@ function searchHtml() {
   </body></html>`;
 }
 
-function setupUi(t, {
-  url = 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1',
-  html = searchHtml(),
-  settings = { visualSearch: true, visualSearchPostMenu: true },
-  phone = false,
-  hover = false,
-  fastTimers = false,
-  sendImpl,
-  runtime,
-  IntersectionObserver,
-  observe = false,
-  boot = false
-} = {}) {
+function setupUi(
+  t,
+  {
+    url = 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1',
+    html = searchHtml(),
+    settings = { visualSearch: true, visualSearchPostMenu: true },
+    phone = false,
+    hover = false,
+    fastTimers = false,
+    sendImpl,
+    runtime,
+    IntersectionObserver,
+    observe = false,
+    boot = false
+  } = {}
+) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const W = dom.window;
   const D = W.document;
@@ -86,7 +89,7 @@ function setupUi(t, {
     W.setTimeout = (fn, ms, ...rest) => rawSetTimeout(fn, ms > 50 ? 5 : ms, ...rest);
   }
 
-  W.matchMedia = query => ({
+  W.matchMedia = (query) => ({
     matches: query.includes('max-width: 767.98px') ? phone : query.includes('hover: hover') ? hover : false,
     media: query,
     addEventListener() {},
@@ -110,7 +113,8 @@ function setupUi(t, {
   const tg = D.querySelector('#search-results-page-tabgroup');
   if (tg) {
     const tgSr = tg.attachShadow({ mode: 'open' });
-    tgSr.innerHTML = '<div class="container"><div class="tablist" role="tablist"><span role="tab" data-i="1" aria-selected="false"><slot name="posts"></slot></span><span role="tab" data-i="2" aria-selected="true"><slot name="media"></slot></span></div></div>';
+    tgSr.innerHTML =
+      '<div class="container"><div class="tablist" role="tablist"><span role="tab" data-i="1" aria-selected="false"><slot name="posts"></slot></span><span role="tab" data-i="2" aria-selected="true"><slot name="media"></slot></span></div></div>';
   }
   const searchHeader = D.querySelector('reddit-search-large');
   if (searchHeader) {
@@ -137,11 +141,26 @@ function setupUi(t, {
   }
 
   W.RTCommunityIcons = {
-    peek(sub) { return sub.toLowerCase() === 'pixelart' ? 'https://styles.redditmedia.com/t5_pixel/styles/communityIcon_a.png' : undefined; },
-    async get(sub) { return sub.toLowerCase() === 'pics' ? 'https://styles.redditmedia.com/t5_pics/styles/communityIcon_b.png' : null; }
+    peek(sub) {
+      return sub.toLowerCase() === 'pixelart'
+        ? 'https://styles.redditmedia.com/t5_pixel/styles/communityIcon_a.png'
+        : undefined;
+    },
+    async get(sub) {
+      return sub.toLowerCase() === 'pics'
+        ? 'https://styles.redditmedia.com/t5_pics/styles/communityIcon_b.png'
+        : null;
+    }
   };
 
-  for (const file of ['post-model.js', 'download-model.js', 'post-menu-dom.js', 'feed-sheet.js', 'video-overlay.js', 'visual-search-model.js']) {
+  for (const file of [
+    'post-model.js',
+    'download-model.js',
+    'post-menu-dom.js',
+    'feed-sheet.js',
+    'video-overlay.js',
+    'visual-search-model.js'
+  ]) {
     W.eval(read(file));
   }
   W.__rtVisualSearchTest = true;
@@ -151,17 +170,28 @@ function setupUi(t, {
   const controller = new W.RTVisualSearch.VisualSearchController({
     observe,
     readSettings: async () => (typeof settings === 'function' ? settings() : settings),
-    send: runtime ? undefined : async msg => {
-      sent.push(msg);
-      if (sendImpl) return sendImpl(msg);
-      if (msg.action === 'query') {
-        return { ok: true, items: SAMPLE_ITEMS, skippedCount: 0, page: msg.page || 1, hasMore: false, nextPage: 0, endpointKind: msg.kind, filterable: msg.kind !== 'view' };
-      }
-      if (msg.action === 'related') {
-        return { ok: true, items: [{ label: 'gelato', slug: 'gelato' }] };
-      }
-      return { ok: true };
-    }
+    send: runtime
+      ? undefined
+      : async (msg) => {
+          sent.push(msg);
+          if (sendImpl) return sendImpl(msg);
+          if (msg.action === 'query') {
+            return {
+              ok: true,
+              items: SAMPLE_ITEMS,
+              skippedCount: 0,
+              page: msg.page || 1,
+              hasMore: false,
+              nextPage: 0,
+              endpointKind: msg.kind,
+              filterable: msg.kind !== 'view'
+            };
+          }
+          if (msg.action === 'related') {
+            return { ok: true, items: [{ label: 'gelato', slug: 'gelato' }] };
+          }
+          return { ok: true };
+        }
   });
 
   t.after(() => {
@@ -181,15 +211,23 @@ function trackIntersections() {
       this.targets = new Set();
       observers.push(this);
     }
-    observe(target) { this.targets.add(target); }
-    unobserve(target) { this.targets.delete(target); }
-    disconnect() { this.targets.clear(); }
-    deliver(...entries) { this.callback(entries); }
+    observe(target) {
+      this.targets.add(target);
+    }
+    unobserve(target) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+    deliver(...entries) {
+      this.callback(entries);
+    }
   }
   return { IntersectionObserver, observers };
 }
 
-test('Firefox Promise-only runtime receives a single message argument for post lookup', async t => {
+test('Firefox Promise-only runtime receives a single message argument for post lookup', async (t) => {
   const messages = [];
   const { D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123',
@@ -198,7 +236,8 @@ test('Firefox Promise-only runtime receives a single message argument for post l
         if (args.length !== 1) throw new TypeError('Expected a message and optional options object');
         const [message] = args;
         messages.push(message);
-        if (message.action === 'resolve-post') return { ok: true, indexed: true, viewId: SAMPLE_ITEMS[0].viewId };
+        if (message.action === 'resolve-post')
+          return { ok: true, indexed: true, viewId: SAMPLE_ITEMS[0].viewId };
         if (message.action === 'query') return { ok: true, items: SAMPLE_ITEMS };
         return { ok: true, items: [] };
       }
@@ -208,26 +247,33 @@ test('Firefox Promise-only runtime receives a single message argument for post l
   await flush();
   assert.equal(messages[0].scope, 'rt-visual-search');
   assert.equal(messages[0].action, 'resolve-post');
-  assert.ok(messages.some(message => message.action === 'query' && message.target === SAMPLE_ITEMS[0].viewId));
+  assert.ok(
+    messages.some((message) => message.action === 'query' && message.target === SAMPLE_ITEMS[0].viewId)
+  );
   assert.match(D.querySelector('[data-rt-ui="visual-search"]').textContent, /Gelato Cone/);
 });
 
-test('canvas upload serializes the prepared Firefox Blob through FileReader', async t => {
+test('canvas upload serializes the prepared Firefox Blob through FileReader', async (t) => {
   const { W, controller, sent } = setupUi(t, {
-    sendImpl: async msg => msg.action === 'upload-image' ? { ok: false, error: 'stop here' } : { ok: true, items: [] }
+    sendImpl: async (msg) =>
+      msg.action === 'upload-image' ? { ok: false, error: 'stop here' } : { ok: true, items: [] }
   });
   await controller.ready;
   await flush();
 
   const file = new W.Blob(['input'], { type: 'image/png' });
   const prepared = new W.Blob(['encoded'], { type: 'image/webp' });
-  prepared.arrayBuffer = () => { throw Error('Permission denied to access property "constructor"'); };
+  prepared.arrayBuffer = () => {
+    throw Error('Permission denied to access property "constructor"');
+  };
   W.URL.createObjectURL = () => 'blob:fixture';
   W.URL.revokeObjectURL = () => {};
   W.Image = class {
     naturalWidth = 1600;
     naturalHeight = 800;
-    set src(url) { this.onload(); }
+    set src(url) {
+      this.onload();
+    }
   };
   W.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
   W.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,AA==';
@@ -239,19 +285,31 @@ test('canvas upload serializes the prepared Firefox Blob through FileReader', as
   };
 
   await controller.uploadAndSearch(file);
-  const upload = sent.find(msg => msg.action === 'upload-image');
+  const upload = sent.find((msg) => msg.action === 'upload-image');
   assert.equal(upload?.mimeType, 'image/webp');
   assert.equal(upload?.dataBase64, 'ZW5jb2RlZA==');
 });
 
 test('visual-search modules contain zero unsafe HTML DOM injection sinks', () => {
-  for (const file of ['visual-search-boot.js', 'visual-search-model.js', 'visual-search-broker.js', 'visual-search.js', 'video-overlay.js']) {
-    const stripped = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(stripped), false, file + ' must not use HTML string sinks');
+  for (const file of [
+    'visual-search-boot.js',
+    'visual-search-model.js',
+    'visual-search-broker.js',
+    'visual-search.js',
+    'video-overlay.js'
+  ]) {
+    const stripped = read(file)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.equal(
+      /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(stripped),
+      false,
+      file + ' must not use HTML string sinks'
+    );
   }
 });
 
-test('visual-search-boot sets data-rt-visual-active before paint only when session enabled and rt_visual=1', t => {
+test('visual-search-boot sets data-rt-visual-active before paint only when session enabled and rt_visual=1', (t) => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1',
     runScripts: 'outside-only'
@@ -272,7 +330,7 @@ test('visual-search-boot sets data-rt-visual-active before paint only when sessi
   assert.equal(W.document.documentElement.hasAttribute('data-rt-visual-active'), false);
 });
 
-test('T1 & T2 & T3: initial mount hides native results, clicking tile holds grid until post swaps in, and Back restores parked DOM + scroll with zero refetch', async t => {
+test('T1 & T2 & T3: initial mount hides native results, clicking tile holds grid until post swaps in, and Back restores parked DOM + scroll with zero refetch', async (t) => {
   const { W, D, controller, sent } = setupUi(t);
   await controller.ready;
   await flush();
@@ -288,15 +346,18 @@ test('T1 & T2 & T3: initial mount hides native results, clicking tile holds grid
   assert.equal(host.querySelectorAll('.rt-vs-tile').length, 2);
   // Zero nested anchors inside tiles (thumb link + meta + title link are siblings)
   assert.equal(host.querySelector('.rt-vs-tile a a'), null);
-  const queryCallsAfterMount = sent.filter(m => m.action === 'query').length;
+  const queryCallsAfterMount = sent.filter((m) => m.action === 'query').length;
   assert.equal(queryCallsAfterMount, 1);
 
   // T2: Simulate scroll down and click first tile to open Reddit post
   W.scrollTo({ top: 320 });
   const tileLink = host.querySelector('.rt-vs-tile a.rt-vs-card-link');
   let prevented = false;
-  D.addEventListener('click', e => {
-    if (e.target.closest('a.rt-vs-card-link')) { e.preventDefault(); prevented = true; }
+  D.addEventListener('click', (e) => {
+    if (e.target.closest('a.rt-vs-card-link')) {
+      e.preventDefault();
+      prevented = true;
+    }
   });
   tileLink.click();
   assert.equal(prevented, true);
@@ -343,7 +404,7 @@ test('T1 & T2 & T3: initial mount hides native results, clicking tile holds grid
   assert.ok(restoredHost);
   assert.equal(restoredHost, host, 'adopts exact parked host DOM');
   assert.equal(errDiv.hidden, true, 'native search-error-message suppressed');
-  assert.equal(sent.filter(m => m.action === 'query').length, queryCallsAfterMount);
+  assert.equal(sent.filter((m) => m.action === 'query').length, queryCallsAfterMount);
   await flush();
   assert.equal(W.scrollY, 320, 'scroll position restored on Back');
 
@@ -352,7 +413,7 @@ test('T1 & T2 & T3: initial mount hides native results, clicking tile holds grid
   assert.equal(controller.userScrolledRecently, true);
 });
 
-test('T5: Media <-> Visual fast swap works instantaneously and Back to baseNativeUrl skips 6s hold', async t => {
+test('T5: Media <-> Visual fast swap works instantaneously and Back to baseNativeUrl skips 6s hold', async (t) => {
   const { W, D, controller, tg } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=ice+cream&type=media'
   });
@@ -366,7 +427,11 @@ test('T5: Media <-> Visual fast swap works instantaneously and Back to baseNativ
   const visualWrap = slotWraps[2];
   assert.equal(visualWrap.dataset.rtUi, 'visual-search-slot');
   assert.equal(visualWrap.querySelector('slot')?.getAttribute('name'), 'visual');
-  assert.equal(slotWraps[1].querySelector('slot')?.getAttribute('name'), 'media', 'visual slot inserted immediately after media');
+  assert.equal(
+    slotWraps[1].querySelector('slot')?.getAttribute('name'),
+    'media',
+    'visual slot inserted immediately after media'
+  );
 
   // Click Visual from native Media -> pushState + immediate mount in same <main>
   visualTab.click();
@@ -406,9 +471,9 @@ test('T5: Media <-> Visual fast swap works instantaneously and Back to baseNativ
   assert.equal(D.getElementById('native-results').hidden, false);
 });
 
-test('masonry aspect ratios, community icons, icon-only video/GIF badges, quiet load-more, and Similar keeps the query and Back works', async t => {
+test('masonry aspect ratios, community icons, icon-only video/GIF badges, quiet load-more, and Similar keeps the query and Back works', async (t) => {
   const { W, D, controller } = setupUi(t, {
-    sendImpl: async msg => {
+    sendImpl: async (msg) => {
       if (msg.action === 'query' && msg.kind === 'search' && (msg.page || 1) === 1) {
         return {
           ok: true,
@@ -489,8 +554,12 @@ test('masonry aspect ratios, community icons, icon-only video/GIF badges, quiet 
   assert.equal(badge.getAttribute('aria-label'), 'Video');
   assert.ok(badge.querySelector('svg'));
   assert.equal(firstTile.querySelectorAll('.rt-vs-overlay-actions button').length, 2);
-  for (const b of firstTile.querySelectorAll('.rt-vs-overlay-actions button')) assert.equal(b.textContent.trim(), '', 'icon-only hover buttons');
-  assert.ok(firstTile.querySelector('.rt-vs-sub-row .rt-vs-more-btn[aria-label="More options"]'), 'touch ⋯ menu');
+  for (const b of firstTile.querySelectorAll('.rt-vs-overlay-actions button'))
+    assert.equal(b.textContent.trim(), '', 'icon-only hover buttons');
+  assert.ok(
+    firstTile.querySelector('.rt-vs-sub-row .rt-vs-more-btn[aria-label="More options"]'),
+    'touch ⋯ menu'
+  );
 
   // Below the grid there is no count bar or Media tab link: just the sentinel that loads the next page.
   const foot = D.querySelector('.rt-vs-foot');
@@ -499,13 +568,24 @@ test('masonry aspect ratios, community icons, icon-only video/GIF badges, quiet 
   assert.equal(foot.dataset.state, 'more');
   const loading = controller.loadMore();
   assert.equal(D.querySelector('.rt-vs-foot').dataset.state, 'loading');
-  assert.equal(D.querySelectorAll('.rt-vs-foot .shimmer-placeholder.bg-shimmer.rounded-2').length, 9, 'Reddit’s placeholder row while loading');
+  assert.equal(
+    D.querySelectorAll('.rt-vs-foot .shimmer-placeholder.bg-shimmer.rounded-2').length,
+    9,
+    'Reddit’s placeholder row while loading'
+  );
   await loading;
   await flush();
-  assert.equal(D.querySelector('.rt-vs-tile[data-uuid="uuidOne123"]'), firstTile, 'existing page 1 tile DOM preserved');
+  assert.equal(
+    D.querySelector('.rt-vs-tile[data-uuid="uuidOne123"]'),
+    firstTile,
+    'existing page 1 tile DOM preserved'
+  );
   const tiles = D.querySelectorAll('.rt-vs-tile');
   assert.equal(tiles.length, 3);
-  assert.equal(D.querySelector('.rt-vs-tile[data-uuid="uuidPage2Gif"] .rt-vs-badge').getAttribute('aria-label'), 'GIF');
+  assert.equal(
+    D.querySelector('.rt-vs-tile[data-uuid="uuidPage2Gif"] .rt-vs-badge').getAttribute('aria-label'),
+    'GIF'
+  );
   assert.equal(D.querySelector('.rt-vs-foot').dataset.state, 'end');
   assert.equal(D.querySelector('.rt-vs-foot').textContent.trim(), '');
 
@@ -518,11 +598,15 @@ test('masonry aspect ratios, community icons, icon-only video/GIF badges, quiet 
 
   W.history.replaceState({}, '', 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1');
   controller.handleRoute({ type: 'popstate' });
-  assert.equal(D.querySelectorAll('[data-rt-ui="visual-search"]').length, 1, 'never leaves duplicate visual host nodes in <main>');
+  assert.equal(
+    D.querySelectorAll('[data-rt-ui="visual-search"]').length,
+    1,
+    'never leaves duplicate visual host nodes in <main>'
+  );
   assert.equal(D.querySelectorAll('.rt-vs-tile').length, 3, 'Back restores parked multi-page masonry');
 });
 
-test('search bar Enter dismisses dropdown, navigates new queries, and ignores arrow-selected suggestions', async t => {
+test('search bar Enter dismisses dropdown, navigates new queries, and ignores arrow-selected suggestions', async (t) => {
   const { W, D, controller, searchHeader, sent } = setupUi(t);
   await controller.ready;
   await flush();
@@ -537,11 +621,19 @@ test('search bar Enter dismisses dropdown, navigates new queries, and ignores ar
   row.setAttribute('aria-selected', 'true');
   ul.append(row);
   let navigated = '';
-  D.addEventListener('click', e => {
+  D.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-rt-ui="visual-nav-link"]');
-    if (a) { e.preventDefault(); navigated = a.href; }
+    if (a) {
+      e.preventDefault();
+      navigated = a.href;
+    }
   });
-  const selEvt = new W.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true });
+  const selEvt = new W.KeyboardEvent('keydown', {
+    key: 'Enter',
+    bubbles: true,
+    composed: true,
+    cancelable: true
+  });
   input.dispatchEvent(selEvt);
   assert.equal(selEvt.defaultPrevented, false);
   assert.equal(navigated, '');
@@ -549,16 +641,21 @@ test('search bar Enter dismisses dropdown, navigates new queries, and ignores ar
 
   // 2. Normal query Enter hides dropdown, shows orange progress bar, prefetches, and calls native navigateUrl
   input.value = 'chocolate cake';
-  const subEvt = new W.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true });
+  const subEvt = new W.KeyboardEvent('keydown', {
+    key: 'Enter',
+    bubbles: true,
+    composed: true,
+    cancelable: true
+  });
   input.dispatchEvent(subEvt);
   assert.equal(subEvt.defaultPrevented, true);
   assert.equal(drop.classList.contains('hidden'), true, 'search dropdown closed on Enter');
   assert.ok(D.querySelector('[data-rt-ui="visual-progress"]'), 'orange top progress bar active');
   assert.ok(navigated.includes('q=chocolate+cake') && navigated.includes('rt_visual=1'));
-  assert.ok(sent.some(m => m.action === 'query' && m.target === 'chocolate-cake'));
+  assert.ok(sent.some((m) => m.action === 'query' && m.target === 'chocolate-cake'));
 });
 
-test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desktop dropdown updates filters cleanly', async t => {
+test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desktop dropdown updates filters cleanly', async (t) => {
   const { W, D, controller, sent } = setupUi(t);
   await controller.ready;
   await flush();
@@ -569,7 +666,9 @@ test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desk
   const menu = D.querySelector('[data-rt-ui="visual-menu"].rt-inline-menu');
   assert.ok(menu, 'desktop Media filter opens .rt-inline-menu dropdown');
   assert.equal(D.querySelector('[data-rt-ui="feed-sheet"]'), null);
-  const imagesOption = [...menu.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.includes('Images'));
+  const imagesOption = [...menu.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+    el.textContent.includes('Images')
+  );
   assert.ok(imagesOption);
   imagesOption.click();
   await flush();
@@ -578,7 +677,7 @@ test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desk
 
   // Clicking non-Media sibling tab (Posts) holds Visual host until Reddit swaps <main>
   const postsTab = D.getElementById('search-results-page-tab-posts');
-  D.addEventListener('click', e => {
+  D.addEventListener('click', (e) => {
     if (e.target.closest('#search-results-page-tab-posts')) e.preventDefault();
   });
   const hostBefore = D.querySelector('[data-rt-ui="visual-search"]');
@@ -587,7 +686,11 @@ test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desk
 
   W.history.pushState({}, '', postsTab.href);
   controller.handleRoute();
-  assert.equal(hostBefore.isConnected, true, 'Visual grid stays visible while outgoing <main> still connected');
+  assert.equal(
+    hostBefore.isConnected,
+    true,
+    'Visual grid stays visible while outgoing <main> still connected'
+  );
   assert.equal(D.documentElement.hasAttribute('data-rt-visual-active'), true);
 
   const oldMain = D.getElementById('main-content');
@@ -600,13 +703,13 @@ test('Visual -> Posts tab switch holds mounted host until <main> swaps, and desk
   assert.equal(D.documentElement.hasAttribute('data-rt-visual-active'), false);
 });
 
-test('pending upload hash polls check-image-query until embedding is ready and switches to rt_vupload', async t => {
+test('pending upload hash polls check-image-query until embedding is ready and switches to rt_vupload', async (t) => {
   const hash = 'b'.repeat(64);
   let checks = 0;
   const { W, D, controller } = setupUi(t, {
     url: `https://www.reddit.com/search/?q=&type=media&rt_visual=1&rt_vhash=${hash}`,
     fastTimers: true,
-    sendImpl: async msg => {
+    sendImpl: async (msg) => {
       if (msg.action === 'check-image-query') {
         checks++;
         assert.equal(msg.hash, hash);
@@ -616,13 +719,20 @@ test('pending upload hash polls check-image-query until embedding is ready and s
       if (msg.action === 'query') {
         assert.equal(msg.kind, 'upload');
         assert.equal(msg.target, 'readyUpload77');
-        return { ok: true, items: SAMPLE_ITEMS, skippedCount: 0, endpointKind: 'upload', filterable: true, capped: true };
+        return {
+          ok: true,
+          items: SAMPLE_ITEMS,
+          skippedCount: 0,
+          endpointKind: 'upload',
+          filterable: true,
+          capped: true
+        };
       }
       return { ok: true };
     }
   });
   await controller.ready;
-  for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 10));
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(checks, 2);
   const url = new URL(W.location.href);
@@ -631,7 +741,7 @@ test('pending upload hash polls check-image-query until embedding is ready and s
   assert.equal(D.querySelectorAll('.rt-vs-tile').length, 2);
 });
 
-test('post overflow menu adds "Find visually similar" and unindexed post offers explicit upload/title actions', async t => {
+test('post overflow menu adds "Find visually similar" and unindexed post offers explicit upload/title actions', async (t) => {
   const html = `<!doctype html><html><body><main id="main-content">
     <shreddit-post id="t3_post1" post-type="image" post-title="Neon Sunset" content-href="https://i.redd.it/neon.jpg" permalink="/r/PixelArt/comments/post1/neon_sunset/">
       <div slot="post-media-container"><img src="https://i.redd.it/neon.jpg" width="800" height="600"></div>
@@ -644,9 +754,17 @@ test('post overflow menu adds "Find visually similar" and unindexed post offers 
   const { W, D, controller, sent } = setupUi(t, {
     url: 'https://www.reddit.com/r/PixelArt/',
     html,
-    sendImpl: async msg => {
+    sendImpl: async (msg) => {
       if (msg.action === 'resolve-post') return { ok: true, indexed: false };
-      if (msg.action === 'query') return { ok: true, items: SAMPLE_ITEMS, skippedCount: 0, endpointKind: msg.kind, filterable: true, capped: true };
+      if (msg.action === 'query')
+        return {
+          ok: true,
+          items: SAMPLE_ITEMS,
+          skippedCount: 0,
+          endpointKind: msg.kind,
+          filterable: true,
+          capped: true
+        };
       return { ok: true };
     }
   });
@@ -658,13 +776,20 @@ test('post overflow menu adds "Find visually similar" and unindexed post offers 
   assert.match(item.textContent, /Find visually similar/);
 
   let navigated = '';
-  D.addEventListener('click', e => {
+  D.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-rt-ui="visual-nav-link"]');
-    if (a) { e.preventDefault(); navigated = a.href; }
+    if (a) {
+      e.preventDefault();
+      navigated = a.href;
+    }
   });
   item.querySelector('[role="menuitem"]').click();
   assert.ok(navigated.includes('rt_vpost=pixelart%2Fpost1'));
-  assert.equal(sent.some(m => m.action === 'upload-image'), false, 'never uploads post image automatically');
+  assert.equal(
+    sent.some((m) => m.action === 'upload-image'),
+    false,
+    'never uploads post image automatically'
+  );
 
   // Navigate to unindexed rt_vpost URL -> displays thumbnail + explicit actions without auto-upload
   W.history.pushState({}, '', navigated);
@@ -675,13 +800,19 @@ test('post overflow menu adds "Find visually similar" and unindexed post offers 
   await flush();
   const host = D.querySelector('[data-rt-ui="visual-search"]');
   assert.ok(host);
-  assert.equal(sent.some(m => m.action === 'resolve-post'), true);
-  assert.equal(sent.some(m => m.action === 'upload-image'), false);
+  assert.equal(
+    sent.some((m) => m.action === 'resolve-post'),
+    true
+  );
+  assert.equal(
+    sent.some((m) => m.action === 'upload-image'),
+    false
+  );
   assert.match(host.textContent, /Upload post image to search visually/);
   assert.match(host.textContent, /Search by title instead/);
 });
 
-test('phone viewport opens RTFeedSheet bottom sheets and NSFW reset clears |1| cache without exposing gay/trans', async t => {
+test('phone viewport opens RTFeedSheet bottom sheets and NSFW reset clears |1| cache without exposing gay/trans', async (t) => {
   const { D, controller, sent, searchHeader } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1&rt_vnsfw=1',
     phone: true
@@ -708,12 +839,15 @@ test('phone viewport opens RTFeedSheet bottom sheets and NSFW reset clears |1| c
   assert.equal(nsfwBtn.textContent.trim(), 'NSFW');
   nsfwBtn.click();
   await flush();
-  assert.equal(sent.some(m => m.action === 'clear-cache' && m.nsfwOnly === true), true);
+  assert.equal(
+    sent.some((m) => m.action === 'clear-cache' && m.nsfwOnly === true),
+    true
+  );
   assert.equal(D.body.textContent.toLowerCase().includes('trans'), false);
   assert.equal(D.body.textContent.toLowerCase().includes('gay'), false);
 });
 
-test('coexistence guards yield to active Visual Search and opt-out restores original Reddit DOM', async t => {
+test('coexistence guards yield to active Visual Search and opt-out restores original Reddit DOM', async (t) => {
   const { D, controller, tg } = setupUi(t);
   await controller.ready;
   await flush();
@@ -725,8 +859,14 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   assert.equal(D.getElementById('search-results-page-tab-visual'), null);
   assert.equal(tg.shadowRoot.querySelector('[data-rt-ui="visual-search-slot"]'), null);
   assert.equal(tg.shadowRoot.querySelector('.tablist > [data-i="2"]').getAttribute('aria-selected'), 'true');
-  assert.equal(D.getElementById('search-results-page-tab-media').style.backgroundColor, 'var(--color-secondary-background-selected)');
-  assert.equal(D.getElementById('search-results-page-tab-media').hasAttribute('faceplate-tab-selected'), true);
+  assert.equal(
+    D.getElementById('search-results-page-tab-media').style.backgroundColor,
+    'var(--color-secondary-background-selected)'
+  );
+  assert.equal(
+    D.getElementById('search-results-page-tab-media').hasAttribute('faceplate-tab-selected'),
+    true
+  );
   assert.equal(D.getElementById('native-results').hidden, false);
 
   // Re-verify post-discovery & subreddit-archive & live-subreddit-filters yield guards in VM
@@ -739,57 +879,96 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   W2.document.documentElement.setAttribute('data-rt-visual-active', '');
 
   const pdSrc = read('post-discovery.js');
-  assert.match(pdSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
+  assert.match(
+    pdSrc,
+    /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
+  );
   const saSrc = read('subreddit-archive.js');
-  assert.match(saSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
+  assert.match(
+    saSrc,
+    /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
+  );
   const lsfSrc = read('live-subreddit-filters.js');
   assert.ok(lsfSrc.includes("'data-rt-visual-active'") && lsfSrc.includes('[data-rt-ui="visual-search"]'));
 });
 
 // The tile clip (uuidTwo456) and a fake fetch-video reply.
 function clipSend(counter) {
-  return async msg => {
-    if (msg.action === 'fetch-video') { counter.fetches++; return { ok: true, base64: 'AAAA', mimeType: 'video/mp4' }; }
-    if (msg.action === 'query') return { ok: true, items: SAMPLE_ITEMS, skippedCount: 0, page: 1, hasMore: false, nextPage: 0, endpointKind: msg.kind, filterable: true };
+  return async (msg) => {
+    if (msg.action === 'fetch-video') {
+      counter.fetches++;
+      return { ok: true, base64: 'AAAA', mimeType: 'video/mp4' };
+    }
+    if (msg.action === 'query')
+      return {
+        ok: true,
+        items: SAMPLE_ITEMS,
+        skippedCount: 0,
+        page: 1,
+        hasMore: false,
+        nextPage: 0,
+        endpointKind: msg.kind,
+        filterable: true
+      };
     return { ok: true, items: [] };
   };
 }
 function inView(W, D) {
   // jsdom has no layout: put every tile's media fully on screen, the video tile nearest the middle.
   W.innerHeight = 800;
-  for (const media of D.querySelectorAll('.rt-vs-media')) media.getBoundingClientRect = () => ({ top: 250, bottom: 550, height: 300, left: 0, right: 300, width: 300 });
+  for (const media of D.querySelectorAll('.rt-vs-media'))
+    media.getBoundingClientRect = () => ({
+      top: 250,
+      bottom: 550,
+      height: 300,
+      left: 0,
+      right: 300,
+      width: 300
+    });
   W.URL.createObjectURL = () => 'blob:clip';
-  W.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+  W.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
   W.HTMLMediaElement.prototype.pause = function () {};
   W.HTMLMediaElement.prototype.load = function () {};
   W.URL.revokeObjectURL = () => {};
 }
-const wait = ms => new Promise(r => setTimeout(r, ms));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function hoverClip(W, target, type = 'pointerover', relatedTarget = null) {
   const event = new W.MouseEvent(type, { bubbles: true, relatedTarget });
   Object.defineProperty(event, 'pointerType', { value: 'mouse' });
   target.dispatchEvent(event);
 }
 
-test('loading shows Reddit’s own Media tab placeholder row', async t => {
+test('loading shows Reddit’s own Media tab placeholder row', async (t) => {
   let release;
-  const { D, controller } = setupUi(t, { sendImpl: msg => msg.action === 'query' ? new Promise(r => { release = () => r({ ok: true, items: SAMPLE_ITEMS, page: 1, hasMore: false }); }) : Promise.resolve({ ok: true, items: [] }) });
+  const { D, controller } = setupUi(t, {
+    sendImpl: (msg) =>
+      msg.action === 'query'
+        ? new Promise((r) => {
+            release = () => r({ ok: true, items: SAMPLE_ITEMS, page: 1, hasMore: false });
+          })
+        : Promise.resolve({ ok: true, items: [] })
+  });
   await controller.ready;
   await flush();
   const row = D.querySelector('.rt-vs-skeleton[role="article"]');
   assert.ok(row);
   assert.equal(row.children.length, 3);
-  assert.deepEqual([...row.children[0].children].map(c => c.className), [
-    'shimmer-placeholder h-5xl w-100 mb-2xs bg-shimmer rounded-2',
-    'shimmer-placeholder h-md w-100 mb-2xs bg-shimmer rounded-2',
-    'shimmer-placeholder h-[40px] w-100 mb-2xs bg-shimmer rounded-2'
-  ]);
+  assert.deepEqual(
+    [...row.children[0].children].map((c) => c.className),
+    [
+      'shimmer-placeholder h-5xl w-100 mb-2xs bg-shimmer rounded-2',
+      'shimmer-placeholder h-md w-100 mb-2xs bg-shimmer rounded-2',
+      'shimmer-placeholder h-[40px] w-100 mb-2xs bg-shimmer rounded-2'
+    ]
+  );
   release();
   await flush();
   assert.equal(D.querySelector('.rt-vs-skeleton'), null);
 });
 
-test('clip previews follow the start choices: hover with a mouse, Play only starts nothing, one fetch per clip', async t => {
+test('clip previews follow the start choices: hover with a mouse, Play only starts nothing, one fetch per clip', async (t) => {
   const counter = { fetches: 0 };
   const { W, D, controller } = setupUi(t, { hover: true, sendImpl: clipSend(counter) });
   await controller.ready;
@@ -821,8 +1000,12 @@ test('clip previews follow the start choices: hover with a mouse, Play only star
   assert.equal(media.querySelector('video'), null);
 });
 
-test('on touch the clip you stop on plays muted after scrolling settles, and Autoplay picks one quickly', async t => {
-  for (const [settings, waitMs] of [[{ visualSearch: true }, 700], [{ visualSearch: true, videoStart: 'preview' }, 700], [{ visualSearch: true, videoStart: 'autoplay' }, 220]]) {
+test('on touch the clip you stop on plays muted after scrolling settles, and Autoplay picks one quickly', async (t) => {
+  for (const [settings, waitMs] of [
+    [{ visualSearch: true }, 700],
+    [{ visualSearch: true, videoStart: 'preview' }, 700],
+    [{ visualSearch: true, videoStart: 'autoplay' }, 220]
+  ]) {
     const counter = { fetches: 0 };
     const { W, D, controller } = setupUi(t, { phone: true, settings, sendImpl: clipSend(counter) });
     await controller.ready;
@@ -834,39 +1017,67 @@ test('on touch the clip you stop on plays muted after scrolling settles, and Aut
     const video = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"] video');
     assert.ok(video, JSON.stringify(settings));
     assert.equal(video.muted, true);
-    assert.equal(D.querySelectorAll('.rt-vs-host video, [data-rt-ui="visual-search"] video').length, 1, 'one at a time');
+    assert.equal(
+      D.querySelectorAll('.rt-vs-host video, [data-rt-ui="visual-search"] video').length,
+      1,
+      'one at a time'
+    );
   }
-  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'play' }, sendImpl: clipSend({ fetches: 0 }) });
+  const { W, D, controller } = setupUi(t, {
+    phone: true,
+    settings: { visualSearch: true, videoStart: 'play' },
+    sendImpl: clipSend({ fetches: 0 })
+  });
   await controller.ready;
   await flush();
   inView(W, D);
   W.dispatchEvent(new W.Event('scroll'));
   await wait(700);
-  assert.equal(D.querySelector('[data-rt-ui="visual-search"] video'), null, 'Play only: nothing starts by itself');
+  assert.equal(
+    D.querySelector('[data-rt-ui="visual-search"] video'),
+    null,
+    'Play only: nothing starts by itself'
+  );
 });
 
-test('touch ⋯ sheet offers the tile’s actions, and Play preview plays it in the grid', async t => {
+test('touch ⋯ sheet offers the tile’s actions, and Play preview plays it in the grid', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'play' }, sendImpl: clipSend(counter) });
+  const { W, D, controller } = setupUi(t, {
+    phone: true,
+    settings: { visualSearch: true, videoStart: 'play' },
+    sendImpl: clipSend(counter)
+  });
   await controller.ready;
   await flush();
   inView(W, D);
   D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"] .rt-vs-more-btn').click();
   await flush();
-  const labels = [...D.querySelectorAll('.rt-fsheet-label')].map(n => n.textContent);
-  assert.deepEqual(labels, ['Play preview here', 'Find visually similar', 'View larger', 'Download', 'Open post']);
-  [...D.querySelectorAll('.rt-fsheet-label')].find(n => n.textContent === 'Play preview here').closest('button,a,[role="button"],li,div[tabindex]').click();
+  const labels = [...D.querySelectorAll('.rt-fsheet-label')].map((n) => n.textContent);
+  assert.deepEqual(labels, [
+    'Play preview here',
+    'Find visually similar',
+    'View larger',
+    'Download',
+    'Open post'
+  ]);
+  [...D.querySelectorAll('.rt-fsheet-label')]
+    .find((n) => n.textContent === 'Play preview here')
+    .closest('button,a,[role="button"],li,div[tabindex]')
+    .click();
   await flush();
   assert.ok(D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"] video'), 'plays in place');
   // An image tile has no preview row.
   D.querySelector('.rt-vs-tile[data-uuid="uuidOne123"] .rt-vs-more-btn').click();
   await flush();
-  assert.equal([...D.querySelectorAll('.rt-fsheet-label')].some(n => /preview/i.test(n.textContent)), false);
+  assert.equal(
+    [...D.querySelectorAll('.rt-fsheet-label')].some((n) => /preview/i.test(n.textContent)),
+    false
+  );
 });
 
-test('community icons: the colour Reddit paints behind an icon, and its coloured glyph when there is none', async t => {
+test('community icons: the colour Reddit paints behind an icon, and its coloured glyph when there is none', async (t) => {
   const { W, D, controller } = setupUi(t);
-  W.RTCommunityIcons.color = sub => (sub === 'pics' ? '#AF6401' : '');
+  W.RTCommunityIcons.color = (sub) => (sub === 'pics' ? '#AF6401' : '');
   await controller.ready;
   await flush();
   const icon = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"] .rt-vs-sub-icon');
@@ -881,14 +1092,20 @@ test('community icons: the colour Reddit paints behind an icon, and its coloured
 // Player frames: an extension page streams clips (Reddit's media-src blocks infini.wtf). jsdom cannot load it, so the
 // tests speak for the frame with the messages it would post.
 function withFrames(W) {
-  W.chrome = { runtime: { getURL: path => 'chrome-extension://abc/' + path } };
+  W.chrome = { runtime: { getURL: (path) => 'chrome-extension://abc/' + path } };
 }
 function frameSays(W, frame, data) {
   const id = new URLSearchParams(frame.src.split('#')[1]).get('id');
-  W.dispatchEvent(new W.MessageEvent('message', { data: { rt: 'visual-player', id, paused: false, muted: true, ...data }, origin: 'chrome-extension://abc', source: frame.contentWindow }));
+  W.dispatchEvent(
+    new W.MessageEvent('message', {
+      data: { rt: 'visual-player', id, paused: false, muted: true, ...data },
+      origin: 'chrome-extension://abc',
+      source: frame.contentWindow
+    })
+  );
 }
 
-test('a blocked Visual clip retries in the same player during the next page gesture', async t => {
+test('a blocked Visual clip retries in the same player during the next page gesture', async (t) => {
   for (const streaming of [true, false]) {
     const counter = { fetches: 0 };
     const { W, D, controller } = setupUi(t, { phone: true, sendImpl: clipSend(counter) });
@@ -897,19 +1114,25 @@ test('a blocked Visual clip retries in the same player during the next page gest
     await flush();
     inView(W, D);
     const media = D.querySelector('.rt-vs-media[data-video-url]');
-    let duringGesture = false, attempts = 0;
+    let duringGesture = false,
+      attempts = 0;
     W.HTMLMediaElement.prototype.play = function () {
       assert.equal(this.muted, true);
       attempts++;
-      return duringGesture ? Promise.resolve() : Promise.reject(new W.DOMException('Autoplay blocked', 'NotAllowedError'));
+      return duringGesture
+        ? Promise.resolve()
+        : Promise.reject(new W.DOMException('Autoplay blocked', 'NotAllowedError'));
     };
     controller.startPreview(media);
     await flush();
     const player = media.querySelector(streaming ? 'iframe' : 'video');
     assert.ok(player);
     if (streaming) {
-      player.contentWindow.postMessage = data => {
-        if (data.cmd === 'play') { assert.equal(duringGesture, true); attempts++; }
+      player.contentWindow.postMessage = (data) => {
+        if (data.cmd === 'play') {
+          assert.equal(duringGesture, true);
+          attempts++;
+        }
       };
       frameSays(W, player, { type: 'blocked', paused: true });
     }
@@ -937,9 +1160,13 @@ test('a blocked Visual clip retries in the same player during the next page gest
   }
 });
 
-test('tile clips stream through the player frame, and the viewer continues from the same moment', async t => {
+test('tile clips stream through the player frame, and the viewer continues from the same moment', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { hover: true, settings: { visualSearch: true, visualClick: 'viewer' }, sendImpl: clipSend(counter) });
+  const { W, D, controller } = setupUi(t, {
+    hover: true,
+    settings: { visualSearch: true, visualClick: 'viewer' },
+    sendImpl: clipSend(counter)
+  });
   withFrames(W);
   await controller.ready;
   await flush();
@@ -956,7 +1183,13 @@ test('tile clips stream through the player frame, and the viewer continues from 
   assert.equal(frame.getAttribute('allow'), 'autoplay; fullscreen');
   assert.equal(counter.fetches, 0, 'nothing downloaded');
   // A message from anywhere else is ignored.
-  W.dispatchEvent(new W.MessageEvent('message', { data: { rt: 'visual-player', id: hash.get('id'), type: 'playing', time: 50 }, origin: 'https://evil.example', source: frame.contentWindow }));
+  W.dispatchEvent(
+    new W.MessageEvent('message', {
+      data: { rt: 'visual-player', id: hash.get('id'), type: 'playing', time: 50 },
+      origin: 'https://evil.example',
+      source: frame.contentWindow
+    })
+  );
   assert.equal(media.dataset.previewing, 'loading');
   frameSays(W, frame, { type: 'hello' });
   frameSays(W, frame, { type: 'playing', time: 3.4 });
@@ -998,16 +1231,25 @@ test('tile clips stream through the player frame, and the viewer continues from 
   frameSays(W, vframe2, { type: 'time', time: 8.5, muted: false });
 
   // Open post: the viewer closes, the moment is handed to the post, and Reddit's router opens it.
-  let handed = null, navigated = '';
-  D.addEventListener('rt-visual-continue', e => { handed = e.detail; });
-  D.addEventListener('click', e => { const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]'); if (a) { e.preventDefault(); navigated = a.href; } });
+  let handed = null,
+    navigated = '';
+  D.addEventListener('rt-visual-continue', (e) => {
+    handed = e.detail;
+  });
+  D.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]');
+    if (a) {
+      e.preventDefault();
+      navigated = a.href;
+    }
+  });
   viewer.querySelector('.rt-vs-viewer-open').click();
   assert.equal(D.querySelector('dialog.rt-vs-viewer'), null, 'the viewer goes away');
   assert.deepEqual({ ...handed }, { id: SAMPLE_ITEMS[1].postId, time: 8.5, source: 'viewer', muted: false });
   assert.equal(navigated, SAMPLE_ITEMS[1].permalink);
 });
 
-test('clicking a playing Visual tile hands over its time before tearing down the preview', async t => {
+test('clicking a playing Visual tile hands over its time before tearing down the preview', async (t) => {
   const { W, D, controller } = setupUi(t, { sendImpl: clipSend({ fetches: 0 }) });
   withFrames(W);
   await controller.ready;
@@ -1017,18 +1259,21 @@ test('clicking a playing Visual tile hands over its time before tearing down the
   controller.startPreview(media, { manual: true });
   frameSays(W, media.querySelector('iframe'), { type: 'playing', time: 4.75, paused: false });
   let handed;
-  D.addEventListener('rt-visual-continue', e => {
+  D.addEventListener('rt-visual-continue', (e) => {
     assert.ok(media.querySelector('iframe'), 'the player still exists when its time is sent');
     handed = e.detail;
   });
-  D.addEventListener('click', e => e.preventDefault());
+  D.addEventListener('click', (e) => e.preventDefault());
   media.querySelector('img').click();
   assert.deepEqual({ ...handed }, { id: SAMPLE_ITEMS[1].postId, time: 4.75, source: 'media', muted: true });
 });
 
-test('click choice Play here plays clips in the grid; a frame that never answers falls back to a download', async t => {
+test('click choice Play here plays clips in the grid; a frame that never answers falls back to a download', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { settings: { visualSearch: true, visualClick: 'inline', videoStart: 'play' }, sendImpl: clipSend(counter) });
+  const { W, D, controller } = setupUi(t, {
+    settings: { visualSearch: true, visualClick: 'inline', videoStart: 'play' },
+    sendImpl: clipSend(counter)
+  });
   withFrames(W);
   await controller.ready;
   await flush();
@@ -1047,22 +1292,29 @@ test('click choice Play here plays clips in the grid; a frame that never answers
   assert.equal(tile.querySelector('video'), null, 'a second click stops it');
 });
 
-test('the image-search button is the lens mark only, and phone Home gets it inside Reddit’s Search bar', async t => {
+test('the image-search button is the lens mark only, and phone Home gets it inside Reddit’s Search bar', async (t) => {
   const { D, controller } = setupUi(t);
   await controller.ready;
   await flush();
   const btn = D.querySelector('[data-rt-visual-control="upload"]');
-  if (controller.hasHeaderLens()) assert.equal(btn, null, 'the lens in the search bar is the only image-search button');
+  if (controller.hasHeaderLens())
+    assert.equal(btn, null, 'the lens in the search bar is the only image-search button');
   else {
     assert.equal(btn.textContent.trim(), '');
     assert.equal(btn.getAttribute('aria-label'), 'Search with an image');
     assert.ok(btn.querySelector('svg[data-rt-icon="lens"]'));
   }
-  D.querySelectorAll('[data-rt-ui="visual-search-trigger"]').forEach(node => node.remove());
-  for (const host of D.querySelectorAll('reddit-search-large, reddit-search-small')) host.shadowRoot?.querySelectorAll('[data-rt-ui="visual-search-trigger"]').forEach(node => node.remove());
+  D.querySelectorAll('[data-rt-ui="visual-search-trigger"]').forEach((node) => node.remove());
+  for (const host of D.querySelectorAll('reddit-search-large, reddit-search-small'))
+    host.shadowRoot
+      ?.querySelectorAll('[data-rt-ui="visual-search-trigger"]')
+      .forEach((node) => node.remove());
   controller.renderHost();
   const fallback = D.querySelector('[data-rt-visual-control="upload"]');
-  assert.ok(fallback?.querySelector('svg[data-rt-icon="lens"]'), 'without the search bar lens the row keeps one');
+  assert.ok(
+    fallback?.querySelector('svg[data-rt-icon="lens"]'),
+    'without the search bar lens the row keeps one'
+  );
   assert.equal(fallback.getAttribute('aria-label'), 'Search with an image');
 
   const home = setupUi(t, {
@@ -1081,37 +1333,60 @@ test('the image-search button is the lens mark only, and phone Home gets it insi
   assert.equal(home.D.querySelectorAll('[data-rt-ui="visual-search-trigger"]').length, 1, 'added once');
 });
 
-test('a slow infini.wtf answer is retried once quietly, then explained with Try again', async t => {
+test('a slow infini.wtf answer is retried once quietly, then explained with Try again', async (t) => {
   let calls = 0;
   const ok = { ok: true, items: SAMPLE_ITEMS, page: 1, hasMore: false };
-  const one = setupUi(t, { sendImpl: async msg => { if (msg.action !== 'query') return { ok: true, items: [] }; calls++; return calls === 1 ? { ok: false, code: 'timeout', error: 'infini.wtf took too long to answer.' } : ok; } });
+  const one = setupUi(t, {
+    sendImpl: async (msg) => {
+      if (msg.action !== 'query') return { ok: true, items: [] };
+      calls++;
+      return calls === 1 ? { ok: false, code: 'timeout', error: 'infini.wtf took too long to answer.' } : ok;
+    }
+  });
   await one.controller.ready;
   await wait(1700);
   await flush();
   assert.equal(calls, 2);
   assert.equal(one.D.querySelectorAll('.rt-vs-tile').length, 2, 'the retry filled the grid');
 
-  const two = setupUi(t, { sendImpl: async msg => msg.action === 'query' ? { ok: false, code: 'timeout', error: 'infini.wtf took too long to answer.' } : { ok: true, items: [] } });
+  const two = setupUi(t, {
+    sendImpl: async (msg) =>
+      msg.action === 'query'
+        ? { ok: false, code: 'timeout', error: 'infini.wtf took too long to answer.' }
+        : { ok: true, items: [] }
+  });
   await two.controller.ready;
   await wait(1700);
   await flush();
   const card = two.D.querySelector('[data-rt-ui="visual-search"] .rt-community-state');
   assert.match(card.textContent, /infini\.wtf is taking too long/);
-  assert.ok([...card.querySelectorAll('button')].some(b => b.textContent === 'Try again'));
+  assert.ok([...card.querySelectorAll('button')].some((b) => b.textContent === 'Try again'));
 });
 
-test('lens on Reddit media (separate toggle): searches with the picture, uploading it when infini.wtf has not indexed the post', async t => {
+test('lens on Reddit media (separate toggle): searches with the picture, uploading it when infini.wtf has not indexed the post', async (t) => {
   const feed = (blurred = '') => `<!doctype html><html><body><main>
     <shreddit-post id="t3_abc123" post-type="video" permalink="/r/pics/comments/abc123/clip/" post-title="A clip"><div slot="post-media-container"><div style="position:relative"><shreddit-player poster="https://preview.redd.it/clip-thumb.jpg?width=640&s=x"></shreddit-player></div></div></shreddit-post>
     <shreddit-post id="t3_def456" post-type="image" permalink="/r/pics/comments/def456/pic/" post-title="A pic">${blurred}<div slot="post-media-container"><div style="position:relative"><img src="https://i.redd.it/pic.jpg"></div></div></shreddit-post>
     <shreddit-post id="t3_ghi789" post-type="text" permalink="/r/pics/comments/ghi789/text/"><div slot="post-media-container"><div style="position:relative"></div></div></shreddit-post>
   </main></body></html>`;
-  const off = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feed(), settings: { visualSearch: true } });
+  const off = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html: feed(),
+    settings: { visualSearch: true }
+  });
   await off.controller.ready;
   off.controller.sync();
-  assert.equal(off.D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length, 0, 'off unless its own toggle is on');
+  assert.equal(
+    off.D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length,
+    0,
+    'off unless its own toggle is on'
+  );
 
-  const on = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feed('<shreddit-blurred-container blurred></shreddit-blurred-container>'), settings: { visualSearch: true, visualSearchMediaButton: true } });
+  const on = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html: feed('<shreddit-blurred-container blurred></shreddit-blurred-container>'),
+    settings: { visualSearch: true, visualSearchMediaButton: true }
+  });
   await on.controller.ready;
   on.controller.sync();
   const lenses = [...on.D.querySelectorAll('[data-rt-ui="visual-media-lens"]')];
@@ -1122,7 +1397,13 @@ test('lens on Reddit media (separate toggle): searches with the picture, uploadi
   assert.equal(on.D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length, 1, 'added once');
 
   let navigated = '';
-  on.D.addEventListener('click', e => { const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]'); if (a) { e.preventDefault(); navigated = a.href; } });
+  on.D.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]');
+    if (a) {
+      e.preventDefault();
+      navigated = a.href;
+    }
+  });
   let cardClicks = 0;
   on.D.querySelector('#t3_abc123').addEventListener('click', () => cardClicks++);
   lenses[0].click();
@@ -1130,26 +1411,36 @@ test('lens on Reddit media (separate toggle): searches with the picture, uploadi
   assert.equal(new URL(navigated).searchParams.get('rt_vpost'), 'pics/abc123');
   const seed = JSON.parse(on.W.sessionStorage.getItem('rt-visual-seed:pics/abc123'));
   assert.equal(seed.autoUpload, true);
-  assert.equal(seed.fallbackImageUrl, 'https://preview.redd.it/clip-thumb.jpg?width=640&s=x', 'a video searches with its thumbnail');
+  assert.equal(
+    seed.fallbackImageUrl,
+    'https://preview.redd.it/clip-thumb.jpg?width=640&s=x',
+    'a video searches with its thumbnail'
+  );
 
   // On the Visual tab: not indexed → the thumbnail is uploaded as an image search instead of asking.
-  const uploads = [], stills = [];
+  const uploads = [],
+    stills = [];
   const vis = setupUi(t, {
     url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123',
-    sendImpl: async msg => {
+    sendImpl: async (msg) => {
       if (msg.action === 'resolve-post') return { ok: true, indexed: false };
       if (msg.action === 'fetch-still') {
         stills.push(msg.url);
         return { ok: true, base64: 'eA==', mimeType: 'image/jpeg' };
       }
-      if (msg.action === 'upload-image') { uploads.push(msg); return { ok: false, error: 'stop here' }; }
+      if (msg.action === 'upload-image') {
+        uploads.push(msg);
+        return { ok: false, error: 'stop here' };
+      }
       return { ok: true, items: [] };
     }
   });
   vis.W.sessionStorage.setItem('rt-visual-seed:pics/abc123', JSON.stringify(seed));
-  vis.W.fetch = async () => { throw new TypeError('Cross-origin read blocked'); };
+  vis.W.fetch = async () => {
+    throw new TypeError('Cross-origin read blocked');
+  };
   vis.W.URL.revokeObjectURL = () => {};
-  vis.controller.prepareImage = async blob => {
+  vis.controller.prepareImage = async (blob) => {
     assert.equal(blob.type, 'image/jpeg');
     assert.equal(blob.size, 1);
     return { dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' };
@@ -1157,18 +1448,29 @@ test('lens on Reddit media (separate toggle): searches with the picture, uploadi
   await vis.controller.ready;
   await flush();
   await flush();
-  assert.equal(vis.D.querySelector('[data-rt-ui="visual-search"] .rt-community-state-title')?.textContent === 'This post is not in infini.wtf’s index yet', false, 'no extra step');
+  assert.equal(
+    vis.D.querySelector('[data-rt-ui="visual-search"] .rt-community-state-title')?.textContent ===
+      'This post is not in infini.wtf’s index yet',
+    false,
+    'no extra step'
+  );
   assert.deepEqual(stills, ['https://preview.redd.it/clip-thumb.jpg?width=640&s=x']);
   assert.equal(uploads.length, 1, 'the picture was searched');
   assert.deepEqual({ ...uploads[0] }, { action: 'upload-image', dataBase64: 'AAAA', mimeType: 'image/webp' });
 
   on.controller.applySettings({ visualSearch: true, visualSearchMediaButton: false });
-  assert.equal(on.D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length, 0, 'turning it off removes them');
+  assert.equal(
+    on.D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length,
+    0,
+    'turning it off removes them'
+  );
 });
 
-test('the header lens is drawn at document start, before visual-search.js has its settings', async t => {
+test('the header lens is drawn at document start, before visual-search.js has its settings', async (t) => {
   let release;
-  const gate = new Promise(r => { release = r; });
+  const gate = new Promise((r) => {
+    release = r;
+  });
   const { W, D, controller, searchHeader } = setupUi(t, { boot: true, settings: () => gate });
   await wait(40);
   const field = searchHeader.shadowRoot.querySelector('faceplate-search-input');
@@ -1181,25 +1483,44 @@ test('the header lens is drawn at document start, before visual-search.js has it
   release({ visualSearch: true });
   await controller.ready;
   await flush();
-  assert.equal(field.querySelectorAll('[data-rt-ui="visual-search-trigger"]').length, 1, 'the controller reuses it');
-  assert.ok(D.querySelector('[data-rt-ui="visual-upload-popover"]'), 'the early click is answered once ready');
+  assert.equal(
+    field.querySelectorAll('[data-rt-ui="visual-search-trigger"]').length,
+    1,
+    'the controller reuses it'
+  );
+  assert.ok(
+    D.querySelector('[data-rt-ui="visual-upload-popover"]'),
+    'the early click is answered once ready'
+  );
   controller.applySettings({ visualSearch: false });
   assert.equal(field.querySelector('[data-rt-ui="visual-search-trigger"]'), null, 'off removes it');
   assert.equal(W.sessionStorage.getItem('rt-visual-enabled-v1'), '0');
 });
 
-test('profile search keeps its own tabs: no Visual tab, and an image search started there goes to the global tab', async t => {
+test('profile search keeps its own tabs: no Visual tab, and an image search started there goes to the global tab', async (t) => {
   const html = searchHtml().replace(/\/search\/\?q=ice\+cream/g, '/user/example_user/search/?q=ice+cream');
-  const { D, controller } = setupUi(t, { url: 'https://www.reddit.com/user/example_user/search/?q=ice+cream&type=posts', html });
+  const { D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/user/example_user/search/?q=ice+cream&type=posts',
+    html
+  });
   await controller.ready;
   controller.sync();
   assert.equal(D.querySelector('[data-rt-ui="visual-search-tab"]'), null);
-  assert.equal(D.querySelector('#search-results-page-tabgroup').shadowRoot.querySelector('[data-rt-ui="visual-search-slot"]'), null);
+  assert.equal(
+    D.querySelector('#search-results-page-tabgroup').shadowRoot.querySelector(
+      '[data-rt-ui="visual-search-slot"]'
+    ),
+    null
+  );
 });
 
-test('viewer on phones: swipes reported by the clip frame move between results, and a bottom bar has Previous and Next', async t => {
+test('viewer on phones: swipes reported by the clip frame move between results, and a bottom bar has Previous and Next', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, visualClick: 'viewer' }, sendImpl: clipSend(counter) });
+  const { W, D, controller } = setupUi(t, {
+    phone: true,
+    settings: { visualSearch: true, visualClick: 'viewer' },
+    sendImpl: clipSend(counter)
+  });
   withFrames(W);
   await controller.ready;
   await flush();
@@ -1213,7 +1534,11 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
   const frame = viewer.querySelector('iframe.rt-vs-viewer-frame');
   frameSays(W, frame, { type: 'hello' });
   frameSays(W, frame, { type: 'swipe', direction: 'previous' });
-  assert.equal(viewer.querySelector('.rt-vs-viewer-title').textContent, SAMPLE_ITEMS[0].title, 'a swipe over the clip moved back');
+  assert.equal(
+    viewer.querySelector('.rt-vs-viewer-title').textContent,
+    SAMPLE_ITEMS[0].title,
+    'a swipe over the clip moved back'
+  );
   bar.querySelector('.rt-vs-viewer-bar-next').click();
   assert.equal(viewer.querySelector('.rt-vs-viewer-title').textContent, SAMPLE_ITEMS[1].title);
   const frame2 = viewer.querySelector('iframe.rt-vs-viewer-frame');
@@ -1223,9 +1548,13 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
   assert.match(read('visual-player.js'), /post\('swipe', \{ direction: dx < 0 \? 'next' : 'previous' \}\)/);
 });
 
-test('touch: holding a clip shows loading ring and preloads in parallel, then latches playback on until stopped', async t => {
+test('touch: holding a clip shows loading ring and preloads in parallel, then latches playback on until stopped', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'play' }, sendImpl: clipSend(counter) });
+  const { W, D, controller } = setupUi(t, {
+    phone: true,
+    settings: { visualSearch: true, videoStart: 'play' },
+    sendImpl: clipSend(counter)
+  });
   withFrames(W);
   await controller.ready;
   await flush();
@@ -1233,8 +1562,13 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   const tile = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"]');
   const media = tile.querySelector('.rt-vs-media');
   const img = media.querySelector('img');
-  const pointer = (type, target, x = 10) => target.dispatchEvent(new W.MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: 10 }));
-  const down = target => { const e = new W.MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10 }); Object.defineProperty(e, 'pointerType', { value: 'touch' }); target.dispatchEvent(e); };
+  const pointer = (type, target, x = 10) =>
+    target.dispatchEvent(new W.MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: 10 }));
+  const down = (target) => {
+    const e = new W.MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10 });
+    Object.defineProperty(e, 'pointerType', { value: 'touch' });
+    target.dispatchEvent(e);
+  };
   // A moving finger is a scroll.
   down(img);
   pointer('pointermove', D, 40);
@@ -1257,14 +1591,21 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   const heldFrame = tile.querySelector('iframe.rt-vs-frame');
   assert.ok(heldFrame, 'preloading begins during hold');
   const cmds = [];
-  heldFrame.contentWindow.postMessage = data => { if (data?.cmd) cmds.push(data.cmd); };
+  heldFrame.contentWindow.postMessage = (data) => {
+    if (data?.cmd) cmds.push(data.cmd);
+  };
   frameSays(W, heldFrame, { type: 'hello', paused: true });
   await wait(220);
   assert.ok(cmds.includes('play'), 'completing hold commands play on the preloaded frame');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
   assert.equal(tile.querySelector('iframe.rt-vs-frame'), heldFrame, 'lifting keeps the latched clip playing');
   let opened = false;
-  D.addEventListener('click', e => { if (e.target.closest?.('a')) { opened = !e.defaultPrevented; e.preventDefault(); } });
+  D.addEventListener('click', (e) => {
+    if (e.target.closest?.('a')) {
+      opened = !e.defaultPrevented;
+      e.preventDefault();
+    }
+  });
   img.click();
   assert.equal(opened, false, 'the click after a hold does not open the post');
   // Holding an already-playing clip toggles it off cleanly.
@@ -1274,8 +1615,10 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
 });
 
-test('Back after the post lens: the image search replaces the post entry instead of adding one', async t => {
-  const { W, controller } = setupUi(t, { url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123' });
+test('Back after the post lens: the image search replaces the post entry instead of adding one', async (t) => {
+  const { W, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123'
+  });
   await controller.ready;
   const before = W.history.length;
   controller.commitUploadUuid('12345678-1234-4234-8234-123456789abc', {});
@@ -1284,60 +1627,114 @@ test('Back after the post lens: the image search replaces the post entry instead
   assert.doesNotMatch(W.location.search, /rt_vpost/);
 });
 
-test('lens on embedded media searches with the embed’s still, Reddit’s own copy first', async t => {
+test('lens on embedded media searches with the embed’s still, Reddit’s own copy first', async (t) => {
   const html = `<!doctype html><html><body><main>
     <shreddit-post id="t3_emb111" post-type="link" permalink="/r/videos/comments/emb111/a_video/" post-title="A video"><img slot="thumbnail" src="https://external-preview.redd.it/still.jpg?width=640&s=y"><div slot="post-media-container"><div style="position:relative"><shreddit-embed providername="YouTube" thumbnail-url="https://i.ytimg.com/vi/x/hqdefault.jpg"></shreddit-embed></div></div></shreddit-post>
     <shreddit-post id="t3_emb222" post-type="link" permalink="/r/videos/comments/emb222/other/" post-title="Other"><div slot="post-media-container"><div style="position:relative"><shreddit-embed providername="Vimeo" thumbnail-url="https://i.vimeocdn.com/video/1.jpg"></shreddit-embed></div></div></shreddit-post>
   </main></body></html>`;
-  const { D, W, controller } = setupUi(t, { url: 'https://www.reddit.com/r/videos/', html, settings: { visualSearch: true, visualSearchMediaButton: true } });
+  const { D, W, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/videos/',
+    html,
+    settings: { visualSearch: true, visualSearchMediaButton: true }
+  });
   await controller.ready;
   controller.sync();
   const lenses = [...D.querySelectorAll('[data-rt-ui="visual-media-lens"]')];
   assert.equal(lenses.length, 2);
-  D.addEventListener('click', e => { if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault(); });
+  D.addEventListener('click', (e) => {
+    if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault();
+  });
   lenses[0].click();
-  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/emb111')).fallbackImageUrl, 'https://external-preview.redd.it/still.jpg?width=640&s=y');
+  assert.equal(
+    JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/emb111')).fallbackImageUrl,
+    'https://external-preview.redd.it/still.jpg?width=640&s=y'
+  );
   lenses[1].click();
-  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/emb222')).fallbackImageUrl, 'https://i.vimeocdn.com/video/1.jpg');
+  assert.equal(
+    JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/emb222')).fallbackImageUrl,
+    'https://i.vimeocdn.com/video/1.jpg'
+  );
 });
 
-test('lens on a YouTube embed that hasn’t drawn its player yet: the still comes from the embed’s address', async t => {
-  const iframe = '<iframe width="356" height="200" src="https://www.youtube.com/embed/4_RV_5-nZFg?feature=oembed" frameborder="0"></iframe>';
+test('lens on a YouTube embed that hasn’t drawn its player yet: the still comes from the embed’s address', async (t) => {
+  const iframe =
+    '<iframe width="356" height="200" src="https://www.youtube.com/embed/4_RV_5-nZFg?feature=oembed" frameborder="0"></iframe>';
   const html = `<!doctype html><html><body><main>
     <shreddit-post id="t3_yt1111" post-type="link" permalink="/r/videos/comments/yt1111/clip/" post-title="Clip"><div slot="post-media-container"><div style="position:relative"><shreddit-async-loader><shreddit-embed providername="YouTube"></shreddit-embed></shreddit-async-loader></div></div></shreddit-post>
   </main></body></html>`;
-  const { D, W, controller } = setupUi(t, { url: 'https://www.reddit.com/r/videos/', html, settings: { visualSearch: true, visualSearchMediaButton: true } });
+  const { D, W, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/videos/',
+    html,
+    settings: { visualSearch: true, visualSearchMediaButton: true }
+  });
   D.querySelector('shreddit-embed').setAttribute('html', iframe);
   await controller.ready;
   controller.sync();
   const lens = D.querySelector('[data-rt-ui="visual-media-lens"]');
   assert.ok(lens, 'placed without a drawn player');
-  D.addEventListener('click', e => { if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault(); });
+  D.addEventListener('click', (e) => {
+    if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault();
+  });
   lens.click();
-  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/yt1111')).fallbackImageUrl, 'https://i.ytimg.com/vi/4_RV_5-nZFg/hqdefault.jpg');
+  assert.equal(
+    JSON.parse(W.sessionStorage.getItem('rt-visual-seed:videos/yt1111')).fallbackImageUrl,
+    'https://i.ytimg.com/vi/4_RV_5-nZFg/hqdefault.jpg'
+  );
 });
 
-test('Reddit’s Media tab viewer starts on Play, retains the poster before playback and retries another MP4', async t => {
-  const pm = JSON.stringify({ playbackMp4s: { permutations: [
-    { source: { url: 'https://packaged-media.redd.it/a/pb/m2-res_360p.mp4?s=1', dimensions: { height: 360 } } },
-    { source: { url: 'https://packaged-media.redd.it/a/pb/m2-res_720p.mp4?s=2', dimensions: { height: 720 } } },
-    { source: { url: 'https://packaged-media.redd.it/a/pb/m2-res_1080p.mp4?s=3', dimensions: { height: 1080 } } },
-    { source: { url: 'https://evil.example/x.mp4', dimensions: { height: 480 } } }] } }).replace(/"/g, '&quot;');
-  const tile = (id, inner) => `<div data-id="search-media-post-unit"><search-telemetry-tracker data-faceplate-tracking-context="${JSON.stringify({ post: { id: 't3_' + id, title: 'Title ' + id } }).replace(/"/g, '&quot;')}"><a href="/r/pics/comments/${id}/t/"><div class="rounded-2">${inner}</div></a></search-telemetry-tracker></div>`;
+test('Reddit’s Media tab viewer starts on Play, retains the poster before playback and retries another MP4', async (t) => {
+  const pm = JSON.stringify({
+    playbackMp4s: {
+      permutations: [
+        {
+          source: {
+            url: 'https://packaged-media.redd.it/a/pb/m2-res_360p.mp4?s=1',
+            dimensions: { height: 360 }
+          }
+        },
+        {
+          source: {
+            url: 'https://packaged-media.redd.it/a/pb/m2-res_720p.mp4?s=2',
+            dimensions: { height: 720 }
+          }
+        },
+        {
+          source: {
+            url: 'https://packaged-media.redd.it/a/pb/m2-res_1080p.mp4?s=3',
+            dimensions: { height: 1080 }
+          }
+        },
+        { source: { url: 'https://evil.example/x.mp4', dimensions: { height: 480 } } }
+      ]
+    }
+  }).replace(/"/g, '&quot;');
+  const tile = (id, inner) =>
+    `<div data-id="search-media-post-unit"><search-telemetry-tracker data-faceplate-tracking-context="${JSON.stringify({ post: { id: 't3_' + id, title: 'Title ' + id } }).replace(/"/g, '&quot;')}"><a href="/r/pics/comments/${id}/t/"><div class="rounded-2">${inner}</div></a></search-telemetry-tracker></div>`;
   const html = `<!doctype html><html><body><reddit-search-large></reddit-search-large><main><search-media-feed>
     ${tile('vid111', `<shreddit-player player-type="search_results" poster="https://external-preview.redd.it/p.png?s=1" packaged-media-json="${pm}"></shreddit-player>`)}
     ${tile('img222', '<img data-post-media-primary src="https://preview.redd.it/i.jpg?s=2" alt="An image">')}
   </search-media-feed></main></body></html>`;
-  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/search/?q=dog&type=media', html, settings: { visualSearch: true, videoStart: 'play' } });
+  const { W, D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?q=dog&type=media',
+    html,
+    settings: { visualSearch: true, videoStart: 'play' }
+  });
   inView(W, D);
   const plays = [];
-  W.HTMLMediaElement.prototype.play = function () { plays.push(this.src); return Promise.resolve(); };
+  W.HTMLMediaElement.prototype.play = function () {
+    plays.push(this.src);
+    return Promise.resolve();
+  };
   await controller.ready;
   W.HTMLElement.prototype.scrollIntoView = function () {};
   controller.sync();
   const buttons = D.querySelectorAll('[data-rt-ui="native-media-expand"]');
   assert.equal(buttons.length, 2);
-  assert.equal(buttons[0].parentElement.dataset.id, 'search-media-post-unit', 'beside Reddit’s link, not inside it');
+  assert.equal(
+    buttons[0].parentElement.dataset.id,
+    'search-media-post-unit',
+    'beside Reddit’s link, not inside it'
+  );
   controller.sync();
   assert.equal(D.querySelectorAll('[data-rt-ui="native-media-expand"]').length, 2, 'added once');
   let cardClicks = 0;
@@ -1348,7 +1745,11 @@ test('Reddit’s Media tab viewer starts on Play, retains the poster before play
   const video = viewer.querySelector('video.rt-vs-viewer-video');
   const stage = video.parentElement;
   const play = stage.querySelector('[aria-label="Play video"]');
-  assert.equal(video.getAttribute('src'), 'https://packaged-media.redd.it/a/pb/m2-res_720p.mp4?s=2', 'the tallest MP4 up to 720p');
+  assert.equal(
+    video.getAttribute('src'),
+    'https://packaged-media.redd.it/a/pb/m2-res_720p.mp4?s=2',
+    'the tallest MP4 up to 720p'
+  );
   assert.deepEqual(plays, []);
   assert.equal(play.hidden, false);
   assert.equal(stage.dataset.playing, undefined);
@@ -1366,18 +1767,30 @@ test('Reddit’s Media tab viewer starts on Play, retains the poster before play
   assert.equal(viewer.querySelector('video'), null);
   assert.equal(viewer.querySelector('[data-rt-video-play]'), null);
   assert.equal(stage.dataset.playing, undefined);
-  assert.equal(viewer.querySelector('.rt-vs-viewer-img').getAttribute('src'), 'https://preview.redd.it/i.jpg?s=2');
+  assert.equal(
+    viewer.querySelector('.rt-vs-viewer-img').getAttribute('src'),
+    'https://preview.redd.it/i.jpg?s=2'
+  );
   // Open post hands the clip's moment to the post.
   D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-  let handed = null, navigated = '';
-  D.addEventListener('rt-visual-continue', e => { handed = e.detail; });
-  D.addEventListener('click', e => { const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]'); if (a) { e.preventDefault(); navigated = a.getAttribute('href'); } });
+  let handed = null,
+    navigated = '';
+  D.addEventListener('rt-visual-continue', (e) => {
+    handed = e.detail;
+  });
+  D.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]');
+    if (a) {
+      e.preventDefault();
+      navigated = a.getAttribute('href');
+    }
+  });
   viewer.querySelector('.rt-vs-viewer-open').click();
   assert.equal(handed.id, 'vid111');
   assert.match(navigated, /\/r\/pics\/comments\/vid111\/t\/$/);
 });
 
-test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and continues into the viewer', async t => {
+test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and continues into the viewer', async (t) => {
   const src = 'https://preview.redd.it/sample.gif?width=360&format=mp4&s=example';
   const { W, D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=sample&type=media',
@@ -1388,9 +1801,17 @@ test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and co
       </shreddit-player></a></div></search-media-feed></main>`
   });
   inView(W, D);
-  Object.defineProperty(W.HTMLMediaElement.prototype, 'paused', { get() { return !this.playing; } });
+  Object.defineProperty(W.HTMLMediaElement.prototype, 'paused', {
+    get() {
+      return !this.playing;
+    }
+  });
   const plays = [];
-  W.HTMLMediaElement.prototype.play = function () { this.playing = true; plays.push(this); return Promise.resolve(); };
+  W.HTMLMediaElement.prototype.play = function () {
+    this.playing = true;
+    plays.push(this);
+    return Promise.resolve();
+  };
   const player = D.querySelector('shreddit-player');
   const tileVideo = player.attachShadow({ mode: 'open' }).appendChild(D.createElement('video'));
   await controller.ready;
@@ -1421,7 +1842,7 @@ test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and co
   assert.equal(W.RTVideoOverlay.redditVideo(src.replace('format=mp4', 'format=png8')), '');
 });
 
-test('a poster-only Media result uses the GIF policy once its post identifies it as a GIF', async t => {
+test('a poster-only Media result uses the GIF policy once its post identifies it as a GIF', async (t) => {
   const src = 'https://v.redd.it/fixture/clip.mp4';
   const { W, D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=sample&type=media',
@@ -1436,7 +1857,11 @@ test('a poster-only Media result uses the GIF policy once its post identifies it
   let requests = 0;
   W.fetch = async () => {
     requests++;
-    return { ok: true, text: async () => `<shreddit-post id="t3_gif02" post-type="gif"><shreddit-player post-id="t3_gif02" src="${src}"></shreddit-player></shreddit-post>` };
+    return {
+      ok: true,
+      text: async () =>
+        `<shreddit-post id="t3_gif02" post-type="gif"><shreddit-player post-id="t3_gif02" src="${src}"></shreddit-player></shreddit-post>`
+    };
   };
   await controller.ready;
   const media = D.querySelector('[data-rt-native-video]');
@@ -1450,9 +1875,10 @@ test('a poster-only Media result uses the GIF policy once its post identifies it
   assert.equal(requests, 1);
 });
 
-test('Reddit’s Media viewer keeps its result order through feed replacements and ignores duplicate posts', async t => {
-  const tile = id => `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><img data-post-media-primary src="https://i.redd.it/${id}.jpg"><faceplate-screen-reader-content>${id}</faceplate-screen-reader-content></a></div>`;
-  const feed = ids => `<search-media-feed>${ids.map(tile).join('')}</search-media-feed>`;
+test('Reddit’s Media viewer keeps its result order through feed replacements and ignores duplicate posts', async (t) => {
+  const tile = (id) =>
+    `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><img data-post-media-primary src="https://i.redd.it/${id}.jpg"><faceplate-screen-reader-content>${id}</faceplate-screen-reader-content></a></div>`;
+  const feed = (ids) => `<search-media-feed>${ids.map(tile).join('')}</search-media-feed>`;
   const { W, D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=dog&type=media',
     html: `<!doctype html><main>${feed(['one', 'two', 'three', 'four', 'five', 'six', 'seven'])}</main>`
@@ -1460,7 +1886,7 @@ test('Reddit’s Media viewer keeps its result order through feed replacements a
   await controller.ready;
   controller.sync();
   D.querySelector('.rt-vs-native-expand').click();
-  const move = key => D.dispatchEvent(new W.KeyboardEvent('keydown', { key, bubbles: true }));
+  const move = (key) => D.dispatchEvent(new W.KeyboardEvent('keydown', { key, bubbles: true }));
   const count = () => D.querySelector('.rt-vs-viewer-count').textContent;
   const title = () => D.querySelector('.rt-vs-viewer-title').textContent;
   for (let i = 0; i < 5; i++) move('ArrowRight');
@@ -1481,28 +1907,39 @@ test('Reddit’s Media viewer keeps its result order through feed replacements a
 });
 
 for (const previewFile of ['CMAF_96.mp4', 'DASH_600_K']) {
-  test(`a poster-only Media result plays the post’s ${previewFile} preview and shows the loading ring`, async t => {
-    const tile = (id, badge = '') => `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><div class="search-media-post-image"><img data-post-media-primary src="https://preview.redd.it/${id}.jpg">${badge}</div></a></div>`;
+  test(`a poster-only Media result plays the post’s ${previewFile} preview and shows the loading ring`, async (t) => {
+    const tile = (id, badge = '') =>
+      `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><div class="search-media-post-image"><img data-post-media-primary src="https://preview.redd.it/${id}.jpg">${badge}</div></a></div>`;
     const badge = '<button class="button-media"><svg icon-name="play-fill"></svg></button>';
     const { W, D, controller } = setupUi(t, {
       url: 'https://www.reddit.com/search/?q=&type=media',
-      settings: { visualSearch: true, videoStart: 'play' }, hover: true,
+      settings: { visualSearch: true, videoStart: 'play' },
+      hover: true,
       html: `<!doctype html><main><search-media-feed>${tile('video1', badge)}${tile('image1')}</search-media-feed></main>`
     });
     inView(W, D);
     const requests = [];
     const src = 'https://v.redd.it/fixture/' + previewFile;
     let resolvePost;
-    W.fetch = path => {
+    W.fetch = (path) => {
       requests.push(path);
-      return new Promise(resolve => { resolvePost = () => resolve({
-        ok: true, text: async () => `<shreddit-post id="t3_video1"><shreddit-player post-id="t3_video1" src="https://cf.v.redd.it/fixture/HLSPlaylist.m3u8" preview="${src}"></shreddit-player></shreddit-post>`
-      }); });
+      return new Promise((resolve) => {
+        resolvePost = () =>
+          resolve({
+            ok: true,
+            text: async () =>
+              `<shreddit-post id="t3_video1"><shreddit-player post-id="t3_video1" src="https://cf.v.redd.it/fixture/HLSPlaylist.m3u8" preview="${src}"></shreddit-player></shreddit-post>`
+          });
+      });
     };
     await controller.ready;
     const media = D.querySelector('[data-rt-native-video]');
     assert.ok(media?.querySelector('[data-rt-ui="native-media-play"]'));
-    assert.equal(D.querySelectorAll('[data-rt-native-video]').length, 1, 'the ordinary image has no Play button');
+    assert.equal(
+      D.querySelectorAll('[data-rt-native-video]').length,
+      1,
+      'the ordinary image has no Play button'
+    );
     D.querySelector('.rt-vs-native-expand').click();
     const viewer = D.querySelector('.rt-vs-viewer-stage');
     const play = viewer.querySelector('[data-rt-video-play]');
@@ -1511,7 +1948,10 @@ for (const previewFile of ['CMAF_96.mp4', 'DASH_600_K']) {
     await flush();
     assert.deepEqual(requests, [], 'Play only keeps the source lookup idle');
     play.click();
-    assert.ok(play.querySelector('[data-rt-video-loading]'), 'an actual playback request shows a ring around Play');
+    assert.ok(
+      play.querySelector('[data-rt-video-loading]'),
+      'an actual playback request shows a ring around Play'
+    );
     resolvePost();
     await flush();
     const video = viewer.querySelector('video');
@@ -1530,20 +1970,23 @@ for (const previewFile of ['CMAF_96.mp4', 'DASH_600_K']) {
   });
 }
 
-test('Media viewer requests Reddit’s continuation and can keep navigating after another page arrives', async t => {
-  const tile = id => `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><img data-post-media-primary src="https://i.redd.it/${id}.jpg"></a></div>`;
-  const partial = cursor => `<faceplate-loader loading="eager"></faceplate-loader><faceplate-partial loading="lazy" src="/svc/shreddit/search/?q=dog&amp;type=media&amp;cursor=${cursor}"></faceplate-partial>`;
+test('Media viewer requests Reddit’s continuation and can keep navigating after another page arrives', async (t) => {
+  const tile = (id) =>
+    `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><img data-post-media-primary src="https://i.redd.it/${id}.jpg"></a></div>`;
+  const partial = (cursor) =>
+    `<faceplate-loader loading="eager"></faceplate-loader><faceplate-partial loading="lazy" src="/svc/shreddit/search/?q=dog&amp;type=media&amp;cursor=${cursor}"></faceplate-partial>`;
   const { W, D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?q=dog&type=media',
     html: `<!doctype html><main><search-media-feed>${['one', 'two', 'three', 'four'].map(tile).join('')}</search-media-feed>${partial('one')}</main>`
   });
   await controller.ready;
   const requests = [];
-  D.addEventListener('rt-load-media-page', event => {
+  D.addEventListener('rt-load-media-page', (event) => {
     event.preventDefault();
     requests.push(new W.URL(event.target.getAttribute('src'), W.location.href).searchParams.get('cursor'));
   });
-  W.HTMLElement.prototype.scrollIntoView = () => assert.fail('paging should not move the grid when its loader handles the request');
+  W.HTMLElement.prototype.scrollIntoView = () =>
+    assert.fail('paging should not move the grid when its loader handles the request');
   D.querySelector('.rt-vs-native-expand').click();
   const move = () => D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   const count = () => D.querySelector('.rt-vs-viewer-count').textContent;
@@ -1565,38 +2008,70 @@ test('Media viewer requests Reddit’s continuation and can keep navigating afte
   controller.closeLightbox({ restoreFocus: false });
 });
 
-test('NSFW results by default: the Visual tab follows the reader’s choice, and a search can still switch it off', async t => {
+test('NSFW results by default: the Visual tab follows the reader’s choice, and a search can still switch it off', async (t) => {
   const { W, controller, sent } = setupUi(t, { settings: { visualSearch: true, visualNsfw: true } });
   await controller.ready;
   await flush();
   const Model = W.RTVisualSearchModel;
   assert.equal(Model.parseVisualUrl(W.location.href).filters.nsfw, true, 'no rt_vnsfw: the default applies');
-  assert.equal(sent.find(m => m.action === 'query').filters.nsfw, true, 'the first search already includes NSFW');
+  assert.equal(
+    sent.find((m) => m.action === 'query').filters.nsfw,
+    true,
+    'the first search already includes NSFW'
+  );
   const off = Model.buildVisualUrl(W.location.href, { q: 'ice cream', filters: { nsfw: false } });
   assert.equal(off.searchParams.get('rt_vnsfw'), '0', 'switching it off is written down');
   assert.equal(Model.parseVisualUrl(off.href).filters.nsfw, false);
-  assert.equal(Model.buildVisualUrl(W.location.href, { q: 'ice cream', filters: { nsfw: true } }).searchParams.has('rt_vnsfw'), false, 'the default needs no parameter');
+  assert.equal(
+    Model.buildVisualUrl(W.location.href, { q: 'ice cream', filters: { nsfw: true } }).searchParams.has(
+      'rt_vnsfw'
+    ),
+    false,
+    'the default needs no parameter'
+  );
   // Post seed / popular entry points omit explicit filters and must inherit visualNsfw without writing rt_vnsfw=0.
-  const fromPost = Model.buildVisualUrl('https://www.reddit.com/r/pics/comments/abc123/x/', { basePath: '/search/', q: '', postSeed: { subreddit: 'pics', postId: 'abc123' }, cleanNav: true });
+  const fromPost = Model.buildVisualUrl('https://www.reddit.com/r/pics/comments/abc123/x/', {
+    basePath: '/search/',
+    q: '',
+    postSeed: { subreddit: 'pics', postId: 'abc123' },
+    cleanNav: true
+  });
   assert.equal(fromPost.searchParams.has('rt_vnsfw'), false, 'post lens/menu URL omits rt_vnsfw=0');
-  assert.equal(Model.parseVisualUrl(fromPost.href).filters.nsfw, true, 'post visual search applies NSFW default directly');
-  const before = sent.filter(m => m.action === 'query').length;
+  assert.equal(
+    Model.parseVisualUrl(fromPost.href).filters.nsfw,
+    true,
+    'post visual search applies NSFW default directly'
+  );
+  const before = sent.filter((m) => m.action === 'query').length;
   controller.applySettings({ visualSearch: true, visualNsfw: false });
   await flush();
-  assert.equal(Model.parseVisualUrl('https://www.reddit.com/search/?q=a&type=media&rt_visual=1').filters.nsfw, false);
-  assert.equal(sent.filter(m => m.action === 'query').length, before + 1, 'toggling visualNsfw reloads an open Visual tab without explicit rt_vnsfw');
-  assert.equal(sent.filter(m => m.action === 'query').at(-1).filters.nsfw, false);
+  assert.equal(
+    Model.parseVisualUrl('https://www.reddit.com/search/?q=a&type=media&rt_visual=1').filters.nsfw,
+    false
+  );
+  assert.equal(
+    sent.filter((m) => m.action === 'query').length,
+    before + 1,
+    'toggling visualNsfw reloads an open Visual tab without explicit rt_vnsfw'
+  );
+  assert.equal(sent.filter((m) => m.action === 'query').at(-1).filters.nsfw, false);
 });
 
-test('touch controls: preview activation ignores header/search buttons and viewer avoids focus halo on close button', async t => {
-  const { W, D, controller } = setupUi(t, { phone: true, settings: { visualSearch: true, videoStart: 'autoplay' } });
+test('touch controls: preview activation ignores header/search buttons and viewer avoids focus halo on close button', async (t) => {
+  const { W, D, controller } = setupUi(t, {
+    phone: true,
+    settings: { visualSearch: true, videoStart: 'autoplay' }
+  });
   await controller.ready;
   await flush();
   inView(W, D);
   // Blocked preview ignores pointerup on header/search buttons so first tap registers cleanly.
   const media = D.querySelector('.rt-vs-media[data-video-url]');
   let attempts = 0;
-  W.HTMLMediaElement.prototype.play = () => { attempts++; return Promise.reject(new W.DOMException('Autoplay blocked', 'NotAllowedError')); };
+  W.HTMLMediaElement.prototype.play = () => {
+    attempts++;
+    return Promise.reject(new W.DOMException('Autoplay blocked', 'NotAllowedError'));
+  };
   controller.startPreview(media);
   await flush();
   const clearBtn = D.createElement('button');
@@ -1608,49 +2083,98 @@ test('touch controls: preview activation ignores header/search buttons and viewe
   controller.stopVideoPreview();
   // Touch viewer focuses dialog container rather than close button so no focus halo paints on ×.
   controller.openLightbox(controller.state.items[0]);
-  assert.notEqual(D.activeElement, D.querySelector('.rt-vs-viewer-close'), 'touch viewer does not focus close button directly');
-  assert.equal(D.activeElement, D.querySelector('dialog.rt-vs-viewer'), 'focus moves to dialog container on touch');
+  assert.notEqual(
+    D.activeElement,
+    D.querySelector('.rt-vs-viewer-close'),
+    'touch viewer does not focus close button directly'
+  );
+  assert.equal(
+    D.activeElement,
+    D.querySelector('dialog.rt-vs-viewer'),
+    'focus moves to dialog container on touch'
+  );
   controller.closeLightbox({ restoreFocus: false });
 });
 
-test('embedded media with no still on the page: the lens is there, and the Visual tab reads the still from the post’s data', async t => {
+test('embedded media with no still on the page: the lens is there, and the Visual tab reads the still from the post’s data', async (t) => {
   const html = `<!doctype html><html><body><main>
     <shreddit-post id="t3_gif111" post-type="link" permalink="/r/clips/comments/gif111/clip/" post-title="Clip"><shreddit-post-overflow-menu></shreddit-post-overflow-menu><div slot="post-media-container"><div style="position:relative"><shreddit-embed providername="Clips" html="&lt;iframe src=&quot;https://clips.example/ifr/abc&quot;&gt;&lt;/iframe&gt;"></shreddit-embed></div></div></shreddit-post>
   </main></body></html>`;
-  const feed = setupUi(t, { url: 'https://www.reddit.com/r/clips/', html, settings: { visualSearch: true, visualSearchMediaButton: true, visualSearchPostMenu: true } });
+  const feed = setupUi(t, {
+    url: 'https://www.reddit.com/r/clips/',
+    html,
+    settings: { visualSearch: true, visualSearchMediaButton: true, visualSearchPostMenu: true }
+  });
   await feed.controller.ready;
   feed.controller.sync();
   const lens = feed.D.querySelector('[data-rt-ui="visual-media-lens"]');
   assert.ok(lens, 'an embed gets the lens without a still');
   assert.ok(feed.D.querySelector('[data-rt-visual-menu="item"]'), 'and the ⋯ menu item');
-  feed.D.addEventListener('click', e => { if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault(); });
+  feed.D.addEventListener('click', (e) => {
+    if (e.target.closest?.('a[data-rt-ui="visual-nav-link"]')) e.preventDefault();
+  });
   lens.click();
   const seed = JSON.parse(feed.W.sessionStorage.getItem('rt-visual-seed:clips/gif111'));
   assert.equal(seed.fallbackImageUrl, '');
 
-  const uploads = [], fetched = [];
+  const uploads = [],
+    fetched = [];
   const vis = setupUi(t, {
     url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=clips/gif111',
-    sendImpl: async msg => {
+    sendImpl: async (msg) => {
       if (msg.action === 'resolve-post') return { ok: true, indexed: false };
-      if (msg.action === 'upload-image') { uploads.push(msg); return { ok: false, error: 'stop here' }; }
+      if (msg.action === 'upload-image') {
+        uploads.push(msg);
+        return { ok: false, error: 'stop here' };
+      }
       return { ok: true, items: [] };
     }
   });
   vis.W.sessionStorage.setItem('rt-visual-seed:clips/gif111', JSON.stringify(seed));
-  vis.W.fetch = async url => {
+  vis.W.fetch = async (url) => {
     fetched.push(String(url));
-    if (/\/comments\/gif111\.json/.test(url)) return { ok: true, json: async () => [{ data: { children: [{ data: { preview: { images: [{ source: { url: 'https://external-preview.redd.it/still.jpg?s=1' }, resolutions: [] }] } } }] } }] };
-    if (/external-preview/.test(url)) return { ok: true, blob: async () => new vis.W.Blob(['x'], { type: 'image/jpeg' }) };
+    if (/\/comments\/gif111\.json/.test(url))
+      return {
+        ok: true,
+        json: async () => [
+          {
+            data: {
+              children: [
+                {
+                  data: {
+                    preview: {
+                      images: [
+                        { source: { url: 'https://external-preview.redd.it/still.jpg?s=1' }, resolutions: [] }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      };
+    if (/external-preview/.test(url))
+      return { ok: true, blob: async () => new vis.W.Blob(['x'], { type: 'image/jpeg' }) };
     return { ok: false };
   };
-  vis.controller.prepareImage = async () => ({ dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' });
+  vis.controller.prepareImage = async () => ({
+    dataBase64: 'AAAA',
+    mimeType: 'image/webp',
+    previewUrl: 'blob:x'
+  });
   vis.W.URL.revokeObjectURL = () => {};
   vis.W.URL.createObjectURL = () => 'blob:x';
   await vis.controller.ready;
   for (let i = 0; i < 4; i++) await flush();
-  assert.ok(fetched.some(u => /\/comments\/gif111\.json/.test(u)), 'the post’s own data was read');
-  assert.equal(JSON.parse(vis.W.sessionStorage.getItem('rt-visual-seed:clips/gif111')).fallbackImageUrl, 'https://external-preview.redd.it/still.jpg?s=1');
+  assert.ok(
+    fetched.some((u) => /\/comments\/gif111\.json/.test(u)),
+    'the post’s own data was read'
+  );
+  assert.equal(
+    JSON.parse(vis.W.sessionStorage.getItem('rt-visual-seed:clips/gif111')).fallbackImageUrl,
+    'https://external-preview.redd.it/still.jpg?s=1'
+  );
   assert.equal(uploads.length, 1, 'and its still searched');
 });
 
@@ -1664,43 +2188,84 @@ const feedPage = `<!doctype html><html><body><main><shreddit-feed>
 </shreddit-feed></main></body></html>`;
 const lensOn = { visualSearch: true, visualSearchMediaButton: true };
 
-test('the lens on a gallery searches with the image on screen, and only that one', async t => {
-  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
+test('the lens on a gallery searches with the image on screen, and only that one', async (t) => {
+  const { W, D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html: feedPage,
+    settings: lensOn
+  });
   await controller.ready;
   controller.sync();
   const gallery = D.querySelector('gallery-carousel');
   const shadow = gallery.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<faceplate-carousel current-aria-live-msg="Item 3 of 3"></faceplate-carousel>';
   const opened = [];
-  D.addEventListener('click', e => { const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]'); if (a) { e.preventDefault(); opened.push(new URL(a.href).searchParams.get('rt_vpost')); } });
+  D.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[data-rt-ui="visual-nav-link"]');
+    if (a) {
+      e.preventDefault();
+      opened.push(new URL(a.href).searchParams.get('rt_vpost'));
+    }
+  });
   const lens = D.querySelector('[data-rt-ui="visual-media-lens"]');
   lens.click();
-  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1/3')).fallbackImageUrl, 'https://preview.redd.it/three.jpg?width=640&s=c');
+  assert.equal(
+    JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1/3')).fallbackImageUrl,
+    'https://preview.redd.it/three.jpg?width=640&s=c'
+  );
   shadow.firstElementChild.setAttribute('current-aria-live-msg', 'Item 1 of 3');
   lens.click();
-  assert.equal(JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1')).fallbackImageUrl, 'https://preview.redd.it/one.jpg?width=640&s=a');
+  assert.equal(
+    JSON.parse(W.sessionStorage.getItem('rt-visual-seed:pics/gal1')).fallbackImageUrl,
+    'https://preview.redd.it/one.jpg?width=640&s=a'
+  );
   assert.deepEqual(opened, ['pics/gal1/3', 'pics/gal1']);
 });
 
-test('a gallery image is uploaded itself: the index knows the post by its first picture', async t => {
-  const { W, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/gal1/3' });
-  W.sessionStorage.setItem('rt-visual-seed:pics/gal1/3', JSON.stringify({ subreddit: 'pics', postId: 'gal1', part: '3', title: 'A set', fallbackImageUrl: 'https://preview.redd.it/three.jpg?width=640&s=c', autoUpload: true }));
+test('a gallery image is uploaded itself: the index knows the post by its first picture', async (t) => {
+  const { W, controller, sent } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/gal1/3'
+  });
+  W.sessionStorage.setItem(
+    'rt-visual-seed:pics/gal1/3',
+    JSON.stringify({
+      subreddit: 'pics',
+      postId: 'gal1',
+      part: '3',
+      title: 'A set',
+      fallbackImageUrl: 'https://preview.redd.it/three.jpg?width=640&s=c',
+      autoUpload: true
+    })
+  );
   const tried = [];
-  controller.uploadAndSearch = url => { tried.push(url); };
+  controller.uploadAndSearch = (url) => {
+    tried.push(url);
+  };
   await controller.ready;
   await flush();
-  assert.equal(sent.some(m => m.action === 'resolve-post'), false);
+  assert.equal(
+    sent.some((m) => m.action === 'resolve-post'),
+    false
+  );
   assert.deepEqual(tried, ['https://preview.redd.it/three.jpg?width=640&s=c']);
 });
 
-test('opening a visual search leaves the page it came from alone until Reddit replaces it', async t => {
-  const { W, D, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
+test('opening a visual search leaves the page it came from alone until Reddit replaces it', async (t) => {
+  const { W, D, controller, sent } = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html: feedPage,
+    settings: lensOn
+  });
   await controller.ready;
   controller.sync();
   const feed = D.querySelector('shreddit-feed');
   W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/gal1');
   controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
-  assert.equal(feed.hidden, false, 'a hidden feed shortens the page, and Reddit remembers that scroll for Back');
+  assert.equal(
+    feed.hidden,
+    false,
+    'a hidden feed shortens the page, and Reddit remembers that scroll for Back'
+  );
   assert.equal(D.documentElement.hasAttribute('data-rt-visual-active'), false);
   controller.sync();
   assert.equal(D.querySelector('[data-rt-ui="visual-search"]'), null);
@@ -1708,7 +2273,10 @@ test('opening a visual search leaves the page it came from alone until Reddit re
   W.history.pushState({}, '', '/r/pics/');
   controller.handleRoute({ type: 'popstate' });
   assert.equal(controller.waitingForReplacedMain, null);
-  assert.equal(sent.some(m => m.action === 'resolve-post'), false);
+  assert.equal(
+    sent.some((m) => m.action === 'resolve-post'),
+    false
+  );
   // Opened again, and this time the new page arrives.
   W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/gal1');
   controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
@@ -1717,23 +2285,47 @@ test('opening a visual search leaves the page it came from alone until Reddit re
   assert.ok(D.querySelector('main [data-rt-ui="visual-search"]'));
 });
 
-test('Back during a search cancels it: an answer that arrives later changes nothing', async t => {
+test('Back during a search cancels it: an answer that arrives later changes nothing', async (t) => {
   let answer;
   const { W, D, controller } = setupUi(t, {
     url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/abc123',
-    sendImpl: async msg => msg.action === 'resolve-post' ? { ok: true, indexed: false }
-      : msg.action === 'upload-image' ? new Promise(resolve => { answer = resolve; }) : { ok: true, items: [] }
+    sendImpl: async (msg) =>
+      msg.action === 'resolve-post'
+        ? { ok: true, indexed: false }
+        : msg.action === 'upload-image'
+          ? new Promise((resolve) => {
+              answer = resolve;
+            })
+          : { ok: true, items: [] }
   });
-  W.sessionStorage.setItem('rt-visual-seed:pics/abc123', JSON.stringify({ subreddit: 'pics', postId: 'abc123', title: '', fallbackImageUrl: 'https://i.redd.it/x.jpg', autoUpload: true }));
+  W.sessionStorage.setItem(
+    'rt-visual-seed:pics/abc123',
+    JSON.stringify({
+      subreddit: 'pics',
+      postId: 'abc123',
+      title: '',
+      fallbackImageUrl: 'https://i.redd.it/x.jpg',
+      autoUpload: true
+    })
+  );
   W.fetch = async () => ({ ok: true, blob: async () => new W.Blob(['x'], { type: 'image/jpeg' }) });
   W.URL.revokeObjectURL = () => {};
-  controller.prepareImage = async () => ({ dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' });
+  controller.prepareImage = async () => ({
+    dataBase64: 'AAAA',
+    mimeType: 'image/webp',
+    previewUrl: 'blob:x'
+  });
   await controller.ready;
   await flush();
   assert.equal(typeof answer, 'function', 'the upload is under way');
   W.history.pushState({}, '', '/r/pics/');
   controller.handleRoute({ type: 'popstate' });
-  answer({ ok: true, hasEmbedding: true, uuid: '12345678-1234-4234-8234-123456789abc', hash: 'a'.repeat(64) });
+  answer({
+    ok: true,
+    hasEmbedding: true,
+    uuid: '12345678-1234-4234-8234-123456789abc',
+    hash: 'a'.repeat(64)
+  });
   await flush();
   assert.equal(W.location.pathname, '/r/pics/');
   D.dispatchEvent(new W.Event('visibilitychange'));
@@ -1741,54 +2333,101 @@ test('Back during a search cancels it: an answer that arrives later changes noth
   assert.equal(W.location.pathname, '/r/pics/');
 });
 
-test('an upload started from another page is dropped when its panel is closed or that page is left', async t => {
+test('an upload started from another page is dropped when its panel is closed or that page is left', async (t) => {
   for (const leave of ['close', 'navigate']) {
-    let answer, navigated = '';
+    let answer,
+      navigated = '';
     const { W, D, controller } = setupUi(t, {
-      url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn,
-      sendImpl: async msg => msg.action === 'upload-image' ? new Promise(resolve => { answer = resolve; }) : { ok: true, items: [] }
+      url: 'https://www.reddit.com/r/pics/',
+      html: feedPage,
+      settings: lensOn,
+      sendImpl: async (msg) =>
+        msg.action === 'upload-image'
+          ? new Promise((resolve) => {
+              answer = resolve;
+            })
+          : { ok: true, items: [] }
     });
     W.URL.revokeObjectURL = () => {};
-    controller.prepareImage = async () => ({ dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' });
-    controller.navigateUrl = href => { navigated = href; };
+    controller.prepareImage = async () => ({
+      dataBase64: 'AAAA',
+      mimeType: 'image/webp',
+      previewUrl: 'blob:x'
+    });
+    controller.navigateUrl = (href) => {
+      navigated = href;
+    };
     await controller.ready;
     controller.openUploadUi(D.body);
     controller.uploadAndSearch(new W.Blob(['x'], { type: 'image/png' }));
     await flush();
     if (leave === 'close') controller.closeUploadPopover(true);
-    else { W.history.pushState({}, '', '/r/aww/'); controller.handleRoute({ type: 'popstate' }); }
-    answer({ ok: true, hasEmbedding: true, uuid: '12345678-1234-4234-8234-123456789abc', hash: 'a'.repeat(64) });
+    else {
+      W.history.pushState({}, '', '/r/aww/');
+      controller.handleRoute({ type: 'popstate' });
+    }
+    answer({
+      ok: true,
+      hasEmbedding: true,
+      uuid: '12345678-1234-4234-8234-123456789abc',
+      hash: 'a'.repeat(64)
+    });
     await flush();
     assert.equal(navigated, '', leave);
   }
 });
 
-test('a frame is uploaded from the page itself: nothing is fetched for it, and leaving first drops it', async t => {
-  const { W, D, controller, sent } = setupUi(t, { url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/vid1/f9n8' });
-  W.sessionStorage.setItem('rt-visual-seed:pics/vid1/f9n8', JSON.stringify({ subreddit: 'pics', postId: 'vid1', part: 'f9n8', title: 'A clip', fallbackImageUrl: 'data:image/jpeg;base64,QUJD', autoUpload: true }));
-  const prepared = [], fetched = [];
-  W.fetch = async url => { fetched.push(String(url)); throw new TypeError('no'); };
+test('a frame is uploaded from the page itself: nothing is fetched for it, and leaving first drops it', async (t) => {
+  const { W, D, controller, sent } = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vpost=pics/vid1/f9n8'
+  });
+  W.sessionStorage.setItem(
+    'rt-visual-seed:pics/vid1/f9n8',
+    JSON.stringify({
+      subreddit: 'pics',
+      postId: 'vid1',
+      part: 'f9n8',
+      title: 'A clip',
+      fallbackImageUrl: 'data:image/jpeg;base64,QUJD',
+      autoUpload: true
+    })
+  );
+  const prepared = [],
+    fetched = [];
+  W.fetch = async (url) => {
+    fetched.push(String(url));
+    throw new TypeError('no');
+  };
   W.URL.revokeObjectURL = () => {};
-  controller.prepareImage = async blob => { prepared.push([blob.type, blob.size]); return { dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' }; };
+  controller.prepareImage = async (blob) => {
+    prepared.push([blob.type, blob.size]);
+    return { dataBase64: 'AAAA', mimeType: 'image/webp', previewUrl: 'blob:x' };
+  };
   await controller.ready;
   await flush();
   assert.deepEqual(prepared, [['image/jpeg', 3]]);
   assert.deepEqual(fetched, []);
-  assert.equal(sent.some(m => m.action === 'resolve-post' || m.action === 'fetch-still'), false);
-  assert.equal(sent.filter(m => m.action === 'upload-image').length, 1);
+  assert.equal(
+    sent.some((m) => m.action === 'resolve-post' || m.action === 'fetch-still'),
+    false
+  );
+  assert.equal(sent.filter((m) => m.action === 'upload-image').length, 1);
 
   const feed = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html: feedPage, settings: lensOn });
   await feed.controller.ready;
   feed.controller.sync();
-  const post = feed.D.querySelector('shreddit-post'), went = [];
+  const post = feed.D.querySelector('shreddit-post'),
+    went = [];
   post.setAttribute('post-type', 'video');
-  const player = feed.D.createElement('shreddit-player'), video = feed.D.createElement('video');
+  const player = feed.D.createElement('shreddit-player'),
+    video = feed.D.createElement('video');
   player.attachShadow({ mode: 'open' }).append(video);
-  for (const [k, v] of Object.entries({ readyState: 4, videoWidth: 640, videoHeight: 360, currentTime: 3 })) Object.defineProperty(video, k, { value: v });
+  for (const [k, v] of Object.entries({ readyState: 4, videoWidth: 640, videoHeight: 360, currentTime: 3 }))
+    Object.defineProperty(video, k, { value: v });
   post.querySelector('[slot="post-media-container"] > div').replaceChildren(player);
   feed.W.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
   feed.W.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,QUJD';
-  feed.controller.searchFromPost = m => went.push(m.part);
+  feed.controller.searchFromPost = (m) => went.push(m.part);
   await feed.controller.searchPostOnScreen(post);
   assert.deepEqual(went, ['f' + (3000).toString(36)]);
   const late = feed.controller.searchPostOnScreen(post);
@@ -1797,28 +2436,49 @@ test('a frame is uploaded from the page itself: nothing is fetched for it, and l
   assert.equal(went.length, 1, 'gone elsewhere while it was read');
 });
 
-test('the Visual search page sends the picture it searched to the chosen sites, an upload by its address at the press', async t => {
+test('the Visual search page sends the picture it searched to the chosen sites, an upload by its address at the press', async (t) => {
   const { W, D, controller, sent } = setupUi(t, {
     url: 'https://www.reddit.com/search/?type=media&rt_visual=1&rt_vupload=Abcdefgh12345678',
     settings: { visualSearch: true, reverseImageSearch: true, reverseBing: false, reverseTracemoe: true },
-    sendImpl: async m => m.action === 'upload-address' ? { ok: true, url: 'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300' } : m.action === 'open-site' ? { ok: true } : { ok: true, items: [] }
+    sendImpl: async (m) =>
+      m.action === 'upload-address'
+        ? {
+            ok: true,
+            url: 'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300'
+          }
+        : m.action === 'open-site'
+          ? { ok: true }
+          : { ok: true, items: [] }
   });
   W.eval(read('reverse-sites.js'));
   await controller.ready;
   controller.renderHost();
   const row = D.querySelector('.rt-vs-sites');
   assert.ok(row, 'shown on an image search');
-  assert.deepEqual([...row.querySelectorAll('.rt-vs-site')].map(b => b.textContent), ['Google Lens', 'Yandex Images', 'TinEye', 'trace.moe'], 'the reader’s own sites');
-  [...row.querySelectorAll('.rt-vs-site')].find(b => b.textContent === 'TinEye').click();
+  assert.deepEqual(
+    [...row.querySelectorAll('.rt-vs-site')].map((b) => b.textContent),
+    ['Google Lens', 'Yandex Images', 'TinEye', 'trace.moe'],
+    'the reader’s own sites'
+  );
+  [...row.querySelectorAll('.rt-vs-site')].find((b) => b.textContent === 'TinEye').click();
   await flush();
-  const asked = sent.filter(m => m.action === 'upload-address' || m.action === 'open-site').map(m => [m.action, m.site || '', m.image || m.uuid]);
-  assert.deepEqual(asked, [['upload-address', '', 'Abcdefgh12345678'], ['open-site', 'tineye', 'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300']]);
+  const asked = sent
+    .filter((m) => m.action === 'upload-address' || m.action === 'open-site')
+    .map((m) => [m.action, m.site || '', m.image || m.uuid]);
+  assert.deepEqual(asked, [
+    ['upload-address', '', 'Abcdefgh12345678'],
+    [
+      'open-site',
+      'tineye',
+      'https://ai-scroller-user-uploads.s3.us-west-2.amazonaws.com/Abcdefgh12345678.webp?X-Amz-Expires=300'
+    ]
+  ]);
   controller.applySettings({ visualSearch: true });
   controller.renderHost();
   assert.equal(D.querySelector('.rt-vs-sites'), null, 'nothing with reverse search off');
 });
 
-test('departure currententrychange (navigationType: null) preserves PLAYER_KEY across Visual Search -> result post -> Back -> Back, and pageshow restores bfcache', async t => {
+test('departure currententrychange (navigationType: null) preserves PLAYER_KEY across Visual Search -> result post -> Back -> Back, and pageshow restores bfcache', async (t) => {
   const html = `<!doctype html><html><body><main id="feed-main"><shreddit-feed>
     <shreddit-post id="t3_vid1" post-type="video" permalink="/r/pics/comments/vid1/clip/" post-title="Clip">
       <div slot="post-media-container"><div style="position:relative"><shreddit-player poster="https://preview.redd.it/clipposter12.jpg?s=x"></shreddit-player></div></div>
@@ -1833,9 +2493,23 @@ test('departure currententrychange (navigationType: null) preserves PLAYER_KEY a
   W.RTVideoControlInstance = {
     active: true,
     snapshotPostMedia: () => ({ kind: 'native', played: true, time: 18.4, paused: false, muted: false }),
-    holdPostMedia: () => ({ kind: 'native', played: true, time: 18.4, paused: false, wasPlaying: true, muted: false }),
+    holdPostMedia: () => ({
+      kind: 'native',
+      played: true,
+      time: 18.4,
+      paused: false,
+      wasPlaying: true,
+      muted: false
+    }),
     restorePostMedia: (post, saved) => {
-      restored.push({ id: post.id, view: post.getAttribute('view-context') || '', time: saved.time, paused: saved.paused, wasPlaying: saved.wasPlaying, muted: saved.muted });
+      restored.push({
+        id: post.id,
+        view: post.getAttribute('view-context') || '',
+        time: saved.time,
+        paused: saved.paused,
+        wasPlaying: saved.wasPlaying,
+        muted: saved.muted
+      });
       return engage;
     }
   };
@@ -1849,7 +2523,10 @@ test('departure currententrychange (navigationType: null) preserves PLAYER_KEY a
   controller.handleRoute({ type: 'currententrychange', navigationType: null });
   controller.handleRoute({ type: 'currententrychange', navigationType: 'replace' });
   assert.equal(restored.length, 0, 'departure currententrychange must NOT trigger restore');
-  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives departure updateCurrentEntry');
+  assert.ok(
+    W.sessionStorage.getItem('rt-visual-return-player-v1'),
+    'PLAYER_KEY survives departure updateCurrentEntry'
+  );
 
   // Push to Visual Search and replace <main>.
   W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/vid1');
@@ -1858,12 +2535,18 @@ test('departure currententrychange (navigationType: null) preserves PLAYER_KEY a
   D.querySelector('main').replaceWith(searchMain);
   controller.sync();
   assert.ok(D.querySelector('[data-rt-ui="visual-search"]'));
-  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives Visual Search mount');
+  assert.ok(
+    W.sessionStorage.getItem('rt-visual-return-player-v1'),
+    'PLAYER_KEY survives Visual Search mount'
+  );
 
   // Visit a result post from Visual Search -> Back to Visual Search -> PLAYER_KEY still survives!
   W.history.pushState({}, '', '/r/cats/comments/res9/cat/');
   controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
-  assert.ok(W.sessionStorage.getItem('rt-visual-return-player-v1'), 'PLAYER_KEY survives opening a Visual Search result post');
+  assert.ok(
+    W.sessionStorage.getItem('rt-visual-return-player-v1'),
+    'PLAYER_KEY survives opening a Visual Search result post'
+  );
   W.history.pushState({}, '', '/search/?type=media&rt_visual=1&rt_vpost=pics/vid1');
   controller.handleRoute({ type: 'currententrychange', navigationType: 'traverse' });
   controller.sync();
@@ -1882,7 +2565,9 @@ test('departure currententrychange (navigationType: null) preserves PLAYER_KEY a
   `;
   D.querySelector('main').replaceWith(feedMain);
   controller.sync();
-  assert.deepEqual(restored, [{ id: 't3_vid1', view: '', time: 18.4, paused: true, wasPlaying: true, muted: false }]);
+  assert.deepEqual(restored, [
+    { id: 't3_vid1', view: '', time: 18.4, paused: true, wasPlaying: true, muted: false }
+  ]);
   assert.equal(W.sessionStorage.getItem('rt-visual-return-player-v1'), null, 'consumed after engagement');
 
   // bfcache Back (pageshow persisted: true) restores too, and on /comments/ prefers visible CommentsPage post.
@@ -1891,17 +2576,34 @@ test('departure currententrychange (navigationType: null) preserves PLAYER_KEY a
     <shreddit-feed><shreddit-post id="t3_vid1" post-type="video"></shreddit-post></shreddit-feed>
     <shreddit-post id="t3_vid1" view-context="CommentsPage" post-type="video"></shreddit-post>
   `;
-  W.sessionStorage.setItem('rt-visual-return-player-v1', JSON.stringify({
-    url: '/r/pics/comments/vid1/clip/', postId: 'vid1', kind: 'native', time: 9.2, wasPlaying: false, paused: true, muted: true, at: Date.now()
-  }));
+  W.sessionStorage.setItem(
+    'rt-visual-return-player-v1',
+    JSON.stringify({
+      url: '/r/pics/comments/vid1/clip/',
+      postId: 'vid1',
+      kind: 'native',
+      time: 9.2,
+      wasPlaying: false,
+      paused: true,
+      muted: true,
+      at: Date.now()
+    })
+  );
   controller.markLeavingToVisual();
   const ps = new W.Event('pageshow');
   Object.defineProperty(ps, 'persisted', { value: true });
   W.dispatchEvent(ps);
-  assert.deepEqual(restored[1], { id: 't3_vid1', view: 'CommentsPage', time: 9.2, paused: true, wasPlaying: false, muted: true });
+  assert.deepEqual(restored[1], {
+    id: 't3_vid1',
+    view: 'CommentsPage',
+    time: 9.2,
+    paused: true,
+    wasPlaying: false,
+    muted: true
+  });
 });
 
-test('visual media lens supports static media boxes and appears immediately on NSFW unblur', async t => {
+test('visual media lens supports static media boxes and appears immediately on NSFW unblur', async (t) => {
   const html = `<!doctype html><html><body><main><shreddit-feed>
     <shreddit-post id="t3_nsfw1" post-type="image" permalink="/r/pics/comments/nsfw1/pic/" content-href="https://i.redd.it/abcdefgh12345.jpg">
       <div slot="post-media-container"><div style="position:static">
@@ -1909,7 +2611,12 @@ test('visual media lens supports static media boxes and appears immediately on N
       </div></div>
     </shreddit-post>
   </shreddit-feed></main></body></html>`;
-  const { D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  const { D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html,
+    settings: lensOn,
+    observe: true
+  });
   await controller.ready;
   controller.sync();
   const box = D.querySelector('[slot="post-media-container"] > div');
@@ -1926,23 +2633,29 @@ test('visual media lens supports static media boxes and appears immediately on N
   assert.equal(box.hasAttribute('data-rt-lens-host'), false, 'lens host cleaned up on teardown');
 });
 
-test('visual entry points inspect appended cards without rescanning unchanged cards or a chat update', async t => {
+test('visual entry points inspect appended cards without rescanning unchanged cards or a chat update', async (t) => {
   const html = '<main><shreddit-feed></shreddit-feed></main><aside></aside>';
-  const { D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  const { D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html,
+    settings: lensOn,
+    observe: true
+  });
   await controller.ready;
   const feed = D.querySelector('shreddit-feed');
   const inspected = [];
   const lenses = controller.syncMediaLenses.bind(controller);
-  controller.syncMediaLenses = posts => {
-    inspected.push(posts ? [...posts].map(post => post.id) : 'full scan');
+  controller.syncMediaLenses = (posts) => {
+    inspected.push(posts ? [...posts].map((post) => post.id) : 'full scan');
     lenses(posts);
   };
-  const card = id => {
+  const card = (id) => {
     const post = D.createElement('shreddit-post');
     post.id = `t3_${id}`;
     post.setAttribute('post-type', 'image');
     post.setAttribute('permalink', `/r/pics/comments/${id}/pic/`);
-    post.innerHTML = '<div slot="post-media-container"><div><img src="https://i.redd.it/abcdefgh12345.jpg"></div></div>';
+    post.innerHTML =
+      '<div slot="post-media-container"><div><img src="https://i.redd.it/abcdefgh12345.jpg"></div></div>';
     return post;
   };
   feed.append(card('one1'));
@@ -1959,10 +2672,21 @@ test('visual entry points inspect appended cards without rescanning unchanged ca
   assert.equal(D.querySelectorAll('[data-rt-ui="visual-media-lens"]').length, 2);
 });
 
-test('large parked galleries keep results and rebuild their DOM on return without refetching', async t => {
+test('large parked galleries keep results and rebuild their DOM on return without refetching', async (t) => {
   const { controller, sent } = setupUi(t, {
-    sendImpl: async msg => ({ ok: true, page: msg.page, hasMore: msg.page < 4, nextPage: msg.page + 1,
-      items: msg.action === 'query' ? Array.from({ length: 40 }, (_, index) => ({ ...SAMPLE_ITEMS[0], uuid: `page${msg.page}item${index}` })) : [] })
+    sendImpl: async (msg) => ({
+      ok: true,
+      page: msg.page,
+      hasMore: msg.page < 4,
+      nextPage: msg.page + 1,
+      items:
+        msg.action === 'query'
+          ? Array.from({ length: 40 }, (_, index) => ({
+              ...SAMPLE_ITEMS[0],
+              uuid: `page${msg.page}item${index}`
+            }))
+          : []
+    })
   });
   await controller.ready;
   await flush();
@@ -1976,22 +2700,31 @@ test('large parked galleries keep results and rebuild their DOM on return withou
   controller.sync();
   assert.notEqual(controller.host, host);
   assert.equal(controller.host.querySelectorAll('.rt-vs-tile').length, 160);
-  assert.equal(sent.filter(message => message.action === 'query').length, 4);
+  assert.equal(sent.filter((message) => message.action === 'query').length, 4);
 });
 
-test('gallery pagination retains links and masonry geometry while offscreen tile media is released', async t => {
+test('gallery pagination retains links and masonry geometry while offscreen tile media is released', async (t) => {
   const intersections = trackIntersections();
   const { D, controller } = setupUi(t, {
     settings: { visualSearch: true, videoStart: 'play', gifStart: 'play' },
     IntersectionObserver: intersections.IntersectionObserver,
-    sendImpl: async msg => ({
-      ok: true, page: msg.page, hasMore: msg.page === 1, nextPage: 2,
-      items: msg.action === 'query' ? Array.from({ length: 40 }, (_, index) => ({ ...SAMPLE_ITEMS[0], uuid: `page${msg.page}item${index}` })) : []
+    sendImpl: async (msg) => ({
+      ok: true,
+      page: msg.page,
+      hasMore: msg.page === 1,
+      nextPage: 2,
+      items:
+        msg.action === 'query'
+          ? Array.from({ length: 40 }, (_, index) => ({
+              ...SAMPLE_ITEMS[0],
+              uuid: `page${msg.page}item${index}`
+            }))
+          : []
     })
   });
   await controller.ready;
   await flush();
-  const window = intersections.observers.find(observer => observer.options?.rootMargin === '800px 0px');
+  const window = intersections.observers.find((observer) => observer.options?.rootMargin === '800px 0px');
   await controller.loadMore();
   assert.equal(window.targets.size, 80, 'new pages stay in the same masonry and window');
   const first = D.querySelector('[data-uuid="page1item0"]');
@@ -2007,38 +2740,50 @@ test('gallery pagination retains links and masonry geometry while offscreen tile
   assert.equal(media.style.aspectRatio, ratio);
   assert.ok(later.querySelector('.rt-vs-img'));
   title.focus();
-  assert.ok(first.querySelector('.rt-vs-img'), 'keyboard focus prepares the thumbnail before the observer update');
+  assert.ok(
+    first.querySelector('.rt-vs-img'),
+    'keyboard focus prepares the thumbnail before the observer update'
+  );
   later.querySelector('.rt-vs-title').focus();
   assert.equal(first.querySelector('.rt-vs-img'), null);
   controller.unmountVisualHost();
   assert.equal(window.targets.size, 0);
 });
 
-test('scroll settling only measures intersecting video posters and keeps the existing winner and playback threshold', async t => {
+test('scroll settling only measures intersecting video posters and keeps the existing winner and playback threshold', async (t) => {
   const intersections = trackIntersections();
   const { W, D, controller } = setupUi(t, {
-    phone: true, fastTimers: true,
+    phone: true,
+    fastTimers: true,
     settings: { visualSearch: true, videoStart: 'autoplay' },
     IntersectionObserver: intersections.IntersectionObserver,
-    sendImpl: async msg => ({
+    sendImpl: async (msg) => ({
       ok: true,
-      items: msg.action === 'query' ? Array.from({ length: 30 }, (_, index) => ({ ...SAMPLE_ITEMS[1], uuid: `clip${index}` })) : []
+      items:
+        msg.action === 'query'
+          ? Array.from({ length: 30 }, (_, index) => ({ ...SAMPLE_ITEMS[1], uuid: `clip${index}` }))
+          : []
     })
   });
   await controller.ready;
   await flush();
-  const observer = intersections.observers.find(entry => entry.options === undefined);
+  const observer = intersections.observers.find((entry) => entry.options === undefined);
   const posters = [...D.querySelectorAll('.rt-vs-media[data-video-url]')];
   assert.equal(observer.targets.size, 30);
   const height = W.innerHeight;
   const measured = [];
   posters.forEach((poster, index) => {
     const top = index === 0 ? height / 2 - 100 : index === 1 ? -90 : height + 50;
-    poster.getBoundingClientRect = () => { measured.push(index); return { top, bottom: top + 200, height: 200 }; };
+    poster.getBoundingClientRect = () => {
+      measured.push(index);
+      return { top, bottom: top + 200, height: 200 };
+    };
   });
   observer.deliver(...posters.map((target, index) => ({ target, isIntersecting: index < 2 })));
   let winner;
-  controller.startPreview = media => { winner = media; };
+  controller.startPreview = (media) => {
+    winner = media;
+  };
   W.dispatchEvent(new W.Event('scroll'));
   await wait(25);
   assert.deepEqual(measured, [0, 1]);
@@ -2047,36 +2792,43 @@ test('scroll settling only measures intersecting video posters and keeps the exi
   assert.equal(observer.targets.size, 0, 'Play only does not observe candidates');
 });
 
-test('Visual Search seeds post entries once and ordinary refreshes never scan all posts', async t => {
-  const postHtml = id => `<shreddit-post id="t3_${id}" post-type="image" permalink="/r/pics/comments/${id}/pic/" content-href="https://i.redd.it/abcdefgh12345.jpg">
+test('Visual Search seeds post entries once and ordinary refreshes never scan all posts', async (t) => {
+  const postHtml = (
+    id
+  ) => `<shreddit-post id="t3_${id}" post-type="image" permalink="/r/pics/comments/${id}/pic/" content-href="https://i.redd.it/abcdefgh12345.jpg">
     <shreddit-post-overflow-menu><div slot="devvit-context-actions"></div></shreddit-post-overflow-menu>
     <div slot="post-media-container"><div><img src="https://i.redd.it/abcdefgh12345.jpg"></div></div>
   </shreddit-post>`;
-  const html = '<main><shreddit-feed>'+postHtml('one1')+'</shreddit-feed></main>';
-  const { W, D, controller } = setupUi(t, { url: 'https://www.reddit.com/r/pics/', html, settings: lensOn, observe: true });
+  const html = '<main><shreddit-feed>' + postHtml('one1') + '</shreddit-feed></main>';
+  const { W, D, controller } = setupUi(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html,
+    settings: lensOn,
+    observe: true
+  });
   const originalQuery = D.querySelectorAll.bind(D);
   let fullScans = 0;
-  D.querySelectorAll = selector => {
+  D.querySelectorAll = (selector) => {
     if (selector === 'shreddit-post') fullScans++;
     return originalQuery(selector);
   };
   await controller.ready;
-  assert.equal(fullScans,1,'the overflow and lens share one startup pass');
+  assert.equal(fullScans, 1, 'the overflow and lens share one startup pass');
   assert.ok(D.querySelector('#t3_one1 [data-rt-ui="visual-media-lens"]'));
   assert.ok(D.querySelector('#t3_one1 [data-rt-visual-menu="item"]'));
   controller.sync();
-  W.history.pushState({},'','/r/pics/new/');
-  controller.handleRoute({type:'currententrychange',navigationType:'push'});
-  assert.equal(fullScans,1);
-  D.querySelector('shreddit-feed').insertAdjacentHTML('beforeend',postHtml('two2'));
+  W.history.pushState({}, '', '/r/pics/new/');
+  controller.handleRoute({ type: 'currententrychange', navigationType: 'push' });
+  assert.equal(fullScans, 1);
+  D.querySelector('shreddit-feed').insertAdjacentHTML('beforeend', postHtml('two2'));
   await flush();
   assert.ok(D.querySelector('#t3_two2 [data-rt-visual-menu="item"]'));
   assert.ok(D.querySelector('#t3_two2 [data-rt-ui="visual-media-lens"]'));
-  assert.equal(fullScans,1,'the arriving card is handled by the mutation observer');
-  controller.applySettings({...lensOn,visualSearchPostMenu:false});
-  assert.equal(D.querySelector('[data-rt-visual-menu="item"]'),null);
-  const beforeEnable=fullScans;
+  assert.equal(fullScans, 1, 'the arriving card is handled by the mutation observer');
+  controller.applySettings({ ...lensOn, visualSearchPostMenu: false });
+  assert.equal(D.querySelector('[data-rt-visual-menu="item"]'), null);
+  const beforeEnable = fullScans;
   controller.applySettings(lensOn);
-  assert.equal(fullScans,beforeEnable+1);
+  assert.equal(fullScans, beforeEnable + 1);
   assert.ok(D.querySelector('#t3_two2 [data-rt-visual-menu="item"]'));
 });

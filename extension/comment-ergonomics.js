@@ -12,12 +12,15 @@
   const MIN_MORE_INTERVAL_MS = 900;
   const MAX_MORE_LOADS_PER_ROUTE = 40;
   const MAX_DRAFT_CHARS = 40000;
-  const MORE_BUTTON_TEXT_RE = /^(?:view\s+more\s+comments|load\s+more\s+comments|(?:\d+\s+)?more\s+repl(?:y|ies)|continue\s+this\s+thread)$/i;
+  const MORE_BUTTON_TEXT_RE =
+    /^(?:view\s+more\s+comments|load\s+more\s+comments|(?:\d+\s+)?more\s+repl(?:y|ies)|continue\s+this\s+thread)$/i;
 
   function effectiveFromRaw(raw) {
     if (PostModel?.effectiveSettings) return PostModel.effectiveSettings(raw);
     return {
-      commentThreadlines: ['off', 'classic', 'muted', 'autumn'].includes(raw?.commentThreadlines) ? raw.commentThreadlines : 'off',
+      commentThreadlines: ['off', 'classic', 'muted', 'autumn'].includes(raw?.commentThreadlines)
+        ? raw.commentThreadlines
+        : 'off',
       commentThreadlinesCvd: raw?.commentThreadlinesCvd === true,
       commentJump: ['off', 'easy', 'pro'].includes(raw?.commentJump) ? raw.commentJump : 'off',
       commentJumpSide: raw?.commentJumpSide === 'left' ? 'left' : 'right',
@@ -55,7 +58,11 @@
 
   function modalOrFullscreenOpen(doc) {
     if (doc.fullscreenElement) return true;
-    return Boolean(doc.querySelector('[data-rt-modal-open], dialog[open], rpl-dialog[open], rpl-bottom-sheet[open], shreddit-sheet[open]'));
+    return Boolean(
+      doc.querySelector(
+        '[data-rt-modal-open], dialog[open], rpl-dialog[open], rpl-bottom-sheet[open], shreddit-sheet[open]'
+      )
+    );
   }
 
   function adoptCss(doc, id, cssText) {
@@ -75,19 +82,22 @@
   }
 
   function findComposerField(composer) {
-    return composer.querySelector?.('textarea, [contenteditable="true"], [role="textbox"]') ||
+    return (
+      composer.querySelector?.('textarea, [contenteditable="true"], [role="textbox"]') ||
       composer.shadowRoot?.querySelector?.('textarea, [contenteditable="true"], [role="textbox"]') ||
-      null;
+      null
+    );
   }
 
   function findSubmitButton(composer) {
-    const sel = 'button[type="submit"]:not(:disabled), [slot="submit-button"] button:not(:disabled), button[slot="submit-button"]:not(:disabled)';
+    const sel =
+      'button[type="submit"]:not(:disabled), [slot="submit-button"] button:not(:disabled), button[slot="submit-button"]:not(:disabled)';
     return composer.querySelector?.(sel) || composer.shadowRoot?.querySelector?.(sel) || null;
   }
 
   function readFieldText(field) {
     if (!field) return '';
-    return typeof field.value === 'string' ? field.value : (field.textContent || '');
+    return typeof field.value === 'string' ? field.value : field.textContent || '';
   }
 
   function writeFieldText(win, field, text) {
@@ -125,7 +135,9 @@
     }
     if (!comment.children?.length && !comment.hasAttribute?.('author')) return { ok: false, wasOpen: false };
     const wasOpen = !comment.hasAttribute?.('collapsed');
-    try { comment.collapsed = true; } catch {}
+    try {
+      comment.collapsed = true;
+    } catch {}
     comment.setAttribute?.('collapsed', '');
     return { ok: true, wasOpen };
   }
@@ -137,13 +149,20 @@
       details.setAttribute('open', '');
       return;
     }
-    try { comment.collapsed = false; } catch {}
+    try {
+      comment.collapsed = false;
+    } catch {}
     comment.removeAttribute?.('collapsed');
   }
 
   function isVisibleMoreButton(btn) {
     if (!btn || btn.tagName !== 'BUTTON' || btn.disabled || btn.hidden) return false;
-    if (btn.closest?.('[data-rt-ui], [slot="loading"], [slot="error"], .invisible, [hidden], [aria-hidden="true"]')) return false;
+    if (
+      btn.closest?.(
+        '[data-rt-ui], [slot="loading"], [slot="error"], .invisible, [hidden], [aria-hidden="true"]'
+      )
+    )
+      return false;
     if (btn.classList?.contains('invisible') || btn.classList?.contains('pointer-events-none')) return false;
     const aria = (btn.getAttribute('aria-label') || '').trim();
     if (/^loading$/i.test(aria)) return false;
@@ -185,21 +204,28 @@
       this.pill = null;
       this.unsubs = [];
 
-      this.moreIo = typeof win.IntersectionObserver === 'function'
-        ? new win.IntersectionObserver(entries => this.onMoreIntersect(entries), { rootMargin: '400px 0px' })
-        : null;
+      this.moreIo =
+        typeof win.IntersectionObserver === 'function'
+          ? new win.IntersectionObserver((entries) => this.onMoreIntersect(entries), {
+              rootMargin: '400px 0px'
+            })
+          : null;
 
       this.onScroll = () => {
-        const beyondTop=(win.scrollY || 0)>300;
-        if(beyondTop===this.beyondTop)return;
-        this.beyondTop=beyondTop;
+        const beyondTop = (win.scrollY || 0) > 300;
+        if (beyondTop === this.beyondTop) return;
+        this.beyondTop = beyondTop;
         this.syncPillVisibility();
       };
-      this.onFocusChange = () => {if(this.pill && !this.pill.hidden)this.syncPillVisibility();};
-      this.onKeyDown = event => this.handleShortcut(event);
+      this.onFocusChange = () => {
+        if (this.pill && !this.pill.hidden) this.syncPillVisibility();
+      };
+      this.onKeyDown = (event) => this.handleShortcut(event);
       this.onRouteChange = () => this.onRoute();
-      this.onVisibility = () => { if (!this.doc.hidden) this.pumpMoreLoader(); };
-      this.onDetailsToggle = event => this.handleDetailsToggle(event);
+      this.onVisibility = () => {
+        if (!this.doc.hidden) this.pumpMoreLoader();
+      };
+      this.onDetailsToggle = (event) => this.handleDetailsToggle(event);
 
       doc.addEventListener('focusin', this.onFocusChange, true);
       doc.addEventListener('focusout', this.onFocusChange, true);
@@ -217,13 +243,20 @@
 
       if (observe) {
         if (globalThis.RTCore?.observer && doc === document) {
-          this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => { this.releaseMoreButtons(removed); this.scanNodes(added); }));
+          this.unsubs.push(
+            globalThis.RTCore.observer.subscribe(({ added, removed }) => {
+              this.releaseMoreButtons(removed);
+              this.scanNodes(added);
+            })
+          );
         } else if (typeof win.MutationObserver === 'function') {
-          this.mo = new win.MutationObserver(records => {
-            const added = [], removed = [];
+          this.mo = new win.MutationObserver((records) => {
+            const added = [],
+              removed = [];
             for (const record of records) {
               for (const node of record.addedNodes) if (node.nodeType === 1) added.push(node);
-              for (const node of record.removedNodes) if (node.nodeType === 1 && !node.isConnected) removed.push(node);
+              for (const node of record.removedNodes)
+                if (node.nodeType === 1 && !node.isConnected) removed.push(node);
             }
             this.releaseMoreButtons(removed);
             if (added.length) this.scanNodes(added);
@@ -233,7 +266,10 @@
       }
 
       if (readSettings) {
-        this.ready = Promise.resolve(readSettings()).then(s => this.configure(s || {}), () => this.configure({}));
+        this.ready = Promise.resolve(readSettings()).then(
+          (s) => this.configure(s || {}),
+          () => this.configure({})
+        );
       } else {
         this.ready = Promise.resolve(this.settings);
       }
@@ -255,15 +291,15 @@
       if (prev.collapseAutoMod && !next.collapseAutoMod) {
         this.autoModHandled = new WeakSet();
       }
-      if(prev.backToTop!==next.backToTop){
-        if(next.backToTop)this.win.addEventListener('scroll',this.onScroll,{passive:true});
-        else this.win.removeEventListener('scroll',this.onScroll);
+      if (prev.backToTop !== next.backToTop) {
+        if (next.backToTop) this.win.addEventListener('scroll', this.onScroll, { passive: true });
+        else this.win.removeEventListener('scroll', this.onScroll);
       }
-      this.beyondTop=(this.win.scrollY || 0)>300;
+      this.beyondTop = (this.win.scrollY || 0) > 300;
       if (!next.autoLoadMoreComments) {
-        if(prev.autoLoadMoreComments){
+        if (prev.autoLoadMoreComments) {
           this.moreIo?.disconnect();
-          this.moreWatched=new WeakSet();
+          this.moreWatched = new WeakSet();
           this.moreObserved.clear();
         }
         clearTimeout(this.moreTimer);
@@ -293,7 +329,7 @@
         this.moreVisible.clear();
         this.moreIo?.disconnect();
         this.moreObserved.clear();
-        this.moreWatched=new WeakSet();
+        this.moreWatched = new WeakSet();
         this.childAutoCollapsed.clear();
       }
       this.syncPill();
@@ -302,7 +338,10 @@
 
     applyThreadlines() {
       if (!Model) return;
-      const css = Model.buildThreadlineCss(this.settings.commentThreadlines, this.settings.commentThreadlinesCvd);
+      const css = Model.buildThreadlineCss(
+        this.settings.commentThreadlines,
+        this.settings.commentThreadlinesCvd
+      );
       adoptCss(this.doc, 'rt-threadlines', css);
     }
 
@@ -328,10 +367,30 @@
         return btn;
       };
 
-      const prevSibling = makeBtn('prev-sibling', 'Previous sibling comment', 'Previous sibling comment (Shift+K)', 'M10 15V5M5 9l5-4 5 4M5 4h10');
-      const prevRoot = makeBtn('prev-root', 'Previous top-level comment', 'Previous top-level comment (K)', 'M10 15V5M5 10l5-5 5 5');
-      const nextRoot = makeBtn('next-root', 'Next top-level comment', 'Next top-level comment (J)', 'M10 5v10M5 10l5 5 5-5');
-      const nextSibling = makeBtn('next-sibling', 'Next sibling comment', 'Next sibling comment (Shift+J)', 'M10 5v10M5 11l5 4 5-4M5 16h10');
+      const prevSibling = makeBtn(
+        'prev-sibling',
+        'Previous sibling comment',
+        'Previous sibling comment (Shift+K)',
+        'M10 15V5M5 9l5-4 5 4M5 4h10'
+      );
+      const prevRoot = makeBtn(
+        'prev-root',
+        'Previous top-level comment',
+        'Previous top-level comment (K)',
+        'M10 15V5M5 10l5-5 5 5'
+      );
+      const nextRoot = makeBtn(
+        'next-root',
+        'Next top-level comment',
+        'Next top-level comment (J)',
+        'M10 5v10M5 10l5 5 5-5'
+      );
+      const nextSibling = makeBtn(
+        'next-sibling',
+        'Next sibling comment',
+        'Next sibling comment (Shift+J)',
+        'M10 5v10M5 11l5 4 5-4M5 16h10'
+      );
       const sep = this.doc.createElement('span');
       sep.className = 'rt-jump-sep';
       sep.hidden = true;
@@ -376,14 +435,16 @@
       toTop.hidden = !showTop;
       sep.hidden = !(showJump && showTop);
       this.pill.hidden = !(showJump || showTop);
-      if(this.pill.hidden)return;
+      if (this.pill.hidden) return;
       const suppress = isEditable(deepActiveElement(this.doc)) || modalOrFullscreenOpen(this.doc);
       if (suppress) this.pill.setAttribute('data-rt-jump-hidden', 'true');
       else this.pill.removeAttribute('data-rt-jump-hidden');
     }
 
     headerOffset() {
-      const raw = this.win.getComputedStyle?.(this.doc.documentElement)?.getPropertyValue('--rt-visible-header-height');
+      const raw = this.win
+        .getComputedStyle?.(this.doc.documentElement)
+        ?.getPropertyValue('--rt-visible-header-height');
       const parsed = parseFloat(raw || '');
       return Number.isFinite(parsed) && parsed >= 0 ? parsed : 60;
     }
@@ -400,11 +461,11 @@
       let candidates;
       if (action === 'next-root' || action === 'prev-root') {
         candidates = [...this.doc.querySelectorAll('shreddit-comment[depth="0"]')].filter(
-          el => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
+          (el) => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
         );
       } else {
         const all = [...this.doc.querySelectorAll('shreddit-comment')].filter(
-          el => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
+          (el) => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
         );
         let anchor = null;
         for (const el of all) {
@@ -412,9 +473,11 @@
           else break;
         }
         anchor ||= all[0];
-        candidates = Model.siblingComments(all, anchor).filter(el => el.getBoundingClientRect().height > 0 || el.hasAttribute('data-rt-skip'));
+        candidates = Model.siblingComments(all, anchor).filter(
+          (el) => el.getBoundingClientRect().height > 0 || el.hasAttribute('data-rt-skip')
+        );
       }
-      const items = candidates.map(el => ({ el, top: el.getBoundingClientRect().top }));
+      const items = candidates.map((el) => ({ el, top: el.getBoundingClientRect().top }));
       const dir = action.startsWith('next') ? 1 : -1;
       const target = Model.findJumpTarget(items, headerH, dir, 12);
       if (!target) return false;
@@ -433,7 +496,8 @@
       const key = String(event.key || '').toLowerCase();
       if (key !== 'j' && key !== 'k') return;
       let action;
-      if (event.shiftKey && this.settings.commentJump === 'pro') action = key === 'j' ? 'next-sibling' : 'prev-sibling';
+      if (event.shiftKey && this.settings.commentJump === 'pro')
+        action = key === 'j' ? 'next-sibling' : 'prev-sibling';
       else if (!event.shiftKey) action = key === 'j' ? 'next-root' : 'prev-root';
       if (!action) return;
       if (this.performJump(action)) event.preventDefault();
@@ -461,7 +525,9 @@
       if (this.dead) return;
       const s = this.settings;
       const checkAutoMod = s.collapseAutoMod;
-      const checkChild = s.collapseChildComments && !Model?.isCommentPermalink(this.win.location.pathname, this.win.location.search);
+      const checkChild =
+        s.collapseChildComments &&
+        !Model?.isCommentPermalink(this.win.location.pathname, this.win.location.search);
       const checkMore = s.autoLoadMoreComments;
       const checkComposer = s.betterComposer;
 
@@ -519,7 +585,9 @@
 
     maybeCollapseAutoMod(comment, permalinkCid) {
       if (this.autoModHandled.has(comment) || !Model?.isAutoModOrPinnedBot(comment)) return;
-      const thingId = String(comment.getAttribute('thingid') || comment.id || '').toLowerCase().replace(/^t1_/, '');
+      const thingId = String(comment.getAttribute('thingid') || comment.id || '')
+        .toLowerCase()
+        .replace(/^t1_/, '');
       if (permalinkCid && thingId === permalinkCid) return;
 
       const body = comment.querySelector('[slot="comment"], [slot="comment-body"], .md, p');
@@ -590,7 +658,7 @@
 
     releaseMoreButtons(roots) {
       if (!this.moreObserved.size) return;
-      const release = button => {
+      const release = (button) => {
         if (!this.moreObserved.delete(button)) return;
         this.moreWatched.delete(button);
         this.moreVisible.delete(button);
@@ -630,7 +698,7 @@
 
     onMoreIntersect(entries) {
       for (const entry of entries) {
-        if(!this.moreObserved.has(entry.target))continue;
+        if (!this.moreObserved.has(entry.target)) continue;
         if (entry.isIntersecting) this.moreVisible.add(entry.target);
         else this.moreVisible.delete(entry.target);
       }
@@ -648,7 +716,10 @@
           this.moreObserved.delete(btn);
           continue;
         }
-        if (this.isAllowedMoreButton(btn)) { candidate = btn; break; }
+        if (this.isAllowedMoreButton(btn)) {
+          candidate = btn;
+          break;
+        }
       }
       if (!candidate) return;
 
@@ -690,8 +761,13 @@
       const openToolbar = () => {
         if (!this.settings.betterComposer) return false;
         let handled = false;
-        const toggle = composer.querySelector?.('button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]') ||
-          composer.shadowRoot?.querySelector?.('button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]');
+        const toggle =
+          composer.querySelector?.(
+            'button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]'
+          ) ||
+          composer.shadowRoot?.querySelector?.(
+            'button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]'
+          );
         if (toggle && !toggle.disabled) {
           toggle.click();
           handled = true;
@@ -713,7 +789,8 @@
         return handled;
       };
 
-      const key = (!composer.closest?.('shreddit-comment') && Model?.draftKey(this.win.location.pathname)) || '';
+      const key =
+        (!composer.closest?.('shreddit-comment') && Model?.draftKey(this.win.location.pathname)) || '';
       const field = findComposerField(composer);
       if (key && field) {
         try {
@@ -724,15 +801,18 @@
         const saveDraft = () => {
           const prev = this.draftTimers.get(composer);
           if (prev) clearTimeout(prev);
-          this.draftTimers.set(composer, this.win.setTimeout(() => {
-            this.draftTimers.delete(composer);
-            const activeField = findComposerField(composer);
-            const text = readFieldText(activeField).slice(0, MAX_DRAFT_CHARS);
-            try {
-              if (text) this.win.sessionStorage?.setItem(key, text);
-              else this.win.sessionStorage?.removeItem(key);
-            } catch {}
-          }, 300));
+          this.draftTimers.set(
+            composer,
+            this.win.setTimeout(() => {
+              this.draftTimers.delete(composer);
+              const activeField = findComposerField(composer);
+              const text = readFieldText(activeField).slice(0, MAX_DRAFT_CHARS);
+              try {
+                if (text) this.win.sessionStorage?.setItem(key, text);
+                else this.win.sessionStorage?.removeItem(key);
+              } catch {}
+            }, 300)
+          );
         };
         composer.addEventListener('input', saveDraft, true);
         composer.shadowRoot?.addEventListener('input', saveDraft, true);
@@ -741,11 +821,16 @@
       const clearDraft = () => {
         if (!key) return;
         const t = this.draftTimers.get(composer);
-        if (t) { clearTimeout(t); this.draftTimers.delete(composer); }
-        try { this.win.sessionStorage?.removeItem(key); } catch {}
+        if (t) {
+          clearTimeout(t);
+          this.draftTimers.delete(composer);
+        }
+        try {
+          this.win.sessionStorage?.removeItem(key);
+        } catch {}
       };
 
-      onSubmitHotkey = event => {
+      onSubmitHotkey = (event) => {
         if (!this.settings.betterComposer) return;
         if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key !== 'Enter') return;
         const submit = findSubmitButton(composer);
@@ -760,15 +845,26 @@
 
       if (!openToolbar() && composer.tagName === 'SHREDDIT-COMPOSER') {
         try {
-          this.win.customElements?.whenDefined?.('shreddit-composer')?.then(() => { if (!this.dead) openToolbar(); }, () => {});
-          this.win.customElements?.whenDefined?.('reddit-rte')?.then(() => { if (!this.dead) openToolbar(); }, () => {});
+          this.win.customElements?.whenDefined?.('shreddit-composer')?.then(
+            () => {
+              if (!this.dead) openToolbar();
+            },
+            () => {}
+          );
+          this.win.customElements?.whenDefined?.('reddit-rte')?.then(
+            () => {
+              if (!this.dead) openToolbar();
+            },
+            () => {}
+          );
         } catch {}
         let tries = 0;
         const scheduleRetry = () => {
           if (this.dead || !composer.isConnected || !this.settings.betterComposer || tries++ >= 6) return;
           const id = this.win.setTimeout(() => {
             this.composerTimers.delete(id);
-            if (!this.dead && composer.isConnected && this.settings.betterComposer && !openToolbar()) scheduleRetry();
+            if (!this.dead && composer.isConnected && this.settings.betterComposer && !openToolbar())
+              scheduleRetry();
           }, 250);
           this.composerTimers.add(id);
         };
@@ -778,10 +874,16 @@
       composer.shadowRoot?.addEventListener('focusin', openToolbar, true);
 
       composer.addEventListener('submit', clearDraft, true);
-      composer.addEventListener('click', event => {
-        const submit = event.target?.closest?.('button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button');
-        if (submit && !submit.disabled) clearDraft();
-      }, true);
+      composer.addEventListener(
+        'click',
+        (event) => {
+          const submit = event.target?.closest?.(
+            'button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button'
+          );
+          if (submit && !submit.disabled) clearDraft();
+        },
+        true
+      );
     }
 
     destroy() {
@@ -817,19 +919,30 @@
   if (!globalThis.__rtCommentErgonomicsTest) {
     if (globalThis.RTCore?.settings) {
       const sync = globalThis.RTCore.settings.readSync();
-      const ctrl = new Controller({ readSettings: async () => await globalThis.RTCore.settings.get() || sync || {} });
+      const ctrl = new Controller({
+        readSettings: async () => (await globalThis.RTCore.settings.get()) || sync || {}
+      });
       if (sync) ctrl.configure(sync);
-      globalThis.RTCore.settings.subscribe((s, meta) => { if (!meta?.sync && s) ctrl.configure(s); });
+      globalThis.RTCore.settings.subscribe((s, meta) => {
+        if (!meta?.sync && s) ctrl.configure(s);
+      });
     } else if (globalThis.chrome?.runtime?.id) {
       const read = async () => {
         try {
-          const r = await (globalThis.RTCore?.settings.getResponse() || chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
+          const r = await (globalThis.RTCore?.settings.getResponse() ||
+            chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
           return r?.ok ? r.settings : {};
-        } catch { return {}; }
+        } catch {
+          return {};
+        }
       };
       const ctrl = new Controller({ readSettings: read });
       chrome.runtime.onMessage?.addListener((message, sender) => {
-        if (message?.scope === 'rt-posts' && message.action === 'settings-changed' && (!sender?.id || sender.id === chrome.runtime.id)) {
+        if (
+          message?.scope === 'rt-posts' &&
+          message.action === 'settings-changed' &&
+          (!sender?.id || sender.id === chrome.runtime.id)
+        ) {
           ctrl.configure(message.settings);
         }
       });

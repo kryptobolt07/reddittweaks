@@ -8,10 +8,7 @@
   const BASE = 'https://infini.wtf';
   const IMAGE_HOST = 'image.infini.wtf';
   const VIDEO_HOST = 'video.infini.wtf';
-  const ORIGINS = Object.freeze([
-    'https://infini.wtf/*',
-    'https://video.infini.wtf/*'
-  ]);
+  const ORIGINS = Object.freeze(['https://infini.wtf/*', 'https://video.infini.wtf/*']);
   const MEDIA_TYPES = Object.freeze(['images', 'gifs', 'videos']);
   const TIMES = Object.freeze(['year', 'month']);
   const RESULT_LIMIT = 10;
@@ -26,28 +23,28 @@
   const POST_ID_RE = /^[a-z0-9]{1,12}$/i;
   const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,180}$/i;
 
-  const str = (value, max = 500) => typeof value === 'string'
-    ? value.slice(0, max).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
-    : '';
+  const str = (value, max = 500) =>
+    typeof value === 'string'
+      ? value.slice(0, max).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      : '';
 
   function decodeEntities(text) {
-    return String(text || '').replace(
-      /&(#\d+|#x[0-9a-f]+|quot|apos|amp|lt|gt|nbsp|#39);/gi,
-      (full, code) => {
-        const lower = code.toLowerCase();
-        if (lower === 'quot') return '"';
-        if (lower === 'apos' || lower === '#39') return "'";
-        if (lower === 'amp') return '&';
-        if (lower === 'lt') return '<';
-        if (lower === 'gt') return '>';
-        if (lower === 'nbsp') return ' ';
-        const point = lower.startsWith('#x')
-          ? parseInt(lower.slice(2), 16)
-          : parseInt(lower.slice(1), 10);
-        if (!Number.isInteger(point) || point <= 0 || point > 0x10ffff) return '';
-        try { return String.fromCodePoint(point); } catch { return ''; }
+    return String(text || '').replace(/&(#\d+|#x[0-9a-f]+|quot|apos|amp|lt|gt|nbsp|#39);/gi, (full, code) => {
+      const lower = code.toLowerCase();
+      if (lower === 'quot') return '"';
+      if (lower === 'apos' || lower === '#39') return "'";
+      if (lower === 'amp') return '&';
+      if (lower === 'lt') return '<';
+      if (lower === 'gt') return '>';
+      if (lower === 'nbsp') return ' ';
+      const point = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
+      if (!Number.isInteger(point) || point <= 0 || point > 0x10ffff) return '';
+      try {
+        return String.fromCodePoint(point);
+      } catch {
+        return '';
       }
-    );
+    });
   }
 
   function slugifyQuery(text) {
@@ -90,7 +87,7 @@
           return ' ';
         });
       }
-      text = text.replace(/\b(?:title|selftext|body):/gi, match => {
+      text = text.replace(/\b(?:title|selftext|body):/gi, (match) => {
         stripped.push(match.trim());
         return '';
       });
@@ -138,20 +135,27 @@
     const kind = spec.kind;
     const page = normalizePage(spec.page);
     if (kind === 'search') {
-      const slug = SLUG_RE.test(spec.slug || '') ? spec.slug.toLowerCase() : slugifyQuery(spec.target || spec.query || '');
+      const slug = SLUG_RE.test(spec.slug || '')
+        ? spec.slug.toLowerCase()
+        : slugifyQuery(spec.target || spec.query || '');
       if (!slug || !SLUG_RE.test(slug)) return '';
       const url = new URL(BASE + '/search/' + encodeURIComponent(slug) + '.turbo_stream');
       return applyFilterParams(url, spec.filters, { page }).href;
     }
     if (kind === 'subreddit') {
-      const sub = str(spec.target || spec.subreddit, 24).trim().replace(/^r\//i, '').toLowerCase();
+      const sub = str(spec.target || spec.subreddit, 24)
+        .trim()
+        .replace(/^r\//i, '')
+        .toLowerCase();
       if (!SUB_RE.test(sub)) return '';
       const url = new URL(BASE + '/search/r/' + encodeURIComponent(sub));
       url.searchParams.set('format', 'turbo_stream');
       return applyFilterParams(url, spec.filters, { page }).href;
     }
     if (kind === 'user') {
-      const user = str(spec.target || spec.username, 24).trim().replace(/^u\//i, '');
+      const user = str(spec.target || spec.username, 24)
+        .trim()
+        .replace(/^u\//i, '');
       if (!USER_RE.test(user)) return '';
       const url = new URL(BASE + '/search/u/' + encodeURIComponent(user));
       return applyFilterParams(url, spec.filters, { page }).href;
@@ -195,7 +199,9 @@
       return url.href;
     }
     if (kind === 'image-query') {
-      const hash = str(spec.hash || spec.target, 64).trim().toLowerCase();
+      const hash = str(spec.hash || spec.target, 64)
+        .trim()
+        .toLowerCase();
       if (!HASH_RE.test(hash)) return '';
       return BASE + '/image-queries/' + hash;
     }
@@ -209,10 +215,20 @@
   function cacheKey(spec) {
     if (!spec || typeof spec !== 'object') return '';
     const kind = String(spec.kind || '');
-    const filters = kind === 'view' ? { nsfw: false, mediaType: '', time: '' } : normalizeFilters(spec.filters);
-    const target = String(spec.slug || spec.target || spec.viewId || spec.uuid || '').trim().toLowerCase();
+    const filters =
+      kind === 'view' ? { nsfw: false, mediaType: '', time: '' } : normalizeFilters(spec.filters);
+    const target = String(spec.slug || spec.target || spec.viewId || spec.uuid || '')
+      .trim()
+      .toLowerCase();
     const page = normalizePage(spec.page);
-    return [kind, target, filters.nsfw ? '1' : '0', filters.mediaType || '-', filters.time || '-', 'p' + page].join('|');
+    return [
+      kind,
+      target,
+      filters.nsfw ? '1' : '0',
+      filters.mediaType || '-',
+      filters.time || '-',
+      'p' + page
+    ].join('|');
   }
 
   function safeImageUrl(value) {
@@ -222,9 +238,12 @@
       const url = raw.startsWith('/') && !raw.startsWith('//') ? new URL(raw, BASE) : new URL(raw);
       if (url.protocol !== 'https:' || url.username || url.password || url.port) return '';
       if (url.hostname === IMAGE_HOST) return url.href;
-      if (url.hostname === 'infini.wtf' && /^\/download\/[A-Za-z0-9_-]{4,80}$/.test(url.pathname)) return url.href;
+      if (url.hostname === 'infini.wtf' && /^\/download\/[A-Za-z0-9_-]{4,80}$/.test(url.pathname))
+        return url.href;
       return '';
-    } catch { return ''; }
+    } catch {
+      return '';
+    }
   }
 
   function safeSrcset(value) {
@@ -253,7 +272,9 @@
       if (url.hostname !== VIDEO_HOST) return '';
       if (!/\.mp4$/i.test(url.pathname)) return '';
       return url.href;
-    } catch { return ''; }
+    } catch {
+      return '';
+    }
   }
 
   function safeDownloadUrl(value, uuid = '') {
@@ -264,7 +285,9 @@
         if (
           url.protocol === 'https:' &&
           url.hostname === 'infini.wtf' &&
-          !url.username && !url.password && !url.port &&
+          !url.username &&
+          !url.password &&
+          !url.port &&
           /^\/download\/[A-Za-z0-9_-]{4,80}$/.test(url.pathname)
         ) {
           return url.href;
@@ -278,21 +301,44 @@
   function safeRedditPermalink(value) {
     const raw = decodeEntities(str(value, 4096));
     if (!raw) return null;
-    const match = raw.match(/https?:\/\/(?:(?:www|old|new|sh|m)\.)?reddit\.com(\/(?:r\/([A-Za-z0-9_]{2,24})|u(?:ser)?\/([A-Za-z0-9_-]{1,24}))\/comments\/([A-Za-z0-9]{1,12})(?:\/[^\s"'<>?#\\]*)?)/i);
+    const match = raw.match(
+      /https?:\/\/(?:(?:www|old|new|sh|m)\.)?reddit\.com(\/(?:r\/([A-Za-z0-9_]{2,24})|u(?:ser)?\/([A-Za-z0-9_-]{1,24}))\/comments\/([A-Za-z0-9]{1,12})(?:\/[^\s"'<>?#\\]*)?)/i
+    );
     if (match) {
       try {
         const url = new URL(match[1], 'https://www.reddit.com');
-        if (url.protocol !== 'https:' || url.hostname !== 'www.reddit.com' || url.username || url.password || url.port) return null;
-        return { permalink: url.href, subreddit: match[2] || (match[3] ? 'u_' + match[3] : ''), postId: match[4].toLowerCase() };
-      } catch { return null; }
+        if (
+          url.protocol !== 'https:' ||
+          url.hostname !== 'www.reddit.com' ||
+          url.username ||
+          url.password ||
+          url.port
+        )
+          return null;
+        return {
+          permalink: url.href,
+          subreddit: match[2] || (match[3] ? 'u_' + match[3] : ''),
+          postId: match[4].toLowerCase()
+        };
+      } catch {
+        return null;
+      }
     }
-    const bare = raw.match(/(?:^|[\s"'])(\/(?:r\/([A-Za-z0-9_]{2,24})|u(?:ser)?\/([A-Za-z0-9_-]{1,24}))\/comments\/([A-Za-z0-9]{1,12})(?:\/[^\s"'<>?#\\]*)?)/i);
+    const bare = raw.match(
+      /(?:^|[\s"'])(\/(?:r\/([A-Za-z0-9_]{2,24})|u(?:ser)?\/([A-Za-z0-9_-]{1,24}))\/comments\/([A-Za-z0-9]{1,12})(?:\/[^\s"'<>?#\\]*)?)/i
+    );
     if (!bare) return null;
     try {
       const url = new URL(bare[1], 'https://www.reddit.com');
       if (url.hostname !== 'www.reddit.com') return null;
-      return { permalink: url.href, subreddit: bare[2] || (bare[3] ? 'u_' + bare[3] : ''), postId: bare[4].toLowerCase() };
-    } catch { return null; }
+      return {
+        permalink: url.href,
+        subreddit: bare[2] || (bare[3] ? 'u_' + bare[3] : ''),
+        postId: bare[4].toLowerCase()
+      };
+    } catch {
+      return null;
+    }
   }
 
   function parseViewUrl(value) {
@@ -300,10 +346,19 @@
     if (!raw) return '';
     try {
       const url = raw.startsWith('/') && !raw.startsWith('//') ? new URL(raw, BASE) : new URL(raw);
-      if (url.protocol !== 'https:' || url.hostname !== 'infini.wtf' || url.username || url.password || url.port) return '';
+      if (
+        url.protocol !== 'https:' ||
+        url.hostname !== 'infini.wtf' ||
+        url.username ||
+        url.password ||
+        url.port
+      )
+        return '';
       const match = /^\/view\/([A-Za-z0-9_-]{4,220})(?:\.turbo_stream)?\/?$/.exec(url.pathname);
       return match ? match[1] : '';
-    } catch { return ''; }
+    } catch {
+      return '';
+    }
   }
 
   // Linear, quote-aware opening tag scanner: avoids regex backtracking and prevents '>' inside quoted
@@ -317,7 +372,12 @@
       if (lt < 0) break;
       const next = text.charCodeAt(lt + 1);
       // Skip comments, declarations, closing tags.
-      if (next === 33 || next === 47 || next === 63 || !(next >= 65 && next <= 90 || next >= 97 && next <= 122)) {
+      if (
+        next === 33 ||
+        next === 47 ||
+        next === 63 ||
+        !((next >= 65 && next <= 90) || (next >= 97 && next <= 122))
+      ) {
         i = lt + 1;
         continue;
       }
@@ -354,7 +414,10 @@
       const nameStart = i;
       while (i < len && rawTag[i] !== '=' && rawTag.charCodeAt(i) > 32 && rawTag[i] !== '/') i++;
       const name = rawTag.slice(nameStart, i).toLowerCase();
-      if (!name) { i++; continue; }
+      if (!name) {
+        i++;
+        continue;
+      }
       while (i < len && rawTag.charCodeAt(i) <= 32) i++;
       let value = '';
       if (rawTag[i] === '=') {
@@ -383,8 +446,11 @@
     if (!decoded) return empty;
     try {
       const parsed = JSON.parse(decoded);
-      const sources = Array.isArray(parsed?.source) ? parsed.source
-        : Array.isArray(parsed?.sources) ? parsed.sources : [];
+      const sources = Array.isArray(parsed?.source)
+        ? parsed.source
+        : Array.isArray(parsed?.sources)
+          ? parsed.sources
+          : [];
       const attrs = parsed?.attributes && typeof parsed.attributes === 'object' ? parsed.attributes : {};
       for (const entry of sources.slice(0, 8)) {
         const url = safeVideoUrl(entry?.src || entry?.url);
@@ -415,57 +481,70 @@
       }
     }
     if (!ratio && attrs.style) {
-      const arMatch = /aspect-ratio\s*:\s*([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?/i.exec(String(attrs.style));
+      const arMatch = /aspect-ratio\s*:\s*([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?/i.exec(
+        String(attrs.style)
+      );
       if (arMatch) {
         const num = Number(arMatch[1]);
         const den = arMatch[2] ? Number(arMatch[2]) : 1;
         if (num > 0 && den > 0) ratio = num / den;
       }
     }
-    const aspectRatio = ratio > 0 && Number.isFinite(ratio)
-      ? Number(Math.min(2.4, Math.max(0.42, ratio)).toFixed(4))
-      : 0;
+    const aspectRatio =
+      ratio > 0 && Number.isFinite(ratio) ? Number(Math.min(2.4, Math.max(0.42, ratio)).toFixed(4)) : 0;
     return { width, height, aspectRatio };
   }
 
-  const pagingTag=raw=>/data-infinite-scroll-url-value/i.test(raw);
-  const gridTag=raw=>/grid-cell|data-uuid/i.test(raw) || raw.includes('&') && /class\s*=/i.test(raw);
-  const gridAndPagingTag=raw=>gridTag(raw) || pagingTag(raw);
+  const pagingTag = (raw) => /data-infinite-scroll-url-value/i.test(raw);
+  const gridTag = (raw) => /grid-cell|data-uuid/i.test(raw) || (raw.includes('&') && /class\s*=/i.test(raw));
+  const gridAndPagingTag = (raw) => gridTag(raw) || pagingTag(raw);
 
-  function nextPageIn(attrs,current) {
-    const value=attrs['data-infinite-scroll-url-value'];
-    if(!value)return 0;
-    try{
-      const url=new URL(decodeEntities(value),BASE);
-      const page=Number.parseInt(url.searchParams.get('page') || '',10);
-      if(url.origin===BASE && Number.isInteger(page) && page>current && page<=MAX_PAGE)return page;
-    }catch{}
+  function nextPageIn(attrs, current) {
+    const value = attrs['data-infinite-scroll-url-value'];
+    if (!value) return 0;
+    try {
+      const url = new URL(decodeEntities(value), BASE);
+      const page = Number.parseInt(url.searchParams.get('page') || '', 10);
+      if (url.origin === BASE && Number.isInteger(page) && page > current && page <= MAX_PAGE) return page;
+    } catch {}
     return 0;
   }
 
-  function parseNextPage(html,currentPage=1) {
-    const current=normalizePage(currentPage);
-    let nextPage=0;
-    scanTags(html,({attrs})=>{
-      nextPage=nextPageIn(attrs,current);
-      if(nextPage)return false;
-    },pagingTag);
-    return {hasMore:nextPage>current,nextPage};
+  function parseNextPage(html, currentPage = 1) {
+    const current = normalizePage(currentPage);
+    let nextPage = 0;
+    scanTags(
+      html,
+      ({ attrs }) => {
+        nextPage = nextPageIn(attrs, current);
+        if (nextPage) return false;
+      },
+      pagingTag
+    );
+    return { hasMore: nextPage > current, nextPage };
   }
 
-  function parseGridCells(html,currentPage) {
-    const raw=String(html || '');
-    const current=currentPage===undefined?null:normalizePage(currentPage);
-    let nextPage=0;
-    const cells=[];
-    scanTags(raw,({attrs},afterTag,tagStart)=>{
-      if(current!==null && !nextPage)nextPage=nextPageIn(attrs,current);
-      const hasClass=/\sgrid-cell\s/i.test(' '+(attrs.class || '')+' ');
-      const hasUuid=Boolean(attrs['data-uuid'] && UUID_RE.test(attrs['data-uuid'].trim()));
-      if(hasClass || (hasUuid && (attrs['data-src'] || attrs['data-poster'] || attrs['data-video'] || attrs['data-sub-html']))){
-        cells.push({attrs,start:afterTag,tagStart});
-      }
-    },current===null?gridTag:gridAndPagingTag);
+  function parseGridCells(html, currentPage) {
+    const raw = String(html || '');
+    const current = currentPage === undefined ? null : normalizePage(currentPage);
+    let nextPage = 0;
+    const cells = [];
+    scanTags(
+      raw,
+      ({ attrs }, afterTag, tagStart) => {
+        if (current !== null && !nextPage) nextPage = nextPageIn(attrs, current);
+        const hasClass = /\sgrid-cell\s/i.test(' ' + (attrs.class || '') + ' ');
+        const hasUuid = Boolean(attrs['data-uuid'] && UUID_RE.test(attrs['data-uuid'].trim()));
+        if (
+          hasClass ||
+          (hasUuid &&
+            (attrs['data-src'] || attrs['data-poster'] || attrs['data-video'] || attrs['data-sub-html']))
+        ) {
+          cells.push({ attrs, start: afterTag, tagStart });
+        }
+      },
+      current === null ? gridTag : gridAndPagingTag
+    );
 
     const items = [];
     const seen = new Set();
@@ -493,7 +572,9 @@
         continue;
       }
 
-      const title = decodeEntities(str(attrs['data-title'] || attrs.title || '', 500)).replace(/\s+/g, ' ').trim();
+      const title = decodeEntities(str(attrs['data-title'] || attrs.title || '', 500))
+        .replace(/\s+/g, ' ')
+        .trim();
       const subHtml = str(attrs['data-sub-html'] || '', 4096);
       const linkInfo = safeRedditPermalink(subHtml) || safeRedditPermalink(snippet);
       if (!linkInfo) {
@@ -512,7 +593,10 @@
 
       const downloadRaw = attrs['data-download-url'] || '';
       // infini.wtf sets is_animated=true on both videos and GIFs; distinguish GIFs by muted autoplay without player controls.
-      const isGif = Boolean(videoUrl && ((video.isMuted && !video.hasControls) || /\.gif(?:$|[?#])/i.test(attrs['data-src'] || '')));
+      const isGif = Boolean(
+        videoUrl &&
+          ((video.isMuted && !video.hasControls) || /\.gif(?:$|[?#])/i.test(attrs['data-src'] || ''))
+      );
       const downloadUrl = safeDownloadUrl(downloadRaw, uuid);
       const dims = extractDimensions(attrs);
 
@@ -537,11 +621,13 @@
       });
     }
 
-    return {items,skippedCount,...(current===null?{}:{hasMore:nextPage>current,nextPage})};
+    return { items, skippedCount, ...(current === null ? {} : { hasMore: nextPage > current, nextPage }) };
   }
 
   function cleanSuggestionLabel(value) {
-    const clean = decodeEntities(String(value || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+    const clean = decodeEntities(String(value || '').replace(/<[^>]*>/g, ' '))
+      .replace(/\s+/g, ' ')
+      .trim();
     return clean.length >= 2 && clean.length <= 80 && !/[\u0000-\u001f]/.test(clean) ? clean : '';
   }
 
@@ -552,7 +638,7 @@
     const curFold = str(currentQuery, 200).trim().toLowerCase();
     const curSlug = slugifyQuery(currentQuery);
     const results = [];
-    const push = candidate => {
+    const push = (candidate) => {
       if (results.length >= max) return;
       const label = cleanSuggestionLabel(candidate);
       if (!label) return;
@@ -566,25 +652,36 @@
     if (text[0] === '[' || text[0] === '{') {
       try {
         const data = JSON.parse(text);
-        const list = Array.isArray(data) ? data
-          : Array.isArray(data?.related_searches) ? data.related_searches
-          : Array.isArray(data?.suggestions) ? data.suggestions
-          : Array.isArray(data?.queries) ? data.queries
-          : Array.isArray(data?.results) ? data.results : [];
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.related_searches)
+            ? data.related_searches
+            : Array.isArray(data?.suggestions)
+              ? data.suggestions
+              : Array.isArray(data?.queries)
+                ? data.queries
+                : Array.isArray(data?.results)
+                  ? data.results
+                  : [];
         for (const entry of list.slice(0, max * 2)) {
           if (typeof entry === 'string') push(entry);
-          else if (entry && typeof entry === 'object') push(entry.query || entry.term || entry.label || entry.title || entry.name);
+          else if (entry && typeof entry === 'object')
+            push(entry.query || entry.term || entry.label || entry.title || entry.name);
         }
         return results;
       } catch {}
     }
 
-    for (const match of text.matchAll(/<a\b[^>]*href\s*=\s*["']\/search\/([A-Za-z0-9_-]{1,120})[^"']*["'][^>]*>([\s\S]{1,200}?)<\/a>/gi)) {
+    for (const match of text.matchAll(
+      /<a\b[^>]*href\s*=\s*["']\/search\/([A-Za-z0-9_-]{1,120})[^"']*["'][^>]*>([\s\S]{1,200}?)<\/a>/gi
+    )) {
       const label = cleanSuggestionLabel(match[2]) || match[1].replace(/-/g, ' ');
       push(label);
     }
     if (!results.length) {
-      for (const match of text.matchAll(/<(?:li|button|span)\b[^>]*>([\s\S]{1,160}?)<\/(?:li|button|span)>/gi)) {
+      for (const match of text.matchAll(
+        /<(?:li|button|span)\b[^>]*>([\s\S]{1,160}?)<\/(?:li|button|span)>/gi
+      )) {
         push(match[1]);
       }
     }
@@ -594,14 +691,24 @@
   // Page route helpers for Reddit search pages + Visual Search URL parameters.
   function searchScopeFromUrl(urlLike = globalThis.location?.href) {
     let url;
-    try { url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com'); }
-    catch { return null; }
+    try {
+      url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com');
+    } catch {
+      return null;
+    }
     const multi = /^\/user\/([A-Za-z0-9_-]{1,20})\/m\/([A-Za-z0-9_-]{1,50})\/search\/?$/i.exec(url.pathname);
-    if (multi) return { surface: 'custom', owner: multi[1], name: multi[2], path: '/user/' + multi[1] + '/m/' + multi[2] + '/search/' };
+    if (multi)
+      return {
+        surface: 'custom',
+        owner: multi[1],
+        name: multi[2],
+        path: '/user/' + multi[1] + '/m/' + multi[2] + '/search/'
+      };
     const sub = /^\/r\/([A-Za-z0-9_]{2,24})\/search\/?$/i.exec(url.pathname);
     if (sub) {
       const name = sub[1];
-      if (['all', 'popular'].includes(name.toLowerCase())) return { surface: name.toLowerCase(), global: true, name, path: '/search/' };
+      if (['all', 'popular'].includes(name.toLowerCase()))
+        return { surface: name.toLowerCase(), global: true, name, path: '/search/' };
       return { surface: 'subreddit', name, path: '/r/' + name + '/search/' };
     }
     const user = /^\/user\/([A-Za-z0-9_-]{1,24})\/search\/?$/i.exec(url.pathname);
@@ -613,12 +720,17 @@
   // The reader's default for NSFW results (popup: Visual search › NSFW results). A Visual URL names NSFW only when it
   // differs from that default (rt_vnsfw=1 or rt_vnsfw=0), so every entry point follows it.
   let nsfwDefault = false;
-  function setNsfwDefault(value) { nsfwDefault = value === true; }
+  function setNsfwDefault(value) {
+    nsfwDefault = value === true;
+  }
 
   function parseVisualUrl(urlLike = globalThis.location?.href) {
     let url;
-    try { url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com'); }
-    catch { return null; }
+    try {
+      url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com');
+    } catch {
+      return null;
+    }
     const scope = searchScopeFromUrl(url);
     if (!scope) return null;
     const params = url.searchParams;
@@ -626,10 +738,14 @@
     const rawQ = (params.get('q') || '').trim().slice(0, 300);
     const vview = str(params.get('rt_vview') || '', 220).trim();
     const vupload = str(params.get('rt_vupload') || '', 80).trim();
-    const vhash = str(params.get('rt_vhash') || '', 64).trim().toLowerCase();
+    const vhash = str(params.get('rt_vhash') || '', 64)
+      .trim()
+      .toLowerCase();
     const vpost = str(params.get('rt_vpost') || '', 60).trim();
     // The third part names which of the post's pictures: a gallery image (2 to 99), or a video frame (its time).
-    const postMatch = /^([A-Za-z0-9_]{2,24})\/([A-Za-z0-9]{1,12})(?:\/([0-9]{1,2}|f[a-z0-9]{1,10}))?$/.exec(vpost);
+    const postMatch = /^([A-Za-z0-9_]{2,24})\/([A-Za-z0-9]{1,12})(?:\/([0-9]{1,2}|f[a-z0-9]{1,10}))?$/.exec(
+      vpost
+    );
     const vscope = ['sub', 'user', 'all'].includes(params.get('rt_vscope')) ? params.get('rt_vscope') : '';
     const vpopular = params.get('rt_vpopular') === '1';
     const filters = normalizeFilters({
@@ -684,17 +800,40 @@
       viewId: VIEW_RE.test(vview) ? vview : '',
       uploadUuid: UUID_RE.test(vupload) ? vupload : '',
       uploadHash: HASH_RE.test(vhash) ? vhash : '',
-      postSeed: postMatch ? { subreddit: postMatch[1].toLowerCase(), postId: postMatch[2].toLowerCase(), ...(postMatch[3] ? { part: postMatch[3] } : {}) } : null,
+      postSeed: postMatch
+        ? {
+            subreddit: postMatch[1].toLowerCase(),
+            postId: postMatch[2].toLowerCase(),
+            ...(postMatch[3] ? { part: postMatch[3] } : {})
+          }
+        : null,
       vscope,
       popular: vpopular,
       filters,
-      spec: (kind === 'post' || kind === 'pending-upload') ? null : { kind, target, slug: kind === 'search' ? target : '', filters }
+      spec:
+        kind === 'post' || kind === 'pending-upload'
+          ? null
+          : { kind, target, slug: kind === 'search' ? target : '', filters }
     };
   }
 
   function stripVisualParams(urlLike) {
-    const url = urlLike instanceof URL ? new URL(urlLike.href) : new URL(String(urlLike || ''), 'https://www.reddit.com');
-    for (const key of ['rt_visual', 'rt_vmedia', 'rt_vtime', 'rt_vnsfw', 'rt_vview', 'rt_vupload', 'rt_vhash', 'rt_vpost', 'rt_vscope', 'rt_vpopular']) {
+    const url =
+      urlLike instanceof URL
+        ? new URL(urlLike.href)
+        : new URL(String(urlLike || ''), 'https://www.reddit.com');
+    for (const key of [
+      'rt_visual',
+      'rt_vmedia',
+      'rt_vtime',
+      'rt_vnsfw',
+      'rt_vview',
+      'rt_vupload',
+      'rt_vhash',
+      'rt_vpost',
+      'rt_vscope',
+      'rt_vpopular'
+    ]) {
       url.searchParams.delete(key);
     }
     return url;
@@ -715,17 +854,23 @@
       for (const noise of ['cId', 'iId']) base.searchParams.delete(noise);
     }
     const hasExplicitNsfw = Boolean(updates.filters && typeof updates.filters.nsfw === 'boolean');
-    const filters = normalizeFilters(hasExplicitNsfw ? updates.filters : { ...(updates.filters || {}), nsfw: nsfwDefault });
+    const filters = normalizeFilters(
+      hasExplicitNsfw ? updates.filters : { ...(updates.filters || {}), nsfw: nsfwDefault }
+    );
     if (filters.mediaType) base.searchParams.set('rt_vmedia', filters.mediaType);
     if (filters.time) base.searchParams.set('rt_vtime', filters.time);
     if (filters.nsfw !== nsfwDefault) base.searchParams.set('rt_vnsfw', filters.nsfw ? '1' : '0');
     if (updates.viewId && VIEW_RE.test(updates.viewId)) base.searchParams.set('rt_vview', updates.viewId);
-    else if (updates.uploadUuid && UUID_RE.test(updates.uploadUuid)) base.searchParams.set('rt_vupload', updates.uploadUuid);
-    else if (updates.uploadHash && HASH_RE.test(updates.uploadHash)) base.searchParams.set('rt_vhash', updates.uploadHash);
+    else if (updates.uploadUuid && UUID_RE.test(updates.uploadUuid))
+      base.searchParams.set('rt_vupload', updates.uploadUuid);
+    else if (updates.uploadHash && HASH_RE.test(updates.uploadHash))
+      base.searchParams.set('rt_vhash', updates.uploadHash);
     else if (updates.postSeed?.subreddit && updates.postSeed?.postId) {
       const sub = String(updates.postSeed.subreddit).replace(/^r\//i, '').toLowerCase();
       const id = String(updates.postSeed.postId).replace(/^t3_/i, '').toLowerCase();
-      const part = /^(?:[0-9]{1,2}|f[a-z0-9]{1,10})$/.test(updates.postSeed.part || '') ? '/' + updates.postSeed.part : '';
+      const part = /^(?:[0-9]{1,2}|f[a-z0-9]{1,10})$/.test(updates.postSeed.part || '')
+        ? '/' + updates.postSeed.part
+        : '';
       if (SUB_RE.test(sub) && POST_ID_RE.test(id)) base.searchParams.set('rt_vpost', sub + '/' + id + part);
     } else if (updates.popular) base.searchParams.set('rt_vpopular', '1');
     if (['sub', 'user', 'all'].includes(updates.vscope)) base.searchParams.set('rt_vscope', updates.vscope);

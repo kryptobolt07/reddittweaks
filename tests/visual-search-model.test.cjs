@@ -19,7 +19,12 @@ test('slugifyQuery and normalizeQuery strip Reddit operators and scope community
   assert.equal(q1.slug, 'ice-cream');
   assert.equal(q1.scopedSubreddit, 'PixelArt');
   assert.equal(q1.scopedAuthor, 'Example_1');
-  assert.deepEqual(JSON.parse(JSON.stringify(q1.stripped)), ['subreddit:PixelArt', 'author:Example_1', 'flair:"Art Show"', 'nsfw:yes']);
+  assert.deepEqual(JSON.parse(JSON.stringify(q1.stripped)), [
+    'subreddit:PixelArt',
+    'author:Example_1',
+    'flair:"Art Show"',
+    'nsfw:yes'
+  ]);
 
   const q2 = M.normalizeQuery('title:sunset r/nature self:no site:i.redd.it');
   assert.equal(q2.text, 'sunset');
@@ -39,9 +44,22 @@ test('normalizeFilters and cacheKey default nsfw off and strictly exclude gay/tr
   assert.equal('gay' in f2, false);
   assert.equal('trans' in f2, false);
 
-  const safeKey = M.cacheKey({ kind: 'search', slug: 'ice-cream', filters: { nsfw: false, mediaType: 'images' } });
-  const nsfwKey = M.cacheKey({ kind: 'search', slug: 'ice-cream', filters: { nsfw: true, mediaType: 'images' } });
-  const p2Key = M.cacheKey({ kind: 'search', slug: 'ice-cream', filters: { nsfw: false, mediaType: 'images' }, page: 2 });
+  const safeKey = M.cacheKey({
+    kind: 'search',
+    slug: 'ice-cream',
+    filters: { nsfw: false, mediaType: 'images' }
+  });
+  const nsfwKey = M.cacheKey({
+    kind: 'search',
+    slug: 'ice-cream',
+    filters: { nsfw: true, mediaType: 'images' }
+  });
+  const p2Key = M.cacheKey({
+    kind: 'search',
+    slug: 'ice-cream',
+    filters: { nsfw: false, mediaType: 'images' },
+    page: 2
+  });
   assert.equal(safeKey, 'search|ice-cream|0|images|-|p1');
   assert.equal(nsfwKey, 'search|ice-cream|1|images|-|p1');
   assert.equal(p2Key, 'search|ice-cream|0|images|-|p2');
@@ -61,7 +79,11 @@ test('buildEndpoint builds exact allowlisted infini.wtf URLs without gay/trans a
     'https://infini.wtf/search/ice-cream.turbo_stream?page=1&media_type=gifs'
   );
   assert.equal(
-    M.buildEndpoint({ kind: 'search', query: 'ice cream', filters: { nsfw: true, gay: true, trans: true, mediaType: 'images', time: 'year' } }),
+    M.buildEndpoint({
+      kind: 'search',
+      query: 'ice cream',
+      filters: { nsfw: true, gay: true, trans: true, mediaType: 'images', time: 'year' }
+    }),
     'https://infini.wtf/search/ice-cream.turbo_stream?page=1&nsfw=true&media_type=images&time=year'
   );
   assert.equal(
@@ -78,7 +100,11 @@ test('buildEndpoint builds exact allowlisted infini.wtf URLs without gay/trans a
   );
   // /view/... ignores filter params per infini.wtf behavior
   assert.equal(
-    M.buildEndpoint({ kind: 'view', viewId: 'ice-cream-9IQd9DEfnVhMCMa2', filters: { nsfw: true, mediaType: 'gifs' } }),
+    M.buildEndpoint({
+      kind: 'view',
+      viewId: 'ice-cream-9IQd9DEfnVhMCMa2',
+      filters: { nsfw: true, mediaType: 'gifs' }
+    }),
     'https://infini.wtf/view/ice-cream-9IQd9DEfnVhMCMa2.turbo_stream?page=1'
   );
   assert.equal(
@@ -94,15 +120,24 @@ test('buildEndpoint builds exact allowlisted infini.wtf URLs without gay/trans a
     'https://infini.wtf/image-queries/' + 'a'.repeat(64)
   );
   assert.equal(M.buildEndpoint({ kind: 'image-upload' }), 'https://infini.wtf/image-queries');
-  assert.equal(M.buildEndpoint({ kind: 'related', query: 'ice cream' }), 'https://infini.wtf/related_searches?query=ice+cream');
-  assert.equal(M.buildEndpoint({ kind: 'autocomplete', query: 'ice' }), 'https://infini.wtf/autocomplete?query=ice');
+  assert.equal(
+    M.buildEndpoint({ kind: 'related', query: 'ice cream' }),
+    'https://infini.wtf/related_searches?query=ice+cream'
+  );
+  assert.equal(
+    M.buildEndpoint({ kind: 'autocomplete', query: 'ice' }),
+    'https://infini.wtf/autocomplete?query=ice'
+  );
   assert.equal(M.buildEndpoint({ kind: 'image-query', hash: 'bad' }), '');
   assert.equal(M.buildEndpoint({ kind: 'unknown' }), '');
 });
 
 test('URL validators enforce strict CDN/infini/Reddit hosts and HTTPS without credentials or ports', () => {
   const M = loadModel();
-  assert.equal(M.safeImageUrl('https://image.infini.wtf/abc/400/80/thumbnail.webp'), 'https://image.infini.wtf/abc/400/80/thumbnail.webp');
+  assert.equal(
+    M.safeImageUrl('https://image.infini.wtf/abc/400/80/thumbnail.webp'),
+    'https://image.infini.wtf/abc/400/80/thumbnail.webp'
+  );
   assert.equal(M.safeImageUrl('/download/abcd_1234'), 'https://infini.wtf/download/abcd_1234');
   for (const bad of [
     'http://image.infini.wtf/a.webp',
@@ -115,23 +150,47 @@ test('URL validators enforce strict CDN/infini/Reddit hosts and HTTPS without cr
   }
 
   assert.equal(
-    M.safeSrcset('https://image.infini.wtf/a/400/80/t.webp 400w, https://evil.com/x.webp 800w, https://image.infini.wtf/a/800/80/t.webp 800w'),
+    M.safeSrcset(
+      'https://image.infini.wtf/a/400/80/t.webp 400w, https://evil.com/x.webp 800w, https://image.infini.wtf/a/800/80/t.webp 800w'
+    ),
     'https://image.infini.wtf/a/400/80/t.webp 400w, https://image.infini.wtf/a/800/80/t.webp 800w'
   );
 
-  assert.equal(M.safeVideoUrl('https://video.infini.wtf/abc123/original.mp4'), 'https://video.infini.wtf/abc123/original.mp4');
+  assert.equal(
+    M.safeVideoUrl('https://video.infini.wtf/abc123/original.mp4'),
+    'https://video.infini.wtf/abc123/original.mp4'
+  );
   assert.equal(M.safeVideoUrl('https://video.infini.wtf/abc123/original.webm'), '');
   assert.equal(M.safeVideoUrl('http://video.infini.wtf/abc123/original.mp4'), '');
 
-  assert.equal(M.safeDownloadUrl('/download/abcd1234?is_animated=false', 'abcd1234'), 'https://infini.wtf/download/abcd1234?is_animated=false');
-  assert.equal(M.safeDownloadUrl('https://evil.com/x', 'abcd1234'), 'https://infini.wtf/download/abcd1234?is_animated=false');
+  assert.equal(
+    M.safeDownloadUrl('/download/abcd1234?is_animated=false', 'abcd1234'),
+    'https://infini.wtf/download/abcd1234?is_animated=false'
+  );
+  assert.equal(
+    M.safeDownloadUrl('https://evil.com/x', 'abcd1234'),
+    'https://infini.wtf/download/abcd1234?is_animated=false'
+  );
 
   assert.deepEqual(
-    JSON.parse(JSON.stringify(M.safeRedditPermalink('<p>View on <a href="https://old.reddit.com/r/pixelart/comments/1gylby2/ice_cream/">r/pixelart</a></p>'))),
-    { permalink: 'https://www.reddit.com/r/pixelart/comments/1gylby2/ice_cream/', subreddit: 'pixelart', postId: '1gylby2' }
+    JSON.parse(
+      JSON.stringify(
+        M.safeRedditPermalink(
+          '<p>View on <a href="https://old.reddit.com/r/pixelart/comments/1gylby2/ice_cream/">r/pixelart</a></p>'
+        )
+      )
+    ),
+    {
+      permalink: 'https://www.reddit.com/r/pixelart/comments/1gylby2/ice_cream/',
+      subreddit: 'pixelart',
+      postId: '1gylby2'
+    }
   );
   assert.equal(M.safeRedditPermalink('https://reddit.com.evil/r/pics/comments/abc/'), null);
-  assert.equal(M.parseViewUrl('https://infini.wtf/view/ice-cream-9IQd9DEfnVhMCMa2'), 'ice-cream-9IQd9DEfnVhMCMa2');
+  assert.equal(
+    M.parseViewUrl('https://infini.wtf/view/ice-cream-9IQd9DEfnVhMCMa2'),
+    'ice-cream-9IQd9DEfnVhMCMa2'
+  );
   assert.equal(M.parseViewUrl('https://evil.com/view/ice-cream-9IQd9DEfnVhMCMa2'), '');
 });
 
@@ -220,13 +279,20 @@ test('parseGridCells parses Turbo Stream cells, dimensions, Video vs GIF attribu
 
   assert.deepEqual(JSON.parse(JSON.stringify(M.parseNextPage(stream, 1))), { hasMore: true, nextPage: 2 });
   assert.deepEqual(JSON.parse(JSON.stringify(M.parseNextPage(stream, 2))), { hasMore: false, nextPage: 0 });
-  assert.deepEqual(JSON.parse(JSON.stringify(M.parseNextPage('<div>no trigger</div>', 1))), { hasMore: false, nextPage: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(M.parseNextPage('<div>no trigger</div>', 1))), {
+    hasMore: false,
+    nextPage: 0
+  });
 });
 
 test('parseSuggestions parses JSON and HTML suggestions and deduplicates against active query', () => {
   const M = loadModel();
   assert.deepEqual(
-    JSON.parse(JSON.stringify(M.parseSuggestions(JSON.stringify(['ice cream', 'gelato cone', 'Soft Serve']), 'ice cream'))),
+    JSON.parse(
+      JSON.stringify(
+        M.parseSuggestions(JSON.stringify(['ice cream', 'gelato cone', 'Soft Serve']), 'ice cream')
+      )
+    ),
     [
       { label: 'gelato cone', slug: 'gelato-cone' },
       { label: 'Soft Serve', slug: 'soft-serve' }
@@ -234,29 +300,39 @@ test('parseSuggestions parses JSON and HTML suggestions and deduplicates against
   );
 
   const html = '<a href="/search/ice-cream">Ice Cream</a><a href="/search/neon-art">Neon Art</a>';
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(M.parseSuggestions(html, 'ice cream'))),
-    [{ label: 'Neon Art', slug: 'neon-art' }]
-  );
+  assert.deepEqual(JSON.parse(JSON.stringify(M.parseSuggestions(html, 'ice cream'))), [
+    { label: 'Neon Art', slug: 'neon-art' }
+  ]);
 });
 
 test('searchScopeFromUrl, parseVisualUrl, stripVisualParams, and buildVisualUrl round-trip cleanly', () => {
   const M = loadModel();
-  assert.deepEqual(JSON.parse(JSON.stringify(M.searchScopeFromUrl('https://www.reddit.com/r/pics/search/?q=sunset&type=media'))), {
-    surface: 'subreddit',
-    path: '/r/pics/search/',
-    name: 'pics'
-  });
-  assert.deepEqual(JSON.parse(JSON.stringify(M.searchScopeFromUrl('https://www.reddit.com/user/Alex_1/search/?q=cats'))), {
-    surface: 'user',
-    path: '/user/Alex_1/search/',
-    username: 'Alex_1'
-  });
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(M.searchScopeFromUrl('https://www.reddit.com/r/pics/search/?q=sunset&type=media'))
+    ),
+    {
+      surface: 'subreddit',
+      path: '/r/pics/search/',
+      name: 'pics'
+    }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(M.searchScopeFromUrl('https://www.reddit.com/user/Alex_1/search/?q=cats'))),
+    {
+      surface: 'user',
+      path: '/user/Alex_1/search/',
+      username: 'Alex_1'
+    }
+  );
 
-  const built = M.buildVisualUrl('https://www.reddit.com/r/pics/search/?q=ice+cream&type=media&cId=abc&iId=def', {
-    filters: { nsfw: true, gay: true, trans: true, mediaType: 'images', time: 'year' },
-    cleanNav: true
-  });
+  const built = M.buildVisualUrl(
+    'https://www.reddit.com/r/pics/search/?q=ice+cream&type=media&cId=abc&iId=def',
+    {
+      filters: { nsfw: true, gay: true, trans: true, mediaType: 'images', time: 'year' },
+      cleanNav: true
+    }
+  );
   assert.equal(built.searchParams.get('rt_visual'), '1');
   assert.equal(built.searchParams.get('rt_vnsfw'), '1');
   assert.equal(built.searchParams.get('rt_vmedia'), 'images');
@@ -269,7 +345,11 @@ test('searchScopeFromUrl, parseVisualUrl, stripVisualParams, and buildVisualUrl 
   assert.equal(parsed.active, true);
   assert.equal(parsed.kind, 'search');
   assert.equal(parsed.target, 'ice-cream');
-  assert.deepEqual(JSON.parse(JSON.stringify(parsed.filters)), { nsfw: true, mediaType: 'images', time: 'year' });
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.filters)), {
+    nsfw: true,
+    mediaType: 'images',
+    time: 'year'
+  });
 
   const stripped = M.stripVisualParams(built);
   assert.equal(stripped.searchParams.has('rt_visual'), false);
@@ -288,7 +368,11 @@ test('buildVisualUrl preserves nsfwDefault when filters omit explicit nsfw (post
     { basePath: '/search/', q: 'cats', filters: { mediaType: 'videos' } }
   ]) {
     const url = M.buildVisualUrl('https://www.reddit.com/r/pics/comments/abc123/test/', updates);
-    assert.equal(url.searchParams.has('rt_vnsfw'), false, 'inherits visualNsfw default without writing rt_vnsfw=0');
+    assert.equal(
+      url.searchParams.has('rt_vnsfw'),
+      false,
+      'inherits visualNsfw default without writing rt_vnsfw=0'
+    );
     assert.equal(M.parseVisualUrl(url.href).filters.nsfw, true, 'parsed destination enables NSFW');
   }
   const explicitOff = M.buildVisualUrl('https://www.reddit.com/search/?q=cats', { filters: { nsfw: false } });

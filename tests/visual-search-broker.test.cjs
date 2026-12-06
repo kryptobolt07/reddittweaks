@@ -7,13 +7,16 @@ const crypto = require('node:crypto');
 const SAMPLE_CELL = (uuid = 'abc1234', sub = 'pixelart', postId = '1gylby2') =>
   `<div class="grid-cell" data-uuid="${uuid}" data-title="Ice Cream" data-src="https://image.infini.wtf/${uuid}/400/80/thumbnail.webp" data-sub-html="https://reddit.com/r/${sub}/comments/${postId}/ice_cream/"></div>`;
 
-function mkResponse(body = '', { status = 200, url = 'https://infini.wtf/', headers = {}, streamChunks = null } = {}) {
+function mkResponse(
+  body = '',
+  { status = 200, url = 'https://infini.wtf/', headers = {}, streamChunks = null } = {}
+) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
   return {
     ok: status >= 200 && status < 300,
     status,
     url,
-    headers: { get: k => headers[k] ?? headers[k.toLowerCase()] ?? null },
+    headers: { get: (k) => headers[k] ?? headers[k.toLowerCase()] ?? null },
     body: streamChunks
       ? {
           getReader() {
@@ -29,8 +32,12 @@ function mkResponse(body = '', { status = 200, url = 'https://infini.wtf/', head
           }
         }
       : { async cancel() {} },
-    async text() { return buf.toString('utf8'); },
-    async arrayBuffer() { return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength); }
+    async text() {
+      return buf.toString('utf8');
+    },
+    async arrayBuffer() {
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    }
   };
 }
 
@@ -52,19 +59,41 @@ function setup({
   const chrome = {
     runtime: {
       id: 'own',
-      onMessage: { addListener(fn) { msgListener = fn; } }
+      onMessage: {
+        addListener(fn) {
+          msgListener = fn;
+        }
+      }
     },
     storage: {
-      local: { async get() { return { 'rt-settings-v1': stored }; } },
-      session: {
-        async get(k) { return { [k]: session[k] }; },
-        async set(vals) { Object.assign(session, JSON.parse(JSON.stringify(vals))); }
+      local: {
+        async get() {
+          return { 'rt-settings-v1': stored };
+        }
       },
-      onChanged: { addListener(fn) { storageListener = fn; } }
+      session: {
+        async get(k) {
+          return { [k]: session[k] };
+        },
+        async set(vals) {
+          Object.assign(session, JSON.parse(JSON.stringify(vals)));
+        }
+      },
+      onChanged: {
+        addListener(fn) {
+          storageListener = fn;
+        }
+      }
     },
     permissions: {
-      async contains({ origins: req }) { return req.every(o => granted.has(o)); },
-      onRemoved: { addListener(fn) { permRemovedListener = fn; } }
+      async contains({ origins: req }) {
+        return req.every((o) => granted.has(o));
+      },
+      onRemoved: {
+        addListener(fn) {
+          permRemovedListener = fn;
+        }
+      }
     },
     downloads: {
       download(opts, cb) {
@@ -77,8 +106,12 @@ function setup({
   };
 
   class FakeFormData {
-    constructor() { this.fields = []; }
-    append(name, value, filename) { this.fields.push({ name, value, filename }); }
+    constructor() {
+      this.fields = [];
+    }
+    append(name, value, filename) {
+      this.fields.push({ name, value, filename });
+    }
   }
 
   const context = vm.createContext({
@@ -92,8 +125,8 @@ function setup({
     TextDecoder,
     Blob,
     FormData: FakeFormData,
-    atob: s => Buffer.from(s, 'base64').toString('binary'),
-    btoa: s => Buffer.from(s, 'binary').toString('base64'),
+    atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
     crypto: crypto.webcrypto,
     chrome,
     fetch: async (url, init) => {
@@ -102,7 +135,12 @@ function setup({
     }
   });
 
-  for (const file of ['post-model.js', 'download-model.js', 'visual-search-model.js', 'visual-search-broker.js']) {
+  for (const file of [
+    'post-model.js',
+    'download-model.js',
+    'visual-search-model.js',
+    'visual-search-broker.js'
+  ]) {
     vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), context);
   }
 
@@ -118,12 +156,19 @@ function setup({
       granted.delete(origin);
       permRemovedListener?.({ origins: [origin] });
     },
-    grantOrigin(origin) { granted.add(origin); },
+    grantOrigin(origin) {
+      granted.add(origin);
+    },
     send(message = {}, sender = {}) {
-      return new Promise(resolve => {
+      return new Promise((resolve) => {
         const ret = msgListener(
           { scope: 'rt-visual-search', ...message },
-          { id: 'own', frameId: 0, url: 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1', ...sender },
+          {
+            id: 'own',
+            frameId: 0,
+            url: 'https://www.reddit.com/search/?q=ice+cream&type=media&rt_visual=1',
+            ...sender
+          },
           resolve
         );
         if (ret !== true) resolve(undefined);
@@ -151,16 +196,27 @@ test('the request deadline covers a stalled response body and releases its slot'
   const timers = new Map();
   let nextTimer = 0;
   const b = setup({
-    setTimer(callback, ms) { timers.set(++nextTimer, { callback, ms }); return nextTimer; },
-    clearTimer(id) { timers.delete(id); },
+    setTimer(callback, ms) {
+      timers.set(++nextTimer, { callback, ms });
+      return nextTimer;
+    },
+    clearTimer(id) {
+      timers.delete(id);
+    },
     fetcher: async (url, { signal }) => {
       if (url.includes('queued')) return mkResponse(SAMPLE_CELL(), { url });
       return {
-        ok: true, status: 200, url, bodyUsed: true,
+        ok: true,
+        status: 200,
+        url,
+        bodyUsed: true,
         body: {
           getReader() {
             return {
-              read: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('Aborted')), { once: true })),
+              read: () =>
+                new Promise((_, reject) =>
+                  signal.addEventListener('abort', () => reject(Error('Aborted')), { once: true })
+                ),
               releaseLock() {}
             };
           }
@@ -168,22 +224,35 @@ test('the request deadline covers a stalled response body and releases its slot'
       };
     }
   });
-  const requests = ['one', 'two', 'three', 'queued'].map(target => b.send({ action: 'query', kind: 'search', target }));
-  await new Promise(resolve => setImmediate(resolve));
+  const requests = ['one', 'two', 'three', 'queued'].map((target) =>
+    b.send({ action: 'query', kind: 'search', target })
+  );
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(b.calls.length, 3);
   assert.equal(timers.size, 4, 'three response deadlines and one queue deadline remain armed');
   for (const { callback, ms } of [...timers.values()]) if (ms === 12_000) callback();
   const replies = await Promise.all(requests);
-  assert.deepEqual(replies.slice(0, 3).map(reply => reply.code), ['timeout', 'timeout', 'timeout']);
+  assert.deepEqual(
+    replies.slice(0, 3).map((reply) => reply.code),
+    ['timeout', 'timeout', 'timeout']
+  );
   assert.equal(replies[3].items[0].uuid, 'abc1234');
   assert.equal(timers.size, 0);
 });
 
 test('large visual result pages evict older entries by bytes well before 30 entries', async () => {
-  const srcset = Array.from({ length: 12 }, (_, i) => `https://image.infini.wtf/${'a'.repeat(270)}${i}/400/80/thumbnail.webp ${401 + i}w`).join(', ');
-  const page = Array.from({ length: 40 }, (_, i) => SAMPLE_CELL(`media123${i}`).replace('data-title="Ice Cream"', `data-title="Large ${i}" data-srcset="${srcset}"`)).join('');
-  const b = setup({ fetcher: async url => mkResponse(page, { url }) });
-  const query = i => b.send({ action: 'query', kind: 'search', target: `results ${i}` });
+  const srcset = Array.from(
+    { length: 12 },
+    (_, i) => `https://image.infini.wtf/${'a'.repeat(270)}${i}/400/80/thumbnail.webp ${401 + i}w`
+  ).join(', ');
+  const page = Array.from({ length: 40 }, (_, i) =>
+    SAMPLE_CELL(`media123${i}`).replace(
+      'data-title="Ice Cream"',
+      `data-title="Large ${i}" data-srcset="${srcset}"`
+    )
+  ).join('');
+  const b = setup({ fetcher: async (url) => mkResponse(page, { url }) });
+  const query = (i) => b.send({ action: 'query', kind: 'search', target: `results ${i}` });
   const first = await query(0);
   assert.ok(first.items[0].srcset.length > 3000);
   for (let i = 1; i < 10; i++) await query(i);
@@ -193,10 +262,12 @@ test('large visual result pages evict older entries by bytes well before 30 entr
 
 test('disable drops queued reads and an old response cannot repopulate the cache after re-enable', async () => {
   const finish = [];
-  const b = setup({ fetcher: url => new Promise(resolve => finish.push(() => resolve(mkResponse(SAMPLE_CELL(), { url })))) });
-  const query = target => b.send({ action: 'query', kind: 'search', target });
+  const b = setup({
+    fetcher: (url) => new Promise((resolve) => finish.push(() => resolve(mkResponse(SAMPLE_CELL(), { url }))))
+  });
+  const query = (target) => b.send({ action: 'query', kind: 'search', target });
   const requests = Array.from({ length: 10 }, (_, i) => query(`query ${i}`));
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(finish.length, 3);
   assert.equal((await requests[9]).code, 'busy');
   b.setSettings({ visualSearch: false });
@@ -205,7 +276,7 @@ test('disable drops queued reads and an old response cannot repopulate the cache
   for (const done of finish.splice(0)) done();
   await Promise.all(requests);
   const next = query('query 0');
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(finish.length, 1);
   finish[0]();
   assert.equal((await next).cached, false);
@@ -213,13 +284,18 @@ test('disable drops queued reads and an old response cannot repopulate the cache
 
 test('query uses credential-free fetch, caches separately for safe vs nsfw, and clears nsfw cache on nsfwOnly reset', async () => {
   const b = setup({
-    fetcher: async url => {
+    fetcher: async (url) => {
       const nsfw = url.includes('nsfw=true');
       return mkResponse(SAMPLE_CELL(nsfw ? 'nsfwUuid1' : 'safeUuid1'));
     }
   });
 
-  const safeRes = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { nsfw: false } });
+  const safeRes = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { nsfw: false }
+  });
   assert.equal(safeRes.ok, true);
   assert.equal(safeRes.items[0].uuid, 'safeUuid1');
   const [safeUrl, safeInit] = b.calls[0];
@@ -229,12 +305,22 @@ test('query uses credential-free fetch, caches separately for safe vs nsfw, and 
   assert.equal(safeInit.headers.Accept, 'text/vnd.turbo-stream.html');
 
   // Cached hit on repeat safe search
-  const safeCached = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { nsfw: false } });
+  const safeCached = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { nsfw: false }
+  });
   assert.equal(safeCached.cached, true);
   assert.equal(b.calls.length, 1);
 
   // NSFW query uses separate cache key and omits gay/trans
-  const nsfwRes = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { nsfw: true, gay: true, trans: true } });
+  const nsfwRes = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { nsfw: true, gay: true, trans: true }
+  });
   assert.equal(nsfwRes.items[0].uuid, 'nsfwUuid1');
   assert.equal(b.calls[1][0], 'https://infini.wtf/search/ice-cream.turbo_stream?page=1&nsfw=true');
   assert.equal(b.calls[1][0].includes('gay'), false);
@@ -242,11 +328,21 @@ test('query uses credential-free fetch, caches separately for safe vs nsfw, and 
 
   // Turning NSFW off clears |1| entries only
   await b.send({ action: 'clear-cache', nsfwOnly: true });
-  const safeStillCached = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { nsfw: false } });
+  const safeStillCached = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { nsfw: false }
+  });
   assert.equal(safeStillCached.cached, true);
   assert.equal(b.calls.length, 2);
 
-  const nsfwRefetched = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { nsfw: true } });
+  const nsfwRefetched = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { nsfw: true }
+  });
   assert.equal(nsfwRefetched.cached, false);
   assert.equal(b.calls.length, 3);
 });
@@ -254,18 +350,19 @@ test('query uses credential-free fetch, caches separately for safe vs nsfw, and 
 test('rate limits persist backoff and concurrent queries stay capped at 3', async () => {
   const gates = [];
   const b = setup({
-    fetcher: () => new Promise(resolve => gates.push(() => resolve(mkResponse(SAMPLE_CELL('u' + gates.length)))))
+    fetcher: () =>
+      new Promise((resolve) => gates.push(() => resolve(mkResponse(SAMPLE_CELL('u' + gates.length)))))
   });
 
   const p1 = b.send({ action: 'query', kind: 'search', target: 'one' });
   const p2 = b.send({ action: 'query', kind: 'search', target: 'two' });
   const p3 = b.send({ action: 'query', kind: 'search', target: 'three' });
   const p4 = b.send({ action: 'query', kind: 'search', target: 'four' });
-  await new Promise(r => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
   assert.equal(b.calls.length, 3);
   gates[0]();
   await p1;
-  await new Promise(r => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
   assert.equal(b.calls.length, 4);
   gates[1]();
   gates[2]();
@@ -315,19 +412,23 @@ test('resolve-post uses lowercase subreddit HEAD lookup, falls back to GET on 40
   assert.equal(miss.ok, true);
   assert.equal(miss.indexed, false);
   // Zero POST /image-queries calls triggered automatically for unindexed post
-  assert.equal(b.calls.some(([u, i]) => i?.method === 'POST'), false);
+  assert.equal(
+    b.calls.some(([u, i]) => i?.method === 'POST'),
+    false
+  );
 });
 
 test('post stills are returned to the canvas pipeline with bounded, anonymous reads', async () => {
   const b = setup({
     origins: ['https://cf.preview.redd.it/*', 'https://i.ytimg.com/*'],
-    fetcher: async url => mkResponse(Buffer.from('still'), {
-      url,
-      headers: {
-        'content-type': url.endsWith('bad.jpg') ? 'text/html' : 'image/jpeg',
-        ...(url.endsWith('big.jpg') ? { 'content-length': '10000001' } : {})
-      }
-    })
+    fetcher: async (url) =>
+      mkResponse(Buffer.from('still'), {
+        url,
+        headers: {
+          'content-type': url.endsWith('bad.jpg') ? 'text/html' : 'image/jpeg',
+          ...(url.endsWith('big.jpg') ? { 'content-length': '10000001' } : {})
+        }
+      })
   });
   const redditStill = 'https://cf.preview.redd.it/still.jpg?width=640&s=x';
   const youTubeStill = 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg';
@@ -343,22 +444,42 @@ test('post stills are returned to the canvas pipeline with bounded, anonymous re
     assert.equal(init.referrerPolicy, 'no-referrer');
     assert.equal(init.redirect, 'error');
   }
-  for (const url of ['https://evil.test/photo.jpg', 'https://i.ytimg.com/elsewhere.jpg', 'https://user@cf.preview.redd.it/still.jpg']) {
+  for (const url of [
+    'https://evil.test/photo.jpg',
+    'https://i.ytimg.com/elsewhere.jpg',
+    'https://user@cf.preview.redd.it/still.jpg'
+  ]) {
     assert.equal((await b.send({ action: 'fetch-still', url })).code, 'invalid-request');
   }
-  assert.equal((await b.send({ action: 'fetch-still', url: 'https://preview.redd.it/still.jpg' })).code, 'permission-required');
+  assert.equal(
+    (await b.send({ action: 'fetch-still', url: 'https://preview.redd.it/still.jpg' })).code,
+    'permission-required'
+  );
   assert.equal(b.calls.length, 2);
-  assert.equal((await b.send({ action: 'fetch-still', url: 'https://cf.preview.redd.it/bad.jpg' })).code, 'reddit-image-error');
-  assert.equal((await b.send({ action: 'fetch-still', url: 'https://cf.preview.redd.it/big.jpg' })).code, 'invalid-request');
+  assert.equal(
+    (await b.send({ action: 'fetch-still', url: 'https://cf.preview.redd.it/bad.jpg' })).code,
+    'reddit-image-error'
+  );
+  assert.equal(
+    (await b.send({ action: 'fetch-still', url: 'https://cf.preview.redd.it/big.jpg' })).code,
+    'invalid-request'
+  );
   b.grantOrigin('https://infini.wtf/*');
-  assert.equal((await b.send({ action: 'upload-image', redditImageUrl: redditStill })).code, 'invalid-request', 'the broker never uploads a raw still');
+  assert.equal(
+    (await b.send({ action: 'upload-image', redditImageUrl: redditStill })).code,
+    'invalid-request',
+    'the broker never uploads a raw still'
+  );
   assert.equal(b.calls.length, 4);
 });
 
 test('post lookup and queries only require access to the search service', async () => {
   const b = setup({ origins: ['https://infini.wtf/*'] });
   assert.equal((await b.send({ action: 'query', kind: 'popular' })).ok, true);
-  assert.equal((await b.send({ action: 'fetch-video', url: 'https://video.infini.wtf/v1/original.mp4' })).code, 'permission-required');
+  assert.equal(
+    (await b.send({ action: 'fetch-video', url: 'https://video.infini.wtf/v1/original.mp4' })).code,
+    'permission-required'
+  );
   assert.equal(b.calls.length, 1);
 });
 
@@ -368,7 +489,7 @@ test('upload-image checks image-queries hash first and skips POST when already i
   const hash = crypto.createHash('sha256').update(bytes).digest('hex');
 
   const hitBroker = setup({
-    fetcher: async url => {
+    fetcher: async (url) => {
       if (url.endsWith('/image-queries/' + hash)) {
         return mkResponse(JSON.stringify({ uuid: 'existingUuid1', has_embedding: true }));
       }
@@ -389,7 +510,7 @@ test('upload-image checks image-queries hash first and skips POST when already i
       }
       if (url === 'https://infini.wtf/image-queries' && init.method === 'POST') {
         assert.equal(init.credentials, 'omit');
-        assert.equal(init.body.fields.find(f => f.name === 'image_hash')?.value, hash);
+        assert.equal(init.body.fields.find((f) => f.name === 'image_hash')?.value, hash);
         return mkResponse(JSON.stringify({ uuid: 'uploadedUuid2', has_embedding: false }));
       }
       throw Error('Unexpected fetch: ' + url);
@@ -404,7 +525,7 @@ test('upload-image checks image-queries hash first and skips POST when already i
 
 test('fetch-video returns base64 for blob CSP compliance, and download invokes chrome.downloads', async () => {
   const b = setup({
-    fetcher: async url => mkResponse(Buffer.from('mp4bytes'), { status: 200, url })
+    fetcher: async (url) => mkResponse(Buffer.from('mp4bytes'), { status: 200, url })
   });
   const vid = await b.send({ action: 'fetch-video', url: 'https://video.infini.wtf/v1/original.mp4' });
   assert.equal(vid.ok, true);
@@ -412,7 +533,11 @@ test('fetch-video returns base64 for blob CSP compliance, and download invokes c
   assert.equal(Buffer.from(vid.base64, 'base64').toString('utf8'), 'mp4bytes');
   assert.equal(b.calls[0][1].redirect, 'error');
 
-  const dl = await b.send({ action: 'download', url: '/download/abc1234?is_animated=false', filename: 'ice/cream?.webp' });
+  const dl = await b.send({
+    action: 'download',
+    url: '/download/abc1234?is_animated=false',
+    filename: 'ice/cream?.webp'
+  });
   assert.equal(dl.ok, true);
   assert.equal(b.downloads[0].url, 'https://infini.wtf/download/abc1234?is_animated=false');
   assert.equal(b.downloads[0].filename.includes('/'), false);
@@ -422,14 +547,17 @@ test('broker supports multi-page pagination and strictly separates videos vs gif
   const gifCell = `<div class="grid-cell" data-uuid="gifOnly1" data-poster="https://image.infini.wtf/gifOnly1/480/80/t.webp" data-video='{"source":[{"src":"https://video.infini.wtf/gifOnly1/original.mp4"}],"attributes":{"muted":true,"loop":true}}' data-download-url="/download/gifOnly1?is_animated=true" data-sub-html="https://reddit.com/r/pics/comments/a1/"></div>`;
   const vidCell = `<div class="grid-cell" data-uuid="vidOnly2" data-poster="https://image.infini.wtf/vidOnly2/480/80/t.webp" data-video='{"source":[{"src":"https://video.infini.wtf/vidOnly2/original.mp4"}],"attributes":{"controls":true,"loop":true}}' data-download-url="/download/vidOnly2?is_animated=true" data-sub-html="https://reddit.com/r/funny/comments/b2/"></div>`;
   const b = setup({
-    fetcher: async url => {
+    fetcher: async (url) => {
       if (url.includes('page=2')) {
         return mkResponse(SAMPLE_CELL('page2Uuid'));
       }
       if (url.includes('media_type=videos') || url.includes('media_type=gifs')) {
         return mkResponse(gifCell + vidCell);
       }
-      return mkResponse(SAMPLE_CELL('page1Uuid') + '<div data-infinite-scroll-url-value="/search/ice-cream.turbo_stream?page=2"></div>');
+      return mkResponse(
+        SAMPLE_CELL('page1Uuid') +
+          '<div data-infinite-scroll-url-value="/search/ice-cream.turbo_stream?page=2"></div>'
+      );
     }
   });
 
@@ -445,9 +573,25 @@ test('broker supports multi-page pagination and strictly separates videos vs gif
   assert.equal(p2.nextPage, 0);
   assert.equal(p2.items[0].uuid, 'page2Uuid');
 
-  const videosOnly = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { mediaType: 'videos' } });
-  assert.deepEqual([...videosOnly.items].map(i => i.uuid), ['vidOnly2']);
+  const videosOnly = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { mediaType: 'videos' }
+  });
+  assert.deepEqual(
+    [...videosOnly.items].map((i) => i.uuid),
+    ['vidOnly2']
+  );
 
-  const gifsOnly = await b.send({ action: 'query', kind: 'search', target: 'ice cream', filters: { mediaType: 'gifs' } });
-  assert.deepEqual([...gifsOnly.items].map(i => i.uuid), ['gifOnly1']);
+  const gifsOnly = await b.send({
+    action: 'query',
+    kind: 'search',
+    target: 'ice cream',
+    filters: { mediaType: 'gifs' }
+  });
+  assert.deepEqual(
+    [...gifsOnly.items].map((i) => i.uuid),
+    ['gifOnly1']
+  );
 });

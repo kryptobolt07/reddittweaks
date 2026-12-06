@@ -9,15 +9,18 @@
 
   let writeQueue = Promise.resolve();
 
-  const isPopup = sender => (sender?.frameId ?? 0) === 0 &&
-    sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
+  const isPopup = (sender) =>
+    (sender?.frameId ?? 0) === 0 && sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
 
-  const isRedditTop = sender => {
+  const isRedditTop = (sender) => {
     try {
       const u = new URL(sender?.url || sender?.tab?.url || '');
-      return (sender?.frameId == null || sender.frameId === 0) &&
-        u.protocol === 'https:' && !u.port &&
-        ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(u.hostname);
+      return (
+        (sender?.frameId == null || sender.frameId === 0) &&
+        u.protocol === 'https:' &&
+        !u.port &&
+        ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(u.hostname)
+      );
     } catch {
       return false;
     }
@@ -32,11 +35,20 @@
     const clean = Model.normalizeStore(store, { pruneExpired: true, now: Date.now() });
     await chrome.storage.local.set({ [Model.STORAGE_KEY]: clean });
     // Not awaited: a frozen or busy tab must never hold up the answer, or the changes queued behind it.
-    Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })).then(tabs => {
-      for (const tab of tabs) {
-        if (Number.isInteger(tab?.id)) Promise.resolve(chrome.tabs.sendMessage(tab.id, { scope: 'rt-mutes', action: 'rules-changed', store: clean }, { frameId: 0 })).catch(() => {});
-      }
-    }).catch(() => {});
+    Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] }))
+      .then((tabs) => {
+        for (const tab of tabs) {
+          if (Number.isInteger(tab?.id))
+            Promise.resolve(
+              chrome.tabs.sendMessage(
+                tab.id,
+                { scope: 'rt-mutes', action: 'rules-changed', store: clean },
+                { frameId: 0 }
+              )
+            ).catch(() => {});
+        }
+      })
+      .catch(() => {});
     return clean;
   }
 
@@ -65,12 +77,15 @@
         throw Error(`Maximum of ${Model.MAX_RULES} mute rules reached.`);
       }
       // Avoid exact duplicates on quick-mute
-      const dup = current.rules.find(r =>
-        r.kind === rule.kind &&
-        r.matchMode === rule.matchMode &&
-        r.scope === rule.scope &&
-        (r.caseSensitive ? r.pattern === rule.pattern : r.pattern.toLowerCase() === rule.pattern.toLowerCase()) &&
-        r.subreddits.join(',') === rule.subreddits.join(',')
+      const dup = current.rules.find(
+        (r) =>
+          r.kind === rule.kind &&
+          r.matchMode === rule.matchMode &&
+          r.scope === rule.scope &&
+          (r.caseSensitive
+            ? r.pattern === rule.pattern
+            : r.pattern.toLowerCase() === rule.pattern.toLowerCase()) &&
+          r.subreddits.join(',') === rule.subreddits.join(',')
       );
       if (dup) {
         if (!dup.enabled) {
@@ -90,7 +105,7 @@
       if (!id) throw Error('Missing rule ID.');
       const current = await readStore();
       const before = current.rules.length;
-      current.rules = current.rules.filter(r => r.id !== id);
+      current.rules = current.rules.filter((r) => r.id !== id);
       if (current.rules.length === before) return { ok: true, removed: false, store: current };
       const saved = await saveStore(current);
       return { ok: true, removed: true, store: saved };
@@ -99,7 +114,7 @@
     if (action === 'toggle-rule') {
       const id = typeof message.id === 'string' ? message.id.trim() : '';
       const current = await readStore();
-      const target = current.rules.find(r => r.id === id);
+      const target = current.rules.find((r) => r.id === id);
       if (!target) throw Error('Rule not found.');
       target.enabled = typeof message.enabled === 'boolean' ? message.enabled : !target.enabled;
       const saved = await saveStore(current);
@@ -108,15 +123,23 @@
 
     if (action === 'update-rule') {
       const current = await readStore();
-      const targetId = typeof message.id === 'string' && message.id.trim()
-        ? message.id.trim()
-        : (typeof message.rule?.id === 'string' ? message.rule.id.trim() : '');
+      const targetId =
+        typeof message.id === 'string' && message.id.trim()
+          ? message.id.trim()
+          : typeof message.rule?.id === 'string'
+            ? message.rule.id.trim()
+            : '';
       if (!targetId) throw Error('Missing rule ID.');
-      const idx = current.rules.findIndex(r => r.id === targetId);
+      const idx = current.rules.findIndex((r) => r.id === targetId);
       if (idx < 0) throw Error('Rule not found.');
-      const raw = message.rule && typeof message.rule === 'object'
-        ? { ...current.rules[idx], ...message.rule, id: targetId }
-        : { ...current.rules[idx], ...(message.patch && typeof message.patch === 'object' ? message.patch : {}), id: targetId };
+      const raw =
+        message.rule && typeof message.rule === 'object'
+          ? { ...current.rules[idx], ...message.rule, id: targetId }
+          : {
+              ...current.rules[idx],
+              ...(message.patch && typeof message.patch === 'object' ? message.patch : {}),
+              id: targetId
+            };
       if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
         const check = Model.validateSafeRegex(raw.pattern);
         if (!check.ok) throw Error(check.error);
@@ -160,7 +183,7 @@
     const work = isRead
       ? handle(message, sender)
       : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
-    work.then(respond, err => respond({ ok: false, error: err?.message || 'Mute rules unavailable.' }));
+    work.then(respond, (err) => respond({ ok: false, error: err?.message || 'Mute rules unavailable.' }));
     return true;
   });
 

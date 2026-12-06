@@ -4,31 +4,63 @@
 (() => {
   'use strict';
   if (globalThis.RTThreadVisitsStore) return;
-  const DB = 'rt-thread-visits', STORE = 'visits', INDEX = 'owner_time';
+  const DB = 'rt-thread-visits',
+    STORE = 'visits',
+    INDEX = 'owner_time';
   const Model = globalThis.RTThreadVisitsModel;
 
   function create({ indexedDB = globalThis.indexedDB, now = () => Date.now(), legacy = null } = {}) {
-    let opening = null, migrating = null;
-    const connect = () => opening ||= new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB, 1);
-      request.onupgradeneeded = () => {
-        const store = request.result.createObjectStore(STORE, { keyPath: ['owner', 'post'] });
-        store.createIndex(INDEX, ['owner', 'lastVisit']);
-      };
-      request.onsuccess = () => { const db = request.result; db.onversionchange = db.onclose = () => { opening = null; try { db.close(); } catch {} }; resolve(db); };
-      request.onerror = () => { opening = null; reject(request.error); };
+    let opening = null,
+      migrating = null;
+    const connect = () =>
+      (opening ||= new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB, 1);
+        request.onupgradeneeded = () => {
+          const store = request.result.createObjectStore(STORE, { keyPath: ['owner', 'post'] });
+          store.createIndex(INDEX, ['owner', 'lastVisit']);
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = db.onclose = () => {
+            opening = null;
+            try {
+              db.close();
+            } catch {}
+          };
+          resolve(db);
+        };
+        request.onerror = () => {
+          opening = null;
+          reject(request.error);
+        };
+      }));
+    const done = (tx) =>
+      new Promise((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+    const answer = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const range = (owner) => globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, Infinity]);
+    const row = (owner, post, entry) => ({
+      owner,
+      post,
+      count: entry.count,
+      visits: [...entry.visits],
+      lastVisit: entry.lastVisit
     });
-    const done = tx => new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error); });
-    const answer = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
-    const range = owner => globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, Infinity]);
-    const row = (owner, post, entry) => ({ owner, post, count: entry.count, visits: [...entry.visits], lastVisit: entry.lastVisit });
 
     // Ledgers kept as one value each, by earlier builds, move here once. A failed move is tried again later.
     async function migrate(db) {
       const keys = await legacy.keys();
       if (!keys.length) return;
       const stored = await legacy.get(keys);
-      const tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      const tx = db.transaction(STORE, 'readwrite'),
+        store = tx.objectStore(STORE),
+        finished = done(tx);
       for (const key of keys) {
         const owner = Model.normalizeOwner(key.slice(Model.STORAGE_PREFIX.length));
         const { posts } = Model.normalizeLedger(stored?.[key], { retentionDays: Model.UNLIMITED_RETENTION });
@@ -39,13 +71,23 @@
     }
     async function open() {
       const db = await connect();
-      if (legacy) await (migrating ||= migrate(db).catch(error => { migrating = null; throw error; }));
+      if (legacy)
+        await (migrating ||= migrate(db).catch((error) => {
+          migrating = null;
+          throw error;
+        }));
       return db;
     }
 
-    async function read(owner, posts, { retentionDays = 30, visitLimit = Model.DEFAULT_VISITS_PER_POST } = {}) {
-      const db = await open(), store = db.transaction(STORE, 'readonly').objectStore(STORE), cutoff = Model.retentionCutoff(retentionDays, now());
-      const found = await Promise.all(posts.map(post => answer(store.get([owner, post]))));
+    async function read(
+      owner,
+      posts,
+      { retentionDays = 30, visitLimit = Model.DEFAULT_VISITS_PER_POST } = {}
+    ) {
+      const db = await open(),
+        store = db.transaction(STORE, 'readonly').objectStore(STORE),
+        cutoff = Model.retentionCutoff(retentionDays, now());
+      const found = await Promise.all(posts.map((post) => answer(store.get([owner, post]))));
       const entries = {};
       found.forEach((value, i) => {
         const entry = value && Model.normalizeEntry(value, { visitLimit, oldest: cutoff });
@@ -54,22 +96,39 @@
       return entries;
     }
     // Reads, changes and writes one post inside one transaction.
-    async function update(owner, post, change, { retentionDays = 30, visitLimit = Model.DEFAULT_VISITS_PER_POST, max = Model.MAX_ENTRIES_PER_OWNER } = {}) {
-      const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+    async function update(
+      owner,
+      post,
+      change,
+      {
+        retentionDays = 30,
+        visitLimit = Model.DEFAULT_VISITS_PER_POST,
+        max = Model.MAX_ENTRIES_PER_OWNER
+      } = {}
+    ) {
+      const db = await open(),
+        tx = db.transaction(STORE, 'readwrite'),
+        store = tx.objectStore(STORE),
+        finished = done(tx);
       const cutoff = Model.retentionCutoff(retentionDays, now());
-      const known = Model.normalizeEntry(await answer(store.get([owner, post])), { visitLimit, oldest: cutoff });
+      const known = Model.normalizeEntry(await answer(store.get([owner, post])), {
+        visitLimit,
+        oldest: cutoff
+      });
       const result = change({ schema: 1, posts: known ? { [post]: known } : {} });
       if (result?.changed && result.entry) {
         store.put(row(owner, post, result.entry));
         if (!known) {
-          const index = store.index(INDEX), over = await answer(index.count(range(owner))) - max;
+          const index = store.index(INDEX),
+            over = (await answer(index.count(range(owner)))) - max;
           let left = over;
-          if (left > 0) index.openKeyCursor(range(owner)).onsuccess = event => {
-            const cursor = event.target.result;
-            if (!cursor || left-- <= 0) return;
-            store.delete(cursor.primaryKey);
-            cursor.continue();
-          };
+          if (left > 0)
+            index.openKeyCursor(range(owner)).onsuccess = (event) => {
+              const cursor = event.target.result;
+              if (!cursor || left-- <= 0) return;
+              store.delete(cursor.primaryKey);
+              cursor.continue();
+            };
         }
       }
       await finished;
@@ -79,11 +138,18 @@
     async function prune(retentionDays = 30, isCurrent = () => true) {
       const cutoff = Model.retentionCutoff(retentionDays, now());
       if (!cutoff || !isCurrent()) return;
-      const db = await open(), owners = await listOwners(db);
+      const db = await open(),
+        owners = await listOwners(db);
       if (!isCurrent()) return;
-      const tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      const tx = db.transaction(STORE, 'readwrite'),
+        store = tx.objectStore(STORE),
+        finished = done(tx);
       for (const owner of owners) {
-        store.index(INDEX).openKeyCursor(globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, cutoff], false, true)).onsuccess = event => {
+        store
+          .index(INDEX)
+          .openKeyCursor(
+            globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, cutoff], false, true)
+          ).onsuccess = (event) => {
           const cursor = event.target.result;
           if (!cursor) return;
           store.delete(cursor.primaryKey);
@@ -93,7 +159,8 @@
       await finished;
     }
     async function listOwners(db) {
-      const index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX), owners = [];
+      const index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX),
+        owners = [];
       await new Promise((resolve, reject) => {
         const request = index.openKeyCursor();
         request.onerror = () => reject(request.error);
@@ -112,12 +179,18 @@
       const db = await open();
       let after;
       while (true) {
-        const tx = db.transaction(STORE, 'readwrite'), finished = done(tx), store = tx.objectStore(STORE);
+        const tx = db.transaction(STORE, 'readwrite'),
+          finished = done(tx),
+          store = tx.objectStore(STORE);
         const batch = await answer(store.getAll(after ? IDBKeyRange.lowerBound(after, true) : null, 256));
         for (const value of batch) {
           const entry = Model.normalizeEntry(value, { visitLimit });
-          if (entry && (entry.visits.length !== value.visits?.length ||
-              entry.visits.some((ts, i) => ts !== value.visits[i]) || entry.lastVisit !== value.lastVisit)) {
+          if (
+            entry &&
+            (entry.visits.length !== value.visits?.length ||
+              entry.visits.some((ts, i) => ts !== value.visits[i]) ||
+              entry.lastVisit !== value.lastVisit)
+          ) {
             store.put(row(value.owner, value.post, entry));
           }
         }
@@ -127,12 +200,17 @@
       }
     }
     async function counts() {
-      const db = await open(), owners = await listOwners(db), index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX);
-      const found = await Promise.all(owners.map(owner => answer(index.count(range(owner)))));
+      const db = await open(),
+        owners = await listOwners(db),
+        index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX);
+      const found = await Promise.all(owners.map((owner) => answer(index.count(range(owner)))));
       return Object.fromEntries(owners.map((owner, i) => [owner, found[i]]));
     }
     async function clear(owner) {
-      const db = await open(), tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE), finished = done(tx);
+      const db = await open(),
+        tx = db.transaction(STORE, 'readwrite'),
+        store = tx.objectStore(STORE),
+        finished = done(tx);
       if (!owner) store.clear();
       else store.delete(globalThis.IDBKeyRange.bound([owner, ''], [owner, '￿']));
       await finished;

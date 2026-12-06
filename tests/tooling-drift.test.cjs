@@ -25,10 +25,11 @@ test('checkSettingsParity passes on matching settings and catches every drift ty
   const { checkSettingsParity } = await loadChecker();
 
   const okDir = makeTempRepo({
-    'extension/post-model.js': 'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, beta: "off", gamma: 10 } };',
+    'extension/post-model.js':
+      'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, beta: "off", gamma: 10 } };',
     'extension/rt-core.js': "const BOOT_SETTING_KEYS = new Set(['alpha', 'beta', 'gamma']);",
     'extension/popup.html': '<input data-setting="alpha"><button data-choice="beta"></button>',
-    'extension/popup.js': 'const wire = () => document.querySelector("[data-key=gamma]");',
+    'extension/popup.js': 'const wire = () => document.querySelector("[data-key=gamma]");'
   });
   try {
     const res = checkSettingsParity(okDir);
@@ -38,10 +39,12 @@ test('checkSettingsParity passes on matching settings and catches every drift ty
   }
 
   const driftDir = makeTempRepo({
-    'extension/post-model.js': 'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, missingBoot: false, missingPopup: false } };',
+    'extension/post-model.js':
+      'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, missingBoot: false, missingPopup: false } };',
     'extension/rt-core.js': "const BOOT_SETTING_KEYS = new Set(['alpha', 'missingPopup', 'extraBoot']);",
     'extension/popup.html': '<input data-setting="alpha"><input data-setting="orphanHtml">',
-    'extension/popup.js': 'const FALLBACK_SETTINGS_DEFAULTS = { alpha: true, missingBoot: false, missingPopup: false };',
+    'extension/popup.js':
+      'const FALLBACK_SETTINGS_DEFAULTS = { alpha: true, missingBoot: false, missingPopup: false };'
   });
   try {
     const res = checkSettingsParity(driftDir);
@@ -62,16 +65,8 @@ test('checkPrivacyParity validates permissions, host_permissions, and image opti
   const manifest = {
     permissions: ['storage', 'cookies', 'declarativeNetRequestWithHostAccess'],
     optional_permissions: ['notifications'],
-    host_permissions: [
-      'https://reddit.com/*',
-      'https://infini.wtf/*',
-      'https://video.infini.wtf/*',
-    ],
-    optional_host_permissions: [
-      'https://i.redd.it/*',
-      'https://cf.preview.redd.it/*',
-      'https://vimeo.com/*',
-    ],
+    host_permissions: ['https://reddit.com/*', 'https://infini.wtf/*', 'https://video.infini.wtf/*'],
+    optional_host_permissions: ['https://i.redd.it/*', 'https://cf.preview.redd.it/*', 'https://vimeo.com/*']
   };
 
   const fullPrivacy = [
@@ -79,12 +74,12 @@ test('checkPrivacyParity validates permissions, host_permissions, and image opti
     'Reddit, infini.wtf, video.infini.wtf',
     'Image servers: i.redd.it, cf.preview.redd.it.',
     'Direct embed controls for video players.',
-    'Storage, Cookies, Declarative net request, Notifications.',
+    'Storage, Cookies, Declarative net request, Notifications.'
   ].join('\n');
 
   const okDir = makeTempRepo({
     'extension/manifest.json': JSON.stringify(manifest),
-    'PRIVACY.md': fullPrivacy,
+    'PRIVACY.md': fullPrivacy
   });
   try {
     const res = checkPrivacyParity(okDir);
@@ -95,7 +90,7 @@ test('checkPrivacyParity validates permissions, host_permissions, and image opti
 
   const missingDir = makeTempRepo({
     'extension/manifest.json': JSON.stringify(manifest),
-    'PRIVACY.md': '# Privacy\nReddit and infini.wtf only. Storage and Cookies.',
+    'PRIVACY.md': '# Privacy\nReddit and infini.wtf only. Storage and Cookies.'
   });
   try {
     const res = checkPrivacyParity(missingDir);
@@ -134,8 +129,8 @@ test('checkFeatureMapIntegrity skips when absent unless strict, and flags broken
     'docs/FEATURE-MAP.md': [
       '| Feature | Files | Tests | Spec |',
       '| A | `extension/{a,b}.js` | `tests/*.test.cjs` | `docs/specs/a-spec.md#section` |',
-      '| Template | `docs/specs/<slug>.md` | `scripts/check.mjs` | |',
-    ].join('\n'),
+      '| Template | `docs/specs/<slug>.md` | `scripts/check.mjs` | |'
+    ].join('\n')
   });
   try {
     const res = checkFeatureMapIntegrity(okDir, { strict: true });
@@ -146,7 +141,7 @@ test('checkFeatureMapIntegrity skips when absent unless strict, and flags broken
 
   const badDir = makeTempRepo({
     'extension/a.js': '',
-    'docs/FEATURE-MAP.md': 'See `extension/a.js`, `extension/missing.js`, and `tests/nope-*.test.cjs`.',
+    'docs/FEATURE-MAP.md': 'See `extension/a.js`, `extension/missing.js`, and `tests/nope-*.test.cjs`.'
   });
   try {
     const res = checkFeatureMapIntegrity(badDir);
@@ -171,8 +166,8 @@ test('checkActivePlanProgress validates Progress: X / Y and ignores fenced code 
       '```',
       '- [x] **P01** Done one',
       '- [X] **P02** Done two',
-      '- [ ] **P03** Still open',
-    ].join('\n'),
+      '- [ ] **P03** Still open'
+    ].join('\n')
   });
   try {
     const res = checkActivePlanProgress(okDir, { strict: true });
@@ -187,12 +182,9 @@ test('checkActivePlanProgress validates Progress: X / Y and ignores fenced code 
       '- **Progress:** `1 / 3`',
       '- [x] **P01** Done',
       '- [x] **P02** Also done',
-      '- [ ] **P03** Open',
+      '- [ ] **P03** Open'
     ].join('\n'),
-    'docs/plans/active/no-header.md': [
-      '# No Header Plan',
-      '- [ ] **P01** Open',
-    ].join('\n'),
+    'docs/plans/active/no-header.md': ['# No Header Plan', '- [ ] **P01** Open'].join('\n')
   });
   try {
     const res = checkActivePlanProgress(badDir);
@@ -215,9 +207,9 @@ test('checkLegacyEndpoints blocks new legacy Reddit URLs while allowing comments
       'const vimeo = "https://vimeo.com/api/oembed.json?url=x";',
       'const guard = location.hostname !== "old.reddit.com";',
       'link.download = "backup.json";',
-      'const ok = fetch("/svc/shreddit/search/");',
+      'const ok = fetch("/svc/shreddit/search/");'
     ].join('\n'),
-    'extension/allowed.js': 'fetch("/api/me.json");',
+    'extension/allowed.js': 'fetch("/api/me.json");'
   });
   try {
     const res = checkLegacyEndpoints(okDir, { allowlist: { 'allowed.js': 1 } });
@@ -231,12 +223,9 @@ test('checkLegacyEndpoints blocks new legacy Reddit URLs while allowing comments
       'fetch("/search.json?q=test");',
       'fetch("https://oauth.reddit.com/api/v1/me");',
       'fetch("https://old.reddit.com/r/test");',
-      'fetch("/r/test.rss");',
+      'fetch("/r/test.rss");'
     ].join('\n'),
-    'extension/allowed.js': [
-      'fetch("/api/me.json");',
-      'fetch("/api/info.json");',
-    ].join('\n'),
+    'extension/allowed.js': ['fetch("/api/me.json");', 'fetch("/api/info.json");'].join('\n')
   });
   try {
     const res = checkLegacyEndpoints(badDir, { allowlist: { 'allowed.js': 1 } });
@@ -256,12 +245,15 @@ test('live repository passes all health checks and CLI exits 0', async () => {
   assert.equal(
     res.ok,
     true,
-    res.results.filter(r => !r.ok).flatMap(r => r.errors).join('\n')
+    res.results
+      .filter((r) => !r.ok)
+      .flatMap((r) => r.errors)
+      .join('\n')
   );
 
   const output = execFileSync(process.execPath, [path.join(repoRoot, 'scripts/check-repo-health.mjs')], {
     cwd: repoRoot,
-    encoding: 'utf8',
+    encoding: 'utf8'
   });
   assert.match(output, /\[PASS\] settings-parity/);
   assert.match(output, /\[PASS\] privacy-parity/);

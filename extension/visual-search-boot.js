@@ -5,17 +5,24 @@
   'use strict';
   if (window.top !== window) return;
   const ENABLED_KEY = 'rt-visual-enabled-v1';
-  const SEARCH_PATH_RE = /^\/(?:(?:r\/[A-Za-z0-9_]{2,24}|user\/[A-Za-z0-9_-]{1,24}(?:\/m\/[A-Za-z0-9_-]{1,50})?)\/)?search\/?$/i;
+  const SEARCH_PATH_RE =
+    /^\/(?:(?:r\/[A-Za-z0-9_]{2,24}|user\/[A-Za-z0-9_-]{1,24}(?:\/m\/[A-Za-z0-9_-]{1,50})?)\/)?search\/?$/i;
 
   function enabledInSession() {
-    try { return sessionStorage.getItem(ENABLED_KEY) === '1'; }
-    catch { return false; }
+    try {
+      return sessionStorage.getItem(ENABLED_KEY) === '1';
+    } catch {
+      return false;
+    }
   }
 
   function isVisualUrl() {
     if (!SEARCH_PATH_RE.test(location.pathname)) return false;
-    try { return new URLSearchParams(location.search).get('rt_visual') === '1'; }
-    catch { return false; }
+    try {
+      return new URLSearchParams(location.search).get('rt_visual') === '1';
+    } catch {
+      return false;
+    }
   }
 
   function activateIfNeeded() {
@@ -28,9 +35,24 @@
   const SVG = 'http://www.w3.org/2000/svg';
   function lensIcon(size = 20) {
     const svg = document.createElementNS(SVG, 'svg');
-    for (const [k, v] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', height: String(size), width: String(size), viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-rt-icon': 'lens' })) svg.setAttribute(k, v);
+    for (const [k, v] of Object.entries({
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      height: String(size),
+      width: String(size),
+      viewBox: '0 0 20 20',
+      'aria-hidden': 'true',
+      'data-rt-icon': 'lens'
+    }))
+      svg.setAttribute(k, v);
     const corners = document.createElementNS(SVG, 'path');
-    corners.setAttribute('d', 'M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9');
+    corners.setAttribute(
+      'd',
+      'M2.9 7.3V5.4a2.5 2.5 0 0 1 2.5-2.5h1.9M12.7 2.9h1.9a2.5 2.5 0 0 1 2.5 2.5v1.9M17.1 12.7v1.9a2.5 2.5 0 0 1-2.5 2.5h-1.9M7.3 17.1H5.4a2.5 2.5 0 0 1-2.5-2.5v-1.9'
+    );
     const lens = document.createElementNS(SVG, 'circle');
     for (const [k, v] of Object.entries({ cx: '10', cy: '10', r: '3.1' })) lens.setAttribute(k, v);
     svg.append(corners, lens);
@@ -46,10 +68,21 @@
     // Shadow roots isolate page CSS, so the slotted button carries its own style.
     btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,color 120ms ease;`;
     btn.append(lensIcon(size >= 40 ? 22 : 20));
-    btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'mouse') return; btn.style.backgroundColor = 'var(--color-secondary-background-hover,rgba(0,0,0,0.06))'; btn.style.color = 'var(--color-neutral-content-strong,#181c1f)'; });
-    btn.addEventListener('pointerleave', e => { if (e.pointerType !== 'mouse') return; btn.style.backgroundColor = 'transparent'; btn.style.color = 'var(--color-neutral-content-weak,#576f76)'; });
-    btn.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') e.preventDefault(); e.stopPropagation(); });
-    btn.addEventListener('click', e => {
+    btn.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      btn.style.backgroundColor = 'var(--color-secondary-background-hover,rgba(0,0,0,0.06))';
+      btn.style.color = 'var(--color-neutral-content-strong,#181c1f)';
+    });
+    btn.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      btn.style.backgroundColor = 'transparent';
+      btn.style.color = 'var(--color-neutral-content-weak,#576f76)';
+    });
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') e.preventDefault();
+      e.stopPropagation();
+    });
+    btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       const controller = globalThis.RTVisualSearchInstance;
@@ -59,12 +92,16 @@
     return btn;
   }
   const HOSTS = 'reddit-search-large, reddit-search-small, prominent-search';
-  function attach(hosts=document.querySelectorAll(HOSTS)) {
+  function attach(hosts = document.querySelectorAll(HOSTS)) {
     for (const host of hosts) {
       const root = host.shadowRoot || host;
       const field = root.querySelector?.('faceplate-search-input[name="q"]');
       if (field) {
-        if (field.closest?.('[data-rt-ui]') || field.querySelector(':scope > [data-rt-ui="visual-search-trigger"]')) continue;
+        if (
+          field.closest?.('[data-rt-ui]') ||
+          field.querySelector(':scope > [data-rt-ui="visual-search-trigger"]')
+        )
+          continue;
         const btn = trigger(32);
         btn.slot = 'trailingContent';
         field.append(btn);
@@ -75,74 +112,103 @@
       const box = fake?.parentElement;
       if (!fake || !box || box.querySelector(':scope > [data-rt-ui="visual-search-trigger"]')) continue;
       const btn = trigger(40);
-      Object.assign(btn.style, { position: 'absolute', insetInlineEnd: '4px', top: '50%', transform: 'translateY(-50%)', zIndex: '1', margin: '0' });
+      Object.assign(btn.style, {
+        position: 'absolute',
+        insetInlineEnd: '4px',
+        top: '50%',
+        transform: 'translateY(-50%)',
+        zIndex: '1',
+        margin: '0'
+      });
       box.append(btn);
     }
   }
   function detach() {
     for (const host of document.querySelectorAll(HOSTS)) {
-      for (const root of [host.shadowRoot, host]) root?.querySelectorAll?.('[data-rt-ui="visual-search-trigger"]').forEach(el => el.remove());
+      for (const root of [host.shadowRoot, host])
+        root?.querySelectorAll?.('[data-rt-ui="visual-search-trigger"]').forEach((el) => el.remove());
     }
   }
-  let frame=0,timer=0,observer=null;
-  let watched=new WeakSet();
-  const check=()=>{
-    if(frame)cancelAnimationFrame(frame);
-    frame=0;
+  let frame = 0,
+    timer = 0,
+    observer = null;
+  let watched = new WeakSet();
+  const check = () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
     clearTimeout(timer);
-    timer=0;
-    if(!lens.on)return;
-    const hosts=document.querySelectorAll(HOSTS);
-    for(const host of hosts)if(host.shadowRoot && !watched.has(host.shadowRoot)){
-      watched.add(host.shadowRoot);
-      observer?.observe(host.shadowRoot,{childList:true,subtree:true});
-    }
+    timer = 0;
+    if (!lens.on) return;
+    const hosts = document.querySelectorAll(HOSTS);
+    for (const host of hosts)
+      if (host.shadowRoot && !watched.has(host.shadowRoot)) {
+        watched.add(host.shadowRoot);
+        observer?.observe(host.shadowRoot, { childList: true, subtree: true });
+      }
     attach(hosts);
   };
-  const schedule=()=>{
-    if(frame || timer)return;
-    if(document.hidden)timer=setTimeout(check,0);
-    else frame=requestAnimationFrame(check);
+  const schedule = () => {
+    if (frame || timer) return;
+    if (document.hidden) timer = setTimeout(check, 0);
+    else frame = requestAnimationFrame(check);
   };
-  const isTrigger=node=>node.matches?.('[data-rt-ui="visual-search-trigger"]');
-  const concern=record=>{
-    const target=record.target;
-    if(target.getRootNode?.().host?.matches(HOSTS) || target.closest?.(HOSTS)){
-      return record.removedNodes.length>0 || [...record.addedNodes].some(node=>!isTrigger(node));
+  const isTrigger = (node) => node.matches?.('[data-rt-ui="visual-search-trigger"]');
+  const concern = (record) => {
+    const target = record.target;
+    if (target.getRootNode?.().host?.matches(HOSTS) || target.closest?.(HOSTS)) {
+      return record.removedNodes.length > 0 || [...record.addedNodes].some((node) => !isTrigger(node));
     }
-    return [...record.addedNodes].some(node=>node.matches?.(HOSTS) || node.firstElementChild && node.querySelector(HOSTS));
+    return [...record.addedNodes].some(
+      (node) => node.matches?.(HOSTS) || (node.firstElementChild && node.querySelector(HOSTS))
+    );
   };
-  const lens=globalThis.RTVisualLens={
-    on:false,pending:null,attach,detach,icon:lensIcon,
-    set(enabled){
-      enabled=Boolean(enabled);
-      if(lens.on===enabled)return;
-      lens.on=enabled;
-      if(!enabled){
-        observer?.disconnect();observer=null;watched=new WeakSet();
-        check();detach();
+  const lens = (globalThis.RTVisualLens = {
+    on: false,
+    pending: null,
+    attach,
+    detach,
+    icon: lensIcon,
+    set(enabled) {
+      enabled = Boolean(enabled);
+      if (lens.on === enabled) return;
+      lens.on = enabled;
+      if (!enabled) {
+        observer?.disconnect();
+        observer = null;
+        watched = new WeakSet();
+        check();
+        detach();
         return;
       }
-      observer=new MutationObserver(records=>{if(records.some(concern))schedule();});
-      observer.observe(document,{childList:true,subtree:true});
+      observer = new MutationObserver((records) => {
+        if (records.some(concern)) schedule();
+      });
+      observer.observe(document, { childList: true, subtree: true });
       check();
       schedule(); // Native shadow roots may hydrate after their host connects.
     }
-  };
+  });
   if (enabledInSession()) lens.set(true);
   // A tab's first page has no session flag yet: ask for the setting now rather than wait for visual-search.js.
   else {
     try {
       const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
-      Promise.resolve((globalThis.RTCore?.settings.getResponse() || runtime?.sendMessage?.({ scope: 'rt-posts', action: 'get-settings' }))).then(res => {
-        if (res?.ok && res.settings?.visualSearch === true && !globalThis.RTVisualSearchInstance) lens.set(true);
-      }, () => {});
+      Promise.resolve(
+        globalThis.RTCore?.settings.getResponse() ||
+          runtime?.sendMessage?.({ scope: 'rt-posts', action: 'get-settings' })
+      ).then(
+        (res) => {
+          if (res?.ok && res.settings?.visualSearch === true && !globalThis.RTVisualSearchInstance)
+            lens.set(true);
+        },
+        () => {}
+      );
     } catch {}
   }
 
   activateIfNeeded();
   window.addEventListener('popstate', activateIfNeeded, true);
-  globalThis.navigation?.addEventListener('currententrychange', event => {
+  globalThis.navigation?.addEventListener('currententrychange', (event) => {
     if (event?.navigationType === 'traverse') activateIfNeeded();
   });
 })();

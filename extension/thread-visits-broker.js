@@ -10,15 +10,18 @@
 
   let writeQueue = Promise.resolve();
 
-  const isPopup = sender => (sender?.frameId ?? 0) === 0 &&
-    sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
+  const isPopup = (sender) =>
+    (sender?.frameId ?? 0) === 0 && sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
 
-  const isRedditTop = sender => {
+  const isRedditTop = (sender) => {
     try {
       const u = new URL(sender?.url || sender?.tab?.url || '');
-      return (sender?.frameId == null || sender.frameId === 0) &&
-        u.protocol === 'https:' && !u.port &&
-        ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(u.hostname);
+      return (
+        (sender?.frameId == null || sender.frameId === 0) &&
+        u.protocol === 'https:' &&
+        !u.port &&
+        ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(u.hostname)
+      );
     } catch {
       return false;
     }
@@ -26,9 +29,11 @@
 
   async function readSettings() {
     try {
-      if(globalThis.RTWorkerSettings) return await RTWorkerSettings.get();
+      if (globalThis.RTWorkerSettings) return await RTWorkerSettings.get();
       const stored = await chrome.storage.local.get(SETTINGS_KEY);
-      return globalThis.RTPostModel ? globalThis.RTPostModel.normalizeSettings(stored?.[SETTINGS_KEY]) : (stored?.[SETTINGS_KEY] || {});
+      return globalThis.RTPostModel
+        ? globalThis.RTPostModel.normalizeSettings(stored?.[SETTINGS_KEY])
+        : stored?.[SETTINGS_KEY] || {};
     } catch {
       return {};
     }
@@ -38,17 +43,19 @@
     legacy: {
       // Only the key names: everything else in storage (directories, checks) can be large.
       async keys() {
-        const all = typeof chrome.storage.local.getKeys === 'function'
-          ? await chrome.storage.local.getKeys()
-          : Object.keys(await chrome.storage.local.get(null) || {});
-        return all.filter(key => key.startsWith(Model.STORAGE_PREFIX));
+        const all =
+          typeof chrome.storage.local.getKeys === 'function'
+            ? await chrome.storage.local.getKeys()
+            : Object.keys((await chrome.storage.local.get(null)) || {});
+        return all.filter((key) => key.startsWith(Model.STORAGE_PREFIX));
       },
-      get: keys => chrome.storage.local.get(keys),
-      remove: keys => chrome.storage.local.remove(keys)
+      get: (keys) => chrome.storage.local.get(keys),
+      remove: (keys) => chrome.storage.local.remove(keys)
     }
   });
   const PRUNE_EVERY_MS = 60 * 60 * 1000;
-  let prunedAt = 0, retentionRevision = 0;
+  let prunedAt = 0,
+    retentionRevision = 0;
   function pruneHistory(days, revision = retentionRevision) {
     return store.prune(days, () => revision === retentionRevision);
   }
@@ -56,18 +63,26 @@
     if (Date.now() - prunedAt < PRUNE_EVERY_MS) return;
     prunedAt = Date.now();
     const revision = retentionRevision;
-    readSettings().then(settings => pruneHistory(settings.unreadRetentionDays, revision)).catch(() => { prunedAt = 0; });
+    readSettings()
+      .then((settings) => pruneHistory(settings.unreadRetentionDays, revision))
+      .catch(() => {
+        prunedAt = 0;
+      });
   }
 
   // Not awaited: a frozen or busy tab must never hold up the answer, or the visits queued behind it.
   function broadcastUpdate(payload, { includeIncognito = false } = {}) {
-    return Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })).then(tabs => {
-      for (const tab of tabs) {
-        if (!Number.isInteger(tab?.id)) continue;
-        if (tab.incognito && !includeIncognito) continue;
-        Promise.resolve(chrome.tabs.sendMessage(tab.id, { scope: 'rt-thread-visits', ...payload }, { frameId: 0 })).catch(() => {});
-      }
-    }).catch(() => {});
+    return Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] }))
+      .then((tabs) => {
+        for (const tab of tabs) {
+          if (!Number.isInteger(tab?.id)) continue;
+          if (tab.incognito && !includeIncognito) continue;
+          Promise.resolve(
+            chrome.tabs.sendMessage(tab.id, { scope: 'rt-thread-visits', ...payload }, { frameId: 0 })
+          ).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }
 
   async function handle(message, sender) {
@@ -115,7 +130,10 @@
     }
 
     const owner = Model.normalizeOwner(message.owner);
-    const limits = { retentionDays: settings.unreadRetentionDays, visitLimit: Model.normalizeVisitLimit(settings.unreadVisitLimit) };
+    const limits = {
+      retentionDays: settings.unreadRetentionDays,
+      visitLimit: Model.normalizeVisitLimit(settings.unreadVisitLimit)
+    };
 
     if (action === 'lookup-batch') {
       if (!Array.isArray(message.postIds)) throw Error('Invalid post IDs.');
@@ -132,16 +150,30 @@
 
     if (action === 'visit') {
       if (!settings.unreadComments) {
-        return { ok: true, recorded: false, disabled: true, entry: null, previousVisit: 0, previousCount: null, previousVisits: [] };
+        return {
+          ok: true,
+          recorded: false,
+          disabled: true,
+          entry: null,
+          previousVisit: 0,
+          previousCount: null,
+          previousVisits: []
+        };
       }
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const res = await store.update(owner, id, ledger => Model.recordVisit(ledger, id, {
-        count: message.count,
-        now: Date.now(),
-        ...limits,
-        isPermalink: message.isPermalink === true
-      }), limits);
+      const res = await store.update(
+        owner,
+        id,
+        (ledger) =>
+          Model.recordVisit(ledger, id, {
+            count: message.count,
+            now: Date.now(),
+            ...limits,
+            isPermalink: message.isPermalink === true
+          }),
+        limits
+      );
       if (res.changed) {
         pruneSometimes();
         broadcastUpdate(
@@ -165,11 +197,17 @@
       if (!settings.unreadComments) return { ok: true, recorded: false, disabled: true };
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const res = await store.update(owner, id, ledger => Model.markReadNow(ledger, id, {
-        count: message.count,
-        now: Date.now(),
-        ...limits
-      }), limits);
+      const res = await store.update(
+        owner,
+        id,
+        (ledger) =>
+          Model.markReadNow(ledger, id, {
+            count: message.count,
+            now: Date.now(),
+            ...limits
+          }),
+        limits
+      );
       if (res.changed) {
         pruneSometimes();
         broadcastUpdate(
@@ -181,15 +219,22 @@
     }
 
     if (action === 'self-reply') {
-      if (!settings.unreadComments || settings.unreadSkipOwn === false) return { ok: true, recorded: false, disabled: true };
+      if (!settings.unreadComments || settings.unreadSkipOwn === false)
+        return { ok: true, recorded: false, disabled: true };
       const id = Model.normalizePostId(message.postId);
       if (!id) throw Error('Invalid post ID.');
-      const res = await store.update(owner, id, ledger => Model.creditSelfReply(ledger, id, {
-        delta: message.delta,
-        currentCount: message.currentCount,
-        now: Date.now(),
-        ...limits
-      }), limits);
+      const res = await store.update(
+        owner,
+        id,
+        (ledger) =>
+          Model.creditSelfReply(ledger, id, {
+            delta: message.delta,
+            currentCount: message.currentCount,
+            now: Date.now(),
+            ...limits
+          }),
+        limits
+      );
       if (res.changed) {
         pruneSometimes();
         broadcastUpdate(
@@ -209,7 +254,9 @@
     const work = isRead
       ? handle(message, sender)
       : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
-    work.then(respond, err => respond({ ok: false, error: err?.message || 'Thread visit history unavailable.' }));
+    work.then(respond, (err) =>
+      respond({ ok: false, error: err?.message || 'Thread visit history unavailable.' })
+    );
     return true;
   });
 
@@ -223,19 +270,23 @@
       retentionRevision++;
       // A positive cutoff becomes larger when the expiry window shortens.
       const now = Date.now();
-      if (Model.retentionCutoff(next, now) > Model.retentionCutoff(previous, now)) pruneHistory(next).catch(() => {});
+      if (Model.retentionCutoff(next, now) > Model.retentionCutoff(previous, now))
+        pruneHistory(next).catch(() => {});
     }
-    const limit = value => Model.normalizeVisitLimit(value?.unreadVisitLimit);
+    const limit = (value) => Model.normalizeVisitLimit(value?.unreadVisitLimit);
     if (limit(changes[SETTINGS_KEY].newValue) < limit(changes[SETTINGS_KEY].oldValue)) compactHistory();
   });
 
   function compactHistory() {
-    writeQueue = writeQueue.catch(() => {}).then(async () => {
-      const settings = await readSettings();
-      await store.trimVisits(Model.normalizeVisitLimit(settings.unreadVisitLimit));
-    }).catch(() => {});
+    writeQueue = writeQueue
+      .catch(() => {})
+      .then(async () => {
+        const settings = await readSettings();
+        await store.trimVisits(Model.normalizeVisitLimit(settings.unreadVisitLimit));
+      })
+      .catch(() => {});
   }
-  chrome.runtime.onInstalled?.addListener(details => {
+  chrome.runtime.onInstalled?.addListener((details) => {
     if (details.reason === 'update') compactHistory();
   });
 

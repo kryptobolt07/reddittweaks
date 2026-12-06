@@ -11,7 +11,9 @@
   }
 }
 
-html[data-rt-visual-active] main > div.bg-neutral-background:not([data-rt-ui]):not(:has([data-rt-ui="visual-search"])),
+html[data-rt-visual-active]
+  main
+  > div.bg-neutral-background:not([data-rt-ui]):not(:has([data-rt-ui="visual-search"])),
 html[data-rt-visual-active] main search-media-feed:not([data-rt-ui] *),
 html[data-rt-visual-active] main [data-testid="search-sdui-post"]:not([data-rt-ui] *),
 html[data-rt-visual-active] main [data-testid="search-sdui-comment-unit"]:not([data-rt-ui] *),
@@ -35,7 +37,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
 [data-rt-visual-restoring] {
   visibility: hidden !important;
   overflow-anchor: none !important;
-  animation: rt-visual-failsafe 0s .6s forwards;
+  animation: rt-visual-failsafe 0s 0.6s forwards;
 }
 
 /* Visual tab badge dot on Reddit's tabgroup when waiting/loading if needed, plus tab parity. */
@@ -48,7 +50,10 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
 }
 
 #search-results-page-tabgroup > a[data-rt-visual-tab-muted]:hover {
-  background-color: var(--color-secondary-background-hover, var(--color-neutral-background-hover, #e5ebee)) !important;
+  background-color: var(
+    --color-secondary-background-hover,
+    var(--color-neutral-background-hover, #e5ebee)
+  ) !important;
 }
 
 #search-results-page-tab-visual[faceplate-tab-selected] {
@@ -60,7 +65,10 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
 }
 
 #search-results-page-tab-visual:not([faceplate-tab-selected]):hover {
-  background-color: var(--color-secondary-background-hover, var(--color-neutral-background-hover, #e5ebee)) !important;
+  background-color: var(
+    --color-secondary-background-hover,
+    var(--color-neutral-background-hover, #e5ebee)
+  ) !important;
 }
 
 .rt-vs-root {
@@ -105,7 +113,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
   border-radius: 999px;
   background: transparent;
   color: var(--color-secondary-plain, var(--color-neutral-content-strong, #181c1f));
-  font: 600 12px/16px var(--font-sans, inherit);
+  font: 600 12px / 16px var(--font-sans, inherit);
 }
 
 .rt-vs-controls .rt-search-inline-filter svg {
@@ -163,9 +171,11 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
   pointer-events: none;
   background: var(--color-brand-background, #ff4500);
   transform-origin: 0 50%;
-  transform: scaleX(.18);
+  transform: scaleX(0.18);
   opacity: 1;
-  transition: transform 220ms cubic-bezier(.22, .61, .36, 1), opacity 180ms ease;
+  transition:
+    transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 180ms ease;
   animation: rt-vs-progress-sweep 1.2s ease-out forwards;
 }
 
@@ -176,15 +186,21 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
 }
 
 @keyframes rt-vs-progress-sweep {
-  0% { transform: scaleX(.12); }
-  50% { transform: scaleX(.68); }
-  100% { transform: scaleX(.86); }
+  0% {
+    transform: scaleX(0.12);
+  }
+  50% {
+    transform: scaleX(0.68);
+  }
+  100% {
+    transform: scaleX(0.86);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .rt-vs-progress {
     animation: none;
-    transform: scaleX(.75);
+    transform: scaleX(0.75);
   }
 }
 
@@ -309,7 +325,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
 }
 
 .rt-vs-site[data-busy] {
-  opacity: .6;
+  opacity: 0.6;
   cursor: progress;
 }
 
@@ -366,7 +382,7 @@ img.rt-vs-site-icon {
   border-radius: 999px;
   background: var(--color-neutral-background, #fff);
   color: var(--color-neutral-content-strong, #181c1f);
-  font: 600 12px/16px var(--font-sans, inherit);
+  font: 600 12px / 16px var(--font-sans, inherit);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -534,7 +550,7 @@ img.rt-vs-site-icon {
   padding: 0 6px;
   box-sizing: border-box;
   border-radius: 999px;
-  background: rgba(0, 0, 0, .6);
+  background: rgba(0, 0, 0, 0.6);
   color: #fff;
   pointer-events: none;
   transition: opacity 120ms ease;
@@ -561,11 +577,13 @@ img.rt-vs-site-icon {
 }
 
 .rt-vs-media[data-previewing="failed"] .rt-vs-badge[data-kind="gif"] {
-  background: rgba(180, 30, 30, .85);
+  background: rgba(180, 30, 30, 0.85);
 }
 
 @keyframes rt-vs-badge-wait {
-  to { opacity: .45; }
+  to {
+    opacity: 0.45;
+  }
 }
 
 /* Mouse: two icon-only buttons on hover, bottom right. */
@@ -597,13 +615,13 @@ img.rt-vs-site-icon {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(0, 0, 0, .6);
+  background: rgba(0, 0, 0, 0.6);
   color: #fff;
   cursor: pointer;
 }
 
 .rt-vs-icon-btn:hover {
-  background: rgba(0, 0, 0, .8);
+  background: rgba(0, 0, 0, 0.8);
 }
 
 .rt-vs-icon-btn svg {
@@ -635,7 +653,7 @@ img.rt-vs-site-icon {
 }
 
 .rt-vs-more-btn:active {
-  background: var(--color-interactive-pressed, rgba(0, 0, 0, .1));
+  background: var(--color-interactive-pressed, rgba(0, 0, 0, 0.1));
 }
 
 /* Touch keeps one control on the media itself, full screen; the rest live in the ⋯ sheet. */
@@ -773,7 +791,9 @@ img.rt-vs-site-icon {
   border-radius: 12px;
   background: var(--color-neutral-background, #fff);
   color: var(--color-neutral-content-strong, #181c1f);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, .14), 0 8px 24px rgba(0, 0, 0, .24);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.14),
+    0 8px 24px rgba(0, 0, 0, 0.24);
   padding: 14px 16px 16px;
   font-family: var(--font-sans, system-ui, sans-serif);
 }
@@ -871,7 +891,7 @@ img.rt-vs-site-icon {
   border: 0;
   background: none;
   color: var(--color-primary, #0a449b);
-  font: 600 13px/18px var(--font-sans, inherit);
+  font: 600 13px / 18px var(--font-sans, inherit);
   cursor: pointer;
 }
 
@@ -974,7 +994,7 @@ dialog.rt-vs-viewer::backdrop {
   inset-inline: 0;
   text-align: center;
   font-size: 13px;
-  color: rgba(255, 255, 255, .8);
+  color: rgba(255, 255, 255, 0.8);
   pointer-events: none;
 }
 
@@ -989,7 +1009,7 @@ dialog.rt-vs-viewer::backdrop {
   min-height: 64px;
   padding: 8px 12px 8px 20px;
   box-sizing: border-box;
-  background: linear-gradient(rgba(0, 0, 0, .72), rgba(0, 0, 0, 0));
+  background: linear-gradient(rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
 }
 
 .rt-vs-viewer-who {
@@ -1006,7 +1026,7 @@ dialog.rt-vs-viewer::backdrop {
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
-  color: rgba(255, 255, 255, .78);
+  color: rgba(255, 255, 255, 0.78);
   text-decoration: none;
 }
 
@@ -1041,14 +1061,14 @@ dialog.rt-vs-viewer::backdrop {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, 0.12);
   color: #fff;
   cursor: pointer;
 }
 
 .rt-vs-viewer-btn:hover,
 .rt-vs-viewer-nav:hover {
-  background: rgba(255, 255, 255, .22);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .rt-vs-viewer-btn:focus-visible,
@@ -1068,7 +1088,7 @@ dialog.rt-vs-viewer::backdrop {
   border-radius: 999px;
   background: #fff;
   color: #000;
-  font: 600 14px/20px var(--font-sans, inherit);
+  font: 600 14px / 20px var(--font-sans, inherit);
   cursor: pointer;
 }
 
@@ -1113,7 +1133,7 @@ dialog.rt-vs-viewer::backdrop {
   text-align: center;
   font-size: 12px;
   line-height: 16px;
-  color: rgba(255, 255, 255, .6);
+  color: rgba(255, 255, 255, 0.6);
   pointer-events: none;
 }
 
@@ -1159,7 +1179,7 @@ dialog.rt-vs-viewer::backdrop {
   }
 
   .rt-vs-viewer-bar .rt-vs-viewer-btn:disabled {
-    opacity: .35;
+    opacity: 0.35;
     cursor: default;
   }
 
@@ -1174,7 +1194,7 @@ dialog.rt-vs-viewer::backdrop {
   .rt-vs-viewer-bar-count {
     font-size: 14px;
     line-height: 20px;
-    color: rgba(255, 255, 255, .75);
+    color: rgba(255, 255, 255, 0.75);
   }
 
   .rt-vs-viewer-top {
@@ -1257,11 +1277,13 @@ dialog.rt-vs-viewer::backdrop {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(0, 0, 0, .6);
+  background: rgba(0, 0, 0, 0.6);
   color: #fff;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 120ms ease, background-color 120ms ease;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
 }
 
 [slot="post-media-container"] > :hover > .rt-vs-media-lens,
@@ -1270,7 +1292,7 @@ dialog.rt-vs-viewer::backdrop {
 }
 
 .rt-vs-media-lens:hover {
-  background: rgba(0, 0, 0, .8);
+  background: rgba(0, 0, 0, 0.8);
 }
 
 .rt-vs-media-lens:focus-visible {
@@ -1280,12 +1302,12 @@ dialog.rt-vs-viewer::backdrop {
 
 @media (hover: none), (pointer: coarse) {
   .rt-vs-media-lens {
-    opacity: .9;
+    opacity: 0.9;
   }
 }
 
 .rt-vs-media-lens[data-busy] {
-  opacity: .6;
+  opacity: 0.6;
   pointer-events: none;
 }
 
@@ -1336,11 +1358,9 @@ img.rt-reverse-icon {
   flex: none;
 }
 
-
 .rt-reverse-menu .rt-inline-menu-item:focus-visible {
   outline-offset: -2px;
 }
-
 
 /* Touch: a clip can be pressed and held to preview it, so the long press must not select text or open the link menu. */
 @media (hover: none) {
@@ -1375,7 +1395,7 @@ img.rt-reverse-icon {
 
 @media (hover: none), (pointer: coarse) {
   [data-id="search-media-post-unit"] .rt-vs-native-expand {
-    opacity: .9;
+    opacity: 0.9;
     pointer-events: auto;
   }
 

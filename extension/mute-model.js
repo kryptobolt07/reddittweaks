@@ -30,7 +30,12 @@
   const DOMAIN_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$|^self\.[a-z0-9_]{2,21}$/i;
 
   function cleanStr(value, max) {
-    return typeof value === 'string' ? value.replace(/\u0000/g, '').trim().slice(0, max) : '';
+    return typeof value === 'string'
+      ? value
+          .replace(/\u0000/g, '')
+          .trim()
+          .slice(0, max)
+      : '';
   }
 
   function escapeRegex(text) {
@@ -38,16 +43,15 @@
   }
 
   function normalizeSubreddit(raw) {
-    const clean = cleanStr(raw, 40).replace(/^\/?r\//i, '').replace(/\/.*$/, '').toLowerCase();
+    const clean = cleanStr(raw, 40)
+      .replace(/^\/?r\//i, '')
+      .replace(/\/.*$/, '')
+      .toLowerCase();
     return SUB_RE.test(clean) ? clean : '';
   }
 
   function normalizeSubList(list, max = MAX_SUBS_PER_RULE) {
-    const items = Array.isArray(list)
-      ? list
-      : typeof list === 'string'
-        ? list.split(/[\s,+]+/)
-        : [];
+    const items = Array.isArray(list) ? list : typeof list === 'string' ? list.split(/[\s,+]+/) : [];
     const seen = new Set();
     const out = [];
     for (const item of items) {
@@ -62,7 +66,9 @@
   }
 
   function normalizeUsername(raw) {
-    const clean = cleanStr(raw, 30).replace(/^\/?u\//i, '').replace(/\/.*$/, '');
+    const clean = cleanStr(raw, 30)
+      .replace(/^\/?u\//i, '')
+      .replace(/\/.*$/, '');
     return USER_RE.test(clean) ? clean.toLowerCase() : '';
   }
 
@@ -70,7 +76,11 @@
     let clean = cleanStr(raw, 255).toLowerCase();
     if (!clean) return '';
     if (/^https?:\/\//i.test(clean)) {
-      try { clean = new URL(clean).hostname.toLowerCase(); } catch { return ''; }
+      try {
+        clean = new URL(clean).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
     }
     clean = clean.replace(/^www\./, '').replace(/\/.*$/, '');
     return DOMAIN_RE.test(clean) ? clean : '';
@@ -80,7 +90,8 @@
   // interrupted, so it must be unable to backtrack for long: no backreferences or lookarounds, no repeated group that
   // itself repeats or branches, one open-ended repeat (plus runs of spaces between words), and a bounded number of ways
   // to match the rest. Anything else is refused with the reason.
-  const MAX_CHOICES = 1000, MAX_CHOICES_WITH_REPEAT = 64;
+  const MAX_CHOICES = 1000,
+    MAX_CHOICES_WITH_REPEAT = 64;
   function validateSafeRegex(rawPattern) {
     if (typeof rawPattern !== 'string') return { ok: false, error: 'Regex pattern must be text.' };
     let source = rawPattern.trim();
@@ -98,12 +109,15 @@
     }
     if (!source) return { ok: false, error: 'Pattern cannot be empty.' };
 
-    const fail = error => ({ ok: false, error });
+    const fail = (error) => ({ ok: false, error });
     const root = { group: false, quantified: false, alternatives: 1 };
     const stack = [root];
     const top = () => stack[stack.length - 1];
     let atom = null; // what a quantifier would apply to: {text, frame?}
-    let choices = 1, openRepeats = 0, spaceRun = false, i = 0;
+    let choices = 1,
+      openRepeats = 0,
+      spaceRun = false,
+      i = 0;
 
     while (i < source.length) {
       const ch = source[i];
@@ -112,7 +126,8 @@
       if (ch === '\\') {
         const next = source[i + 1];
         if (next === undefined) return fail('Regex ends with an unfinished escape.');
-        if (/[1-9]/.test(next) || (next === 'k' && source[i + 2] === '<')) return fail('Backreferences are not allowed in mute regexes.');
+        if (/[1-9]/.test(next) || (next === 'k' && source[i + 2] === '<'))
+          return fail('Backreferences are not allowed in mute regexes.');
         text = ch + next;
       } else if (ch === '[') {
         let j = i + 1;
@@ -124,10 +139,12 @@
 
       if (ch === '(') {
         const head = /^\((?:\?(?::|<[A-Za-z_]\w*>|<=|<!|=|!|))?/.exec(source.slice(i))[0];
-        if (/^\(\?(?:<=|<!|=|!)$/.test(head)) return fail('Lookahead and lookbehind assertions are not allowed in mute regexes.');
+        if (/^\(\?(?:<=|<!|=|!)$/.test(head))
+          return fail('Lookahead and lookbehind assertions are not allowed in mute regexes.');
         if (head === '(?') return fail('Unsupported group in regex.');
         stack.push({ group: true, quantified: false, alternatives: 1 });
-        atom = null; spaceRun = false;
+        atom = null;
+        spaceRun = false;
         i += head.length;
         continue;
       }
@@ -143,13 +160,18 @@
       }
       if (ch === '|') {
         top().alternatives++;
-        atom = null; spaceRun = false;
+        atom = null;
+        spaceRun = false;
         i++;
         continue;
       }
       if (text) {
         // Two runs of spaces next to each other can share one stretch of text in many ways.
-        if (spaceRun && (/^\\[sWD]$/.test(text) || text === '.' || /^\[(?:\^|.*(?: |\\[sWD]))/.test(text) || text === ' ')) openRepeats += 2;
+        if (
+          spaceRun &&
+          (/^\\[sWD]$/.test(text) || text === '.' || /^\[(?:\^|.*(?: |\\[sWD]))/.test(text) || text === ' ')
+        )
+          openRepeats += 2;
         atom = { text };
         spaceRun = false;
         i += text.length;
@@ -159,15 +181,26 @@
       // A quantifier.
       const raw = ch === '{' ? /^\{(\d+)(?:,(\d*))?\}/.exec(source.slice(i)) : null;
       const min = raw ? Number(raw[1]) : ch === '+' ? 1 : 0;
-      const max = raw ? (raw[2] === undefined ? min : raw[2] === '' ? Infinity : Number(raw[2])) : ch === '?' ? 1 : Infinity;
+      const max = raw
+        ? raw[2] === undefined
+          ? min
+          : raw[2] === ''
+            ? Infinity
+            : Number(raw[2])
+        : ch === '?'
+          ? 1
+          : Infinity;
       if (!atom) return fail('Nothing to repeat in regex.');
-      if (min > 100 || (Number.isFinite(max) && max > 100)) return fail('Quantifier repetition bounds cannot exceed 100.');
+      if (min > 100 || (Number.isFinite(max) && max > 100))
+        return fail('Quantifier repetition bounds cannot exceed 100.');
       i += raw ? raw[0].length : 1;
       if (source[i] === '?') i++;
       const repeats = max > 1;
       if (atom.frame && repeats) {
-        if (atom.frame.quantified) return fail('Nested quantifiers are blocked to prevent slow matching (ReDoS).');
-        if (atom.frame.alternatives > 1) return fail('Repeated alternation groups are blocked to prevent slow matching (ReDoS).');
+        if (atom.frame.quantified)
+          return fail('Nested quantifiers are blocked to prevent slow matching (ReDoS).');
+        if (atom.frame.alternatives > 1)
+          return fail('Repeated alternation groups are blocked to prevent slow matching (ReDoS).');
       }
       top().quantified = true;
       if (max === Infinity) {
@@ -177,8 +210,10 @@
       atom = null;
     }
     if (stack.length > 1) return fail('Unclosed group or character class in regex.');
-    if (openRepeats > 1) return fail('More than one unbounded wildcard (like .* or \\w+) is blocked to prevent slow matching.');
-    if (choices > (openRepeats ? MAX_CHOICES_WITH_REPEAT : MAX_CHOICES)) return fail('This regex has too many optional or alternative parts to match quickly.');
+    if (openRepeats > 1)
+      return fail('More than one unbounded wildcard (like .* or \\w+) is blocked to prevent slow matching.');
+    if (choices > (openRepeats ? MAX_CHOICES_WITH_REPEAT : MAX_CHOICES))
+      return fail('This regex has too many optional or alternative parts to match quickly.');
 
     try {
       new RegExp(source, 'i');
@@ -201,7 +236,9 @@
   function makeRuleId(rawId, fallbackIndex = 0) {
     const clean = cleanStr(rawId, 40).replace(/[^a-z0-9_-]/gi, '');
     if (clean) return clean;
-    return 'r_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7) + '_' + fallbackIndex;
+    return (
+      'r_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7) + '_' + fallbackIndex
+    );
   }
 
   function normalizeRule(raw, fallbackIndex = 0) {
@@ -210,7 +247,11 @@
     let pattern = cleanStr(raw.pattern, MAX_PATTERN_LEN);
     if (!pattern) return null;
 
-    let matchMode = MATCH_MODES.includes(raw.matchMode) ? raw.matchMode : (kind === 'keyword' ? 'word' : 'contains');
+    let matchMode = MATCH_MODES.includes(raw.matchMode)
+      ? raw.matchMode
+      : kind === 'keyword'
+        ? 'word'
+        : 'contains';
     let caseSensitive = raw.caseSensitive === true;
 
     if (kind === 'user') {
@@ -237,12 +278,14 @@
 
     let targets;
     if (kind === 'keyword') {
-      const list = Array.isArray(raw.targets) ? raw.targets.filter(t => TARGETS.includes(t)) : [];
+      const list = Array.isArray(raw.targets) ? raw.targets.filter((t) => TARGETS.includes(t)) : [];
       targets = list.length ? [...new Set(list)] : ['title', 'comment'];
     } else if (kind === 'flair' || kind === 'domain') {
       targets = ['title'];
     } else {
-      const list = Array.isArray(raw.targets) ? raw.targets.filter(t => t === 'title' || t === 'comment') : [];
+      const list = Array.isArray(raw.targets)
+        ? raw.targets.filter((t) => t === 'title' || t === 'comment')
+        : [];
       targets = list.length ? [...new Set(list)] : ['title', 'comment'];
     }
 
@@ -251,7 +294,10 @@
     const effectiveScope = scope !== 'everywhere' && !subreddits.length ? 'everywhere' : scope;
 
     const expiresNum = Number(raw.expiresAt);
-    const expiresAt = Number.isFinite(expiresNum) && expiresNum > 0 && expiresNum < 32503680000000 ? Math.floor(expiresNum) : 0;
+    const expiresAt =
+      Number.isFinite(expiresNum) && expiresNum > 0 && expiresNum < 32503680000000
+        ? Math.floor(expiresNum)
+        : 0;
     const createdNum = Number(raw.createdAt);
     const createdAt = Number.isFinite(createdNum) && createdNum > 0 ? Math.floor(createdNum) : 0;
 
@@ -272,7 +318,7 @@
   }
 
   function normalizeStore(raw, { pruneExpired = false, now = Date.now() } = {}) {
-    const sourceRules = Array.isArray(raw?.rules) ? raw.rules : (Array.isArray(raw) ? raw : []);
+    const sourceRules = Array.isArray(raw?.rules) ? raw.rules : Array.isArray(raw) ? raw : [];
     const seenIds = new Set();
     const rules = [];
     for (let i = 0; i < sourceRules.length && rules.length < MAX_RULES; i++) {
@@ -290,7 +336,11 @@
   function compileUnlessMatcher(rawUnless, caseSensitive) {
     const clean = cleanStr(rawUnless, MAX_UNLESS_LEN);
     if (!clean) return null;
-    const parts = clean.split(/[\n,]+/).map(s => s.trim()).filter(Boolean).slice(0, 12);
+    const parts = clean
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
     if (!parts.length) return null;
     const matchers = [];
     for (const part of parts) {
@@ -299,14 +349,14 @@
         if (check.ok) {
           const flags = check.inlineCaseInsensitive || !caseSensitive ? 'i' : '';
           const rx = new RegExp(check.source, flags);
-          matchers.push(text => rx.test(text.slice(0, MAX_REGEX_CHARS)));
+          matchers.push((text) => rx.test(text.slice(0, MAX_REGEX_CHARS)));
           continue;
         }
       }
       const rx = buildWordRegex(part, caseSensitive);
-      matchers.push(text => rx.test(text));
+      matchers.push((text) => rx.test(text));
     }
-    return text => matchers.some(fn => fn(text));
+    return (text) => matchers.some((fn) => fn(text));
   }
 
   function compileTextMatcher(rule) {
@@ -316,7 +366,7 @@
       const rx = new RegExp(check.source, rule.caseSensitive ? '' : 'i');
       // A last guard: a rule that was slow once is left out on this page from then on.
       let slow = false;
-      return text => {
+      return (text) => {
         if (slow) return false;
         const started = Date.now();
         const hit = rx.test(text.slice(0, MAX_REGEX_CHARS));
@@ -326,19 +376,23 @@
     }
     if (rule.matchMode === 'contains') {
       const needle = rule.caseSensitive ? rule.pattern : rule.pattern.toLowerCase();
-      return (text,lower) => (rule.caseSensitive ? text : lower).includes(needle);
+      return (text, lower) => (rule.caseSensitive ? text : lower).includes(needle);
     }
     const rx = buildWordRegex(rule.pattern, rule.caseSensitive);
-    return text => rx.test(text);
+    return (text) => rx.test(text);
   }
 
   function compileRules(store, now = Date.now()) {
     const normalized = normalizeStore(store, { pruneExpired: true, now });
     const allowlist = new Set(normalized.allowlistSubreddits);
-    const active = [],postChecks=[],commentChecks=[];
-    const postExact={user:new Map(),subreddit:new Map(),domain:new Map()};
-    const commentExact={user:new Map(),subreddit:new Map()};
-    let hasCommentBodyRules=false,hasFlairRules=false,needsFold=false;
+    const active = [],
+      postChecks = [],
+      commentChecks = [];
+    const postExact = { user: new Map(), subreddit: new Map(), domain: new Map() };
+    const commentExact = { user: new Map(), subreddit: new Map() };
+    let hasCommentBodyRules = false,
+      hasFlairRules = false,
+      needsFold = false;
     for (const rule of normalized.rules) {
       if (!rule.enabled) continue;
       const subSet = rule.subreddits.length ? new Set(rule.subreddits) : null;
@@ -349,35 +403,59 @@
         if (!testText) continue;
         testUnless = compileUnlessMatcher(rule.unless, rule.caseSensitive);
       }
-      const item={rule,subSet,targets:new Set(rule.targets),testText,testUnless,order:active.length};
+      const item = {
+        rule,
+        subSet,
+        targets: new Set(rule.targets),
+        testText,
+        testUnless,
+        order: active.length
+      };
       active.push(item);
-      const exact=rule.scope==='everywhere';
-      const onPosts=rule.kind==='domain' || rule.kind==='flair' || item.targets.has('title') || item.targets.has('body');
-      const onComments=item.targets.has('comment') && ['user','subreddit','keyword'].includes(rule.kind);
-      if(onPosts){
-        const index=exact && postExact[rule.kind];
-        if(index && (rule.kind==='domain' || item.targets.has('title'))){
-          if(!index.has(rule.pattern))index.set(rule.pattern,item);
-        }else postChecks.push(item);
+      const exact = rule.scope === 'everywhere';
+      const onPosts =
+        rule.kind === 'domain' ||
+        rule.kind === 'flair' ||
+        item.targets.has('title') ||
+        item.targets.has('body');
+      const onComments = item.targets.has('comment') && ['user', 'subreddit', 'keyword'].includes(rule.kind);
+      if (onPosts) {
+        const index = exact && postExact[rule.kind];
+        if (index && (rule.kind === 'domain' || item.targets.has('title'))) {
+          if (!index.has(rule.pattern)) index.set(rule.pattern, item);
+        } else postChecks.push(item);
       }
-      if(onComments){
-        const index=exact && commentExact[rule.kind];
-        if(index){
-          if(!index.has(rule.pattern))index.set(rule.pattern,item);
-        }else commentChecks.push(item);
+      if (onComments) {
+        const index = exact && commentExact[rule.kind];
+        if (index) {
+          if (!index.has(rule.pattern)) index.set(rule.pattern, item);
+        } else commentChecks.push(item);
       }
-      hasCommentBodyRules ||= onComments && rule.kind==='keyword';
-      hasFlairRules ||= onPosts && rule.kind==='flair';
-      needsFold ||= Boolean(testText && rule.matchMode==='contains' && !rule.caseSensitive);
+      hasCommentBodyRules ||= onComments && rule.kind === 'keyword';
+      hasFlairRules ||= onPosts && rule.kind === 'flair';
+      needsFold ||= Boolean(testText && rule.matchMode === 'contains' && !rule.caseSensitive);
     }
-    const hasCommentRules=commentChecks.length>0 || commentExact.user.size>0 || commentExact.subreddit.size>0;
-    return {allowlist,active,totalActive:active.length,postChecks,postExact,commentChecks,commentExact,hasCommentRules,hasCommentBodyRules,hasFlairRules,needsFold};
+    const hasCommentRules =
+      commentChecks.length > 0 || commentExact.user.size > 0 || commentExact.subreddit.size > 0;
+    return {
+      allowlist,
+      active,
+      totalActive: active.length,
+      postChecks,
+      postExact,
+      commentChecks,
+      commentExact,
+      hasCommentRules,
+      hasCommentBodyRules,
+      hasFlairRules,
+      needsFold
+    };
   }
 
-  const firstOf=(a,b)=>!a || b && b.order<a.order?b:a;
-  const hitOf=item=>item?{rule:item.rule,reason:reasonLabel(item.rule)}:null;
-  function matchText(item,text,lower){
-    return text && item.testText(text,lower) && (!item.testUnless || !item.testUnless(text));
+  const firstOf = (a, b) => (!a || (b && b.order < a.order) ? b : a);
+  const hitOf = (item) => (item ? { rule: item.rule, reason: reasonLabel(item.rule) } : null);
+  function matchText(item, text, lower) {
+    return text && item.testText(text, lower) && (!item.testUnless || !item.testUnless(text));
   }
 
   function scopeAllows(compiledRule, sub) {
@@ -409,10 +487,17 @@
     }
     const pattern = text.replace(/^[^\p{L}\p{N}\p{S}#@$]+|[^\p{L}\p{N}\p{S}%+#]+$/gu, '');
     if (!/[\p{L}\p{N}\p{S}]/u.test(pattern)) return null;
-    const short = pattern.length <= MAX_PATTERN_LEN ? pattern : pattern.slice(0, MAX_PATTERN_LEN).replace(/\s\S*$/, '');
+    const short =
+      pattern.length <= MAX_PATTERN_LEN ? pattern : pattern.slice(0, MAX_PATTERN_LEN).replace(/\s\S*$/, '');
     // "contains" for text that is not made of plain words: a whole-word match needs letters or digits at its ends.
     const words = /^[\p{L}\p{N}_]/u.test(short) && /[\p{L}\p{N}_]$/u.test(short);
-    return { kind: 'keyword', pattern: short, matchMode: words ? 'word' : 'contains', targets: ['title', 'comment'], ...(pattern.length > LONG_TEXT ? { long: true } : {}) };
+    return {
+      kind: 'keyword',
+      pattern: short,
+      matchMode: words ? 'word' : 'contains',
+      targets: ['title', 'comment'],
+      ...(pattern.length > LONG_TEXT ? { long: true } : {})
+    };
   }
 
   function matchPost(compiled, meta, { includeBody = false, contextSubreddit = '', contextUser = '' } = {}) {
@@ -429,48 +514,66 @@
     const body = includeBody ? String(meta.body || '').slice(0, MAX_SCAN_CHARS) : '';
     const flair = String(meta.flair || '').slice(0, 500);
 
-    const own=normalizeUsername(contextUser);
-    const {postExact,postChecks,needsFold}=compiled;
-    let exact=firstOf(author!==own && postExact.user.get(author),postSub!==ctxSub && postExact.subreddit.get(postSub));
-    for(let suffix=domain;suffix;){
-      exact=firstOf(exact,postExact.domain.get(suffix));
-      const dot=suffix.indexOf('.');
-      if(dot<0)break;
-      suffix=suffix.slice(dot+1);
+    const own = normalizeUsername(contextUser);
+    const { postExact, postChecks, needsFold } = compiled;
+    let exact = firstOf(
+      author !== own && postExact.user.get(author),
+      postSub !== ctxSub && postExact.subreddit.get(postSub)
+    );
+    for (let suffix = domain; suffix; ) {
+      exact = firstOf(exact, postExact.domain.get(suffix));
+      const dot = suffix.indexOf('.');
+      if (dot < 0) break;
+      suffix = suffix.slice(dot + 1);
     }
-    const lowerTitle=needsFold?title.toLowerCase():title;
-    const lowerBody=needsFold?body.toLowerCase():body;
-    const lowerFlair=needsFold?flair.toLowerCase():flair;
-    for(const item of postChecks){
-      if(exact && exact.order<item.order)break;
-      const {rule,targets}=item;
-      if(!scopeAllows(item,postSub || ctxSub))continue;
-      if(rule.kind==='user' && targets.has('title') && author===rule.pattern && author!==own ||
-        rule.kind==='subreddit' && targets.has('title') && postSub===rule.pattern && postSub!==ctxSub ||
-        rule.kind==='domain' && (domain===rule.pattern || domain.endsWith('.'+rule.pattern)) ||
-        rule.kind==='flair' && matchText(item,flair,lowerFlair) ||
-        rule.kind==='keyword' && (targets.has('title') && matchText(item,title,lowerTitle) ||
-          includeBody && targets.has('body') && matchText(item,body,lowerBody)))return hitOf(item);
+    const lowerTitle = needsFold ? title.toLowerCase() : title;
+    const lowerBody = needsFold ? body.toLowerCase() : body;
+    const lowerFlair = needsFold ? flair.toLowerCase() : flair;
+    for (const item of postChecks) {
+      if (exact && exact.order < item.order) break;
+      const { rule, targets } = item;
+      if (!scopeAllows(item, postSub || ctxSub)) continue;
+      if (
+        (rule.kind === 'user' && targets.has('title') && author === rule.pattern && author !== own) ||
+        (rule.kind === 'subreddit' &&
+          targets.has('title') &&
+          postSub === rule.pattern &&
+          postSub !== ctxSub) ||
+        (rule.kind === 'domain' && (domain === rule.pattern || domain.endsWith('.' + rule.pattern))) ||
+        (rule.kind === 'flair' && matchText(item, flair, lowerFlair)) ||
+        (rule.kind === 'keyword' &&
+          ((targets.has('title') && matchText(item, title, lowerTitle)) ||
+            (includeBody && targets.has('body') && matchText(item, body, lowerBody))))
+      )
+        return hitOf(item);
     }
     return hitOf(exact);
   }
 
   function matchComment(compiled, meta, { contextSubreddit = '', contextUser = '' } = {}) {
-    if(!compiled?.hasCommentRules || !meta)return null;
-    const ctxSub=normalizeSubreddit(contextSubreddit),sub=normalizeSubreddit(meta.subreddit || contextSubreddit);
-    if(sub && compiled.allowlist.has(sub))return null;
-    const author=normalizeUsername(meta.author || ''),own=normalizeUsername(contextUser);
-    const {commentExact,commentChecks,hasCommentBodyRules,needsFold}=compiled;
-    const exact=firstOf(author!==own && commentExact.user.get(author),sub!==ctxSub && commentExact.subreddit.get(sub));
-    const body=hasCommentBodyRules?String(meta.body || '').slice(0,MAX_SCAN_CHARS):'';
-    const lower=needsFold?body.toLowerCase():body;
-    for(const item of commentChecks){
-      if(exact && exact.order<item.order)break;
-      const {rule}=item;
-      if(!scopeAllows(item,sub))continue;
-      if(rule.kind==='user' && author===rule.pattern && author!==own ||
-        rule.kind==='subreddit' && sub===rule.pattern && sub!==ctxSub ||
-        rule.kind==='keyword' && matchText(item,body,lower))return hitOf(item);
+    if (!compiled?.hasCommentRules || !meta) return null;
+    const ctxSub = normalizeSubreddit(contextSubreddit),
+      sub = normalizeSubreddit(meta.subreddit || contextSubreddit);
+    if (sub && compiled.allowlist.has(sub)) return null;
+    const author = normalizeUsername(meta.author || ''),
+      own = normalizeUsername(contextUser);
+    const { commentExact, commentChecks, hasCommentBodyRules, needsFold } = compiled;
+    const exact = firstOf(
+      author !== own && commentExact.user.get(author),
+      sub !== ctxSub && commentExact.subreddit.get(sub)
+    );
+    const body = hasCommentBodyRules ? String(meta.body || '').slice(0, MAX_SCAN_CHARS) : '';
+    const lower = needsFold ? body.toLowerCase() : body;
+    for (const item of commentChecks) {
+      if (exact && exact.order < item.order) break;
+      const { rule } = item;
+      if (!scopeAllows(item, sub)) continue;
+      if (
+        (rule.kind === 'user' && author === rule.pattern && author !== own) ||
+        (rule.kind === 'subreddit' && sub === rule.pattern && sub !== ctxSub) ||
+        (rule.kind === 'keyword' && matchText(item, body, lower))
+      )
+        return hitOf(item);
     }
     return hitOf(exact);
   }
@@ -482,7 +585,9 @@
       if (!input.trim() || input.length > 524288) {
         return { ok: false, error: 'RES backup file is empty or too large.', rules: [], skipped: 0 };
       }
-      try { parsed = JSON.parse(input); } catch {
+      try {
+        parsed = JSON.parse(input);
+      } catch {
         return { ok: false, error: 'Selected file is not valid JSON.', rules: [], skipped: 0 };
       }
     }
@@ -494,13 +599,17 @@
     const rawModule = root['RESoptions.filteReddit'] || root.filteReddit || root;
     let mod = rawModule;
     if (typeof mod === 'string') {
-      try { mod = JSON.parse(mod); } catch { mod = null; }
+      try {
+        mod = JSON.parse(mod);
+      } catch {
+        mod = null;
+      }
     }
     if (!mod || typeof mod !== 'object') {
       return { ok: false, error: 'No RES filteReddit rules found in file.', rules: [], skipped: 0 };
     }
 
-    const extractRows = section => {
+    const extractRows = (section) => {
       const val = section?.value ?? section;
       return Array.isArray(val) ? val : [];
     };
@@ -521,19 +630,23 @@
           skipped++;
           continue;
         }
-        const scope = applyTo === 'onlyOn' ? 'onlyOn' : applyTo === 'everywhereBut' ? 'everywhereBut' : 'everywhere';
-        const normalized = normalizeRule({
-          kind,
-          pattern: rawPattern,
-          matchMode: isRegex ? 'regex' : (kind === 'keyword' ? 'word' : 'contains'),
-          caseSensitive: false,
-          unless,
-          targets: defaultTargets,
-          scope,
-          subreddits: subs,
-          enabled: true,
-          createdAt: now
-        }, rules.length);
+        const scope =
+          applyTo === 'onlyOn' ? 'onlyOn' : applyTo === 'everywhereBut' ? 'everywhereBut' : 'everywhere';
+        const normalized = normalizeRule(
+          {
+            kind,
+            pattern: rawPattern,
+            matchMode: isRegex ? 'regex' : kind === 'keyword' ? 'word' : 'contains',
+            caseSensitive: false,
+            unless,
+            targets: defaultTargets,
+            scope,
+            subreddits: subs,
+            enabled: true,
+            createdAt: now
+          },
+          rules.length
+        );
         if (normalized) rules.push(normalized);
         else skipped++;
       }

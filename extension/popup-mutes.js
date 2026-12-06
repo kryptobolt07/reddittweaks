@@ -23,7 +23,6 @@
   const subsChipsEl = document.getElementById('mute-subs-chips');
   const targetChips = [...document.querySelectorAll('.mute-target-chip[data-mute-target]')];
 
-
   const isTouch = globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches === true;
   const REDDIT_HOSTS = ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'];
 
@@ -42,7 +41,10 @@
   let remoteSuggestions = [];
 
   function sendMutes(msg) {
-    return Promise.resolve(runtime.sendMessage({ scope: 'rt-mutes', ...msg })).catch(() => ({ ok: false, error: 'Mute storage unavailable.' }));
+    return Promise.resolve(runtime.sendMessage({ scope: 'rt-mutes', ...msg })).catch(() => ({
+      ok: false,
+      error: 'Mute storage unavailable.'
+    }));
   }
 
   function setMuteStatus(text, { error = false } = {}) {
@@ -63,7 +65,8 @@
     menu.style.left = `${Math.max(8, Math.min(preferredLeft, innerWidth - width - 8))}px`;
     const below = rect.bottom + 4;
     const above = (rect.top ?? rect.bottom) - 4 - height;
-    const top = below + height <= innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, innerHeight - height - 8);
+    const top =
+      below + height <= innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, innerHeight - height - 8);
     menu.style.top = `${top}px`;
   }
 
@@ -99,7 +102,7 @@
     };
 
     view.paint = () => {
-      const chosen = options.find(o => o.dataset.value === view.value) || options[0];
+      const chosen = options.find((o) => o.dataset.value === view.value) || options[0];
       if (!chosen) return;
       view.value = chosen.dataset.value;
       trigger.dataset.value = view.value;
@@ -112,7 +115,7 @@
     };
 
     view.setValue = (next, { silent = false } = {}) => {
-      if (!options.some(o => o.dataset.value === next)) return;
+      if (!options.some((o) => o.dataset.value === next)) return;
       const changed = view.value !== next;
       view.value = next;
       view.paint();
@@ -132,18 +135,20 @@
       view.paint();
       positionMenu(trigger, menu, isTouch ? 280 : 228);
       trigger.setAttribute('aria-expanded', 'true');
-      (options.find(o => o.getAttribute('aria-checked') === 'true') || options[0])?.focus({ preventScroll: true });
+      (options.find((o) => o.getAttribute('aria-checked') === 'true') || options[0])?.focus({
+        preventScroll: true
+      });
     };
 
     trigger.addEventListener('click', () => (menu.hidden ? view.open() : view.close(false)));
-    trigger.addEventListener('keydown', e => {
+    trigger.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         view.open();
       }
     });
-    menu.addEventListener('keydown', e => {
-      const shown = options.filter(o => !o.hidden);
+    menu.addEventListener('keydown', (e) => {
+      const shown = options.filter((o) => !o.hidden);
       const index = shown.indexOf(document.activeElement);
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -153,9 +158,12 @@
         view.close(false);
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
         e.preventDefault();
-        const next = e.key === 'Home' ? 0
-          : e.key === 'End' ? shown.length - 1
-          : (index + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
+        const next =
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? shown.length - 1
+              : (index + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
         shown[next]?.focus();
       }
     });
@@ -168,15 +176,19 @@
       });
     }
 
-    document.addEventListener('click', e => {
+    document.addEventListener('click', (e) => {
       if (!menu.hidden && !menu.contains(e.target) && !trigger.contains(e.target)) view.close(false);
     });
-    document.addEventListener('keydown', e => {
+    document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !menu.hidden) view.close(true);
     });
-    document.addEventListener('scroll', e => {
-      if (!menu.hidden && !menu.contains(e.target)) view.close(false);
-    }, true);
+    document.addEventListener(
+      'scroll',
+      (e) => {
+        if (!menu.hidden && !menu.contains(e.target)) view.close(false);
+      },
+      true
+    );
 
     view.paint();
     choiceViews.set(key, view);
@@ -213,7 +225,11 @@
   }
 
   function cleanSubName(raw) {
-    const s = String(raw || '').trim().replace(/^\/?r\//i, '').replace(/\/.*$/, '').toLowerCase();
+    const s = String(raw || '')
+      .trim()
+      .replace(/^\/?r\//i, '')
+      .replace(/\/.*$/, '')
+      .toLowerCase();
     return /^[a-z0-9_]{2,21}$/.test(s) ? s : '';
   }
 
@@ -232,10 +248,13 @@
 
   // Glyphs for what a rule is about; a community shows its own icon once an open Reddit tab has sent it.
   const KIND_PATHS = {
-    keyword: 'M15.5 2.5h-11a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2Zm.2 13a.2.2 0 0 1-.2.2h-11a.2.2 0 0 1-.2-.2v-11c0-.1.1-.2.2-.2h11c.1 0 .2.1.2.2v11ZM6 6.6h8v1.7H6V6.6Zm0 3h8v1.7H6V9.6Zm0 3h5v1.7H6v-1.7Z',
+    keyword:
+      'M15.5 2.5h-11a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2Zm.2 13a.2.2 0 0 1-.2.2h-11a.2.2 0 0 1-.2-.2v-11c0-.1.1-.2.2-.2h11c.1 0 .2.1.2.2v11ZM6 6.6h8v1.7H6V6.6Zm0 3h8v1.7H6V9.6Zm0 3h5v1.7H6v-1.7Z',
     user: 'M10 10.2a3.9 3.9 0 1 0 0-7.8 3.9 3.9 0 0 0 0 7.8Zm0 1.3c-3.6 0-6.5 2-6.5 4.4 0 .9.7 1.7 1.7 1.7h9.6c1 0 1.7-.8 1.7-1.7 0-2.4-2.9-4.4-6.5-4.4Z',
-    domain: 'M8.3 11.7a3.5 3.5 0 0 0 5 0l2.6-2.6a3.5 3.5 0 0 0-5-5l-1 1 1.2 1.2 1-1a1.8 1.8 0 0 1 2.6 2.6l-2.6 2.6c-.7.7-1.9.7-2.6 0l-1.2 1.2Zm3.4-3.4a3.5 3.5 0 0 0-5 0l-2.6 2.6a3.5 3.5 0 0 0 5 5l1-1-1.2-1.2-1 1a1.8 1.8 0 0 1-2.6-2.6l2.6-2.6c.7-.7 1.9-.7 2.6 0l1.2-1.2Z',
-    flair: 'M9.2 2.5H4a1.5 1.5 0 0 0-1.5 1.5v5.2c0 .4.2.8.4 1.1l6.8 6.8c.6.6 1.5.6 2.1 0l5.3-5.3c.6-.6.6-1.5 0-2.1L10.3 2.9c-.3-.2-.7-.4-1.1-.4ZM6.4 7.7a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z'
+    domain:
+      'M8.3 11.7a3.5 3.5 0 0 0 5 0l2.6-2.6a3.5 3.5 0 0 0-5-5l-1 1 1.2 1.2 1-1a1.8 1.8 0 0 1 2.6 2.6l-2.6 2.6c-.7.7-1.9.7-2.6 0l-1.2 1.2Zm3.4-3.4a3.5 3.5 0 0 0-5 0l-2.6 2.6a3.5 3.5 0 0 0 5 5l1-1-1.2-1.2-1 1a1.8 1.8 0 0 1-2.6-2.6l2.6-2.6c.7-.7 1.9-.7 2.6 0l1.2-1.2Z',
+    flair:
+      'M9.2 2.5H4a1.5 1.5 0 0 0-1.5 1.5v5.2c0 .4.2.8.4 1.1l6.8 6.8c.6.6 1.5.6 2.1 0l5.3-5.3c.6-.6.6-1.5 0-2.1L10.3 2.9c-.3-.2-.7-.4-1.1-.4ZM6.4 7.7a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z'
   };
 
   function subIcon(name) {
@@ -248,7 +267,13 @@
       const img = document.createElement('img');
       img.referrerPolicy = 'no-referrer';
       img.alt = '';
-      img.addEventListener('error', () => { span.textContent = 'r/'; }, { once: true });
+      img.addEventListener(
+        'error',
+        () => {
+          span.textContent = 'r/';
+        },
+        { once: true }
+      );
       img.src = url;
       span.append(img);
     } else span.textContent = 'r/';
@@ -261,7 +286,9 @@
     lead.className = 'mute-sub-icon mute-rule-lead';
     lead.dataset.kind = rule.kind;
     lead.setAttribute('aria-hidden', 'true');
-    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+    const NS = 'http://www.w3.org/2000/svg',
+      svg = document.createElementNS(NS, 'svg'),
+      path = document.createElementNS(NS, 'path');
     svg.setAttribute('viewBox', '0 0 20 20');
     path.setAttribute('d', KIND_PATHS[rule.kind] || KIND_PATHS.keyword);
     svg.append(path);
@@ -272,17 +299,32 @@
   // Asked once for each community, of a Reddit tab that is already open; without one the placeholder stays.
   const iconsAsked = new Set();
   async function loadIcons(names) {
-    const wanted = [...new Set(names.map(n => String(n || '').toLowerCase()).filter(n => n && !iconsAsked.has(n) && !iconCache.has(n)))].slice(0, 40);
+    const wanted = [
+      ...new Set(
+        names
+          .map((n) => String(n || '').toLowerCase())
+          .filter((n) => n && !iconsAsked.has(n) && !iconCache.has(n))
+      )
+    ].slice(0, 40);
     if (!wanted.length || !tabsApi?.sendMessage) return;
     const active = await findActiveRedditTab();
     if (!active) return;
     for (const name of wanted) iconsAsked.add(name);
     let icons = null;
-    try { icons = (await tabsApi.sendMessage(active.tab.id, { scope: 'rt-mutes-page', action: 'community-icons', names: wanted }, { frameId: 0 }))?.icons; } catch {}
+    try {
+      icons = (
+        await tabsApi.sendMessage(
+          active.tab.id,
+          { scope: 'rt-mutes-page', action: 'community-icons', names: wanted },
+          { frameId: 0 }
+        )
+      )?.icons;
+    } catch {}
     for (const [name, url] of Object.entries(icons || {})) {
       if (!wanted.includes(name) || typeof url !== 'string' || !/^https:\/\//i.test(url)) continue;
       iconCache.set(name, url);
-      for (const span of document.querySelectorAll('.mute-sub-icon[data-sub]')) if (span.dataset.sub.toLowerCase() === name) span.replaceWith(subIcon(name));
+      for (const span of document.querySelectorAll('.mute-sub-icon[data-sub]'))
+        if (span.dataset.sub.toLowerCase() === name) span.replaceWith(subIcon(name));
     }
   }
 
@@ -291,11 +333,14 @@
       const span = subsPickerBtn.querySelector('[data-choice-value]');
       const isSubKind = kindView?.value === 'subreddit';
       if (span) {
-        span.textContent = selectedSubs.length === 0
-          ? (isSubKind ? 'Select communities to mute…' : 'Select communities…')
-          : selectedSubs.length === 1
-            ? `r/${selectedSubs[0]}`
-            : `${selectedSubs.length} communities selected`;
+        span.textContent =
+          selectedSubs.length === 0
+            ? isSubKind
+              ? 'Select communities to mute…'
+              : 'Select communities…'
+            : selectedSubs.length === 1
+              ? `r/${selectedSubs[0]}`
+              : `${selectedSubs.length} communities selected`;
       }
       subsPickerBtn.dataset.modified = String(selectedSubs.length > 0);
     }
@@ -304,7 +349,7 @@
       subsChipsEl.replaceChildren();
       return;
     }
-    const chips = selectedSubs.map(sub => {
+    const chips = selectedSubs.map((sub) => {
       const chip = document.createElement('span');
       chip.className = 'mute-sub-chip';
       const label = document.createElement('span');
@@ -315,7 +360,7 @@
       remove.setAttribute('aria-label', `Remove r/${sub}`);
       remove.textContent = '×';
       remove.addEventListener('click', () => {
-        selectedSubs = selectedSubs.filter(s => s !== sub);
+        selectedSubs = selectedSubs.filter((s) => s !== sub);
         renderSubChips();
         if (subMenuOpen) renderSubOptions();
       });
@@ -330,7 +375,7 @@
     const clean = cleanSubName(sub);
     if (!clean) return;
     if (selectedSubs.includes(clean)) {
-      selectedSubs = selectedSubs.filter(s => s !== clean);
+      selectedSubs = selectedSubs.filter((s) => s !== clean);
     } else if (kindView?.value === 'subreddit' && editingRuleId) {
       selectedSubs = [clean];
     } else if (selectedSubs.length < 30) {
@@ -349,7 +394,12 @@
         if (url.protocol === 'https:' && REDDIT_HOSTS.includes(url.hostname)) return { tab: active, url };
       }
       const redditTabs = await tabsApi.query({
-        url: ['https://www.reddit.com/*', 'https://reddit.com/*', 'https://sh.reddit.com/*', 'https://new.reddit.com/*']
+        url: [
+          'https://www.reddit.com/*',
+          'https://reddit.com/*',
+          'https://sh.reddit.com/*',
+          'https://new.reddit.com/*'
+        ]
       });
       for (const tab of redditTabs || []) {
         if (!tab?.id || !tab.url) continue;
@@ -364,7 +414,9 @@
 
   async function fetchRemoteSubSuggestions(query) {
     const gen = ++subSuggestGen;
-    const cleanQ = String(query || '').trim().replace(/^\/?r\//i, '');
+    const cleanQ = String(query || '')
+      .trim()
+      .replace(/^\/?r\//i, '');
     subSearching = cleanQ.length >= 2;
     if (subStatusEl) {
       subStatusEl.textContent = subSearching ? 'Searching Reddit…' : '';
@@ -374,7 +426,10 @@
     if (!active || !tabsApi?.sendMessage) {
       if (gen === subSuggestGen) {
         subSearching = false;
-        if (subStatusEl) { subStatusEl.textContent = ''; subStatusEl.hidden = true; }
+        if (subStatusEl) {
+          subStatusEl.textContent = '';
+          subStatusEl.hidden = true;
+        }
       }
       return;
     }
@@ -387,21 +442,27 @@
       if (gen !== subSuggestGen) return;
       const list = Array.isArray(res?.items) ? res.items : Array.isArray(res?.entries) ? res.entries : [];
       if (res?.ok && list.length) {
-        remoteSuggestions = list.map(item => ({
-          name: item?.name || item?.key || '',
-          icon: item?.icon || '',
-          matched: item?.matched === true || cleanQ.length >= 2
-        })).filter(it => it.name);
+        remoteSuggestions = list
+          .map((item) => ({
+            name: item?.name || item?.key || '',
+            icon: item?.icon || '',
+            matched: item?.matched === true || cleanQ.length >= 2
+          }))
+          .filter((it) => it.name);
         for (const item of remoteSuggestions) {
           if (item.icon) iconCache.set(item.name.toLowerCase(), item.icon);
         }
       } else if (cleanQ.length >= 2) {
         remoteSuggestions = [];
       }
-    } catch {} finally {
+    } catch {
+    } finally {
       if (gen === subSuggestGen) {
         subSearching = false;
-        if (subStatusEl) { subStatusEl.textContent = ''; subStatusEl.hidden = true; }
+        if (subStatusEl) {
+          subStatusEl.textContent = '';
+          subStatusEl.hidden = true;
+        }
         if (subMenuOpen) renderSubOptions();
       }
     }
@@ -420,13 +481,17 @@
       const prev = merged.get(clean);
       merged.set(clean, {
         name: clean,
-        display: String(name || '').trim().replace(/^\/?r\//i, '') || clean,
+        display:
+          String(name || '')
+            .trim()
+            .replace(/^\/?r\//i, '') || clean,
         icon: icon || prev?.icon || iconCache.get(clean) || ''
       });
     };
 
     for (const s of selectedSubs) addCandidate(s);
-    for (const item of remoteSuggestions) addCandidate(item?.name || item?.key, item?.icon || '', { matched: item?.matched === true });
+    for (const item of remoteSuggestions)
+      addCandidate(item?.name || item?.key, item?.icon || '', { matched: item?.matched === true });
     for (const s of knownLocalSubs()) addCandidate(s);
     const exactTyped = cleanSubName(rawQuery);
     if (exactTyped && !merged.has(exactTyped)) addCandidate(exactTyped, '', { matched: true });
@@ -452,7 +517,7 @@
       return glyph;
     };
 
-    const nodes = list.map(entry => {
+    const nodes = list.map((entry) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'mute-sub-option';
@@ -519,7 +584,7 @@
       subSuggestTimer = setTimeout(() => fetchRemoteSubSuggestions(q), 150);
     });
 
-    subSearchInput.addEventListener('keydown', e => {
+    subSearchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -540,7 +605,7 @@
       }
     });
 
-    subListEl.addEventListener('keydown', e => {
+    subListEl.addEventListener('keydown', (e) => {
       const opts = [...subListEl.querySelectorAll('.mute-sub-option')];
       const idx = opts.indexOf(document.activeElement);
       if (e.key === 'Escape') {
@@ -572,17 +637,21 @@
       fetchRemoteSubSuggestions(subSearchInput.value.trim().replace(/^\/?r\//i, ''));
     });
 
-    document.addEventListener('click', e => {
+    document.addEventListener('click', (e) => {
       if (subMenuOpen && !subsMenuEl.contains(e.target) && !subsPickerBtn.contains(e.target)) {
         closeSubMenu(false);
       }
     });
-    document.addEventListener('keydown', e => {
+    document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && subMenuOpen) closeSubMenu(true);
     });
-    document.addEventListener('scroll', e => {
-      if (subMenuOpen && !subsMenuEl.contains(e.target)) closeSubMenu(false);
-    }, true);
+    document.addEventListener(
+      'scroll',
+      (e) => {
+        if (subMenuOpen && !subsMenuEl.contains(e.target)) closeSubMenu(false);
+      },
+      true
+    );
   }
 
   function syncFormVisibility() {
@@ -592,10 +661,14 @@
     if (keywordFieldsEl) keywordFieldsEl.hidden = !isTextKind;
     if (patternEl) {
       patternEl.hidden = isSubKind;
-      patternEl.placeholder = kind === 'user' ? 'Username (without u/)'
-        : kind === 'domain' ? 'Domain, e.g. example.com'
-        : kind === 'flair' ? 'Flair text or /regex/'
-        : 'Word, phrase, or /regex/';
+      patternEl.placeholder =
+        kind === 'user'
+          ? 'Username (without u/)'
+          : kind === 'domain'
+            ? 'Domain, e.g. example.com'
+            : kind === 'flair'
+              ? 'Flair text or /regex/'
+              : 'Word, phrase, or /regex/';
     }
     if (scopeView) {
       scopeView.trigger.hidden = isSubKind;
@@ -625,7 +698,7 @@
   let editingExpiresAt = 0;
   function setExpiry(expiresAt) {
     editingExpiresAt = expiresAt > 0 ? expiresAt : 0;
-    const keep = expiryView?.options.find(o => o.dataset.value === 'keep');
+    const keep = expiryView?.options.find((o) => o.dataset.value === 'keep');
     if (keep) keep.hidden = !editingExpiresAt;
     expiryView?.setValue(editingExpiresAt ? 'keep' : 'never', { silent: true });
   }
@@ -636,11 +709,14 @@
     modeView?.setValue(rule.matchMode || 'word', { silent: true });
     scopeView?.setValue(rule.scope || 'everywhere', { silent: true });
     setExpiry(rule.expiresAt);
-    if (patternEl) patternEl.value = rule.kind === 'subreddit' ? '' : (rule.pattern || '');
+    if (patternEl) patternEl.value = rule.kind === 'subreddit' ? '' : rule.pattern || '';
     if (unlessEl) unlessEl.value = rule.unless || '';
-    selectedSubs = rule.kind === 'subreddit'
-      ? (cleanSubName(rule.pattern) ? [cleanSubName(rule.pattern)] : [])
-      : [...(rule.subreddits || [])];
+    selectedSubs =
+      rule.kind === 'subreddit'
+        ? cleanSubName(rule.pattern)
+          ? [cleanSubName(rule.pattern)]
+          : []
+        : [...(rule.subreddits || [])];
     setSelectedTargets(rule.targets);
     if (addBtn) addBtn.textContent = 'Save';
     if (cancelBtn) cancelBtn.hidden = false;
@@ -653,17 +729,21 @@
   function ruleSummary(rule) {
     const parts = [];
     if (rule.kind === 'keyword' || rule.kind === 'flair') {
-      parts.push(rule.matchMode === 'word' ? 'whole word' : rule.matchMode === 'regex' ? 'regex' : 'contains');
+      parts.push(
+        rule.matchMode === 'word' ? 'whole word' : rule.matchMode === 'regex' ? 'regex' : 'contains'
+      );
     } else {
       parts.push(rule.kind === 'subreddit' ? 'community' : rule.kind);
     }
     if (rule.kind === 'keyword' && rule.targets?.length) {
       const labels = { title: 'titles', comment: 'comments', body: 'post text' };
-      parts.push(rule.targets.map(t => labels[t] || t).join(' + '));
+      parts.push(rule.targets.map((t) => labels[t] || t).join(' + '));
     }
     if (rule.unless) parts.push(`unless “${rule.unless}”`);
-    if (rule.scope === 'onlyOn' && rule.subreddits?.length) parts.push(`only r/${rule.subreddits.join(', r/')}`);
-    if (rule.scope === 'everywhereBut' && rule.subreddits?.length) parts.push(`except r/${rule.subreddits.join(', r/')}`);
+    if (rule.scope === 'onlyOn' && rule.subreddits?.length)
+      parts.push(`only r/${rule.subreddits.join(', r/')}`);
+    if (rule.scope === 'everywhereBut' && rule.subreddits?.length)
+      parts.push(`except r/${rule.subreddits.join(', r/')}`);
     if (rule.expiresAt > 0) {
       const remHrs = Math.max(1, Math.round((rule.expiresAt - Date.now()) / 3600000));
       parts.push(remHrs >= 24 ? `${Math.round(remHrs / 24)}d left` : `${remHrs}h left`);
@@ -674,7 +754,7 @@
   function renderRules() {
     if (!listEl) return;
     const rules = currentStore.rules || [];
-    const activeCount = rules.filter(r => r.enabled).length;
+    const activeCount = rules.filter((r) => r.enabled).length;
     if (badgeEl) {
       badgeEl.textContent = String(activeCount);
       badgeEl.hidden = activeCount === 0;
@@ -688,7 +768,7 @@
       return;
     }
 
-    const items = rules.map(rule => {
+    const items = rules.map((rule) => {
       const li = document.createElement('li');
       li.className = 'mute-rule-item';
       li.dataset.enabled = String(rule.enabled);
@@ -756,7 +836,7 @@
       return li;
     });
     listEl.replaceChildren(...items);
-    loadIcons(rules.filter(rule => rule.kind === 'subreddit').map(rule => rule.pattern));
+    loadIcons(rules.filter((rule) => rule.kind === 'subreddit').map((rule) => rule.pattern));
   }
 
   let ready;
@@ -771,12 +851,15 @@
     return false;
   }
 
-  const open=()=>ready ||= loadRules().then(loaded=>{if(!loaded)ready=null;});
+  const open = () =>
+    (ready ||= loadRules().then((loaded) => {
+      if (!loaded) ready = null;
+    }));
 
   async function handleSaveRule() {
     const kind = kindView?.value || 'keyword';
     const isSubKind = kind === 'subreddit';
-    const rawPattern = isSubKind ? (selectedSubs[0] || '') : (patternEl?.value?.trim() || '');
+    const rawPattern = isSubKind ? selectedSubs[0] || '' : patternEl?.value?.trim() || '';
     if (isSubKind && !selectedSubs.length) {
       setMuteStatus('Select at least one community to mute.', { error: true });
       subsPickerBtn?.focus();
@@ -799,16 +882,21 @@
     }
 
     const targets = getSelectedTargets();
-    const scope = isSubKind ? 'everywhere' : (scopeView?.value || 'everywhere');
-    const subreddits = isSubKind ? [] : (scope === 'everywhere' ? [] : [...selectedSubs]);
+    const scope = isSubKind ? 'everywhere' : scopeView?.value || 'everywhere';
+    const subreddits = isSubKind ? [] : scope === 'everywhere' ? [] : [...selectedSubs];
     if (!isSubKind && scope !== 'everywhere' && !subreddits.length) {
       setMuteStatus('Select at least one community for this scope.', { error: true });
       subsPickerBtn?.focus();
       return;
     }
 
-    const expPreset = Model.EXPIRY_PRESETS.find(p => p.id === (expiryView?.value || 'never'));
-    const expiresAt = expiryView?.value === 'keep' ? editingExpiresAt : expPreset && expPreset.ms > 0 ? Date.now() + expPreset.ms : 0;
+    const expPreset = Model.EXPIRY_PRESETS.find((p) => p.id === (expiryView?.value || 'never'));
+    const expiresAt =
+      expiryView?.value === 'keep'
+        ? editingExpiresAt
+        : expPreset && expPreset.ms > 0
+          ? Date.now() + expPreset.ms
+          : 0;
 
     if (addBtn) addBtn.disabled = true;
 
@@ -843,7 +931,15 @@
       for (const sub of selectedSubs) {
         const res = await sendMutes({
           action: 'add-rule',
-          rule: { kind: 'subreddit', pattern: sub, matchMode: 'word', targets: ['title', 'comment'], scope: 'everywhere', subreddits: [], expiresAt }
+          rule: {
+            kind: 'subreddit',
+            pattern: sub,
+            matchMode: 'word',
+            targets: ['title', 'comment'],
+            scope: 'everywhere',
+            subreddits: [],
+            expiresAt
+          }
         });
         if (res?.ok && res.store) {
           currentStore = res.store;
@@ -852,7 +948,11 @@
       }
       if (addBtn) addBtn.disabled = false;
       resetForm();
-      setMuteStatus(added ? `Added ${added} community mute rule${added === 1 ? '' : 's'}.` : 'Selected communities are already muted.');
+      setMuteStatus(
+        added
+          ? `Added ${added} community mute rule${added === 1 ? '' : 's'}.`
+          : 'Selected communities are already muted.'
+      );
       return;
     }
 
@@ -885,7 +985,7 @@
     resetForm();
     setMuteStatus('');
   });
-  patternEl?.addEventListener('keydown', e => {
+  patternEl?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       handleSaveRule();
@@ -927,7 +1027,14 @@
       if (active) {
         let opened = false;
         try {
-          opened = (await tabsApi.sendMessage(active.tab.id, { scope: 'rt-mutes-page', action: 'open-manager' }, { frameId: 0 }))?.opened === true;
+          opened =
+            (
+              await tabsApi.sendMessage(
+                active.tab.id,
+                { scope: 'rt-mutes-page', action: 'open-manager' },
+                { frameId: 0 }
+              )
+            )?.opened === true;
         } catch {}
         if (!opened && tabsApi?.update) {
           active.url.hash = 'rt-mutes';
@@ -947,5 +1054,5 @@
 
   initSubPicker();
   syncFormVisibility();
-  if(document.getElementById('mute-rules-drawer')?.dataset.open==='true')open();
+  if (document.getElementById('mute-rules-drawer')?.dataset.open === 'true') open();
 })();

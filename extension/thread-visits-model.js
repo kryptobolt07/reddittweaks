@@ -101,7 +101,9 @@
 
   function normalizeVisitLimit(value) {
     const number = Number(value);
-    return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST ? number : DEFAULT_VISITS_PER_POST;
+    return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST
+      ? number
+      : DEFAULT_VISITS_PER_POST;
   }
 
   function validTimestamp(ms) {
@@ -121,16 +123,25 @@
     // Older builds wrote a fresh lastVisit during rapid revisits but left
     // their visit list unchanged. Recover that timestamp before truncating.
     const rawVisits = Array.isArray(raw.visits) ? raw.visits : [];
-    const visits = [...new Set([...rawVisits, raw.lastVisit].map(validTimestamp).filter(ts => ts && ts >= oldest))]
-      .sort((a, b) => a - b).slice(-normalizeVisitLimit(visitLimit));
+    const visits = [
+      ...new Set([...rawVisits, raw.lastVisit].map(validTimestamp).filter((ts) => ts && ts >= oldest))
+    ]
+      .sort((a, b) => a - b)
+      .slice(-normalizeVisitLimit(visitLimit));
     if (!visits.length) return null;
     return { count: count ?? 0, visits, lastVisit: visits.at(-1) };
   }
 
-  function normalizeLedger(raw, { now = Date.now(), retentionDays = 30, visitLimit = MAX_VISITS_PER_POST } = {}) {
-    const source = raw?.posts && typeof raw.posts === 'object' && !Array.isArray(raw.posts)
-      ? raw.posts
-      : (raw && typeof raw === 'object' && !Array.isArray(raw) && !raw.schema ? raw : {});
+  function normalizeLedger(
+    raw,
+    { now = Date.now(), retentionDays = 30, visitLimit = MAX_VISITS_PER_POST } = {}
+  ) {
+    const source =
+      raw?.posts && typeof raw.posts === 'object' && !Array.isArray(raw.posts)
+        ? raw.posts
+        : raw && typeof raw === 'object' && !Array.isArray(raw) && !raw.schema
+          ? raw
+          : {};
     const cutoff = retentionCutoff(retentionDays, now);
     const pairs = [];
     for (const [k, v] of Object.entries(source)) {
@@ -149,12 +160,29 @@
     return { schema: 1, posts };
   }
 
-  function recordVisit(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST, isPermalink = false } = {}) {
+  function recordVisit(
+    ledger,
+    rawPostId,
+    {
+      count = null,
+      now = Date.now(),
+      retentionDays = 30,
+      visitLimit = DEFAULT_VISITS_PER_POST,
+      isPermalink = false
+    } = {}
+  ) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) {
-      return { ledger: clean, entry: null, previousVisit: 0, previousCount: null, previousVisits: [], changed: false };
+      return {
+        ledger: clean,
+        entry: null,
+        previousVisit: 0,
+        previousCount: null,
+        previousVisits: [],
+        changed: false
+      };
     }
     const existing = clean.posts[id] || null;
     const parsedCount = validCount(count);
@@ -195,14 +223,18 @@
     };
   }
 
-  function markReadNow(ledger, rawPostId, { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}) {
+  function markReadNow(
+    ledger,
+    rawPostId,
+    { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}
+  ) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) return { ledger: clean, entry: null, changed: false };
     const existing = clean.posts[id] || null;
     const parsedCount = validCount(count);
-    const nextCount = parsedCount != null ? parsedCount : (existing ? existing.count : 0);
+    const nextCount = parsedCount != null ? parsedCount : existing ? existing.count : 0;
     const prevVisits = existing ? existing.visits.slice(0, -1) : [];
     const entry = {
       count: nextCount,
@@ -213,13 +245,24 @@
     return { ledger: clean, entry, changed: true };
   }
 
-  function creditSelfReply(ledger, rawPostId, { delta = 1, currentCount = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}) {
+  function creditSelfReply(
+    ledger,
+    rawPostId,
+    {
+      delta = 1,
+      currentCount = null,
+      now = Date.now(),
+      retentionDays = 30,
+      visitLimit = DEFAULT_VISITS_PER_POST
+    } = {}
+  ) {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
     if (!id) return { ledger: clean, entry: null, changed: false };
     const existing = clean.posts[id];
-    const step = Number.isFinite(Number(delta)) && Number(delta) > 0 ? Math.min(20, Math.floor(Number(delta))) : 1;
+    const step =
+      Number.isFinite(Number(delta)) && Number(delta) > 0 ? Math.min(20, Math.floor(Number(delta))) : 1;
     const parsedCount = validCount(currentCount);
     const baseCount = existing ? existing.count : 0;
     const nextCount = parsedCount != null ? Math.max(baseCount + step, parsedCount) : baseCount + step;
@@ -250,11 +293,20 @@
     return Number.isFinite(ms) && ms > 0 ? ms : 0;
   }
 
-  function isCommentUnread(commentCreatedMs, cutoffMs, { author = '', selfUsername = '', skipOwn = true } = {}) {
+  function isCommentUnread(
+    commentCreatedMs,
+    cutoffMs,
+    { author = '', selfUsername = '', skipOwn = true } = {}
+  ) {
     if (!Number.isFinite(cutoffMs) || cutoffMs <= 0) return false;
     if (!Number.isFinite(commentCreatedMs) || commentCreatedMs <= 0) return false;
     if (commentCreatedMs <= cutoffMs) return false;
-    if (skipOwn && author && selfUsername && author.trim().toLowerCase() === selfUsername.trim().toLowerCase()) {
+    if (
+      skipOwn &&
+      author &&
+      selfUsername &&
+      author.trim().toLowerCase() === selfUsername.trim().toLowerCase()
+    ) {
       return false;
     }
     return true;
@@ -298,7 +350,10 @@
 
   function buildHighlightCss(themeName = 'gold', unvisitedThemeName = 'match') {
     const t = Object.hasOwn(THEMES, themeName) ? THEMES[themeName] : THEMES.gold;
-    const u = unvisitedThemeName && unvisitedThemeName !== 'match' && Object.hasOwn(THEMES, unvisitedThemeName) ? THEMES[unvisitedThemeName] : t;
+    const u =
+      unvisitedThemeName && unvisitedThemeName !== 'match' && Object.hasOwn(THEMES, unvisitedThemeName)
+        ? THEMES[unvisitedThemeName]
+        : t;
     return [
       `:root{--rt-unread-bg:${t.lightBg};--rt-unread-border:${t.lightBorder};--rt-unread-badge-bg:${t.lightBadgeBg};--rt-unread-chip-bg:color-mix(in srgb,${t.lightBorder} 30%,var(--color-neutral-background,#fff));--rt-unread-badge-text:${t.lightBadgeText};--rt-unvisited-bg:${u.lightBg};--rt-unvisited-border:${u.lightBorder};}`,
       `:root.theme-dark,html[class*="theme-dark"],html[data-theme="dark"],body.theme-dark{--rt-unread-bg:${t.darkBg};--rt-unread-border:${t.darkBorder};--rt-unread-badge-bg:${t.darkBadgeBg};--rt-unread-chip-bg:color-mix(in srgb,${t.darkBorder} 30%,var(--color-neutral-background,#0e1113));--rt-unread-badge-text:${t.darkBadgeText};--rt-unvisited-bg:${u.darkBg};--rt-unvisited-border:${u.darkBorder};}`,

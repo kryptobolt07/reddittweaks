@@ -2,27 +2,50 @@
 (() => {
   'use strict';
   const mobile = /\b(?:Android|iOS|iPhone|iPad|iPod)\b/i;
-  if (window.top !== window || !(mobile.test(navigator.userAgentData?.platform) || mobile.test(navigator.userAgent))) return;
+  if (
+    window.top !== window ||
+    !(mobile.test(navigator.userAgentData?.platform) || mobile.test(navigator.userAgent))
+  )
+    return;
 
-  const APP_ONLY = 'configured-xpromo-modal > rpl-dialog[dialog-id="configured-xpromo-blocking_xpromo_nsfw_blocking"][blocking], configured-xpromo-modal > rpl-dialog[dialog-id*="unreviewed" i][blocking]';
+  const APP_ONLY =
+    'configured-xpromo-modal > rpl-dialog[dialog-id="configured-xpromo-blocking_xpromo_nsfw_blocking"][blocking], configured-xpromo-modal > rpl-dialog[dialog-id*="unreviewed" i][blocking]';
   const PAGE_FADE = '.configured-xpromo-bottom-sheet';
   const APP_LINK = 'a.app-link[href], a[href*="reddit.onelink.me"]';
   const POST_PROMO = 'xpromo-nsfw-blocking-container';
   const POST_MEDIA = '[slot="post-media-container"]';
   const HIDE_POST_PROMO = 'data-rt-hide-post-app-prompt';
-  const SHEET = 'configured-xpromo-modal rpl-dialog[open], xpromo-bottom-sheet, shreddit-xpromo-bottom-sheet, shreddit-async-loader[bundlename*="xpromo" i], [data-testid*="xpromo" i]';
+  const SHEET =
+    'configured-xpromo-modal rpl-dialog[open], xpromo-bottom-sheet, shreddit-xpromo-bottom-sheet, shreddit-async-loader[bundlename*="xpromo" i], [data-testid*="xpromo" i]';
   const DIALOG = 'rpl-dialog[open], rpl-dialog[blocking], dialog[open], [role="dialog"], [aria-modal="true"]';
   const MEDIA = 'shreddit-blurred-container[reason="nsfw"][blurred], [data-rt-nsfw-media]';
   const CANDIDATE = [APP_ONLY, PAGE_FADE, POST_PROMO, SHEET, DIALOG, MEDIA].join(', ');
   const HEADING = 'h1, h2, h3, h4, [role="heading"], [slot="title"], [slot="heading"]';
-  const TITLE = /^(?:open in (?:the )?(?:reddit )?app|see (?:this post|this community|reddit) in (?:the )?(?:reddit )?app|(?:the )?reddit app|reddit is better in the app)$/i;
+  const TITLE =
+    /^(?:open in (?:the )?(?:reddit )?app|see (?:this post|this community|reddit) in (?:the )?(?:reddit )?app|(?:the )?reddit app|reddit is better in the app)$/i;
   const UNREVIEWED_TITLE = /^unreviewed content$/i;
   const APP = /^(?:open|use|view)(?: (?:in|the))?(?: (?:the )?(?:reddit )?app| reddit)?$/i;
-  const WEB = /^(?:continue|view|stay|open) (?:in|on|with) (?:the |your )?(?:web(?: browser)?|browser|chrome|firefox|reddit\.com)$/i;
+  const WEB =
+    /^(?:continue|view|stay|open) (?:in|on|with) (?:the |your )?(?:web(?: browser)?|browser|chrome|firefox|reddit\.com)$/i;
   const GO_HOME = /^(?:no,?\s*)?(?:take me (?:to )?home|go home)$/i;
   const BROWSER = /^(?:google chrome|chrome|firefox|samsung internet|web browser|browser)$/i;
   const BUTTON = 'button, [role="button"], a[href]';
-  const OBSERVER_ATTRS = ['open', 'blocking', 'dialog-id', 'blurred', 'reason', 'role', 'aria-modal', 'aria-label', 'aria-hidden', 'hidden', 'disabled', 'aria-disabled', 'data-testid', 'bundlename'];
+  const OBSERVER_ATTRS = [
+    'open',
+    'blocking',
+    'dialog-id',
+    'blurred',
+    'reason',
+    'role',
+    'aria-modal',
+    'aria-label',
+    'aria-hidden',
+    'hidden',
+    'disabled',
+    'aria-disabled',
+    'data-testid',
+    'bundlename'
+  ];
   const handled = new WeakSet();
   let observed = new WeakSet();
   const clearedDialogs = new WeakSet();
@@ -36,10 +59,14 @@
   let flushFrame = 0;
 
   const anyEnabled = () => hideMatureOverlay === true || revealNsfwPostMedia === true;
-  const isExtensionUi = node => Boolean(node?.closest?.('[data-rt-ui]') || node?.getRootNode?.()?.host?.closest?.('[data-rt-ui]'));
+  const isExtensionUi = (node) =>
+    Boolean(node?.closest?.('[data-rt-ui]') || node?.getRootNode?.()?.host?.closest?.('[data-rt-ui]'));
 
   function normalized(value) {
-    return (value || '').replace(/[\s\u00a0]+/g, ' ').trim().replace(/[.!?]+$/, '');
+    return (value || '')
+      .replace(/[\s\u00a0]+/g, ' ')
+      .trim()
+      .replace(/[.!?]+$/, '');
   }
 
   function label(node) {
@@ -47,7 +74,7 @@
   }
 
   function visible(node) {
-    if (node.checkVisibility?.({checkVisibilityCSS:true}) === false) return false;
+    if (node.checkVisibility?.({ checkVisibilityCSS: true }) === false) return false;
     for (let element = node; element; element = element.parentElement || element.getRootNode().host) {
       if (element.hidden || element.getAttribute('aria-hidden') === 'true' || element.inert) return false;
       if (element.localName === 'dialog' && !element.open) return false;
@@ -58,14 +85,20 @@
 
   function browserRow(action) {
     const row = action.closest('li, [role="listitem"]') || action.parentElement;
-    return [...row?.querySelectorAll('[aria-label], span, p, strong, img[alt]') || []].some(node =>
-      node !== action && !action.contains(node) && BROWSER.test(node.getAttribute('alt') || label(node)));
+    return [...(row?.querySelectorAll('[aria-label], span, p, strong, img[alt]') || [])].some(
+      (node) =>
+        node !== action && !action.contains(node) && BROWSER.test(node.getAttribute('alt') || label(node))
+    );
   }
 
   function safeAction(action) {
     if (action.disabled || action.getAttribute('aria-disabled') === 'true' || !visible(action)) return false;
     if (!action.matches('a[href]')) return true;
-    return action.href === location.href && (!action.target || action.target === '_self') && !action.hasAttribute('download');
+    return (
+      action.href === location.href &&
+      (!action.target || action.target === '_self') &&
+      !action.hasAttribute('download')
+    );
   }
 
   function isOpenedPost(node) {
@@ -74,7 +107,10 @@
   }
 
   function updatePostPromotion(promo) {
-    const hide = hideMatureOverlay === true && isOpenedPost(promo) && promo.closest(POST_MEDIA) &&
+    const hide =
+      hideMatureOverlay === true &&
+      isOpenedPost(promo) &&
+      promo.closest(POST_MEDIA) &&
       promo.querySelector('shreddit-blurred-container[reason="nsfw"] > [slot="revealed"]');
     promo.toggleAttribute(HIDE_POST_PROMO, Boolean(hide));
     if (!hide) return;
@@ -98,29 +134,39 @@
     if (root.querySelector('style[' + HIDE_POST_PROMO + ']')) return;
     const style = document.createElement('style');
     style.setAttribute(HIDE_POST_PROMO, '');
-    style.textContent = ':host([' + HIDE_POST_PROMO + ']) .prompt:has(slot[name="view-in-app-button"]) { display:none!important; }';
+    style.textContent =
+      ':host([' +
+      HIDE_POST_PROMO +
+      ']) .prompt:has(slot[name="view-in-app-button"]) { display:none!important; }';
     root.append(style);
   }
 
   function visibleSheet() {
-    return [...document.querySelectorAll('rpl-dialog[open], dialog[open], rpl-bottom-sheet[open], shreddit-sheet[open], faceplate-modal[open], [data-rt-modal-open], [aria-modal="true"]')]
-      .some(node => {
-        const style = getComputedStyle(node);
-        return style.display !== 'none' && style.visibility !== 'hidden';
-      });
+    return [
+      ...document.querySelectorAll(
+        'rpl-dialog[open], dialog[open], rpl-bottom-sheet[open], shreddit-sheet[open], faceplate-modal[open], [data-rt-modal-open], [aria-modal="true"]'
+      )
+    ].some((node) => {
+      const style = getComputedStyle(node);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
   }
 
   function removePromo(node) {
     node.remove();
-    if (document.body.classList.contains('rpl-scroll-lock') && !visibleSheet()) document.body.classList.remove('rpl-scroll-lock');
+    if (document.body.classList.contains('rpl-scroll-lock') && !visibleSheet())
+      document.body.classList.remove('rpl-scroll-lock');
   }
 
   function revealPostMedia(gate) {
     const promo = gate.parentElement;
     if (promo?.matches(POST_PROMO)) updatePostPromotion(promo);
-    if (!revealNsfwPostMedia || !isOpenedPost(gate) || !gate.closest(POST_MEDIA + ', [slot="text-body"]')) return;
+    if (!revealNsfwPostMedia || !isOpenedPost(gate) || !gate.closest(POST_MEDIA + ', [slot="text-body"]'))
+      return;
     if (gate.shadowRoot) observe(gate.shadowRoot);
-    const button = gate.matches('shreddit-blurred-container') ? gate.shadowRoot?.querySelector('button') : gate.querySelector('.rt-sensitive-reveal');
+    const button = gate.matches('shreddit-blurred-container')
+      ? gate.shadowRoot?.querySelector('button')
+      : gate.querySelector('.rt-sensitive-reveal');
     if (!button || handled.has(button) || button.form || !safeAction(button)) return;
     // Reddit can reapply the blur during hydration and render a fresh control.
     handled.add(button);
@@ -154,32 +200,49 @@
       for (const tpl of root.querySelectorAll('template')) if (tpl.content) allRoots.push(tpl.content);
     }
     const title = normalized(dialog.getAttribute('aria-label'));
-    const allHeadings = allRoots.flatMap(root => [...root.querySelectorAll(HEADING)]);
-    const allButtons = allRoots.flatMap(root => [...root.querySelectorAll(BUTTON)]);
-    const isUnreviewed = UNREVIEWED_TITLE.test(title) || allHeadings.some(node => UNREVIEWED_TITLE.test(label(node)));
-    if (isUnreviewed &&
-      allButtons.some(button => APP.test(label(button)) && !WEB.test(label(button))) &&
-      !allButtons.some(button => WEB.test(label(button))) &&
-      (dialog.hasAttribute('blocking') || allButtons.some(button => GO_HOME.test(label(button))) || allRoots.some(root => root.querySelector(APP_LINK)))) {
+    const allHeadings = allRoots.flatMap((root) => [...root.querySelectorAll(HEADING)]);
+    const allButtons = allRoots.flatMap((root) => [...root.querySelectorAll(BUTTON)]);
+    const isUnreviewed =
+      UNREVIEWED_TITLE.test(title) || allHeadings.some((node) => UNREVIEWED_TITLE.test(label(node)));
+    if (
+      isUnreviewed &&
+      allButtons.some((button) => APP.test(label(button)) && !WEB.test(label(button))) &&
+      !allButtons.some((button) => WEB.test(label(button))) &&
+      (dialog.hasAttribute('blocking') ||
+        allButtons.some((button) => GO_HOME.test(label(button))) ||
+        allRoots.some((root) => root.querySelector(APP_LINK)))
+    ) {
       handled.add(dialog);
-      const owner = dialog.closest('configured-xpromo-modal') ||
-        (dialog.parentElement?.matches('shreddit-async-loader[bundlename*="xpromo" i]') ? dialog.parentElement : dialog);
+      const owner =
+        dialog.closest('configured-xpromo-modal') ||
+        (dialog.parentElement?.matches('shreddit-async-loader[bundlename*="xpromo" i]')
+          ? dialog.parentElement
+          : dialog);
       removePromo(owner);
       return;
     }
-    const headings = roots.flatMap(root => [...root.querySelectorAll(HEADING)]);
-    const isPromoTitle = TITLE.test(title) || headings.some(node => TITLE.test(label(node)));
+    const headings = roots.flatMap((root) => [...root.querySelectorAll(HEADING)]);
+    const isPromoTitle = TITLE.test(title) || headings.some((node) => TITLE.test(label(node)));
     if (!isPromoTitle) {
       // Cache non-promo dialogs (e.g. search modal) once hydrated and visible so typing does not re-scan them.
-      if (!isUnreviewed && visible(dialog) && (allHeadings.length || allButtons.length || roots.some(root => root.querySelector('input, textarea, form')))) {
+      if (
+        !isUnreviewed &&
+        visible(dialog) &&
+        (allHeadings.length ||
+          allButtons.length ||
+          roots.some((root) => root.querySelector('input, textarea, form')))
+      ) {
         clearedDialogs.add(dialog);
       }
       return;
     }
-    const buttons = roots.flatMap(root => [...root.querySelectorAll(BUTTON)]);
-    if (!buttons.some(button => APP.test(label(button)) && !WEB.test(label(button)))) return;
-    const browser = buttons.find(button => safeAction(button) &&
-      (WEB.test(label(button)) || (/^continue$/i.test(label(button)) && browserRow(button))));
+    const buttons = roots.flatMap((root) => [...root.querySelectorAll(BUTTON)]);
+    if (!buttons.some((button) => APP.test(label(button)) && !WEB.test(label(button)))) return;
+    const browser = buttons.find(
+      (button) =>
+        safeAction(button) &&
+        (WEB.test(label(button)) || (/^continue$/i.test(label(button)) && browserRow(button)))
+    );
     if (!browser || handled.has(browser) || !visible(dialog)) return;
     handled.add(dialog);
     handled.add(browser);
@@ -226,11 +289,12 @@
     pendingScans.clear();
   }
 
-  const observer = new MutationObserver(records => {
+  const observer = new MutationObserver((records) => {
     if (!anyEnabled()) return;
     let queued = false;
     for (const record of records) {
-      const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      const target =
+        record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
       if (target && isExtensionUi(target)) continue;
       const root = record.target.getRootNode();
       const dialog = target?.closest(CANDIDATE) || root.host?.closest?.(CANDIDATE);
@@ -254,7 +318,12 @@
   function observe(root) {
     if (!anyEnabled() || observed.has(root)) return;
     observed.add(root);
-    observer.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:OBSERVER_ATTRS});
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: OBSERVER_ATTRS
+    });
     if (root === document) observingDoc = true;
     scan(root);
   }
@@ -270,7 +339,9 @@
     }
   }
 
-  window.addEventListener('pageshow', () => { if (anyEnabled()) scan(document); });
+  window.addEventListener('pageshow', () => {
+    if (anyEnabled()) scan(document);
+  });
   const revealCurrentPost = () => {
     if (revealNsfwPostMedia) for (const gate of document.querySelectorAll(MEDIA)) inspect(gate);
   };
@@ -296,7 +367,10 @@
     syncObserver();
     if (changed) {
       if (enabled && wasObserving) {
-        for (const dialog of document.querySelectorAll(APP_ONLY + ', ' + PAGE_FADE + ', ' + SHEET + ', ' + DIALOG)) inspect(dialog);
+        for (const dialog of document.querySelectorAll(
+          APP_ONLY + ', ' + PAGE_FADE + ', ' + SHEET + ', ' + DIALOG
+        ))
+          inspect(dialog);
       }
       for (const promo of document.querySelectorAll(POST_PROMO)) updatePostPromotion(promo);
     }
@@ -304,7 +378,7 @@
   }
   const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
   if (globalThis.RTCore?.settings) {
-    globalThis.RTCore.settings.subscribe(settings => applyPreferences(settings));
+    globalThis.RTCore.settings.subscribe((settings) => applyPreferences(settings));
     return;
   }
   if (!runtime?.id) return;
@@ -314,8 +388,17 @@
     }
   });
   // The worker owns local storage. Reuse the document-start settings request when present.
-  Promise.resolve().then(() => globalThis.RTProfileNoticeGuard?.settings ||
-    (globalThis.RTCore?.settings.getResponse() || runtime.sendMessage({scope:'rt-posts', action:'get-settings'}))).then(response => {
-    if (hideMatureOverlay === undefined && response?.ok) applyPreferences(response.settings);
-  }, () => {});
+  Promise.resolve()
+    .then(
+      () =>
+        globalThis.RTProfileNoticeGuard?.settings ||
+        globalThis.RTCore?.settings.getResponse() ||
+        runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' })
+    )
+    .then(
+      (response) => {
+        if (hideMatureOverlay === undefined && response?.ok) applyPreferences(response.settings);
+      },
+      () => {}
+    );
 })();

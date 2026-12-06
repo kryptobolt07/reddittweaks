@@ -4,69 +4,161 @@
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTRecentPosts) return;
-  const M = globalThis.RTPostModel, SHOWN = 5, OURS = '[data-rt-ui="recent-post"]', OUR_UI = '[data-rt-ui="recent-post"], [data-rt-ui="recent-rule"]';
-  const ownerOK = value => /^t2_[a-z0-9]{1,13}$/i.test(value || '');
-  const signedIn = doc => {
-    const app = doc.querySelector('shreddit-app'), owner = app?.getAttribute('logged-in-user-id') || '';
+  const M = globalThis.RTPostModel,
+    SHOWN = 5,
+    OURS = '[data-rt-ui="recent-post"]',
+    OUR_UI = '[data-rt-ui="recent-post"], [data-rt-ui="recent-rule"]';
+  const ownerOK = (value) => /^t2_[a-z0-9]{1,13}$/i.test(value || '');
+  const signedIn = (doc) => {
+    const app = doc.querySelector('shreddit-app'),
+      owner = app?.getAttribute('logged-in-user-id') || '';
     return app?.getAttribute('user-logged-in') === 'true' && ownerOK(owner) ? owner.toLowerCase() : '';
   };
-  const idsOf = el => { try { return JSON.parse(el.getAttribute('recent-post-ids') || '[]').filter(id => /^t3_[a-z0-9]{1,10}$/i.test(id)).slice(0, 30).map(id => id.toLowerCase()); } catch { return []; } };
-  const slotOf = el => [...el.children].find(node => node.getAttribute('slot') === 'posts') || null;
-  const rowsOf = slot => [...slot.children].filter(node => node.localName !== 'hr' && !node.matches(OURS) && node.querySelector('[post-id]'));
-  const idOf = row => (row.querySelector('[post-id]')?.getAttribute('post-id') || '').toLowerCase();
+  const idsOf = (el) => {
+    try {
+      return JSON.parse(el.getAttribute('recent-post-ids') || '[]')
+        .filter((id) => /^t3_[a-z0-9]{1,10}$/i.test(id))
+        .slice(0, 30)
+        .map((id) => id.toLowerCase());
+    } catch {
+      return [];
+    }
+  };
+  const slotOf = (el) => [...el.children].find((node) => node.getAttribute('slot') === 'posts') || null;
+  const rowsOf = (slot) =>
+    [...slot.children].filter(
+      (node) => node.localName !== 'hr' && !node.matches(OURS) && node.querySelector('[post-id]')
+    );
+  const idOf = (row) => (row.querySelector('[post-id]')?.getAttribute('post-id') || '').toLowerCase();
 
   // Reddit's elements are parsed, never constructed (contract F7); text and addresses are set, never parsed.
-  const TEMPLATE = '<div class="mx-md" data-rt-ui="recent-post"><div class="flex text-neutral-content text-12"><div class="flex flex-col grow min-w-0 me-sm"><div class="flex items-center min-w-0">' +
+  const TEMPLATE =
+    '<div class="mx-md" data-rt-ui="recent-post"><div class="flex text-neutral-content text-12"><div class="flex flex-col grow min-w-0 me-sm"><div class="flex items-center min-w-0">' +
     '<a data-rt-community class="inline-flex overflow-hidden items-center text-secondary-plain hover:text-secondary-plain text-label-2 relative a text-caption-1 no-visited hover:underline cursor-pointer min-w-0"><div class="flex shrink-0 w-lg h-lg rounded-full overflow-hidden bg-secondary-background" data-rt-icon></div><div class="ms-xs truncate" data-rt-name></div></a>' +
     '<span class="px-2xs text-caption-1 text-neutral-content-weak" aria-hidden="true">•</span><faceplate-timeago format="narrow" class="whitespace-nowrap text-caption-1 text-neutral-content-weak"></faceplate-timeago></div>' +
     '<div class="flex"><a data-rt-post class="flex flex-wrap group text-secondary-plain-weak hover:text-secondary-plain-weak dark:text-secondary-plain-strong dark:hover:text-secondary-plain-strong xs:dark:text-secondary-plain-weak xs:dark:hover:text-secondary-plain-weak a no-visited no-underline hover:no-underline cursor-pointer min-w-0"><div class="flex grow min-w-0 mb-2xs mt-2xs"><div class="flex flex-col gap-2xs grow mt-2xs min-w-0"><h3 class="text-label-1 line-clamp-2 m-0 overflow-hidden group-hover:underline" dir="auto"></h3></div></div></a></div>' +
     '<div class="min-w-full mt-2xs truncate"><div class="text-secondary-plain-weak text-12" data-rt-facts></div></div></div></div></div>';
 
   function build(doc, item) {
-    const parse = html => doc.adoptNode(new (doc.defaultView.DOMParser)().parseFromString(html, 'text/html').body.firstElementChild);
-    const row = parse(TEMPLATE), q = selector => row.querySelector(selector), user = /^u_(.+)$/i.exec(item.subreddit);
+    const parse = (html) =>
+      doc.adoptNode(
+        new doc.defaultView.DOMParser().parseFromString(html, 'text/html').body.firstElementChild
+      );
+    const row = parse(TEMPLATE),
+      q = (selector) => row.querySelector(selector),
+      user = /^u_(.+)$/i.exec(item.subreddit);
     row.dataset.rtPostId = item.fullname;
     const community = q('[data-rt-community]');
     community.href = user ? '/user/' + user[1] + '/' : '/r/' + item.subreddit + '/';
     q('[data-rt-name]').textContent = user ? 'u/' + user[1] : 'r/' + item.subreddit;
-    const paint = icon => { if (typeof icon !== 'string' || !/^https:\/\//.test(icon) || row.querySelector('[data-rt-icon] img')) return; const img = doc.createElement('img'); img.src = icon; img.alt = ''; img.width = 24; img.className = 'mb-0 w-full h-full'; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.addEventListener('error', () => img.remove(), { once: true }); q('[data-rt-icon]').append(img); };
-    const icons = globalThis.RTCommunityIcons, known = icons?.peek?.(item.subreddit);
-    if (known) paint(known); else try { Promise.resolve(icons?.get?.(item.subreddit)).then(paint, () => {}); } catch {}
-    const time = q('faceplate-timeago'); time.setAttribute('ts', new Date(item.created * 1000).toISOString());
+    const paint = (icon) => {
+      if (typeof icon !== 'string' || !/^https:\/\//.test(icon) || row.querySelector('[data-rt-icon] img'))
+        return;
+      const img = doc.createElement('img');
+      img.src = icon;
+      img.alt = '';
+      img.width = 24;
+      img.className = 'mb-0 w-full h-full';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => img.remove(), { once: true });
+      q('[data-rt-icon]').append(img);
+    };
+    const icons = globalThis.RTCommunityIcons,
+      known = icons?.peek?.(item.subreddit);
+    if (known) paint(known);
+    else
+      try {
+        Promise.resolve(icons?.get?.(item.subreddit)).then(paint, () => {});
+      } catch {}
+    const time = q('faceplate-timeago');
+    time.setAttribute('ts', new Date(item.created * 1000).toISOString());
     q('[data-rt-post]').href = item.permalink;
-    const title = q('h3'); title.textContent = item.title; title.title = item.title;
-    const facts = q('[data-rt-facts]'), tag = doc.createElement('span'); tag.className = 'rt-recent-nsfw'; tag.textContent = 'NSFW'; facts.append(tag);
-    for (const [value, word] of [[item.score, 'upvote'], [item.comments, 'comment']]) {
+    const title = q('h3');
+    title.textContent = item.title;
+    title.title = item.title;
+    const facts = q('[data-rt-facts]'),
+      tag = doc.createElement('span');
+    tag.className = 'rt-recent-nsfw';
+    tag.textContent = 'NSFW';
+    facts.append(tag);
+    for (const [value, word] of [
+      [item.score, 'upvote'],
+      [item.comments, 'comment']
+    ]) {
       if (!Number.isFinite(value)) continue;
-      const dot = doc.createElement('span'); dot.className = 'me-2xs ms-2xs'; dot.setAttribute('aria-hidden', 'true'); dot.textContent = '·';
-      const number = parse('<faceplate-number pretty=""></faceplate-number>'); number.setAttribute('number', String(Math.max(0, value)));
+      const dot = doc.createElement('span');
+      dot.className = 'me-2xs ms-2xs';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.textContent = '·';
+      const number = parse('<faceplate-number pretty=""></faceplate-number>');
+      number.setAttribute('number', String(Math.max(0, value)));
       facts.append(' ', dot, ' ', number, ' ' + word + (value === 1 ? '' : 's'));
     }
     return row;
   }
 
   class Recent {
-    constructor({ doc = document, send = message => Promise.resolve(globalThis.chrome?.runtime?.id ? chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message }) : null).catch(() => null), observe = true } = {}) {
-      this.doc = doc; this.send = send; this.on = false; this.dead = false; this.runs = new WeakMap(); this.stripped = new WeakSet(); this.unsubs = []; this.clearing = null; this.clearTimer = 0;
-      this.onClick = event => this.noticeClear(event);
-      this.onShow = event => { if (event.persisted) this.sync(); };
+    constructor({
+      doc = document,
+      send = (message) =>
+        Promise.resolve(
+          globalThis.chrome?.runtime?.id
+            ? chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message })
+            : null
+        ).catch(() => null),
+      observe = true
+    } = {}) {
+      this.doc = doc;
+      this.send = send;
+      this.on = false;
+      this.dead = false;
+      this.runs = new WeakMap();
+      this.stripped = new WeakSet();
+      this.unsubs = [];
+      this.clearing = null;
+      this.clearTimer = 0;
+      this.onClick = (event) => this.noticeClear(event);
+      this.onShow = (event) => {
+        if (event.persisted) this.sync();
+      };
       this.observe = observe;
     }
     configure(settings) {
-      const next = M.normalizeSettings(settings || {}), on = next.postDiscovery && next.historyNsfw && next.historyNsfwRecent;
+      const next = M.normalizeSettings(settings || {}),
+        on = next.postDiscovery && next.historyNsfw && next.historyNsfwRecent;
       if (on === this.on || this.dead) return;
       this.on = on;
-      if (!on) { this.stop(); return; }
+      if (!on) {
+        this.stop();
+        return;
+      }
       this.doc.addEventListener('click', this.onClick, true);
       this.doc.defaultView.addEventListener('pageshow', this.onShow);
       // Reddit draws the list again with each page and after changes to it.
-      if (this.observe && globalThis.RTCore?.observer) this.unsubs.push(globalThis.RTCore.observer.subscribe(({ added, removed }) => {
-        if (added.some(node => node.localName === 'recent-posts' || node.querySelector?.('recent-posts') || node.closest?.('recent-posts') && !node.closest(OUR_UI)) || removed.some(node => !this.stripped.has(node) && (node.matches?.(OURS) || node.querySelector?.(OURS)))) this.sync();
-        if (this.clearing) this.checkCleared();
-      }));
+      if (this.observe && globalThis.RTCore?.observer)
+        this.unsubs.push(
+          globalThis.RTCore.observer.subscribe(({ added, removed }) => {
+            if (
+              added.some(
+                (node) =>
+                  node.localName === 'recent-posts' ||
+                  node.querySelector?.('recent-posts') ||
+                  (node.closest?.('recent-posts') && !node.closest(OUR_UI))
+              ) ||
+              removed.some(
+                (node) => !this.stripped.has(node) && (node.matches?.(OURS) || node.querySelector?.(OURS))
+              )
+            )
+              this.sync();
+            if (this.clearing) this.checkCleared();
+          })
+        );
       this.sync();
     }
-    sync() { if (this.on && !this.dead) for (const el of this.doc.querySelectorAll('recent-posts')) this.render(el); }
+    sync() {
+      if (this.on && !this.dead) for (const el of this.doc.querySelectorAll('recent-posts')) this.render(el);
+    }
     strip(el) {
       for (const row of el.querySelectorAll(OURS)) {
         this.stripped.add(row);
@@ -76,50 +168,99 @@
       for (const rule of el.querySelectorAll('hr[data-rt-ui="recent-rule"]')) rule.remove();
     }
     async render(el) {
-      const owner = signedIn(this.doc), slot = slotOf(el);
+      const owner = signedIn(this.doc),
+        slot = slotOf(el);
       // The list says whose it is: another account's, or a signed-out page's, gets nothing.
-      if (!owner || (el.getAttribute('user-id') || '').toLowerCase() !== owner || !slot || !rowsOf(slot).length) { this.strip(el); return; }
-      const run = {}; this.runs.set(el, run);
+      if (
+        !owner ||
+        (el.getAttribute('user-id') || '').toLowerCase() !== owner ||
+        !slot ||
+        !rowsOf(slot).length
+      ) {
+        this.strip(el);
+        return;
+      }
+      const run = {};
+      this.runs.set(el, run);
       const ids = idsOf(el).length ? idsOf(el) : rowsOf(slot).map(idOf);
       const result = await this.send({ action: 'recent', owner, ids, count: SHOWN });
-      if (this.dead || !this.on || this.runs.get(el) !== run || !el.isConnected || signedIn(this.doc) !== owner) return;
-      const now = slotOf(el), rows = now ? rowsOf(now) : [], natives = new Set(rows.map(idOf));
-      const items = (result?.ok && Array.isArray(result.items) ? result.items : []).filter(item => !natives.has(item.fullname)).slice(0, SHOWN);
+      if (
+        this.dead ||
+        !this.on ||
+        this.runs.get(el) !== run ||
+        !el.isConnected ||
+        signedIn(this.doc) !== owner
+      )
+        return;
+      const now = slotOf(el),
+        rows = now ? rowsOf(now) : [],
+        natives = new Set(rows.map(idOf));
+      const items = (result?.ok && Array.isArray(result.items) ? result.items : [])
+        .filter((item) => !natives.has(item.fullname))
+        .slice(0, SHOWN);
       const want = rows.length ? this.place(rows, items, result?.opened || {}, result?.since || 0) : [];
-      const have = [...(now?.children || [])].filter(node => node.matches(OURS));
+      const have = [...(now?.children || [])].filter((node) => node.matches(OURS));
       // Nothing changed: what is on screen stays as it is.
-      if (have.length === want.length && have.every((node, i) => node.dataset.rtPostId === want[i].item.fullname && this.nextRow(node) === want[i].before)) return;
+      if (
+        have.length === want.length &&
+        have.every(
+          (node, i) =>
+            node.dataset.rtPostId === want[i].item.fullname && this.nextRow(node) === want[i].before
+        )
+      )
+        return;
       this.strip(el);
       for (const { item, before } of want) {
-        const row = build(this.doc, item), rule = this.doc.createElement('hr');
-        rule.className = 'w-100 my-sm border-neutral-border-weak'; rule.dataset.rtUi = 'recent-rule';
-        if (before) before.before(row, rule); else now.append(rule, row);
+        const row = build(this.doc, item),
+          rule = this.doc.createElement('hr');
+        rule.className = 'w-100 my-sm border-neutral-border-weak';
+        rule.dataset.rtUi = 'recent-rule';
+        if (before) before.before(row, rule);
+        else now.append(rule, row);
       }
     }
-    nextRow(node) { for (let next = node.nextElementSibling; next; next = next.nextElementSibling) if (next.localName !== 'hr' && !next.matches(OURS)) return next; return null; }
+    nextRow(node) {
+      for (let next = node.nextElementSibling; next; next = next.nextElementSibling)
+        if (next.localName !== 'hr' && !next.matches(OURS)) return next;
+      return null;
+    }
     // Below every row known to have been opened later. Reddit gives no times: a row opened before this browser session
     // has none, so a post opened during the session goes above those, and one from before it below them.
     place(rows, items, opened, since) {
-      const at = row => opened[idOf(row)];
-      return items.map(item => {
+      const at = (row) => opened[idOf(row)];
+      return items.map((item) => {
         let index = item.viewedAt >= since ? 0 : rows.length;
-        rows.forEach((row, i) => { const time = at(row); if (time >= item.viewedAt) index = Math.max(index, i + 1); });
-        if (item.viewedAt < since) { const older = rows.findIndex(row => at(row) < item.viewedAt); if (older >= 0) index = Math.min(index, older); }
+        rows.forEach((row, i) => {
+          const time = at(row);
+          if (time >= item.viewedAt) index = Math.max(index, i + 1);
+        });
+        if (item.viewedAt < since) {
+          const older = rows.findIndex((row) => at(row) < item.viewedAt);
+          if (older >= 0) index = Math.min(index, older);
+        }
         return { item, before: rows[index] || null };
       });
     }
     // Reddit's Clear empties its list: ours go with it, and stay away until opened again. They stay in History.
     noticeClear(event) {
-      const path = event.composedPath(), el = path.find(node => node?.localName === 'recent-posts');
-      if (!el || !path.some(node => node?.localName === 'button' && node.getRootNode() === el.shadowRoot)) return;
+      const path = event.composedPath(),
+        el = path.find((node) => node?.localName === 'recent-posts');
+      if (!el || !path.some((node) => node?.localName === 'button' && node.getRootNode() === el.shadowRoot))
+        return;
       this.clearing = { el, owner: signedIn(this.doc), path: location.pathname, until: Date.now() + 15000 };
       clearTimeout(this.clearTimer);
-      this.clearTimer = setTimeout(() => { this.clearTimer = 0; this.checkCleared(); }, 600);
+      this.clearTimer = setTimeout(() => {
+        this.clearTimer = 0;
+        this.checkCleared();
+      }, 600);
     }
     checkCleared() {
       const c = this.clearing;
       if (!c) return;
-      if (Date.now() > c.until || location.pathname !== c.path) { this.clearing = null; return; }
+      if (Date.now() > c.until || location.pathname !== c.path) {
+        this.clearing = null;
+        return;
+      }
       const slot = slotOf(c.el);
       if (c.el.isConnected && slot && rowsOf(slot).length) return;
       this.clearing = null;
@@ -135,13 +276,22 @@
       this.clearing = null;
       clearTimeout(this.clearTimer);
       this.clearTimer = 0;
-      for (const el of this.doc.querySelectorAll('recent-posts')) { this.runs.delete(el); this.strip(el); }
+      for (const el of this.doc.querySelectorAll('recent-posts')) {
+        this.runs.delete(el);
+        this.strip(el);
+      }
     }
-    destroy() { this.dead = true; this.on = false; this.stop(); }
+    destroy() {
+      this.dead = true;
+      this.on = false;
+      this.stop();
+    }
   }
   globalThis.RTRecentPosts = Object.freeze({ Recent });
   if (!globalThis.__rtRecentPostsTest && globalThis.RTCore?.settings) {
     const recent = new Recent();
-    globalThis.RTCore.settings.subscribe((settings, meta) => { if (settings && !meta?.sync || meta?.source === 'worker') recent.configure(settings); });
+    globalThis.RTCore.settings.subscribe((settings, meta) => {
+      if ((settings && !meta?.sync) || meta?.source === 'worker') recent.configure(settings);
+    });
   }
 })();

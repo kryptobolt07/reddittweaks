@@ -3,51 +3,103 @@
    prompt is answered, and access can also change in the browser's own settings. Needs embed-player-hosts.js. */
 (() => {
   'use strict';
-  const Hosts=globalThis.RTEmbedHosts,api=chrome,WANT='rt-access-want-v1',WANT_MS=120000;
+  const Hosts = globalThis.RTEmbedHosts,
+    api = chrome,
+    WANT = 'rt-access-want-v1',
+    WANT_MS = 120000;
   // Settings that wait for access. Only these can be turned on this way.
-  const WANTS={visualSearch:['https://infini.wtf/*','https://video.infini.wtf/*','https://i.redd.it/*','https://preview.redd.it/*','https://cf.preview.redd.it/*','https://external-preview.redd.it/*','https://i.ytimg.com/*']};
+  const WANTS = {
+    visualSearch: [
+      'https://infini.wtf/*',
+      'https://video.infini.wtf/*',
+      'https://i.redd.it/*',
+      'https://preview.redd.it/*',
+      'https://cf.preview.redd.it/*',
+      'https://external-preview.redd.it/*',
+      'https://i.ytimg.com/*'
+    ]
+  };
   // One at a time: overlapping changes would register and unregister the same scripts. Null: unknown, change nothing.
-  let work=Promise.resolve(),cached=null;
-  function sync(){
-    if(cached)return cached;
-    const task=work.then(()=>Hosts.sync(api)).catch(()=>null);
-    work=task;
-    cached=task;
-    task.then(result=>{if(!result && cached===task)cached=null;});
+  let work = Promise.resolve(),
+    cached = null;
+  function sync() {
+    if (cached) return cached;
+    const task = work.then(() => Hosts.sync(api)).catch(() => null);
+    work = task;
+    cached = task;
+    task.then((result) => {
+      if (!result && cached === task) cached = null;
+    });
     return task;
   }
-  function refresh(){
-    cached=null;
+  function refresh() {
+    cached = null;
     return sync();
   }
-  async function tellPages(access){
-    if(!access)return;
-    let tabs=[];try{tabs=await api.tabs?.query?.({url:['https://*.reddit.com/*','https://reddit.com/*']}) || [];}catch{}
-    for(const tab of tabs)if(Number.isInteger(tab.id))Promise.resolve(api.tabs.sendMessage(tab.id,{scope:'rt-embed-direct',action:'changed',...access},{frameId:0})).catch(()=>{});
+  async function tellPages(access) {
+    if (!access) return;
+    let tabs = [];
+    try {
+      tabs = (await api.tabs?.query?.({ url: ['https://*.reddit.com/*', 'https://reddit.com/*'] })) || [];
+    } catch {}
+    for (const tab of tabs)
+      if (Number.isInteger(tab.id))
+        Promise.resolve(
+          api.tabs.sendMessage(
+            tab.id,
+            { scope: 'rt-embed-direct', action: 'changed', ...access },
+            { frameId: 0 }
+          )
+        ).catch(() => {});
   }
-  const embed=changed=>(changed?.origins || []).some(origin=>Hosts.allOrigins.includes(origin) || origin==='<all_urls>' || /^\*:\/\/|:\/\/\*/.test(origin));
-  const changed=what=>embed(what)?refresh().then(tellPages):Promise.resolve();
+  const embed = (changed) =>
+    (changed?.origins || []).some(
+      (origin) =>
+        Hosts.allOrigins.includes(origin) || origin === '<all_urls>' || /^\*:\/\/|:\/\/\*/.test(origin)
+    );
+  const changed = (what) => (embed(what) ? refresh().then(tellPages) : Promise.resolve());
 
-  async function finishWant(){
-    const want=(await api.storage.session.get(WANT))[WANT],origins=Object.hasOwn(WANTS,want?.setting || '')?WANTS[want.setting]:null;
-    if(!origins || !(Date.now()-want.at<WANT_MS) || !await api.permissions.contains({origins}))return false;
+  async function finishWant() {
+    const want = (await api.storage.session.get(WANT))[WANT],
+      origins = Object.hasOwn(WANTS, want?.setting || '') ? WANTS[want.setting] : null;
+    if (!origins || !(Date.now() - want.at < WANT_MS) || !(await api.permissions.contains({ origins })))
+      return false;
     await api.storage.session.remove(WANT);
-    const key='rt-settings-v1',saved=(await api.storage.local.get(key))[key] || {};
-    if(saved[want.setting]!==true)await api.storage.local.set({[key]:{...saved,[want.setting]:true}});
+    const key = 'rt-settings-v1',
+      saved = (await api.storage.local.get(key))[key] || {};
+    if (saved[want.setting] !== true)
+      await api.storage.local.set({ [key]: { ...saved, [want.setting]: true } });
     return true;
   }
-  const fromOwnPage=sender=>sender?.id===api.runtime.id && String(sender.url || '').startsWith(api.runtime.getURL?.('') || '\u0000');
-  api.runtime.onMessage.addListener((message,sender,respond)=>{
-    if(message?.scope!=='rt-access')return;
-    if(!fromOwnPage(sender)){respond({ok:false});return;}
-    const done=()=>respond({ok:true}),failed=()=>respond({ok:false});
-    if(message.action==='sync')refresh().then(access=>respond(access?{ok:true,...access}:{ok:false}));
-    else if(message.action==='want' && Object.hasOwn(WANTS,message.setting || ''))api.storage.session.set({[WANT]:{setting:message.setting,at:Date.now()}}).then(finishWant).then(done,failed);
-    else if(message.action==='cancel')api.storage.session.remove(WANT).then(done,failed);
-    else{failed();return;}
+  const fromOwnPage = (sender) =>
+    sender?.id === api.runtime.id &&
+    String(sender.url || '').startsWith(api.runtime.getURL?.('') || '\u0000');
+  api.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.scope !== 'rt-access') return;
+    if (!fromOwnPage(sender)) {
+      respond({ ok: false });
+      return;
+    }
+    const done = () => respond({ ok: true }),
+      failed = () => respond({ ok: false });
+    if (message.action === 'sync')
+      refresh().then((access) => respond(access ? { ok: true, ...access } : { ok: false }));
+    else if (message.action === 'want' && Object.hasOwn(WANTS, message.setting || ''))
+      api.storage.session
+        .set({ [WANT]: { setting: message.setting, at: Date.now() } })
+        .then(finishWant)
+        .then(done, failed);
+    else if (message.action === 'cancel') api.storage.session.remove(WANT).then(done, failed);
+    else {
+      failed();
+      return;
+    }
     return true;
   });
-  api.permissions?.onAdded?.addListener(what=>{changed(what);finishWant().catch(()=>{});});
+  api.permissions?.onAdded?.addListener((what) => {
+    changed(what);
+    finishWant().catch(() => {});
+  });
   api.permissions?.onRemoved?.addListener(changed);
   // Chrome drops dynamic scripts when an unpacked extension reloads. Access that is still granted restores them.
   api.runtime.onInstalled?.addListener(refresh);
@@ -55,25 +107,55 @@
 
   // A Reddit page asks what it may control: {core, origins}. A page expects a frame to drive itself only where its
   // provider is granted.
-  api.runtime.onMessage.addListener((message,sender,respond)=>{
-    if(message?.scope!=='rt-embed-direct')return;
-    let origin='';try{origin=new URL(sender.url).origin;}catch{}
-    if(sender.id!==api.runtime.id || sender.frameId!==0 || !Hosts.redditOrigins.includes(origin)){respond(false);return;}
+  api.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.scope !== 'rt-embed-direct') return;
+    let origin = '';
+    try {
+      origin = new URL(sender.url).origin;
+    } catch {}
+    if (sender.id !== api.runtime.id || sender.frameId !== 0 || !Hosts.redditOrigins.includes(origin)) {
+      respond(false);
+      return;
+    }
     sync().then(respond);
     return true;
   });
   // A player's frame script asks whether it may act: inside Reddit, and only while its own site is granted.
-  api.runtime.onMessage.addListener((message,sender,respond)=>{
-    if(message?.scope!=='rt-embed-player')return;
-    let origin='';try{origin=new URL(sender.tab?.url).origin;}catch{}
-    const player=Hosts.playerOrigin(sender.url);
-    if(sender.id!==api.runtime.id || !(sender.frameId>0) || !player || !Hosts.redditOrigins.includes(origin)){respond({authorized:false,holdFeed:false});return;}
-    Promise.resolve(api.permissions?.contains?api.permissions.contains({origins:[player+'/*']}):false).then(async granted=>{
-      if(!granted)return {authorized:false,holdFeed:false};
-      const settings=await (globalThis.RTWorkerSettings?.get() ||
-        Promise.resolve(api.storage?.local?.get?.('rt-settings-v1')).then(stored=>globalThis.RTPostModel?.normalizeSettings?.(stored?.['rt-settings-v1']))).catch(()=>null);
-      return {authorized:true,holdFeed:Boolean(settings && (settings.embedStart!=='default' || settings.videoDirectOpen==='paused'))};
-    }).then(respond,()=>respond({authorized:false,holdFeed:false}));
+  api.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.scope !== 'rt-embed-player') return;
+    let origin = '';
+    try {
+      origin = new URL(sender.tab?.url).origin;
+    } catch {}
+    const player = Hosts.playerOrigin(sender.url);
+    if (
+      sender.id !== api.runtime.id ||
+      !(sender.frameId > 0) ||
+      !player ||
+      !Hosts.redditOrigins.includes(origin)
+    ) {
+      respond({ authorized: false, holdFeed: false });
+      return;
+    }
+    Promise.resolve(
+      api.permissions?.contains ? api.permissions.contains({ origins: [player + '/*'] }) : false
+    )
+      .then(async (granted) => {
+        if (!granted) return { authorized: false, holdFeed: false };
+        const settings = await (
+          globalThis.RTWorkerSettings?.get() ||
+          Promise.resolve(api.storage?.local?.get?.('rt-settings-v1')).then((stored) =>
+            globalThis.RTPostModel?.normalizeSettings?.(stored?.['rt-settings-v1'])
+          )
+        ).catch(() => null);
+        return {
+          authorized: true,
+          holdFeed: Boolean(
+            settings && (settings.embedStart !== 'default' || settings.videoDirectOpen === 'paused')
+          )
+        };
+      })
+      .then(respond, () => respond({ authorized: false, holdFeed: false }));
     return true;
   });
 })();

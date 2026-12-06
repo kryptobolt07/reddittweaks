@@ -8,12 +8,17 @@
   if (window.top !== window || globalThis.RTPageScrollbar || !globalThis.RTCore) return;
   const ATTR = 'data-rt-page-scrollbar';
   // Feeds, posts, profiles and search. Chat, settings and sign-in pages lay themselves out to the window.
-  const PAGES = /^\/(?:$|(?:r|u|user|search|best|hot|new|top|rising|controversial|popular|all|explore|news)(?:\/|$))/i;
+  const PAGES =
+    /^\/(?:$|(?:r|u|user|search|best|hot|new|top|rising|controversial|popular|all|explore|news)(?:\/|$))/i;
   let wanted = true;
   const sync = () => document.documentElement?.toggleAttribute(ATTR, wanted && PAGES.test(location.pathname));
   // Off with every feature that replaces a page's content: then Reddit's page is left as the browser has it.
-  const apply = settings => {
-    wanted = !settings || settings.postDiscovery !== false || settings.feedControls !== false || settings.visualSearch === true;
+  const apply = (settings) => {
+    wanted =
+      !settings ||
+      settings.postDiscovery !== false ||
+      settings.feedControls !== false ||
+      settings.visualSearch === true;
     sync();
   };
   sync();

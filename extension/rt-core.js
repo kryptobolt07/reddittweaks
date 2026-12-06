@@ -6,29 +6,131 @@
 
   const BOOT_KEY = 'rt-boot-cfg-v1';
   const BOOT_SETTING_KEYS = new Set([
-    'postDiscovery', 'feedControls', 'blockedProfiles', 'blockedAuthors', 'signedOutSearch', 'signedOutOverview', 'signedOutComments', 'archiveDiscovery',
-    'restoreDeletedContent', 'subredditArchive', 'subredditArchiveAutomatic',
-    'visualSearch', 'visualSearchPostMenu', 'visualClick', 'visualSearchMediaButton', 'visualNsfw', 'reverseImageSearch', 'reverseEntry', 'reverseCopyFrame', 'reverseGoogle', 'reverseBing', 'reverseYandex', 'reverseTineye', 'reverseSaucenao', 'reverseTracemoe', 'reverseCopyseeker', 'reverseAscii2d', 'reverseIqdb', 'reverseAnimetrace', 'reverseImgops', 'reverseFotoforensics',
-    'cleanShareLinks', 'stopAutoTranslation', 'cardTextSelect',
-    'commentThreadlines', 'commentThreadlinesCvd', 'commentJump', 'commentJumpSide',
-    'backToTop', 'backForwardLoadingBar', 'collapseAutoMod', 'collapseChildComments', 'autoLoadMoreComments', 'betterComposer',
-    'unreadComments', 'unreadFeedBadge', 'unreadDimVisited', 'unreadUnvisitedTheme', 'unreadDefaultMode', 'unreadTheme', 'unreadSkipOwn', 'unreadTrackPrivate', 'unreadRetentionDays', 'unreadVisitLimit',
-    'unreadBadgeHome', 'unreadBadgeSubreddits', 'unreadBadgeProfiles', 'unreadBadgeSearch', 'unreadMarkHome', 'unreadMarkSubreddits', 'unreadMarkProfiles', 'unreadMarkSearch', 'muteHome', 'muteSubreddits', 'muteProfiles', 'muteSearch', 'muteComments',
-    'contentMuting', 'muteCommentAction', 'muteCommentReplies', 'muteShowPeek', 'muteHidePostBody', 'muteSelection',
-    'modUnapprovedFilter', 'raffles', 'downloadMedia', 'ownRemoval', 'removalNotifications', 'removalNotify',
-    'removalCheckRecent', 'removalCheckOlder', 'removalFollowUps', 'removalCheckBrowsing',
-    'removalCheckOnOpen', 'removalCheckOnScroll', 'removalShowCardStatus',
-    'historyLimit', 'historyNsfw', 'historyNsfwTab', 'historyNsfwRecent',
-    'smoothFeeds', 'smoothHome', 'smoothSubreddits', 'smoothProfiles', 'smoothSearch', 'smoothComments',
-    'hideMatureOverlay', 'revealNsfwPostMedia', 'chatSearch', 'fasterChatSync',
-    'navHome', 'navFeeds', 'navCommunity', 'navPost', 'navProfile', 'navSearch',
-    'videoStart', 'embedStart', 'gifStart', 'mediaClickAction', 'clickAudio', 'embedBlockLinks',
-    'singleVideo', 'volumeMemory', 'videoScrollAway', 'videoOpenPost', 'cardClickAudio',
-    'videoDirectOpen', 'holdFor2x', 'loopPolicy', 'streamQuality'
+    'postDiscovery',
+    'feedControls',
+    'blockedProfiles',
+    'blockedAuthors',
+    'signedOutSearch',
+    'signedOutOverview',
+    'signedOutComments',
+    'archiveDiscovery',
+    'restoreDeletedContent',
+    'subredditArchive',
+    'subredditArchiveAutomatic',
+    'visualSearch',
+    'visualSearchPostMenu',
+    'visualClick',
+    'visualSearchMediaButton',
+    'visualNsfw',
+    'reverseImageSearch',
+    'reverseEntry',
+    'reverseCopyFrame',
+    'reverseGoogle',
+    'reverseBing',
+    'reverseYandex',
+    'reverseTineye',
+    'reverseSaucenao',
+    'reverseTracemoe',
+    'reverseCopyseeker',
+    'reverseAscii2d',
+    'reverseIqdb',
+    'reverseAnimetrace',
+    'reverseImgops',
+    'reverseFotoforensics',
+    'cleanShareLinks',
+    'stopAutoTranslation',
+    'cardTextSelect',
+    'commentThreadlines',
+    'commentThreadlinesCvd',
+    'commentJump',
+    'commentJumpSide',
+    'backToTop',
+    'backForwardLoadingBar',
+    'collapseAutoMod',
+    'collapseChildComments',
+    'autoLoadMoreComments',
+    'betterComposer',
+    'unreadComments',
+    'unreadFeedBadge',
+    'unreadDimVisited',
+    'unreadUnvisitedTheme',
+    'unreadDefaultMode',
+    'unreadTheme',
+    'unreadSkipOwn',
+    'unreadTrackPrivate',
+    'unreadRetentionDays',
+    'unreadVisitLimit',
+    'unreadBadgeHome',
+    'unreadBadgeSubreddits',
+    'unreadBadgeProfiles',
+    'unreadBadgeSearch',
+    'unreadMarkHome',
+    'unreadMarkSubreddits',
+    'unreadMarkProfiles',
+    'unreadMarkSearch',
+    'muteHome',
+    'muteSubreddits',
+    'muteProfiles',
+    'muteSearch',
+    'muteComments',
+    'contentMuting',
+    'muteCommentAction',
+    'muteCommentReplies',
+    'muteShowPeek',
+    'muteHidePostBody',
+    'muteSelection',
+    'modUnapprovedFilter',
+    'raffles',
+    'downloadMedia',
+    'ownRemoval',
+    'removalNotifications',
+    'removalNotify',
+    'removalCheckRecent',
+    'removalCheckOlder',
+    'removalFollowUps',
+    'removalCheckBrowsing',
+    'removalCheckOnOpen',
+    'removalCheckOnScroll',
+    'removalShowCardStatus',
+    'historyLimit',
+    'historyNsfw',
+    'historyNsfwTab',
+    'historyNsfwRecent',
+    'smoothFeeds',
+    'smoothHome',
+    'smoothSubreddits',
+    'smoothProfiles',
+    'smoothSearch',
+    'smoothComments',
+    'hideMatureOverlay',
+    'revealNsfwPostMedia',
+    'chatSearch',
+    'fasterChatSync',
+    'navHome',
+    'navFeeds',
+    'navCommunity',
+    'navPost',
+    'navProfile',
+    'navSearch',
+    'videoStart',
+    'embedStart',
+    'gifStart',
+    'mediaClickAction',
+    'clickAudio',
+    'embedBlockLinks',
+    'singleVideo',
+    'volumeMemory',
+    'videoScrollAway',
+    'videoOpenPost',
+    'cardClickAudio',
+    'videoDirectOpen',
+    'holdFor2x',
+    'loopPolicy',
+    'streamQuality'
   ]);
 
   const api = () => globalThis.browser || globalThis.chrome;
-  const raf = callback => (globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16)))(callback);
+  const raf = (callback) => (globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 16)))(callback);
 
   function allowlistedPrimitives(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -37,7 +139,11 @@
     for (const key of Object.keys(raw)) {
       if (!BOOT_SETTING_KEYS.has(key)) continue;
       const value = raw[key];
-      if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 40)) {
+      if (
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value)) ||
+        (typeof value === 'string' && value.length <= 40)
+      ) {
         out[key] = value;
         count++;
       }
@@ -77,11 +183,22 @@
     if (left === right) return true;
     if (!left) return false;
     const keys = Object.keys(right);
-    return keys.length === Object.keys(left).length && keys.every(key => {
-      if (!Object.hasOwn(left, key)) return false;
-      const a = left[key], b = right[key];
-      return a === b || (a && b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
-    });
+    return (
+      keys.length === Object.keys(left).length &&
+      keys.every((key) => {
+        if (!Object.hasOwn(left, key)) return false;
+        const a = left[key],
+          b = right[key];
+        return (
+          a === b ||
+          (a &&
+            b &&
+            typeof a === 'object' &&
+            typeof b === 'object' &&
+            JSON.stringify(a) === JSON.stringify(b))
+        );
+      })
+    );
   }
 
   function applyIncomingSettings(next, meta) {
@@ -92,7 +209,9 @@
     writeSync(next);
     if (next.backForwardLoadingBar === false) clearTraverseBar();
     for (const listener of [...settingsListeners]) {
-      try { listener(next, meta); } catch {}
+      try {
+        listener(next, meta);
+      } catch {}
     }
   }
 
@@ -131,21 +250,28 @@
     } catch {
       return Promise.resolve({ ok: false, settings: null });
     }
-    settingsPromise = req.then(response => {
-      if (response?.ok && response.settings && typeof response.settings === 'object') {
-        workerLoaded = true;
-        if (settingsRevision === initialRev) {
-          currentSettings = response.settings;
-          writeSync(currentSettings);
-        }
-        return { ...response, settings: currentSettings };
-      }
-      return { ok: Boolean(currentSettings), settings: currentSettings };
-    }, () => ({ ok: Boolean(currentSettings), settings: currentSettings })).finally(() => { settingsPromise = null; });
+    settingsPromise = req
+      .then(
+        (response) => {
+          if (response?.ok && response.settings && typeof response.settings === 'object') {
+            workerLoaded = true;
+            if (settingsRevision === initialRev) {
+              currentSettings = response.settings;
+              writeSync(currentSettings);
+            }
+            return { ...response, settings: currentSettings };
+          }
+          return { ok: Boolean(currentSettings), settings: currentSettings };
+        },
+        () => ({ ok: Boolean(currentSettings), settings: currentSettings })
+      )
+      .finally(() => {
+        settingsPromise = null;
+      });
     return settingsPromise;
   }
 
-  const getSettings = () => getResponse().then(res => (res?.ok ? res.settings : null));
+  const getSettings = () => getResponse().then((res) => (res?.ok ? res.settings : null));
 
   function subscribeSettings(fn) {
     if (typeof fn !== 'function') return () => {};
@@ -156,27 +282,37 @@
 
     if (currentSettings) {
       deliveredSync = true;
-      try { fn(currentSettings, { sync: true, source: workerLoaded ? 'worker' : 'cache' }); } catch {}
+      try {
+        fn(currentSettings, { sync: true, source: workerLoaded ? 'worker' : 'cache' });
+      } catch {}
     } else {
       const mirrored = readSync();
       if (mirrored) {
         deliveredSync = true;
-        try { fn(mirrored, { sync: true, source: 'mirror' }); } catch {}
+        try {
+          fn(mirrored, { sync: true, source: 'mirror' });
+        } catch {}
       }
     }
 
     if (!currentSettings) {
-      getSettings().then(resolved => {
+      getSettings().then((resolved) => {
         if (!settingsListeners.has(fn) || settingsRevision !== subRev) return;
         if (resolved) {
-          try { fn(resolved, { sync: false, source: 'worker' }); } catch {}
+          try {
+            fn(resolved, { sync: false, source: 'worker' });
+          } catch {}
         } else if (!deliveredSync) {
-          try { fn(null, { sync: false, source: 'worker' }); } catch {}
+          try {
+            fn(null, { sync: false, source: 'worker' });
+          } catch {}
         }
       });
     }
 
-    return () => { settingsListeners.delete(fn); };
+    return () => {
+      settingsListeners.delete(fn);
+    };
   }
 
   const settings = Object.freeze({
@@ -196,7 +332,7 @@
   let hiddenFlush = 0;
 
   function flushObserver() {
-    if(flushFrame)(globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
+    if (flushFrame) (globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
     flushFrame = 0;
     clearTimeout(hiddenFlush);
     hiddenFlush = 0;
@@ -208,21 +344,26 @@
     pendingRemoved.clear();
 
     if (routeSubscribers.size && location.href !== lastHref) notifyRoute({ navType: 'mutation' });
-    if (navBar && !navBar.outgoing?.deref()?.isConnected && added.some(node =>
-      node.matches?.(NAV_SURFACE) || node.querySelector?.(NAV_SURFACE))) {
+    if (
+      navBar &&
+      !navBar.outgoing?.deref()?.isConnected &&
+      added.some((node) => node.matches?.(NAV_SURFACE) || node.querySelector?.(NAV_SURFACE))
+    ) {
       finishTraverseBar();
     }
     if (!added.length && !removed.length) return;
     const batch = { added, removed };
     for (const fn of [...observerSubscribers]) {
-      try { fn(batch); } catch {}
+      try {
+        fn(batch);
+      } catch {}
     }
   }
 
   function ensureRootObserver() {
     if (rootObserver || typeof MutationObserver !== 'function') return;
     const target = document;
-    rootObserver = new MutationObserver(records => {
+    rootObserver = new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (node.nodeType === 1) {
@@ -250,7 +391,7 @@
     }
     pendingAdded.clear();
     pendingRemoved.clear();
-    if(flushFrame)(globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
+    if (flushFrame) (globalThis.cancelAnimationFrame || clearTimeout)(flushFrame);
     flushFrame = 0;
     clearTimeout(hiddenFlush);
     hiddenFlush = 0;
@@ -269,18 +410,22 @@
   function watchSelector(selector, { onAdd, onRemove, existing = true } = {}) {
     if (typeof selector !== 'string' || !selector) return () => {};
     const seen = new WeakSet();
-    const visitAdd = el => {
+    const visitAdd = (el) => {
       if (!el?.isConnected || seen.has(el)) return;
       seen.add(el);
       if (typeof onAdd === 'function') {
-        try { onAdd(el); } catch {}
+        try {
+          onAdd(el);
+        } catch {}
       }
     };
-    const visitRemove = el => {
+    const visitRemove = (el) => {
       if (!seen.has(el)) return;
       seen.delete(el);
       if (typeof onRemove === 'function') {
-        try { onRemove(el); } catch {}
+        try {
+          onRemove(el);
+        } catch {}
       }
     };
     if (existing && document.querySelectorAll) {
@@ -313,7 +458,8 @@
   let lastHref = location.href;
   let routeEventsBound = false;
   let navBar = null;
-  const NAV_UNITS = 'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
+  const NAV_UNITS =
+    'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
   const NAV_SURFACE = 'main, shreddit-feed, ' + NAV_UNITS;
   // Reddit's navigation-indicator waits 150 ms before it animates, then sweeps for 15 s and
   // slides up over 250 ms. A route that settles inside the delay never shows the bar.
@@ -353,8 +499,10 @@
       }
       return;
     }
-    const outgoing = document.querySelector(`main :is(${NAV_UNITS})`) ||
-      document.querySelector('main shreddit-feed') || document.querySelector(NAV_UNITS);
+    const outgoing =
+      document.querySelector(`main :is(${NAV_UNITS})`) ||
+      document.querySelector('main shreddit-feed') ||
+      document.querySelector(NAV_UNITS);
     clearTraverseBar();
     const element = document.createElement('div');
     element.className = 'rt-nav-progress is-animating';
@@ -363,9 +511,15 @@
     element.setAttribute('aria-label', 'Loading page');
     document.documentElement.append(element);
     navBar = {
-      element, destination, awaiting, started: performance.now(),
+      element,
+      destination,
+      awaiting,
+      started: performance.now(),
       outgoing: outgoing ? new WeakRef(outgoing) : null,
-      finishTimer: 0, capTimer: awaiting ? setTimeout(clearTraverseBar, NAV_INTENT_MS) : setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
+      finishTimer: 0,
+      capTimer: awaiting
+        ? setTimeout(clearTraverseBar, NAV_INTENT_MS)
+        : setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
     };
   }
 
@@ -396,37 +550,63 @@
   // Reddit takes over a post's navigation, and when its loading ends the browser puts the page at the top. Once the post
   // is drawn the reader can already be scrolling, and with comments still streaming in that reset came seconds later and
   // threw them back to the top. A reset after the reader scrolled is undone.
-  let navPushAt = 0, userAt = 0, userY = 0;
+  let navPushAt = 0,
+    userAt = 0,
+    userY = 0;
   const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
   function showHistoryShortcut(event) {
     const back = event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft');
     const forward = event.key === 'BrowserForward' || (event.altKey && event.key === 'ArrowRight');
-    if ((!back && !forward) || !event.isTrusted || event.defaultPrevented || event.repeat || event.ctrlKey || event.shiftKey || event.metaKey) return;
+    if (
+      (!back && !forward) ||
+      !event.isTrusted ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey
+    )
+      return;
     const nav = window.navigation;
     const entry = nav?.currentEntry;
     if (!entry || !(back ? nav.canGoBack : nav.canGoForward)) return;
-    if (event.composedPath().some(node => node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return;
+    if (
+      event
+        .composedPath()
+        .some((node) =>
+          node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+        )
+    )
+      return;
     const target = nav.entries()[entry.index + (back ? -1 : 1)];
     const destination = target?.sameDocument ? pathAndSearch(target.url) : '';
     if (destination !== pathAndSearch(location.href)) startTraverseBar(destination, true);
   }
-  const onUserInput = event => {
+  const onUserInput = (event) => {
     if (event.type === 'keydown') showHistoryShortcut(event);
     if (!navPushAt) return;
-    if (event.type === 'keydown' && (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))) return;
+    if (
+      event.type === 'keydown' &&
+      (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))
+    )
+      return;
     userAt = performance.now();
   };
-  const onUserScroll = () => { if (navPushAt && performance.now() - userAt < 600) userY = scrollY; };
+  const onUserScroll = () => {
+    if (navPushAt && performance.now() - userAt < 600) userY = scrollY;
+  };
   function keepReaderPlace() {
     if (!navPushAt || userAt < navPushAt || userY < 40) return;
-    const restore = () => { if (scrollY < userY - 30) scrollTo({ top: userY, behavior: 'instant' }); };
+    const restore = () => {
+      if (scrollY < userY - 30) scrollTo({ top: userY, behavior: 'instant' });
+    };
     restore();
     // Where the browser resets after this event, it is in the next frame.
     requestAnimationFrame(restore);
     navPushAt = 0;
   }
 
-  const onNavStart = event => {
+  const onNavStart = (event) => {
     const type = event?.navigationType;
     // Back and Forward restore their own positions: only a new page is looked after.
     navPushAt = type === 'push' || type === 'replace' ? performance.now() : 0;
@@ -438,7 +618,7 @@
       clearTraverseBar();
     }
   };
-  const onNavEvent = event => {
+  const onNavEvent = (event) => {
     const destination = pathAndSearch(location.href);
     if (event?.navigationType === 'traverse' && destination !== pathAndSearch(event.from?.url || lastHref)) {
       startTraverseBar(destination);
@@ -450,21 +630,27 @@
   let settledFor = '';
   const onNavSuccess = () => {
     keepReaderPlace();
-    navPushAt=0;
-    if (window.navigation?.transition?.navigationType === 'traverse' &&
-        navBar?.destination === pathAndSearch(location.href)) finishTraverseBar();
+    navPushAt = 0;
+    if (
+      window.navigation?.transition?.navigationType === 'traverse' &&
+      navBar?.destination === pathAndSearch(location.href)
+    )
+      finishTraverseBar();
     const key = pathAndSearch(location.href);
     if (key === settledFor && location.href === lastHref) return;
     settledFor = key;
     notifyRoute({ force: true, navType: 'settled' });
   };
-  const onNavError = () => { navPushAt = 0; clearTraverseBar(); };
+  const onNavError = () => {
+    navPushAt = 0;
+    clearTraverseBar();
+  };
   const onPopState = () => {
     const destination = pathAndSearch(location.href);
     if (destination !== pathAndSearch(lastHref)) startTraverseBar(destination);
     notifyRoute({ navType: 'traverse' });
   };
-  const onPageShow = event => {
+  const onPageShow = (event) => {
     if (event?.persisted) clearTraverseBar();
     notifyRoute({ force: Boolean(event?.persisted), navType: 'pageshow' });
   };
@@ -488,7 +674,9 @@
       navType
     };
     for (const fn of [...routeSubscribers]) {
-      try { fn(detail); } catch {}
+      try {
+        fn(detail);
+      } catch {}
     }
   }
 
@@ -503,7 +691,8 @@
     window.addEventListener('popstate', onPopState, true);
     window.addEventListener('pagehide', clearTraverseBar);
     window.addEventListener('pageshow', onPageShow);
-    for (const type of ['wheel', 'touchmove', 'keydown']) window.addEventListener(type, onUserInput, { capture: true, passive: true });
+    for (const type of ['wheel', 'touchmove', 'keydown'])
+      window.addEventListener(type, onUserInput, { capture: true, passive: true });
     window.addEventListener('scroll', onUserScroll, { capture: true, passive: true });
     document.addEventListener('reddit:route', onRedditRoute);
   }
@@ -520,7 +709,8 @@
         window?.removeEventListener?.('popstate', onPopState, true);
         window?.removeEventListener?.('pagehide', clearTraverseBar);
         window?.removeEventListener?.('pageshow', onPageShow);
-        for (const type of ['wheel', 'touchmove', 'keydown']) window?.removeEventListener?.(type, onUserInput, { capture: true });
+        for (const type of ['wheel', 'touchmove', 'keydown'])
+          window?.removeEventListener?.(type, onUserInput, { capture: true });
         window?.removeEventListener?.('scroll', onUserScroll, { capture: true });
       }
       if (typeof document !== 'undefined') {
@@ -564,7 +754,7 @@
     if (empty) {
       if (!existing) return null;
       if (existing.type === 'sheet' && Array.isArray(targetDoc.adoptedStyleSheets)) {
-        targetDoc.adoptedStyleSheets = targetDoc.adoptedStyleSheets.filter(s => s !== existing.node);
+        targetDoc.adoptedStyleSheets = targetDoc.adoptedStyleSheets.filter((s) => s !== existing.node);
       } else if (existing.type === 'style') {
         existing.node.remove();
       }
@@ -575,7 +765,10 @@
     if (existing) {
       if (existing.type === 'sheet') {
         existing.node.replaceSync(cssText);
-        if (Array.isArray(targetDoc.adoptedStyleSheets) && !targetDoc.adoptedStyleSheets.includes(existing.node)) {
+        if (
+          Array.isArray(targetDoc.adoptedStyleSheets) &&
+          !targetDoc.adoptedStyleSheets.includes(existing.node)
+        ) {
           targetDoc.adoptedStyleSheets = [...targetDoc.adoptedStyleSheets, existing.node];
         }
         return existing.node;
@@ -585,7 +778,11 @@
     }
 
     try {
-      if (typeof CSSStyleSheet === 'function' && Array.isArray(targetDoc.adoptedStyleSheets) && typeof CSSStyleSheet.prototype?.replaceSync === 'function') {
+      if (
+        typeof CSSStyleSheet === 'function' &&
+        Array.isArray(targetDoc.adoptedStyleSheets) &&
+        typeof CSSStyleSheet.prototype?.replaceSync === 'function'
+      ) {
         const sheet = new CSSStyleSheet();
         sheet.replaceSync(cssText);
         targetDoc.adoptedStyleSheets = [...targetDoc.adoptedStyleSheets, sheet];

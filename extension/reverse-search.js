@@ -12,7 +12,8 @@
   if (!Visual) return;
 
   const { PROVIDERS, publicImage, siteUrl } = globalThis.RTReverseSites;
-  const MENU_ROW_CLS = 'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
+  const MENU_ROW_CLS =
+    'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const make = (tag, cls, text) => {
@@ -23,7 +24,8 @@
   };
   const icon = (name, size) => Filters?.svgIcon?.(name, size) || null;
 
-  const providersFor = settings => PROVIDERS.filter(p => typeof settings?.[p.setting] === 'boolean' ? settings[p.setting] : p.on);
+  const providersFor = (settings) =>
+    PROVIDERS.filter((p) => (typeof settings?.[p.setting] === 'boolean' ? settings[p.setting] : p.on));
 
   // The site's own icon, from the extension's copy: showing the list must not tell any site about it.
   function siteIcon(key) {
@@ -37,11 +39,22 @@
   }
 
   class ReverseSearchController {
-    constructor({ observe = true, openTab = url => { window.open(url, '_blank', 'noopener,noreferrer'); }, send = message => {
-      const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
-      try { return Promise.resolve(runtime.sendMessage({ scope: 'rt-visual-search', ...message })).catch(() => ({ ok: false })); }
-      catch { return Promise.resolve({ ok: false }); }
-    } } = {}) {
+    constructor({
+      observe = true,
+      openTab = (url) => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      },
+      send = (message) => {
+        const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
+        try {
+          return Promise.resolve(runtime.sendMessage({ scope: 'rt-visual-search', ...message })).catch(
+            () => ({ ok: false })
+          );
+        } catch {
+          return Promise.resolve({ ok: false });
+        }
+      }
+    } = {}) {
       this.send = send;
       this.enabled = false;
       this.inMenu = false;
@@ -53,11 +66,13 @@
       this.popup = null;
       this.sheet = null;
       this.frame = 0;
-      this.onMenu = event => this.handleMenu(event);
+      this.onMenu = (event) => this.handleMenu(event);
       this.observe = observe;
       this.watchingMenu = this.watchingLens = this.watchingRoute = false;
       this.dirtyPosts = new Set();
-      this.onRoute = () => { if (this.lens) this.schedule(); };
+      this.onRoute = () => {
+        if (this.lens) this.schedule();
+      };
     }
 
     watch(menu, lens) {
@@ -91,14 +106,17 @@
       this.unsubscribe = globalThis.RTCore?.observer?.subscribe(({ added }) => {
         for (const node of added || []) this.addLensCandidates(node);
       });
-      this.blurObserver ||= new MutationObserver(records => {
+      this.blurObserver ||= new MutationObserver((records) => {
         for (const record of records) {
           if (record.type === 'attributes') this.addLensCandidates(record.target);
           else for (const node of record.addedNodes) this.addLensCandidates(node);
         }
       });
       this.blurObserver.observe(document.documentElement, {
-        attributes: true, attributeFilter: ['blurred', 'post-type'], subtree: true, childList: !this.unsubscribe
+        attributes: true,
+        attributeFilter: ['blurred', 'post-type'],
+        subtree: true,
+        childList: !this.unsubscribe
       });
     }
 
@@ -118,13 +136,22 @@
       this.settings = settings || {};
       this.enabled = this.settings.reverseImageSearch === true && providersFor(this.settings).length > 0;
       // Where the list opens from: the ⋯ menu, the lens, or both.
-      const entry = ['menu', 'lens'].includes(this.settings.reverseEntry) ? this.settings.reverseEntry : 'both';
+      const entry = ['menu', 'lens'].includes(this.settings.reverseEntry)
+        ? this.settings.reverseEntry
+        : 'both';
       this.inMenu = this.enabled && entry !== 'lens';
       this.onLens = this.enabled && entry !== 'menu';
       // Visual search draws the same lens; only one of the two does.
-      this.lens = this.onLens && !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
+      this.lens =
+        this.onLens &&
+        !(this.settings.visualSearch === true && this.settings.visualSearchMediaButton === true);
       if (!this.enabled || (prevInMenu && !this.inMenu) || (prevOnLens && !this.onLens)) this.close(false);
-      if (!this.inMenu) for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) { const slot = item.closest('[slot="devvit-context-actions"]'); item.remove(); if (slot) MenuDOM?.reconcile?.(slot); }
+      if (!this.inMenu)
+        for (const item of document.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) {
+          const slot = item.closest('[slot="devvit-context-actions"]');
+          item.remove();
+          if (slot) MenuDOM?.reconcile?.(slot);
+        }
       this.watch(this.inMenu, this.lens);
       if (this.lens) {
         if (!prevLens) this.schedule();
@@ -166,7 +193,10 @@
     usable(post) {
       const type = String(post.getAttribute('post-type') || '').toLowerCase();
       const slot = post.querySelector('[slot="post-media-container"]');
-      return (Visual.SUPPORTED_POST_TYPES.has(type) || Boolean(slot?.querySelector('shreddit-embed'))) && !post.querySelector('shreddit-blurred-container[blurred]');
+      return (
+        (Visual.SUPPORTED_POST_TYPES.has(type) || Boolean(slot?.querySelector('shreddit-embed'))) &&
+        !post.querySelector('shreddit-blurred-container[blurred]')
+      );
     }
 
     syncLenses(posts = document.querySelectorAll('shreddit-post')) {
@@ -178,7 +208,8 @@
           if (existing) {
             const parent = existing.parentElement;
             existing.remove();
-            if (parent && !parent.querySelector(':scope > .rt-vs-media-lens')) delete parent.dataset.rtLensHost;
+            if (parent && !parent.querySelector(':scope > .rt-vs-media-lens'))
+              delete parent.dataset.rtLensHost;
           }
           continue;
         }
@@ -192,16 +223,26 @@
         btn.title = 'Search with this image';
         btn.setAttribute('aria-label', 'Search with this image');
         btn.append(Visual.lensIcon(18));
-        for (const kind of ['pointerdown', 'mousedown', 'touchstart']) btn.addEventListener(kind, e => e.stopPropagation(), { passive: true });
-        btn.addEventListener('click', e => { e.preventDefault(); e.stopImmediatePropagation(); this.open(post, btn); });
+        for (const kind of ['pointerdown', 'mousedown', 'touchstart'])
+          btn.addEventListener(kind, (e) => e.stopPropagation(), { passive: true });
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.open(post, btn);
+        });
         box.append(btn);
       }
     }
 
     handleMenu(event) {
-      if (!this.inMenu || event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
-      const menu = (event.composedPath?.() || []).find(node => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
-      const post = menu && (menu.closest('shreddit-post') || document.querySelector(`shreddit-post[id="${menu.getAttribute('post-id') || ''}"]`));
+      if (!this.inMenu || (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ')) return;
+      const menu = (event.composedPath?.() || []).find(
+        (node) => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU'
+      );
+      const post =
+        menu &&
+        (menu.closest('shreddit-post') ||
+          document.querySelector(`shreddit-post[id="${menu.getAttribute('post-id') || ''}"]`));
       if (!post || !this.usable(post)) return;
       const inject = () => {
         if (!this.inMenu || !menu.isConnected || !post.isConnected) return;
@@ -214,14 +255,18 @@
           portal.append(slot);
         }
         // On phones every post shares one sheet: a row left from another post would search that post's picture.
-        for (const item of slot.querySelectorAll('[data-rt-ui="reverse-menu-action"]')) if (item.dataset.rtReversePost !== post.id) item.remove();
+        for (const item of slot.querySelectorAll('[data-rt-ui="reverse-menu-action"]'))
+          if (item.dataset.rtReversePost !== post.id) item.remove();
         if (slot.querySelector('[data-rt-ui="reverse-menu-action"]')) return;
         slot.append(this.menuItem(post, menu));
         MenuDOM?.reconcile?.(slot);
       };
       inject();
       clearTimeout(this.menuTimer);
-      this.menuTimer = setTimeout(() => { this.menuTimer = 0; inject(); }, 120);
+      this.menuTimer = setTimeout(() => {
+        this.menuTimer = 0;
+        inject();
+      }, 120);
     }
 
     menuItem(post, menu) {
@@ -242,23 +287,34 @@
       lead.append(box, text);
       row.append(lead);
       li.append(row);
-      const run = event => {
+      const run = (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
         // The menu closes with this press; the choice opens where the ⋯ button is.
         MenuDOM?.closeSubmenu?.(false);
         // After this press is over: during it, Reddit's menu would take the closing press for part of it and stay.
         const at = globalThis.RTPostMenuDOM?.panelRect?.(menu);
-        setTimeout(() => { this.closePostMenu(menu); this.open(post, menu, { at }); }, 0);
+        setTimeout(() => {
+          this.closePostMenu(menu);
+          this.open(post, menu, { at });
+        }, 0);
       };
       row.addEventListener('click', run, true);
-      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') run(e); }, true);
+      row.addEventListener(
+        'keydown',
+        (e) => {
+          if (e.key === 'Enter' || e.key === ' ') run(e);
+        },
+        true
+      );
       return li;
     }
 
     // Reddit's own menu, closed as its button closes it; on phones, its sheet.
     closePostMenu(menu) {
-      const button = [menu, menu.shadowRoot].map(root => root?.querySelector('button[aria-expanded="true"]')).find(Boolean);
+      const button = [menu, menu.shadowRoot]
+        .map((root) => root?.querySelector('button[aria-expanded="true"]'))
+        .find(Boolean);
       const sheet = document.querySelector('#post-overflow-menu-bottom-sheet');
       if (button) button.click();
       else if (sheet) {
@@ -268,51 +324,83 @@
 
     // What this post's picture can be searched with. The frame is the one on screen now, not when the row is pressed.
     choices(post, { visual = false, held = null } = {}) {
-      const media = Visual.extractPostMedia(post), instance = globalThis.RTVisualSearchInstance;
+      const media = Visual.extractPostMedia(post),
+        instance = globalThis.RTVisualSearchInstance;
       const snap = held || Visual.snapshotPost?.(post) || null;
       // A video Reddit plays itself, or an embedded player whose frame the extension can ask for.
       const played = Boolean(snap?.played);
       const canFrame = played && Boolean(Visual.playedVideo(post) || Visual.embedFrame?.(post));
       let resolvedFrame = null;
-      const frame = canFrame ? Visual.captureFrame(post).then(found => (resolvedFrame = found)) : null;
-      const still = media.fallbackImageUrl ? Promise.resolve(media.fallbackImageUrl) : Visual.postStill(media.postId);
-      const canCopy = canFrame && globalThis.ClipboardItem && navigator.clipboard?.write && this.settings.reverseCopyFrame !== 'off';
-      const snapWith = found => Visual.mergeSnap ? Visual.mergeSnap(snap, found) : snap;
+      const frame = canFrame ? Visual.captureFrame(post).then((found) => (resolvedFrame = found)) : null;
+      const still = media.fallbackImageUrl
+        ? Promise.resolve(media.fallbackImageUrl)
+        : Visual.postStill(media.postId);
+      const canCopy =
+        canFrame &&
+        globalThis.ClipboardItem &&
+        navigator.clipboard?.write &&
+        this.settings.reverseCopyFrame !== 'off';
+      const snapWith = (found) => (Visual.mergeSnap ? Visual.mergeSnap(snap, found) : snap);
       const list = [];
       if (instance?.enabled && (visual || this.settings.visualSearch === true)) {
         // The frame's mark is Copy frame's with Visual search's viewfinder and lens on it; the thumbnail keeps the plain lens. Their full
         // names say which to screen readers and on hover.
-        if (canFrame) list.push({ label: 'Visual search', name: 'Visual search: this frame', lens: 'frame', run: async () => {
-          const at = location.href, found = await frame;
-          if (!found?.url) this.say('This frame could not be read, so its thumbnail is searched.');
-          if (location.href === at) instance.searchFromPost(Visual.withFrame(media, found), post, snapWith(found));
-        } });
-        list.push({ label: canFrame ? 'Thumbnail' : 'Visual search', name: canFrame ? 'Visual search: thumbnail' : '', lens: 'lens', run: () => instance.searchFromPost(media, post, snapWith(resolvedFrame)) });
+        if (canFrame)
+          list.push({
+            label: 'Visual search',
+            name: 'Visual search: this frame',
+            lens: 'frame',
+            run: async () => {
+              const at = location.href,
+                found = await frame;
+              if (!found?.url) this.say('This frame could not be read, so its thumbnail is searched.');
+              if (location.href === at)
+                instance.searchFromPost(Visual.withFrame(media, found), post, snapWith(found));
+            }
+          });
+        list.push({
+          label: canFrame ? 'Thumbnail' : 'Visual search',
+          name: canFrame ? 'Visual search: thumbnail' : '',
+          lens: 'lens',
+          run: () => instance.searchFromPost(media, post, snapWith(resolvedFrame))
+        });
       }
       for (const provider of providersFor(this.settings)) {
-        list.push({ label: provider.name, site: provider.key, run: async () => {
-          const go = value => { const url = publicImage(value); if (url) this.openTab(provider.url(url)); else this.fail(); };
-          // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
-          if (media.fallbackImageUrl) go(media.fallbackImageUrl);
-          else still.then(go, () => this.fail());
-        } });
+        list.push({
+          label: provider.name,
+          site: provider.key,
+          run: async () => {
+            const go = (value) => {
+              const url = publicImage(value);
+              if (url) this.openTab(provider.url(url));
+              else this.fail();
+            };
+            // In the press itself when the picture is known, so no browser takes the tab for a pop-up.
+            if (media.fallbackImageUrl) go(media.fallbackImageUrl);
+            else still.then(go, () => this.fail());
+          }
+        });
       }
       if (canCopy) {
-        list.push({ label: 'Copy frame', copy: true, run: async () => {
-          // Start the write in the click. An embed reply or the PNG encoder can outlast the browser's activation.
-          const png = frame.then(found => {
-            if (!found?.url) throw Error('No frame');
-            return toPng(found.url);
-          });
-          // The browser can deny the write before it consumes the image promise.
-          png.catch(() => {});
-          try {
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-            this.say('Frame copied.');
-          } catch {
-            this.say('This frame could not be copied.');
+        list.push({
+          label: 'Copy frame',
+          copy: true,
+          run: async () => {
+            // Start the write in the click. An embed reply or the PNG encoder can outlast the browser's activation.
+            const png = frame.then((found) => {
+              if (!found?.url) throw Error('No frame');
+              return toPng(found.url);
+            });
+            // The browser can deny the write before it consumes the image promise.
+            png.catch(() => {});
+            try {
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+              this.say('Frame copied.');
+            } catch {
+              this.say('This frame could not be copied.');
+            }
           }
-        } });
+        });
       }
       // A frame has no address of its own, so the sites get the thumbnail; the popup says so, not the list.
       return { list, title: played ? 'Search this video' : 'Search this image' };
@@ -321,7 +409,10 @@
     // Returns false when reverse search is off, so the lens goes on to Visual search by itself.
     open(post, anchor, options = {}) {
       if (!this.enabled || !post?.isConnected) return false;
-      if (this.popup?.anchor === anchor) { this.close(true); return true; }
+      if (this.popup?.anchor === anchor) {
+        this.close(true);
+        return true;
+      }
       this.close(false);
       // A played video stops on the frame the list is for, and stays exposed while the list is open.
       const held = Visual.holdFrame?.(post, { keepMenuOpen: true }) || null;
@@ -332,10 +423,15 @@
         if (held) Visual.releaseHold?.(post);
       };
       const { list, title } = this.choices(post, { ...options, held });
-      const lead = item => item.site ? siteIcon(item.site) : item.lens ? Visual.lensIcon(20, item.lens) : icon(item.copy ? 'collection' : 'search', 20);
+      const lead = (item) =>
+        item.site
+          ? siteIcon(item.site)
+          : item.lens
+            ? Visual.lensIcon(20, item.lens)
+            : icon(item.copy ? 'collection' : 'search', 20);
       const href = location.href;
       const gone = () => this.close(false);
-      const unsubscribe = globalThis.RTCore?.routes?.subscribe(detail => {
+      const unsubscribe = globalThis.RTCore?.routes?.subscribe((detail) => {
         if (detail.href !== href || detail.navType === 'traverse' || detail.navType === 'pageshow') gone();
       });
       if (!unsubscribe) {
@@ -366,12 +462,17 @@
           }
         };
         this.sheet = entry;
-        handle = Sheet.open({ title, returnFocus: anchor, onClose: cleanup, build: (body, ui) => {
-          for (const item of list) {
-            const el = ui.row({ label: item.label, icon: lead(item), onSelect: item.run });
-            if (item.name) el?.setAttribute?.('aria-label', item.name);
+        handle = Sheet.open({
+          title,
+          returnFocus: anchor,
+          onClose: cleanup,
+          build: (body, ui) => {
+            for (const item of list) {
+              const el = ui.row({ label: item.label, icon: lead(item), onSelect: item.run });
+              if (item.name) el?.setAttribute?.('aria-label', item.name);
+            }
           }
-        } });
+        });
         return true;
       }
       const menu = make('div', 'rt-inline-menu rt-reverse-menu');
@@ -384,58 +485,96 @@
         const li = make('li', 'rt-inline-menu-item');
         li.setAttribute('role', 'menuitem');
         li.tabIndex = -1;
-        if (item.name) { li.setAttribute('aria-label', item.name); li.title = item.name; }
+        if (item.name) {
+          li.setAttribute('aria-label', item.name);
+          li.title = item.name;
+        }
         const left = make('span', 'rt-reverse-lead');
         const glyph = lead(item);
         if (glyph) left.append(glyph);
         left.append(make('span', 'rt-inline-menu-label', item.label));
         li.append(left);
-        const run = event => { event.preventDefault(); event.stopPropagation(); this.close(false); item.run(); };
+        const run = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.close(false);
+          item.run();
+        };
         li.addEventListener('click', run);
-        li.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') run(e); });
+        li.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') run(e);
+        });
         ul.append(li);
       }
       menu.append(ul);
       document.body.append(menu);
       const place = () => {
-        if (!anchor.isConnected || !post.isConnected) { this.close(false); return; }
-        const w = menu.offsetWidth || 240, h = Math.min(menu.offsetHeight || 240, innerHeight - 16);
+        if (!anchor.isConnected || !post.isConnected) {
+          this.close(false);
+          return;
+        }
+        const w = menu.offsetWidth || 240,
+          h = Math.min(menu.offsetHeight || 240, innerHeight - 16);
         // Opened from Reddit's menu: where that menu stood, as a submenu replacing it.
-        if (options.at && globalThis.RTPostMenuDOM?.placeAt) { globalThis.RTPostMenuDOM.placeAt(menu, options.at, w, h); options.at = null; options.placed = true; return; }
+        if (options.at && globalThis.RTPostMenuDOM?.placeAt) {
+          globalThis.RTPostMenuDOM.placeAt(menu, options.at, w, h);
+          options.at = null;
+          options.placed = true;
+          return;
+        }
         // Reddit's menu closes as the page scrolls; so does the list standing in its place.
-        if (options.placed) { this.close(false); return; }
+        if (options.placed) {
+          this.close(false);
+          return;
+        }
         let box = anchor.getBoundingClientRect();
         if (!box.width) box = post.getBoundingClientRect();
         menu.style.left = Math.max(8, Math.min(box.left, innerWidth - w - 8)) + 'px';
-        menu.style.top = (box.bottom + 4 + h <= innerHeight - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
+        menu.style.top =
+          (box.bottom + 4 + h <= innerHeight - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
       };
       const rows = [...ul.children];
-      const outside = event => {
+      const outside = (event) => {
         const path = event.composedPath?.() || [];
         if (path.includes(menu)) return;
         // ⋯ pressed again: the list closes, and Reddit's menu does not open in its place.
-        if (anchor.localName === 'shreddit-post-overflow-menu' && path.includes(anchor)) { globalThis.RTPostMenuDOM?.swallowPress?.(event, anchor); this.close(false); return; }
+        if (anchor.localName === 'shreddit-post-overflow-menu' && path.includes(anchor)) {
+          globalThis.RTPostMenuDOM?.swallowPress?.(event, anchor);
+          this.close(false);
+          return;
+        }
         if (!path.includes(anchor)) this.close(false);
       };
-      const keys = event => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(true); return; }
+      const keys = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.close(true);
+          return;
+        }
         const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
         if (!step) return;
         event.preventDefault();
         event.stopPropagation();
-        rows[(rows.indexOf(document.activeElement) + step + rows.length) % rows.length]?.focus({ preventScroll: true });
+        rows[(rows.indexOf(document.activeElement) + step + rows.length) % rows.length]?.focus({
+          preventScroll: true
+        });
       };
       document.addEventListener('pointerdown', outside, true);
       menu.addEventListener('keydown', keys);
       window.addEventListener('scroll', place, { passive: true, capture: true });
       window.addEventListener('resize', place);
-      this.popup = { anchor, menu, undo: () => {
-        document.removeEventListener('pointerdown', outside, true);
-        window.removeEventListener('scroll', place, { capture: true });
-        window.removeEventListener('resize', place);
-        cleanupRoute();
-        release();
-      } };
+      this.popup = {
+        anchor,
+        menu,
+        undo: () => {
+          document.removeEventListener('pointerdown', outside, true);
+          window.removeEventListener('scroll', place, { capture: true });
+          window.removeEventListener('resize', place);
+          cleanupRoute();
+          release();
+        }
+      };
       place();
       rows[0]?.focus({ preventScroll: true });
       return true;
@@ -455,7 +594,9 @@
       if (restore && popup.anchor.isConnected) popup.anchor.focus?.({ preventScroll: true });
     }
 
-    fail() { this.say('This post’s picture could not be read.'); }
+    fail() {
+      this.say('This post’s picture could not be read.');
+    }
 
     say(text, ms = 4000) {
       document.querySelector('[data-rt-ui="reverse-toast"]')?.remove();
@@ -478,7 +619,7 @@
         canvas.height = img.naturalHeight;
         try {
           canvas.getContext('2d').drawImage(img, 0, 0);
-          canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('No image')), 'image/png');
+          canvas.toBlob((blob) => (blob ? resolve(blob) : reject(Error('No image'))), 'image/png');
         } catch (error) {
           reject(error);
         }
@@ -490,9 +631,17 @@
 
   let controller = null;
   // active: the list has the ⋯ row, so Visual search's own steps aside. onLens: a lens press opens the list.
-  const api = { active: () => Boolean(controller?.inMenu), onLens: () => Boolean(controller?.onLens), PROVIDERS, publicImage, providersFor, ReverseSearchController, open: (...args) => controller?.open(...args) ?? false };
+  const api = {
+    active: () => Boolean(controller?.inMenu),
+    onLens: () => Boolean(controller?.onLens),
+    PROVIDERS,
+    publicImage,
+    providersFor,
+    ReverseSearchController,
+    open: (...args) => controller?.open(...args) ?? false
+  };
   globalThis.RTReverseSearch = Object.freeze(api);
   if (globalThis.__rtReverseSearchTest) return;
   controller = new ReverseSearchController();
-  globalThis.RTCore?.settings?.subscribe(settings => controller.configure(settings));
+  globalThis.RTCore?.settings?.subscribe((settings) => controller.configure(settings));
 })();

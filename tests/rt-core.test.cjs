@@ -6,19 +6,37 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const coreSource = fs.readFileSync(path.join(__dirname, '../extension/rt-core.js'), 'utf8');
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setupCore(t, { url = 'https://www.reddit.com/', localBoot = null, settingsResponse = { ok: true, settings: { smoothFeeds: true, commentThreadlines: 'classic' } }, sendMessageImpl } = {}) {
-  const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', { url, runScripts: 'outside-only', pretendToBeVisual: true });
+function setupCore(
+  t,
+  {
+    url = 'https://www.reddit.com/',
+    localBoot = null,
+    settingsResponse = { ok: true, settings: { smoothFeeds: true, commentThreadlines: 'classic' } },
+    sendMessageImpl
+  } = {}
+) {
+  const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', {
+    url,
+    runScripts: 'outside-only',
+    pretendToBeVisual: true
+  });
   const W = dom.window;
   t.after(() => W.close());
 
   if (localBoot !== null) {
-    W.localStorage.setItem('rt-boot-cfg-v1', typeof localBoot === 'string' ? localBoot : JSON.stringify(localBoot));
+    W.localStorage.setItem(
+      'rt-boot-cfg-v1',
+      typeof localBoot === 'string' ? localBoot : JSON.stringify(localBoot)
+    );
   }
 
   const frames = [];
-  W.requestAnimationFrame = fn => { frames.push(fn); return frames.length; };
+  W.requestAnimationFrame = (fn) => {
+    frames.push(fn);
+    return frames.length;
+  };
 
   const ipcs = [];
   const runtimeListeners = [];
@@ -31,10 +49,18 @@ function setupCore(t, { url = 'https://www.reddit.com/', localBoot = null, setti
         if (sendMessageImpl) return sendMessageImpl(msg);
         return settingsResponse;
       },
-      onMessage: { addListener(fn) { runtimeListeners.push(fn); } }
+      onMessage: {
+        addListener(fn) {
+          runtimeListeners.push(fn);
+        }
+      }
     },
     storage: {
-      onChanged: { addListener(fn) { storageListeners.push(fn); } }
+      onChanged: {
+        addListener(fn) {
+          storageListeners.push(fn);
+        }
+      }
     }
   };
 
@@ -44,16 +70,30 @@ function setupCore(t, { url = 'https://www.reddit.com/', localBoot = null, setti
     D: W.document,
     core: W.RTCore,
     ipcs,
-    flushRaf() { while (frames.length) frames.shift()(); },
-    emitRuntime(msg, sender = { id: 'ext-own' }) { for (const fn of runtimeListeners) fn(msg, sender); },
-    emitStorage(changes, area = 'local') { for (const fn of storageListeners) fn(changes, area); }
+    flushRaf() {
+      while (frames.length) frames.shift()();
+    },
+    emitRuntime(msg, sender = { id: 'ext-own' }) {
+      for (const fn of runtimeListeners) fn(msg, sender);
+    },
+    emitStorage(changes, area = 'local') {
+      for (const fn of storageListeners) fn(changes, area);
+    }
   };
 }
 
-test('RTCore.settings shares one get-settings IPC, mirrors allowlisted primitives cleanly, and ignores foreign senders', async t => {
+test('RTCore.settings shares one get-settings IPC, mirrors allowlisted primitives cleanly, and ignores foreign senders', async (t) => {
   const { W, core, ipcs, emitRuntime, emitStorage } = setupCore(t, {
-    localBoot: { commentThreadlines: 'muted', evilCookie: 'secret', badArr: [1, 2], longStr: 'x'.repeat(100) },
-    settingsResponse: { ok: true, settings: { commentThreadlines: 'autumn', backToTop: true, stolenToken: 'abc' } }
+    localBoot: {
+      commentThreadlines: 'muted',
+      evilCookie: 'secret',
+      badArr: [1, 2],
+      longStr: 'x'.repeat(100)
+    },
+    settingsResponse: {
+      ok: true,
+      settings: { commentThreadlines: 'autumn', backToTop: true, stolenToken: 'abc' }
+    }
   });
 
   // Sync mirror reads only allowlisted UI primitives.
@@ -84,54 +124,76 @@ test('RTCore.settings shares one get-settings IPC, mirrors allowlisted primitive
 
   // Foreign extension sender is ignored.
   const countBefore = events.length;
-  emitRuntime({ scope: 'rt-posts', action: 'settings-changed', settings: { backToTop: false } }, { id: 'foreign-ext' });
+  emitRuntime(
+    { scope: 'rt-posts', action: 'settings-changed', settings: { backToTop: false } },
+    { id: 'foreign-ext' }
+  );
   assert.equal(events.length, countBefore);
 
   // Valid runtime settings-changed pushes live update and updates boot mirror.
-  emitRuntime({ scope: 'rt-posts', action: 'settings-changed', settings: { commentThreadlines: 'classic', backToTop: false } });
+  emitRuntime({
+    scope: 'rt-posts',
+    action: 'settings-changed',
+    settings: { commentThreadlines: 'classic', backToTop: false }
+  });
   assert.equal(events.at(-1)[1].commentThreadlines, 'classic');
   assert.equal(JSON.parse(W.localStorage.getItem('rt-boot-cfg-v1')).commentThreadlines, 'classic');
 
   unsub1();
   emitStorage({ 'rt-settings-v1': { newValue: { commentThreadlines: 'off', backToTop: true } } });
-  assert.equal(events.filter(e => e[0] === 's2').at(-1)[1].backToTop, true);
+  assert.equal(events.filter((e) => e[0] === 's2').at(-1)[1].backToTop, true);
   unsub2();
 });
 
-test('RTCore ignores duplicate live settings and a stale initial reply cannot replace the current read', async t => {
+test('RTCore ignores duplicate live settings and a stale initial reply cannot replace the current read', async (t) => {
   let resolveInitial;
-  const {core,emitRuntime,emitStorage,ipcs}=setupCore(t,{
-    sendMessageImpl:()=>new Promise(resolve=>{resolveInitial=resolve;})
+  const { core, emitRuntime, emitStorage, ipcs } = setupCore(t, {
+    sendMessageImpl: () =>
+      new Promise((resolve) => {
+        resolveInitial = resolve;
+      })
   });
-  const events=[];
-  const unsubscribe=core.settings.subscribe((settings,meta)=>events.push([settings?.backToTop,meta.source]));
-  const initial=core.settings.get();
-  emitStorage({'rt-settings-v1':{newValue:{backToTop:false,extra:['a']}}});
-  emitRuntime({scope:'rt-posts',action:'settings-changed',settings:{extra:['a'],backToTop:false}});
-  resolveInitial({ok:true,settings:{backToTop:true}});
-  assert.equal((await initial).backToTop,false);
-  assert.equal((await core.settings.get()).backToTop,false);
-  assert.deepEqual(events,[[false,'change']]);
-  assert.equal(ipcs.length,1);
+  const events = [];
+  const unsubscribe = core.settings.subscribe((settings, meta) =>
+    events.push([settings?.backToTop, meta.source])
+  );
+  const initial = core.settings.get();
+  emitStorage({ 'rt-settings-v1': { newValue: { backToTop: false, extra: ['a'] } } });
+  emitRuntime({
+    scope: 'rt-posts',
+    action: 'settings-changed',
+    settings: { extra: ['a'], backToTop: false }
+  });
+  resolveInitial({ ok: true, settings: { backToTop: true } });
+  assert.equal((await initial).backToTop, false);
+  assert.equal((await core.settings.get()).backToTop, false);
+  assert.deepEqual(events, [[false, 'change']]);
+  assert.equal(ipcs.length, 1);
   unsubscribe();
 });
 
-test('RTCore.observer pools a single MutationObserver lazily, batches per frame, and watchSelector cleans up on unsubscribe', async t => {
+test('RTCore.observer pools a single MutationObserver lazily, batches per frame, and watchSelector cleans up on unsubscribe', async (t) => {
   const { W, D, core, flushRaf } = setupCore(t);
   let observerConstructions = 0;
   let disconnects = 0;
   const OrigMO = W.MutationObserver;
   W.MutationObserver = class extends OrigMO {
-    constructor(cb) { super(cb); observerConstructions++; }
-    disconnect() { disconnects++; return super.disconnect(); }
+    constructor(cb) {
+      super(cb);
+      observerConstructions++;
+    }
+    disconnect() {
+      disconnects++;
+      return super.disconnect();
+    }
   };
 
   D.body.innerHTML = '<div class="item" id="i0"></div>';
   const addedIds = [];
   const removedIds = [];
   const off1 = core.observer.watchSelector('.item', {
-    onAdd: el => addedIds.push(el.id),
-    onRemove: el => removedIds.push(el.id)
+    onAdd: (el) => addedIds.push(el.id),
+    onRemove: (el) => removedIds.push(el.id)
   });
   assert.deepEqual(addedIds, ['i0'], 'existing elements delivered synchronously');
 
@@ -166,16 +228,25 @@ test('RTCore.observer pools a single MutationObserver lazily, batches per frame,
   assert.equal(disconnects, 1, 'unsubscribing the sole watcher disconnects the pooled observer');
 });
 
-test('RTCore.observer tears down its MutationObserver when the last subscriber leaves and restarts on next subscribe', async t => {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/', runScripts: 'outside-only' });
+test('RTCore.observer tears down its MutationObserver when the last subscriber leaves and restarts on next subscribe', async (t) => {
+  const dom = new JSDOM('<!doctype html><body></body>', {
+    url: 'https://www.reddit.com/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   let observes = 0;
   let disconnects = 0;
   const OrigMO = W.MutationObserver;
   W.MutationObserver = class extends OrigMO {
-    observe(target, opts) { observes++; return super.observe(target, opts); }
-    disconnect() { disconnects++; return super.disconnect(); }
+    observe(target, opts) {
+      observes++;
+      return super.observe(target, opts);
+    }
+    disconnect() {
+      disconnects++;
+      return super.disconnect();
+    }
   };
   W.eval(coreSource);
   assert.equal(observes, 0, 'idle RTCore does not start MutationObserver until first subscriber');
@@ -189,8 +260,11 @@ test('RTCore.observer tears down its MutationObserver when the last subscriber l
   assert.equal(disconnects, 1, 'last unsubscribe disconnects shared observer');
 });
 
-test('RTCore.routes fires on navigation API, popstate, reddit:route, and deduplicates identical URLs', t => {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+test('RTCore.routes fires on navigation API, popstate, reddit:route, and deduplicates identical URLs', (t) => {
+  const dom = new JSDOM('<!doctype html><body></body>', {
+    url: 'https://www.reddit.com/r/pics/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   const navBus = new W.EventTarget();
@@ -198,7 +272,7 @@ test('RTCore.routes fires on navigation API, popstate, reddit:route, and dedupli
   W.eval(coreSource);
 
   const seen = [];
-  const off = W.RTCore.routes.subscribe(info => seen.push([info.pathname, info.navType]));
+  const off = W.RTCore.routes.subscribe((info) => seen.push([info.pathname, info.navType]));
 
   W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
   const navEv = new W.Event('currententrychange');
@@ -228,7 +302,7 @@ test('RTCore.routes fires on navigation API, popstate, reddit:route, and dedupli
   off();
 });
 
-test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is unavailable and removes empty styles', t => {
+test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is unavailable and removes empty styles', (t) => {
   const { W, D, core } = setupCore(t);
   // Test fallback in jsdom (or force fallback check).
   const el1 = core.adoptStyles(D, 'rt-test', 'body { color: red; }');
@@ -247,8 +321,11 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
   assert.equal(D.querySelector('[data-rt-sheet="rt-test"]'), null);
 });
 
-test('RTCore starts the Back/Forward bar before commit and keeps it through the native swap', async t => {
-  const dom = new JSDOM('<!doctype html><main><shreddit-comment-tree></shreddit-comment-tree></main>', { url: 'https://www.reddit.com/r/pics/comments/abc12/post/', runScripts: 'outside-only' });
+test('RTCore starts the Back/Forward bar before commit and keeps it through the native swap', async (t) => {
+  const dom = new JSDOM('<!doctype html><main><shreddit-comment-tree></shreddit-comment-tree></main>', {
+    url: 'https://www.reddit.com/r/pics/comments/abc12/post/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   const navBus = new W.EventTarget();
@@ -260,7 +337,7 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   W.eval(coreSource);
 
   const seen = [];
-  const off = W.RTCore.routes.subscribe(info => seen.push(info.navType));
+  const off = W.RTCore.routes.subscribe((info) => seen.push(info.navType));
 
   const start = new W.Event('navigate');
   start.navigationType = 'traverse';
@@ -277,7 +354,11 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   commit.navigationType = 'traverse';
   navBus.dispatchEvent(commit);
   W.dispatchEvent(new W.PopStateEvent('popstate'));
-  assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), bar, 'commit and popstate share the same bar');
+  assert.equal(
+    W.document.querySelector('[data-rt-ui="nav-progress"]'),
+    bar,
+    'commit and popstate share the same bar'
+  );
   assert.equal(bar.classList.contains('is-finishing'), false);
 
   // A success in the same moment as the start (Firefox: nobody took the navigation over) is no end: the bar must be seen.
@@ -286,19 +367,27 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   assert.ok(seen.includes('settled'));
   const main = W.document.querySelector('main');
   main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
-  await new Promise(resolve => setTimeout(resolve, 160));
-  assert.equal(bar.classList.contains('is-finishing'), false, 'changes in the outgoing tree do not settle the navigation');
+  await new Promise((resolve) => setTimeout(resolve, 160));
+  assert.equal(
+    bar.classList.contains('is-finishing'),
+    false,
+    'changes in the outgoing tree do not settle the navigation'
+  );
   main.replaceChildren(W.document.createElement('shreddit-feed'));
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(bar.classList.contains('is-finishing'), true);
   // An intercepted navigation can report completion without replacing the native container.
   bar.remove();
   W.history.pushState({}, '', '/r/pics/new/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const next = W.document.querySelector('[data-rt-ui="nav-progress"]');
-  await new Promise(resolve => setTimeout(resolve, 200));
+  await new Promise((resolve) => setTimeout(resolve, 200));
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
-  assert.equal(next.classList.contains('is-finishing'), false, 'an unrelated history success does not finish a fallback bar');
+  assert.equal(
+    next.classList.contains('is-finishing'),
+    false,
+    'an unrelated history success does not finish a fallback bar'
+  );
   navBus.transition = { navigationType: 'traverse' };
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(next.classList.contains('is-finishing'), true);
@@ -313,8 +402,11 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   off();
 });
 
-test('RTCore starts the Firefox popstate fallback before Reddit handles Back and clears it on pagehide', t => {
-  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+test('RTCore starts the Firefox popstate fallback before Reddit handles Back and clears it on pagehide', (t) => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', {
+    url: 'https://www.reddit.com/r/pics/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   W.eval(coreSource);
@@ -338,8 +430,11 @@ test('RTCore starts the Firefox popstate fallback before Reddit handles Back and
   off();
 });
 
-test('RTCore finishes a popstate traversal when a reused main replaces an empty feed', async t => {
-  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+test('RTCore finishes a popstate traversal when a reused main replaces an empty feed', async (t) => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', {
+    url: 'https://www.reddit.com/r/pics/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   W.eval(coreSource);
@@ -348,15 +443,18 @@ test('RTCore finishes a popstate traversal when a reused main replaces an empty 
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
   assert.ok(bar);
-  await new Promise(resolve => setTimeout(resolve, 160));
+  await new Promise((resolve) => setTimeout(resolve, 160));
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(bar.classList.contains('is-finishing'), true);
   off();
 });
 
-test('RTCore omits the Back/Forward bar when a traversal settles inside Reddit’s 150 ms delay', async t => {
-  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+test('RTCore omits the Back/Forward bar when a traversal settles inside Reddit’s 150 ms delay', async (t) => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', {
+    url: 'https://www.reddit.com/r/pics/',
+    runScripts: 'outside-only'
+  });
   const W = dom.window;
   t.after(() => W.close());
   W.eval(coreSource);
@@ -367,64 +465,118 @@ test('RTCore omits the Back/Forward bar when a traversal settles inside Reddit�
   assert.ok(bar);
   assert.equal(bar.classList.contains('is-animating'), true);
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
-  await new Promise(resolve => setTimeout(resolve, 40));
-  assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), null, 'a quick route never paints the bar');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(
+    W.document.querySelector('[data-rt-ui="nav-progress"]'),
+    null,
+    'a quick route never paints the bar'
+  );
   off();
 });
 
 test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', () => {
   const css = compactCss(fs.readFileSync(path.join(__dirname, '../extension/post-discovery.css'), 'utf8'));
-  assert.match(css, /\.rt-nav-progress\.is-animating\{[^}]*animation:rt-nav-progress-expand 15s cubic-bezier\(\.21,\.62,\.15,\.99\) 150ms 1 forwards/);
-  assert.match(css, /\.rt-nav-progress\.is-finishing\{[^}]*animation:rt-nav-progress-hide 250ms ease-out 1 forwards/);
-  assert.match(css, /@keyframes rt-nav-progress-expand\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(\.99\)\}\}/);
-  assert.match(css, /@keyframes rt-nav-progress-hide\{from\{transform:translateY\(0\)\}to\{transform:translateY\(-100%\)\}\}/);
+  assert.match(
+    css,
+    /\.rt-nav-progress\.is-animating\{[^}]*animation:rt-nav-progress-expand 15s cubic-bezier\(\.21,\.62,\.15,\.99\) 150ms 1 forwards/
+  );
+  assert.match(
+    css,
+    /\.rt-nav-progress\.is-finishing\{[^}]*animation:rt-nav-progress-hide 250ms ease-out 1 forwards/
+  );
+  assert.match(
+    css,
+    /@keyframes rt-nav-progress-expand\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(\.99\)\}\}/
+  );
+  assert.match(
+    css,
+    /@keyframes rt-nav-progress-hide\{from\{transform:translateY\(0\)\}to\{transform:translateY\(-100%\)\}\}/
+  );
 });
 
-test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async t => {
+test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async (t) => {
   const { W, D, core } = setupCore(t);
   Object.defineProperty(D, 'hidden', { configurable: true, get: () => true });
   const batches = [];
-  core.observer.subscribe(batch => batches.push(batch));
-  const el = D.createElement('p'); D.body.append(el); await settle(); el.remove();
-  await new Promise(r => setTimeout(r, 320));
+  core.observer.subscribe((batch) => batches.push(batch));
+  const el = D.createElement('p');
+  D.body.append(el);
+  await settle();
+  el.remove();
+  await new Promise((r) => setTimeout(r, 320));
   assert.equal(batches.length, 1);
   assert.equal(batches[0].removed.length, 1);
 });
 
-test('RTCore.routes reports one settled event for an address, however often it is written again', t => {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' }), W = dom.window;
+test('RTCore.routes reports one settled event for an address, however often it is written again', (t) => {
+  const dom = new JSDOM('<!doctype html><body></body>', {
+      url: 'https://www.reddit.com/r/pics/',
+      runScripts: 'outside-only'
+    }),
+    W = dom.window;
   t.after(() => W.close());
   W.navigation = new W.EventTarget();
   W.eval(coreSource);
-  const seen = [], settled = () => W.navigation.dispatchEvent(new W.Event('navigatesuccess'));
-  W.RTCore.routes.subscribe(d => { if (d.navType === 'settled') seen.push(d.pathname); });
-  settled(); settled(); settled();
-  W.history.pushState({}, '', '/r/aww/'); settled(); settled();
-  W.history.pushState({}, '', '/r/pics/'); settled();
+  const seen = [],
+    settled = () => W.navigation.dispatchEvent(new W.Event('navigatesuccess'));
+  W.RTCore.routes.subscribe((d) => {
+    if (d.navType === 'settled') seen.push(d.pathname);
+  });
+  settled();
+  settled();
+  settled();
+  W.history.pushState({}, '', '/r/aww/');
+  settled();
+  settled();
+  W.history.pushState({}, '', '/r/pics/');
+  settled();
   assert.deepEqual(seen, ['/r/pics/', '/r/aww/', '/r/pics/']);
 });
 
-test('a post that finishes loading after the reader scrolled keeps them where they are', async t => {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/', runScripts: 'outside-only', pretendToBeVisual: true });
+test('a post that finishes loading after the reader scrolled keeps them where they are', async (t) => {
+  const dom = new JSDOM('<!doctype html><body></body>', {
+    url: 'https://www.reddit.com/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true
+  });
   const W = dom.window;
   t.after(() => W.close());
   const nav = new W.EventTarget();
   W.navigation = nav;
   let y = 0;
   Object.defineProperty(W, 'scrollY', { get: () => y, configurable: true });
-  W.scrollTo = o => { y = o.top; };
+  W.scrollTo = (o) => {
+    y = o.top;
+  };
   W.eval(coreSource);
   const off = W.RTCore.routes.subscribe(() => {});
-  const start = type => { const e = new W.Event('navigate'); e.navigationType = type; e.destination = { url: 'https://www.reddit.com/r/x/comments/abc/t/' }; nav.dispatchEvent(e); };
-  const scrollBy = dy => { W.dispatchEvent(new W.Event('wheel')); y += dy; W.dispatchEvent(new W.Event('scroll')); };
+  const start = (type) => {
+    const e = new W.Event('navigate');
+    e.navigationType = type;
+    e.destination = { url: 'https://www.reddit.com/r/x/comments/abc/t/' };
+    nav.dispatchEvent(e);
+  };
+  const scrollBy = (dy) => {
+    W.dispatchEvent(new W.Event('wheel'));
+    y += dy;
+    W.dispatchEvent(new W.Event('scroll'));
+  };
   start('push');
-  scrollBy(300); scrollBy(250);
+  scrollBy(300);
+  scrollBy(250);
   y = 0; // the browser's reset as Reddit's loading ends
   nav.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(y, 550, 'put back where the reader was');
   // Without the reader scrolling, the reset is the page's own and stays.
-  start('push'); y = 0; nav.dispatchEvent(new W.Event('navigatesuccess')); assert.equal(y, 0);
+  start('push');
+  y = 0;
+  nav.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(y, 0);
   // Back and Forward restore positions themselves: left alone.
-  start('traverse'); scrollBy(400); y = 0; nav.dispatchEvent(new W.Event('navigatesuccess')); assert.equal(y, 0);
+  start('traverse');
+  scrollBy(400);
+  y = 0;
+  nav.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(y, 0);
   off();
 });
