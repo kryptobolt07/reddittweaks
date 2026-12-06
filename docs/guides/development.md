@@ -7,16 +7,20 @@ Concise contributor guide for **Reddit Tweaks**. For user-facing feature descrip
 ## Prerequisites & Quick Start
 
 - **Node.js** (with built-in `node:test` runner) and **Python 3** (standard library only for packaging & preview server).
-- The shipped extension (`extension/`) has **zero runtime npm dependencies** — `package.json` installs only test/lint tools (`jsdom`, `fake-indexeddb`, `web-ext`).
+- The shipped extension (`extension/`) has **zero runtime npm dependencies** — `package.json` installs only test/lint tools (`jsdom`, `fake-indexeddb`, Biome, and `web-ext`).
 
 ```bash
 npm ci                 # install test & Firefox lint devDependencies
+npm run lint           # catch undeclared names in extension code and tests
+npm run format:check   # check formatting without writing files
 npm run check          # fast (<1s) settings/privacy/feature-map/plan-progress/endpoint drift checks
 npm run test:quiet     # full unit test suite (dot reporter; or `npm test` for verbose)
 node --test tests/<file>.test.cjs  # run a single test suite
 npm run preview        # local synthetic fixture server on http://127.0.0.1:8765/
 npm run sync           # package Chromium + Firefox unpacked builds & ZIPs
 ```
+
+Biome formats JavaScript, CSS, and JSON in `extension/` and JavaScript tests with a 110-column target. Run `npx biome format --write <paths>` to format edited files. Unused variables are advisory in editors and in `npx biome lint` while the existing warnings are addressed.
 
 Optional tools:
 - `python3 scripts/icons.py` regenerates `extension/icons/*.png` (requires `Pillow`).

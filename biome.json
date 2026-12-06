@@ -1,0 +1,60 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": {
+    "includes": ["extension/**", "tests/**/*.cjs", "package.json", "biome.json"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "trailingCommas": "none"
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUndeclaredVariables": "error",
+        "noUnusedVariables": "warn"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["extension/**/*.js"],
+      "javascript": {
+        "globals": [
+          "browser",
+          "chrome",
+          "importScripts",
+          "RCSAdapter",
+          "RCSChatOwnership",
+          "RCSCore",
+          "RCSData",
+          "RCSDatePicker",
+          "RCSDirectory",
+          "RCSDirectoryModel",
+          "RCSGlobalSearchModel",
+          "RCSHistoryStore",
+          "RCSMediaPreview",
+          "RCSMessageAccounts",
+          "RCSMessageStore",
+          "RCSMessages",
+          "RCSNativeIdentities",
+          "RCSUnifiedSearch",
+          "RTCore",
+          "RTEmbedHosts",
+          "RTPostModel",
+          "RTProfileNoticeGuard",
+          "RTPublicBrowser",
+          "RTVideoOverlay",
+          "RTWorkerSettings"
+        ]
+      }
+    }
+  ]
+}
