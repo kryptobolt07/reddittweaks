@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -329,7 +330,7 @@ test('popup accessibility wiring: descriptions, dependent state, focusable About
 function luminance(hex){const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4);return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];}
 const contrast=(a,b)=>{const [x,y]=[luminance(a),luminance(b)].sort((m,n)=>n-m);return (x+0.05)/(y+0.05);};
 test('popup colors meet WCAG AA contrast minimums in both light and dark modes, and forced-colors keeps controls visible',()=>{
-  const css=fs.readFileSync(path.join(__dirname,'../extension/popup.css'),'utf8');
+  const css=compactCss(fs.readFileSync(path.join(__dirname,'../extension/popup.css'),'utf8'));
   const light=css.match(/--link-bg:(#\w{6});--link-text:(#\w{6});--track:(#\w{6})/);
   const darkLink=css.match(/--link-text:(#\w{6});--beta-bg:(#\w{6});--beta-fg:(#\w{6});--mobile-bg:(#\w{6});--mobile-fg:(#\w{6})/);
   const darkTrack=css.match(/\.switch\{--track:(#\w{6})\}/);
@@ -344,7 +345,7 @@ test('popup colors meet WCAG AA contrast minimums in both light and dark modes, 
   const [lightPartial,darkPartial]=[...css.matchAll(/--partial:(#\w{6})/g)].map(m=>m[1]),beta=css.match(/--beta-bg:(#\w{6});--beta-fg:(#\w{6})/);
   assert.ok(contrast(lightPartial,'#ffffff')>=3,'light partial switch vs card and thumb');assert.ok(contrast(darkPartial,'#151a1c')>=3,'dark partial switch vs card');assert.ok(contrast(darkPartial,'#ffffff')>=3,'dark partial switch vs thumb');
   assert.ok(contrast(beta[2],beta[1])>=4.5,'light Partly chip contrast');
-  assert.match(css,/@media\(forced-colors:active\)\{[^@]*\.switch\{[^}]*ButtonText/);
+  assert.match(css,/@media \(forced-colors:active\)\{[^@]*\.switch\{[^}]*ButtonText/);
 });
 
 test('unavailable-community loading and direct-open are separate opt-ins and retain dependency state',async t=>{
@@ -569,15 +570,16 @@ test('legacy saved settings migrate cleanly in popup while preserving per-surfac
 });
 
 test('popup styles: fixed desktop height, scroll fade, fluid touch targets, and desktop FOUC guard',()=>{
-  const css=fs.readFileSync(path.join(__dirname,'../extension/popup.css'),'utf8');
+  const source=fs.readFileSync(path.join(__dirname,'../extension/popup.css'),'utf8'), css=compactCss(source);
   assert.match(css,/\.panel\{[^}]*height:400px[^}]*overflow-y:auto[^}]*scrollbar-width:none/);
-  assert.match(css,/\.panel\[data-more=end\]\{[^}]*mask-image:linear-gradient/);
+  assert.match(css,/\.panel\[data-more="end"\]\{[^}]*mask-image:linear-gradient/);
   assert.match(css,/#cache-status:empty\{display:none\}/);
   assert.match(css,/\.panel::-webkit-scrollbar\{display:none\}/);
   assert.match(css,/html\{[^}]*overflow:hidden/);
-  assert.match(css,/@media\(hover:hover\) and \(pointer:fine\)\{[^}]*\[data-device="touch"\]\{display:none\}/);
-  const touchBlock=css.slice(css.indexOf('@media(hover:none) and (pointer:coarse){'));
-  const block=touchBlock.slice(0,touchBlock.indexOf('\n}')+2);
+  assert.match(css,/@media \(hover:hover\) and \(pointer:fine\)\{[^}]*\[data-device="touch"\]\{display:none\}/);
+  const touchBlock = /^@media\s*\(hover:\s*none\) and \(pointer:\s*coarse\)\s*\{[\s\S]*?^\}/m.exec(source)?.[0];
+  assert.ok(touchBlock);
+  const block = compactCss(touchBlock);
   assert.match(css,/\.settings-search-input:focus\{outline:0;border-color:var\(--accent\)\}/,'the search box only recolors its border');
   assert.match(css,/\.link-action\[hidden\]\{display:none\}/,'display must not override hidden');
   for(const rule of ['html,body{width:auto;min-width:0}','.tabs{position:sticky;top:0','.tab{min-height:44px','.switch{width:52px;height:32px}','.setting-row .setting-choice{min-height:40px','.info-trigger{width:40px;height:40px','.link-action,.chat-link{min-height:40px','.account-switch,.account-remove{min-height:40px}'])assert.ok(block.includes(rule),rule);

@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');
@@ -540,7 +541,7 @@ test('the archive hides Back at phone widths and desktop Back still returns to t
   assert.equal(back.nextElementSibling.classList.contains('rt-archive-avatar'),true);
   assert.equal(back.querySelector('svg').getAttribute('width'),'16');
   assert.equal(archiveCard(archived(W,{id:'feed1',is_self:true})).querySelector('.rt-sra-back'),null);
-  const css=fs.readFileSync('extension/subreddit-archive.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/subreddit-archive.css','utf8'));
   const mobile=css.slice(css.indexOf('/* A mobile post detail'),css.indexOf('.rt-sra-thread-comment{'));
   assert.match(mobile,/\.rt-sra-thread-credit-start\{[^}]*flex-wrap:nowrap/);
   assert.match(mobile,/\.rt-sra-thread-credit-start \.rt-sra-back\{display:none\}/);
@@ -580,7 +581,7 @@ test('archived mobile posts and comments use phone controls and resize without r
   viewport.matches=true;viewport.dispatchEvent(new Event('change'));
   assert.ok(postEl.hasAttribute('compact-ui'));
   assert.ok(controls.every(control=>!control.hasAttribute('is-desktop-viewport')));
-  const css=fs.readFileSync('extension/subreddit-archive.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/subreddit-archive.css','utf8'));
   const mobile=css.slice(css.indexOf('/* A mobile post detail'),css.indexOf('.rt-sra-thread-comment{'));
   assert.match(mobile,/\[slot="post-media-container"\]\{[^}]*--rt-archive-media-max-height:min\(100vw/);
   assert.match(mobile,/\.rt-sra-thread-comments:not\(\[hidden\]\)\{[^}]*gap:16px/);
@@ -610,7 +611,7 @@ test('masthead matches Reddit’s no-banner geometry and leaves the title colour
   assert.equal(W.getComputedStyle(banner).height,'64px');assert.equal(W.getComputedStyle(header).paddingTop,'8px');assert.notEqual(W.getComputedStyle(banner).marginTop,'8px','gap stays inside the masthead');
   assert.equal(W.getComputedStyle(header.querySelector('.rt-sra-avatar')).height,'88px');
   // 8 + 64 + 88 - 36 = 124px like native r/Design: the row is lifted 36px over the band and gives the 36px back.
-  assert.match(style.textContent,/@media \(min-width:640px\)\{\.rt-sra-header-row\{top:-36px;margin-top:0;margin-bottom:-36px\}\}/);
+  assert.match(compactCss(style.textContent),/@media \(min-width:640px\)\{\.rt-sra-header-row\{top:-36px;margin-top:0;margin-bottom:-36px\}\}/);
   assert.ok(title.classList.contains('text-neutral-content-strong'));
   assert.equal(W.getComputedStyle(title).color,W.getComputedStyle(doc.body).color,'our CSS does not override Reddit’s text-neutral-content-strong');
   const state=header.querySelector('[data-testid="subreddit-archive-state"]');assert.equal(state.textContent,'');assert.equal(state.previousElementSibling,title);assert.ok(state.querySelector('svg'));assert.match(state.getAttribute('aria-label'),/banned.*archived posts/i);assert.equal(state.getAttribute('role'),'img');assert.equal(header.querySelector('.rt-sra-header-actions'),null);assert.equal(W.getComputedStyle(state).padding,'0px');assert.equal(W.getComputedStyle(state).width,'20px');
@@ -988,8 +989,8 @@ test('the comment toolbar appears with the post, never before it, and a permalin
 });
 
 test('archived comment hits fade only when the comment is cut off, and revealed spoilers in search rows pass clicks through',()=>{
-  const js=fs.readFileSync(path.join(__dirname,'../extension/subreddit-archive.js'),'utf8');assert.match(js,/fade\.hidden=true;[^\n]*clipFade/);
-  const css=fs.readFileSync(path.join(__dirname,'../extension/post-discovery.css'),'utf8');assert.match(css,/\.rt-search-unit \.rt-sensitive\.rt-revealed\{pointer-events:none\}/);
+  const js=fs.readFileSync(path.join(__dirname,'../extension/subreddit-archive.js'),'utf8');assert.match(js,/fade\.hidden\s*=\s*true;[\s\S]*?requestAnimationFrame\?\.\([\s\S]*?clipFade/);
+  const css=compactCss(fs.readFileSync(path.join(__dirname,'../extension/post-discovery.css'),'utf8'));assert.match(css,/\.rt-search-unit \.rt-sensitive\.rt-revealed\{pointer-events:none\}/);
 });
 // Phones: profile search opens filters as Reddit's bottom sheet; the archive used small desktop popovers.
 test('on phones archive menus open as bottom sheets with a title, close button and backdrop; desktop keeps popovers',async()=>{
@@ -1001,7 +1002,7 @@ test('on phones archive menus open as bottom sheets with a title, close button a
  sa.dateMenu.button.click();assert.equal(sa.dateMenu.menu.querySelector('.rt-inline-sheet-head').textContent,'Date');doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]').click();assert.equal(sa.dateMenu.menu.hidden,true);
  sa.sortMenu.button.click();sa.menuRows.sort.get('old').click();await tick();assert.equal(sa.sortMenu.menu.hidden,true);assert.equal(doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]'),null,'choosing closes the sheet');
  phone=false;sa.sortMenu.button.click();assert.equal(sa.sortMenu.menu.classList.contains('rt-sra-sheet'),false,'desktop popover');assert.equal(doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]'),null);
- assert.match(fs.readFileSync('extension/subreddit-archive.css','utf8'),/\.rt-sra-menu\.rt-sra-sheet\{position:fixed/);
+ assert.match(compactCss(fs.readFileSync('extension/subreddit-archive.css','utf8')),/\.rt-sra-menu\.rt-sra-sheet\{position:fixed/);
 });
 
 test('subreddit archive supports banner artwork, mobile Feed/About tabs, Card/Compact view toggle, clickable flair filter, and comment badges',async()=>{

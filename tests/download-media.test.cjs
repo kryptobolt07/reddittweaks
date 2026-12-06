@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
@@ -113,7 +114,7 @@ test('mobile keeps the download item in ⋯ and opens the phone submenu in place
   assert.deepEqual([...s.panel().querySelectorAll('[role="menuitem"]')].map(node=>node.querySelector('.text-body-2').textContent),['Back','Original image']);
   s.panel().querySelector('[data-rt-download="back"]').click();
   assert.equal(s.panel(),null);assert.equal(slot.style.display,'');assert.equal(item.querySelector('[role="menuitem"]').getAttribute('aria-expanded'),'false');
-  const css=read('download-media.css');assert.match(css,/#post-overflow-menu-bottom-sheet \.rt-download-submenu\{[^}]*max-width:none/);
+  const css=compactCss(read('download-media.css'));assert.match(css,/#post-overflow-menu-bottom-sheet \.rt-download-submenu\{[^}]*max-width:none/);
 });
 
 test('the phone bottom sheet keeps one copied download item',t=>{

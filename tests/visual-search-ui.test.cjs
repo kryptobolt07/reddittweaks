@@ -739,9 +739,9 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   W2.document.documentElement.setAttribute('data-rt-visual-active', '');
 
   const pdSrc = read('post-discovery.js');
-  assert.ok(pdSrc.includes("params.get('rt_visual')==='1' && document.documentElement?.hasAttribute('data-rt-visual-active')"));
+  assert.match(pdSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
   const saSrc = read('subreddit-archive.js');
-  assert.ok(saSrc.includes("params.get('rt_visual')==='1' && document.documentElement?.hasAttribute('data-rt-visual-active')"));
+  assert.match(saSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
   const lsfSrc = read('live-subreddit-filters.js');
   assert.ok(lsfSrc.includes("'data-rt-visual-active'") && lsfSrc.includes('[data-rt-ui="visual-search"]'));
 });

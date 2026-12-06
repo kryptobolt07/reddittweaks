@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -421,7 +422,7 @@ test('search adds no space above the first result: no controls margin and no loc
   // Reddit's first result sits 8px under the scope switcher; our zero-height rows must let that margin collapse (live 2026-11-16).
   const target=s.D.querySelector('[data-rt-ui="profile-controls"]');if(target && target.className!=='contents'){assert.equal(target.classList.contains('my-md'),false,'empty controls row keeps no margins in search');assert.equal(target.classList.contains('flex'),false,'a flex row would stop the margin collapsing');}
   assert.equal(s.d.notice.hidden,true);assert.equal(s.d.host.hasAttribute('data-rt-search'),true);
-  assert.match(fs.readFileSync('extension/post-discovery.css','utf8'),/\.rt-posts\[data-rt-search\] \.rt-posts-toolbar\{display:contents\}/);
+  assert.match(compactCss(fs.readFileSync('extension/post-discovery.css','utf8')),/\.rt-posts\[data-rt-search\] \.rt-posts-toolbar\{display:contents\}/);
 });
 
 for(const q of ['', 'words'])test('Back restores retained search before paint when Reddit empty shell arrives before tabs ('+q+')',async t=>{

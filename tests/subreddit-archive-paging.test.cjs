@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Archive feed loading, paging and states: Reddit-sized pages, one halo per loading group,
 // filter changes that drop stale work, bounded scans with explicit empty states, virtualized
 // off-screen cards, and comment-page loading. Synthetic data only.
@@ -166,7 +167,7 @@ test('initial and subsequent comment pages use one halo and scrolling instead of
 
 test('a collapsed archived comment hides its replies',()=>{
   const W=new JSDOM('<!doctype html><body><section><shreddit-comment class="rt-sra-thread-comment" collapsed=""><shreddit-comment class="rt-sra-thread-comment" slot="children" id="child"></shreddit-comment></shreddit-comment><shreddit-comment class="rt-sra-thread-comment" id="open"><shreddit-comment class="rt-sra-thread-comment" slot="children" id="kept"></shreddit-comment></shreddit-comment></section></body>',{pretendToBeVisual:true}).window;
-  const css=fs.readFileSync('extension/subreddit-archive.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/subreddit-archive.css','utf8'));
   const rule=css.match(/\.rt-sra-thread-comment\[collapsed\]>\[slot\^="children"\]\{[^}]*\}/)[0];const style=W.document.createElement('style');style.textContent=rule;W.document.head.append(style);
   assert.equal(W.getComputedStyle(W.document.getElementById('child')).display,'none');assert.notEqual(W.getComputedStyle(W.document.getElementById('kept')).display,'none');
 });

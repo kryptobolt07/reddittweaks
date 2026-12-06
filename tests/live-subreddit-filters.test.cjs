@@ -188,7 +188,7 @@ test('opening a filtered post keeps the filtered feed on screen, and Back restor
  const hidden=original.querySelector('article['+stop+']');
  const title=article.querySelector('a');title.addEventListener('click',event=>event.preventDefault());
  title.click();p.route(filteredPostPath);await flush();
- const css=D.createElement('style');css.textContent=read('post-discovery.css').split('\n').filter(line=>line.startsWith('[data-rt-community-')).join('\n');
+ const css=D.createElement('style');css.textContent=read('post-discovery.css').match(/^\[data-rt-community-[^{]+\{[^}]+\}/gm).join('\n');
  D.head.append(css);
  assert.notEqual(W.getComputedStyle(original).visibility,'hidden','no blank page while the post loads');
  assert.notEqual(W.getComputedStyle(original).opacity,'0');
@@ -521,7 +521,7 @@ test('the production startup hides native feed sort before settings settle and r
  for(const name of script.js.filter(name=>['feed-filters.js','feed-sheet.js','live-subreddit-filters.js'].includes(name)))W.eval(read(name));
  assert.equal(D.documentElement.hasAttribute(heldSorts),true,'the gate is present before any feed markup');
  D.body.innerHTML=sortedFeed();
- const bootRule=read('post-discovery.css').split('\n').find(line=>line.startsWith('html['+heldSorts+']'));
+ const bootRule=read('post-discovery.css').match(new RegExp('^html\\[' + heldSorts + '\\][^{]+\\{[^}]+\\}', 'm'))?.[0];
  assert.ok(bootRule,'the prepaint gate has a stylesheet rule');
  const style=D.createElement('style');style.textContent=bootRule;D.head.append(style);
  assert.equal(W.getComputedStyle(D.querySelector('[sort-event="feed-sort-change"]')).display,'none');

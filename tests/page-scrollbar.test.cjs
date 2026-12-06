@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -27,7 +28,7 @@ test('it is off only when every feature that swaps a page’s content is off, an
  assert.equal(setup(t,{core:false}).on(),false,'and nothing happens without the shared core');
 });
 test('the page is made taller than the window, only where scrollbars take room, and loads with the shared core before the first paint',()=>{
- const css=read('post-discovery.css').replace(/\s+/g,' ');
+ const css=compactCss(read('post-discovery.css'));
  assert.match(css,/@media \(hover:hover\) and \(pointer:fine\)\{html\[data-rt-page-scrollbar\]>body\{min-height:calc\(100vh \+ 1px\)\}\}/);
  assert.equal(css.split('data-rt-page-scrollbar').length,2);
  const entry=JSON.parse(read('manifest.json')).content_scripts.find(c=>c.js.includes('page-scrollbar.js'));

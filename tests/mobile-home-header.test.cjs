@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -76,7 +77,7 @@ test('focus returning from the sidebar cannot pin the Home header during a downw
  menu.focus();assert.equal(header().getAttribute(attr),'shown','keyboard focus can reveal the header');
  scroll(430);assert.equal(header().getAttribute(attr),'hidden');
  assert.equal(D.activeElement,menu,'keep Reddit’s return focus');
- const css=fs.readFileSync('extension/post-discovery.css','utf8');
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
  assert.doesNotMatch(css,/reddit-header-small\[data-rt-home-nav\]>header:focus-within/);
 });
 test('small downward reversals cannot interrupt the opening mobile post navbar',t=>{
@@ -165,7 +166,7 @@ test('late-arriving prominent-search on Home upgrades post nav to Home nav and k
  scroll(0);
  assert.equal(header().getAttribute(attr),'hidden');
  assert.equal(header().hasAttribute('data-rt-nav-hidden'),true,'marks hidden mode to collapse top padding');
- const css=fs.readFileSync('extension/post-discovery.css','utf8');
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
  assert.match(css,/reddit-header-small\[data-rt-home-nav\]:not\(\[data-rt-nav-hidden\]\)\{padding-block-start:/);
  const touch=(type,y)=>{const event=new W.Event(type);event.touches=[{clientY:y}];W.dispatchEvent(event);};
  touch('touchstart',100);touch('touchmove',180);

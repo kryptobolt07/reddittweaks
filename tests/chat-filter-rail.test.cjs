@@ -92,5 +92,5 @@ test('chat rails are clipped, not scrollable, and ship with the shared module',(
   assert.match(css,/\[data-rcs-fit-hidden\]\s*\{\s*display:none\s*!important/);
   const manifest=JSON.parse(ext('manifest.json')),group=manifest.content_scripts.find(entry=>entry.js.includes('unified-search.js')).js;
   assert.ok(group.indexOf('chat-filter-rail.js')>=0 && group.indexOf('chat-filter-rail.js')<group.indexOf('unified-search.js'),'the module loads before the chat UI');
-  const tool=css.indexOf('RCSUnifiedToolStyles+=chips'),rule=css.indexOf('[data-rcs-fit-hidden]');assert.ok(rule>0 && rule<tool,'the fit rules are part of the block shared with the room shadow root');
+  const tool=css.search(/RCSUnifiedToolStyles\s*\+=\s*chips/),rule=css.indexOf('[data-rcs-fit-hidden]');assert.ok(rule>0 && rule<tool,'the fit rules are part of the block shared with the room shadow root');
 });

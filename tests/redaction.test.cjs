@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Bulk redaction (docs/redaction-spec.md). Synthetic only: nothing here talks to Reddit.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -378,7 +379,7 @@ test('dialog header: a step kicker above a styled title, tightened for every ste
  assert.ok(head.classList.contains('rt-dialog-head'));assert.equal(head.querySelector('.rt-dialog-kicker').textContent,'Step 1 of 3 · Choose filters');assert.ok(head.querySelector('h2#rt-redact-title.rt-dialog-title'));
  assert.equal(s.q('.rt-raffle-body .rt-redact-step'),null,'the step lives in the header, not the body');
  s.primary().click();await flush();assert.equal(head.querySelector('.rt-dialog-kicker').textContent,'Step 2 of 3 · Review and select');assert.equal(s.q('#rt-redact-title').textContent,'Review matching items');
- const css=read('post-discovery.css');assert.match(css,/\.rt-dialog-title\{[^}]*font-size:18px[^}]*font-weight:700/);assert.match(css,/\.rt-dialog-kicker\{[^}]*font-size:12px/);
+ const css=compactCss(read('post-discovery.css'));assert.match(css,/\.rt-dialog-title\{[^}]*font-size:18px[^}]*font-weight:700/);assert.match(css,/\.rt-dialog-kicker\{[^}]*font-size:12px/);
  assert.match(css,/\.rt-raffle-body\{[^}]*gap:10px;padding:0 16px 8px/);
 });
 test('the header shows a three-step progress bar that follows the step',async t=>{
@@ -399,7 +400,7 @@ test('the popup’s open message opens the dialog in place, without touching the
  W.RTRedactionInstance.destroy();
 });
 test('the finding spinner is centred in its own space, with the status line centred under it',async t=>{
- const css=read('post-discovery.css');
+ const css=compactCss(read('post-discovery.css'));
  assert.match(css,/\.rt-redact-loading\{display:grid;place-items:center;min-height:160px/);assert.match(css,/\.rt-redact-loading shreddit-loading\{display:block;width:48px;height:48px;margin:0\}/);
  assert.match(css,/\.rt-raffle-body:has\(\.rt-redact-loading\) \.rt-raffle-status\{order:1;text-align:center\}/);
 });
@@ -467,6 +468,6 @@ test('P7 on a computer the menus stay beside their control',async t=>{
  const s=await dialog(t,{items:fresh});s.W.eval(read('feed-sheet.js'));s.r.state.controls.kinds.button.click();assert.equal(s.D.querySelector('.rt-fsheet-root'),null);assert.ok(s.D.querySelector('.rt-redact-popover'));assert.equal(s.r.state.dialog.classList.contains('rt-raffle-sheet'),false);
 });
 test('P6 fields and controls are touch-sized on phones, with text that does not zoom the page',()=>{
- const css=read('post-discovery.css'),phone=css.slice(css.indexOf("/* Phones: communities get a taller sheet"));
- assert.match(phone,/@media\(max-width:639px\)\{[\s\S]*?font-size:16px[\s\S]*?height:44px[\s\S]*?grid-template-columns:minmax\(0,1fr\)/);assert.match(phone,/\.rt-redact-sheet-tall \.rt-fsheet\{height:min\(85dvh,640px\)/);
+ const css=compactCss(read('post-discovery.css')),phone=css.slice(css.indexOf("/* Phones: communities get a taller sheet"));
+ assert.match(phone,/@media \(max-width:639px\)\{[\s\S]*?font-size:16px[\s\S]*?height:44px[\s\S]*?grid-template-columns:minmax\(0,1fr\)/);assert.match(phone,/\.rt-redact-sheet-tall \.rt-fsheet\{height:min\(85dvh,640px\)/);
 });

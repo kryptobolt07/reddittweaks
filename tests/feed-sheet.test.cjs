@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Phone Feed options sheet (docs/feed-options-sheet-spec.md): generic sheet behaviour.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -50,7 +51,7 @@ test('a lent node (the community picker) goes back home when its page closes',as
  assert.ok(d.querySelector('.rt-fsheet #picker'));W.RTFeedSheet.close();assert.equal(picker.parentElement,home);
 });
 test('the sheet resets page margins so it sits flush on the bottom edge (Reddit gives section a 16px bottom margin)',()=>{
- const css=fs.readFileSync('extension/post-discovery.css','utf8');
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
  assert.match(css,/\.rt-fsheet\{position:relative;box-sizing:border-box;width:100%;margin:0;/);
  assert.match(css,/\.rt-fsheet\{[^}]*max-height:min\(65dvh,480px\)/,'sheet stays comfortably proportioned on phones');
  assert.match(css,/dialog\.rt-fsheet-root \.rt-fsheet\{[^}]*max-height:min\(65dvh,480px\)/,'modal dialog sheet uses the same cap');

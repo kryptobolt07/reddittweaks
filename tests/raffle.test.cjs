@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Raffles (docs/raffle-spec.md): model, ⋯ menu item and dialog, page bridge.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -113,7 +114,7 @@ test('the ⋯ item is strictly single-line, shows Reddit’s skeleton until stat
  assert.equal(none.item().querySelector('.text-body-2').textContent,'Run a raffle');assert.equal(none.item().querySelector('.text-caption-1'),null);assert.equal(none.item().dataset.rtRaffleState,'none');
  const down=await ui(t,{raffler:m=>{throw Error('unreachable');}});down.D.querySelector('button[aria-haspopup]').dispatchEvent(new down.W.Event('pointerdown',{bubbles:true,composed:true}));await flush();
  assert.equal(down.item().dataset.rtRaffleState,'none','a failed check falls back to Run a raffle, never a stuck skeleton');
- const css=read('post-discovery.css');assert.match(css,/\[data-rt-raffle-state="loading"\] :is\(\.text-body-2,\.text-caption-1\)\{[^}]*color:transparent/);assert.match(css,/\[data-rt-raffle-state="loading"\] :is\(\.text-body-2,\.text-caption-1\)::after\{[^}]*animation:rt-shimmer/);
+ const css=compactCss(read('post-discovery.css'));assert.match(css,/\[data-rt-raffle-state="loading"\] :is\(\.text-body-2,\.text-caption-1\)\{[^}]*color:transparent/);assert.match(css,/\[data-rt-raffle-state="loading"\] :is\(\.text-body-2,\.text-caption-1\)::after\{[^}]*animation:rt-shimmer/);
  assert.doesNotMatch(css,/\[data-rt-raffle-state="loading"\][^{]*\{[^}]*margin/,'the skeleton never changes the item’s size');
 });
 test('hovering or focusing ⋯ fetches the status early, so a menu opened afterwards is drawn with it already in place',async t=>{
@@ -535,7 +536,7 @@ test('rules: every section has its own symbol, text fields match the redaction f
  const keyword=s.q('[data-rt-row="mustInclude"]');assert.ok(keyword.classList.contains('rt-raffle-row-stacked'));assert.ok(s.q('[name="mustInclude"]').classList.contains('rt-raffle-text'));
  assert.equal(s.q('.rt-raffle-account').tagName,'DIV','account requirements are always shown, not a collapsible');assert.equal(s.q('.rt-raffle-account summary'),null);
  await flush();assert.equal(s.q('.rt-raffle-body').scrollTop,0,'opens at the top');let scrolled=0;s.W.Element.prototype.scrollIntoView=()=>{scrolled++;};await s.open();await flush();assert.equal(scrolled,0,'nothing scrolls a section into view on open');
- const css=read('post-discovery.css');
+ const css=compactCss(read('post-discovery.css'));
  assert.match(css,/\.rt-raffle-text\{[^}]*width:100%[^}]*height:40px[^}]*border-radius:20px/,'the same 40 px pill as the redaction fields');
  // Reddit's own scrollbox scrolls the card; its 2.5em fade overlay is switched off so nothing at the edges looks blurred.
  assert.match(css,/\.rt-raffle-card\{[^}]*--scrollbox-overlay-height:0px/);assert.doesNotMatch(css,/\.rt-raffle-body\{[^}]*overflow-y:auto/,'no second scroll area inside the card');assert.match(css,/@media \(max-width:640px\)\{[^]*\.rt-raffle-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
@@ -578,7 +579,7 @@ test('private winners show account age and both karmas, read once per winner, in
  // One layout for both kinds: banner (title, badge, details, actions), rows (rank, avatar, name and time, facts, comment).
  for(const part of ['.rt-raffle-banner .rt-raffle-banner-title','.rt-raffle-banner .rt-raffle-badge','.rt-raffle-banner .rt-raffle-banner-meta','.rt-raffle-banner .rt-raffle-copy'])assert.ok(s.q(part),part);
  for(const part of ['.rt-raffle-rank','.rt-raffle-avatar','.rt-raffle-meta .rt-raffle-name','.rt-raffle-meta faceplate-timeago','.rt-raffle-stats','.rt-raffle-excerpt'])assert.ok(alice.querySelector(part),part);
- const css=read('post-discovery.css');assert.match(css,/\.rt-raffle-winner\{[^}]*padding:8px 10px/);
+ const css=compactCss(read('post-discovery.css'));assert.match(css,/\.rt-raffle-winner\{[^}]*padding:8px 10px/);
 });
 test('a winner whose account can’t be read says so instead of leaving a gap',async t=>{
  const s=await ui(t,{users:{Bob:Error('HTTP 500')}});await s.open();s.mode('private');s.input('excludeUsers','Alice');await loadPrivate(s);s.primary().click();await flush();
@@ -592,7 +593,7 @@ test('public results use the private layout: the same rows fill in place when th
  assert.deepEqual([...row.querySelectorAll('.rt-raffle-stat')].map(e=>e.textContent),['7mo','5','1']);
  assert.equal(s.calls.filter(c=>c.action==='raffle-user').length,1,'only the picture is looked up; Raffler gave the facts');
  const proof=s.q('.rt-raffle-proof');assert.ok(proof.classList.contains('rt-raffle-action'));assert.equal(proof.querySelector('.rt-raffle-action-label').textContent,'View proof');
- const css=read('post-discovery.css');assert.match(css,/\.rt-raffle-banner-actions \.rt-raffle-action\.button-small\{[^}]*padding:0 12px 0 10px/,'even leading and trailing space over Reddit’s button padding');
+ const css=compactCss(read('post-discovery.css'));assert.match(css,/\.rt-raffle-banner-actions \.rt-raffle-action\.button-small\{[^}]*padding:0 12px 0 10px/,'even leading and trailing space over Reddit’s button padding');
 });
 test('very new winner accounts are flagged, and the copied results carry the account facts',async t=>{
  const now=Math.floor(Date.now()/1000),users={Alice:{userId:'ida',created:now-5*86400,commentKarma:2,postKarma:0,avatar:''},Bob:{userId:'idb',created:now-400*86400,commentKarma:90,postKarma:12,avatar:''}};
@@ -600,7 +601,7 @@ test('very new winner accounts are flagged, and the copied results carry the acc
  const alice=s.q('.rt-raffle-winner[data-rt-winner="Alice"] .rt-raffle-stats'),bob=s.q('.rt-raffle-winner[data-rt-winner="Bob"] .rt-raffle-stats');
  assert.equal(alice.dataset.new,'true');assert.match(alice.title,/less than 30 days old/);assert.equal(bob.dataset.new,'false');
  const md=s.q('[data-rt-raffle-view="results"]').dataset.markdown;assert.match(md,/\d\. u\/Alice \(\[comment\]\([^)]*\)\) · 5 days old, 2 comment karma, 0 post karma/);assert.match(md,/u\/Bob .*· 400 days old, 90 comment karma, 12 post karma/);
- assert.match(read('post-discovery.css'),/\.rt-raffle-stats\[data-new="true"\] \.rt-raffle-stat:first-child\{[^}]*color:var\(--color-warning-content/);
+ assert.match(compactCss(read('post-discovery.css')),/\.rt-raffle-stats\[data-new="true"\] \.rt-raffle-stat:first-child\{[^}]*color:var\(--color-warning-content/);
 });
 test('the Exclude users control names everyone it counts',async t=>{
  const s=await ui(t);await s.open();s.input('excludeUsers','alice bob carol');const control=s.q('[data-rt-raffle-filter="excludeUsers"]');
@@ -612,7 +613,7 @@ test('exclude users lists the commenters already on the page at once, then adds 
  await s.open();s.q('[data-rt-raffle-filter="excludeUsers"]').click();await flush();
  assert.deepEqual([...s.D.querySelectorAll('[data-rt-user-row]')].map(r=>r.dataset.rtUserRow),['Zoe'],'top-level commenters on this post, at once, while the thread read is still running');
  assert.match(s.q('.rt-raffle-users .rt-redact-suggestion-status').textContent,/Loading more commenters/);
- assert.match(read('post-discovery.css'),/\.rt-raffle-users\{[^}]*max-height:260px/);
+ assert.match(compactCss(read('post-discovery.css')),/\.rt-raffle-users\{[^}]*max-height:260px/);
 });
 test('the user menu is compact: Reddit’s menu width, not the field’s',async t=>{
  const s=await ui(t);await s.open();const control=s.q('[data-rt-raffle-filter="excludeUsers"]');control.getBoundingClientRect=()=>({left:20,top:100,bottom:140,width:480,height:40,right:500});
@@ -622,18 +623,18 @@ test('winners screen: a trophy header, medal ranks, readable names and fact chip
  const s=await ui(t);await s.open();await privateDraw(s,'2');await flush();
  assert.ok(s.q('.rt-raffle-banner .rt-raffle-hero-icon svg[data-icon="trophy"]'));assert.equal(s.q('.rt-raffle-hero-icon').getAttribute('aria-hidden'),'true');
  assert.deepEqual([...s.D.querySelectorAll('.rt-raffle-rank')].map(r=>r.dataset.rank),['1','2']);
- const css=read('post-discovery.css');
+ const css=compactCss(read('post-discovery.css'));
  assert.match(css,/\.rt-raffle-rank\[data-rank="1"\]\{[^}]*background:#f5b400/);assert.match(css,/\.rt-raffle-rank\[data-rank="2"\]\{/);assert.match(css,/\.rt-raffle-rank\[data-rank="3"\]\{/);
  assert.match(css,/\.rt-raffle-name\{[^}]*font-size:14px/);assert.match(css,/\.rt-raffle-stat\{[^}]*border:1px solid color-mix\(in srgb,#ff4500 22%/,'the profile search filter-chip look');
  assert.match(css,/\.rt-raffle-excerpt\{[^}]*color:var\(--color-neutral-content-strong/,'comment text at full strength, not faded');
- assert.match(css,/\.rt-raffle-winner\{[^}]*border:1px solid/);assert.doesNotMatch(css,/\.rt-raffle-stat\+\.rt-raffle-stat::before/);
+ assert.match(css,/\.rt-raffle-winner\{[^}]*border:1px solid/);assert.doesNotMatch(css,/\.rt-raffle-stat\s*\+\s*\.rt-raffle-stat::before/);
 });
 test('raffle fields share the redaction dialog’s hover, pressed and focus states',()=>{
- const css=read('post-discovery.css'),rule=sel=>css.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\{([^}]*)\\}'))?.[1] || '';
- const hover=rule('dialog.rt-raffle-dialog :is(.rt-redact-control,.rt-raffle-input,.rt-raffle-field input:not([type=hidden]),.rt-redact-area,.rt-raffle-step,.rt-raffle-option):hover');
+ const css=compactCss(read('post-discovery.css')),rule=sel=>css.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\{([^}]*)\\}'))?.[1] || '';
+ const hover=rule('dialog.rt-raffle-dialog :is(.rt-redact-control,.rt-raffle-input,.rt-raffle-field input:not([type="hidden"]),.rt-redact-area,.rt-raffle-step,.rt-raffle-option):hover');
  assert.match(hover,/background:var\(--color-neutral-background-hover,#e8edef\)/);assert.match(hover,/border-color:var\(--color-neutral-border-strong,#5c6c74\)/);
  assert.match(rule('dialog.rt-raffle-dialog :is(.rt-redact-control,.rt-raffle-step,.rt-raffle-option):active'),/background:var\(--color-interactive-pressed/);
- const focus=rule('dialog.rt-raffle-dialog :is(.rt-raffle-input,.rt-raffle-field input:not([type=hidden]),.rt-redact-area):focus');assert.match(focus,/outline:2px solid var\(--color-a-default,#216ba5\)/);
+ const focus=rule('dialog.rt-raffle-dialog :is(.rt-raffle-input,.rt-raffle-field input:not([type="hidden"]),.rt-redact-area):focus');assert.match(focus,/outline:2px solid var\(--color-a-default,#216ba5\)/);
  assert.match(rule('dialog.rt-raffle-dialog :is(.rt-redact-control,.rt-raffle-step,.rt-switch input,.rt-raffle-option input,.rt-raffle-more,.rt-raffle-winner a):focus-visible'),/outline:2px solid var\(--color-a-default,#216ba5\)/);
  assert.doesNotMatch(css,/\.rt-raffle-input:focus-visible/,'no second, black focus ring on raffle fields');
 });
@@ -655,19 +656,19 @@ test('phones keep two footer buttons on one line; scrolling a dialog never scrol
  assert.equal(again.slot,'tertiary-button','beside the main button instead of stacked above it');assert.equal(again.dataset.rtSlot,'secondary-button');
  s.media.matches=false;for(const fn of s.media.listeners)fn();assert.equal(again.slot,'secondary-button','desktop keeps Reddit’s own footer order');
  s.media.matches=true;for(const fn of s.media.listeners)fn();assert.equal(again.slot,'tertiary-button');
- const css=read('post-discovery.css');
+ const css=compactCss(read('post-discovery.css'));
  assert.match(css,/@media \(max-width:639px\)\{[^@]*\.rt-raffle-card::part\(footer\)\{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end/);
  assert.match(css,/@media \(max-width:639px\)\{[^@]*\.rt-raffle-footnote\{flex-basis:100%/);
  assert.match(css,/dialog\.rt-raffle-dialog\{[^}]*overscroll-behavior:contain/);assert.match(css,/\.rt-raffle-card\{[^}]*overscroll-behavior:contain/);
 });
 test('Message winners carries a chat icon',async t=>{
  const s=await ui(t);await s.open();await privateDraw(s);assert.ok(s.primary().classList.contains('rt-raffle-chat-icon'));assert.equal(s.primary().textContent,'Message winners');
- assert.match(read('post-discovery.css'),/\.rt-raffle-chat-icon::before\{[^}]*mask:url/);
+ assert.match(compactCss(read('post-discovery.css')),/\.rt-raffle-chat-icon::before\{[^}]*mask:url/);
 });
 // Reported 2026-11-17 (slow connection): before Reddit's script defines the post menu, its light-DOM children render in
 // place, so the raffle item's ticket icon showed beside the card. It stays hidden until the menu element is defined.
 test('the raffle menu item never renders outside an undefined post menu',()=>{
-  const css=fs.readFileSync('extension/post-discovery.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
   assert.match(css,/shreddit-post-overflow-menu:not\(:defined\)>\[slot="devvit-context-actions"\]\{display:none!important\}/);
 });
 

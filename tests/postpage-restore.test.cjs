@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -75,7 +76,7 @@ test('a nested pending reply under an already settled parent hides Reddit’s no
  const style=W.document.createElement('style');style.textContent=css;W.document.head.append(style);
  const notice=W.document.querySelector('[data-rt-notice]');assert.equal(W.getComputedStyle(notice).visibility,'hidden');
  notice.removeAttribute('data-rt-hold');assert.notEqual(W.getComputedStyle(notice).visibility,'hidden','settled notice shows');
- assert.match(css,/\[data-rt-notice\]\[data-rt-hold\]\{[^}]*animation:rt-hold-show 0s 6s forwards/,'held notices release themselves after 6 s');
+ assert.match(compactCss(css),/\[data-rt-notice\]\[data-rt-hold\]\{[^}]*animation:rt-hold-show 0s 6s forwards/,'held notices release themselves after 6 s');
  assert.match(css,/@keyframes rt-pending-title/);assert.equal(/:not\(shreddit-comment\[data-rt-settled\] \*\)/.test(css),false,'no ancestor :not() dependency');assert.equal(/details > div > div > div > div > p/.test(css),false,'no structural chain');
  assert.equal(/\.rt-archived-media figure/.test(css),false);assert.equal((css.match(/@keyframes rt-skeleton-sweep/g) || []).length,1);
  for(const line of css.split('\n'))if(line.includes('rt-posts[data-rt-menu-ready]:not(:has('))assert.equal(line.split('(').length,line.split(')').length,'balanced parentheses: '+line.slice(0,60));
@@ -327,7 +328,7 @@ test('filtered feed cards show author skeletons only while their batch is asked'
  assert.equal(e.doc.querySelector('#t3_abc12 [data-rt-archived-author]').textContent,'BeforeDeletion');assert.equal(e.doc.querySelector('#t3_second .author').textContent,'[deleted]');
 });
 test('the author skeleton CSS keeps the label box and reveals the text by itself after 6 s',()=>{
- const css=fs.readFileSync('extension/post-discovery.css','utf8');
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
  assert.match(css,/\[data-rt-author-pending\]\{position:relative;animation:rt-hold-text 6s forwards/);
  assert.match(css,/\[data-rt-author-pending\]::after\{content:"";position:absolute;inset-inline:0;inset-block-start:calc\(50% - 6px\);height:12px;border-radius:999px;[^}]*rt-hold-gone 0s 6s forwards\}/);
  assert.match(css,/,\[data-rt-author-pending\]\{--rt-skeleton-base:/,'the pill colour also exists on feeds without the restore root flag');

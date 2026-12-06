@@ -31,7 +31,7 @@ test('worker settings share the initial read and a change wins over an old resul
 test('startup leaves the chat database engine in the worker and skips anonymous frames',()=>{
   const manifest=JSON.parse(source('manifest.json'));
   assert.equal(manifest.content_scripts.some(block=>block.js.includes('message-store.js')),false);
-  assert.match(source(manifest.background.service_worker),/'message-store-shared\.js','message-store\.js'/);
+  assert.match(source(manifest.background.service_worker),/'message-store-shared\.js',\s*'message-store\.js'/);
   const anonymousFrame=vm.createContext({window:{credentialless:true}});
   for(const file of ['chat-startup.js','message-cache-client.js','page-bridge.js','content.js']){
     assert.doesNotThrow(()=>vm.runInContext(source(file),anonymousFrame));

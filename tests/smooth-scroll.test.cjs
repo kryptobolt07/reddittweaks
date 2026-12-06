@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Smooth scrolling across Reddit (docs/smooth-feeds-sitewide-spec.md).
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -31,7 +32,7 @@ test('posts and ads far off screen skip drawing at their measured height, come b
  const a2=d.getElementById('a2');fire(a2,{height:640});assert.equal(a2.hasAttribute('data-rt-skip'),true);assert.equal(a2.style.containIntrinsicSize,'auto 640px');
  fire(a2,{intersecting:true});assert.equal(a2.hasAttribute('data-rt-skip'),false);
  d.getElementById('b1').focus();const a1=d.getElementById('a1');fire(a1);assert.equal(a1.hasAttribute('data-rt-skip'),false,'a unit holding focus stays drawn');
- assert.match(fs.readFileSync('extension/post-discovery.css','utf8'),/\[data-rt-smooth\]\[data-rt-skip\]\{content-visibility:hidden\}/);
+ assert.match(compactCss(fs.readFileSync('extension/post-discovery.css','utf8')),/\[data-rt-smooth\]\[data-rt-skip\]\{content-visibility:hidden\}/);
 });
 test('new batches are picked up; the extension’s own profile feeds and UI are left to their own code; switching off clears everything',async t=>{
  const {W,d,io,fire}=page(t,{html:'<shreddit-feed data-rt-loading-owner="x"><article id="managed"></article></shreddit-feed><shreddit-feed id="native"></shreddit-feed><div data-rt-ui="x"><shreddit-feed><article id="ours"></article></shreddit-feed></div>'});

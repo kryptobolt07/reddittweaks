@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -317,7 +318,7 @@ test('early guard respects newer opt-out and profile SPA route changes independe
  W.history.pushState({},'','/user/Example/comments/');W.document.dispatchEvent(new W.CustomEvent('reddit:route'));assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-discovery'),true);
  // Comments tab: Reddit's sort button stays invisible until Feed options replaces it, with a timed reveal as a fallback.
  assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-comments'),true);
- const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/html\[data-rt-profile-comments\] main shreddit-sort-dropdown:not\(\[data-rt-ui\] \*\)\{visibility:hidden;animation:rt-menu-reveal 0s 2\.5s forwards\}/);
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/html\[data-rt-profile-comments\] main shreddit-sort-dropdown:not\(\[data-rt-ui\] \*\)\{visibility:hidden;animation:rt-menu-reveal 0s 2\.5s forwards\}/);
  W.history.pushState({},'','/user/Example/submitted/');W.document.dispatchEvent(new W.CustomEvent('reddit:route'));assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-comments'),false);
 });
 
@@ -493,7 +494,7 @@ test('native card avatars remain untouched and cannot replace the unavailable-pr
  const {W,d}=setup(t);await d.ready;d.reset();bannedPage(W);d.scan();assert.equal(d.avatarPlaceholder.querySelector('img').src,'https://www.redditstatic.com/shreddit/assets/suspended-snoo.png');assert.equal(d.avatarSlot.querySelectorAll('img').length,1);
  const post=W.RTPostModel.normalizePost(raw(),{source:'arctic-shift'}),node=d.card(post);node.innerHTML='<shreddit-post author="Example" icon="https://i.redd.it/foreign.png"><span slot="credit-bar"></span></shreddit-post>';d.decorateNative(post,node);assert.equal(d.avatarSlot.querySelectorAll('img').length,1);assert.equal(d.avatarPlaceholder.hidden,false);
  node.querySelector('[slot="credit-bar"]').innerHTML='<a href="/user/Example/"><span avatar><img src="https://i.redd.it/generic.png"></span>Example</a>';d.decorateNative(post,node);assert.equal(node.querySelector('[data-rt-author-avatar-replaced],[data-rt-author-avatar]'),null);assert.equal(node.querySelector('[avatar] img').src,'https://i.redd.it/generic.png');
- const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/\.rt-profile-avatar>\[hidden\]\{display:none!important\}/);assert.match(css,/\.rt-profile-avatar>img\{width:64px;height:64px/);
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/\.rt-profile-avatar>\[hidden\]\{display:none!important\}/);assert.match(css,/\.rt-profile-avatar>img\{width:64px;height:64px/);
 });
 
 test('user-profile post URLs preserve their underlying recovered profile',async t=>{
@@ -1493,7 +1494,7 @@ test('only cards placed between cards Reddit already showed are animated',async 
  const {W,d}=setup(t,{reddit:async()=>({posts:[raw('newer',{created_utc:1700000300}),raw('tail',{created_utc:1600000000})],hasMore:false})});await d.ready;
  d.feed.querySelector('shreddit-post').setAttribute('created-timestamp',new Date(1700000200*1000).toISOString());await d.loadReddit();await new Promise(r=>setImmediate(r));
  const newer=d.nodes.get('newer'),tail=d.nodes.get('tail');assert.ok(newer.classList.contains('rt-native-enter'));assert.ok(newer.classList.contains('rt-native-inserted'),'placed above a native card');assert.equal(tail.classList.contains('rt-native-enter'),false,'cards at the feed end are not animated');assert.equal(tail.classList.contains('rt-native-inserted'),false);
- const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/prefers-reduced-motion:reduce\)\{\.rt-native-enter\{animation:none\}\.rt-native-inserted::after\{display:none\}/);
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/prefers-reduced-motion:reduce\)\{\.rt-native-enter\{animation:none\}\.rt-native-inserted::after\{display:none\}/);
  const profile=W.document.querySelector('main');W.history.pushState({},'','/r/example/');W.document.body.innerHTML='<main id="main-content"></main>';d.scan();assert.equal(d.parked.size,1);
  for(const card of [newer,tail])assert.equal(card.classList.contains('rt-native-enter') || card.classList.contains('rt-native-inserted'),false,'Back does not replay entrance animations');
 });
@@ -1577,9 +1578,9 @@ test('profile restored comments render archive images inline and remain restrict
 });
 
 test('Reddit\'s original Feed options rows stay invisible until grouped, with a self-revealing fail-safe',()=>{
- const css=fs.readFileSync('extension/post-discovery.css','utf8');
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
  assert.match(css,/@keyframes rt-menu-reveal\{to\{visibility:visible\}\}/);
- assert.match(css,/html\[data-rt-profile-discovery\] main rpl-dropdown:is\(:has\(> button\[aria-label="Feed options"\]\),:has\(> button\[data-rt-feed-trigger\]\)\) rpl-menu\.main-menu-container:not\(\[data-rt-menu-ready\]\)>:not\(\[data-rt-ui\]\)\{visibility:hidden;animation:rt-menu-reveal 0s 2\.5s forwards\}/);
+ assert.match(css,/html\[data-rt-profile-discovery\] main rpl-dropdown:is\(:has\(>button\[aria-label="Feed options"\]\),:has\(>button\[data-rt-feed-trigger\]\)\) rpl-menu\.main-menu-container:not\(\[data-rt-menu-ready\]\)>:not\(\[data-rt-ui\]\)\{visibility:hidden;animation:rt-menu-reveal 0s 2\.5s forwards\}/);
  assert.doesNotMatch(css,/submenu-container[^{]*:not\(\[data-rt-menu-ready\]\)/,'Reddit\'s own submenus are never hidden');
  const manifest=JSON.parse(fs.readFileSync('extension/manifest.json','utf8'));assert.ok(manifest.content_scripts.some(entry=>entry.run_at==='document_start' && (entry.css || []).includes('post-discovery.css')),'loaded before Reddit renders the menu');
 });
@@ -1643,7 +1644,7 @@ test('the status indicator stays last in the credit row when Reddit adds items a
  const badge=card.d.nodes.get('abc12').querySelector('[data-rt-source]');assert.equal(badge.parentElement.hasAttribute('data-actions'),true);assert.equal(badge.nextElementSibling.localName,'shreddit-post-overflow-menu');
 });
 test('the credit-row badge has no outer margin so Reddit\'s row gap spaces it',()=>{
- const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/\[id\^="feed-post-credit-bar-"\]>\.rt-post-indicator\{margin:0/);
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/\[id\^="feed-post-credit-bar-"\]>\.rt-post-indicator\{margin:0/);
 });
 
 test('a deleted comment permalink plays Reddit\'s toast with our wording once restored, or the original otherwise',async t=>{
@@ -1805,8 +1806,13 @@ test('filters hiding everything show an empty state and never an unfiltered Acti
 });
 
 // Redesigned Feed options menus: rows, submenus, community icons, and the open/close regressions.
-const menuCss=fs.readFileSync('extension/post-discovery.css','utf8');
-const cssRule=selector=>{const at=menuCss.indexOf('\n'+selector+'{');assert.ok(at>=0,selector);return menuCss.slice(at,menuCss.indexOf('}',at));};
+const menuCss=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
+const cssRule = selector => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rule = new RegExp('(?:^|[{}]|\\*/) *' + escaped + '\\{([^}]*)\\}').exec(menuCss);
+  assert.ok(rule, selector);
+  return rule[1];
+};
 const menuSetup=async(t,url='',options={})=>{
   const made=filtered(t,url,{pre:['feed-filters.js','community-icons.js'],...options}),{W,d}=made;await d.ready;
   const dropdown=W.document.querySelector('main rpl-dropdown');dropdown.setAttribute('open','');
@@ -1952,7 +1958,7 @@ test('chips use the menu icons and Clear filters is never clipped',async t=>{
   assert.equal(chip('type:gif').querySelector('.rt-filter-chip-label').textContent,'GIFs');assert.equal(chip('sub:announcements').querySelector('.rt-filter-chip-label').textContent,'r/announcements');
   const clear=W.document.querySelector('[data-rt-filter-clear]');assert.equal(clear.textContent,'Clear filters');
   const css=cssRule('.rt-filter-chips .rt-filter-clear');assert.match(cssRule('.rt-filter-chips .rt-filter-chip-remove'),/height:18px/);assert.match(cssRule('.rt-filter-chips .rt-filter-chip-remove'),/padding:0/);assert.doesNotMatch(css,/overflow:\s*hidden/);assert.match(css,/overflow:visible/);assert.match(css,/width:auto/);assert.match(css,/white-space:nowrap/);assert.match(css,/min-width:max-content/);assert.match(cssRule('.rt-filter-chips'),/flex:0 0 100%/);
-  assert.match(menuCss,/\n\.rt-posts-toolbar\{flex-wrap:wrap\}/);assert.match(cssRule('.rt-posts-toolbar .rt-posts-status[data-error=true],.rt-posts-toolbar .rt-posts-notice'),/flex:1 1 100%/);
+  assert.match(menuCss,/(?:[{}]|\*\/) *\.rt-posts-toolbar\{flex-wrap:wrap\}/);assert.match(cssRule('.rt-posts-toolbar .rt-posts-status[data-error="true"],.rt-posts-toolbar .rt-posts-notice'),/flex:1 1 100%/);
 });
 
 test('profile menu uses one shared width, pinned headers and 16px outline glyphs',async t=>{
@@ -1965,7 +1971,7 @@ test('profile menu uses one shared width, pinned headers and 16px outline glyphs
   assert.match(cssRule('[data-rt-feed-options] rpl-menu-item'),/--rem48:40px;min-height:40px/);
   assert.match(cssRule('.rt-activity-submenu[data-rt-feed-options][data-rt-sub-key="sub"]:not(.hidden)'),/max-height:var\(--rt-menu-height,400px\)/,'Subreddit panel capped at the main menu height');
   assert.match(cssRule('.rt-activity-submenu[data-rt-feed-options]:not(.hidden)'),/overflow:hidden/);
-  assert.equal((menuCss.match(/\n\.rt-sub-back\{/g)||[]).length,1,'one base rule for the back button');
+  assert.equal((menuCss.match(/(?:[{}]|\*\/) *\.rt-sub-back\{/g)||[]).length,1,'one base rule for the back button');
   assert.equal(menuCss.includes('.rt-filter-search-box'),false,'unused search wrapper rule removed');
   const rows=[...d.activityMain.children].filter(el=>el.matches('rpl-menu-item'));
   assert.deepEqual(rows.map(el=>m.icon(el)),['sort','card','activity','calendar','text-post','community']);
@@ -2164,12 +2170,12 @@ test('on phones profile Feed options opens short pages that run the menu’s own
   phone=false;button.click();assert.equal(W.document.querySelector('[data-rt-ui="feed-sheet"]'),null,'desktop keeps Reddit’s menu');
 });
 test('the Feed options sheet fills the phone width in Reddit sheet style',()=>{
-  const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/@media \(max-width:767\.98px\)\{rpl-dropdown\[data-rt-feed-sheet\]>\[slot="content"\]\{width:100%!important/);
+  const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/@media \(max-width:767\.98px\)\{rpl-dropdown\[data-rt-feed-sheet\]>\[slot="content"\]\{width:100%!important/);
 });
 // Reported 2026-11-17: the next card's status icon (z-index 1, later in the page) painted over an open three-dot menu,
 // whose popup Reddit also places at z-index 1. At 0 it stays above its own card's link but under any open menu.
 test('comment status icons stay under open card menus',()=>{
-  const css=fs.readFileSync('extension/post-discovery.css','utf8');const rule=css.match(/\.rt-comment-source-host>\.rt-post-indicator\{[^}]*\}/)?.[0] || '';
+  const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));const rule=css.match(/\.rt-comment-source-host>\.rt-post-indicator\{[^}]*\}/)?.[0] || '';
   assert.match(rule,/z-index:0/);assert.doesNotMatch(rule,/z-index:[1-9]/);
 });
 
@@ -2181,9 +2187,9 @@ test('the extension’s Feed options row sits where Reddit’s own Posts row put
   const d=new W.RTPostDiscovery.Discovery({observe:false,autoDiscover:true,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true,archiveDiscovery:false}}),nativeRenderer:async()=>{},reddit:async args=>{if(args.action==='render-controls'){W.document.getElementById(args.target).innerHTML=nativeControls;return {rendered:true};}return {posts:[],hasMore:false,after:null};}});
   t.after(()=>{d.destroy();W.close();});await d.ready;for(let i=0;i<10;i++)await new Promise(r=>setImmediate(r));
   const target=W.document.querySelector('[data-rt-ui="profile-controls"]');assert.ok(target,'controls rendered by the extension');assert.equal(target.dataset.rtNativeInset,'true');
-  const css=fs.readFileSync('extension/post-discovery.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));
   assert.match(css,/\[data-rt-native-inset\] shreddit-layout-event-setter\{margin-inline-start:\.5rem\}/,'Reddit’s gap-xs after its empty loader');
-  assert.match(css,/\.rt-posts-status\[data-error=false\]\{position:fixed;[^}]*left:0;top:0/,'the screen-reader status is fixed, so it cannot overflow sideways');
+  assert.match(css,/\.rt-posts-status\[data-error="false"\]\{position:fixed;[^}]*left:0;top:0/,'the screen-reader status is fixed, so it cannot overflow sideways');
 });
 
 test('native tab updates restore the own-profile Removed tab before the next paint',async t=>{

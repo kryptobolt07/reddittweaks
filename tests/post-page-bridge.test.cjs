@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -1139,7 +1140,7 @@ test('with smooth feeds, posts beyond two screens skip drawing at their measured
  skip.callback([{target:far,isIntersecting:false,boundingClientRect:{height:480}}],skip);run();assert.equal(far.hasAttribute('data-rt-skip'),false,'off: nothing is skipped');
 });
 test('the skip rule hides drawing only, keeping the remembered height',()=>{
- const css=fs.readFileSync('extension/post-discovery.css','utf8');assert.match(css,/shreddit-feed\[data-rt-loading-owner\]>\[data-rt-skip\]\{content-visibility:hidden/);
+ const css=compactCss(fs.readFileSync('extension/post-discovery.css','utf8'));assert.match(css,/shreddit-feed\[data-rt-loading-owner\]>\[data-rt-skip\]\{content-visibility:hidden/);
 });
 
 test('new profile navigation starts in the saved collapsed state before native upgrade',async t=>{

@@ -1,3 +1,4 @@
+const { compactCss } = require('./helpers/css.cjs');
 // Archive community search reads like Reddit's own search page: truthful sort label, media tiles,
 // native unit metadata, a first screen of results before "Search older", and no width jump on tab switches.
 // Synthetic records and markup only.
@@ -75,7 +76,7 @@ test('post units show relative time, no author, and a native-size thumbnail',asy
   assert.equal(second.querySelector('faceplate-timeago time').textContent,'3h ago');
   assert.equal(first.querySelector('.rt-sra-unit-author'),null);assert.doesNotMatch(first.textContent,/u\/alice/);
   assert.equal(first.querySelector('.rt-sra-unit-thumb img').getAttribute('src'),'https://i.redd.it/a.png');
-  const css=fs.readFileSync('extension/subreddit-archive.css','utf8');
+  const css=compactCss(fs.readFileSync('extension/subreddit-archive.css','utf8'));
   assert.match(css,/\.rt-sra-unit-thumb\{width:120px;height:90px;margin-top:4px;border-radius:8px\}/);assert.match(css,/\.rt-sra-unit\[data-testid="search-post-unit"\]\{align-items:flex-start\}/);
 });
 
