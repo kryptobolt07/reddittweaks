@@ -14,5 +14,6 @@ discovery.ready.then(()=>discovery.loadReddit());
 
 // Preview the real popup with disposable local state, never extension/private storage.
 fetch('/extension/popup.html').then(r=>r.text()).then(html=>{
- document.querySelector('iframe').srcdoc=html.replace('href="popup.css"','href="/extension/popup.css"').replace('<script src="popup.js"></script>','<script src="/demo/tweaks/popup-mock.js"></script><script src="/extension/popup.js"></script>');
+ const withAssets=html.replace(/(\s(?:src|href)=")((?![a-z][a-z\d+.-]*:|[\/#])[^"]+)"/gi,'$1/extension/$2"');
+ document.querySelector('iframe').srcdoc=withAssets.replace('<head>', '<head><script src="/demo/tweaks/popup-mock.js"></script>');
 });

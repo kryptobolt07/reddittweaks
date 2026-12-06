@@ -1,7 +1,7 @@
 :root{color-scheme:light dark;--accent:#ff4500;--accent-soft:#fff0e9;--text:#0f1a1c;--muted:#576f76;--surface:#f6f8f9;--card:#fff;--line:#e3e8ea;--page:#eef2f3;--tile:#fff0e9;--danger:#b42318;--link-bg:#c23600;--link-text:#c23600;--track:#7b8a91;--beta-bg:#fff3db;--beta-fg:#8a4b00;--mobile-bg:#e8f1fb;--mobile-fg:#174e8c;--partial:#b96a00}
 *{box-sizing:border-box}
-html{width:384px;max-width:100%;margin:0;padding:0;overflow:hidden}
-body{width:100%;margin:0;padding:8px 12px 6px;background:var(--page);color:var(--text);font:13px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+html{width:384px;min-width:384px;margin:0;padding:0;overflow:hidden}
+body{width:384px;min-width:384px;margin:0;padding:8px 12px 6px;background:var(--page);color:var(--text);font:13px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 svg{display:block}
 
 /* Header */
@@ -289,13 +289,12 @@ footer{padding:6px 6px 0;color:var(--muted);font-size:9.5px;line-height:1.4;text
   .tab[aria-selected="true"]{box-shadow:none}
 }
 
-/* The popup can be a full tab or a narrow browser panel. Both need a fluid, scrollable page. */
-@media (max-width:383px), (hover:none) and (pointer:coarse){
-  html{width:auto}
+/* Touch screens (mobile browsers open the popup as a page): fluid width and >=40-44px targets. */
+@media(hover:none) and (pointer:coarse){
+  html,body{width:auto;min-width:0}
   html{overflow:auto}
   body{padding:10px 14px 12px}
   .panel{height:auto;overflow:visible}
-  .panel[data-more]{-webkit-mask-image:none;mask-image:none}
   .tabs{position:sticky;top:0;z-index:5;box-shadow:0 6px 12px -10px rgba(15,26,28,.4)}
   .tab{min-height:44px;font-size:13px}
   .primary-action,.secondary-action{min-height:44px;font-size:14px}

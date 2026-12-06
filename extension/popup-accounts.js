@@ -4,15 +4,12 @@
  'use strict';
  const card=document.getElementById('accounts-home');if(!card)return;
  const list=card.querySelector('#account-list'),add=card.querySelector('#add-account'),anonymous=card.querySelector('#browse-signed-out'),status=card.querySelector('#accounts-status');let signedOut=false;
- const runtime=(globalThis.browser || globalThis.chrome)?.runtime;
- const checking='Checking saved accounts…',detecting='Checking which account Reddit is signed in to…';
- let accountsReady=false;
- const ask=message=>Promise.resolve().then(()=>runtime?.sendMessage({scope:'rt-accounts',...message})).then(r=>r || {ok:false,error:'Accounts are unavailable.'},error=>({ok:false,error:error?.message || 'Accounts are unavailable.'}));
+ const ask=message=>Promise.resolve().then(()=>chrome.runtime.sendMessage({scope:'rt-accounts',...message})).then(r=>r || {ok:false,error:'Accounts are unavailable.'},error=>({ok:false,error:error?.message || 'Accounts are unavailable.'}));
  // A signed-in session the worker has not saved yet: it asks the open Reddit tabs to report it; try again shortly.
  const send=async message=>{
   let result=await ask(message);
   for(let attempt=0;attempt<3 && result?.unsaved;attempt++){
-   say(detecting);
+   say('Checking which account Reddit is signed in to…');
    await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));
    result=await ask(message);
   }
@@ -20,14 +17,12 @@
  };
  const say=(text,error=false)=>{status.textContent=text;status.classList.toggle('error',error);};
  const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!=null)el.textContent=text;return el;};
- const busy=on=>{for(const b of card.querySelectorAll('button'))b.disabled=on || b===anonymous && (signedOut || !accountsReady);};
+ const busy=on=>{for(const b of card.querySelectorAll('button'))b.disabled=on || b===anonymous && signedOut;};
  let detectRetries=0,detectTimer=0;
  async function refresh({recheck=false}={}){
   clearTimeout(detectTimer);
   const result=await send({action:'list'});
-  if(!result?.ok){accountsReady=false;if(anonymous)anonymous.disabled=true;list.replaceChildren();say(result?.error || 'Accounts are unavailable.',true);return;}
-  accountsReady=true;
-  if(status.textContent===checking || status.textContent===detecting)say('');
+  if(!result?.ok){list.replaceChildren();say(result?.error || 'Accounts are unavailable.',true);return;}
   signedOut=result.signedOut===true || result.anonymous===true;
   if(anonymous){anonymous.textContent=result.anonymous?'Browsing anonymously':signedOut?'Signed out':'Anonymous browsing';anonymous.disabled=signedOut;anonymous.setAttribute('aria-pressed',String(signedOut));}
   add.textContent=signedOut?'Sign in':'Add account';
