@@ -527,36 +527,25 @@
     }
   }
 
-  // Read Reddit's own copy of an embed's still from one post's JSON or feed partial.
+  // Read Reddit's own copy of a post's still from its feed partial (/svc/shreddit/partial-feed-post/t3_<id>): a player's
+  // poster or the post's image, on Reddit's image hosts only. The legacy /comments/<id>.json is no longer read.
   async function postStill(postId) {
     const id = String(postId || '')
       .replace(/^t3_/i, '')
       .toLowerCase();
     if (!/^[a-z0-9]{1,12}$/.test(id)) return '';
     const pick = (list) => list.map(redditImage).find(Boolean) || '';
-    try {
-      const res = await fetch(
-        new URL('/comments/' + id + '.json?limit=1&depth=1&raw_json=1', location.origin).href,
-        { credentials: 'include', headers: { Accept: 'application/json' } }
-      );
-      if (res.ok) {
-        const d = (await res.json())?.[0]?.data?.children?.[0]?.data;
-        const image = d?.preview?.images?.[0];
-        const still = pick([
-          (image?.resolutions || []).find((r) => r.width >= 480)?.url,
-          image?.source?.url,
-          d?.secure_media?.oembed?.thumbnail_url,
-          d?.media?.oembed?.thumbnail_url
-        ]);
-        if (still) return still;
-      }
-    } catch {}
-    try {
-      const res = await fetch(new URL('/svc/shreddit/partial-feed-post/t3_' + id, location.origin).href, {
-        credentials: 'include',
-        headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' }
-      });
-      if (res.ok) {
+    // The card first; an embed without a picture there has Reddit's small thumbnail in the compact card.
+    for (const view of ['', '?fvt=compactView']) {
+      try {
+        const res = await fetch(
+          new URL('/svc/shreddit/partial-feed-post/t3_' + id + view, location.origin).href,
+          {
+            credentials: 'include',
+            headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' }
+          }
+        );
+        if (!res.ok) return '';
         const doc = globalThis.RTRuntime.parseHtml(await res.text());
         const urls = [];
         for (const node of doc.querySelectorAll(
@@ -564,12 +553,17 @@
         ))
           for (const name of ['poster', 'thumbnail-url', 'thumbnail', 'preview-image', 'preview-url'])
             urls.push(node.getAttribute(name));
+        for (const player of doc.querySelectorAll('shreddit-player[preview],shreddit-player-2[preview]'))
+          urls.push(player.getAttribute('preview'));
         for (const img of doc.querySelectorAll('img[src]'))
           if (!/(?:\/avatars\/|snoovatar|icon|\.svg(?:$|\?))/i.test(img.getAttribute('src')))
             urls.push(img.getAttribute('src'));
-        return pick(urls);
+        const still = pick(urls);
+        if (still || !doc.querySelector('shreddit-embed')) return still;
+      } catch {
+        return '';
       }
-    } catch {}
+    }
     return '';
   }
 

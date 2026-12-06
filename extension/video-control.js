@@ -309,25 +309,22 @@
       /url\(['"]?(https:\/\/[^'"()\s]+)['"]?\)/.exec(style)?.[1]
     ].filter(posterOK);
   }
-  // A still from Reddit's own data for one post: its preview image first, then the provider's (RedGIFs' poster is
-  // named there with the capitals its media host needs). Reddit refuses the batched lookups (/api/info.json, /by_id:
-  // HTTP 403, measured 2026-11-20); a single post's data still answers, so these go one at a time, spaced out, and stop
-  // for a while on a refusal.
-  let stillsPausedUntil = 0,
-    preferPartialStills = false;
-  const postStills = (d) => {
-    const image = d?.preview?.images?.[0],
-      sized = (image?.resolutions || []).find((r) => r.width >= 480) || image?.source;
-    return [
-      ...new Set(
-        [
-          sized?.url,
-          d?.secure_media?.oembed?.thumbnail_url,
-          d?.media?.oembed?.thumbnail_url,
-          image?.source?.url
-        ].filter(posterOK)
-      )
-    ];
+  // A still from Reddit's own feed partial for one post (/svc/shreddit/partial-feed-post/t3_<id>, measured 2026-12-06):
+  // a player's poster, the post's image, or an embed's thumbnail. Reddit refuses the batched lookups (/api/info.json,
+  // /by_id: HTTP 403, measured 2026-11-20) and the per-post /comments/<id>.json is a legacy endpoint, so these go one at
+  // a time, spaced out, and stop for a while on a refusal.
+  let stillsPausedUntil = 0;
+  // YouTube embeds carry no picture in the partial. Their still is YouTube's standard thumbnail for the video ID in the
+  // embed's own address: the same i.ytimg.com image Reddit's post data named (oembed thumbnail_url), with no request.
+  const youtubeStill = (address) => {
+    try {
+      const url = new URL(address);
+      if (!/^(?:www\.)?youtube(?:-nocookie)?\.com$/.test(url.hostname)) return '';
+      const id = /^\/embed\/([A-Za-z0-9_-]{11})$/.exec(url.pathname)?.[1];
+      return id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : '';
+    } catch {
+      return '';
+    }
   };
   const partialPostStills = (html) => {
     if (typeof html !== 'string' || !html) return [];
@@ -348,14 +345,20 @@
       if (t) {
         try {
           const u = new URL(t);
-          if (u.hostname === 'cdn.embedly.com') add(u.searchParams.get('image'));
+          if (u.hostname === 'cdn.embedly.com') {
+            add(u.searchParams.get('image'));
+            add(youtubeStill(u.searchParams.get('src')));
+          }
         } catch {}
+        add(youtubeStill(t));
       }
     }
     for (const node of doc.querySelectorAll(
       '[poster],[thumbnail-url],[thumbnail],[preview-image],[preview-url]'
     ))
       for (const attr of thumbAttrs(node)) add(attr);
+    for (const player of doc.querySelectorAll('shreddit-player[preview],shreddit-player-2[preview]'))
+      add(player.getAttribute('preview'));
     for (const img of doc.querySelectorAll(
       '[slot="post-media-container"] img[src],[slot="thumbnail"] img[src],shreddit-embed img[src],shreddit-player-2 img[src],img[src*="redd.it/"]'
     ))
@@ -377,41 +380,40 @@
         try {
           // Firefox content scripts fetch as the extension; content.fetch reads as the page, like Chrome's.
           const read = globalThis.content?.fetch ? globalThis.content.fetch.bind(globalThis.content) : fetch;
-          let tryPartial = preferPartialStills;
-          if (!tryPartial) {
-            const response = await read(
-              new URL('/comments/' + cleanId + '.json?limit=1&depth=1&raw_json=1', location.origin).href,
-              { credentials: 'include', headers: { Accept: 'application/json' } }
-            );
-            if (response.status === 429) {
-              stillsPausedUntil = Date.now() + 300000;
-              break;
+          const part = await read(
+            new URL('/svc/shreddit/partial-feed-post/t3_' + cleanId, location.origin).href,
+            {
+              credentials: 'include',
+              headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' }
             }
-            if (response.status === 403 || response.status === 410) tryPartial = true;
-            else if (response.ok) {
-              const urls = postStills((await response.json())?.[0]?.data?.children?.[0]?.data);
-              if (urls.length) {
-                out[id] = urls;
-                onFound?.(id, urls);
-              }
-            }
+          );
+          if (part.status === 403 || part.status === 429) {
+            stillsPausedUntil = Date.now() + 300000;
+            break;
           }
-          if (tryPartial && Date.now() >= stillsPausedUntil) {
-            const part = await read(
-              new URL('/svc/shreddit/partial-feed-post/t3_' + cleanId, location.origin).href,
-              { credentials: 'include', headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' } }
-            );
-            if (part.status === 403 || part.status === 429) {
-              stillsPausedUntil = Date.now() + 300000;
-              break;
-            }
-            if (part.ok) {
-              preferPartialStills = true;
-              const urls = partialPostStills(await part.text());
-              if (urls.length) {
-                out[id] = urls;
-                onFound?.(id, urls);
+          if (part.ok) {
+            const html = await part.text();
+            let urls = partialPostStills(html);
+            // An embed Reddit gives no picture in its card (RedGIFs, Streamable, Vimeo…): the compact card carries
+            // Reddit's own small thumbnail (external-preview.redd.it, 140×105, measured 2026-12-06).
+            if (!urls.length && /<shreddit-embed\b/i.test(html) && Date.now() >= stillsPausedUntil) {
+              const compact = await read(
+                new URL('/svc/shreddit/partial-feed-post/t3_' + cleanId + '?fvt=compactView', location.origin)
+                  .href,
+                {
+                  credentials: 'include',
+                  headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' }
+                }
+              );
+              if (compact.status === 403 || compact.status === 429) {
+                stillsPausedUntil = Date.now() + 300000;
+                break;
               }
+              if (compact.ok) urls = partialPostStills(await compact.text());
+            }
+            if (urls.length) {
+              out[id] = urls;
+              onFound?.(id, urls);
             }
           }
         } catch {}

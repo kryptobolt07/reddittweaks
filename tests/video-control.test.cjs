@@ -2503,7 +2503,7 @@ test('On Play: a still that turns out tiny gives way to the player loaded idle, 
   );
 });
 
-test('a RedGIFs card with no still in the markup gets one from its post’s own Reddit data, drawn without a referrer', async (t) => {
+test('a RedGIFs card with no still in the markup gets one from its post’s Shreddit partial, drawn without a referrer', async (t) => {
   const p = page(t);
   const asked = [];
   p.W.fetch = async (url) => {
@@ -2511,21 +2511,8 @@ test('a RedGIFs card with no still in the markup gets one from its post’s own 
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        {
-          data: {
-            children: [
-              {
-                data: {
-                  secure_media: {
-                    oembed: { thumbnail_url: 'https://media.redgifs.com/CamelName-poster.jpg' }
-                  }
-                }
-              }
-            ]
-          }
-        }
-      ]
+      text: async () =>
+        '<shreddit-post id="t3_test"><shreddit-embed poster="https://media.redgifs.com/CamelName-poster.jpg"></shreddit-embed></shreddit-post>'
     };
   };
   const e = frameEmbed(p, 'https://www.redgifs.com/ifr/camelname');
@@ -2536,7 +2523,7 @@ test('a RedGIFs card with no still in the markup gets one from its post’s own 
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.deepEqual(
     asked,
-    ['https://www.reddit.com/comments/test.json?limit=1&depth=1&raw_json=1'],
+    ['https://www.reddit.com/svc/shreddit/partial-feed-post/t3_test'],
     'one small read for the one post'
   );
   const cover = e.node.shadowRoot.querySelector('[data-rt-parked-cover]'),
@@ -2551,24 +2538,12 @@ test('stills are found for cards whose player Reddit has not inserted yet, every
   const asked = [];
   p.W.fetch = async (url) => {
     asked.push(String(url));
+    const idx = asked.length;
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        {
-          data: {
-            children: [
-              {
-                data: {
-                  secure_media: {
-                    oembed: { thumbnail_url: 'https://media.example.test/' + asked.length + '.jpg' }
-                  }
-                }
-              }
-            ]
-          }
-        }
-      ]
+      text: async () =>
+        `<shreddit-post><shreddit-embed poster="https://media.example.test/${idx}.jpg"></shreddit-embed></shreddit-post>`
     };
   };
   const nodes = [];
@@ -2589,7 +2564,7 @@ test('stills are found for cards whose player Reddit has not inserted yet, every
   await new Promise((resolve) => setTimeout(resolve, 1600));
   assert.equal(asked.length, 6, 'every queued card is read, not only the first four');
   for (let i = 0; i < 6; i++)
-    assert.ok(c.posters.get('t3_late' + i), 'still known for card ' + i + ' before it is shown');
+    assert.ok(c.posters.get('t3_late' + i)?.[0], 'still known for card ' + i + ' before it is shown');
 });
 
 test('on a fresh page the stills nearest the screen are looked up first and each shows as soon as it is read', async (t) => {
@@ -2600,25 +2575,14 @@ test('on a fresh page the stills nearest the screen are looked up first and each
     release = resolve;
   });
   p.W.fetch = async (url) => {
-    const id = /comments\/(\w+)\.json/.exec(String(url))[1];
+    const id = /partial-feed-post\/t3_(\w+)/.exec(String(url))[1];
     asked.push(id);
     if (id === 'far') await slow;
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        {
-          data: {
-            children: [
-              {
-                data: {
-                  secure_media: { oembed: { thumbnail_url: 'https://media.example.test/' + id + '.jpg' } }
-                }
-              }
-            ]
-          }
-        }
-      ]
+      text: async () =>
+        `<shreddit-post id="t3_${id}"><shreddit-embed poster="https://media.example.test/${id}.jpg"></shreddit-embed></shreddit-post>`
     };
   };
   const make = (id) => {
@@ -2820,20 +2784,8 @@ test('a broken native poster tries the post alternatives and keeps the case of t
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        {
-          data: {
-            children: [
-              {
-                data: {
-                  preview: { images: [{ source: { url: reddit } }] },
-                  secure_media: { oembed: { thumbnail_url: poster } }
-                }
-              }
-            ]
-          }
-        }
-      ]
+      text: async () =>
+        `<shreddit-post id="t3_test"><shreddit-embed poster="${reddit}" thumbnail-url="${poster}"></shreddit-embed></shreddit-post>`
     };
   };
   const e = frameEmbed(p, 'https://www.redgifs.com/ifr/samplecamel');
@@ -2901,9 +2853,7 @@ test('a provider metadata still that fails lets Reddit supply the replacement', 
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        { data: { children: [{ data: { preview: { images: [{ source: { url: poster } }] } } }] } }
-      ]
+      text: async () => `<shreddit-post id="t3_test"><img src="${poster}"></shreddit-post>`
     };
   };
   const e = frameEmbed(p, 'https://www.redgifs.com/ifr/example');
@@ -4776,49 +4726,91 @@ test('a Visual search clip hands its moment to the opened post under Seamless po
   }
 });
 
-test('embed stills fall back to /svc/shreddit/partial-feed-post when .json returns 403 and reuse partial lookup afterward', async (t) => {
+test('embed stills read directly from /svc/shreddit/partial-feed-post (YouTube, shreddit-player preview, and compactView fallback)', async (t) => {
   const p = page(t);
   const urls = [];
   p.W.fetch = async (url) => {
     const href = String(url);
     urls.push(href);
-    if (href.includes('.json')) return { ok: false, status: 403 };
     const id = /t3_(\w+)/.exec(href)?.[1];
-    return {
-      ok: true,
-      status: 200,
-      text: async () =>
-        `<shreddit-post id="t3_${id}"><shreddit-embed poster="https://preview.redd.it/${id}-poster.jpg"></shreddit-embed></shreddit-post>`
-    };
+    if (id === 'ytpost') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          '<shreddit-post id="t3_ytpost"><shreddit-embed html="&lt;iframe src=&quot;https://www.youtube.com/embed/dQw4w9WgXcQ&quot;&gt;&lt;/iframe&gt;"></shreddit-embed></shreddit-post>'
+      };
+    }
+    if (id === 'compactpost') {
+      if (href.includes('fvt=compactView')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            '<shreddit-post id="t3_compactpost"><div slot="thumbnail"><img src="https://external-preview.redd.it/compact-thumb.jpg?s=1"></div></shreddit-post>'
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          '<shreddit-post id="t3_compactpost"><shreddit-embed html="&lt;iframe src=&quot;https://www.redgifs.com/ifr/compact&quot;&gt;&lt;/iframe&gt;"></shreddit-embed></shreddit-post>'
+      };
+    }
+    if (id === 'playerpost') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          '<shreddit-post id="t3_playerpost"><shreddit-player preview="https://preview.redd.it/player-preview.jpg"></shreddit-player></shreddit-post>'
+      };
+    }
+    if (id === 'player2post') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          '<shreddit-post id="t3_player2post"><shreddit-player-2 preview="https://preview.redd.it/player2-preview.jpg"></shreddit-player-2></shreddit-post>'
+      };
+    }
+    return { ok: false, status: 404, text: async () => '' };
   };
-  const mkPost = (id) => {
+  const mkPost = (id, iframeSrc) => {
     const post = p.d.createElement('shreddit-post');
     post.id = 't3_' + id;
     p.d.body.append(post);
     const node = p.d.createElement('shreddit-embed');
     node.setAttribute('providername', 'RedGIFs');
-    node.setAttribute('embed-html', '<iframe src="https://www.redgifs.com/ifr/' + id + '"></iframe>');
+    node.setAttribute('embed-html', `<iframe src="${iframeSrc}"></iframe>`);
     node.attachShadow({ mode: 'open' });
     post.append(node);
   };
   p.player.closest('shreddit-post').remove();
-  mkPost('first');
+  mkPost('ytpost', 'https://www.youtube.com/embed/dQw4w9WgXcQ');
+  mkPost('compactpost', 'https://www.redgifs.com/ifr/compact');
+  mkPost('playerpost', 'https://www.redgifs.com/ifr/player');
+  mkPost('player2post', 'https://www.redgifs.com/ifr/player2');
   const c = await hoverController(p, { embedStart: 'play' });
   c.scan();
   await flush();
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  mkPost('second');
-  c.scan();
-  await flush();
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  assert.equal(c.posters.get('t3_first')?.[0], 'https://preview.redd.it/first-poster.jpg');
-  assert.equal(c.posters.get('t3_second')?.[0], 'https://preview.redd.it/second-poster.jpg');
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.equal(c.posters.get('t3_ytpost')?.[0], 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
   assert.equal(
-    urls.filter((u) => u.includes('.json')).length,
-    1,
-    'switches directly to partial endpoint after .json refusal'
+    c.posters.get('t3_compactpost')?.[0],
+    'https://external-preview.redd.it/compact-thumb.jpg?s=1'
   );
-  assert.ok(urls.some((u) => u.includes('/svc/shreddit/partial-feed-post/t3_second')));
+  assert.equal(c.posters.get('t3_playerpost')?.[0], 'https://preview.redd.it/player-preview.jpg');
+  assert.equal(c.posters.get('t3_player2post')?.[0], 'https://preview.redd.it/player2-preview.jpg');
+  assert.equal(urls.filter((u) => u.includes('.json')).length, 0, 'never requests legacy .json endpoints');
+  assert.ok(
+    urls.some((u) => u.includes('/svc/shreddit/partial-feed-post/t3_compactpost?fvt=compactView')),
+    'falls back to compactView for pictureless embeds'
+  );
+  assert.equal(
+    urls.some((u) => u.includes('/svc/shreddit/partial-feed-post/t3_ytpost?fvt=compactView')),
+    false,
+    'YouTube embed synthesizes still without compactView request'
+  );
 });
 test('Media search tab on touch: holding a clip shows loading ring and preloads, latches playback on, scopes click suppression, and toggles off on second hold', async (t) => {
   const p = page(t);

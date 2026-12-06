@@ -2133,29 +2133,21 @@ test('embedded media with no still on the page: the lens is there, and the Visua
   });
   vis.W.sessionStorage.setItem('rt-visual-seed:clips/gif111', JSON.stringify(seed));
   vis.W.fetch = async (url) => {
-    fetched.push(String(url));
-    if (/\/comments\/gif111\.json/.test(url))
+    const href = String(url);
+    fetched.push(href);
+    if (/\/svc\/shreddit\/partial-feed-post\/t3_gif111\?fvt=compactView$/.test(href))
       return {
         ok: true,
-        json: async () => [
-          {
-            data: {
-              children: [
-                {
-                  data: {
-                    preview: {
-                      images: [
-                        { source: { url: 'https://external-preview.redd.it/still.jpg?s=1' }, resolutions: [] }
-                      ]
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        ]
+        text: async () =>
+          '<shreddit-post id="t3_gif111"><div slot="thumbnail"><img src="https://external-preview.redd.it/still.jpg?s=1"></div></shreddit-post>'
       };
-    if (/external-preview/.test(url))
+    if (/\/svc\/shreddit\/partial-feed-post\/t3_gif111$/.test(href))
+      return {
+        ok: true,
+        text: async () =>
+          '<shreddit-post id="t3_gif111"><shreddit-embed html="&lt;iframe src=&quot;https://clips.example/ifr/abc&quot;&gt;&lt;/iframe&gt;"></shreddit-embed></shreddit-post>'
+      };
+    if (/external-preview/.test(href))
       return { ok: true, blob: async () => new vis.W.Blob(['x'], { type: 'image/jpeg' }) };
     return { ok: false };
   };
@@ -2168,15 +2160,85 @@ test('embedded media with no still on the page: the lens is there, and the Visua
   vis.W.URL.createObjectURL = () => 'blob:x';
   await vis.controller.ready;
   for (let i = 0; i < 4; i++) await flush();
+  assert.equal(
+    fetched.some((u) => u.includes('.json')),
+    false,
+    'never requests legacy .json endpoints'
+  );
   assert.ok(
-    fetched.some((u) => /\/comments\/gif111\.json/.test(u)),
-    'the post’s own data was read'
+    fetched.some((u) => /\/svc\/shreddit\/partial-feed-post\/t3_gif111$/.test(u)),
+    'reads the Shreddit feed partial first'
+  );
+  assert.ok(
+    fetched.some((u) => /\/svc\/shreddit\/partial-feed-post\/t3_gif111\?fvt=compactView$/.test(u)),
+    'falls back to compactView for pictureless embeds'
   );
   assert.equal(
     JSON.parse(vis.W.sessionStorage.getItem('rt-visual-seed:clips/gif111')).fallbackImageUrl,
     'https://external-preview.redd.it/still.jpg?s=1'
   );
   assert.equal(uploads.length, 1, 'and its still searched');
+});
+
+test('postStill reads shreddit-player/shreddit-player-2 preview attributes and restricts stills to Reddit image hosts', async (t) => {
+  const vis = setupUi(t, {
+    url: 'https://www.reddit.com/search/?type=media&rt_visual=1'
+  });
+  await vis.controller.ready;
+  const asked = [];
+  vis.W.fetch = async (url) => {
+    const href = String(url);
+    asked.push(href);
+    if (href.endsWith('/t3_vid1')) {
+      return {
+        ok: true,
+        text: async () =>
+          '<shreddit-post id="t3_vid1"><shreddit-player preview="https://preview.redd.it/vid1-preview.jpg"></shreddit-player></shreddit-post>'
+      };
+    }
+    if (href.endsWith('/t3_vid2')) {
+      return {
+        ok: true,
+        text: async () =>
+          '<shreddit-post id="t3_vid2"><shreddit-player-2 preview="https://cf.preview.redd.it/vid2-preview.jpg"></shreddit-player-2></shreddit-post>'
+      };
+    }
+    if (href.endsWith('/t3_ext1')) {
+      return {
+        ok: true,
+        text: async () =>
+          '<shreddit-post id="t3_ext1"><shreddit-embed poster="https://media.redgifs.com/non-reddit.jpg"></shreddit-embed></shreddit-post>'
+      };
+    }
+    if (href.endsWith('/t3_ext1?fvt=compactView')) {
+      return {
+        ok: true,
+        text: async () =>
+          '<shreddit-post id="t3_ext1"><img src="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"></shreddit-post>'
+      };
+    }
+    return { ok: false };
+  };
+  assert.equal(
+    await vis.W.RTVisualSearch.postStill('t3_vid1'),
+    'https://preview.redd.it/vid1-preview.jpg',
+    'reads shreddit-player[preview]'
+  );
+  assert.equal(
+    await vis.W.RTVisualSearch.postStill('vid2'),
+    'https://cf.preview.redd.it/vid2-preview.jpg',
+    'reads shreddit-player-2[preview]'
+  );
+  assert.equal(
+    await vis.W.RTVisualSearch.postStill('ext1'),
+    '',
+    'rejects non-Reddit still hosts even after compactView fallback'
+  );
+  assert.equal(
+    asked.some((u) => u.includes('t3_vid1?fvt=compactView') || u.includes('t3_vid2?fvt=compactView')),
+    false,
+    'does not fetch compactView when player preview already matched'
+  );
 });
 
 const feedPage = `<!doctype html><html><body><main><shreddit-feed>
