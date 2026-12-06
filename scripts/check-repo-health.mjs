@@ -1,0 +1,665 @@
+#!/usr/bin/env node
+/**
+ * Fast (<1s), zero-dependency repository health & drift checks.
+ *
+ * Checks:
+ *  1. settings-parity     — RTPostModel.SETTINGS_DEFAULTS <-> RTCore BOOT_SETTING_KEYS <-> popup.html/popup.js
+ *  2. privacy-parity      — extension/manifest.json permissions & hosts <-> PRIVACY.md
+ *  3. feature-map         — every repo-relative path in docs/FEATURE-MAP.md exists on disk
+ *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
+ *  5. legacy-endpoints    — guards extension/*.js against new legacy Reddit .json/.rss/oauth/old/api calls
+ *
+ * CLI:
+ *   node scripts/check-repo-health.mjs [--strict]
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const DEFAULT_ROOT = path.resolve(__dirname, '..');
+
+// Explicit capability-to-PRIVACY.md keyword mapping for manifest permissions & optional_permissions.
+export const PERMISSION_PRIVACY_KEYWORDS = Object.freeze({
+  storage: ['storage'],
+  unlimitedStorage: ['unlimited storage'],
+  cookies: ['cookies'],
+  scripting: ['scripting'],
+  declarativeNetRequest: ['declarative net request'],
+  declarativeNetRequestWithHostAccess: ['declarative net request'],
+  downloads: ['downloads'],
+  contextMenus: ['context menus'],
+  notifications: ['notifications'],
+  tabs: ['tabs'],
+  activeTab: ['active tab'],
+  alarms: ['alarms'],
+});
+
+// Explicit shrinking allowlist of existing legacy Reddit endpoint call sites (filename -> max count).
+// Do NOT add new files or increase counts; migrate callers to live DOM or /svc/shreddit/* instead.
+export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
+  'account-switcher.js': 1,   // /api/me.json fallback
+  'post-page-bridge.js': 14,  // legacy info/me/user/mod/comments/search/redaction endpoints
+  'subreddit-archive.js': 1,  // /r/<sub >/about.json ban/private reason lookup
+  'video-control.js': 1,      // /comments/<id>.json fallback still lookup
+  'visual-search.js': 1,      // /comments/<id>.json fallback media lookup
+});
+
+const REDDIT_CORE_HOSTS = new Set([
+  'reddit.com',
+  'www.reddit.com',
+  'new.reddit.com',
+  'sh.reddit.com',
+  'old.reddit.com',
+  'm.reddit.com',
+  '*.reddit.com',
+]);
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readText(filePath) {
+  return fs.readFileSync(filePath, 'utf8');
+}
+
+function extractHostFromPattern(pattern) {
+  const m = String(pattern || '').trim().match(/^[a-z*]+:\/\/([^/]+)/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * Strip JS line and block comments while preserving string/template/regex literals and line numbers.
+ */
+export function stripJsComments(source) {
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  let quote = null; // "'", '"', or '`'
+  let inLineComment = false;
+  let inBlockComment = false;
+  let inRegex = false;
+  let inRegexClass = false;
+  let lastToken = ''; // last non-whitespace char outside comments, to disambiguate regex vs division
+
+  const REGEX_PREV = new Set(['', '(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '%', '<', '>']);
+
+  while (i < n) {
+    const ch = source[i];
+    const next = i + 1 < n ? source[i + 1] : '';
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        out += '\n';
+      }
+      i++;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 2;
+      } else {
+        if (ch === '\n') out += '\n';
+        i++;
+      }
+      continue;
+    }
+
+    if (inRegex) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n && next !== '\n') {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === '\n') {
+        inRegex = false;
+        inRegexClass = false;
+      } else if (ch === '[' && !inRegexClass) {
+        inRegexClass = true;
+      } else if (ch === ']' && inRegexClass) {
+        inRegexClass = false;
+      } else if (ch === '/' && !inRegexClass) {
+        inRegex = false;
+        lastToken = '/';
+      }
+      i++;
+      continue;
+    }
+
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote || (ch === '\n' && quote !== '`')) {
+        quote = null;
+        lastToken = ch;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '/' && REGEX_PREV.has(lastToken)) {
+      inRegex = true;
+      inRegexClass = false;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (!/\s/.test(ch)) lastToken = ch;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Check 1: Settings parity across post-model.js, rt-core.js, and popup.html/popup.js.
+ */
+export function checkSettingsParity(rootDir = DEFAULT_ROOT) {
+  const errors = [];
+  const postModelPath = path.join(rootDir, 'extension/post-model.js');
+  const rtCorePath = path.join(rootDir, 'extension/rt-core.js');
+  const popupHtmlPath = path.join(rootDir, 'extension/popup.html');
+  const popupJsPath = path.join(rootDir, 'extension/popup.js');
+
+  for (const p of [postModelPath, rtCorePath, popupHtmlPath, popupJsPath]) {
+    if (!fs.existsSync(p)) {
+      errors.push(`Missing required file: ${path.relative(rootDir, p)}`);
+    }
+  }
+  if (errors.length) {
+    return { name: 'settings-parity', ok: false, errors, summary: 'Missing extension files' };
+  }
+
+  let defaultKeys = [];
+  try {
+    const ctx = { URL, RegExp, Date, Number, Boolean, String, Object, Array, Set, Map, Math, JSON, Error };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(postModelPath), ctx, { filename: 'extension/post-model.js' });
+    const defaults = ctx.RTPostModel?.SETTINGS_DEFAULTS;
+    if (!defaults || typeof defaults !== 'object') {
+      errors.push('extension/post-model.js did not expose RTPostModel.SETTINGS_DEFAULTS');
+      return { name: 'settings-parity', ok: false, errors, summary: 'Could not read SETTINGS_DEFAULTS' };
+    }
+    defaultKeys = Object.keys(defaults);
+  } catch (err) {
+    errors.push(`Failed to evaluate extension/post-model.js: ${err.message}`);
+    return { name: 'settings-parity', ok: false, errors, summary: 'Failed to load post-model.js' };
+  }
+
+  const rtCoreText = readText(rtCorePath);
+  const bootMatch = rtCoreText.match(/BOOT_SETTING_KEYS\s*=\s*new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)/);
+  if (!bootMatch) {
+    errors.push('Could not locate BOOT_SETTING_KEYS = new Set([...]) in extension/rt-core.js');
+    return { name: 'settings-parity', ok: false, errors, summary: 'Could not parse BOOT_SETTING_KEYS' };
+  }
+  const bootKeys = [...bootMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map(m => m[1]);
+  const defaultSet = new Set(defaultKeys);
+  const bootSet = new Set(bootKeys);
+
+  const missingFromBoot = defaultKeys.filter(k => !bootSet.has(k));
+  const extraInBoot = [...bootSet].filter(k => !defaultSet.has(k));
+  if (missingFromBoot.length) {
+    errors.push(`Keys in SETTINGS_DEFAULTS missing from RTCore BOOT_SETTING_KEYS: ${missingFromBoot.join(', ')}`);
+  }
+  if (extraInBoot.length) {
+    errors.push(`Keys in RTCore BOOT_SETTING_KEYS missing from SETTINGS_DEFAULTS: ${extraInBoot.join(', ')}`);
+  }
+
+  const popupHtml = readText(popupHtmlPath);
+  const popupJs = stripJsComments(readText(popupJsPath));
+  const htmlControls = new Set(
+    [...popupHtml.matchAll(/data-(?:setting|choice)\s*=\s*["']([^"']+)["']/g)].map(m => m[1])
+  );
+
+  // Strip fallback mirror block in popup.js so a key ONLY listed in FALLBACK_SETTINGS_DEFAULTS does not hide a missing UI control.
+  const popupJsEffective = popupJs
+    .replace(/const\s+FALLBACK_VIDEO_DEFAULTS\s*=\s*\{[\s\S]*?\};/g, '')
+    .replace(/const\s+FALLBACK_SETTINGS_DEFAULTS\s*=\s*\{[\s\S]*?\};/g, '')
+    .replace(/function\s+fallbackNormalizeSettings\s*\([^)]*\)\s*\{[\s\S]*?\n\}/g, '');
+
+  const missingFromPopup = defaultKeys.filter(k => {
+    if (htmlControls.has(k)) return false;
+    const keyRe = new RegExp(`\\b${escapeRegExp(k)}\\b`);
+    return !keyRe.test(popupJsEffective);
+  });
+  const extraInPopupHtml = [...htmlControls].filter(k => !defaultSet.has(k));
+
+  if (missingFromPopup.length) {
+    errors.push(`Keys in SETTINGS_DEFAULTS not referenced in popup.html or popup.js: ${missingFromPopup.join(', ')}`);
+  }
+  if (extraInPopupHtml.length) {
+    errors.push(`Controls in popup.html not defined in SETTINGS_DEFAULTS: ${extraInPopupHtml.join(', ')}`);
+  }
+
+  return {
+    name: 'settings-parity',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `${defaultKeys.length} settings verified across post-model.js, rt-core.js, and popup`
+      : `${errors.length} settings parity issue(s)`,
+  };
+}
+
+/**
+ * Check 2: Privacy parity between extension/manifest.json and PRIVACY.md.
+ */
+export function checkPrivacyParity(rootDir = DEFAULT_ROOT) {
+  const errors = [];
+  const manifestPath = path.join(rootDir, 'extension/manifest.json');
+  const privacyPath = path.join(rootDir, 'PRIVACY.md');
+
+  for (const p of [manifestPath, privacyPath]) {
+    if (!fs.existsSync(p)) {
+      errors.push(`Missing required file: ${path.relative(rootDir, p)}`);
+    }
+  }
+  if (errors.length) {
+    return { name: 'privacy-parity', ok: false, errors, summary: 'Missing manifest or PRIVACY.md' };
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(readText(manifestPath));
+  } catch (err) {
+    errors.push(`Invalid JSON in extension/manifest.json: ${err.message}`);
+    return { name: 'privacy-parity', ok: false, errors, summary: 'Invalid manifest.json' };
+  }
+
+  const privacyLower = readText(privacyPath).toLowerCase();
+
+  // 1. permissions + optional_permissions
+  const allPerms = [
+    ...(Array.isArray(manifest.permissions) ? manifest.permissions : []),
+    ...(Array.isArray(manifest.optional_permissions) ? manifest.optional_permissions : []),
+  ];
+  for (const perm of allPerms) {
+    const keywords = PERMISSION_PRIVACY_KEYWORDS[perm] || [perm.toLowerCase()];
+    if (!keywords.some(kw => privacyLower.includes(kw))) {
+      errors.push(`Manifest permission "${perm}" is not documented in PRIVACY.md (expected keyword: ${keywords.join(' / ')})`);
+    }
+  }
+
+  // 2. host_permissions
+  const hostPerms = Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [];
+  let checkedReddit = false;
+  for (const pattern of hostPerms) {
+    const host = extractHostFromPattern(pattern);
+    if (!host) continue;
+    if (REDDIT_CORE_HOSTS.has(host)) {
+      if (!checkedReddit) {
+        checkedReddit = true;
+        if (!privacyLower.includes('reddit')) {
+          errors.push(`Reddit host permission "${host}" is not documented in PRIVACY.md`);
+        }
+      }
+      continue;
+    }
+    const bareHost = host.startsWith('www.') ? host.slice(4) : host;
+    if (!privacyLower.includes(host) && !privacyLower.includes(bareHost)) {
+      errors.push(`Manifest host_permission "${host}" is not documented in PRIVACY.md`);
+    }
+  }
+
+  // 3. optional_host_permissions: Reddit image-fetch hosts must be listed verbatim; embed hosts need embed disclosure
+  const optHosts = Array.isArray(manifest.optional_host_permissions) ? manifest.optional_host_permissions : [];
+  const imageOptionalHosts = ['i.redd.it', 'preview.redd.it', 'cf.preview.redd.it', 'external-preview.redd.it'];
+  const presentOptHosts = new Set(optHosts.map(extractHostFromPattern).filter(Boolean));
+  let hasNonImageOptHosts = false;
+
+  for (const host of presentOptHosts) {
+    if (/(?:^|\.)redd\.it$/i.test(host)) {
+      if (!privacyLower.includes(host)) {
+        errors.push(`Manifest optional image host "${host}" is not documented in PRIVACY.md`);
+      }
+    } else {
+      hasNonImageOptHosts = true;
+    }
+  }
+  for (const host of imageOptionalHosts) {
+    if (presentOptHosts.has(host) && !privacyLower.includes(host)) {
+      const msg = `Manifest optional image host "${host}" is not documented in PRIVACY.md`;
+      if (!errors.includes(msg)) errors.push(msg);
+    }
+  }
+  if (hasNonImageOptHosts && !privacyLower.includes('video players') && !privacyLower.includes('direct embed controls')) {
+    errors.push('Manifest optional_host_permissions for embedded video players are not documented in PRIVACY.md');
+  }
+
+  return {
+    name: 'privacy-parity',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `${allPerms.length} permissions and ${hostPerms.length} host permissions accounted for in PRIVACY.md`
+      : `${errors.length} privacy parity issue(s)`,
+  };
+}
+
+function expandBraces(pattern) {
+  const m = pattern.match(/^([^{]*)\{([^{}]+)\}(.*)$/);
+  if (!m) return [pattern];
+  const [, prefix, inner, suffix] = m;
+  const out = [];
+  for (const part of inner.split(',')) {
+    for (const expanded of expandBraces(prefix + part.trim() + suffix)) {
+      out.push(expanded);
+    }
+  }
+  return out;
+}
+
+/**
+ * Check 3: Every backticked repo-relative path in docs/FEATURE-MAP.md exists on disk.
+ */
+export function checkFeatureMapIntegrity(rootDir = DEFAULT_ROOT, { strict = false } = {}) {
+  const mapPath = path.join(rootDir, 'docs/FEATURE-MAP.md');
+  if (!fs.existsSync(mapPath)) {
+    if (strict) {
+      return {
+        name: 'feature-map',
+        ok: false,
+        errors: ['docs/FEATURE-MAP.md does not exist (--strict)'],
+        summary: 'Missing docs/FEATURE-MAP.md',
+      };
+    }
+    return {
+      name: 'feature-map',
+      ok: true,
+      skipped: true,
+      errors: [],
+      summary: 'docs/FEATURE-MAP.md not present (skipped)',
+    };
+  }
+
+  const content = readText(mapPath);
+  const errors = [];
+  const checked = new Set();
+  const repoPrefixRe = /^(?:extension|tests|docs|scripts)\/[^\s`]+$/;
+
+  for (const match of content.matchAll(/`([^`\n]+)`/g)) {
+    const raw = match[1].trim();
+    if (!repoPrefixRe.test(raw)) continue;
+    // Strip optional line/anchor suffix like #L10 or :42
+    const cleanRaw = raw.replace(/(?:#.*|:\d+(?:-\d+)?)$/, '');
+    // Skip placeholder templates such as docs/specs/<slug>.md
+    if (/[<>]/.test(cleanRaw)) continue;
+
+    for (const clean of expandBraces(cleanRaw)) {
+      if (checked.has(clean)) continue;
+      checked.add(clean);
+
+      if (clean.includes('*')) {
+        const dir = path.dirname(clean);
+        const basePattern = path.basename(clean);
+        const absDir = path.join(rootDir, dir);
+        if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
+          errors.push(`Missing directory for glob in docs/FEATURE-MAP.md: ${clean}`);
+          continue;
+        }
+        const re = new RegExp('^' + basePattern.split('*').map(escapeRegExp).join('.*') + '$');
+        const matches = fs.readdirSync(absDir).filter(name => re.test(name));
+        if (!matches.length) {
+          errors.push(`Glob in docs/FEATURE-MAP.md matched no files: ${clean}`);
+        }
+      } else if (!fs.existsSync(path.join(rootDir, clean))) {
+        errors.push(`Missing path referenced in docs/FEATURE-MAP.md: ${clean}`);
+      }
+    }
+  }
+
+  return {
+    name: 'feature-map',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `${checked.size} path(s) in docs/FEATURE-MAP.md exist on disk`
+      : `${errors.length} broken path(s) in docs/FEATURE-MAP.md`,
+  };
+}
+
+/**
+ * Strip fenced markdown code blocks (``` or ~~~) so example checkboxes in code samples are ignored.
+ */
+function stripMarkdownCodeFences(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const kept = [];
+  let fence = null;
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!fence) {
+        fence = { marker, len: fenceMatch[1].length };
+      } else if (fence.marker === marker && fenceMatch[1].length >= fence.len) {
+        fence = null;
+      }
+      continue;
+    }
+    if (!fence) kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * Check 4: Active plans in docs/plans/active/*.md have Progress: X / Y matching actual [x] / [ ] counts.
+ */
+export function checkActivePlanProgress(rootDir = DEFAULT_ROOT, { strict = false } = {}) {
+  const activeDir = path.join(rootDir, 'docs/plans/active');
+  if (!fs.existsSync(activeDir) || !fs.statSync(activeDir).isDirectory()) {
+    if (strict) {
+      return {
+        name: 'active-plan-progress',
+        ok: false,
+        errors: ['docs/plans/active/ directory does not exist (--strict)'],
+        summary: 'Missing docs/plans/active/',
+      };
+    }
+    return {
+      name: 'active-plan-progress',
+      ok: true,
+      skipped: true,
+      errors: [],
+      summary: 'docs/plans/active/ not present (skipped)',
+    };
+  }
+
+  const files = fs.readdirSync(activeDir)
+    .filter(f => f.endsWith('.md'))
+    .sort();
+  const errors = [];
+
+  for (const file of files) {
+    const relPath = `docs/plans/active/${file}`;
+    const text = readText(path.join(activeDir, file));
+    const lines = stripMarkdownCodeFences(text);
+
+    let progressMatch = null;
+    let doneCount = 0;
+    let todoCount = 0;
+
+    for (const line of lines) {
+      if (!progressMatch) {
+        const m = line.match(/^(?:-\s*)?(?:\*\*)?Progress:?(?:\*\*)?\s*`?(\d+)\s*\/\s*(\d+)`?/i);
+        if (m) progressMatch = { done: Number(m[1]), total: Number(m[2]) };
+      }
+      if (/^\s*-\s+\[[xX]\]\s+/.test(line)) doneCount++;
+      else if (/^\s*-\s+\[ \]\s+/.test(line)) todoCount++;
+    }
+
+    const actualTotal = doneCount + todoCount;
+    if (!progressMatch) {
+      errors.push(`${relPath}: missing "Progress: X / Y" header (found ${doneCount} / ${actualTotal} checkboxes)`);
+      continue;
+    }
+    if (progressMatch.done !== doneCount || progressMatch.total !== actualTotal) {
+      errors.push(
+        `${relPath}: Progress header says ${progressMatch.done} / ${progressMatch.total}, actual checkboxes are ${doneCount} / ${actualTotal}`
+      );
+    }
+  }
+
+  return {
+    name: 'active-plan-progress',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `${files.length} active plan(s) have matching Progress counts`
+      : `${errors.length} active plan progress mismatch(es)`,
+  };
+}
+
+/**
+ * Check 5: Guard extension/*.js against new legacy Reddit endpoints (.json, .rss, oauth.reddit.com, old.reddit.com, /api/).
+ */
+export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGACY_ENDPOINT_ALLOWLIST } = {}) {
+  const extDir = path.join(rootDir, 'extension');
+  if (!fs.existsSync(extDir)) {
+    return {
+      name: 'legacy-endpoints',
+      ok: false,
+      errors: ['Missing extension/ directory'],
+      summary: 'Missing extension/',
+    };
+  }
+
+  const files = fs.readdirSync(extDir).filter(f => f.endsWith('.js')).sort();
+  const errors = [];
+  const findingsByFile = new Map();
+
+  // Third-party API hosts whose /api/ or .json URLs are NOT Reddit legacy endpoints.
+  const NON_REDDIT_HOST_RE = /arctic-shift\.photon-reddit\.com|vimeo\.com|redditraffler\.com|infini\.wtf/i;
+  // Local non-network uses of .json (download filenames, file input accept, extension rule manifests).
+  const LOCAL_JSON_RE = /(?:\.download\s*=|\.accept\s*=|manifest\.json|rules\.json)/i;
+  // Patterns for legacy Reddit endpoints inside code (comments already stripped).
+  const LEGACY_PATTERNS = [
+    // Explicit deprecated Reddit domains in URLs
+    /https?:\/\/oauth\.reddit\.com/i,
+    /\boauth\.reddit\.com\b/i,
+    /https?:\/\/old\.reddit\.com/i,
+    // Deprecated Reddit .rss feeds
+    /['"`][^'"`\n]*\.rss(?:[?'"`]|$)/i,
+    // Legacy Reddit /api/* endpoints (excluding Reddit OAuth redirect pathname check /api/v1/authorize)
+    /['"`]\/api\/(?!v1\/authorize\b)[a-z0-9_.-]+/i,
+    // Legacy Reddit .json URLs or '.json' suffix appended to Reddit URLs
+    /['"`](?:https?:\/\/(?:www\.|old\.|new\.|sh\.)?reddit\.com)?\/[^'"`\n]*\.json(?:\?[^'"`\n]*)?['"`]/i,
+    /['"`]\.json(?:\?[^'"`\n]*)?['"`]/i,
+  ];
+
+  // Files whose relative `/api/*` paths target a non-Reddit base URL (RedditRaffler).
+  const NON_REDDIT_API_FILES = new Set(['raffler-broker.js']);
+
+  for (const file of files) {
+    const raw = readText(path.join(extDir, file));
+    const stripped = stripJsComments(raw);
+    const lines = stripped.split(/\r?\n/);
+    const hits = [];
+
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (!line.trim()) continue;
+      if (NON_REDDIT_HOST_RE.test(line)) continue;
+      if (LOCAL_JSON_RE.test(line)) continue;
+      if (NON_REDDIT_API_FILES.has(file) && /['"`]\/api\//.test(line) && !/reddit\.com/i.test(line)) continue;
+
+      if (LEGACY_PATTERNS.some(re => re.test(line))) {
+        hits.push({ line: idx + 1, text: line.trim().slice(0, 120) });
+      }
+    }
+
+    if (hits.length > 0) {
+      findingsByFile.set(file, hits);
+      const maxAllowed = Object.hasOwn(allowlist, file) ? allowlist[file] : 0;
+      if (hits.length > maxAllowed) {
+        const sample = hits.map(h => `L${h.line}`).join(', ');
+        if (maxAllowed === 0) {
+          errors.push(`extension/${file}: found ${hits.length} unallowed legacy Reddit endpoint reference(s) at ${sample}`);
+        } else {
+          errors.push(
+            `extension/${file}: found ${hits.length} legacy Reddit endpoint reference(s) (allowlist max is ${maxAllowed}) at ${sample}`
+          );
+        }
+      }
+    }
+  }
+
+  let totalAllowlisted = 0;
+  for (const hits of findingsByFile.values()) totalAllowlisted += hits.length;
+
+  return {
+    name: 'legacy-endpoints',
+    ok: errors.length === 0,
+    errors,
+    findings: Object.fromEntries([...findingsByFile.entries()].map(([k, v]) => [k, v.length])),
+    summary: errors.length === 0
+      ? `No new legacy Reddit endpoints (${totalAllowlisted} allowlisted across ${findingsByFile.size} file(s))`
+      : `${errors.length} legacy endpoint violation(s)`,
+  };
+}
+
+/**
+ * Run all repository health checks.
+ */
+export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
+  const results = [
+    checkSettingsParity(rootDir),
+    checkPrivacyParity(rootDir),
+    checkFeatureMapIntegrity(rootDir, options),
+    checkActivePlanProgress(rootDir, options),
+    checkLegacyEndpoints(rootDir, options),
+  ];
+  return {
+    ok: results.every(r => r.ok),
+    results,
+  };
+}
+
+function main() {
+  const args = new Set(process.argv.slice(2));
+  const strict = args.has('--strict');
+  const start = performance.now();
+  const { ok, results } = runAllChecks(DEFAULT_ROOT, { strict });
+  const elapsedMs = Math.round(performance.now() - start);
+
+  for (const r of results) {
+    const tag = !r.ok ? 'FAIL' : r.skipped ? 'SKIP' : 'PASS';
+    console.log(`[${tag}] ${r.name}: ${r.summary}`);
+    for (const err of r.errors) {
+      console.error(`  - ${err}`);
+    }
+  }
+  console.log(`Repo health check ${ok ? 'passed' : 'failed'} in ${elapsedMs}ms.`);
+  process.exit(ok ? 0 : 1);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
+}

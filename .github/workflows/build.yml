@@ -39,6 +39,7 @@ jobs:
       - run: npm ci
       - name: Parse shipped JavaScript
         run: find extension -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: npm run check
       - run: npm test
       - run: npm run package
       - name: Verify package and prepare checksum and notes

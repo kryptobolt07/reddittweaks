@@ -22,7 +22,7 @@ Reddit Tweaks talks to Reddit the same way Reddit's own site does when you brows
 | Feature | Service | What it receives |
 |---|---|---|
 | **Use the archive** (off by default): restore deleted posts and comments, browse banned or private communities, find hidden activity | [Arctic Shift](https://arctic-shift.photon-reddit.com) | Usernames, community names, post and comment IDs and search words being looked up |
-| **Visual search** (off by default) | [infini.wtf](https://infini.wtf) | Your visual search words, links to public posts you search from, and images you choose to search with (resized, with metadata removed). Never your Reddit account or cookies |
+| **Visual search** (off by default) | [infini.wtf](https://infini.wtf) (`infini.wtf`, `video.infini.wtf`) | Your visual search words, links to public posts you search from, and images you choose to search with (resized, with metadata removed). Never your Reddit account or cookies |
 | **Reverse image search** (off by default) | The search site you click (Google Lens, Bing, Yandex, TinEye or one of eight optional specialists) | Opens that site in a new tab with the picture's URL; nothing is sent until you click a site |
 | **Raffles** (off by default): pointing at or opening a post’s ⋯ menu checks whether the post was already drawn, and you can run a public draw | [RedditRaffler](https://www.redditraffler.com) | The post’s ID or link, the rules you set for a public draw, and your RedditRaffler sign-in if you have one |
 | **Direct embed controls** (off by default; your browser asks first) | The video players already embedded in Reddit posts | It lets the extension control players that are already loaded. When a player has no still picture, the extension reads one from that video’s own page, without cookies |
@@ -38,6 +38,6 @@ Downloads use your browser's own download manager.
 - **Downloads**: for **Download media**.
 - **Context menus**: for right-click **Mute selected text** when **Mute words & filters** is enabled.
 - **Notifications (optional)**: requested only if you turn on **Notify me** under **Your removed content**.
-- **Site access**: Reddit, plus the services listed above. Turning on Visual search also asks for Reddit's image servers (i.redd.it, preview.redd.it, external-preview.redd.it), so the extension can read a post's picture when you search with it.
+- **Site access**: Reddit, plus the services listed above. Turning on Visual search also asks for Reddit's image servers (i.redd.it, preview.redd.it, cf.preview.redd.it, external-preview.redd.it), so the extension can read a post's picture when you search with it.
 
 Reddit Tweaks is an independent project and is not affiliated with Reddit.

@@ -1,9 +1,12 @@
 {
-  "name": "redditchat",
+  "name": "reddit-tweaks",
   "version": "1.0.0",
-  "description": "Native-looking username and message search for Reddit chat",
+  "description": "Better feeds, media playback, account switching, downloads, raffles, chat search and profile archives for Reddit.",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
+    "test:quiet": "node --test --test-reporter=dot tests/*.test.cjs",
+    "check": "node scripts/check-repo-health.mjs",
+    "sync": "npm run package && npm run package:firefox",
     "preview": "python3 scripts/preview-server.py 8765",
     "package": "python3 scripts/package.py",
     "verify:package": "python3 scripts/verify-package.py",
