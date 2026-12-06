@@ -26,6 +26,8 @@
   const VISIT_MENU_TITLE = 'Previous visits';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = Object.freeze({
+    more: 'M9 3h2v6h6v2h-6v6H9v-6H3V9h6Z',
+    stop: 'M5 5h10v10H5z',
     caretDown: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
     prev: 'M10 6.3a.9.9 0 0 1 .64.26l4.5 4.5a.9.9 0 0 1-1.28 1.28L10 8.47l-3.86 3.87a.9.9 0 0 1-1.28-1.28l4.5-4.5a.9.9 0 0 1 .64-.26Z',
     next: 'M10 13.7a.9.9 0 0 1-.64-.26l-4.5-4.5a.9.9 0 1 1 1.28-1.28L10 11.53l3.86-3.87a.9.9 0 1 1 1.28 1.28l-4.5 4.5a.9.9 0 0 1-.64.26Z',
@@ -263,7 +265,6 @@
       this.visitRequestedFor = ''; // `${owner}|${postId}`
       this.bar = null;
       this.barParts = null;
-      this.emptyNotice = null;
       this.search = null; // looking for new comments: { gen, left, loaded, clicked, waiting, since, timer, done }
       this.menuPopup = null;
       this.focusTimer = 0;
@@ -284,7 +285,14 @@
       };
       this.onResize = () => this.scheduleFit();
       this.onVisible = () => {
-        if (this.doc.hidden || this.dead || !this.settings.unreadComments) return;
+        if (this.dead || !this.settings.unreadComments) return;
+        if (this.doc.hidden) {
+          if (this.search) {
+            clearTimeout(this.search.timer);
+            this.search.timer = 0;
+          }
+          return;
+        }
         this.scheduleScan();
       };
       this.onDetailsToggle = event => this.handleDetailsToggle(event);
@@ -1158,40 +1166,23 @@
       markBtn.append(svgGlyph(this.doc, 'check', 14), this.doc.createTextNode('Mark read'));
       markBtn.addEventListener('click', () => this.handleMarkRead());
 
-      actions.append(onlyNewBtn, stepper, markBtn);
+      const searchBtn = this.doc.createElement('button');
+      searchBtn.type = 'button';
+      searchBtn.className = 'rt-unread-btn rt-unread-search-btn';
+      searchBtn.hidden = true;
+      const searchIcon = svgGlyph(this.doc, 'more', 14);
+      const searchText = this.doc.createElement('span');
+      searchBtn.append(searchIcon, searchText);
+      searchBtn.addEventListener('click', () => {
+        if (this.search?.timer) this.endSearch();
+        else this.startSearch();
+      });
+      actions.append(onlyNewBtn, searchBtn, stepper, markBtn);
       bar.append(trigger, countPill, actions);
 
-      const emptyNotice = this.doc.createElement('div');
-      emptyNotice.className = 'rt-unread-empty';
-      emptyNotice.setAttribute('data-rt-ui', 'unread-empty');
-      emptyNotice.setAttribute('role', 'status');
-      emptyNotice.hidden = true;
-      const spinner = this.doc.createElement('span');
-      spinner.className = 'rt-unread-spinner';
-      spinner.setAttribute('aria-hidden', 'true');
-      spinner.hidden = true;
-      const emptyText = this.doc.createElement('span');
-      emptyText.className = 'rt-unread-empty-text';
-      const emptyActions = this.doc.createElement('span');
-      emptyActions.className = 'rt-unread-empty-actions';
-      const emptyBtn = (text, run) => {
-        const btn = this.doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'rt-unread-empty-btn';
-        btn.textContent = text;
-        btn.addEventListener('click', run);
-        emptyActions.append(btn);
-        return btn;
-      };
-      const moreBtn = emptyBtn('Load more', () => this.startSearch());
-      const stopBtn = emptyBtn('Stop', () => this.endSearch());
-      emptyBtn('Show all', () => this.toggleOnlyNew(false));
-      emptyNotice.append(spinner, emptyText, emptyActions);
-      this.emptyParts = { spinner, emptyText, moreBtn, stopBtn };
-      this.emptyNotice = emptyNotice;
-
       this.bar = bar;
-      this.barParts = { trigger, triggerText, triggerShort, countPill, actions, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn };
+      this.barParts = { trigger, triggerText, triggerShort, countPill, actions, onlyNewBtn, stepper, prevBtn, nextBtn, markBtn,
+        searchBtn, searchIcon, searchText };
       return bar;
     }
 
@@ -1615,7 +1606,7 @@
       if (!this.bar?.isConnected) this.watchThreadIdentity();
 
       if (!this.bar) this.buildBar();
-      if (!this.bar.isConnected || (this.bar.nextElementSibling !== tree && this.bar.nextElementSibling !== this.emptyNotice)) {
+      if (this.bar.nextElementSibling !== tree) {
         tree.before(this.bar);
       }
 
@@ -1928,10 +1919,6 @@
         }
         stepper.hidden = true;
         markBtn.hidden = true;
-        if (this.emptyNotice) {
-          this.emptyNotice.hidden = true;
-          this.emptyNotice.remove();
-        }
         return;
       }
 
@@ -1957,7 +1944,10 @@
 
       short(shownNew ? (totalDelta > shownNew && !permalink ? `${shownNew} of ${totalDelta} new` : `${shownNew} new`) : 'None new');
       countPill.hidden = false;
-      if (countPill.textContent !== summary) countPill.textContent = summary;
+      if (countPill.textContent !== summary) {
+        countPill.textContent = summary;
+        countPill.title = summary;
+      }
       if (onlyNewBtn) {
         onlyNewBtn.hidden = false;
         onlyNewBtn.setAttribute('aria-pressed', String(Boolean(this.session.onlyNew)));
@@ -1966,16 +1956,8 @@
       markBtn.hidden = this.session.incognitoSkipped === true;
       prevBtn.disabled = shownNew === 0;
       nextBtn.disabled = shownNew === 0;
-      if (this.emptyNotice) {
-        const showEmpty = Boolean(this.session.onlyNew && shownNew === 0);
-        this.syncSearch(showEmpty && !permalink, this.session.mode === 'visit' && this.session.previousCount != null && liveTotal != null ? totalDelta : null);
-        this.emptyNotice.hidden = !showEmpty;
-        if (showEmpty && this.bar?.isConnected) {
-          if (this.emptyNotice.previousElementSibling !== this.bar) this.bar.after(this.emptyNotice);
-        } else {
-          this.emptyNotice.remove();
-        }
-      }
+      const expected = this.session.mode === 'visit' && this.session.previousCount != null && liveTotal != null ? totalDelta : null;
+      this.syncSearch(this.session.onlyNew && shownNew === 0 && !permalink, expected);
     }
 
     scheduleFit(){
@@ -1993,15 +1975,15 @@
       const bar = this.bar;
       if (!bar?.isConnected || !this.barParts) return;
       const phone = Boolean(this.win.matchMedia?.('(max-width: 767.98px)')?.matches);
-      const key = phone ? [this.win.innerWidth, this.barParts.triggerShort.textContent, bar.querySelector('.rt-mute-peek-chip')?.textContent || '', this.barParts.stepper.hidden].join('|') : '';
+      const { triggerShort, stepper, searchBtn } = this.barParts;
+      const key = phone ? [this.win.innerWidth, triggerShort.textContent, bar.querySelector('.rt-mute-peek-chip')?.textContent || '', stepper.hidden, searchBtn.hidden].join('|') : '';
       if (this.fitKey === key && this.fitFor === bar) return;
       this.fitKey = key;
       this.fitFor = bar;
       if (!phone) { bar.removeAttribute('data-fit'); return; }
-      const short = this.barParts.triggerShort;
       for (let level = 0; level <= 3; level++) {
         bar.dataset.fit = String(level);
-        if (bar.scrollWidth <= bar.clientWidth && short.scrollWidth <= short.clientWidth) break;
+        if (bar.scrollWidth <= bar.clientWidth && triggerShort.scrollWidth <= triggerShort.clientWidth) break;
       }
     }
 
@@ -2026,10 +2008,12 @@
       const key = `${this.session.mode}|${this.session.presetId || this.session.cutoffMs}`;
       if (!this.search || this.search.key !== key) {
         this.endSearch(true);
-        this.search = { key, left: expected === 0 ? 0 : MORE_BATCH, loaded: 0, clicked: new WeakSet(), waiting: null, since: 0, timer: 0, expected };
-        if (this.search.left) this.stepSearch(MORE_START_MS);
+        this.search = { key, left: expected === 0 ? 0 : MORE_BATCH, clicked: new WeakSet(), waiting: null, since: 0, timer: 0 };
       }
-      this.search.expected = expected;
+      const search = this.search;
+      if (!search.timer && (search.left || search.waiting) && this.doc.querySelector('shreddit-comment-tree shreddit-comment')) {
+        this.stepSearch(MORE_START_MS);
+      }
       this.paintSearch();
     }
 
@@ -2041,53 +2025,57 @@
     }
 
     endSearch(forget = false) {
-      if (!this.search) return;
-      clearTimeout(this.search.timer);
-      this.search.timer = 0;
-      this.search.waiting = null;
-      this.search.left = 0;
-      if (forget) this.search = null;
-      else this.paintSearch();
+      if (this.search) {
+        clearTimeout(this.search.timer);
+        this.search.timer = 0;
+        this.search.waiting = null;
+        this.search.left = 0;
+        if (forget) this.search = null;
+      }
+      this.paintSearch();
     }
 
     stepSearch(delay) {
       const search = this.search, gen = this.routeGen;
-      if (!search) return;
+      if (!search || this.doc.hidden) return;
       clearTimeout(search.timer);
       search.timer = this.win.setTimeout(() => {
         search.timer = 0;
         if (this.dead || this.search !== search || this.routeGen !== gen || !this.session?.onlyNew) return;
         if (this.getUnreadComments().length) { this.updateBarStats(); return; }
-        // Not while nobody looks, nor before the thread's own comments are there.
-        if (this.doc.hidden || !this.doc.querySelector('shreddit-comment-tree shreddit-comment')) { this.stepSearch(MORE_STEP_MS); return; }
-        if (search.waiting?.isConnected && Date.now() - search.since < MORE_WAIT_MS) { this.stepSearch(MORE_STEP_MS / 3); return; }
+        if (this.doc.hidden || !this.doc.querySelector('shreddit-comment-tree shreddit-comment')) return;
+        if (search.waiting?.deref()?.isConnected && Date.now() - search.since < MORE_WAIT_MS) { this.stepSearch(MORE_STEP_MS / 3); return; }
         search.waiting = null;
         const next = search.left > 0 ? this.nextMoreButton() : null;
         if (!next) { search.left = 0; this.paintSearch(); return; }
         search.left--;
-        search.loaded++;
         search.clicked.add(next.partial);
-        search.waiting = next.partial;
+        search.waiting = new WeakRef(next.partial);
         search.since = Date.now();
         next.btn.click();
+        if (this.search === search) this.stepSearch(MORE_STEP_MS);
         this.paintSearch();
-        this.stepSearch(MORE_STEP_MS);
       }, delay);
     }
 
     paintSearch() {
-      const search = this.search;
-      if (!search || !this.emptyParts) return;
-      const { spinner, emptyText, moreBtn, stopBtn } = this.emptyParts;
-      const busy = Boolean(search.timer), more = !busy && Boolean(this.nextMoreButton());
-      const text = busy ? 'Looking for new comments in the rest of the thread…'
-        : search.expected === 0 ? 'No new comments since your last visit.'
-        : search.loaded || more ? (more ? 'No new comments in the replies loaded so far.' : 'No new comments in this thread.')
-        : 'No new comments in this thread.';
-      if (emptyText.textContent !== text) emptyText.textContent = text;
-      spinner.hidden = !busy;
-      stopBtn.hidden = !busy;
-      moreBtn.hidden = !more;
+      if (!this.barParts) return;
+      const { searchBtn, searchIcon, searchText, onlyNewBtn } = this.barParts;
+      const busy = Boolean(this.search?.timer);
+      const hidden = !busy && (!this.search || !this.nextMoreButton());
+      if (searchBtn.hidden !== hidden) {
+        if (hidden && this.doc.activeElement === searchBtn) onlyNewBtn.focus({ preventScroll: true });
+        searchBtn.hidden = hidden;
+        this.scheduleFit();
+      }
+      if (hidden) return;
+      const text = busy ? 'Stop' : 'Load more';
+      if (searchText.textContent === text) return;
+      const label = busy ? 'Stop looking for new comments' : 'Load more to look for new comments';
+      searchText.textContent = text;
+      searchBtn.title = label;
+      searchBtn.setAttribute('aria-label', label);
+      searchIcon.firstElementChild.setAttribute('d', busy ? ICONS.stop : ICONS.more);
     }
 
     headerOffset() {
@@ -2270,8 +2258,6 @@
       this.bar?.remove();
       this.bar = null;
       this.barParts = null;
-      this.emptyNotice?.remove();
-      this.emptyNotice = null;
 
       this.postEl = null;
       this.watchThreadIdentity();

@@ -796,41 +796,58 @@ function withMore(s, { pages = [], nested = 0 } = {}) {
   top(0);
   return clicks;
 }
-const notice = s => s.document.querySelector('[data-rt-ui="unread-empty"]');
-const shownButtons = s => [...notice(s).querySelectorAll('button:not([hidden])')].map(b => b.textContent);
+const searchControl = s => s.ctrl.bar.querySelector('.rt-unread-search-btn');
 const fast = s => { const real = s.window.setTimeout.bind(s.window); s.window.setTimeout = (fn, ms) => real(fn, ms >= 300 ? ms / 40 : ms); };
 
 test('“New only” with no new comment loaded keeps loading until one appears, the thread’s own pages first', async () => {
   const s = openThread({ loaded: 4, visit: () => ({ ok: true, entry: { count: 4, visits: [1764500000000], lastVisit: 1764500000000 }, previousVisit: Date.now() - 3600_000, previousCount: 2, previousVisits: [Date.now() - 3600_000] }) });
   fast(s); const clicks = withMore(s, { pages: [[120], [200, 300], [5], [1]], nested: 1 }); await tick(40);
   s.ctrl.toggleOnlyNew(true);
-  assert.match(notice(s).textContent, /Looking for new comments/); assert.deepEqual(shownButtons(s), ['Stop', 'Show all']);
+  assert.equal(searchControl(s).textContent, 'Stop');
+  assert.equal(searchControl(s).hidden, false);
+  assert.equal(s.ctrl.bar.nextElementSibling, s.tree, 'nothing mounted between the toolbar and comment tree');
   await tick(500);
   assert.deepEqual(clicks, ['page 0', 'page 1', 'page 2'], 'stops at the first new comment');
-  assert.equal(notice(s), null); assert.equal(s.ctrl.search, null);
+  assert.equal(searchControl(s).hidden, true); assert.equal(s.ctrl.search, null);
   s.ctrl.destroy();
 });
 
-test('it stops after a few loads and offers more; Stop, Show all and leaving end it at once', async () => {
+test('it stops after a few loads and offers more; Stop, turning off New only and leaving end it at once', async () => {
   const s = openThread({ loaded: 4, visit: () => ({ ok: true, entry: null, previousVisit: 0, previousVisits: [] }) });
   fast(s); const clicks = withMore(s, { pages: Array.from({ length: 9 }, () => [600]), nested: 1 }); await tick(40);
   s.ctrl.onSelectCutoff('preset:15m'); s.ctrl.toggleOnlyNew(true); await tick(700);
-  assert.equal(clicks.length, 5); assert.match(notice(s).textContent, /in the replies loaded so far/); assert.deepEqual(shownButtons(s), ['Load more', 'Show all']);
-  notice(s).querySelector('button').click(); await tick(700);
+  assert.equal(clicks.length, 5);
+  assert.equal(searchControl(s).textContent, 'Load more');
+  assert.equal(searchControl(s).hidden, false);
+  searchControl(s).click(); await tick(700);
   assert.deepEqual(clicks.slice(5), ['page 5', 'page 6', 'page 7', 'page 8', 'replies 0'], 'replies once the pages are used up');
-  assert.match(notice(s).textContent, /No new comments in this thread/); assert.deepEqual(shownButtons(s), ['Show all']);
+  assert.equal(searchControl(s).hidden, true);
   s.ctrl.onSelectCutoff('preset:1h'); withMore(s, { pages: [[600], [600], [600]] }); await tick(5);
-  [...notice(s).querySelectorAll('button')].find(b => b.textContent === 'Stop')?.click(); const after = clicks.length; await tick(300); assert.equal(clicks.length, after);
-  s.ctrl.toggleOnlyNew(false); assert.equal(s.ctrl.search, null);
+  assert.equal(searchControl(s).textContent, 'Stop'); searchControl(s).click(); const after = clicks.length; await tick(300); assert.equal(clicks.length, after);
+  s.ctrl.bar.querySelector('[data-rt-unread-action="only-new"]').click();
+  assert.equal(s.ctrl.search, null);
   s.ctrl.toggleOnlyNew(true); s.window.history.pushState({}, '', '/r/test/'); s.document.querySelector('main').replaceChildren(); s.ctrl.onRoute(); assert.equal(s.ctrl.search, null);
   s.ctrl.destroy();
 });
 
 test('nothing is loaded when Reddit’s own count says nothing is new, in a hidden tab, or on a single-comment page', async () => {
   const same = openThread({ loaded: 4 }); fast(same); const a = withMore(same, { pages: [[600]] }); await tick(40);
-  same.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(a, []); assert.match(notice(same).textContent, /No new comments since your last visit/); assert.deepEqual(shownButtons(same), ['Load more', 'Show all']); same.ctrl.destroy();
+  same.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(a, []);
+  assert.equal(searchControl(same).textContent, 'Load more'); same.ctrl.destroy();
   const away = openThread({ loaded: 4, visit: () => ({ ok: true, entry: null, previousVisit: 0, previousVisits: [] }) }); fast(away); const b = withMore(away, { pages: [[600]] }); await tick(40);
   away.ctrl.onSelectCutoff('preset:15m'); Object.defineProperty(away.document, 'hidden', { configurable: true, get: () => true }); away.ctrl.toggleOnlyNew(true); await tick(200); assert.deepEqual(b, []); away.ctrl.destroy();
+
+  const single = openThread({ loaded: 4, url: 'https://www.reddit.com/r/test/comments/big1/slug/comment1/' });
+  fast(single);
+  const c = withMore(single, { pages: [[5]] });
+  await tick(40);
+  single.ctrl.toggleOnlyNew(true);
+  await tick(100);
+  assert.deepEqual(c, []);
+  assert.equal(searchControl(single).hidden, true);
+  assert.equal(single.ctrl.bar.nextElementSibling, single.tree);
+  assert.match(single.ctrl.bar.querySelector('.rt-unread-count').textContent, /0 new \(single thread\)/);
+  single.ctrl.destroy();
 });
 
 // ---- Which posts are marked on feeds ----

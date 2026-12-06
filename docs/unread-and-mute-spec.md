@@ -40,7 +40,11 @@ One open-ended repeat, runs of spaces between words, and a bounded number of way
 
 ## New only
 
-With no new comment loaded: Reddit's own "more comments" buttons, the thread's pages first, then replies; five per request, one at a time, stopping at the first new comment. Not on a single-comment page, in a hidden tab, before the thread's comments are there, or when Reddit's count says nothing is new. Stop, Show all, another cutoff and leaving end it at once. A parent it opened and you closed stays closed.
+With no new comment loaded, use Reddit's own "more comments" buttons, the thread's pages first, then replies. Each batch tries up to five, one at a time, and stops at the first new comment. Automatic search waits for the thread's comments, pauses while hidden, and skips single-comment pages and visit counts with a zero delta. Stop, turning off New only, changing the cutoff and leaving cancel the batch. A parent it opened and you closed stays closed.
+
+2026-12-06. The cutoff, count, New only, navigation arrows and Mark read share one desktop row. Phones keep the count inside the cutoff button and Mark read in its sheet. The same row shows Stop during a batch and Load more when another batch is available. The touch button uses an icon with an accessible name. Turning off New only shows all comments again. A single-comment link keeps its scope in the count and displays no continuation button.
+
+Chromium fixtures at 320, 360 and 412 px and a 615 px desktop comment column measured one 32 px row without overflow. Firefox 161 also measured one 32 px row. The 0.71.0 and 0.72.1 comparison builds both produced the empty footer on a single-comment link.
 
 ## Own comments and previous visits (2026-12-05)
 

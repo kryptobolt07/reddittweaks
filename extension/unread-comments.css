@@ -125,7 +125,6 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
    transparent surface, flush-left with Sort by / Search Comments, zero garish box. */
 .rt-unread-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 4px 0 8px;
@@ -209,6 +208,9 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
 
 /* Calm inline status count (matches Reddit secondary metadata) */
 .rt-unread-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-neutral-content-weak, #576f76);
@@ -218,6 +220,7 @@ shreddit-post[data-rt-visited-post="true"]:hover [slot="thumbnail"] {
 
 .rt-unread-actions {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   margin-inline-start: auto;
@@ -309,73 +312,10 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   opacity: 0.72;
 }
 
-/* Inline empty state when "New only" is active and 0 currently loaded comments match */
-.rt-unread-empty {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 12px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: var(--color-secondary-background, #f6f8f9);
-  color: var(--color-neutral-content-weak, #576f76);
-  font: 500 13px/18px var(--font-sans, system-ui, sans-serif);
-}
-
-.rt-unread-empty[hidden] {
+.rt-unread-count[hidden],
+.rt-unread-stepper[hidden],
+.rt-unread-btn[hidden] {
   display: none;
-}
-
-.rt-unread-empty-text {
-  flex: 1 1 180px;
-  min-width: 0;
-}
-
-.rt-unread-empty-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.rt-unread-spinner {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  box-sizing: border-box;
-  border: 2px solid var(--color-neutral-border, #ccd5d9);
-  border-top-color: var(--color-brand-background, #d93900);
-  border-radius: 50%;
-  animation: rt-unread-spin 900ms linear infinite;
-}
-
-@keyframes rt-unread-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rt-unread-spinner { animation-duration: 3s; }
-}
-
-.rt-unread-spinner[hidden],
-.rt-unread-empty-btn[hidden] {
-  display: none;
-}
-
-.rt-unread-empty-btn {
-  appearance: none;
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--color-neutral-background, #fff);
-  color: var(--color-neutral-content-strong, #181c1f);
-  font: 600 12px/16px var(--font-sans, inherit);
-  cursor: pointer;
-}
-
-.rt-unread-empty-btn:hover {
-  background: var(--color-secondary-background-hover, #d9e1e5);
 }
 
 /* Previous visits before a return visit is available. */
@@ -493,9 +433,6 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   .rt-unread-trigger {
     flex: 0 1 auto;
   }
-  .rt-unread-actions {
-    flex: none;
-  }
   .rt-unread-trigger::after,
   .rt-unread-btn::after {
     content: "";
@@ -591,37 +528,8 @@ shreddit-comment[data-rt-unread-ancestor="true"] > [slot="comment"] {
   .rt-unread-stepper .rt-unread-btn + .rt-unread-btn {
     border: 0;
   }
-  .rt-unread-empty {
-    gap: 4px 8px;
-    margin: 0 12px 6px;
-    padding: 4px 0;
-    background: transparent;
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .rt-unread-empty-text {
-    flex: 1 1 150px;
-  }
-  .rt-unread-empty-actions {
-    gap: 0;
-    margin-inline-start: auto;
-  }
-  .rt-unread-empty-btn {
-    position: relative;
-    height: 28px;
-    padding: 0 8px;
-    background: transparent;
-    color: var(--color-neutral-content-strong, inherit);
-    font-size: 12px;
-  }
-  .rt-unread-empty-btn::after {
-    content: "";
-    position: absolute;
-    inset: -8px 0;
-  }
-  .rt-unread-spinner {
-    width: 14px;
-    height: 14px;
+  .rt-unread-search-btn span {
+    display: none;
   }
   .rt-unread-menu-info {
     padding: 10px 16px;
