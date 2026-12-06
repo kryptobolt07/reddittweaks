@@ -97,3 +97,5 @@ All media settings default to passive Reddit/provider behavior. When `isPassive(
 ## Shared document observation
 
 Active playback enhancements share document child-list, blur, and collapse observation. Passive mode releases that subscription. The download action shares document observation while enabled and releases it when switched off.
+
+`src/media/embed-posters.ts` handles native and provider thumbnail selection and the existing paced Reddit partial fallback. The playback controller keeps viewport priority, its capped poster cache, and the cancellation check that prevents late results from repainting an inactive view.

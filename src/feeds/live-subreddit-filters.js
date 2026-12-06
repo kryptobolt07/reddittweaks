@@ -1,6 +1,20 @@
 /* Keep native community feeds and search results in charge of loading and rendering. */
 import { watchDocumentChildren } from '../core/document-observer';
 import {
+  archiveNodeKey,
+  archivePostKey,
+  cardCommunity,
+  cardFlair,
+  cardTimestamp,
+  externalVideo,
+  filterFacts,
+  formatDay,
+  matchesArchivePost,
+  mediaType,
+  nsfwCard,
+  postFactAttributes
+} from './feed-card-facts';
+import {
   fold,
   globalSorts,
   inspectFeedMeta,
@@ -37,30 +51,7 @@ import {
   const feedCards = 'shreddit-post,shreddit-ad-post';
   const feedUnits = feedCards + ',article';
   const feedBatches = 'faceplate-batch,faceplate-partial';
-  const postFactAttributes = [
-    'post-type',
-    'nsfw',
-    'is-nsfw',
-    'over-18',
-    'subreddit-prefixed-name',
-    'content-href',
-    'url',
-    'href',
-    'domain',
-    'crosspost-parent-id',
-    'is-crosspost',
-    'data-testid',
-    'slot',
-    'icon-name',
-    'src',
-    'data-src',
-    'created-timestamp',
-    'ts',
-    'datetime'
-  ];
   const feedPagerSelector = 'faceplate-partial[slot="load-after"]';
-  const filterFacts =
-    'a[href],[slot="post-flair"],[slot="ssr-post-content-header"],[icon-name="nsfw-fill-12"],[slot="crosspost-content"],shreddit-crosspost-embed,[data-testid="crosspost"],shreddit-poll,shreddit-poll-post,shreddit-embed,iframe,shreddit-player,shreddit-player-2,faceplate-timeago,time';
   function* scopedElements(scope, selector, roots) {
     if (!roots) {
       yield* scope.querySelectorAll(selector);
@@ -106,8 +97,6 @@ import {
   const mediaUnits = 'search-media-feed search-telemetry-tracker[view-events="search/view/post"]';
   const nonPostModules =
     'shreddit-ad-post,in-feed-community-recommendations,[data-feed-element-id*="community_recommendation"]';
-  const videoHosts =
-    /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|streamable\.com|twitch\.tv|dailymotion\.com|dai\.ly|gfycat\.com|redgifs\.com|tiktok\.com|rumble\.com)$/i;
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const nativeFeedSort = 'shreddit-sort-dropdown:not([hidden]),shreddit-layout-switcher:not([hidden])';
   const sortReplaced = 'data-rt-community-sort-replaced';
@@ -119,9 +108,6 @@ import {
     hideParam = 'rt_hide';
   const nativeView = 'shreddit-sort-dropdown[sort-event="layout-view-change"]';
   const viewLabels = { cardView: 'Card', compactView: 'Compact' };
-  // r/name -> name; a profile's posts (u/name) are filed under its profile community, u_name.
-  const cardCommunity = (card) =>
-    (card.getAttribute('subreddit-prefixed-name') || '').replace(/^r\//i, '').replace(/^u\//i, 'u_');
   // Signed out, Reddit serves its popular feed at / (reload-url /svc/shreddit/feeds/popular-feed).
   const signedOut = () => Boolean(document.querySelector('#login-button,#open-app-header-cta'));
   const shown = (node) =>
@@ -147,10 +133,6 @@ import {
   const nextFrame = (fn) =>
     globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn, 16);
   const cancelFrame = (id) => (globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id));
-  const nsfwCard = (card) =>
-    ['nsfw', 'is-nsfw', 'over-18'].some(
-      (name) => card.hasAttribute(name) && !/^(?:false|0)$/i.test(card.getAttribute(name))
-    ) || Boolean(card.querySelector('[slot="ssr-post-content-header"] [icon-name="nsfw-fill-12"]'));
   const feedSortIcons = {
     best: 'best',
     hot: 'hot',
@@ -167,56 +149,10 @@ import {
   const nativeSearchTime =
     'search-time-dropdown-menu:not([hidden]),shreddit-time-dropdown:not([hidden]),filter-drawer[id*="time"]:not([hidden]),[data-testid="search-time"]';
 
-  function externalVideo(unit) {
-    const direct = unit.getAttribute?.('content-href') || unit.getAttribute?.('url') || '';
-    const domain = String(unit.getAttribute?.('domain') || '').replace(/^www\./i, '');
-    try {
-      if (direct && videoHosts.test(new URL(direct, location.href).hostname)) return true;
-    } catch {}
-    if (domain && videoHosts.test(domain)) return true;
-    for (const link of unit.querySelectorAll('a[href]')) {
-      try {
-        if (videoHosts.test(new URL(link.getAttribute('href'), location.href).hostname)) return true;
-      } catch {}
-    }
-    return false;
-  }
-
-  function mediaType(unit) {
-    const explicit = filters.inferType(unit.querySelector('[post-type]') || unit);
-    if (explicit === 'video' || explicit === 'gif' || explicit === 'gallery') return explicit;
-    if (unit.querySelector('shreddit-gallery-carousel,[data-testid="galleryIcon"],a[href^="/gallery/"]'))
-      return 'gallery';
-    const image = unit.querySelector('img[data-post-media-primary]');
-    const source = image?.getAttribute('src') || '';
-    if (/\.gif(?:[?#]|$)|[?&]format=gif(?:&|$)/i.test(source)) return 'gif';
-    if (
-      unit.querySelector('[data-testid="videoIcon"],shreddit-player,shreddit-player-2,video') ||
-      externalVideo(unit)
-    )
-      return 'video';
-    if (explicit === 'image') return 'image';
-    return image ? 'image' : '';
-  }
   const postId = (path) =>
     /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(path)?.[1].toLowerCase();
   const historyEntry = () => window.navigation?.currentEntry?.key || location.href;
 
-  function cardTimestamp(card) {
-    const raw =
-      card.getAttribute('created-timestamp') ||
-      card.querySelector('faceplate-timeago[ts]')?.getAttribute('ts') ||
-      card.querySelector('time[datetime]')?.getAttribute('datetime') ||
-      '';
-    const ms = Date.parse(raw);
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
-  }
-  const formatDay = (seconds) =>
-    new Date(seconds * 1000).toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    });
   function spinnerIcon() {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [k, v] of Object.entries({
@@ -322,12 +258,6 @@ import {
     return pill;
   }
 
-  function cardFlair(node) {
-    const link = node.querySelector('a[href*="flair_name"]');
-    const label = link && feedFlair(new URL(link.href));
-    return label || flairName((node.querySelector('.flair-content') || node).textContent);
-  }
-
   function navigate(url) {
     const link = document.createElement('a');
     link.href = url.href;
@@ -397,39 +327,6 @@ import {
       return new Map();
     }
   }
-
-  const isExternalVideoPost = (post) => {
-    const domain = String(post?.domain || '').replace(/^www\./i, '');
-    if (domain && videoHosts.test(domain)) return true;
-    try {
-      return Boolean(
-        post?.url && videoHosts.test(new URL(post.url, location.href).hostname.replace(/^www\./i, ''))
-      );
-    } catch {
-      return false;
-    }
-  };
-  function matchesArchivePost(post, wanted, flair, nsfw) {
-    if (!post || post.kind === 'comment') return false;
-    if (nsfw && !(post.over18 || post.nsfw)) return false;
-    if (flair && fold(post.flair ?? post.link_flair_text ?? '') !== flair) return false;
-    if (wanted.size) {
-      const type = filters.inferType(post);
-      if (
-        !wanted.has(type) &&
-        !(wanted.has('video') && (type === 'embed' || type === 'link') && isExternalVideoPost(post))
-      )
-        return false;
-    }
-    return true;
-  }
-  const archivePostKey = (item) =>
-    item?.fullname || (item?.id ? 't3_' + String(item.id).replace(/^t3_/i, '') : '');
-  const archiveNodeKey = (card) => {
-    const id = card?.id || '';
-    if (id) return /^t3_/i.test(id) ? id : 't3_' + id;
-    return card?.getAttribute?.('permalink') || '';
-  };
 
   class Controller {
     constructor({
