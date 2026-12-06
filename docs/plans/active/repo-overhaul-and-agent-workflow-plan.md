@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Phase 4 complete; starting Phase 5)
-- **Progress:** `18 / 23` items complete
+- **Status:** `in-progress` (Phase 5 Wave 1 landed: O21 typecheck + O23 lazy CSS)
+- **Progress:** `19 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -206,8 +206,9 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - Emit a small, readable set of non-minified bundles (`main-world.js`, `isolated-boot.js`, `isolated-idle.js`, `chat.js`, `background.js`, `popup.js`) so Firefox AMO reviewers can inspect clean output AND reproduce it offline from the source ZIP via `esbuild` (update `scripts/package.py` + `BUILDING.md` accordingly, replacing the regex `importScripts` inliner).
   - Eliminate duplicate parsing of `post-model.js` and `native-removal.js` by tree-shaking only the functions MAIN world actually uses.
   - *Verify:* Byte-for-byte reproducible builds on Chromium & Firefox; `web-ext lint --warnings-as-errors` passes; `manifest.json` content-script list shrinks from ~79 files to ~6–8 bundles.
-- [ ] **O21** Enable `tsc --noEmit` (starting with `checkJs: true` + JSDoc types on `src/core/`, `src/worker/`, and message/settings contracts) and add `npm run typecheck` to CI.
-  - *Verify:* `npm run typecheck` runs in <2s and catches broken cross-module calls statically.
+- [x] **O21** Enable `tsc --noEmit` (starting with `checkJs: true` + JSDoc types on core runtime, worker router, and message/settings contracts) and add `npm run typecheck` to CI.
+  - Pinned `typescript@7.0.2` devDependency, added `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`, `ES2022` + `DOM`/`DOM.Iterable`), ambient contracts in `types/extension.d.ts` (WebExtension `chrome`/`browser`, Navigation API, full 121-key `RTSettings`, `RTRuntime`, `RTCore`, `RTBackground`, `RTPostModel`, `RTWorkerSettings`), JSDoc-only annotations across `extension/rt-runtime.js`, `extension/rt-core.js`, `extension/background.js`, `extension/post-model.js`, `extension/worker-settings.js` (zero runtime behavior changes), plus `scripts/check-repo-health.mjs` and `scripts/prepare-release.mjs`. Wired `npm run typecheck` into `.github/workflows/build.yml` right after `npm run lint`.
+  - *Verified 2026-12-06:* `npm run typecheck` passes with 0 diagnostics in ~0.50s; `tests/tooling-typecheck.test.cjs` (4/4) enforces `RTSettings` ↔ `SETTINGS_SCHEMA` parity and confirms deliberate contract mismatches fail cleanly (`TS2339`, `TS2345`, `TS2554`).
 - [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
   - `visual-search.js` (5,224 lines) → triggers, masonry grid, preview controller, lightbox viewer, uploader.
   - `post-discovery.js` (4,900 lines) → feed host, native-row lifecycle, archive/history/removed views, card renderer.
@@ -216,6 +217,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - `live-subreddit-filters.js` (2,870 lines) → filter state, toolbar UI, feed coordinator.
   - *Verify:* No source file exceeds ~800 lines; full unit + live Playwright checks pass.
 - [ ] **O23** Consolidate ad-hoc DOM observers (`47 MutationObserver`s across 28 files) onto `RTCore.observer` and lazy-adopt non-boot CSS (`visual-search.css`, `subreddit-archive.css`, `content-mute.css`, `download-media.css`) via `RTCore.adoptStyles` + dynamic `chrome.scripting` registration for heavy opt-in features (raffles, redaction, mod unapproved filter).
+  - *Partial progress (2026-12-06, Wave 1 lazy CSS landed):* Removed 4 opt-in `document_start` CSS files (`download-media.css`, `subreddit-archive.css`, `content-mute.css`, `visual-search.css`) in favor of `*-styles.js` modules adopted lazily via `RTCore.adoptStyles` with disable/teardown cleanup, zero-FOUC route-gated boot CSS in `visual-search-boot.js`, independent reverse-search styles, and shared primitives preserved in `post-discovery.css` — cutting unconditional `document_start` CSS by **-100,511 B (-37.4%)** (`268,681` → `168,170` B, `8` → `4` files), verified by `tests/lazy-styles.test.cjs` (6/6). Remaining for `O23`: ad-hoc `MutationObserver` consolidation onto `RTCore.observer` and dynamic `chrome.scripting` registration for heavy opt-in features.
   - *Verify:* Live Chromium desktop + phone benchmark confirms lower startup script/style cost and zero idle observers when disabled.
 
 ---
