@@ -1,9 +1,9 @@
 const test = require('node:test');
+const { importSource } = require('./helpers/import-source.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 
 const repo = path.join(__dirname, '..');
@@ -13,44 +13,34 @@ function runTsc(args, cwd = repo) {
   return spawnSync(tscBin, args, { cwd, encoding: 'utf8' });
 }
 
-test('tsconfig.json enables checkJs + noEmit across core runtime, worker, and script files', () => {
+test('tsconfig.json checks TypeScript modules and opts existing JavaScript contracts into noEmit', () => {
   const tsconfig = JSON.parse(fs.readFileSync(path.join(repo, 'tsconfig.json'), 'utf8'));
   assert.equal(tsconfig.compilerOptions.allowJs, true);
-  assert.equal(tsconfig.compilerOptions.checkJs, true);
   assert.equal(tsconfig.compilerOptions.noEmit, true);
   for (const required of [
     'types/**/*.d.ts',
     'src/**/*.ts',
     'extension/rt-core.js',
-    'extension/post-model.js',
+    'src/posts/*.js',
     'scripts/build.mjs',
     'scripts/check-repo-health.mjs',
     'scripts/prepare-release.mjs'
   ]) {
     assert.ok(tsconfig.include.includes(required), `tsconfig.json must include ${required}`);
   }
+  for (const file of [
+    'extension/rt-core.js',
+    'src/posts/post-model.js',
+    'src/posts/post-settings.js',
+    'scripts/build.mjs'
+  ]) {
+    assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /^\/\/ @ts-check$/m);
+  }
 });
 
-test('types/extension.d.ts RTSettings stays in parity with RTRuntime.SETTINGS_SCHEMA', () => {
-  const ctx = {
-    URL,
-    RegExp,
-    Date,
-    Number,
-    Boolean,
-    String,
-    Object,
-    Array,
-    Set,
-    Map,
-    Math,
-    JSON,
-    Error,
-    TypeError
-  };
-  ctx.globalThis = ctx;
-  vm.runInNewContext(fs.readFileSync(path.join(repo, 'extension/rt-runtime.js'), 'utf8'), ctx);
-  const schemaKeys = Object.keys(ctx.RTRuntime.SETTINGS_SCHEMA).sort();
+test('types/extension.d.ts RTSettings stays in parity with the TypeScript settings schema', async () => {
+  const { SETTINGS_SCHEMA, deriveSettingsRegistry } = await importSource('src/core/settings-schema.ts');
+  const schemaKeys = Object.keys(deriveSettingsRegistry(SETTINGS_SCHEMA).SETTINGS_DEFAULTS).sort();
 
   const dts = fs.readFileSync(path.join(repo, 'types/extension.d.ts'), 'utf8');
   const extractKeys = (iface) => {

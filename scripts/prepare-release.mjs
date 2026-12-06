@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /**
  * Prepare extension version metadata and CHANGELOG.md for a preview (default) or stable release.
  *

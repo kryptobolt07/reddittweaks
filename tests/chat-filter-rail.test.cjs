@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -250,7 +251,9 @@ test('chat rails are clipped, not scrollable, and ship with the shared module', 
       );
   assert.match(css, /\[data-rcs-fit-hidden\]\s*\{\s*display:none\s*!important/);
   const manifest = JSON.parse(ext('manifest.json')),
-    group = manifest.content_scripts.find((entry) => entry.js.includes('unified-search.js')).js;
+    group = manifest.content_scripts
+      .find((entry) => entry.js.flatMap(bundleInputs).includes('unified-search.js'))
+      .js.flatMap(bundleInputs);
   assert.ok(
     group.indexOf('chat-filter-rail.js') >= 0 &&
       group.indexOf('chat-filter-rail.js') < group.indexOf('unified-search.js'),

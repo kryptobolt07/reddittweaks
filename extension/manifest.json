@@ -10,46 +10,19 @@
       "all_frames": true,
       "run_at": "document_start",
       "world": "MAIN",
-      "js": [
-        "chat-ownership.js",
-        "chat-cache-read.js",
-        "history-store.js",
-        "native-identities.js",
-        "page-bridge.js"
-      ]
+      "js": ["bundles/chat-main.js"]
     },
     {
       "matches": ["https://reddit.com/*", "https://*.reddit.com/*"],
       "all_frames": true,
       "run_at": "document_start",
-      "js": [
-        "rt-runtime.js",
-        "rt-core.js",
-        "adapter.js",
-        "chat-startup.js",
-        "directory-model.js",
-        "search-core.js",
-        "data-client.js",
-        "directory-store.js",
-        "message-store-shared.js",
-        "message-cache-client.js"
-      ]
+      "js": ["bundles/isolated-boot.js"]
     },
     {
       "matches": ["https://reddit.com/*", "https://*.reddit.com/*"],
       "all_frames": true,
       "run_at": "document_idle",
-      "js": [
-        "room-header-actions.js",
-        "native-labels.js",
-        "date-picker.js",
-        "global-search-model.js",
-        "media-preview.js",
-        "unified-search-styles.js",
-        "chat-filter-rail.js",
-        "unified-search.js",
-        "content.js"
-      ]
+      "js": ["bundles/chat-idle.js"]
     },
     {
       "matches": [
@@ -60,13 +33,7 @@
       ],
       "run_at": "document_start",
       "world": "MAIN",
-      "js": [
-        "post-model.js",
-        "native-removal.js",
-        "public-browser.js",
-        "post-page-bridge.js",
-        "share-links-page.js"
-      ]
+      "js": ["bundles/posts-main.js"]
     },
     {
       "matches": [
@@ -76,20 +43,7 @@
         "https://sh.reddit.com/*"
       ],
       "run_at": "document_start",
-      "js": [
-        "page-scrollbar.js",
-        "post-menu-dom.js",
-        "profile-notice.js",
-        "share-links-settings.js",
-        "android-app-prompt.js",
-        "visual-search-boot.js",
-        "page-arrival.js",
-        "text-select.js",
-        "feed-filters.js",
-        "feed-sheet.js",
-        "mobile-home-header.js",
-        "live-subreddit-filters.js"
-      ],
+      "js": ["bundles/posts-boot.js"],
       "css": ["post-discovery.css", "profile-search.css", "comment-ergonomics.css", "unread-comments.css"]
     },
     {
@@ -100,51 +54,7 @@
         "https://sh.reddit.com/*"
       ],
       "run_at": "document_idle",
-      "js": [
-        "post-model.js",
-        "download-model.js",
-        "markdown-lite.js",
-        "archive-view.js",
-        "archive-query.js",
-        "recent-searches.js",
-        "community-icons.js",
-        "removal-model.js",
-        "native-removal.js",
-        "list-filters.js",
-        "post-discovery.js",
-        "download-media-styles.js",
-        "download-ui.js",
-        "profile-search.js",
-        "subreddit-archive-styles.js",
-        "subreddit-archive.js",
-        "unapproved-filter.js",
-        "raffle-model.js",
-        "raffle-ui.js",
-        "redaction-model.js",
-        "redaction-ui.js",
-        "thread-restore.js",
-        "own-removal.js",
-        "viewed-history.js",
-        "recent-posts.js",
-        "smooth-scroll.js",
-        "comment-ergonomics-model.js",
-        "comment-ergonomics.js",
-        "mute-model.js",
-        "content-mute-styles.js",
-        "content-mute.js",
-        "thread-visits-model.js",
-        "unread-comments.js",
-        "embed-player-hosts.js",
-        "video-overlay.js",
-        "video-control.js",
-        "visual-search-model.js",
-        "visual-search-styles.js",
-        "visual-search.js",
-        "search-icons.js",
-        "reverse-sites.js",
-        "reverse-search.js",
-        "account-switcher.js"
-      ]
+      "js": ["bundles/posts-idle.js"]
     }
   ],
   "action": {

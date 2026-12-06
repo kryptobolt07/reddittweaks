@@ -693,7 +693,7 @@
           if (frame?.result)
             await chrome.scripting.executeScript({
               target: frame.documentId ? { tabId: tab.id, documentIds: [frame.documentId] } : target,
-              files: ['feed-sheet.js', 'account-switcher.js']
+              files: ['bundles/account-refresh.js']
             });
         })
     );

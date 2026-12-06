@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
@@ -1113,16 +1114,14 @@ test('notice guard leaves other empty states and unsupported routes unchanged', 
   d.destroy();
   assert.notEqual(W.getComputedStyle(notice).display, 'none');
   const blocks = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')).content_scripts;
-  const discovery = blocks.find((block) => block.js.includes('post-discovery.js')),
-    guard = blocks.find((block) => block.js.includes('profile-notice.js')),
-    bridge = blocks.find((block) => block.js.includes('post-page-bridge.js'));
+  const discovery = blocks.find((block) => block.js.flatMap(bundleInputs).includes('post-discovery.js')),
+    guard = blocks.find((block) => block.js.flatMap(bundleInputs).includes('profile-notice.js')),
+    bridge = blocks.find((block) => block.js.flatMap(bundleInputs).includes('post-page-bridge.js'));
   assert.equal(guard.run_at, 'document_start');
   assert.equal(discovery.run_at, 'document_idle');
-  assert.notEqual(
-    discovery.run_at,
-    bridge.run_at,
-    'Chrome must execute the shared model separately in both worlds'
-  );
+  assert.equal(bridge.world, 'MAIN');
+  assert.equal(bridge.run_at, 'document_start');
+  assert.notEqual(discovery.js[0], bridge.js[0]);
   assert.ok(guard.css.includes('post-discovery.css'));
 });
 

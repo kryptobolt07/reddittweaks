@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /**
  * Fast (<1s), zero-dependency repository health & drift checks.
  *
@@ -7,7 +8,7 @@
  *  2. privacy-parity      — extension/manifest.json permissions & hosts <-> PRIVACY.md
  *  3. feature-map         — every repo-relative path in docs/FEATURE-MAP.md exists on disk
  *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
- *  5. legacy-endpoints    — guards extension/*.js against new legacy Reddit .json/.rss/oauth/old/api calls
+ *  5. legacy-endpoints    — guards extension and TypeScript sources against new legacy Reddit .json/.rss/oauth/old/api calls
  *
  * CLI:
  *   node scripts/check-repo-health.mjs [--strict]
@@ -584,7 +585,7 @@ export function checkActivePlanProgress(rootDir = DEFAULT_ROOT, { strict = false
 }
 
 /**
- * Check 5: Guard extension/*.js against new legacy Reddit endpoints (.json, .rss, oauth.reddit.com, old.reddit.com, /api/).
+ * Check 5: Guard source files against new legacy Reddit endpoints (.json, .rss, oauth.reddit.com, old.reddit.com, /api/).
  */
 export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGACY_ENDPOINT_ALLOWLIST } = {}) {
   const extDir = path.join(rootDir, 'extension');
@@ -597,7 +598,19 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
     };
   }
 
-  const files = fs.readdirSync(extDir).filter(f => f.endsWith('.js')).sort();
+  const inventory = path.join(extDir, 'bundles/inputs.json');
+  const outputs = fs.existsSync(inventory) ? JSON.parse(readText(inventory)) : {};
+  const generated = new Set([...(outputs.generated || []), ...(outputs.fixtures || [])]);
+  const files = fs.readdirSync(extDir)
+    .filter(f => f.endsWith('.js') && !generated.has(f))
+    .map(file => 'extension/' + file);
+  const srcDir = path.join(rootDir, 'src');
+  if (fs.existsSync(srcDir)) {
+    for (const file of fs.readdirSync(srcDir, { recursive: true })) {
+      if (/\.(?:ts|js)$/.test(file)) files.push('src/' + file);
+    }
+  }
+  files.sort();
   const errors = [];
   const findingsByFile = new Map();
 
@@ -624,7 +637,7 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
   const NON_REDDIT_API_FILES = new Set(['raffler-broker.js']);
 
   for (const file of files) {
-    const raw = readText(path.join(extDir, file));
+    const raw = readText(path.join(rootDir, file));
     const stripped = stripJsComments(raw);
     const lines = stripped.split(/\r?\n/);
     const hits = [];
@@ -634,7 +647,7 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
       if (!line.trim()) continue;
       if (NON_REDDIT_HOST_RE.test(line)) continue;
       if (LOCAL_JSON_RE.test(line)) continue;
-      if (NON_REDDIT_API_FILES.has(file) && /['"`]\/api\//.test(line) && !/reddit\.com/i.test(line)) continue;
+      if (NON_REDDIT_API_FILES.has(path.basename(file)) && /['"`]\/api\//.test(line) && !/reddit\.com/i.test(line)) continue;
 
       if (LEGACY_PATTERNS.some(re => re.test(line))) {
         hits.push({ line: idx + 1, text: line.trim().slice(0, 120) });
@@ -643,14 +656,15 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
 
     if (hits.length > 0) {
       findingsByFile.set(file, hits);
-      const maxAllowed = Object.hasOwn(allowlist, file) ? allowlist[file] : 0;
+      const key = file.startsWith('extension/') ? file.slice('extension/'.length) : file;
+      const maxAllowed = Object.hasOwn(allowlist, key) ? allowlist[key] : 0;
       if (hits.length > maxAllowed) {
         const sample = hits.map(h => `L${h.line}`).join(', ');
         if (maxAllowed === 0) {
-          errors.push(`extension/${file}: found ${hits.length} unallowed legacy Reddit endpoint reference(s) at ${sample}`);
+          errors.push(`${file}: found ${hits.length} unallowed legacy Reddit endpoint reference(s) at ${sample}`);
         } else {
           errors.push(
-            `extension/${file}: found ${hits.length} legacy Reddit endpoint reference(s) (allowlist max is ${maxAllowed}) at ${sample}`
+            `${file}: found ${hits.length} legacy Reddit endpoint reference(s) (allowlist max is ${maxAllowed}) at ${sample}`
           );
         }
       }

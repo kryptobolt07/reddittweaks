@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 // Account switcher (docs/account-switcher-spec.md): worker store and session swap, Reddit menu rows, popup card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -1374,7 +1375,8 @@ const popupRows = (d) =>
 test('the popup Accounts card lists saved accounts with Switch, Sign in again and Remove, and Add account', async (t) => {
   const { d, sent } = await popupPage(t);
   assert.ok(d.querySelector('#panel-home #accounts-home'), 'on Home');
-  assert.ok(d.querySelector('script[defer][src="popup-accounts.js"]'));
+  assert.ok(d.querySelector('script[defer][src="bundles/popup.js"]'));
+  assert.ok(bundleInputs('bundles/popup.js').includes('popup-accounts.js'));
   assert.deepEqual(popupRows(d), [
     'u/alice|Signed in|',
     'u/bob|Saved on this device|Switch,×',

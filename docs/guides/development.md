@@ -7,10 +7,10 @@ Concise contributor guide for **Reddit Tweaks**. For user-facing feature descrip
 ## Prerequisites & Quick Start
 
 - **Node.js** (with built-in `node:test` runner) and **Python 3** (standard library only for packaging & preview server).
-- The shipped extension (`extension/`) has **zero runtime npm dependencies** — `package.json` installs only test/lint tools (`jsdom`, `fake-indexeddb`, Biome, and `web-ext`).
+- The shipped extension has **zero runtime npm dependencies**. esbuild and TypeScript are development dependencies. TypeScript entry points live in `src/` and produce readable scripts in `extension/bundles/`. Edit the source modules and use `npm run build` to regenerate the scripts.
 
 ```bash
-npm ci                 # install test & Firefox lint devDependencies
+npm ci                 # install build, test and lint dependencies
 npm run lint           # catch undeclared names in extension code and tests
 npm run format:check   # check formatting without writing files
 npm run check          # fast (<1s) settings/privacy/feature-map/plan-progress/endpoint drift checks

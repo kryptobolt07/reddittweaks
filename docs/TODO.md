@@ -24,6 +24,6 @@ Flip `- [ ]` → `- [x]` in the commit that finishes an item. Prune completed `[
 
 ## Needs Decision
 
-- [ ] **T-010** `[architecture]` Decide Phase 5 build approach: ES Modules + `esbuild` (bundled offline via AMO `BUILDING.md`) vs. zero-build domain subfolders (`extension/core/`, `extension/feeds/`, …) + `tsc --noEmit` — *Files:* `docs/plans/active/repo-overhaul-and-agent-workflow-plan.md` (`O20`) — *Why/Origin:* Overhaul Open Decision #3 — *Done when:* user confirms preferred AMO review trade-off before Phase 5 starts.
+- [x] **T-010** `[architecture]` Use ES modules, esbuild and TypeScript for Phase 5. The Firefox source ZIP includes the locked build and `BUILDING.md`. See O20 in `docs/plans/active/repo-overhaul-and-agent-workflow-plan.md`.
 - [ ] **T-011** `[packaging]` Decide whether to keep `artifacts/reddit-chat-search/` permanently as the unpacked Chrome testing path (preserving local extension ID/storage) or migrate to `artifacts/reddit-tweaks/` — *Files:* `scripts/package.py`, `docs/guides/release-process.md` — *Why/Origin:* Overhaul Open Decision #4 — *Done when:* user chooses path policy.
 - [ ] **T-012** `[cleanup]` Confirm whether to prune git-ignored `artifacts/research/` historical captures (~3.0 GB on local disk) — *Files:* `artifacts/research/` — *Why/Origin:* Overhaul `O11` local workspace hygiene — *Done when:* user approves local cleanup or retention window.

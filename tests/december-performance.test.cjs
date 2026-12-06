@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -51,13 +52,12 @@ test('worker settings share the initial read and a change wins over an old resul
 test('startup leaves the chat database engine in the worker and skips anonymous frames', () => {
   const manifest = JSON.parse(source('manifest.json'));
   assert.equal(
-    manifest.content_scripts.some((block) => block.js.includes('message-store.js')),
+    manifest.content_scripts.some((block) => block.js.flatMap(bundleInputs).includes('message-store.js')),
     false
   );
-  assert.match(
-    source(manifest.background.service_worker),
-    /'message-store-shared\.js',\s*'message-store\.js'/
-  );
+  const worker = bundleInputs(manifest.background.service_worker);
+  assert.ok(worker.indexOf('message-store-shared.js') >= 0);
+  assert.equal(worker.indexOf('message-store.js'), worker.indexOf('message-store-shared.js') + 1);
   const anonymousFrame = vm.createContext({ window: { credentialless: true } });
   for (const file of ['chat-startup.js', 'message-cache-client.js', 'page-bridge.js', 'content.js']) {
     assert.doesNotThrow(() => vm.runInContext(withRuntime(source(file)), anonymousFrame));

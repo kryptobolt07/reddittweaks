@@ -1,7 +1,6 @@
 {
   "compilerOptions": {
     "allowJs": true,
-    "checkJs": true,
     "noEmit": true,
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
@@ -16,7 +15,7 @@
     "types/**/*.d.ts",
     "src/**/*.ts",
     "extension/rt-core.js",
-    "extension/post-model.js",
+    "src/posts/*.js",
     "scripts/build.mjs",
     "scripts/check-repo-health.mjs",
     "scripts/prepare-release.mjs"

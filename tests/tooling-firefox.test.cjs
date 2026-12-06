@@ -14,7 +14,7 @@ function setup(t) {
   fs.cpSync(path.join(repo, 'types'), path.join(root, 'types'), { recursive: true });
   fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'scripts/build.mjs'), path.join(root, 'scripts/build.mjs'));
-  for (const file of ['tsconfig.json', 'package.json', 'package-lock.json']) {
+  for (const file of ['BUILDING.md', 'tsconfig.json', 'package.json', 'package-lock.json']) {
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json')));
@@ -32,7 +32,7 @@ function setup(t) {
     }
   };
 }
-test('Firefox export uses an event background with static local imports and preserves shared sources', (t) => {
+test('Firefox export uses the esbuild worker as an event background and preserves shared bundles', (t) => {
   const s = setup(t),
     built = s.run('package.py', '--target', 'firefox');
   assert.equal(built.status, 0, built.stderr);
@@ -40,18 +40,18 @@ test('Firefox export uses an event background with static local imports and pres
     m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json')));
   assert.equal(m.version, s.manifest.version);
   assert.equal(m.background.service_worker, undefined);
-  assert.deepEqual(m.background.scripts, ['firefox-background.js']);
+  assert.deepEqual(m.background.scripts, ['background.js']);
   assert.equal(m.minimum_chrome_version, undefined);
   assert.equal(m.browser_specific_settings.gecko.id, 'reddit-tweaks@kryptobolt07');
   assert.equal(m.browser_specific_settings.gecko.strict_min_version, '140.0');
   assert.ok(m.browser_specific_settings.gecko.data_collection_permissions.required.includes('searchTerms'));
-  const bundle = fs.readFileSync(path.join(dir, 'firefox-background.js'), 'utf8');
+  const bundle = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
   assert.doesNotMatch(bundle, /\bimportScripts\s*\(/);
   assert.doesNotMatch(bundle, /\beval\s*\(/);
   assert.ok(bundle.includes('RTViewedStore'));
   assert.ok(bundle.indexOf('RTPostModel') < bundle.indexOf('async function request('));
   new vm.Script(bundle);
-  for (const file of ['popup.html', 'popup.js', 'post-discovery.js', 'public-browser.js'])
+  for (const file of ['popup.html', 'bundles/popup.js', 'bundles/posts-idle.js', 'bundles/posts-main.js'])
     assert.deepEqual(
       fs.readFileSync(path.join(dir, file)),
       fs.readFileSync(path.join(s.root, 'extension', file))
@@ -73,7 +73,7 @@ test('Firefox export uses an event background with static local imports and pres
 test('Firefox verifier rejects a modified generated manifest, background or shared source', (t) => {
   const s = setup(t);
   assert.equal(s.run('package.py', '--target', 'firefox').status, 0);
-  for (const file of ['manifest.json', 'firefox-background.js', 'popup.js']) {
+  for (const file of ['manifest.json', 'background.js', 'bundles/popup.js']) {
     const p = path.join(s.root, 'artifacts/reddit-tweaks-firefox', file),
       bytes = fs.readFileSync(p);
     fs.appendFileSync(p, '\nchanged');
@@ -113,7 +113,11 @@ test('Firefox source export includes TypeScript build sources and reproduces the
     assert.ok(fs.existsSync(path.join(folder, required)), `Missing ${required} in Firefox source ZIP`);
   }
   const buildingMd = fs.readFileSync(path.join(folder, 'BUILDING.md'), 'utf8');
-  assert.match(buildingMd, /npm ci && npm run build && python3 scripts\/package\.py --target firefox/);
+  assert.match(buildingMd, /npm ci[^\n]*\nnpm run build\npython3 scripts\/package\.py --target firefox/);
+  assert.equal(fs.existsSync(path.join(folder, 'extension/bundles/posts-main.js')), false);
+  fs.symlinkSync(path.join(repo, 'node_modules'), path.join(folder, 'node_modules'), 'dir');
+  const bundles = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: folder, encoding: 'utf8' });
+  assert.equal(bundles.status, 0, bundles.stderr);
   const built = spawnSync(
     'python3',
     [path.join(folder, 'scripts/package.py'), '--root', folder, '--target', 'firefox'],

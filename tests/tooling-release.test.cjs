@@ -43,6 +43,13 @@ function fixture(t, options = {}) {
     spawnSync('python3', [path.join(repo, 'scripts/package.py'), '--root', root], {
       encoding: 'utf8'
     });
+  const rebuild = () => {
+    fs.cpSync(path.join(repo, 'src'), path.join(root, 'src'), { recursive: true });
+    const built = spawnSync(process.execPath, [path.join(repo, 'scripts/build.mjs'), '--root', root], {
+      encoding: 'utf8'
+    });
+    assert.equal(built.status, 0, built.stderr);
+  };
   if (!skipBuild) {
     const built = pack();
     assert.equal(built.status, 0, built.stderr);
@@ -52,6 +59,7 @@ function fixture(t, options = {}) {
     version,
     zip: path.join(root, 'artifacts', `reddit-tweaks-v${version}.zip`),
     pack,
+    rebuild,
     verify(...args) {
       return spawnSync(
         'python3',
@@ -180,7 +188,7 @@ test('release verifier rejects a mismatched tag or missing current release notes
 
 test('release verifier rejects changed and extra unpacked files', (t) => {
   const s = fixture(t),
-    popup = path.join(s.root, 'artifacts/reddit-chat-search/popup.js'),
+    popup = path.join(s.root, 'artifacts/reddit-chat-search/bundles/popup.js'),
     original = fs.readFileSync(popup);
   fs.appendFileSync(popup, '\n// stale export');
   let r = s.verify();
@@ -206,7 +214,7 @@ test('release verifier rejects corrupted archives and differing ZIP bytes', (t) 
     'python3',
     [
       '-c',
-      'import sys,zipfile\np=sys.argv[1]\nwith zipfile.ZipFile(p) as z: items=[(i,z.read(i)) for i in z.infolist()]\nwith zipfile.ZipFile(p,"w") as z:\n for i,b in items: z.writestr(i,b+b"\\n// changed" if i.filename=="popup.js" else b)',
+      'import sys,zipfile\np=sys.argv[1]\nwith zipfile.ZipFile(p) as z: items=[(i,z.read(i)) for i in z.infolist()]\nwith zipfile.ZipFile(p,"w") as z:\n for i,b in items: z.writestr(i,b+b"\\n// changed" if i.filename=="bundles/popup.js" else b)',
       s.zip
     ],
     { encoding: 'utf8' }
@@ -254,7 +262,10 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   assert.ok(changelog.startsWith('# 0.73.0 preview\n\n- **TODO.**'));
   assert.match(changelog, new RegExp(`# ${s.version.replace(/\./g, '\\.')} preview`));
 
-  // Running package + verify with --channel preview must succeed end-to-end.
+  const stale = s.pack();
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /bundled runtime version stamp/);
+  s.rebuild();
   assert.equal(s.pack().status, 0);
   const out = path.join(s.root, 'gh-out');
   const verified = s.verify('--tag', 'v0.73.0', '--channel', 'preview', '--github-output', out);

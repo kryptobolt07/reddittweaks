@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -236,9 +237,12 @@ test('first visible list is discovered before document-idle chat controls, inclu
   p.tick(300);
   assert.equal(p.held(), false);
   const manifest = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')),
-    entry = manifest.content_scripts.find((entry) => entry.js?.includes('chat-startup.js'));
+    entry = manifest.content_scripts.find((entry) =>
+      entry.js.some((file) => bundleInputs(file).includes('chat-startup.js'))
+    );
   assert.equal(entry.run_at, 'document_start');
-  assert.ok(entry.js.indexOf('adapter.js') < entry.js.indexOf('chat-startup.js'));
+  const files = entry.js.flatMap(bundleInputs);
+  assert.ok(files.indexOf('adapter.js') < files.indexOf('chat-startup.js'));
 });
 test('Chrome isolated worlds without access to Reddit’s custom-element registry use the fallback', (t) => {
   const p = setup(t);

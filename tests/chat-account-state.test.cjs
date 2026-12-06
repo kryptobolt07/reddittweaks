@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -638,5 +639,8 @@ test('each content script file loads once per injection time, so the isolated wo
       assert.ok(!seen.has(key), file + ' is listed twice at ' + (group.run_at || 'document_idle'));
       seen.set(key, group.world || 'ISOLATED');
     }
-  assert.equal(seen.get('document_start directory-model.js'), 'ISOLATED');
+  const directory = groups.filter((group) => group.js.flatMap(bundleInputs).includes('directory-model.js'));
+  assert.equal(directory.length, 1);
+  assert.equal(directory[0].world ?? 'ISOLATED', 'ISOLATED');
+  assert.equal(directory[0].run_at, 'document_start');
 });

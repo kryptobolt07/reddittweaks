@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
@@ -118,9 +119,13 @@ test('the page is made taller than the window, only where scrollbars take room, 
   );
   assert.equal(css.split('data-rt-page-scrollbar').length, 2);
   const entry = JSON.parse(read('manifest.json')).content_scripts.find((c) =>
-    c.js.includes('page-scrollbar.js')
+    c.js.some((file) => bundleInputs(file).includes('page-scrollbar.js'))
   );
   assert.equal(entry.run_at, 'document_start');
-  assert.ok(entry.js.indexOf('rt-core.js') < entry.js.indexOf('page-scrollbar.js'));
+  const core = JSON.parse(read('manifest.json')).content_scripts.find((c) =>
+    c.js.includes('bundles/isolated-boot.js')
+  );
+  assert.ok(core.js.flatMap(bundleInputs).includes('rt-core.js'));
+  assert.equal(core.run_at, 'document_start');
   assert.ok(entry.css.includes('post-discovery.css'));
 });

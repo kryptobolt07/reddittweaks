@@ -1,0 +1,9 @@
+import '../../extension/room-header-actions.js';
+import '../../extension/native-labels.js';
+import '../../extension/date-picker.js';
+import '../../extension/global-search-model.js';
+import '../../extension/media-preview.js';
+import '../../extension/unified-search-styles.js';
+import '../../extension/chat-filter-rail.js';
+import '../../extension/unified-search.js';
+import '../../extension/content.js';

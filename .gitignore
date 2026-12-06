@@ -1,6 +1,14 @@
 # Dependencies
 node_modules/
 
+# Local esbuild outputs
+/extension/bundles/
+/extension/background.js
+/extension/rt-runtime.js
+/extension/post-model.js
+/extension/native-removal.js
+/extension/worker-settings.js
+
 # Build output, packages, local research captures and validation records
 artifacts/
 web-ext-artifacts/

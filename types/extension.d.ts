@@ -653,7 +653,7 @@ declare module 'node:fs' {
   export function readFileSync(path: string): Uint8Array;
   export function writeFileSync(path: string, data: string | Uint8Array, encoding?: 'utf8' | 'utf-8'): void;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): string | undefined;
-  export function readdirSync(path: string): string[];
+  export function readdirSync(path: string, options?: { recursive: boolean }): string[];
   export function statSync(path: string): { isDirectory(): boolean; isFile(): boolean };
   const fs: {
     existsSync: typeof existsSync;

@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -870,12 +871,12 @@ test('the production startup hides native feed sort before settings settle and r
     }
   };
   const script = JSON.parse(read('manifest.json')).content_scripts.find((entry) =>
-    entry.js?.includes('live-subreddit-filters.js')
+    entry.js.some((file) => bundleInputs(file).includes('live-subreddit-filters.js'))
   );
   assert.equal(script.run_at, 'document_start');
-  for (const name of script.js.filter((name) =>
-    ['feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'].includes(name)
-  ))
+  for (const name of script.js
+    .flatMap(bundleInputs)
+    .filter((name) => ['feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'].includes(name)))
     W.eval(withRuntime(read(name)));
   assert.equal(D.documentElement.hasAttribute(heldSorts), true, 'the gate is present before any feed markup');
   D.body.innerHTML = sortedFeed();

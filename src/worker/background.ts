@@ -1,14 +1,34 @@
-/* Centralized service worker entry point and message router.
-   Static importScripts() statements for worker brokers are appended at top-level
-   by scripts/build.mjs so scripts/package.py Chromium allowlisting and Firefox
-   inline_worker() continue to work unchanged. */
-
-import { createBackgroundRouter, runtimeApi } from './router';
-
-if (!globalThis.RTBackground) {
-  const router = createBackgroundRouter(runtimeApi);
-  globalThis.RTBackground = router;
-  runtimeApi()?.runtime?.onMessage?.addListener((message, sender, respond) =>
-    router.dispatch(message, sender, respond)
-  );
-}
+import './router-registration';
+import '../core/rt-runtime';
+import '../../extension/directory-model.js';
+import '../entries/post-model';
+import './worker-settings';
+import '../../extension/search-core.js';
+import '../../extension/message-store-shared.js';
+import '../../extension/message-store.js';
+import '../../extension/message-accounts.js';
+import '../../extension/cache-broker.js';
+import '../../extension/feed-filters.js';
+import '../../extension/removal-model.js';
+import '../../extension/removal-store.js';
+import '../../extension/removal-broker.js';
+import '../../extension/archive-memo.js';
+import '../../extension/post-broker.js';
+import '../../extension/viewed-store.js';
+import '../../extension/viewed-broker.js';
+import '../../extension/raffler-broker.js';
+import '../../extension/download-model.js';
+import '../../extension/download-broker.js';
+import '../../extension/account-broker.js';
+import '../../extension/embed-player-hosts.js';
+import '../../extension/embed-poster-broker.js';
+import '../../extension/visual-search-model.js';
+import '../../extension/reverse-sites.js';
+import '../../extension/visual-search-broker.js';
+import '../../extension/thread-visits-model.js';
+import '../../extension/thread-visits-store.js';
+import '../../extension/thread-visits-broker.js';
+import '../../extension/mute-model.js';
+import '../../extension/mute-broker.js';
+import '../../extension/mute-menu.js';
+import '../../extension/access-broker.js';

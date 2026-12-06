@@ -3,10 +3,13 @@
   "files": {
     "includes": [
       "extension/**",
+      "!extension/bundles",
+      "!extension/post-model.js",
+      "!extension/native-removal.js",
       "!extension/rt-runtime.js",
       "!extension/background.js",
       "!extension/worker-settings.js",
-      "src/**/*.ts",
+      "src/**/*.{js,ts}",
       "scripts/build.mjs",
       "tests/**/*.cjs",
       "package.json",
@@ -35,7 +38,7 @@
   },
   "overrides": [
     {
-      "includes": ["extension/**/*.js", "src/**/*.ts"],
+      "includes": ["extension/**/*.js", "src/**/*.{js,ts}"],
       "javascript": {
         "globals": [
           "browser",

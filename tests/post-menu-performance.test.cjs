@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,7 +24,9 @@ function setup(t, files) {
     for (const dispose of cleanup) dispose();
     W.close();
   });
-  const scripts = JSON.parse(read('manifest.json')).content_scripts.flatMap((block) => block.js);
+  const scripts = JSON.parse(read('manifest.json')).content_scripts.flatMap((block) =>
+    block.js.flatMap(bundleInputs)
+  );
   if (scripts.includes('post-menu-dom.js')) W.eval(read('post-menu-dom.js'));
   for (const name of files) W.eval(withRuntime(read(name)));
   return {

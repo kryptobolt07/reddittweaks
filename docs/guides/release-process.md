@@ -55,12 +55,12 @@ Use `scripts/prepare-release.mjs` (or its `package.json` aliases) to update `ext
 
 ## 3. Build Targets & Artifacts
 
-All packaging is reproducible and allowlisted via `scripts/package.py` (Python standard library only):
+The npm packaging scripts build with pinned esbuild, then package allowlisted assets with the Python standard library.
 
 | Target | Commands | Outputs |
 |---|---|---|
 | **Chromium** (Chrome, Edge, Brave, Opera, Vivaldi) | `npm run package`<br>`npm run verify:package` | `artifacts/reddit-chat-search/` *(stable unpacked testing folder — keep this path so local browser extension ID & storage persist)*<br>`artifacts/reddit-tweaks-v<ver>.zip` (+ `artifacts/reddit-tweaks.zip` compatibility alias) |
-| **Firefox** (140+ desktop, AMO) | `npm run package:firefox`<br>`npm run verify:firefox`<br>`npm run lint:firefox` | `artifacts/reddit-tweaks-firefox/` *(unpacked)*<br>`artifacts/reddit-tweaks-firefox-v<ver>.zip` *(AMO Upload Version)*<br>`artifacts/reddit-tweaks-firefox-v<ver>-unsigned.xpi` *(test export)*<br>`artifacts/reddit-tweaks-firefox-source-v<ver>.zip` *(AMO source archive with `extension/`, `scripts/package.py`, `BUILDING.md`)* |
+| **Firefox** (140+ desktop, AMO) | `npm run package:firefox`<br>`npm run verify:firefox`<br>`npm run lint:firefox` | `artifacts/reddit-tweaks-firefox/` *(unpacked)*<br>`artifacts/reddit-tweaks-firefox-v<ver>.zip` *(AMO Upload Version)*<br>`artifacts/reddit-tweaks-firefox-v<ver>-unsigned.xpi` *(test export)*<br>`artifacts/reddit-tweaks-firefox-source-v<ver>.zip` *(AMO source archive with source modules, assets, the npm lockfile, and `BUILDING.md`)* |
 | **Both unpacked folders** | `npm run sync` | Refreshes Chromium + Firefox unpacked builds in one step after `extension/` edits. |
 
 ### Firefox Build Contract Summary

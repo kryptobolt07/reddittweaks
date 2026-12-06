@@ -11,13 +11,12 @@ const repo = path.join(__dirname, '..');
 const buildScript = path.join(repo, 'scripts/build.mjs');
 const loadBuilder = () => import('../scripts/build.mjs');
 
-test('scripts/build.mjs emits deterministic, non-minified bundles matching committed extension/ files', async () => {
+test('scripts/build.mjs emits deterministic, non-minified bundles matching extension/ output', async () => {
   const { ENTRIES, renderEntry, checkBuild } = await loadBuilder();
-  assert.equal(ENTRIES.length, 3);
 
   const check = await checkBuild(repo);
   assert.equal(check.ok, true, `Stale: ${check.stale.join(', ')}; Missing: ${check.missing.join(', ')}`);
-  assert.equal(check.checked, ENTRIES.length);
+  assert.equal(check.checked, ENTRIES.length + 1);
   assert.deepEqual(check.missing, []);
   assert.deepEqual(check.stale, []);
 
@@ -40,12 +39,22 @@ test('scripts/build.mjs emits deterministic, non-minified bundles matching commi
     assert.ok(first.split('\n').length > 15, `${spec.outfile} should be readable and non-minified`);
   }
 
-  // extension/background.js preserves static top-level importScripts() lines for package.py allowlisting & Firefox inlining
-  const bg = fs.readFileSync(path.join(repo, 'extension/background.js'), 'utf8');
-  const importCalls = bg.match(/^importScripts\([^)]+\);$/gm) || [];
-  assert.equal(importCalls.length, 15, 'All 15 top-level importScripts() lines must be preserved');
-  assert.ok(importCalls[0].includes("'rt-runtime.js'"));
-  assert.ok(importCalls[importCalls.length - 1].includes("'access-broker.js'"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'extension/manifest.json'), 'utf8'));
+  const groups = manifest.content_scripts.flatMap(({ js }) => js);
+  assert.equal(groups.length, 6);
+  assert.equal(new Set(groups).size, 6);
+  assert.equal(manifest.content_scripts.filter(({ world }) => world === 'MAIN').length, 2);
+  assert.ok(groups.every((file) => file.startsWith('bundles/')));
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(repo, 'extension/background.js'), 'utf8'),
+    /\bimportScripts\s*\(/
+  );
+  const main = fs.readFileSync(path.join(repo, 'extension/bundles/posts-main.js'), 'utf8');
+  const isolated = fs.readFileSync(path.join(repo, 'extension/bundles/posts-idle.js'), 'utf8');
+  assert.match(main, /function publicListing\(/);
+  assert.doesNotMatch(isolated, /function publicListing\(/);
+  assert.doesNotMatch(main, /SETTINGS_CONFLICTS|function mergePosts\(|function normalizeLinkInfo\(/);
+  assert.match(isolated, /SETTINGS_CONFLICTS|function mergePosts\(/);
 });
 
 test('scripts/build.mjs --check detects stale and missing outputs cleanly in an isolated root', async (t) => {
@@ -53,14 +62,14 @@ test('scripts/build.mjs --check detects stale and missing outputs cleanly in an 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-build-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.cpSync(path.join(repo, 'src'), path.join(root, 'src'), { recursive: true });
+  fs.cpSync(path.join(repo, 'extension'), path.join(root, 'extension'), { recursive: true });
+  for (const { outfile } of ENTRIES) fs.rmSync(path.join(root, outfile));
+  fs.rmSync(path.join(root, 'extension/bundles/inputs.json'));
 
   // Before building, all outputs are missing
   const before = await checkBuild(root);
   assert.equal(before.ok, false);
-  assert.deepEqual(
-    before.missing,
-    ENTRIES.map((e) => e.outfile)
-  );
+  assert.deepEqual(before.missing, [...ENTRIES.map((e) => e.outfile), 'extension/bundles/inputs.json']);
   assert.deepEqual(before.stale, []);
 
   // CLI --check fails with exit code 1 when outputs are missing
@@ -73,7 +82,7 @@ test('scripts/build.mjs --check detects stale and missing outputs cleanly in an 
   // Building produces all outputs and passes checkBuild
   const built = await buildAll(root);
   assert.equal(built.ok, true);
-  assert.equal(built.built.length, ENTRIES.length);
+  assert.equal(built.built.length, ENTRIES.length + 1);
   const okCheck = await checkBuild(root);
   assert.equal(okCheck.ok, true);
 

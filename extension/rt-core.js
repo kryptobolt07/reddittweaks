@@ -1,3 +1,4 @@
+// @ts-check
 /* Shared Reddit Tweaks isolated-world runtime core: 0ms settings mirror + single IPC,
    pooled document MutationObserver, unified SPA route bus, and adoptedStyleSheets helper. */
 (() => {

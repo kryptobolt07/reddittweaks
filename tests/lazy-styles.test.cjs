@@ -1,4 +1,5 @@
 'use strict';
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -92,9 +93,11 @@ test('manifest.json stops injecting heavy opt-in CSS at document_start and regis
     );
   }
 
-  const idleJs = manifest.content_scripts.find(
-    (block) => block.run_at === 'document_idle' && (block.js || []).includes('download-ui.js')
-  )?.js;
+  const idleJs = manifest.content_scripts
+    .find(
+      (block) => block.run_at === 'document_idle' && block.js.flatMap(bundleInputs).includes('download-ui.js')
+    )
+    ?.js.flatMap(bundleInputs);
   assert.ok(Array.isArray(idleJs), 'expected document_idle Reddit content script block');
 
   for (const [styleMod, consumer] of [

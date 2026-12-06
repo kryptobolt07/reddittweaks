@@ -53,15 +53,18 @@ test('package.py builds a deterministic, allowlisted archive and the stable fold
   for (const required of [
     'manifest.json',
     'popup.html',
-    'popup.js',
+    'bundles/popup.js',
     'popup.css',
-    'post-broker.js',
+    'background.js',
     'search-referrer-rules.json',
-    'public-browser.js',
+    'bundles/posts-main.js',
     'icons/96.png',
     'icons/128.png'
   ])
     assert.ok(names.includes(required), required);
+  for (const sourceOnly of ['post-broker.js', 'public-browser.js', 'bundles/inputs.json']) {
+    assert.ok(!names.includes(sourceOnly), sourceOnly);
+  }
   // The unpacked folder mirrors the source byte for byte.
   for (const name of names)
     assert.deepEqual(

@@ -1,3 +1,4 @@
+const { bundleInputs } = require('./helpers/bundle-inputs.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -229,7 +230,7 @@ test('native-labels does not grow badge inline cssText across repeated updates o
 test('manifest omits match_about_blank on chat content script groups', () => {
   const manifest = JSON.parse(ext('manifest.json'));
   const chatGroups = manifest.content_scripts.filter((g) =>
-    g.js?.some((f) => f === 'page-bridge.js' || f === 'adapter.js' || f === 'content.js')
+    g.js.flatMap(bundleInputs).some((f) => f === 'page-bridge.js' || f === 'adapter.js' || f === 'content.js')
   );
   assert.equal(chatGroups.length, 3);
   for (const group of chatGroups) {
