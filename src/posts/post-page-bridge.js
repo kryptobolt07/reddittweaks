@@ -1,4 +1,14 @@
 /* Reddit reads. Authentication and private page HTML stay in Reddit's page world. */
+import {
+  authorQuery,
+  commentPageCursor,
+  postPageCursor,
+  readCommentCursor,
+  readPostCursor,
+  searchCursor
+} from './search-cursor';
+import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
+
 (() => {
   'use strict';
   if (window.top !== window || !globalThis.RTPostModel) return;
@@ -1607,91 +1617,6 @@
   document.addEventListener('rt-mini-exit', () => exitMini(false));
   window.addEventListener('pagehide', () => exitMini(false));
   // Stream quality (Beta): passive when html[data-rt-stream-quality] is absent ('auto').
-  // Filters v.redd.it HLS/DASH master manifests in MAIN world so Reddit's player selects max or data-saver variants.
-  const streamManifestUrl = (value) => {
-    try {
-      const url = new URL(String(value), location.href);
-      return url.protocol === 'https:' &&
-        url.hostname === 'v.redd.it' &&
-        /\/(?:HLSPlaylist\.m3u8|DASHPlaylist\.mpd)$/i.test(url.pathname)
-        ? url.pathname
-        : '';
-    } catch {
-      return '';
-    }
-  };
-  function filterHlsManifest(text, mode) {
-    if (typeof text !== 'string' || !text.includes('#EXT-X-STREAM-INF')) return text;
-    const lines = text.split(/\r?\n/),
-      variants = [],
-      headers = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (line.startsWith('#EXT-X-STREAM-INF:')) {
-        const uri = lines[i + 1] || '';
-        const res = /RESOLUTION=\d+x(\d+)/i.exec(line),
-          bw = /BANDWIDTH=(\d+)/i.exec(line);
-        variants.push({
-          index: headers.length,
-          inf: line,
-          uri,
-          height: res ? Number(res[1]) : 0,
-          bandwidth: bw ? Number(bw[1]) : 0
-        });
-        headers.push(null);
-        i++;
-      } else headers.push(line);
-    }
-    if (variants.length < 2) return text;
-    const sorted = [...variants].sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-    let keep;
-    if (mode === 'max') keep = new Set([sorted[0]]);
-    else {
-      const low = variants.filter((v) => v.height > 0 && v.height <= 480);
-      keep = new Set(low.length ? low : [sorted[sorted.length - 1]]);
-    }
-    const out = [];
-    for (let i = 0; i < headers.length; i++) {
-      if (headers[i] !== null) {
-        out.push(headers[i]);
-        continue;
-      }
-      const v = variants.find((item) => item.index === i);
-      if (v && keep.has(v)) out.push(v.inf, v.uri);
-    }
-    return out.join('\n');
-  }
-  function filterDashManifest(text, mode) {
-    if (typeof text !== 'string' || !text.includes('<Representation')) return text;
-    return text.replace(/<AdaptationSet\b[^>]*>[\s\S]*?<\/AdaptationSet>/gi, (block) => {
-      if (/contentType=["']audio["']|mimeType=["']audio\//i.test(block)) return block;
-      const reps = [...block.matchAll(/<Representation\b([^>]*)>[\s\S]*?<\/Representation>/gi)].map(
-        (match) => {
-          const attrs = match[1],
-            h = /\bheight=["'](\d+)["']/i.exec(attrs),
-            bw = /\bbandwidth=["'](\d+)["']/i.exec(attrs);
-          return { raw: match[0], height: h ? Number(h[1]) : 0, bandwidth: bw ? Number(bw[1]) : 0 };
-        }
-      );
-      if (reps.length < 2) return block;
-      const sorted = [...reps].sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-      const keep =
-        mode === 'max'
-          ? new Set([sorted[0].raw])
-          : new Set(
-              (() => {
-                const low = reps.filter((r) => r.height > 0 && r.height <= 480);
-                return (low.length ? low : [sorted[sorted.length - 1]]).map((r) => r.raw);
-              })()
-            );
-      return block.replace(/<Representation\b[^>]*>[\s\S]*?<\/Representation>/gi, (raw) =>
-        keep.has(raw) ? raw : ''
-      );
-    });
-  }
-  function filterStreamManifest(path, text, mode) {
-    return /\.m3u8$/i.test(path) ? filterHlsManifest(text, mode) : filterDashManifest(text, mode);
-  }
   const activeStreamQuality = () => {
     const q = document.documentElement?.getAttribute('data-rt-stream-quality');
     return q === 'max' || q === 'saver' ? q : '';
@@ -2600,96 +2525,6 @@
     } else text = await response.text();
     if (text.length > max) throw Error('Reddit response is too large.');
     return text;
-  }
-  // Search mode (the profile search view) adds the user's words to the author query and may sort by relevance or comment count.
-  const authorQuery = (username) => `author:"${username}"`;
-  function searchCursor(
-    doc,
-    username,
-    type,
-    sort,
-    range,
-    { q = authorQuery(username), search = false } = {}
-  ) {
-    for (const part of doc.querySelectorAll('faceplate-partial[loading="lazy"][src]'))
-      try {
-        const url = new URL(part.getAttribute('src'), location.origin),
-          cursor = url.searchParams.get('cursor');
-        if (
-          url.origin === location.origin &&
-          url.pathname === '/svc/shreddit/search/' &&
-          url.searchParams.get('q') === q &&
-          url.searchParams.get('type') === type &&
-          (url.searchParams.get('sort') || (search ? 'relevance' : 'new')) === sort &&
-          ((sort !== 'top' && !search) || (url.searchParams.get('t') || 'all') === range) &&
-          typeof cursor === 'string' &&
-          cursor.length > 0 &&
-          cursor.length <= 4096 &&
-          !/[\u0000-\u001f]/.test(cursor)
-        )
-          return cursor;
-      } catch {
-        /* Only Reddit's matching, same-origin continuation is followed. */
-      }
-    return null;
-  }
-  function postPageCursor(cursor, transport, username, sort, range, q = authorQuery(username)) {
-    return cursor
-      ? 'rt-post-search:' +
-          JSON.stringify({ cursor, transport, username: username.toLowerCase(), sort, range, q })
-      : null;
-  }
-  function readPostCursor(value, username, sort, range, q = authorQuery(username)) {
-    if (value == null) return null;
-    try {
-      if (typeof value !== 'string' || value.length > 8192 || !value.startsWith('rt-post-search:'))
-        throw Error();
-      const page = JSON.parse(value.slice(15));
-      if (
-        page.username !== username.toLowerCase() ||
-        page.sort !== sort ||
-        page.range !== range ||
-        (page.q ?? authorQuery(username)) !== q ||
-        page.transport !== 'shreddit' ||
-        typeof page.cursor !== 'string' ||
-        !page.cursor ||
-        page.cursor.length > 4096 ||
-        /[\u0000-\u001f]/.test(page.cursor)
-      )
-        throw Error();
-      return page;
-    } catch {
-      throw Error('Invalid Reddit page cursor. Refresh activity to start again.');
-    }
-  }
-  function commentPageCursor(cursor, stream, username, sort, range, q = authorQuery(username)) {
-    return cursor
-      ? 'rt-comment-search:' +
-          JSON.stringify({ cursor, stream, username: username.toLowerCase(), sort, range, q })
-      : null;
-  }
-  function readCommentCursor(value, stream, username, sort, range, q = authorQuery(username)) {
-    if (value == null) return null;
-    try {
-      if (typeof value !== 'string' || value.length > 8192 || !value.startsWith('rt-comment-search:'))
-        throw Error();
-      const page = JSON.parse(value.slice(18));
-      if (
-        page.stream !== stream ||
-        page.username !== username.toLowerCase() ||
-        page.sort !== sort ||
-        page.range !== range ||
-        (page.q ?? authorQuery(username)) !== q ||
-        typeof page.cursor !== 'string' ||
-        !page.cursor ||
-        page.cursor.length > 4096 ||
-        /[\u0000-\u001f]/.test(page.cursor)
-      )
-        throw Error();
-      return page.cursor;
-    } catch {
-      throw Error('Invalid Reddit comment cursor. Refresh activity to start again.');
-    }
   }
   function postListing(
     text,

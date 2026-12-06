@@ -880,11 +880,10 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   const W2 = dom.window;
   W2.document.documentElement.setAttribute('data-rt-visual-active', '');
 
-  const pdSrc = read('post-discovery.js');
-  assert.match(
-    pdSrc,
-    /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
-  );
+  const pdSrc = fs.readFileSync(join(__dirname, '../src/posts/post-discovery.js'), 'utf8');
+  const routeSrc = fs.readFileSync(join(__dirname, '../src/posts/discovery-route.ts'), 'utf8');
+  assert.match(routeSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*visualActive/);
+  assert.match(pdSrc, /visualActive: document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
   const saSrc = read('subreddit-archive.js');
   assert.match(
     saSrc,

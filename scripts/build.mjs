@@ -46,6 +46,8 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/feeds/mobile-home-header.ts', outfile: 'extension/mobile-home-header.js', fixture: true },
   { entry: 'src/media/video-control.js', outfile: 'extension/video-control.js', fixture: true },
   { entry: 'src/visual-search/visual-search.js', outfile: 'extension/visual-search.js', fixture: true },
+  { entry: 'src/posts/post-page-bridge.js', outfile: 'extension/post-page-bridge.js', fixture: true },
+  { entry: 'src/posts/post-discovery.js', outfile: 'extension/post-discovery.js', fixture: true },
   { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
   {
     entry: 'src/feeds/live-subreddit-filters.js',

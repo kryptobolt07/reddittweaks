@@ -10,6 +10,8 @@
       "!extension/mobile-home-header.js",
       "!extension/video-control.js",
       "!extension/visual-search.js",
+      "!extension/post-page-bridge.js",
+      "!extension/post-discovery.js",
       "!extension/rt-runtime.js",
       "!extension/background.js",
       "!extension/worker-settings.js",

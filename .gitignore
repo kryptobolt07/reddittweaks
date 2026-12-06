@@ -12,6 +12,8 @@ node_modules/
 /extension/mobile-home-header.js
 /extension/video-control.js
 /extension/visual-search.js
+/extension/post-page-bridge.js
+/extension/post-discovery.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

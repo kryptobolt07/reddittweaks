@@ -106,17 +106,17 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 ### Wave 3 — Own-Profile Lists, Redaction Listing & Moderator Unapproved Queue
 
 - [x] **S07** Own-Profile List Search (`saved`, `upvoted`, `downvoted`, `hidden`) without `/user/<me>/<list>.json`.
-  - `readOwnList` in `extension/post-page-bridge.js` reuses unvirtualized live DOM on `/user/<me>/<list>/` or fetches `GET /user/<me>/<list>/` (`Accept: text/html`) for page 1, then follows `faceplate-partial` continuations strictly validated against same-origin, `/svc/shreddit/profiles/profile_<list>-more-posts/new/`, `name === username`, and a bounded per-account cursor allow-map (`ownListCursors`).
+  - `readOwnList` in `src/posts/post-page-bridge.js` reuses unvirtualized live DOM on `/user/<me>/<list>/` or fetches `GET /user/<me>/<list>/` (`Accept: text/html`) for page 1, then follows `faceplate-partial` continuations strictly validated against same-origin, `/svc/shreddit/profiles/profile_<list>-more-posts/new/`, `name === username`, and a bounded per-account cursor allow-map (`ownListCursors`).
   - Parses `shreddit-post` (all 4 lists) and `shreddit-profile-comment` (`saved`) into `M.normalizePost` / `M.normalizeComment`, enforces shared 429 cooldown, and removes `/user/<me>/<list>.json`.
   - *Verified 2026-12-06:* synthetic HTML/partial fixtures in `tests/own-list-bridge.test.cjs` and `tests/post-page-bridge.test.cjs` covering all 4 lists, saved comments, live DOM reuse, cursor validation, and 429 cooldown.
 
 - [x] **S08** Extend `redactNativeList()` to `top` & `controversial` sorts (zero `.json` dependency for Redaction discovery).
-  - `redactNativePage`, `redactNativeList`, and `redactList` in `extension/post-page-bridge.js` now serve `new`, `top`, and `controversial` sorts natively (`?sort=<sort>` + `&t=all` for non-`new`), validating `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` continuations scoped by `source:sort`, and `extension/redaction-ui.js` requests native discovery for all sorts.
+  - `redactNativePage`, `redactNativeList`, and `redactList` in `src/posts/post-page-bridge.js` now serve `new`, `top`, and `controversial` sorts natively (`?sort=<sort>` + `&t=all` for non-`new`), validating `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` continuations scoped by `source:sort`, and `extension/redaction-ui.js` requests native discovery for all sorts.
   - `/user/<me>/<source>.json` is removed; only `redactIdentity` (`GET /api/me.json` for `modhash`) and `redactItem` (`POST /api/editusertext` / `POST /api/del`) remain until S10–S11 land.
   - *Verified 2026-12-06:* synthetic HTML/partial fixtures in `tests/redaction.test.cjs` and `tests/post-page-bridge.test.cjs`; `docs/specs/redaction-spec.md` updated in place.
 
 - [x] **S09** Native Shreddit reads for Not Yet Approved (Mod) Filter (`mod-status` & `unapproved`) without `.json`.
-  - `readModeration` in `extension/post-page-bridge.js` removes `/r/<sub>/about.json` and `/r/<sub>/about/unmoderated.json`.
+  - `readModeration` in `src/posts/post-page-bridge.js` removes `/r/<sub>/about.json` and `/r/<sub>/about/unmoderated.json`.
   - `mod-status` uses a zero-request signed-out check, zero-request DOM fast path (`shreddit-post-overflow-menu[is-moderator]`, `unpacking-overflow-menu[is-moderator]`), or `shredditGraphql('ModPermissions', { subredditName })` with a bounded per-account cache (50 subs, 10 min, cleared on account switch).
   - `unapproved` confirms `ModPermissions` first (so non-mods never mistake the 200 OK `"Queue is clean"` partial for an empty mod queue), then reads `/svc/shreddit/mod/queue/<sub>/list?queueType=unmoderated&contentType=posts&sort=new&page=<n>&first=25` (+ `&after=<cursor>`), parses `[slot="mod-queue-feed"] mod-queue-list-item, shreddit-post` into `M.normalizePost`, validates pagination cursors, and enforces 429 cooldown.
   - *Verified 2026-12-06:* synthetic GQL/partial fixtures in `tests/unapproved-filter.test.cjs` and `tests/post-page-bridge.test.cjs`; `docs/specs/unmoderated-filter-spec.md` updated in place.
@@ -134,7 +134,7 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
   - **2026-12-06 recheck:** The signed-in test profile still had zero verified authored posts and comments on its native Overview. The remaining capture needs one authored post and one authored comment. The probe only read the native profile.
 
 - [ ] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
-  - **Files:** `extension/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
+  - **Files:** `src/posts/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
   - **Changes:**
     - When `redaction.modhash` is unavailable or `POST /api/editusertext` / `POST /api/del` returns `403`/`410`, latch `preferNativeRedactWrites = true` and dispatch via Shreddit's native endpoints using the `csrf_token` cookie:
       - `delete` + `post` → `shredditGql('DeletePost', { input: { postId: fullname } })`

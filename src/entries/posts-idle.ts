@@ -8,7 +8,7 @@ import '../../extension/community-icons.js';
 import '../../extension/removal-model.js';
 import './native-removal-isolated';
 import '../../extension/list-filters.js';
-import '../../extension/post-discovery.js';
+import '../posts/post-discovery.js';
 import '../../extension/download-media-styles.js';
 import '../../extension/download-ui.js';
 import '../../extension/profile-search.js';
