@@ -211,7 +211,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - *Verified 2026-12-06:* `npm run typecheck` passes with 0 diagnostics in ~0.50s; `tests/tooling-typecheck.test.cjs` (4/4) enforces `RTSettings` ↔ `SETTINGS_SCHEMA` parity and confirms deliberate contract mismatches fail cleanly (`TS2339`, `TS2345`, `TS2554`).
 - [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
   - `visual-search.js` → triggers, masonry grid, preview controller, lightbox viewer, uploader.
-    - Extracted image preparation, native Media tile/continuation reading, and post still selection into three TypeScript modules under `src/visual-search/`.
+    - Extracted image preparation, native Media tile/continuation reading, and post still selection into three TypeScript modules under `src/visual-search/`. A typed masonry controller now owns tile layout and windowing, and frame capture is separate from playback and search coordination.
   - `post-discovery.js` → feed host, native-row lifecycle, archive/history/removed views, card renderer.
     - Extracted route ownership and stable cache keys into `src/posts/discovery-route.ts`.
   - `video-control.js` → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.

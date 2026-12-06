@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-06
-- **Files:** `extension/visual-search-boot.js`, `extension/visual-search.js`, `extension/visual-search-model.js`, `extension/visual-search-broker.js`, `extension/visual-search.css`, `extension/visual-player.html`, `extension/visual-player.js`, `extension/reverse-search.js`, `extension/reverse-sites.js`, `extension/search-icons.js`, `extension/community-icons.js`
+- **Files:** `src/visual-search/visual-search-boot.js`, `src/visual-search/visual-search.js`, `src/visual-search/masonry-grid.ts`, `src/visual-search/frame-capture.ts`, `extension/visual-search-model.js`, `extension/visual-search-broker.js`, `extension/visual-search-styles.js`, `extension/visual-player.html`, `extension/visual-player.js`, `extension/reverse-search.js`, `extension/reverse-sites.js`, `extension/search-icons.js`, `extension/community-icons.js`
 - **Tests:** `tests/visual-search-model.test.cjs`, `tests/visual-search-broker.test.cjs`, `tests/visual-search-ui.test.cjs`, `tests/reverse-search.test.cjs`, `tests/community-icons.test.cjs`
 - **History Archive:** `docs/archive/visual-search-history.md`
 
@@ -45,6 +45,8 @@ Integrates credential-free visual media search and reverse similarity (`infini.w
 - **Pagination & classification:** Multi-page `page=1, 2, …` (10 cells/page) via `data-infinite-scroll-url-value` until absent or `204`; appends to shortest `.rt-vs-masonry` column deduplicating UUIDs. Video vs GIF inspects `data-video` attributes (`controls` vs `muted`).
 - **Timeouts:** 25 s query / 40 s video / 45 s upload; timed-out/dropped first page retries once quietly behind placeholders before *"infini.wtf is taking too long"* + **Try again**; 429 shows *"infini.wtf asked us to slow down"*; unplayable clip flashes red badge.
 
+The header trigger uses the shared document observer while Visual Search is enabled. Its shadow observer follows the current native search hosts and releases replaced roots.
+
 ## 4. Reddit DOM Contracts & UI Surfaces
 
 - **Pre-paint boot (`visual-search-boot.js`, `document_start`):** Mirrors `visualSearch` in `sessionStorage['rt-visual-enabled-v1']`. Sets `html[data-rt-visual-active]` on search routes with `rt_visual=1` (load, `popstate`, `navigation.currententrychange`); CSS suppresses native panes with 6 s `rt-visual-failsafe` until `data-rt-visual-ready`. `RTVisualLens` mounts header lens at `document_start` watching search-host shadow roots (0–1 ms after bar); `visual-search.js` adopts it and handles early clicks.
@@ -61,6 +63,8 @@ Integrates credential-free visual media search and reverse similarity (`infini.w
 - **Galleries & frames (T19):** `RTDownloadModel.galleryCurrent()` reads `faceplate-carousel[current-aria-live-msg]`, routing slide `n>1` as `rt_vpost=<sub>/<id>/<n>`. `captureFrame(root)` grabs frame when `currentTime > 0.05` (≤960 px JPEG; unseen `crossOrigin="anonymous"` `<video>` for `packaged-media.redd.it` ≤6 s, direct draw for MSE) as `rt_vpost=<sub>/<id>/f<ms_b36>` via tab `sessionStorage` without index lookup.
 - **Reverse Image Search (`reverse-search.js`):** 12 engines, offline 48 px data-URL icons (`search-icons.js`, 12 KB, 0 reqs). `publicImage()` enforces HTTPS, strips `i.redd.it` query, converts matching `preview.redd.it` → `i.redd.it`. Frames never auto-upload from post menus; on Visual page, `buildSitesRow` fetches 300 s signed S3 `upload-address` on press and opens via `open-site`. Visual owns shared post lens when both on (delegating to `RTReverseSearch.open`); Reverse owns it alone with scoped mutation rechecks + 1 route repass, 0 scroll scans. The desktop popup and phone sheet close on navigation and release any held frame.
 - **Source modules:** Image re-encoding and the native Media tile, continuation, and post still readers live in `src/visual-search/`. Uploads still strip image metadata, and the native reader still stops on HTTP 403 or 429.
+
+The masonry grid owns tile placement, keyboard thumbnail hydration, and viewport observation. Its controller retains navigation and preview actions. Frame capture owns the existing canvas and embed request lifecycle with the same message origin and source requirements.
 
 ## 6. Lifecycle & Transition Matrix
 

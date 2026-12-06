@@ -630,6 +630,11 @@ interface RTPostModel {
 declare var RTRuntime: RTRuntime;
 declare var RTCore: RTCore;
 declare var RTBackground: RTBackground;
+// Firefox exposes this on its content-script globals.
+declare var cloneInto: ((value: unknown, target: object) => unknown) | undefined;
+declare var RTEmbedHosts: {
+  playerOrigin?(url: string | null): string;
+} | undefined;
 declare var RTVideoOverlay: {
   searchPlayer: string;
   searchTile: string;

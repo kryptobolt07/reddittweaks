@@ -8,9 +8,10 @@ import {
   nativeMediaItem,
   nativeMediaItems,
   nativeTileTime,
-  nativeVideoSources,
   readNativeVideo
 } from './native-media';
+import { MasonryGrid } from './masonry-grid';
+import { captureFrame, embedFrame, playedVideo, withFrame } from './frame-capture';
 import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-stills';
 
 (() => {
@@ -53,7 +54,6 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
   const MAX_PARKS = 6;
   const MAX_PARKED_TILES = 120;
   const MAX_RESULTS = Model.MAX_PAGE * Model.MAX_PAGE_ITEMS;
-  const TILE_OVERSCAN = '800px 0px';
   const MAX_VIDEO_BLOBS = 4;
   const MAX_VIDEO_BLOB_BYTES = 24_000_000;
   const MAX_VIDEO_FETCHES = 2;
@@ -294,175 +294,6 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
 
   const NATIVE_MEDIA_TILE = Overlay.searchTile;
   const PREVIEW_TILE = '.rt-vs-media[data-video-url], [data-rt-native-video]';
-  // ---- The frame a video is on --------------------------------------------------------------------------------
-  const FRAME_DIM = 960,
-    FRAME_WAIT_MS = 6000;
-  // A video that has been played: before that its picture is the thumbnail.
-  function playedVideo(root) {
-    const player = root?.querySelector?.(NATIVE_MEDIA_PLAYER);
-    const video = player?.shadowRoot?.querySelector('video') || root?.querySelector?.('video');
-    return video && video.readyState >= 2 && video.videoWidth > 0 && video.currentTime > 0.05
-      ? { player, video }
-      : null;
-  }
-  function drawFrame(video) {
-    const scale = Math.min(1, FRAME_DIM / Math.max(video.videoWidth, video.videoHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL('image/jpeg', 0.86);
-    return url.startsWith('data:image/jpeg;base64,') ? url : '';
-  }
-  // Reddit's player shows a plain MP4, which a canvas may not read back. Its server allows the same file to be read, so
-  // a second, unseen video is moved to the same moment and that one is drawn.
-  function frameFromSource(src, time) {
-    return new Promise((resolve) => {
-      const video = document.createElement('video');
-      let finished = false;
-      const done = (url) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        video.removeAttribute('src');
-        try {
-          video.load();
-        } catch {}
-        video.remove();
-        resolve(url);
-      };
-      const timer = setTimeout(() => done(''), FRAME_WAIT_MS);
-      video.crossOrigin = 'anonymous';
-      video.muted = true;
-      video.preload = 'auto';
-      video.addEventListener('error', () => done(''), { once: true });
-      video.addEventListener(
-        'loadedmetadata',
-        () => {
-          video.currentTime = Math.min(time, Math.max(0, (video.duration || time) - 0.05));
-        },
-        { once: true }
-      );
-      video.addEventListener(
-        'seeked',
-        () => {
-          try {
-            done(drawFrame(video));
-          } catch {
-            done('');
-          }
-        },
-        { once: true }
-      );
-      // Firefox rejects the anonymous media load when src is set from its extension sandbox.
-      if (typeof globalThis.cloneInto === 'function' && document.body) {
-        video.hidden = true;
-        video.dataset.rtFrameSource = src;
-        document.body.append(video);
-        const handled = !video.dispatchEvent(
-          new Event('rt-load-frame-source', { bubbles: true, cancelable: true })
-        );
-        delete video.dataset.rtFrameSource;
-        if (handled) return;
-      }
-      video.src = src;
-    });
-  }
-  // An embedded player the extension's own script runs in (Direct embed controls): it can read its frame, the page can't.
-  // Search light/shadow roots of shreddit-embed, lite-youtube, and lite-vimeo.
-  function findEmbedIframe(embed) {
-    if (!embed) return null;
-    const sr = embed.shadowRoot;
-    const lite =
-      sr?.querySelector('lite-youtube, lite-vimeo') || embed.querySelector('lite-youtube, lite-vimeo');
-    return (
-      sr?.querySelector('iframe[src]') ||
-      lite?.shadowRoot?.querySelector('iframe[src]') ||
-      lite?.querySelector('iframe[src]') ||
-      embed.querySelector('iframe[src]') ||
-      null
-    );
-  }
-  function embedFrame(root) {
-    const embed = root?.matches?.('shreddit-embed') ? root : root?.querySelector?.('shreddit-embed');
-    const frame = findEmbedIframe(embed);
-    if (!frame || frame.dataset.rtParked === '1') return null;
-    const origin = globalThis.RTEmbedHosts?.playerOrigin?.(frame.getAttribute('src'));
-    return origin && frame.contentWindow && frame.dataset.rtDirect === 'true' ? { frame, origin } : null;
-  }
-  function askEmbedFrame({ frame, origin }) {
-    return new Promise((resolve) => {
-      const id = Math.random().toString(36).slice(2);
-      const done = (value) => {
-        clearTimeout(timer);
-        window.removeEventListener('message', listen);
-        resolve(value);
-      };
-      const listen = (event) => {
-        const data = event.data;
-        if (
-          event.source !== frame.contentWindow ||
-          event.origin !== origin ||
-          data?.rtMedia !== 'frame-data' ||
-          data.id !== id
-        )
-          return;
-        const time = Number(data.time);
-        const url =
-          typeof data.url === 'string' &&
-          data.url.startsWith('data:image/jpeg;base64,') &&
-          data.url.length < 4_000_000
-            ? data.url
-            : '';
-        // Even when a cross-origin <video> taints canvas (no url), keep its playback time for Back restoration.
-        if (!Number.isFinite(time) || time < 0 || (!url && !(time > 0.05))) {
-          done(null);
-          return;
-        }
-        done({
-          url,
-          time,
-          ...(typeof data.paused === 'boolean' ? { paused: data.paused } : {}),
-          ...(typeof data.muted === 'boolean' ? { muted: data.muted } : {})
-        });
-      };
-      const timer = setTimeout(() => done(null), 2500);
-      window.addEventListener('message', listen);
-      try {
-        frame.contentWindow.postMessage({ rtMedia: 'frame', id }, origin);
-      } catch {
-        done(null);
-      }
-    });
-  }
-  // {url, time} of the frame on screen, or null when the video hasn't played or can't be read: the thumbnail serves then.
-  async function captureFrame(root) {
-    const played = playedVideo(root);
-    if (!played) {
-      const inside = embedFrame(root);
-      return inside ? askEmbedFrame(inside) : null;
-    }
-    const time = played.video.currentTime;
-    // Streams (MSE) belong to the page and can be read as they are.
-    try {
-      const url = drawFrame(played.video);
-      if (url) return { url, time };
-    } catch {}
-    const direct = Overlay.redditVideo(played.video.currentSrc);
-    const sources = [
-      ...new Set([direct, ...(played.player ? nativeVideoSources(played.player) : [])])
-    ].filter((u) => u && !/\.m3u8(?:$|\?)/i.test(u));
-    for (const src of sources.slice(0, 2)) {
-      const url = await frameFromSource(src, time);
-      if (url) return { url, time };
-    }
-    return null;
-  }
-  const withFrame = (media, frame) =>
-    frame?.url && Number.isFinite(frame.time)
-      ? { ...media, fallbackImageUrl: frame.url, part: 'f' + Math.round(frame.time * 1000).toString(36) }
-      : media;
-
   // Read-only playback snapshot for a post's native video, YouTube embed, or direct/protocol embed.
   // Coordinates with RTVideoControlInstance when available, with a passive fallback when absent.
   function snapshotPost(post) {
@@ -825,7 +656,21 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       this.settleTimer = 0;
       this.previewCandidates = new Set();
       this.nativePreviewByTile = new WeakMap();
-      this.tileDetails = new WeakMap();
+      this.masonry = new MasonryGrid({
+        isPhone,
+        icon,
+        playMark: () => Overlay.mark(document),
+        gifMark: () => Filters?.svgIcon?.('gif-post-outline', 16),
+        center: (node) => Overlay.center(node),
+        renderCommunityIcon: (subreddit, node) => this.buildSubIcon(subreddit, node),
+        isPreviewing: (media) => this.hoveredPreview?.media === media,
+        observePreview: (media) => {
+          if (this.candidateRoot === this.host) this.previewVisibility?.observe(media);
+        },
+        findSimilar: (item) => this.findSimilar(item),
+        openLightbox: (item, anchor) => this.openLightbox(item, anchor),
+        openTileOptions: (item, anchor) => this.openTileOptions(item, anchor)
+      });
       this.localPreviewUrls = new Set();
 
       this.fileInput = null;
@@ -1668,7 +1513,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       this.stopPolling();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
-      this.disconnectTileWindow();
+      this.masonry.disconnect();
       const host = park.host || this.buildHost();
       if (this.host && this.host !== host) this.host.remove();
       for (const stray of main.querySelectorAll('[data-rt-ui="visual-search"]')) {
@@ -1691,11 +1536,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       ) {
         this.renderHost();
       } else {
-        this.observeTileWindow(this.state.masonryEl);
-        if (this.tileWindow) {
-          for (const tile of this.state.masonryEl.querySelectorAll('.rt-vs-tile'))
-            this.tileWindow.observe(tile);
-        }
+        this.masonry.resume(this.state.masonryEl);
         this.observeMoreSentinel();
       }
 
@@ -1876,7 +1717,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       clearTimeout(out.timer);
       if (!keepHost) {
         this.moreIO?.disconnect();
-        this.disconnectTileWindow();
+        this.masonry.disconnect();
         this.watchPreviewCandidates(null);
         this.finishProgress();
         if (out.host === this.host) this.host = null;
@@ -1901,7 +1742,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       this.cancelSearch();
       this.stopScrollRestore();
       this.moreIO?.disconnect();
-      this.disconnectTileWindow();
+      this.masonry.disconnect();
       this.watchPreviewCandidates(null);
       this.finishProgress();
       this.closeDropdown();
@@ -2114,7 +1955,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
         );
         st.nextPage = res.hasMore ? Number(res.nextPage) || 0 : 0;
         st.skippedCount += Number(res.skippedCount) || 0;
-        if (added.length) this.appendMasonryItems(added, st);
+        if (added.length) this.masonry.append(added, st);
         this.updateFooter();
         this.settlePreviews();
       } catch (err) {
@@ -2451,7 +2292,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       const host = this.host;
       const st = this.state;
       if (!host || !st) return;
-      this.disconnectTileWindow();
+      this.masonry.disconnect();
       this.watchPreviewCandidates(null);
       const parsed = st.parsed;
       const parts = [];
@@ -2536,7 +2377,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       } else if (st.status === 'empty') {
         parts.push(this.buildEmptyCard(parsed));
       } else if (st.status === 'ready') {
-        parts.push(this.buildResultsMasonry(st.items, st));
+        parts.push(this.masonry.build(st.items, st));
         const foot = this.buildLimitFooter(parsed, st);
         st.footEl = foot;
         parts.push(foot);
@@ -2915,183 +2756,6 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
       return outer;
     }
 
-    renderTileMedia(item, media) {
-      const thumbUrl = item.thumb || item.src;
-      if (thumbUrl) {
-        const img = make('img', 'rt-vs-img');
-        img.src = thumbUrl;
-        if (item.srcset) img.srcset = item.srcset;
-        img.sizes = isPhone() ? '(max-width: 767px) 46vw, 350px' : '(min-width: 768px) 347px, 46vw';
-        img.alt = item.title || 'Reddit post media';
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        img.referrerPolicy = 'no-referrer';
-        img.addEventListener(
-          'load',
-          () => {
-            if (
-              img.parentNode === media &&
-              !item.aspectRatio &&
-              img.naturalWidth > 0 &&
-              img.naturalHeight > 0
-            ) {
-              const realRatio = Math.min(2.4, Math.max(0.42, img.naturalWidth / img.naturalHeight));
-              item.aspectRatio = Number(realRatio.toFixed(4));
-              media.style.aspectRatio = String(item.aspectRatio);
-            }
-          },
-          { once: true }
-        );
-        img.addEventListener(
-          'error',
-          () => {
-            if (img.parentNode === media)
-              img.replaceWith(make('span', 'rt-vs-img-fallback', 'Thumbnail unavailable'));
-          },
-          { once: true }
-        );
-        media.append(img);
-      } else {
-        media.append(make('span', 'rt-vs-img-fallback', 'Media preview unavailable'));
-      }
-
-      // Video posters share the feed and viewer's Play mark. GIFs keep their own corner badge.
-      if (item.isVideo) {
-        const badge = item.isGif
-          ? make('span', 'rt-vs-badge')
-          : Overlay.center(make('span', 'rt-vs-badge rt-vs-video-mark'));
-        badge.setAttribute('role', 'img');
-        badge.setAttribute('aria-label', item.isGif ? 'GIF' : 'Video');
-        badge.dataset.kind = item.isGif ? 'gif' : 'video';
-        badge.append(
-          item.isGif
-            ? Filters?.svgIcon?.('gif-post-outline', 16) || make('span', '', 'GIF')
-            : Overlay.mark(document)
-        );
-        media.append(badge);
-      }
-    }
-
-    createTileNode(item) {
-      const tile = make('article', 'rt-vs-tile');
-      tile.dataset.uuid = item.uuid;
-      const mediaWrap = make('div', 'rt-vs-media-wrap');
-      const media = make('div', 'rt-vs-media bg-neutral-background-weak rounded-2 overflow-hidden');
-      media.style.aspectRatio = String(item.aspectRatio > 0 ? item.aspectRatio : 1);
-      if (item.videoUrl) {
-        media.dataset.videoUrl = item.videoUrl;
-        media.dataset.kind = item.isGif ? 'gif' : 'video';
-      }
-      const link = make('a', 'rt-vs-card-link no-underline');
-      link.href = item.permalink;
-      link.append(media);
-
-      // Mouse: icon buttons on hover, beside <a> so controls are never nested in a link. Touch: the ⋯ menu below.
-      const actions = make('div', 'rt-vs-overlay-actions');
-      const simBtn = make('button', 'rt-vs-icon-btn rt-vs-sim');
-      simBtn.type = 'button';
-      simBtn.title = 'Find visually similar';
-      simBtn.setAttribute('aria-label', 'Find visually similar');
-
-      const prevBtn = make('button', 'rt-vs-icon-btn rt-vs-expand');
-      prevBtn.type = 'button';
-      prevBtn.title = 'View larger';
-      prevBtn.setAttribute('aria-label', 'View larger');
-
-      actions.append(simBtn, prevBtn);
-      mediaWrap.append(link, actions);
-
-      // Reddit's tile footer: mt-2xs community row (16 px icon, 14 px semibold weak text), then a 2-line title.
-      const subRow = make('div', 'rt-vs-sub-row mt-2xs');
-      let subIcon;
-      if (item.subreddit) {
-        const isUser = item.subreddit.startsWith('u_');
-        const label = isUser ? 'u/' + item.subreddit.slice(2) : 'r/' + item.subreddit;
-        const subLink = make('a', 'rt-vs-sub-link flex items-center text-neutral-content-weak font-semibold');
-        subLink.href = isUser
-          ? 'https://www.reddit.com/user/' + encodeURIComponent(item.subreddit.slice(2)) + '/'
-          : 'https://www.reddit.com/r/' + encodeURIComponent(item.subreddit) + '/';
-        const iconBox = make('span', 'flex shrink-0 items-center');
-        if (!isUser) {
-          subIcon = make('span', 'rt-vs-sub-icon');
-          iconBox.append(subIcon);
-        }
-        subLink.append(iconBox, make('span', 'truncate', label));
-        subRow.append(subLink);
-      } else {
-        subRow.append(make('span', 'rt-vs-sub-link text-neutral-content-weak font-semibold', 'Reddit'));
-      }
-      const more = make('button', 'rt-vs-more-btn');
-      more.type = 'button';
-      more.setAttribute('aria-label', 'More options');
-      more.setAttribute('aria-haspopup', 'dialog');
-      subRow.append(more);
-
-      const titleLink = make(
-        'a',
-        'rt-vs-card-link rt-vs-title no-underline text-sm font-semibold mt-2xs text-neutral-content-strong line-clamp-2',
-        item.title || 'Untitled Reddit post'
-      );
-      titleLink.href = item.permalink;
-
-      tile.append(mediaWrap, subRow, titleLink);
-      this.tileDetails.set(tile, {
-        item,
-        media,
-        subIcon,
-        simBtn,
-        prevBtn,
-        more,
-        rendered: false,
-        near: !this.tileWindow
-      });
-      return tile;
-    }
-
-    renderTileDetails(tile) {
-      const detail = this.tileDetails.get(tile);
-      if (!detail || detail.rendered) return;
-      const { item, media, subIcon, simBtn, prevBtn, more } = detail;
-      detail.rendered = true;
-      this.renderTileMedia(item, media);
-      if (subIcon) this.buildSubIcon(item.subreddit, subIcon);
-      simBtn.append(icon('similar', 16));
-      prevBtn.append(icon('expand', 16));
-      more.append(icon('overflow', 16));
-    }
-
-    releaseTileDetails(tile) {
-      const detail = this.tileDetails.get(tile);
-      if (!detail?.rendered || detail.near || this.hoveredPreview?.media === detail.media) return;
-      detail.rendered = false;
-      const { media, subIcon, simBtn, prevBtn, more } = detail;
-      for (const part of [media, subIcon, simBtn, prevBtn, more]) part?.replaceChildren();
-    }
-
-    observeTileWindow(masonry) {
-      if (!masonry || typeof IntersectionObserver !== 'function') return;
-      // Keep the masonry geometry and real focusable controls in place. Only their visual details follow the viewport.
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (this.tileWindow !== observer) return;
-          for (const { target, isIntersecting } of entries) {
-            const detail = this.tileDetails.get(target);
-            if (!detail || !masonry.contains(target)) continue;
-            detail.near = isIntersecting;
-            if (isIntersecting) this.renderTileDetails(target);
-            else this.releaseTileDetails(target);
-          }
-        },
-        { rootMargin: TILE_OVERSCAN }
-      );
-      this.tileWindow = observer;
-    }
-
-    disconnectTileWindow() {
-      this.tileWindow?.disconnect();
-      this.tileWindow = null;
-    }
-
     findSimilar(item) {
       if (item?.native) {
         const viewer = document.querySelector('[data-rt-ui="visual-lightbox"]');
@@ -3167,63 +2831,6 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
           });
         }
       });
-    }
-
-    appendMasonryItems(items, st) {
-      if (!st.masonryCols?.length) return;
-      for (const item of items) {
-        if (st.seenUuids?.has(item.uuid)) continue;
-        st.seenUuids?.add(item.uuid);
-        let minIdx = 0;
-        for (let i = 1; i < st.colHeights.length; i++) {
-          if (st.colHeights[i] < st.colHeights[minIdx]) minIdx = i;
-        }
-        const tile = this.createTileNode(item);
-        const ratio = item.aspectRatio > 0 ? item.aspectRatio : 1;
-        st.masonryCols[minIdx].append(tile);
-        st.colHeights[minIdx] += 1 / ratio + 0.24;
-        if (this.tileWindow) this.tileWindow.observe(tile);
-        else this.renderTileDetails(tile);
-        if (item.videoUrl && this.candidateRoot === this.host)
-          this.previewVisibility?.observe(this.tileDetails.get(tile).media);
-      }
-    }
-
-    buildResultsMasonry(items, st) {
-      const colCount = isPhone() ? 2 : 3;
-      const masonry = make('div', 'rt-vs-masonry');
-      const cols = [];
-      const heights = new Array(colCount).fill(0);
-      for (let i = 0; i < colCount; i++) {
-        const col = make('div', 'rt-vs-col');
-        cols.push(col);
-        masonry.append(col);
-      }
-      st.masonryEl = masonry;
-      st.masonryCols = cols;
-      st.colHeights = heights;
-      st.seenUuids = new Set();
-      this.observeTileWindow(masonry);
-      masonry.addEventListener('click', (event) => {
-        const button = event.target.closest('.rt-vs-sim, .rt-vs-expand, .rt-vs-more-btn');
-        const item = this.tileDetails.get(button?.closest('.rt-vs-tile'))?.item;
-        if (!item) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (button.classList.contains('rt-vs-sim')) this.findSimilar(item);
-        else if (button.classList.contains('rt-vs-expand')) this.openLightbox(item, button);
-        else this.openTileOptions(item, button);
-      });
-      masonry.addEventListener('focusin', (event) =>
-        this.renderTileDetails(event.target.closest('.rt-vs-tile'))
-      );
-      masonry.addEventListener('focusout', (event) => {
-        const tile = event.target.closest('.rt-vs-tile');
-        if (tile && (!event.relatedTarget?.nodeType || !tile.contains(event.relatedTarget)))
-          this.releaseTileDetails(tile);
-      });
-      this.appendMasonryItems(items, st);
-      return masonry;
     }
 
     observeMoreSentinel() {
@@ -3801,7 +3408,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
         } catch {}
         cur.video.remove();
       }
-      this.releaseTileDetails(cur.media.closest('.rt-vs-tile'));
+      this.masonry.releaseTileDetails(cur.media.closest('.rt-vs-tile'));
     }
 
     // Where the tile's clip is now (seconds), for the viewer and the post to continue from.
@@ -3898,7 +3505,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
         return;
       }
       this.stopVideoPreview();
-      this.renderTileDetails(media.closest('.rt-vs-tile'));
+      this.masonry.renderTileDetails(media.closest('.rt-vs-tile'));
       const videoUrl = media.dataset.videoUrl;
       const native = media.hasAttribute('data-rt-native-video');
       const overlay = media.querySelector('[data-rt-ui="native-media-play"], .rt-vs-video-mark');
@@ -5423,7 +5030,7 @@ import { extractPostMedia, postStill, redditImage, youtubeStill } from './post-s
         }
         if (dest.origin !== location.origin) return;
         const tile = path.find((node) => node?.classList?.contains?.('rt-vs-tile'));
-        const item = this.tileDetails.get(tile)?.item;
+        const item = this.masonry.itemForTile(tile);
         const onMedia = Boolean(item && path.some((node) => node?.classList?.contains?.('rt-vs-media')));
         // Clicking the media follows the Visual search click choice; the title and community always open their page.
         if (onMedia && this.clickChoice.visualClick === 'viewer') {

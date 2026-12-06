@@ -4,6 +4,8 @@ Updated 2026-12-06
 
 The archive can replace Reddit's unavailable-community feed or scoped search for a banned or private community. Archive coverage and ranking are partial. Live, quarantined, and unverified communities stay with Reddit.
 
+The archive subscribes to the shared document observer on enabled community and scoped-search routes. Leaving those routes or disabling the feature releases the subscription and cancels pending avatar work.
+
 ## Community state for scoped search
 
 - A native `guard-community-modal[subredditname]` for the current community decides immediately. The title supplies the banned or private status. A quarantine guard keeps the search native.
