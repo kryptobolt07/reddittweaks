@@ -117,11 +117,18 @@ test('History → a tab Reddit draws itself: History stays until then, and nothi
  assert.equal(next.querySelector('#original-feed').hidden,false);assert.equal(next.querySelector('[data-rt-ui="removed-feed"]'),null);assert.equal(s.d.context,null);
 });
 test('a click that leads nowhere does not hold a tab for ever; coming back first carries on',async t=>{
- let release;const s=await setup(t,{path:'/user/Example/history/'}),D=s.W.document;s.d.outgoingHoldMs=40;
+ const s=await setup(t,{path:'/user/Example/history/'}),{W,d}=s;d.outgoingHoldMs=40;
  await s.d.refreshActivity();await flush();
+ const timers=new Map(),setTimer=W.setTimeout.bind(W),clearTimer=W.clearTimeout.bind(W),wall=W.Date.now();let now=0,id=100000;
+ W.performance.now=()=>now;W.Date.now=()=>wall+now;
+ W.setTimeout=(fn,delay,...args)=>{if(delay!==40 && delay!==1)return setTimer(fn,delay,...args);timers.set(++id,()=>fn(...args));return id;};
+ W.clearTimeout=handle=>{if(!timers.delete(handle))clearTimer(handle);};
+ const fireHold=()=>{const handle=d.holdTimer,fn=timers.get(handle);assert.ok(fn,'a rescan is scheduled');timers.delete(handle);fn();};
  s.W.history.pushState({},'','/user/Example/');s.d.scan();assert.equal(s.d.context.list,'history');
- s.W.history.pushState({},'','/user/Example/history/');s.d.scan();assert.equal(s.d.context.list,'history');assert.deepEqual(shown(s),['t3_h1','t3_h2']);
- s.W.history.pushState({},'','/user/Example/');s.d.scan();await new Promise(r=>setTimeout(r,90));assert.equal(s.d.context?.view,'overview','Reddit reused the page');
+ s.W.history.pushState({},'','/user/Example/history/');s.d.scan();assert.equal(d.holdTimer,null);assert.equal(s.d.context.list,'history');assert.deepEqual(shown(s),['t3_h1','t3_h2']);
+ s.W.history.pushState({},'','/user/Example/');s.d.scan();
+ now=39;fireHold();assert.equal(d.context?.list,'history','an early wake keeps the last painted page');
+ now=40;fireHold();assert.equal(d.context?.view,'overview','the deadline still releases the page');
 });
 test('History shows Reddit’s loader until its first card is drawn, not only while the list is read',async t=>{
  const s=await setup(t,{path:'/user/Example/history/'}),waiting=[];

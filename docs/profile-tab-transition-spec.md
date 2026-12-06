@@ -112,3 +112,5 @@ Measured on signed-in Reddit at phone size: Reddit selects the pressed tab 24 ms
 | Removed → another tab | The pressed tab is selected at once. Removed lives under Hidden's address; what Reddit had painted then is never put back |
 | New strip | Removed is in it before it is drawn, and it keeps the old strip's position while that shows the selected tab and nobody touches it |
 | Reddit never replaces the page | After 6 s the new tab mounts anyway |
+
+The History or Removed hold measures elapsed time on the page's monotonic clock. A timeout that wakes before the deadline schedules another scan for the remaining time. Returning to the current tab cancels the pending scan. The History fixture exercises both cancellation and an early wake (2026-12-06).

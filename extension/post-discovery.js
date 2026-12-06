@@ -784,8 +784,13 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       if(!at || !context || this.dead || !this.settings.postDiscovery || this.archiveOnly || this.blockedProfile || at.kind!=='profile' || context.kind!=='profile' || at.key===context.key || at.username.toLowerCase()!==context.username.toLowerCase())return stop();
       const own=context.view==='list-tab' || context.section,shown=at.section?(own || context.view!=='search') && this.sectionShown():at.view!=='search' && own && this.presentedProfileVisible();
       if(!shown)return stop();
-      if(this.holdKey!==context.key){this.holdKey=context.key;this.holdSince=Date.now();clearTimeout(this.holdTimer);this.holdTimer=setTimeout(()=>{this.holdTimer=null;if(!this.dead)this.scan();},this.outgoingHoldMs ?? 6000);}
-      return Date.now()-this.holdSince<(this.outgoingHoldMs ?? 6000);
+      const now=performance.now();
+      if(this.holdKey!==context.key){stop();this.holdKey=context.key;this.holdSince=now;}
+      const remaining=(this.outgoingHoldMs ?? 6000)-(now-this.holdSince);
+      if(remaining<=0){clearTimeout(this.holdTimer);this.holdTimer=null;return false;}
+      // A timer can wake just before the deadline. Keep a scan armed until it expires.
+      if(this.holdTimer==null)this.holdTimer=setTimeout(()=>{this.holdTimer=null;if(!this.dead)this.scan();},Math.ceil(remaining));
+      return true;
     }
     // The same from a list Reddit draws itself (Saved, Upvoted…): its page is not the new tab's, so nothing is mounted on
     // it or hidden in it.
