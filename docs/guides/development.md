@@ -20,7 +20,7 @@ npm run preview        # local synthetic fixture server on http://127.0.0.1:8765
 npm run sync           # package Chromium + Firefox unpacked builds & ZIPs
 ```
 
-Biome formats JavaScript, CSS, and JSON in `extension/` and JavaScript tests with a 110-column target. Run `npx biome format --write <paths>` to format edited files. Unused variables are advisory in editors and in `npx biome lint` while the existing warnings are addressed.
+Biome formats JavaScript, CSS, and JSON in `extension/` and JavaScript tests with a 110-column target. Run `npx biome format --write <paths>` to format edited files. Unused variables are advisory in editors and in `npx biome lint` while the existing warnings are addressed. Use `git blame --ignore-revs-file .git-blame-ignore-revs <file>` to skip the repository-wide formatting commit.
 
 Optional tools:
 - `python3 scripts/icons.py` regenerates `extension/icons/*.png` (requires `Pillow`).

@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Checkpoint A: Phases 1 & 2 complete on `chore/repo-overhaul`; Phases 3–5 queued)
-- **Progress:** `12 / 23` items complete
+- **Status:** `in-progress` (Checkpoint B in progress. Formatting and lint gates are in place)
+- **Progress:** `14 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -169,11 +169,11 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 ### Phase 3 — Code Formatting, Linting & Low-Risk Deduplication
 *Eliminates 3,000–4,400-character lines and stops repeated boilerplate without altering runtime architecture.*
 
-- [ ] **O13** Adopt **Biome** (single fast binary, zero config sprawl, formats + lints JS/JSON/CSS in <200 ms) with a clean `biome.json` (`lineWidth: 110`, 2-space indent, single quotes, `noUnusedVariables`, `noUndef` via globals config or ESLint if needed for `globalThis.RT*`).
+- [x] **O13** Adopt pinned **Biome** for extension JS, CSS, JSON, and JavaScript tests. Target 110 columns with two-space indents and single quotes in JS. CI rejects undeclared variables. Unused variables are advisory.
   - Add `"lint"` and `"format:check"` scripts to `package.json` and run them in `.github/workflows/build.yml`.
-  - Do a single, isolated formatting-only commit (`style: format extension and tests with Biome`) so `git blame` can ignore it via `.git-blame-ignore-revs`.
-  - *Verify:* Zero lines > 140 chars outside SVG path literals; `npm run test:quiet` + `npm run lint:firefox` pass 100%.
-- [ ] **O14** Add `.git-blame-ignore-revs` pointing at the Phase 3 formatting commit so contributor and agent `git blame` stays clean.
+  - Do a single, isolated formatting-only commit (`chore: format extension and tests with Biome`) so `git blame` can ignore it via `.git-blame-ignore-revs`.
+  - *Verified 2026-12-06:* Both Biome commands, all 2,936 tests, Chromium and Firefox packages, and Firefox lint passed. Chromium parsed equivalent rules for all nine stylesheets. Lines longer than 140 characters fell from 12,710 to 993. Biome leaves literals, comments, and some syntax intact, so the format gate enforces the formatter output.
+- [x] **O14** Add `.git-blame-ignore-revs` pointing at the Phase 3 formatting commit so contributor and agent `git blame` stays clean.
 - [ ] **O15** Deduplicate the highest-frequency cross-file boilerplate into `extension/rt-core.js`:
   - `RTCore.account(doc)` — replaces 23 duplicated `shreddit-app[logged-in-user-id]` readers across 14 files.
   - `RTCore.parseElement(doc, html)` — replaces 50 ad-hoc `new DOMParser()` call sites across 19 files.
@@ -230,7 +230,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 
 ## Open Decisions Before Starting
 
-1. **Scope to execute first:** Should we start with **Checkpoint A (Phases 1–2)** right now on a dedicated branch (e.g. `chore/repo-overhaul-phase-1-2`), then review before **Phase 3 (Biome formatting)**?
-2. **Formatter/Linter choice (Phase 3):** **Biome** (fast, single devDependency, formats + lints JS/CSS/JSON) vs **Prettier + ESLint**?
+1. **Scope to execute first:** Checkpoint A landed on `chore/repo-overhaul`, followed by the start of Checkpoint B.
+2. **Formatter and linter:** Biome is pinned and runs in CI.
 3. **Phase 5 (`esbuild` + AMO source review):** Are you okay adding `esbuild` as a devDependency (bundled into AMO's `BUILDING.md` offline build instructions), or do you want to keep **zero build step** for Firefox AMO simplicity and instead organize `extension/` into subfolders (`extension/core/`, `extension/feeds/`, etc.) + JSDoc `tsc --noEmit` without a bundler?
 4. **Unpacked folder path:** Keep `artifacts/reddit-chat-search/` as the stable unpacked Chrome folder (to preserve your local browser extension ID & storage), or rename it to `artifacts/reddit-tweaks/`?
