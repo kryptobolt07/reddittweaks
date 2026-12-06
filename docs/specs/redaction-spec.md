@@ -42,7 +42,7 @@ Redact.dev lets people bulk delete their Reddit history, overwriting the text fi
 | Delete | `POST /api/del` `id`, header `X-Modhash` | Every item |
 | Shreddit writes (no modhash, or a legacy write answered 403/404/410) | `POST /svc/shreddit/graphql` with the `csrf_token` cookie: `DeletePost {input:{postId}}`, `DeleteComment {input:{commentId}}`, `UpdateComment {input:{commentId, content:{markdown}}}`. Post edits: `POST /svc/shreddit/edit-post/<t3_id>`, URL-encoded `content`, `mode=markdown`, `csrf_token` | Shapes read from Reddit's own bundles and our own test post's edit form on 2026-12-07; requests and answers live in `src/posts/redaction-writes.ts`. Success only when `data.<operation>.ok` is `true` or the edit answer's `div[data-edit-post-result]` says `success`; Reddit's messages are shown otherwise |
 
-**Unverified (no live test allowed):** whether `www.reddit.com` still accepts these legacy write endpoints with cookie + modhash, and the Shreddit writes on a real account. A legacy 403/404/410 switches to the Shreddit write for that item and every later one. Other failures show Reddit's HTTP status or message, and the run stops after three failures. Nothing is reported as deleted unless Reddit answered success.
+**Verified live (2026-12-07, user-approved test items):** the legacy endpoints still accept edits and comment deletes with cookie + modhash, and the Shreddit path edited and deleted a post and a comment through this dialog. A legacy post delete was not run live. A legacy 403/404/410 switches to the Shreddit write for that item and every later one. Other failures show Reddit's HTTP status or message, and the run stops after three failures. Nothing is reported as deleted unless Reddit answered success.
 
 ## 5. Requirements and acceptance checks (synthetic)
 
@@ -87,7 +87,7 @@ User report: redaction on phones isn't implemented properly. It kept the centred
 | L2 | No scheduling | — |
 | L3 | Archives that already captured the original keep it | Stated in the dialog's intro |
 | L4 | Media in posts isn't overwritten (only text) | Posts without text are deleted only, stated in the preview |
-| L5 | Write endpoints unverified live | The first failure shows Reddit's reason |
+| L5 | Reddit can change or retire either write path | The first failure shows Reddit's reason; a legacy 403/404/410 switches to the Shreddit path |
 
 ## 8. How the user tests it (dry run first)
 

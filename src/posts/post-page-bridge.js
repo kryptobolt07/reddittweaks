@@ -4964,7 +4964,7 @@ import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
       throw Error('Invalid own-list request.');
     return context;
   }
-  // The signed-in account without /api/me.json (docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md S01):
+  // The signed-in account without /api/me.json (docs/plans/archive/shreddit-endpoint-fallback-plan-2026-12-03.md S01):
   // the page's own markup, else where Reddit redirects /user/me/. Shreddit's Identity operation returns the account ID and
   // a display name but not the username (measured 2026-12-06), so it cannot name the account. A redirect answer is kept
   // per logged-in account ID for this page (at most 4 IDs).
@@ -6546,7 +6546,7 @@ import { filterStreamManifest, streamManifestUrl } from './stream-manifest';
     submitted: ['new', 'top', 'controversial'],
     comments: ['new', 'top', 'controversial']
   };
-  // S10-S11 (docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md): when /api/me.json or a legacy write is
+  // S10-S11 (docs/plans/archive/shreddit-endpoint-fallback-plan-2026-12-03.md): when /api/me.json or a legacy write is
   // refused as gone (403/404/410), the page latches Shreddit's own writes, which use the csrf_token cookie. Requests
   // and answers are built and read in src/posts/redaction-writes.ts.
   const redactCsrf = () => {

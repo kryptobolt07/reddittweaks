@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `in-progress` (Waves 1–3 read migrations complete; S10 verified; S11 fallback covers all four writes and waits on the user's live write test)
-- **Progress:** `10 / 11` items complete
+- **Status:** `complete` (all reads migrated; redaction writes keep the legacy endpoints first with a live-verified Shreddit fallback)
+- **Progress:** `11 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -135,9 +135,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
   - **2026-12-07, Reddit's public static bundles (no Reddit page load):** The `CommentDeletionModal_NHxzSQ` chunks send `DeleteComment` `{ input: { commentId: "t1_…" } }` → `data.deleteComment.{ ok, errors }`. The comment composer's `updateComment()` sends `UpdateComment` `{ input: { commentId, content: { markdown } | { richText } } }` → `data.updateComment.{ ok, errors, fieldErrors }`. `PostDeletionModal_dTjGQh` sends `DeletePost` `{ input: { postId } }`. `UpdatePost` is only in the operation registry and nothing calls it; `<edit-post-form>` posts server-rendered fields to `/svc/shreddit/edit-post/<postId>`.
   - **2026-12-07, own test post (user-approved, `t3_1yeichq` on r/ShadowBan):** `GET /svc/shreddit/edit-post/t3_1yeichq` returned `<edit-post-form action="/svc/shreddit/edit-post/t3_1yeichq" method="POST">` with `shreddit-composer name="content"` and hidden `mode` (`richText` or `markdown`). `faceplate-form` URL-encodes the fields by default and the page adds `csrf_token`. Nothing was submitted.
 
-- [ ] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
-  - **2026-12-07, landed:** `redactIdentity()` latches Shreddit writes when `/api/me.json` answers 403/404/410 and names the account from the page or the `/user/me/` redirect. `redactItem()` latches them when a legacy write answers 403/404/410 or there is no modhash. Request building and answer reading are typed in `src/posts/redaction-writes.ts` (`tests/redaction-writes.test.cjs` imports it directly; `tests/redaction.test.cjs` covers the bridge). A mutation check (seven deliberate breaks to shapes and verdicts) failed the tests every time. The legacy calls stay primary until the user's live write test, so the allowlist keeps 2 entries. Remaining: the user's live test, then dropping the legacy calls.
-  - **Files:** `src/posts/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
+- [x] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
+  - **2026-12-07, landed:** `redactIdentity()` latches Shreddit writes when `/api/me.json` answers 403/404/410 and names the account from the page or the `/user/me/` redirect. `redactItem()` latches them when a legacy write answers 403/404/410 or there is no modhash. Request building and answer reading are typed in `src/posts/redaction-writes.ts` (`tests/redaction-writes.test.cjs` imports it directly; `tests/redaction.test.cjs` covers the bridge). A mutation check (seven deliberate breaks to shapes and verdicts) failed the tests every time. The legacy calls stay primary by decision, so the allowlist keeps them.
+  - **2026-12-07, live (user-approved, account u/coderx256, branch build c964f33, one extension copy answering):** Legacy-first with nothing blocked: `/api/me.json`, `/api/editusertext` (post and comment) and `/api/del` (comment) all answered 200 and Reddit showed the edit, then `[deleted]`. With `/api/me.json` answered 410 through the real Redaction dialog (Overwrite then delete): post `t3_1yeichq` sent one `edit-post` and one `DeletePost`; comment `t1_19tqajdydxgjp` sent one `UpdateComment` and one `DeleteComment`; every request returned 200, the dialog reported "Deleted 1 of 1", and Reddit showed `[deleted]`. Not run live: a legacy post delete (`/api/del` on a post). The account turned out to be shadowbanned site-wide, so the comments were visible only to it.
+  - **Decision (user, 2026-12-07):** the legacy endpoints stay the first point of contact; Shreddit writes are the guarded fallback. The three allowlisted references (`/api/me.json`, `/api/editusertext`, `/api/del`) are intentional.
+  - **Files:** `src/posts/post-page-bridge.js` (`redactItem`, `redactIdentity`) and `src/posts/redaction-writes.ts`.
   - **Changes:**
     - When `redaction.modhash` is unavailable or `POST /api/editusertext` / `POST /api/del` returns `403`/`410`, latch `preferNativeRedactWrites = true` and dispatch via Shreddit's native endpoints using the `csrf_token` cookie:
       - `delete` + `post` → `shredditGql('DeletePost', { input: { postId: fullname } })`

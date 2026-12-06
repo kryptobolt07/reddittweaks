@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
 - **Status:** `in-progress` (Phase 5 bundles and typecheck landed, with lazy CSS shipped)
-- **Progress:** `21 / 23` items complete
+- **Progress:** `22 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -179,10 +179,11 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - The native page bridge uses one HTML parser in its own world. Chromium injects a file only once at a given timing, so the isolated runtime is kept out of the same-time MAIN group. The serialized removal sweep remains self-contained.
   - The worker, popup, and content scripts share one `SETTINGS_STORAGE_KEY` declaration. The storage key and data format are unchanged.
   - *Verified:* Account switch, sign-out, and delayed custom-element upgrade fixtures passed. Source and unpacked files matched both packages and Firefox lint was clean.
-- [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`src/posts/post-page-bridge.js`, `src/feeds/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
+- [x] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`src/posts/post-page-bridge.js`, `src/feeds/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/archive/shreddit-endpoint-fallback-plan-2026-12-03.md`.
   - Completed so far (`9 / 11`): all legacy read endpoints (`S01`–`S09`) are migrated to Shreddit partials/GraphQL — `subreddit-archive.js`, `raffle-model.js`, `account-switcher.js`, `video-control.js`, and `visual-search.js` are all at `0`, and `post-page-bridge.js` shrunk from `6` to `2` (only `redactIdentity` `/api/me.json` modhash and `redactItem` `/api/editusertext` / `/api/del` remain, pending `S10`–`S11`).
   - 2026-12-07 (`10 / 11`): Redaction falls back to Shreddit's `DeletePost`, `DeleteComment`, `UpdateComment` and the edit-post form when the legacy identity or write endpoints are gone (`src/posts/redaction-writes.ts`). The legacy calls stay primary until the user tests writes live.
-  - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
+  - 2026-12-07 (`11 / 11`): All four redaction writes were verified live on the Shreddit path and three on the legacy path, all but a legacy post delete (see the archived plan's S11). By the user's decision the legacy endpoints stay first and Shreddit writes guard them, so the allowlist keeps exactly 3 intentional references (`post-page-bridge.js` 1, `redaction-writes.ts` 2) and no reads.
+  - *Verify:* Zero unguarded legacy `.json` calls (done: every read is migrated and the 3 remaining write references have a Shreddit fallback).
 
 ### Phase 4 — Shared Test Harness & Service Worker / Settings Consolidation
 *Cuts test runtime and boilerplate dramatically, and cleans up background worker architecture.*

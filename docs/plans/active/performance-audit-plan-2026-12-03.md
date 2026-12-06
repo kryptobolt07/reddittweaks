@@ -7,7 +7,7 @@
 - **Related Specs:** `docs/guides/perf-and-memory.md`, `docs/archive/resource-handling-audit-2026-12-04.md`
 
 > **Scope:** Full read-only audit of `extension/` (~58.8k lines across 5 disjoint static audit slices) plus true baseline-vs-extension live Chrome profiling on signed-in Reddit (`artifacts/research/verify/perf-audit/`; `live-profiler` paused after completing 5 runs, ready to re-benchmark after remaining Phase 2 items).
-> **Companion Plans:** [Chat Behavioral, Transitional & Scrolling Audit Plan (2026-12-03)](chat-ux-audit-plan-2026-12-03.md) (`C01`–`C38`, overlapping chat files with `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`, overlapping `post-page-bridge.js`, `video-control.js`, `visual-search.js`, `subreddit-archive.js`, `unapproved-filter.js`, `account-switcher.js`).
+> **Companion Plans:** [Chat Behavioral, Transitional & Scrolling Audit Plan (2026-12-03)](chat-ux-audit-plan-2026-12-03.md) (`C01`–`C38`, overlapping chat files with `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](../archive/shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`, overlapping `post-page-bridge.js`, `video-control.js`, `visual-search.js`, `subreddit-archive.js`, `unapproved-filter.js`, `account-switcher.js`).
 
 
 ## Implementation update
