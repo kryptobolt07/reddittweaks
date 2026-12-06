@@ -1,14 +1,15 @@
-const { withRuntime } = require('./helpers/runtime.cjs');
 // Account switcher (docs/account-switcher-spec.md): worker store and session swap, Reddit menu rows, popup card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  vm = require('node:vm');
-const { JSDOM } = require('jsdom');
-const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
-};
+const {
+  createPage,
+  createChromeMock,
+  createWorkerEnv,
+  flushMicrotasks,
+  tick,
+  readExt
+} = require('./helpers/index.cjs');
+
 const SESSION = ['reddit_session', 'token_v2', 'loid', 'csrf_token', 'session_tracker'];
 
 // A cookie jar keyed by name: the browser's current reddit.com cookies.
@@ -18,7 +19,7 @@ function jarFor(account) {
     jar.set(name, {
       name,
       value: name + '-' + account,
-      domain: name === 'csrf_token' ? '.reddit.com' : '.reddit.com',
+      domain: '.reddit.com',
       path: '/',
       secure: true,
       httpOnly: ['reddit_session', 'token_v2'].includes(name),
@@ -41,79 +42,66 @@ function jarFor(account) {
   });
   return jar;
 }
+
+function createCookieApi(jars, defaultStoreId, stores, { checkHttps = false } = {}) {
+  const pick = (storeId) => jars[storeId ?? defaultStoreId];
+  return {
+    async getAll({ domain, storeId }) {
+      return [...pick(storeId).values()]
+        .filter((c) => c.domain.replace(/^\./, '').endsWith(domain))
+        .map((c) => ({ ...c }));
+    },
+    async getAllCookieStores() {
+      return structuredClone(stores);
+    },
+    async remove({ url, name, storeId }) {
+      pick(storeId).delete(name);
+      return { url, name };
+    },
+    async set(details) {
+      if (checkHttps) assert.ok(details.url.startsWith('https://'), 'cookie urls are https');
+      const { url, storeId, ...rest } = details;
+      pick(storeId).set(details.name, {
+        hostOnly: !details.domain,
+        session: !details.expirationDate,
+        ...rest,
+        domain: details.domain || new URL(url).hostname
+      });
+      return details;
+    }
+  };
+}
+
 function worker({
   jar = jarFor('alice'),
   privateJar = new Map(),
   focused = { id: 1, incognito: false, tabs: [{ id: 1, active: true }] }
 } = {}) {
   // Store '0' is the normal cookie jar; store '1' is a private (incognito) window's jar with tab 3.
-  const values = {},
-    sessionValues = {},
-    tabs = [
-      { id: 1, url: 'https://www.reddit.com/user/alice/' },
-      { id: 2, url: 'https://www.reddit.com/r/pics/' },
-      { id: 3, url: 'https://www.reddit.com/', incognito: true }
-    ],
-    reloads = [],
-    updates = [],
-    created = [],
-    hooks = {};
-  let listener;
-  const jars = { 0: jar, 1: privateJar },
-    pick = (storeId) => jars[storeId ?? '0'];
-  const area = (bag) => ({
-    async get(k) {
-      if (k === null) return structuredClone(bag);
-      return { [k]: structuredClone(bag[k]) };
-    },
-    async set(v) {
-      Object.assign(bag, structuredClone(v));
-    }
-  });
-  const chrome = {
-    runtime: {
-      id: 'own',
-      getURL: (p) => 'chrome-extension://own/' + p,
-      onMessage: {
-        addListener(fn) {
-          listener = fn;
-        }
-      }
-    },
-    storage: { local: area(values), session: area(sessionValues) },
+  const tabs = [
+    { id: 1, url: 'https://www.reddit.com/user/alice/' },
+    { id: 2, url: 'https://www.reddit.com/r/pics/' },
+    { id: 3, url: 'https://www.reddit.com/', incognito: true }
+  ];
+  const reloads = [];
+  const updates = [];
+  const created = [];
+  const hooks = {};
+  const chrome = createChromeMock({
     windows: {
       async getLastFocused() {
         return structuredClone(focused);
       }
     },
-    cookies: {
-      async getAll({ domain, storeId }) {
-        return [...pick(storeId).values()]
-          .filter((c) => c.domain.replace(/^\./, '').endsWith(domain))
-          .map((c) => ({ ...c }));
-      },
-      async getAllCookieStores() {
-        return [
-          { id: '0', tabIds: [1, 2] },
-          { id: '1', tabIds: [3] }
-        ];
-      },
-      async remove({ url, name, storeId }) {
-        pick(storeId).delete(name);
-        return { url, name };
-      },
-      async set(details) {
-        assert.ok(details.url.startsWith('https://'), 'cookie urls are https');
-        const { url, storeId, ...rest } = details;
-        pick(storeId).set(details.name, {
-          hostOnly: !details.domain,
-          session: !details.expirationDate,
-          ...rest,
-          domain: details.domain || new URL(url).hostname
-        });
-        return details;
-      }
-    },
+    cookies: createCookieApi(
+      { 0: jar, 1: privateJar },
+      '0',
+      [
+        { id: '0', tabIds: [1, 2] },
+        { id: '1', tabIds: [3] }
+      ],
+      { checkHttps: true }
+    ),
     tabs: {
       async query() {
         return tabs.map((t) => ({ ...t }));
@@ -141,25 +129,26 @@ function worker({
         }
       }
     }
-  };
-  const ctx = vm.createContext({ chrome, URL, console, setTimeout, clearTimeout, structuredClone });
-  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(withRuntime(read(file)), ctx);
-  const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/user/alice/' },
-    popup = { id: 'own', url: 'chrome-extension://own/popup.html' };
-  const send = (message, from = reddit) =>
-    new Promise((resolve) => {
-      if (listener({ scope: 'rt-accounts', ...message }, from, resolve) !== true) resolve(undefined);
-    });
+  });
+  const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/user/alice/' };
+  const popup = { id: 'own', url: 'chrome-extension://own/popup.html' };
   const incognito = {
     id: 'own',
     frameId: 0,
     tab: { id: 3, incognito: true, windowId: 7 },
     url: 'https://www.reddit.com/'
   };
+  const env = createWorkerEnv({
+    scripts: ['post-model.js', 'account-broker.js'],
+    chrome,
+    indexedDB: false,
+    defaultSender: reddit
+  });
+  const send = (message, from = reddit) => env.send({ scope: 'rt-accounts', ...message }, from);
   return {
     send,
-    values,
-    sessionValues,
+    values: chrome.storage.local.data,
+    sessionValues: chrome.storage.session.data,
     jar,
     privateJar,
     reloads,
@@ -171,6 +160,7 @@ function worker({
     hooks
   };
 }
+
 const alice = {
   owner: 't2_alice',
   username: 'alice',
@@ -222,6 +212,7 @@ test('saving the current account keeps only its five session cookies, and lists 
   assert.equal(list.accounts[0].current, true);
   assert.equal(list.accounts[0].username, 'alice');
 });
+
 test('switching re-saves the current account, swaps only the session cookies and reloads every Reddit tab', async () => {
   const w = worker();
   await w.send({ action: 'save-current', ...alice });
@@ -244,6 +235,7 @@ test('switching re-saves the current account, swaps only the session cookies and
     'the rotated token was re-saved before switching away'
   );
 });
+
 test('add account saves the current one, clears only the sign-in cookies and opens Reddit login without reloading other tabs', async () => {
   const w = worker();
   const r = await w.send({ action: 'add', ...alice });
@@ -262,6 +254,7 @@ test('add account saves the current one, clears only the sign-in cookies and ope
   await fromPopup.send({ action: 'add' }, fromPopup.popup);
   assert.equal(fromPopup.created.at(-1).url, 'https://www.reddit.com/login/');
 });
+
 test('a switch that lands on another account or signed out marks the target “Sign in again”', async () => {
   const w = worker();
   await w.send({ action: 'save-current', ...alice });
@@ -280,6 +273,7 @@ test('a switch that lands on another account or signed out marks the target “S
     'saving again clears it'
   );
 });
+
 test('remove forgets an account; invalid or foreign senders are refused', async () => {
   const w = worker();
   await w.send({ action: 'save-current', ...alice });
@@ -367,9 +361,10 @@ test('if you leave sign-in without signing in, or close its tab, the previous ac
   const v = worker();
   await v.send({ action: 'add', ...alice });
   v.hooks.removed(1);
-  await flush();
+  await flushMicrotasks();
   assert.equal(v.jar.get('reddit_session').value, 'reddit_session-alice', 'closing the sign-in tab restores');
 });
+
 test('signing in to a new account during Add account asks the page to save it, and stops the restore', async () => {
   const w = worker();
   await w.send({ action: 'add', ...alice });
@@ -396,6 +391,7 @@ test('any signed-in account Reddit reports is saved straight away, without openi
     'saved accounts only refresh'
   );
 });
+
 test('a popup that finds an unsaved session asks this window’s Reddit tabs to report it, and says it can retry', async () => {
   const w = worker({ jar: jarFor('bob') });
   w.values['rt-accounts-v1'] = {
@@ -411,7 +407,7 @@ test('a popup that finds an unsaved session asks this window’s Reddit tabs to 
     ]
   };
   const r = await w.send({ action: 'switch', owner: 't2_alice' }, w.popup);
-  await flush();
+  await flushMicrotasks();
   assert.equal(r.ok, false);
   assert.equal(r.unsaved, true);
   assert.deepEqual(
@@ -428,6 +424,7 @@ test('a popup that finds an unsaved session asks this window’s Reddit tabs to 
   assert.equal((await w.send({ action: 'switch', owner: 't2_alice' }, w.popup)).ok, true);
   assert.equal(w.jar.get('reddit_session').value, 'reddit_session-alice');
 });
+
 test('on phones the popup tab acts on the cookie store of the tab it was opened from', async () => {
   const w = worker({ privateJar: jarFor('carol') });
   const fromPrivate = { ...w.popup, tab: { id: 8, windowId: 1, openerTabId: 3 } };
@@ -435,6 +432,7 @@ test('on phones the popup tab acts on the cookie store of the tab it was opened 
   const list = await w.send({ action: 'list' }, fromPrivate);
   assert.equal(list.private, true, 'the private tab’s store, not the popup tab’s');
 });
+
 test('on phones the popup opens as a tab and still manages accounts', async () => {
   const w = worker();
   await w.send({ action: 'save-current', ...alice });
@@ -450,6 +448,7 @@ test('on phones the popup opens as a tab and still manages accounts', async () =
   );
   assert.equal(w.updates.length, 0);
 });
+
 test('a private window switches its own cookie store, keeps its accounts in session storage and reloads only private tabs', async () => {
   const w = worker({ privateJar: jarFor('carol') });
   await w.send({ action: 'save-current', ...alice });
@@ -463,7 +462,7 @@ test('a private window switches its own cookie store, keeps its accounts in sess
   assert.ok(w.sessionValues['rt-accounts-v1:1'].accounts.some((a) => a.owner === 't2_carol'));
   const list = await w.send({ action: 'list', owner: 't2_carol' }, w.incognito);
   assert.deepEqual(
-    JSON.parse(JSON.stringify(list.accounts.map((a) => a.owner + (a.private ? '*' : '')).sort())),
+    list.accounts.map((a) => a.owner + (a.private ? '*' : '')).sort(),
     ['t2_alice', 't2_carol*'],
     'normal accounts are offered too'
   );
@@ -472,11 +471,7 @@ test('a private window switches its own cookie store, keeps its accounts in sess
   assert.equal(r.ok, true);
   assert.equal(w.privateJar.get('reddit_session').value, 'reddit_session-alice', 'private store switched');
   assert.equal(w.jar.get('reddit_session').value, 'reddit_session-alice', 'normal store untouched');
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(w.reloads)),
-    [3],
-    'only the private window’s Reddit tabs reload'
-  );
+  assert.deepEqual(w.reloads, [3], 'only the private window’s Reddit tabs reload');
   assert.equal(
     w.values['rt-accounts-v1'].accounts
       .find((a) => a.owner === 't2_alice')
@@ -485,6 +480,7 @@ test('a private window switches its own cookie store, keeps its accounts in sess
     'the normal record is never overwritten from a private window'
   );
 });
+
 test('the popup opened from a private window acts on that window’s cookie store', async () => {
   const w = worker({
     privateJar: jarFor('carol'),
@@ -500,6 +496,7 @@ test('the popup opened from a private window acts on that window’s cookie stor
   assert.equal(w.privateJar.get('reddit_session').value, 'reddit_session-alice');
   assert.equal(w.jar.get('reddit_session').value, 'reddit_session-alice');
 });
+
 test('a private-window login can be saved permanently on explicit request without touching normal cookies or tabs', async () => {
   const w = worker({
     privateJar: jarFor('carol'),
@@ -537,14 +534,12 @@ test('a private-window login can be saved permanently on explicit request withou
   assert.equal(w.jar.get('reddit_session').value, 'reddit_session-alice', 'normal cookie store untouched');
   assert.equal(w.reloads.length, 0, 'saving does not reload tabs');
 });
+
 test('Firefox for Android private tabs work without chrome.windows, with popup tabs lacking openerTabId, and trigger report on unsaved list', async () => {
-  const values = {},
-    sessionValues = {},
-    reloads = [],
-    reports = [];
-  const normalJar = jarFor('alice'),
-    privJar = jarFor('carol');
-  const jars = { 'firefox-default': normalJar, 'firefox-private': privJar };
+  const reloads = [];
+  const reports = [];
+  const normalJar = jarFor('alice');
+  const privJar = jarFor('carol');
   const tabs = [
     {
       id: 1,
@@ -571,55 +566,17 @@ test('Firefox for Android private tabs work without chrome.windows, with popup t
       lastAccessed: 400
     }
   ];
-  const area = (bag) => ({
-    async get(k) {
-      if (k === null) return structuredClone(bag);
-      return { [k]: structuredClone(bag[k]) };
-    },
-    async set(v) {
-      Object.assign(bag, structuredClone(v));
-    }
-  });
-  let listener;
-  const chrome = {
-    runtime: {
-      id: 'own',
-      getURL: (p) => 'moz-extension://own/' + p,
-      onMessage: {
-        addListener(fn) {
-          listener = fn;
-        }
-      }
-    },
-    storage: { local: area(values), session: area(sessionValues) },
-    // Firefox for Android does not expose chrome.windows
-    cookies: {
-      async getAll({ domain, storeId }) {
-        return [...jars[storeId ?? 'firefox-default'].values()]
-          .filter((c) => c.domain.replace(/^\./, '').endsWith(domain))
-          .map((c) => ({ ...c }));
-      },
-      async getAllCookieStores() {
-        return [
-          { id: 'firefox-default', tabIds: [1, 9] },
-          { id: 'firefox-private', tabIds: [5] }
-        ];
-      },
-      async remove({ url, name, storeId }) {
-        jars[storeId ?? 'firefox-default'].delete(name);
-        return { url, name };
-      },
-      async set(details) {
-        const { url, storeId, ...rest } = details;
-        jars[storeId ?? 'firefox-default'].set(details.name, {
-          hostOnly: !details.domain,
-          session: !details.expirationDate,
-          ...rest,
-          domain: details.domain || new URL(url).hostname
-        });
-        return details;
-      }
-    },
+  // Firefox for Android does not expose chrome.windows
+  const chrome = createChromeMock({
+    urlPrefix: 'moz-extension://own/',
+    cookies: createCookieApi(
+      { 'firefox-default': normalJar, 'firefox-private': privJar },
+      'firefox-default',
+      [
+        { id: 'firefox-default', tabIds: [1, 9] },
+        { id: 'firefox-private', tabIds: [5] }
+      ]
+    ),
     tabs: {
       async query(q = {}) {
         return tabs.filter((t) => q.active == null || t.active === q.active).map((t) => ({ ...t }));
@@ -634,13 +591,13 @@ test('Firefox for Android private tabs work without chrome.windows, with popup t
         reloads.push(id);
       }
     }
-  };
-  const ctx = vm.createContext({ chrome, URL, console, setTimeout, clearTimeout, structuredClone });
-  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(withRuntime(read(file)), ctx);
-  const send = (msg, from) =>
-    new Promise((resolve) => {
-      if (listener({ scope: 'rt-accounts', ...msg }, from, resolve) !== true) resolve(undefined);
-    });
+  });
+  const env = createWorkerEnv({
+    scripts: ['post-model.js', 'account-broker.js'],
+    chrome,
+    indexedDB: false
+  });
+  const send = (msg, from) => env.send({ scope: 'rt-accounts', ...msg }, from);
   const popupView = { id: 'own', url: 'moz-extension://own/popup.html' };
   const popupTabNoOpener = {
     id: 'own',
@@ -655,7 +612,7 @@ test('Firefox for Android private tabs work without chrome.windows, with popup t
   };
   // 1. Popup opens before the private Reddit tab has reported: list sees firefox-private and asks tab 5 to report!
   const early = await send({ action: 'list' }, popupView);
-  await flush();
+  await flushMicrotasks();
   assert.equal(early.ok, true);
   assert.equal(early.private, true, 'detected firefox-private via active tab without chrome.windows');
   assert.equal(early.signedOut, false);
@@ -676,6 +633,7 @@ test('Firefox for Android private tabs work without chrome.windows, with popup t
   assert.equal(fromTab.private, true);
   assert.equal(fromTab.current, 't2_carol');
 });
+
 test('single-window mobile shim with win.incognito=false still respects active tab.incognito=true', async () => {
   const w = worker({
     privateJar: jarFor('carol'),
@@ -740,6 +698,7 @@ const menuHtml = (id, name) =>
   '"><faceplate-loader></faceplate-loader><ul class="w-100 p-0 m-0 list-none my-xs">' +
   viewProfile(name) +
   '<faceplate-tracker class="contents"><li><a href="/avatar">Edit Avatar</a></li></faceplate-tracker></ul><hr class="h-px w-100 bg-neutral-border-weak border-0"><ul class="w-100 p-0 m-0 list-none my-xs"><li><a href="/settings">Settings</a></li></ul></div>';
+
 async function page(
   t,
   {
@@ -753,23 +712,26 @@ async function page(
     list
   } = {}
 ) {
-  const dom = new JSDOM(
-    '<shreddit-app user-logged-in="' +
+  const {
+    win: W,
+    doc: d,
+    evalExt,
+    onCleanup
+  } = createPage(t, {
+    html:
+      '<shreddit-app user-logged-in="' +
       loggedIn +
       '" logged-in-user-id="' +
       owner +
       '"></shreddit-app>' +
       (menu ? menuHtml(menu, 'alice') : ''),
-    { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' }
-  );
-  const W = dom.window,
-    sent = [];
-  t.after(() => {
-    s?.destroy();
-    W.close();
+    url: 'https://www.reddit.com/r/pics/',
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+    },
+    scripts: ['account-switcher.js']
   });
-  W.__rtAccountSwitcherTest = true;
-  W.eval(withRuntime(read('account-switcher.js')));
+  const sent = [];
   const transport = async (message) => {
     sent.push(JSON.parse(JSON.stringify(message)));
     if (message.action === 'list')
@@ -783,15 +745,11 @@ async function page(
     return { ok: true };
   };
   const s = new W.RTAccountSwitcher.Switcher({ send: transport });
+  onCleanup(() => s.destroy());
   await s.ready;
-  await flush();
-  return { W, s, sent, d: W.document };
+  await flushMicrotasks();
+  return { W, s, sent, d, evalExt };
 }
-const rows = (d) =>
-  [...d.querySelectorAll('[data-rt-ui="account-row"]')].map(
-    (li) =>
-      li.querySelector('.text-body-2').textContent + '|' + li.querySelector('.text-caption-1').textContent
-  );
 
 const signedOutMenu = (id) =>
   '<div id="' +
@@ -812,8 +770,9 @@ const panelRows = (d) =>
 const entry = (d) => d.querySelector('[data-rt-ui="accounts"] a');
 const open = async (d) => {
   entry(d).click();
-  await flush();
+  await flushMicrotasks();
 };
+
 test('one Switch accounts row sits right after View Profile, built from Reddit’s own row', async (t) => {
   const { d, sent } = await page(t);
   assert.deepEqual(sent[0], { action: 'remember', owner: 't2_alice' });
@@ -835,18 +794,20 @@ test('one Switch accounts row sits right after View Profile, built from Reddit�
   assert.ok(entry(d).closest('.rt-account-row'), 'the whole row shares one hit target');
   assert.equal(d.querySelectorAll('[data-owner="t2_bob"]').length, 0, 'accounts stay in the submenu');
 });
+
 test('a lost list reply retries once and refreshes the account menu without navigation', async (t) => {
   let reads = 0;
   const { d, sent } = await page(t, {
     list: () => (++reads === 1 ? { ok: false, transient: true } : { ok: true, accounts: [alice, bob] })
   });
   await open(d);
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  await flush();
+  await tick(250);
+  await flushMicrotasks();
   assert.equal(reads, 2);
   assert.ok(panelRows(d).includes('u/bob|Switch to this account'));
   assert.equal(sent.filter((m) => ['switch', 'add', 'anonymous'].includes(m.action)).length, 0);
 });
+
 test('a failed list can be retried inside the same account menu', async (t) => {
   let available = false;
   const { d } = await page(t, {
@@ -857,39 +818,44 @@ test('a failed list can be retried inside the same account menu', async (t) => {
   assert.ok(panelRows(d).includes('Try again|Worker unavailable'));
   available = true;
   d.querySelector('[data-rt-ui="accounts-panel"] [data-rt-ui="account-row"] a').click();
-  await flush();
+  await flushMicrotasks();
   assert.ok(panelRows(d).includes('u/bob|Switch to this account'));
   d.querySelector('[aria-label="Back to menu"]').click();
   assert.ok(
     [...d.querySelector('#user-drawer-content').children].every((child) => child.style.display !== 'none')
   );
 });
+
 test('reattaching a menu reads the list before an explicit open and skips startup account writes', async (t) => {
-  const { window: W } = new JSDOM(
-    '<shreddit-app user-logged-in="true" logged-in-user-id="t2_alice"></shreddit-app>' +
+  const {
+    win: W,
+    doc,
+    onCleanup
+  } = createPage(t, {
+    html:
+      '<shreddit-app user-logged-in="true" logged-in-user-id="t2_alice"></shreddit-app>' +
       menuHtml('user-drawer-content', 'alice'),
-    { url: 'https://www.reddit.com/', runScripts: 'outside-only' }
-  );
-  W.__rtAccountSwitcherTest = true;
-  W.eval(withRuntime(read('account-switcher.js')));
-  const sent = [],
-    s = new W.RTAccountSwitcher.Switcher({
-      reconnected: true,
-      send: async (message) => {
-        sent.push(message.action);
-        return { ok: true, accounts: message.action === 'list' ? [] : [alice] };
-      }
-    });
-  t.after(() => {
-    s.destroy();
-    W.close();
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+    },
+    scripts: ['account-switcher.js']
   });
+  const sent = [];
+  const s = new W.RTAccountSwitcher.Switcher({
+    reconnected: true,
+    send: async (message) => {
+      sent.push(message.action);
+      return { ok: true, accounts: message.action === 'list' ? [] : [alice] };
+    }
+  });
+  onCleanup(() => s.destroy());
   await s.ready;
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent, ['list']);
-  await open(W.document);
+  await open(doc);
   assert.deepEqual(sent, ['list', 'save-current']);
 });
+
 test('the submenu replaces Reddit’s sections in place: current account checked, others, Browse signed out, Add account', async (t) => {
   const { d } = await page(t);
   await open(d);
@@ -922,7 +888,7 @@ test('the submenu replaces Reddit’s sections in place: current account checked
     'the row we came from is not repeated'
   );
   d.querySelector('[data-rt-ui="account-back"] button').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(d.querySelector('[data-rt-ui="accounts-panel"]'), null);
   assert.equal(
     [...menu.children].some((c) => c.style.display === 'none'),
@@ -931,7 +897,7 @@ test('the submenu replaces Reddit’s sections in place: current account checked
   );
   await open(d);
   d.dispatchEvent(new d.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await flush();
+  await flushMicrotasks();
   assert.equal(d.querySelector('[data-rt-ui="accounts-panel"]'), null, 'Escape goes back first');
   await open(d);
   d.body.insertAdjacentHTML('beforeend', '<button id="expand-user-drawer-button"></button>');
@@ -944,12 +910,13 @@ test('the submenu replaces Reddit’s sections in place: current account checked
     'reopening Reddit’s menu starts from its own view'
   );
 });
+
 test('on phones Switch accounts opens an Accounts sheet: accounts (current checked, sign out here), Anonymous browsing, Add account', async (t) => {
-  const { W, d, sent } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
-  W.eval(read('feed-sheet.js'));
+  const { W, d, sent, evalExt } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
+  evalExt('feed-sheet.js');
   W.matchMedia = (q) => ({ matches: /max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   await open(d);
-  await flush();
+  await flushMicrotasks();
   const sheet = d.querySelector('[data-rt-ui="feed-sheet"]');
   assert.ok(sheet, 'the Accounts sheet opens');
   assert.equal(
@@ -977,37 +944,38 @@ test('on phones Switch accounts opens an Accounts sheet: accounts (current check
   assert.equal(out.getAttribute('aria-label'), 'Sign out of u/alice here');
   assert.ok(out.querySelector('[data-rt-icon="logout"]'), 'Reddit’s Log Out door');
   out.click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(
     sent.some((m) => m.action === 'anonymous'),
     false,
     'signing out asks once more'
   );
   out.click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.find((m) => m.action === 'anonymous'),
     { action: 'anonymous', from: 't2_alice', username: 'alice', avatar: '' }
   );
   await open(d);
-  await flush();
-  const bob = [...d.querySelectorAll('.rt-fsheet-row')].find((r) => r.textContent.includes('u/bob'));
-  bob.click();
-  await flush();
+  await flushMicrotasks();
+  const bobRow = [...d.querySelectorAll('.rt-fsheet-row')].find((r) => r.textContent.includes('u/bob'));
+  bobRow.click();
+  await flushMicrotasks();
   assert.deepEqual(sent.at(-1), { action: 'switch', owner: 't2_bob', from: 't2_alice' });
   await open(d);
-  await flush();
+  await flushMicrotasks();
   const add = [...d.querySelectorAll('.rt-fsheet-row')].find((r) => r.textContent.includes('Add account'));
   add.click();
-  await flush();
+  await flushMicrotasks();
   assert.match(add.textContent, /Tap again/);
   add.click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.at(-1).action, 'add');
 });
+
 test('the phone account drawer opens above the native menu as a modal and returns focus on dismiss', async (t) => {
-  const { W, d } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
-  W.eval(read('feed-sheet.js'));
+  const { W, d, evalExt } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
+  evalExt('feed-sheet.js');
   W.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
   let modal;
   W.HTMLDialogElement.prototype.showModal = function () {
@@ -1027,9 +995,10 @@ test('the phone account drawer opens above the native menu as a modal and return
   assert.equal(d.querySelector('[data-rt-ui="feed-sheet"]'), null);
   assert.equal(d.activeElement, opener);
 });
+
 test('a late phone account list cannot reopen the sheet after Reddit removes the opener', async (t) => {
-  const { W, d, s } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
-  W.eval(read('feed-sheet.js'));
+  const { W, d, s, evalExt } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
+  evalExt('feed-sheet.js');
   W.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
   const menu = d.querySelector('#hui-user-drawer-bottom-sheet');
   let finish;
@@ -1040,9 +1009,10 @@ test('a late phone account list cannot reopen the sheet after Reddit removes the
   entry(d).click();
   menu.remove();
   finish({ ok: true, accounts: [] });
-  await flush();
+  await flushMicrotasks();
   assert.equal(d.querySelector('[data-rt-ui="feed-sheet"]'), null);
 });
+
 test('switching sends the current account; Browse signed out, Add account and expired accounts ask twice', async (t) => {
   const { d, sent } = await page(t, {
     accounts: [
@@ -1053,94 +1023,94 @@ test('switching sends the current account; Browse signed out, Add account and ex
   });
   await open(d);
   d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_bob"] a').click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent.at(-1), { action: 'switch', owner: 't2_bob', from: 't2_alice' });
   assert.equal(d.querySelector('[data-owner="t2_bob"] .text-caption-1').textContent, 'Switching…');
-  const count = (action) => sent.filter((m) => m.action === action).length,
-    rowNamed = (label) =>
-      [...d.querySelectorAll('[data-rt-ui="accounts-panel"] [data-rt-ui="account-row"]')]
-        .find((li) => li.querySelector('.text-body-2').textContent === label)
-        .querySelector('a');
-  const carol = d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_carol"] a'),
-    press = (el) =>
-      el.dispatchEvent(new d.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const count = (action) => sent.filter((m) => m.action === action).length;
+  const rowNamed = (label) =>
+    [...d.querySelectorAll('[data-rt-ui="accounts-panel"] [data-rt-ui="account-row"]')]
+      .find((li) => li.querySelector('.text-body-2').textContent === label)
+      .querySelector('a');
+  const carol = d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_carol"] a');
+  const press = (el) =>
+    el.dispatchEvent(new d.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   press(carol);
-  await flush();
+  await flushMicrotasks();
   assert.equal(count('add'), 0);
   assert.match(carol.querySelector('.text-caption-1').textContent, /again/);
   press(carol);
-  await flush();
+  await flushMicrotasks();
   assert.equal(count('add'), 1);
   rowNamed('Anonymous browsing').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(count('anonymous'), 0, 'first press only asks');
   rowNamed('Anonymous browsing').click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent.at(-1), { action: 'anonymous', from: 't2_alice', username: 'alice', avatar: '' });
   rowNamed('Add account').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(count('add'), 1);
   rowNamed('Add account').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(count('add'), 2);
   const before = sent.length;
   d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_alice"] a').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.length, before, 'the current account does nothing');
 });
+
 test('Add account never saves a name when the page’s account changes while Reddit answers', async (t) => {
-  const dom = new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>', {
-      url: 'https://www.reddit.com/',
-      runScripts: 'outside-only'
-    }),
-    W = dom.window,
-    sent = [];
-  t.after(() => W.close());
-  W.__rtAccountSwitcherTest = true;
-  W.fetch = async () => {
-    W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_alice');
-    return { ok: true, url: 'https://www.reddit.com/user/alice/' };
-  };
-  W.eval(withRuntime(read('account-switcher.js')));
+  const sent = [];
+  const { win: W, onCleanup } = createPage(t, {
+    html: '<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>',
+    beforeEval: (w, d) => {
+      w.__rtAccountSwitcherTest = true;
+      w.fetch = async () => {
+        d.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_alice');
+        return { ok: true, url: 'https://www.reddit.com/user/alice/' };
+      };
+    },
+    scripts: ['account-switcher.js']
+  });
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (m) => {
       sent.push(JSON.parse(JSON.stringify(m)));
       return m.action === 'remember' ? { ok: true, save: true } : { ok: true };
     }
   });
+  onCleanup(() => s.destroy());
   await s.ready;
-  await flush();
-  s.destroy();
+  await flushMicrotasks();
   assert.equal(
     sent.some((m) => m.action === 'save-current' && m.owner === 't2_bob'),
     false,
     'the name Reddit gave after the switch is never saved for the previous account'
   );
 });
+
 test('after signing in through Add account the page saves the new account under its own name', async (t) => {
-  const dom = new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>', {
-      url: 'https://www.reddit.com/',
-      runScripts: 'outside-only'
-    }),
-    W = dom.window,
-    sent = [];
-  t.after(() => W.close());
-  W.__rtAccountSwitcherTest = true;
-  W.fetch = async (url, options) => {
-    assert.equal(url, 'https://www.reddit.com/user/me/');
-    assert.equal(options.redirect, 'follow');
-    return { ok: true, url: 'https://www.reddit.com/user/bob/' };
-  };
-  W.eval(withRuntime(read('account-switcher.js')));
+  const sent = [];
+  const { win: W, onCleanup } = createPage(t, {
+    html: '<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>',
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+      w.fetch = async (url, options) => {
+        assert.equal(url, 'https://www.reddit.com/user/me/');
+        assert.equal(options.redirect, 'follow');
+        return { ok: true, url: 'https://www.reddit.com/user/bob/' };
+      };
+    },
+    scripts: ['account-switcher.js']
+  });
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (m) => {
       sent.push(JSON.parse(JSON.stringify(m)));
       return m.action === 'remember' ? { ok: true, save: true } : { ok: true };
     }
   });
+  onCleanup(() => s.destroy());
   await s.ready;
-  await flush();
-  s.destroy();
+  await flushMicrotasks();
   assert.deepEqual(sent[1], {
     action: 'save-current',
     owner: 't2_bob',
@@ -1148,13 +1118,14 @@ test('after signing in through Add account the page saves the new account under 
     avatar: ''
   });
 });
+
 test('a scripted click (not the person) never switches, and taps on rows never reach Reddit’s menu handlers', async (t) => {
   const { W, d, sent } = await page(t);
   await open(d);
   W.__rtAccountSwitcherTest = false;
   const before = sent.length;
   d.querySelector('[data-owner="t2_bob"] a').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.length, before);
   assert.equal(
     d.querySelector('[data-owner="t2_bob"] .text-caption-1').textContent,
@@ -1165,6 +1136,7 @@ test('a scripted click (not the person) never switches, and taps on rows never r
   d.querySelector('[data-owner="t2_bob"] a').dispatchEvent(new W.Event('pointerdown', { bubbles: true }));
   assert.equal(reached, 0, 'the phone sheet never sees the tap');
 });
+
 test('a tap on a phone acts on pointerup even when the sheet swallows the click, and the late click never acts twice', async (t) => {
   const { W, d, sent } = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
   const tap = (el, { x = 10, y = 10, dx = 0, type = 'touch' } = {}) => {
@@ -1177,14 +1149,14 @@ test('a tap on a phone acts on pointerup even when the sheet swallows the click,
     el.dispatchEvent(ev('pointerup', x + dx));
   };
   tap(entry(d));
-  await flush();
+  await flushMicrotasks();
   assert.ok(d.querySelector('[data-rt-ui="accounts-panel"]'), 'the tap opened the submenu without a click');
-  const bob = d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_bob"] a');
-  tap(bob);
-  await flush();
+  const bobLink = d.querySelector('[data-rt-ui="accounts-panel"] [data-owner="t2_bob"] a');
+  tap(bobLink);
+  await flushMicrotasks();
   assert.equal(sent.filter((m) => m.action === 'switch').length, 1);
-  bob.click();
-  await flush();
+  bobLink.click();
+  await flushMicrotasks();
   assert.equal(
     sent.filter((m) => m.action === 'switch').length,
     1,
@@ -1192,16 +1164,17 @@ test('a tap on a phone acts on pointerup even when the sheet swallows the click,
   );
   const add = [...d.querySelectorAll('[data-rt-ui="accounts-panel"] [data-rt-ui="account-row"] a')].at(-1);
   tap(add, { dx: 40 });
-  await flush();
+  await flushMicrotasks();
   assert.doesNotMatch(add.querySelector('.text-caption-1').textContent, /again/, 'a drag is not a tap');
   tap(add, { type: 'mouse' });
-  await flush();
+  await flushMicrotasks();
   assert.doesNotMatch(
     add.querySelector('.text-caption-1').textContent,
     /again/,
     'mouse input waits for its click'
   );
 });
+
 test('an unsaved account is saved when the menu first shows; Reddit re-renders never duplicate the row or lose the open submenu', async (t) => {
   const { d, sent, s } = await page(t, { accounts: [] });
   assert.deepEqual(
@@ -1210,14 +1183,14 @@ test('an unsaved account is saved when the menu first shows; Reddit re-renders n
   );
   d.querySelector('[data-rt-ui="accounts"]').remove();
   s.scan();
-  await flush();
+  await flushMicrotasks();
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.equal(d.querySelectorAll('[data-rt-ui="accounts"]').length, 1);
   await open(d);
   d.querySelector('[data-rt-ui="accounts-panel"]').remove();
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.equal(
     d.querySelectorAll('[data-rt-ui="accounts-panel"]').length,
     1,
@@ -1225,45 +1198,49 @@ test('an unsaved account is saved when the menu first shows; Reddit re-renders n
   );
   assert.equal(sent.filter((m) => m.action === 'list').length, 1, 'a re-render reuses the list just read');
 });
+
 test('a page whose signed-in state arrives late still reports it, and reports again when it changes', async (t) => {
-  const dom = new JSDOM('<div id="root"></div>', {
+  const {
+    win: W,
+    doc,
+    onCleanup
+  } = createPage(t, {
+    html: '<div id="root"></div>',
     url: 'https://www.reddit.com/r/pics/',
-    runScripts: 'outside-only'
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+    },
+    scripts: ['account-switcher.js']
   });
-  const W = dom.window,
-    sent = [];
-  W.__rtAccountSwitcherTest = true;
-  W.eval(withRuntime(read('account-switcher.js')));
+  const sent = [];
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (message) => {
       sent.push(message.action + ':' + (message.owner ?? ''));
       return { ok: true };
     }
   });
-  t.after(() => {
-    s.destroy();
-    W.close();
-  });
+  onCleanup(() => s.destroy());
   await s.ready;
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent, [], 'nothing to report before Reddit’s app element exists');
-  W.document.body.insertAdjacentHTML('beforeend', '<shreddit-app></shreddit-app>');
+  doc.body.insertAdjacentHTML('beforeend', '<shreddit-app></shreddit-app>');
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent, [], 'an incomplete shreddit-app header does not falsely report signed out');
-  const app = W.document.querySelector('shreddit-app');
+  const app = doc.querySelector('shreddit-app');
   app.setAttribute('user-logged-in', 'false');
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent, ['remember:'], 'signed out once Reddit reports user-logged-in=false');
   app.setAttribute('user-logged-in', 'true');
   app.setAttribute('logged-in-user-id', 't2_alice');
   s.scan();
-  await flush();
+  await flushMicrotasks();
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(sent, ['remember:', 'remember:t2_alice'], 'reported once Reddit says who is signed in');
 });
+
 test('a late SVG picture in Reddit’s account header reaches the saved account once', async (t) => {
   const { d, s, sent } = await page(t);
   d.body.insertAdjacentHTML(
@@ -1272,66 +1249,70 @@ test('a late SVG picture in Reddit’s account header reaches the saved account 
       alice.avatar +
       '"></image></svg></span></button>'
   );
-  await flush();
+  await flushMicrotasks();
   s.scan();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.filter((m) => m.action === 'update-avatar'),
     [{ action: 'update-avatar', owner: alice.owner, avatar: alice.avatar }]
   );
 });
+
 test('the phone sheet gets the same row; signed out it follows Log In when accounts are saved; a failed list says so', async (t) => {
   const phone = await page(t, { menu: 'hui-user-drawer-bottom-sheet' });
   assert.ok(phone.d.querySelector('#hui-user-drawer-bottom-sheet [data-rt-ui="accounts"]'));
   await open(phone.d);
   assert.equal(panelRows(phone.d).length, 5);
-  const dom = new JSDOM(
-      '<shreddit-app user-logged-in="false"></shreddit-app>' + signedOutMenu('user-drawer-content'),
-      { url: 'https://www.reddit.com/', runScripts: 'outside-only' }
-    ),
-    W = dom.window;
-  t.after(() => W.close());
-  W.__rtAccountSwitcherTest = true;
-  W.eval(withRuntime(read('account-switcher.js')));
-  const out = new W.RTAccountSwitcher.Switcher({
+
+  const signedOut = createPage(t, {
+    html: '<shreddit-app user-logged-in="false"></shreddit-app>' + signedOutMenu('user-drawer-content'),
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+    },
+    scripts: ['account-switcher.js']
+  });
+  const out = new signedOut.win.RTAccountSwitcher.Switcher({
     send: async (m) =>
       m.action === 'list'
         ? { ok: true, anonymous: true, accounts: [{ owner: 't2_alice', username: 'alice', avatar: '' }] }
         : { ok: true }
   });
+  signedOut.onCleanup(() => out.destroy());
   await out.ready;
-  await flush();
-  const row = W.document.querySelector('[data-rt-ui="accounts"]');
+  await flushMicrotasks();
+  const row = signedOut.doc.querySelector('[data-rt-ui="accounts"]');
   assert.equal(row.previousElementSibling.textContent.trim(), 'Log In / Sign Up');
   assert.equal(row.querySelector('.text-caption-1').textContent, 'Browsing anonymously');
   row.querySelector('a').click();
-  await flush();
-  assert.deepEqual(panelRows(W.document).slice(1, 3), [
+  await flushMicrotasks();
+  assert.deepEqual(panelRows(signedOut.doc).slice(1, 3), [
     'u/alice|Switch to this account',
     'Anonymous browsing|Signed out here'
   ]);
-  out.destroy();
-  const none = new JSDOM(
-    '<shreddit-app user-logged-in="false"></shreddit-app>' + signedOutMenu('user-drawer-content'),
-    { url: 'https://www.reddit.com/', runScripts: 'outside-only' }
-  ).window;
-  t.after(() => none.close());
-  none.__rtAccountSwitcherTest = true;
-  none.eval(withRuntime(read('account-switcher.js')));
-  const empty = new none.RTAccountSwitcher.Switcher({
+
+  const noAccounts = createPage(t, {
+    html: '<shreddit-app user-logged-in="false"></shreddit-app>' + signedOutMenu('user-drawer-content'),
+    beforeEval: (w) => {
+      w.__rtAccountSwitcherTest = true;
+    },
+    scripts: ['account-switcher.js']
+  });
+  const empty = new noAccounts.win.RTAccountSwitcher.Switcher({
     send: async (m) => (m.action === 'list' ? { ok: true, anonymous: false, accounts: [] } : { ok: true })
   });
+  noAccounts.onCleanup(() => empty.destroy());
   await empty.ready;
-  await flush();
+  await flushMicrotasks();
   assert.equal(
-    none.document.querySelector('[data-rt-ui="accounts"]'),
+    noAccounts.doc.querySelector('[data-rt-ui="accounts"]'),
     null,
     'nothing saved: only Reddit’s Log In'
   );
-  empty.destroy();
+
   const failed = await page(t, { list: () => ({ ok: false, error: 'Worker unavailable' }) });
   assert.equal(entry(failed.d).querySelector('.text-caption-1').textContent, 'Worker unavailable');
 });
+
 async function popupPage(
   t,
   {
@@ -1350,36 +1331,36 @@ async function popupPage(
     hideHome = false
   } = {}
 ) {
-  const dom = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), {
-      url: 'https://extension.test/popup.html',
-      runScripts: 'outside-only'
-    }),
-    W = dom.window,
-    sent = [];
-  t.after(() => W.close());
-  W.chrome = {
-    runtime: {
-      async sendMessage(m) {
-        sent.push(JSON.parse(JSON.stringify(m)));
-        if (m.scope !== 'rt-accounts') return { ok: true };
-        if (m.action === 'list') return fail ? { ok: false, error: fail } : { ok: true, accounts };
-        if (m.action === 'remove') {
-          accounts = accounts.filter((a) => a.owner !== m.owner);
-          return { ok: true, accounts };
-        }
-        if (m.action === 'save-permanent') {
-          accounts = accounts.map((a) => (a.owner === m.owner ? { ...a, private: false } : a));
-          return { ok: true, accounts };
-        }
-        return { ok: true };
+  const sent = [];
+  const chrome = createChromeMock({
+    sendMessage: async (m) => {
+      sent.push(m);
+      if (m.scope !== 'rt-accounts') return { ok: true };
+      if (m.action === 'list') return fail ? { ok: false, error: fail } : { ok: true, accounts };
+      if (m.action === 'remove') {
+        accounts = accounts.filter((a) => a.owner !== m.owner);
+        return { ok: true, accounts };
       }
+      if (m.action === 'save-permanent') {
+        accounts = accounts.map((a) => (a.owner === m.owner ? { ...a, private: false } : a));
+        return { ok: true, accounts };
+      }
+      return { ok: true };
     }
-  };
-  W.document.getElementById('panel-home').hidden = hideHome;
-  W.eval(read('popup-accounts.js'));
-  await flush();
-  return { W, d: W.document, sent };
+  });
+  const { win: W, doc: d } = createPage(t, {
+    html: readExt('popup.html'),
+    url: 'https://extension.test/popup.html',
+    beforeEval: (w, doc) => {
+      w.chrome = chrome;
+      doc.getElementById('panel-home').hidden = hideHome;
+    },
+    scripts: ['popup-accounts.js']
+  });
+  await flushMicrotasks();
+  return { W, d, sent };
 }
+
 const popupRows = (d) =>
   [...d.querySelectorAll('#account-list > li')].map(
     (li) =>
@@ -1389,6 +1370,7 @@ const popupRows = (d) =>
       '|' +
       [...li.querySelectorAll('button')].map((b) => b.textContent).join(',')
   );
+
 test('the popup Accounts card lists saved accounts with Switch, Sign in again and Remove, and Add account', async (t) => {
   const { d, sent } = await popupPage(t);
   assert.ok(d.querySelector('#panel-home #accounts-home'), 'on Home');
@@ -1403,33 +1385,35 @@ test('the popup Accounts card lists saved accounts with Switch, Sign in again an
     'https://styles.redditmedia.com/b.png'
   );
   d.querySelector('#account-list > li:nth-child(2) .account-switch').click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.find((m) => m.action === 'switch'),
     { scope: 'rt-accounts', action: 'switch', owner: 't2_bob' }
   );
   assert.match(d.querySelector('#accounts-status').textContent, /Reddit tabs reload/);
   d.querySelector('#account-list > li:nth-child(3) .account-switch').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.at(-1).action, 'add');
   d.querySelector('#add-account').click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.at(-1).action, 'add');
 });
+
 test('the popup waits to look up accounts until Home first opens', async (t) => {
   const { d, sent } = await popupPage(t, { hideHome: true }),
     home = d.getElementById('panel-home');
   assert.deepEqual(sent, []);
   home.hidden = false;
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.filter((m) => m.action === 'list').length, 1);
   assert.match(d.getElementById('account-list').textContent, /u\/alice/);
   home.hidden = true;
-  await flush();
+  await flushMicrotasks();
   home.hidden = false;
-  await flush();
+  await flushMicrotasks();
   assert.equal(sent.filter((m) => m.action === 'list').length, 1);
 });
+
 test('the popup offers Browse signed out (asks twice) and lets private-window logins be saved permanently with confirmation', async (t) => {
   const { d, sent } = await popupPage(t, {
     accounts: [
@@ -1449,7 +1433,7 @@ test('the popup offers Browse signed out (asks twice) and lets private-window lo
   assert.ok(saveBtn, 'current private-only account shows Save button');
   assert.equal(saveBtn.textContent, 'Save');
   saveBtn.click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(
     sent.some((m) => m.action === 'save-permanent'),
     false,
@@ -1457,7 +1441,7 @@ test('the popup offers Browse signed out (asks twice) and lets private-window lo
   );
   assert.equal(saveBtn.textContent, 'Save permanently?');
   saveBtn.click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.find((m) => m.action === 'save-permanent'),
     { scope: 'rt-accounts', action: 'save-permanent', owner: 't2_alice' }
@@ -1471,7 +1455,7 @@ test('the popup offers Browse signed out (asks twice) and lets private-window lo
   const button = d.querySelector('#browse-signed-out');
   assert.equal(button.textContent, 'Anonymous browsing');
   button.click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(
     sent.some((m) => m.action === 'anonymous'),
     false,
@@ -1479,12 +1463,13 @@ test('the popup offers Browse signed out (asks twice) and lets private-window lo
   );
   assert.equal(button.textContent, 'Sign out here?');
   button.click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.find((m) => m.action === 'anonymous'),
     { scope: 'rt-accounts', action: 'anonymous' }
   );
 });
+
 test('an unavailable account picture falls back to that account’s initial in the popup', async (t) => {
   const { W, d } = await popupPage(t);
   const row = d.querySelector('[data-owner="t2_bob"]');
@@ -1492,19 +1477,20 @@ test('an unavailable account picture falls back to that account’s initial in t
   assert.equal(row.querySelector('img'), null);
   assert.equal(row.querySelector('.account-avatar').textContent, 'b');
 });
+
 test('removing needs a second click, and a failed list is reported', async (t) => {
   const { d, sent } = await popupPage(t);
   const remove = d.querySelector('#account-list > li:nth-child(2) .account-remove');
   assert.equal(remove.getAttribute('aria-label'), 'Remove u/bob from this device');
   remove.click();
-  await flush();
+  await flushMicrotasks();
   assert.equal(
     sent.some((m) => m.action === 'remove'),
     false
   );
   assert.equal(remove.textContent, 'Remove?');
   remove.click();
-  await flush();
+  await flushMicrotasks();
   assert.deepEqual(
     sent.find((m) => m.action === 'remove'),
     { scope: 'rt-accounts', action: 'remove', owner: 't2_bob' }
@@ -1522,6 +1508,7 @@ test('removing needs a second click, and a failed list is reported', async (t) =
     /account menu/
   );
 });
+
 test('a tab still on the old account right after a switch cannot file the new session under the old account', async () => {
   const w = worker();
   await w.send({ action: 'save-current', ...alice });
@@ -1565,7 +1552,7 @@ test('opening a newly rendered account drawer does not clone its native avatar s
     '<fixture-account-avatar></fixture-account-avatar>'
   );
   d.body.insertAdjacentHTML('beforeend', html);
-  await flush();
+  await flushMicrotasks();
   assert.equal(avatars, 1, 'only the native portrait was constructed');
   assert.ok(d.querySelector('#user-drawer-content a[href="/user/alice/"] fixture-account-avatar'));
   assert.ok(entry(d).querySelector('[data-rt-icon="switchAccount"]'));

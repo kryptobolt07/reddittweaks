@@ -1,14 +1,16 @@
-const { withRuntime } = require('./helpers/runtime.cjs');
 // NSFW posts in Reddit's Recent Posts (docs/viewed-history-spec.md).
-const { test } = require('node:test'),
-  assert = require('node:assert/strict'),
-  fs = require('node:fs'),
-  vm = require('node:vm'),
-  { JSDOM } = require('jsdom'),
-  { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
-const read = (f) => fs.readFileSync('extension/' + f, 'utf8'),
-  tick = (ms = 15) => new Promise((r) => setTimeout(r, ms)),
-  ON = { historyNsfw: true, historyNsfwRecent: true };
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  createPage,
+  createChromeMock,
+  createWorkerEnv,
+  flushMicrotasks,
+  flushAnimationFrames,
+  tick
+} = require('./helpers/index.cjs');
+
+const ON = { historyNsfw: true, historyNsfwRecent: true };
 const native = (id) =>
   '<div class="mx-md"><a href="/r/A/comments/' +
   id +
@@ -39,6 +41,7 @@ const item = (id, viewedAt, extra = {}) => ({
   viewedAt,
   ...extra
 });
+
 function page(
   t,
   {
@@ -49,27 +52,26 @@ function page(
     settings = ON
   } = {}
 ) {
-  const dom = new JSDOM(
+  const sent = [];
+  const {
+    win: W,
+    doc: D,
+    onCleanup
+  } = createPage(t, {
+    html:
       '<shreddit-app user-logged-in="' +
-        Boolean(owner) +
-        '" logged-in-user-id="' +
-        owner +
-        '"></shreddit-app><aside>' +
-        widget(ids, user) +
-        '</aside>',
-      { url: 'https://www.reddit.com/', runScripts: 'outside-only', pretendToBeVisual: true }
-    ),
-    W = dom.window,
-    D = W.document,
-    sent = [];
-  t.after(() => {
-    r.destroy();
-    W.close();
+      Boolean(owner) +
+      '" logged-in-user-id="' +
+      owner +
+      '"></shreddit-app><aside>' +
+      widget(ids, user) +
+      '</aside>',
+    pretendToBeVisual: true,
+    beforeEval: (w) => {
+      w.__rtRecentPostsTest = true;
+    },
+    scripts: ['post-model.js', 'rt-core.js', 'recent-posts.js']
   });
-  W.__rtRecentPostsTest = true;
-  W.eval(read('post-model.js'));
-  W.eval(withRuntime(read('rt-core.js')));
-  W.eval(withRuntime(read('recent-posts.js')));
   const r = new W.RTRecentPosts.Recent({
     doc: D,
     send: async (m) => {
@@ -77,18 +79,20 @@ function page(
       return answer(m);
     }
   });
+  onCleanup(() => r.destroy());
   r.configure(settings);
-  const el = () => D.querySelector('recent-posts'),
-    list = () =>
-      [...el().querySelectorAll('[post-id],[data-rt-post-id]')]
-        .map(
-          (n) => (n.dataset.rtPostId ? '*' : '') + (n.dataset.rtPostId || n.getAttribute('post-id')).slice(3)
-        )
-        .join(' ');
+  const el = () => D.querySelector('recent-posts');
+  const list = () =>
+    [...el().querySelectorAll('[post-id],[data-rt-post-id]')]
+      .map(
+        (n) => (n.dataset.rtPostId ? '*' : '') + (n.dataset.rtPostId || n.getAttribute('post-id')).slice(3)
+      )
+      .join(' ');
   return { W, D, r, sent, el, list };
 }
+
 test('NSFW posts sit among Reddit’s by when they were opened; posts with no known time are older than this session and newer than the last', async (t) => {
-  const s = await page(t, {
+  const s = page(t, {
     answer: () => ({
       ok: true,
       since: 1000,
@@ -96,7 +100,7 @@ test('NSFW posts sit among Reddit’s by when they were opened; posts with no kn
       items: [item('n1', 6000), item('n2', 4000), item('n3', 2000), item('n4', 500)]
     })
   });
-  await tick(40);
+  await flushMicrotasks();
   assert.equal(s.list(), '*n1 a *n2 b *n3 c *n4');
   assert.deepEqual(
     s.sent.map((m) => [m.action, m.owner, [...m.ids].join(), m.count]),
@@ -110,8 +114,9 @@ test('NSFW posts sit among Reddit’s by when they were opened; posts with no kn
     'Reddit’s are untouched'
   );
 });
+
 test('a row is Reddit’s row: community, time, title, NSFW and counts, with text and addresses only ever set', async (t) => {
-  const s = await page(t, {
+  const s = page(t, {
     answer: () => ({
       ok: true,
       since: 0,
@@ -119,9 +124,9 @@ test('a row is Reddit’s row: community, time, title, NSFW and counts, with tex
       items: [item('n1', 1, { title: '<img src=x onerror=alert(1)>', subreddit: 'u_Some_one' })]
     })
   });
-  await tick(40);
-  const row = s.el().querySelector('[data-rt-ui="recent-post"]'),
-    links = [...row.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+  await flushMicrotasks();
+  const row = s.el().querySelector('[data-rt-ui="recent-post"]');
+  const links = [...row.querySelectorAll('a')].map((a) => a.getAttribute('href'));
   assert.deepEqual(links, ['/user/Some_one/', '/r/Alpha/comments/n1/x/']);
   assert.equal(row.querySelector('[data-rt-name]').textContent, 'u/Some_one');
   assert.equal(row.querySelector('h3').textContent, '<img src=x onerror=alert(1)>');
@@ -141,6 +146,7 @@ test('a row is Reddit’s row: community, time, title, NSFW and counts, with tex
   );
   assert.match(row.textContent, /upvote\s*·\s*comments/);
 });
+
 test('the community picture is the shared one, fetched once when it isn’t known, and a bad one is ignored', async (t) => {
   const run = async (icons) => {
     const s = page(t, {
@@ -149,7 +155,7 @@ test('the community picture is the shared one, fetched once when it isn’t know
     });
     s.W.RTCommunityIcons = icons;
     s.r.configure(ON);
-    await tick(40);
+    await flushMicrotasks();
     return s.el().querySelector('[data-rt-icon] img')?.getAttribute('src') ?? null;
   };
   const url = 'https://styles.redditmedia.com/x.png';
@@ -188,6 +194,7 @@ test('the community picture is the shared one, fetched once when it isn’t know
   );
   assert.equal(await run(undefined), null);
 });
+
 test('nothing for another account’s list, a signed-out page, an empty list or the choice off; nothing is asked then', async (t) => {
   const answer = () => ({ ok: true, items: [item('n1', 1)] });
   for (const [why, o] of Object.entries({
@@ -199,55 +206,57 @@ test('nothing for another account’s list, a signed-out page, an empty list or 
     noDiscovery: { settings: { ...ON, postDiscovery: false } }
   })) {
     const s = page(t, { answer, ...o });
-    await tick(25);
+    await flushMicrotasks();
     assert.equal(s.list().includes('*'), false, why);
     assert.equal(s.sent.length, 0, why);
   }
   const s = page(t, { answer });
-  await tick(30);
+  await flushMicrotasks();
   assert.match(s.list(), /\*n1/);
   s.r.configure({ historyNsfw: true });
   assert.equal(s.list(), 'a b c');
   assert.equal(s.el().querySelector('[data-rt-ui]'), null);
   s.r.configure(ON);
-  await tick(30);
+  await flushMicrotasks();
   assert.match(s.list(), /\*n1/);
   const gone = page(t, {
     answer: async () => {
-      await tick(2);
+      await flushMicrotasks(1);
       gone.D.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_next');
       return answer();
     }
   });
-  await tick(30);
+  await flushMicrotasks();
   assert.equal(gone.list(), 'a b c', 'the account changed meanwhile');
 });
+
 test('Reddit drawing its list again, or a post Reddit now lists itself, keeps one copy of each; an unchanged list is left alone', async (t) => {
   let rows = [item('n1', 9), item('n2', 8)];
   const s = page(t, { answer: () => ({ ok: true, since: 0, opened: {}, items: rows }) });
-  await tick(40);
+  await flushAnimationFrames(s.W);
   assert.equal(s.list(), '*n1 *n2 a b c');
   assert.equal(s.sent.length, 1, 'own rules do not re-trigger sync');
   const first = s.el().querySelector('[data-rt-ui]');
   s.r.sync();
-  await tick(40);
+  await flushAnimationFrames(s.W);
   assert.equal(s.el().querySelector('[data-rt-ui]'), first, 'not drawn again');
   assert.equal(s.sent.length, 2);
   rows = [item('n3', 10)];
   s.r.sync();
-  await tick(40);
+  await flushAnimationFrames(s.W);
   assert.equal(s.list(), '*n3 a b c');
   assert.equal(s.sent.length, 3, 'replacing own rows does not re-trigger sync');
   rows = [item('n1', 9), item('n2', 8)];
   s.el().querySelector('[slot=posts]').innerHTML = ['n1', 'a', 'b'].map(native).join('');
-  await tick(60);
+  await flushAnimationFrames(s.W);
   assert.equal(s.list(), '*n2 n1 a b');
   assert.equal(s.sent.length, 4);
   s.D.querySelector('aside').innerHTML = widget(['x', 'y']);
-  await tick(60);
+  await flushAnimationFrames(s.W);
   assert.equal(s.list(), '*n1 *n2 x y', 'a new page’s list');
   assert.equal(s.sent.length, 5);
 });
+
 test('Reddit’s Clear takes ours with it, once Reddit’s own list is empty; pressing anything else does not', async (t) => {
   const s = page(t, {
     answer: (m) =>
@@ -256,7 +265,7 @@ test('Reddit’s Clear takes ours with it, once Reddit’s own list is empty; pr
   const el = s.el();
   el.attachShadow({ mode: 'open' }).innerHTML =
     '<aside><button>Clear</button><slot name="posts"></slot></aside>';
-  await tick(40);
+  await flushMicrotasks();
   const cleared = () => s.sent.filter((m) => m.action === 'recent-cleared');
   el.querySelector('h3').dispatchEvent(new s.W.MouseEvent('click', { bubbles: true, composed: true }));
   assert.equal(s.r.clearing, null);
@@ -267,92 +276,48 @@ test('Reddit’s Clear takes ours with it, once Reddit’s own list is empty; pr
   assert.equal(cleared().length, 0, 'Reddit still lists them: not confirmed yet');
   assert.match(s.list(), /\*n1/);
   for (const row of [...el.querySelectorAll('.mx-md:not([data-rt-ui]),hr:not([data-rt-ui])')]) row.remove();
-  await tick(60);
+  await flushAnimationFrames(s.W);
   assert.deepEqual(
     cleared().map((m) => m.owner),
     ['t2_me']
   );
   assert.equal(el.querySelector('[data-rt-ui]'), null);
 });
+
 // ---- The worker ----
 function worker(settings = { historyLimit: 20, ...ON }) {
-  const values = { 'rt-settings-v1': settings },
-    sess = {};
-  let listener, changed;
-  const area = (o) => ({
-    get: async (k) => (k == null ? structuredClone(o) : { [k]: structuredClone(o[k]) }),
-    set: async (v) => {
-      Object.assign(o, structuredClone(v));
-    },
-    remove: async (k) => {
-      for (const x of [].concat(k)) delete o[x];
+  const chrome = createChromeMock({
+    local: { 'rt-settings-v1': settings },
+    session: {}
+  });
+  const env = createWorkerEnv({
+    scripts: ['post-model.js', 'viewed-store.js', 'viewed-broker.js'],
+    chrome,
+    globals: {
+      RTRemovalBroker: { verify: async () => ({ owner: 't2_me', username: 'Me' }) }
     }
   });
-  const chrome = {
-    runtime: {
-      id: 'own',
-      getURL: (p) => 'chrome-extension://own/' + p,
-      onMessage: {
-        addListener(fn) {
-          listener = fn;
-        }
-      }
-    },
-    storage: {
-      local: area(values),
-      session: area(sess),
-      onChanged: {
-        addListener(fn) {
-          changed = fn;
-        }
-      }
-    }
-  };
-  const clock = { now: 1800000000000 },
-    ctx = vm.createContext({
-      chrome,
-      indexedDB: new IDBFactory(),
-      IDBKeyRange,
-      Date: class extends Date {
-        static now() {
-          return clock.now;
-        }
-      },
-      console,
-      setTimeout,
-      clearTimeout,
-      URL,
-      structuredClone,
-      RTRemovalBroker: { verify: async () => ({ owner: 't2_me', username: 'Me' }) }
-    });
-  for (const f of ['post-model.js', 'viewed-store.js', 'viewed-broker.js'])
-    vm.runInContext(withRuntime(read(f)), ctx);
-  const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/' },
-    popup = { id: 'own', frameId: 0, url: 'chrome-extension://own/popup.html' };
+  const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/' };
+  const popup = { id: 'own', frameId: 0, url: 'chrome-extension://own/popup.html' };
   const send = (m, from = reddit) =>
-    new Promise((r) =>
-      listener({ scope: 'rt-viewed', owner: 't2_me', username: 'Me', ...m }, from, (v) =>
-        r(JSON.parse(JSON.stringify(v)))
-      )
-    );
+    env.send({ scope: 'rt-viewed', owner: 't2_me', username: 'Me', ...m }, from);
   return {
     send,
     popup,
-    values,
-    sess,
-    clock,
+    values: chrome.storage.local.data,
+    sess: chrome.storage.session.data,
+    clock: env.clock,
     set: async (next) => {
-      const oldValue = values['rt-settings-v1'];
-      values['rt-settings-v1'] = next;
-      await changed({ 'rt-settings-v1': { oldValue, newValue: next } }, 'local');
-      await tick(10);
+      await chrome.storage.local.set({ 'rt-settings-v1': next });
+      await flushMicrotasks();
     },
     open: async (id, over18) => {
-      clock.now += 1000;
+      env.clock.advance(1000);
       return send({ action: 'record', item: { ...item(id, 0), over18 } });
     }
   };
 }
+
 test('at Reddit’s 20 only NSFW posts are stored; the others leave an ID and a time, in this session only', async () => {
   const w = worker();
   await w.open('n1', true);
@@ -381,10 +346,11 @@ test('at Reddit’s 20 only NSFW posts are stored; the others leave an ID and a 
   );
   assert.equal((await w.send({ action: 'recent', owner: 'nope' })).ok, false);
 });
+
 test('Clear hides what was opened before it, and History keeps it', async () => {
   const w = worker();
   await w.open('n1', true);
-  w.clock.now += 10;
+  w.clock.advance(10);
   await w.send({ action: 'recent-cleared' });
   assert.deepEqual((await w.send({ action: 'recent', ids: [] })).items.length, 0);
   await w.open('n2', true);
@@ -397,12 +363,13 @@ test('Clear hides what was opened before it, and History keeps it', async () => 
     ['n2', 'n1']
   );
 });
+
 test('History and Recent Posts are separate choices over the same kept posts', async () => {
   const w = worker({ historyLimit: 100, ...ON });
   await w.open('n1', true);
   await w.open('s1', false);
-  const history = async () => (await w.send({ action: 'load' })).items.map((i) => i.id),
-    recent = async () => (await w.send({ action: 'recent', ids: [] })).items.map((i) => i.id);
+  const history = async () => (await w.send({ action: 'load' })).items.map((i) => i.id);
+  const recent = async () => (await w.send({ action: 'recent', ids: [] })).items.map((i) => i.id);
   assert.deepEqual([await history(), await recent()], [['s1', 'n1'], ['n1']]);
   await w.set({ historyLimit: 100, ...ON, historyNsfwTab: false });
   assert.deepEqual([await history(), await recent()], [['s1'], ['n1']]);
@@ -411,6 +378,7 @@ test('History and Recent Posts are separate choices over the same kept posts', a
   await w.set({ historyLimit: 20, ...ON, historyNsfwTab: false });
   assert.deepEqual([await history(), await recent()], [[], ['n1']]);
 });
+
 test('turning it off, or deleting viewed posts in Data, removes what was kept only for Recent Posts', async () => {
   const w = worker();
   await w.open('s1', false);

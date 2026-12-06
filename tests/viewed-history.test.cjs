@@ -1,15 +1,15 @@
-const { withRuntime } = require('./helpers/runtime.cjs');
 // Viewed-posts History beyond Reddit's 20 (spec docs/viewed-history-spec.md): store, worker broker and page recorder.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  vm = require('node:vm');
-const { IDBFactory, IDBKeyRange, IDBCursor, IDBIndex, IDBObjectStore } = require('fake-indexeddb');
-const { JSDOM } = require('jsdom');
-const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
-};
+const { IDBCursor, IDBIndex, IDBObjectStore } = require('fake-indexeddb');
+const {
+  createPage,
+  createChromeMock,
+  createWorkerEnv,
+  flushMicrotasks,
+  tick
+} = require('./helpers/index.cjs');
+
 const item = (id, extra = {}) => ({
   fullname: 't3_' + id,
   id,
@@ -26,22 +26,12 @@ const item = (id, extra = {}) => ({
   ...extra
 });
 
-function storeContext(clock = { now: 1800000000000 }) {
-  const ctx = vm.createContext({
-    indexedDB: new IDBFactory(),
-    IDBKeyRange,
-    URL,
-    Date: class extends Date {
-      static now() {
-        return clock.now;
-      }
-    },
-    console,
-    setTimeout,
-    clearTimeout
+function storeContext(clockNow = 1800000000000) {
+  const { ctx, clock, indexedDB } = createWorkerEnv({
+    scripts: ['post-model.js', 'viewed-store.js'],
+    clockNow
   });
-  for (const file of ['post-model.js', 'viewed-store.js']) vm.runInContext(withRuntime(read(file)), ctx);
-  return { ctx, clock, store: ctx.RTViewedStore.create({ indexedDB: ctx.indexedDB, now: () => clock.now }) };
+  return { ctx, clock, store: ctx.RTViewedStore.create({ indexedDB, now: () => clock.now }) };
 }
 
 test('extended History pages filtered records across equal timestamps without repeating native recent items', async () => {
@@ -73,7 +63,7 @@ test('the store keeps viewed posts newest first per account, moving a re-viewed 
     me = { owner: 't2_self', username: 'Example' };
   for (const id of ['a1', 'b2', 'c3']) {
     await store.record({ ...me, item: item(id), limit: 0 });
-    clock.now += 1000;
+    clock.advance(1000);
   }
   await store.record({ ...me, item: item('a1'), limit: 0 });
   assert.deepEqual(
@@ -118,6 +108,7 @@ test('Recent Posts indexes older genuine NSFW views by owner during upgrade', as
   assert.equal((await store.recent({ owner, after: 10 })).items.length, 0);
   assert.equal((await store.load({ owner })).length, 3);
 });
+
 test('the store rejects malformed items and bounds their text', async () => {
   const { store } = storeContext(),
     me = { owner: 't2_self', username: 'Example' };
@@ -142,7 +133,7 @@ test('a limit keeps only the newest views; no limit keeps all; trimming and clea
   for (let i = 0; i < 8; i++) {
     await store.record({ ...me, item: item('p' + i), limit: 5 });
     await store.record({ ...them, item: item('q' + i), limit: 0 });
-    clock.now += 1000;
+    clock.advance(1000);
   }
   assert.deepEqual(
     Array.from(await store.load({ ...me, limit: 0 }), (i) => i.id),
@@ -165,13 +156,13 @@ test('recording at the History limit skips retained rows and deletes only the ov
   const { store, clock } = storeContext(),
     owner = 't2_self';
   for (let i = 0; i < 100; i++) {
-    clock.now++;
+    clock.advance(1);
     await store.record({ owner, item: item('p' + i), limit: 0 });
   }
   const advance = t.mock.method(IDBCursor.prototype, 'advance'),
     next = t.mock.method(IDBCursor.prototype, 'continue'),
     values = t.mock.method(IDBIndex.prototype, 'openCursor');
-  clock.now++;
+  clock.advance(1);
   await store.record({ owner, item: item('extra'), limit: 100 });
   assert.equal(advance.mock.callCount(), 1);
   assert.equal(advance.mock.calls[0].arguments[0], 100);
@@ -184,77 +175,33 @@ test('recording at the History limit skips retained rows and deletes only the ov
 });
 
 function brokerContext({ limit = 1000, me = { owner: 't2_self', username: 'Example' } } = {}) {
-  const values = { 'rt-settings-v1': { historyLimit: limit } };
-  let listener,
-    changed,
-    identity = me;
-  const chrome = {
-    runtime: {
+  let identity = me;
+  const chrome = createChromeMock({
+    local: { 'rt-settings-v1': { historyLimit: limit } }
+  });
+  const env = createWorkerEnv({
+    scripts: ['post-model.js', 'viewed-store.js', 'viewed-broker.js'],
+    chrome,
+    defaultSender: {
       id: 'own',
-      getURL: (p) => 'chrome-extension://own/' + p,
-      onMessage: {
-        addListener(fn) {
-          listener = fn;
-        }
-      }
+      frameId: 0,
+      tab: { id: 1 },
+      url: 'https://www.reddit.com/r/Alpha/comments/a1/x/'
     },
-    storage: {
-      local: {
-        async get(k) {
-          return { [k]: structuredClone(values[k]) };
-        }
-      },
-      onChanged: {
-        addListener(fn) {
-          changed = fn;
-        }
-      }
-    }
-  };
-  const clock = { now: 1800000000000 },
-    ctx = vm.createContext({
-      chrome,
-      indexedDB: new IDBFactory(),
-      IDBKeyRange,
-      Date: class extends Date {
-        static now() {
-          return clock.now;
-        }
-      },
-      console,
-      setTimeout,
-      clearTimeout,
-      URL,
+    globals: {
       RTRemovalBroker: {
         verify: async (sender, username) =>
           identity && identity.username.toLowerCase() === String(username).toLowerCase() ? identity : null
       }
-    });
-  for (const file of ['post-model.js', 'viewed-store.js', 'viewed-broker.js'])
-    vm.runInContext(withRuntime(read(file)), ctx);
-  const sender = {
-    id: 'own',
-    frameId: 0,
-    tab: { id: 1 },
-    url: 'https://www.reddit.com/r/Alpha/comments/a1/x/'
-  };
-  const send = (message, from = sender) =>
-    new Promise((resolve) => {
-      if (
-        listener({ scope: 'rt-viewed', owner: 't2_self', username: 'Example', ...message }, from, resolve) !==
-        true
-      )
-        resolve(undefined);
-    });
-  async function setSettings(newValue) {
-    const oldValue = values['rt-settings-v1'];
-    values['rt-settings-v1'] = newValue;
-    await changed({ 'rt-settings-v1': { oldValue, newValue } }, 'local');
-  }
+    }
+  });
+  const send = (message, from) =>
+    env.send({ scope: 'rt-viewed', owner: 't2_self', username: 'Example', ...message }, from);
+  const setSettings = (newValue) => chrome.storage.local.set({ 'rt-settings-v1': newValue });
   return {
     send,
-    values,
-    clock,
+    values: chrome.storage.local.data,
+    clock: env.clock,
     setMe: (v) => (identity = v),
     setSettings,
     setLimit: (next) => setSettings({ historyLimit: next })
@@ -276,7 +223,7 @@ test('unrelated settings changes neither trim an extended History nor clear when
 test('the worker records from Reddit pages by account ID and loads only for the verified signed-in account, above Reddit’s 20', async () => {
   const b = brokerContext();
   assert.equal((await b.send({ action: 'record', item: item('a1') })).ok, true);
-  b.clock.now += 10;
+  b.clock.advance(10);
   await b.send({ action: 'record', item: item('b2') });
   const loaded = await b.send({ action: 'load' });
   assert.equal(loaded.ok, true);
@@ -331,7 +278,7 @@ test('choosing Reddit’s 20 deletes recorded history; lowering the limit trims 
   const b = brokerContext({ limit: 0 });
   for (let i = 0; i < 105; i++) {
     await b.send({ action: 'record', item: item('p' + i) });
-    b.clock.now += 10;
+    b.clock.advance(10);
   }
   await b.setLimit(100);
   b.values['rt-settings-v1'] = { historyLimit: 0 };
@@ -359,25 +306,21 @@ function page(
 ) {
   const post =
     '<shreddit-post id="t3_abc123" post-title="A viewed post" subreddit-name="Alpha" author="Writer" created-timestamp="2026-11-10T10:00:00Z" permalink="/r/Alpha/comments/abc123/a_viewed_post/" post-type="image" score="42" comment-count="7" nsfw></shreddit-post>';
-  const dom = new JSDOM(
+  const { win: W, onCleanup } = createPage(t, {
+    html:
       (identity
         ? '<shreddit-app user-logged-in="true" logged-in-user-id="' + identity.owner + '"></shreddit-app>'
         : '<shreddit-app user-logged-in="false"></shreddit-app>') +
-        '<main>' +
-        (html ??
-          post +
-            '<shreddit-feed><shreddit-post id="t3_feed1" post-title="Other" subreddit-name="Beta" author="X" created-timestamp="2026-11-10T10:00:00Z" permalink="/r/Beta/comments/feed1/other/"></shreddit-post></shreddit-feed>') +
-        '</main>',
-      { url, runScripts: 'outside-only', pretendToBeVisual: true }
-    ),
-    W = dom.window,
-    sent = [];
-  t.after(() => {
-    r?.destroy();
-    W.close();
+      '<main>' +
+      (html ??
+        post +
+          '<shreddit-feed><shreddit-post id="t3_feed1" post-title="Other" subreddit-name="Beta" author="X" created-timestamp="2026-11-10T10:00:00Z" permalink="/r/Beta/comments/feed1/other/"></shreddit-post></shreddit-feed>') +
+      '</main>',
+    url,
+    pretendToBeVisual: true,
+    scripts: ['post-model.js', 'viewed-history.js']
   });
-  W.eval(read('post-model.js'));
-  W.eval(withRuntime(read('viewed-history.js')));
+  const sent = [];
   let settings = { historyLimit: limit };
   const r = new W.RTViewedHistory.Recorder({
     readSettings: async () => settings,
@@ -387,14 +330,16 @@ function page(
     },
     observe: false
   });
+  onCleanup(() => r.destroy());
   return { W, r, sent, setSettings: (v) => (settings = v) };
 }
+
 test('opening a post records it once with its title, community and facts; feed cards are not views', async (t) => {
   const s = page(t);
   await s.r.ready;
   await s.r.scan();
   await s.r.scan();
-  await flush();
+  await flushMicrotasks();
   assert.equal(s.sent.length, 1);
   const m = s.sent[0];
   assert.equal(m.action, 'record');
@@ -424,6 +369,7 @@ test('opening a post records it once with its title, community and facts; feed c
   );
   assert.equal(m.item.permalink, '/r/Alpha/comments/abc123/a_viewed_post/');
 });
+
 test('a client-side navigation to another post records that post; returning later records it again', async (t) => {
   const s = page(t);
   await s.r.ready;
@@ -444,6 +390,7 @@ test('a client-side navigation to another post records that post; returning late
     ['t3_abc123', 't3_feed1', 't3_abc123']
   );
 });
+
 test('nothing is recorded at Reddit’s 20, when signed out, or off a post page', async (t) => {
   const off = page(t, { limit: 20 });
   await off.r.ready;
@@ -464,59 +411,54 @@ test('nothing is recorded at Reddit’s 20, when signed out, or off a post page'
   await later.r.scan();
   assert.equal(later.sent.length, 1, 'turning it on records the open post');
 });
-test('settings accept only the offered History limits, defaulting to Reddit’s 20', () => {
-  const dom = new JSDOM('', { runScripts: 'outside-only' });
-  dom.window.eval(read('post-model.js'));
-  const N = dom.window.RTPostModel.normalizeSettings;
+
+test('settings accept only the offered History limits, defaulting to Reddit’s 20', (t) => {
+  const { win } = createPage(t, { scripts: ['post-model.js'] });
+  const N = win.RTPostModel.normalizeSettings;
   assert.equal(N({}).historyLimit, 20);
   for (const v of [100, 500, 1000, 5000, 0]) assert.equal(N({ historyLimit: v }).historyLimit, v);
   for (const v of [7, '1000', -1, null, 1e9]) assert.equal(N({ historyLimit: v }).historyLimit, 20);
-  dom.window.close();
 });
+
 test('the recorder reads settings from the worker (pages cannot read extension storage) and follows pushed changes', async (t) => {
-  const dom = new JSDOM(
-      '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main></main>',
-      { url: 'https://www.reddit.com/r/Alpha/', runScripts: 'outside-only' }
-    ),
-    W = dom.window;
-  t.after(() => W.close());
   const asked = [];
-  let push;
-  W.chrome = {
-    runtime: {
-      id: 'own',
-      async sendMessage(m) {
-        asked.push(m);
-        return { ok: true, settings: { historyLimit: 500 } };
-      },
-      onMessage: {
-        addListener(fn) {
-          push = fn;
-        },
-        removeListener() {}
-      }
+  const chrome = createChromeMock({
+    id: 'own',
+    sendMessage: async (m) => {
+      asked.push(m);
+      return { ok: true, settings: { historyLimit: 500 } };
     },
-    storage: {
-      local: {
-        get() {
-          throw Error('Access to storage is not allowed from this context.');
-        }
+    local: {
+      get() {
+        throw Error('Access to storage is not allowed from this context.');
       }
     }
-  };
-  W.eval(read('post-model.js'));
-  W.eval(withRuntime(read('viewed-history.js')));
+  });
+  const { win: W, onCleanup } = createPage(t, {
+    html: '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main></main>',
+    url: 'https://www.reddit.com/r/Alpha/',
+    beforeEval: (w) => {
+      w.chrome = chrome;
+    },
+    scripts: ['post-model.js', 'viewed-history.js']
+  });
   const r = new W.RTViewedHistory.Recorder({ observe: true, send: async () => ({ ok: true }) });
-  t.after(() => r.destroy());
+  onCleanup(() => r.destroy());
   await r.ready;
   assert.deepEqual(
     { scope: asked[0].scope, action: asked[0].action },
     { scope: 'rt-posts', action: 'get-settings' }
   );
   assert.equal(r.limit, 500);
-  push({ scope: 'rt-posts', action: 'settings-changed', settings: { historyLimit: 20 } }, { id: 'own' });
+  await chrome.runtime.onMessage.dispatch(
+    { scope: 'rt-posts', action: 'settings-changed', settings: { historyLimit: 20 } },
+    { id: 'own' }
+  );
   assert.equal(r.limit, 20);
-  push({ scope: 'rt-posts', action: 'settings-changed', settings: { historyLimit: 0 } }, { id: 'evil' });
+  await chrome.runtime.onMessage.dispatch(
+    { scope: 'rt-posts', action: 'settings-changed', settings: { historyLimit: 0 } },
+    { id: 'evil' }
+  );
   assert.equal(r.limit, 20, 'only this extension');
 });
 
@@ -530,6 +472,7 @@ test('re-enabling History on the same post after clearing the default records it
   await s.r.scan();
   assert.equal(s.sent.length, 2);
 });
+
 test('switching accounts on the same post records the visit for the new account', async (t) => {
   const s = page(t);
   await s.r.ready;
@@ -541,6 +484,7 @@ test('switching accounts on the same post records the visit for the new account'
     ['t2_self', 't2_other']
   );
 });
+
 test('a rejected History write does not permanently mark the visit recorded and discovery off records nothing', async (t) => {
   const s = page(t);
   s.r.send = async () => ({ ok: false, error: 'Temporary failure' });
@@ -572,6 +516,7 @@ test('seeded native recent History survives when Reddit stops listing it and doe
   rows = await s.store.load({ owner: 't2_self', limit: 100 });
   assert.equal(rows.length, 3);
 });
+
 test('the broker seeds recent History only for the verified account and active extended History', async () => {
   const b = brokerContext();
   assert.equal((await b.send({ action: 'seed', items: [item('old1')] })).ok, true);
@@ -581,6 +526,7 @@ test('the broker seeds recent History only for the verified account and active e
   const off = brokerContext({ limit: 20 });
   assert.equal((await off.send({ action: 'seed', items: [item('old1')] })).recorded, false);
 });
+
 test('returning to the same post after a non-post route is a new visit', async (t) => {
   const s = page(t);
   await s.r.ready;
@@ -593,45 +539,54 @@ test('returning to the same post after a non-post route is a new visit', async (
 });
 
 test('SPA hydration and a quick profile-link navigation record the visible post without a reload', async (t) => {
-  const dom = new JSDOM(
-      '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main><shreddit-post id="t3_abc123" post-title="SPA post" subreddit-name="Alpha" author="Writer" permalink="/r/Alpha/comments/abc123/title/"></shreddit-post><a href="/user/Example/">Profile</a></main>',
-      { url: 'https://www.reddit.com/r/Alpha/comments/abc123/title/', runScripts: 'outside-only' }
-    ),
-    W = dom.window;
-  t.after(() => W.close());
-  W.chrome = { runtime: { onMessage: { addListener() {}, removeListener() {} } } };
-  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(withRuntime(read(file)));
-  const sent = [],
-    r = new W.RTViewedHistory.Recorder({
-      readSettings: async () => ({ historyLimit: 100 }),
-      send: async (m) => {
-        sent.push(m);
-        return { ok: true, recorded: true };
-      }
-    });
-  t.after(() => r.destroy());
+  const {
+    win: W,
+    doc,
+    onCleanup
+  } = createPage(t, {
+    html: '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main><shreddit-post id="t3_abc123" post-title="SPA post" subreddit-name="Alpha" author="Writer" permalink="/r/Alpha/comments/abc123/title/"></shreddit-post><a href="/user/Example/">Profile</a></main>',
+    url: 'https://www.reddit.com/r/Alpha/comments/abc123/title/',
+    beforeEval: (w) => {
+      w.chrome = createChromeMock();
+    },
+    scripts: ['post-model.js', 'viewed-history.js']
+  });
+  const sent = [];
+  const r = new W.RTViewedHistory.Recorder({
+    readSettings: async () => ({ historyLimit: 100 }),
+    send: async (m) => {
+      sent.push(m);
+      return { ok: true, recorded: true };
+    }
+  });
+  onCleanup(() => r.destroy());
   await r.ready;
-  const card = W.document.querySelector('shreddit-post');
+  const card = doc.querySelector('shreddit-post');
   card.setAttribute('created-timestamp', '2026-11-10T10:00:00Z');
-  W.document.addEventListener('click', (e) => {
+  doc.addEventListener('click', (e) => {
     e.preventDefault();
     W.history.pushState({}, '', '/user/Example/');
     card.remove();
   });
-  W.document.querySelector('a').click();
-  await flush();
+  doc.querySelector('a').click();
+  await flushMicrotasks();
   assert.equal(sent.length, 1, 'capture records the current post before SPA replaces it');
   assert.equal(sent[0].item.id, 'abc123');
 });
+
 test('native attribute hydration alone wakes the recorder and failures have bounded retries', async (t) => {
-  const dom = new JSDOM(
-      '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main><shreddit-post id="t3_abc123" post-title="SPA post" subreddit-name="Alpha" author="Writer" permalink="/r/Alpha/comments/abc123/title/"></shreddit-post></main>',
-      { url: 'https://www.reddit.com/r/Alpha/comments/abc123/title/', runScripts: 'outside-only' }
-    ),
-    W = dom.window;
-  t.after(() => W.close());
-  W.chrome = { runtime: { onMessage: { addListener() {}, removeListener() {} } } };
-  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(withRuntime(read(file)));
+  const {
+    win: W,
+    doc,
+    onCleanup
+  } = createPage(t, {
+    html: '<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><main><shreddit-post id="t3_abc123" post-title="SPA post" subreddit-name="Alpha" author="Writer" permalink="/r/Alpha/comments/abc123/title/"></shreddit-post></main>',
+    url: 'https://www.reddit.com/r/Alpha/comments/abc123/title/',
+    beforeEval: (w) => {
+      w.chrome = createChromeMock();
+    },
+    scripts: ['post-model.js', 'viewed-history.js']
+  });
   let reads = 0;
   const r = new W.RTViewedHistory.Recorder({
     readSettings: async () => ({ historyLimit: 100 }),
@@ -641,14 +596,14 @@ test('native attribute hydration alone wakes the recorder and failures have boun
       return { ok: false };
     }
   });
-  t.after(() => r.destroy());
+  onCleanup(() => r.destroy());
   await r.ready;
-  await new Promise((res) => setTimeout(res, 10));
+  await tick(10);
   assert.equal(reads, 0);
-  W.document.querySelector('shreddit-post').setAttribute('created-timestamp', '2026-11-10T10:00:00Z');
-  for (let i = 0; i < 100 && reads < 3; i++) await new Promise((res) => setTimeout(res, 5));
+  doc.querySelector('shreddit-post').setAttribute('created-timestamp', '2026-11-10T10:00:00Z');
+  for (let i = 0; i < 100 && reads < 3; i++) await tick(5);
   assert.equal(reads, 3);
-  await new Promise((res) => setTimeout(res, 10));
+  await tick(10);
   assert.equal(reads, 3);
 });
 
@@ -657,7 +612,7 @@ test('NSFW posts are kept only while that choice is on, also at Reddit’s 20, a
   const b = brokerContext({ limit: 20 });
   await b.setSettings({ historyLimit: 20, historyNsfw: true });
   assert.equal((await b.send({ action: 'record', item: item('n1', { over18: true }) })).recorded, true);
-  b.clock.now += 10;
+  b.clock.advance(10);
   assert.equal(
     (await b.send({ action: 'record', item: item('s1') })).recorded,
     false,
@@ -671,12 +626,13 @@ test('NSFW posts are kept only while that choice is on, also at Reddit’s 20, a
   assert.deepEqual(await ids(b), ['s2'], 'off deletes the NSFW ones only');
   assert.equal((await b.send({ action: 'record', item: item('n2', { over18: true }) })).recorded, false);
   await b.setSettings({ historyLimit: 100, historyNsfw: true });
-  b.clock.now += 10;
+  b.clock.advance(10);
   await b.send({ action: 'record', item: item('n3', { over18: true }) });
   await b.setSettings({ historyLimit: 20, historyNsfw: true });
   await b.setSettings({ historyLimit: 0, historyNsfw: true });
   assert.deepEqual(await ids(b), ['n3'], 'back to 20 keeps NSFW posts while chosen');
 });
+
 test('only the popup counts and clears History, per account', async () => {
   const b = brokerContext(),
     popup = { id: 'own', frameId: 0, url: 'chrome-extension://own/popup.html' };
@@ -692,6 +648,7 @@ test('only the popup counts and clears History, per account', async () => {
   await b.send({ action: 'clear', owner: undefined }, popup);
   assert.deepEqual({ ...(await b.send({ action: 'stats' }, popup)).accounts }, {});
 });
+
 test('the recorder sends only NSFW posts at Reddit’s 20, and none of them when they are not kept', async (t) => {
   const only = page(t);
   await only.r.ready;
@@ -711,9 +668,9 @@ test('the recorder sends only NSFW posts at Reddit’s 20, and none of them when
   await plain.r.scan();
   assert.equal(plain.sent.length, 0);
 });
+
 test('a longer History from before the NSFW choice keeps NSFW posts; the default does not', () => {
-  const ctx = vm.createContext({ URL });
-  vm.runInContext(read('post-model.js'), ctx);
+  const { ctx } = createWorkerEnv({ scripts: ['post-model.js'], indexedDB: false });
   const N = ctx.RTPostModel.normalizeSettings;
   assert.equal(N({}).historyNsfw, false);
   assert.equal(N({ historyLimit: 20 }).historyNsfw, false);
