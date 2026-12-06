@@ -13,6 +13,8 @@
     "package:firefox": "python3 scripts/package.py --target firefox",
     "verify:firefox": "python3 scripts/verify-package.py --target firefox",
     "lint:firefox": "web-ext lint --source-dir artifacts/reddit-tweaks-firefox --warnings-as-errors",
+    "release:preview": "node scripts/prepare-release.mjs --preview",
+    "release:stable": "node scripts/prepare-release.mjs --stable",
     "live": "node scripts/live/browser.mjs",
     "lint": "biome lint --diagnostic-level=error",
     "format:check": "biome format"

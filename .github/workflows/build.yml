@@ -6,13 +6,35 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: Optional git ref to check out (defaults to triggering ref)
+        required: false
+        type: string
+        default: ''
+      tag:
+        description: Optional release tag to verify against manifest.json
+        required: false
+        type: string
+        default: ''
+      channel:
+        description: Optional release channel to enforce (preview or stable)
+        required: false
+        type: string
+        default: ''
     outputs:
       version:
         description: Validated extension version
         value: ${{ jobs.build.outputs.version }}
       prerelease:
-        description: Whether version_name marks this as a preview
+        description: Whether manifest.json classifies this release as preview
         value: ${{ jobs.build.outputs.prerelease }}
+      channel:
+        description: Validated release channel (preview or stable)
+        value: ${{ jobs.build.outputs.channel }}
+      release_title:
+        description: Validated GitHub release title
+        value: ${{ jobs.build.outputs.release_title }}
 
 permissions:
   contents: read
@@ -28,9 +50,12 @@ jobs:
     outputs:
       version: ${{ steps.verify.outputs.version }}
       prerelease: ${{ steps.verify.outputs.prerelease }}
+      channel: ${{ steps.verify.outputs.channel }}
+      release_title: ${{ steps.verify.outputs.release_title }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -46,9 +71,24 @@ jobs:
       - run: npm run package
       - name: Verify package and prepare checksum and notes
         id: verify
-        run: python3 scripts/verify-package.py --github-output "$GITHUB_OUTPUT"
+        env:
+          VERIFY_TAG: ${{ inputs.tag }}
+          VERIFY_CHANNEL: ${{ inputs.channel }}
+        run: |
+          args=(--github-output "$GITHUB_OUTPUT")
+          if [ -n "$VERIFY_TAG" ]; then args+=(--tag "$VERIFY_TAG"); fi
+          if [ -n "$VERIFY_CHANNEL" ]; then args+=(--channel "$VERIFY_CHANNEL"); fi
+          python3 scripts/verify-package.py "${args[@]}"
       - run: npm run package:firefox
-      - run: npm run verify:firefox
+      - name: Verify Firefox package
+        env:
+          VERIFY_TAG: ${{ inputs.tag }}
+          VERIFY_CHANNEL: ${{ inputs.channel }}
+        run: |
+          args=(--target firefox)
+          if [ -n "$VERIFY_TAG" ]; then args+=(--tag "$VERIFY_TAG"); fi
+          if [ -n "$VERIFY_CHANNEL" ]; then args+=(--channel "$VERIFY_CHANNEL"); fi
+          python3 scripts/verify-package.py "${args[@]}"
       - name: Lint Firefox package with zero warnings
         run: |
           set -o pipefail

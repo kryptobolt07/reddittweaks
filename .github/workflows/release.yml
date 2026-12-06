@@ -3,17 +3,35 @@ name: Release extension
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing git tag to publish (e.g. v0.72.6)
+        required: true
+        type: string
+      channel:
+        description: Release channel (must match manifest.json and CHANGELOG.md)
+        required: true
+        type: choice
+        default: preview
+        options:
+          - preview
+          - stable
 
 permissions:
   contents: read
 
 concurrency:
-  group: extension-release-${{ github.ref }}
+  group: extension-release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || '' }}
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      channel: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || '' }}
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -21,12 +39,28 @@ jobs:
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      REQUESTED_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || '' }}
       VERSION: ${{ needs.build.outputs.version }}
       PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+      RELEASE_TITLE: ${{ needs.build.outputs.release_title }}
     steps:
-      - name: Validate release tag
-        run: test "$RELEASE_TAG" = "v$VERSION"
+      - name: Validate release metadata
+        run: |
+          test "$RELEASE_TAG" = "v$VERSION"
+          case "$CHANNEL:$PRERELEASE" in
+            preview:true|stable:false) ;;
+            *)
+              echo "Inconsistent release metadata: channel=$CHANNEL prerelease=$PRERELEASE" >&2
+              exit 1
+              ;;
+          esac
+          if [ -n "$REQUESTED_CHANNEL" ] && [ "$CHANNEL" != "$REQUESTED_CHANNEL" ]; then
+            echo "Requested channel '$REQUESTED_CHANNEL' does not match validated build channel '$CHANNEL'" >&2
+            exit 1
+          fi
+          test -n "$RELEASE_TITLE"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: extension-package
@@ -39,10 +73,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          flags=()
-          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease --latest=false); fi
+          if [ "$PRERELEASE" = true ]; then
+            flags=(--prerelease --latest=false)
+          else
+            flags=(--latest)
+          fi
           gh release create "$RELEASE_TAG" --verify-tag \
-            --title "Reddit Tweaks $VERSION" --notes-file artifacts/release-notes.md \
+            --title "$RELEASE_TITLE" --notes-file artifacts/release-notes.md \
             "${flags[@]}" "artifacts/reddit-tweaks-v$VERSION.zip" \
             "artifacts/reddit-tweaks-v$VERSION.zip.sha256" \
             "artifacts/reddit-tweaks-firefox-v$VERSION.zip" \
