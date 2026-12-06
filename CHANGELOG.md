@@ -1,3 +1,9 @@
+# 0.72.4 preview
+
+- **Popup layout.** Restores the original desktop and phone appearance. Home can paint while the deferred scripts, settings and account data load.
+- **Back and Forward.** The orange bar now follows Reddit's own pacing: a 150 ms delay, a 15-second sweep to 99%, and a 250 ms slide-up. A quick route that finishes inside the delay shows nothing.
+- **Patch increment.** Fixes the popup layout regression and matches the loading bar to Reddit's navigation indicator.
+
 # 0.72.3 preview
 
 - **Back and Forward.** Start feedback from a history shortcut the page receives when its destination is in the same document. Toolbar Back and Forward start from the browser's history event. Feedback for a shortcut that never navigates expires automatically.
