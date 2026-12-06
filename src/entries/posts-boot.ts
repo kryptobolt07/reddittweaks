@@ -8,5 +8,5 @@ import '../../extension/page-arrival.js';
 import '../../extension/text-select.js';
 import '../../extension/feed-filters.js';
 import '../../extension/feed-sheet.js';
-import '../../extension/mobile-home-header.js';
+import '../feeds/mobile-home-header';
 import '../feeds/live-subreddit-filters.js';

@@ -9,7 +9,7 @@ const native =
 const attr = 'data-rt-home-nav';
 const postNative = native.replace(/<prominent-search>.*?<\/prominent-search>/, '');
 const postAttr = 'data-rt-post-nav';
-function fixture(t, path = '/', markup = native) {
+function fixture(t, path = '/', markup = native, observer = null) {
   const { window: W } = new JSDOM(markup + '<main></main>', {
     url: 'https://www.reddit.com' + path,
     runScripts: 'outside-only'
@@ -19,6 +19,7 @@ function fixture(t, path = '/', markup = native) {
     media = new W.EventTarget();
   media.matches = true;
   W.matchMedia = () => media;
+  if (observer) W.RTCore = { observer };
   let y = 0;
   Object.defineProperty(W, 'scrollY', { get: () => y });
   W.requestAnimationFrame = (fn) => frames.push(fn);
@@ -89,6 +90,38 @@ test('leaving Home or widening the window returns the header to Reddit', (t) => 
   media.dispatchEvent(new W.Event('change'));
   assert.equal(header().hasAttribute(attr), false);
   assert.equal(D.querySelector('[data-rt-home-search]'), null);
+});
+test('phone header uses the pooled observer only while its route and mode are active', (t) => {
+  const callbacks = new Set();
+  const observer = {
+    subscribe(callback) {
+      callbacks.add(callback);
+      return () => callbacks.delete(callback);
+    }
+  };
+  const { D, W, home, header, media } = fixture(t, '/', native, observer);
+  assert.equal(callbacks.size, 1);
+
+  const old = header();
+  old.outerHTML = native;
+  for (const callback of callbacks) callback();
+  assert.equal(old.querySelector('[data-rt-home-search]'), null);
+  assert.equal(D.querySelectorAll('[data-rt-home-search]').length, 1);
+
+  W.history.pushState({}, '', '/r/Example/');
+  D.dispatchEvent(new W.Event('reddit:route'));
+  assert.equal(callbacks.size, 0);
+  W.history.replaceState({}, '', '/');
+  D.dispatchEvent(new W.Event('reddit:route'));
+  assert.equal(callbacks.size, 1);
+
+  home.setModes({ navHome: 'default' });
+  assert.equal(callbacks.size, 0);
+  home.setModes({ navHome: 'scroll' });
+  assert.equal(callbacks.size, 1);
+  media.matches = false;
+  media.dispatchEvent(new W.Event('change'));
+  assert.equal(callbacks.size, 0);
 });
 test('a replaced Home header has just one compact Search control', async (t) => {
   const { D, header, scroll } = fixture(t),

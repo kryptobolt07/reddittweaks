@@ -632,7 +632,10 @@ declare var RTBackground: RTBackground;
 declare var RTPostModel: RTPostModel;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
-declare var RTFeedFilters: { inferType?(item: any): any } | undefined;
+declare var RTFeedFilters: {
+  inferType?(item: any): any;
+  svgIcon?(name: string, size?: number): SVGElement | null;
+} | undefined;
 
 // --- Minimal Node Builtin Ambient Declarations (for scripts/*.mjs) ---
 

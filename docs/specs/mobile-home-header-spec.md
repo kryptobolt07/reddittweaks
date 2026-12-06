@@ -1,5 +1,7 @@
 # Mobile Home header
 
+Updated 2026-12-06. The TypeScript controller in `src/feeds/mobile-home-header.ts` subscribes to `RTCore.observer` while a phone route uses Scroll or Hidden navigation. Leaving the route, widening the viewport, or selecting Default releases the subscription. Replacing or hydrating Reddit's header reapplies the existing controls. Fixtures exercise replacement and verify subscribe and unsubscribe on route, setting, and viewport changes.
+
 At 390 px in Chrome with Reddit's Android layout, Home has a 56 px navigation row and a separate 55 px prominent search row. Both leave the viewport when scrolling down and remain offscreen when scrolling back up. The subreddit header is one fixed 56 px row with a Search icon beside the other navigation controls.
 
 | Transition | Expected behavior |
