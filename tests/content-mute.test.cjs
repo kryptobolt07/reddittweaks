@@ -105,7 +105,7 @@ function createEnv({ url = 'https://www.reddit.com/' } = {}) {
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   window.cancelAnimationFrame = (id) => clearTimeout(id);
   const ctx = dom.getInternalVMContext();
-  vm.runInContext(postModelSrc, ctx);
+  vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(ergModelSrc, ctx);
   vm.runInContext(muteModelSrc, ctx);
   vm.runInContext(withRuntime(contentMuteSrc), ctx);

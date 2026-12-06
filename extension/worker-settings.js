@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
-  const normalize = (value) => globalThis.RTPostModel.normalizeSettings(value);
+  const normalize = (value) => (globalThis.RTPostModel || globalThis.RTRuntime).normalizeSettings(value);
   let current, pending;
   chrome.storage.onChanged?.addListener?.((changes, area) => {
     if (area === 'local' && Object.hasOwn(changes, key)) current = normalize(changes[key].newValue);

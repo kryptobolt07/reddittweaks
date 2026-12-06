@@ -72,7 +72,7 @@ async function setup(
       }
     }
   };
-  W.eval(fs.readFileSync('extension/post-model.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')));
   W.eval(withRuntime(fs.readFileSync('extension/popup.js', 'utf8')));
   await settle();
   return { W, calls, opened, storage };

@@ -246,7 +246,7 @@ test('default settings are genuinely passive, while Autoplay plays in-view muted
 });
 test('video choices default to passive Reddit/Provider defaults, and legacy opt-ins migrate cleanly', () => {
   const W = new JSDOM('', { runScripts: 'outside-only' }).window;
-  W.eval(fs.readFileSync('extension/post-model.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')));
   const v = (raw) => W.RTPostModel.videoSettings(raw);
   assert.deepEqual(
     JSON.parse(JSON.stringify(v({}))),
@@ -297,7 +297,7 @@ test('video choices default to passive Reddit/Provider defaults, and legacy opt-
 test('GIFs and embeds are independent of videoStart and default to passive', () => {
   const W = new JSDOM('', { runScripts: 'outside-only' }).window;
   try {
-    W.eval(fs.readFileSync('extension/post-model.js', 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')));
     const normalize = W.RTPostModel.normalizeSettings;
     const onlyVideo = normalize({ videoStart: 'preview' });
     assert.equal(onlyVideo.videoStart, 'preview');

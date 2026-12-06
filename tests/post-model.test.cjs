@@ -1,10 +1,11 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   vm = require('node:vm');
 function model() {
   const context = vm.createContext({ URL });
-  vm.runInContext(fs.readFileSync('extension/post-model.js', 'utf8'), context);
+  vm.runInContext(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')), context);
   return context.RTPostModel;
 }
 const post = (extra = {}) => ({
@@ -715,7 +716,7 @@ test('a notice counts only as the first own paragraph; later user text "[removed
   const { JSDOM } = require('jsdom');
   const dom = new JSDOM('', { runScripts: 'outside-only' }),
     W = dom.window;
-  W.eval(fs.readFileSync('extension/post-model.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')));
   const status = (html) => {
     const box = W.document.createElement('div');
     box.innerHTML = html;

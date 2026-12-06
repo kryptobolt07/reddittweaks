@@ -34,7 +34,7 @@ function loadModels() {
     FinalizationRegistry
   });
   ctx.globalThis = ctx;
-  vm.runInContext(postModelSrc, ctx);
+  vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(visitsModelSrc, ctx);
   return { PostModel: ctx.RTPostModel, VisitsModel: ctx.RTThreadVisitsModel };
 }
@@ -111,7 +111,7 @@ function createRuntimeEnv({
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   window.cancelAnimationFrame = (id) => clearTimeout(id);
   const ctx = dom.getInternalVMContext();
-  vm.runInContext(postModelSrc, ctx);
+  vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(ergModelSrc, ctx);
   vm.runInContext(visitsModelSrc, ctx);
   vm.runInContext(unreadSrc, ctx);
@@ -242,7 +242,7 @@ test('RTThreadVisitsBroker: per-account isolation, incognito gating, and setting
     IDBKeyRange
   });
   ctx.globalThis = ctx;
-  vm.runInContext(postModelSrc, ctx);
+  vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(visitsModelSrc, ctx);
   vm.runInContext(visitsStoreSrc, ctx);
   vm.runInContext(withRuntime(visitsBrokerSrc), ctx);

@@ -21,13 +21,29 @@ function cleanup(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-test('checkSettingsParity passes on matching settings and catches every drift type', async () => {
+test('checkSettingsParity passes on matching unified schema and catches every drift type', async () => {
   const { checkSettingsParity } = await loadChecker();
 
   const okDir = makeTempRepo({
-    'extension/post-model.js':
-      'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, beta: "off", gamma: 10 } };',
-    'extension/rt-core.js': "const BOOT_SETTING_KEYS = new Set(['alpha', 'beta', 'gamma']);",
+    'extension/rt-runtime.js': `
+      globalThis.RTRuntime = {
+        SETTINGS_SCHEMA: {
+          alpha: { type: 'boolean', default: true, bootMirror: true },
+          beta: { type: 'enum', default: 'off', values: ['off', 'on'], bootMirror: true },
+          gamma: { type: 'integer', default: 10, min: 1, max: 20, bootMirror: false }
+        },
+        SETTINGS_DEFAULTS: { alpha: true, beta: 'off', gamma: 10 },
+        BOOT_SETTING_KEYS: new Set(['alpha', 'beta'])
+      };
+    `,
+    'extension/post-model.js': `
+      globalThis.RTPostModel = {
+        SETTINGS_SCHEMA: globalThis.RTRuntime.SETTINGS_SCHEMA,
+        SETTINGS_DEFAULTS: globalThis.RTRuntime.SETTINGS_DEFAULTS,
+        BOOT_SETTING_KEYS: globalThis.RTRuntime.BOOT_SETTING_KEYS
+      };
+    `,
+    'extension/rt-core.js': 'const BOOT_SETTING_KEYS = globalThis.RTRuntime.BOOT_SETTING_KEYS;',
     'extension/popup.html': '<input data-setting="alpha"><button data-choice="beta"></button>',
     'extension/popup.js': 'const wire = () => document.querySelector("[data-key=gamma]");'
   });
@@ -39,8 +55,24 @@ test('checkSettingsParity passes on matching settings and catches every drift ty
   }
 
   const driftDir = makeTempRepo({
-    'extension/post-model.js':
-      'globalThis.RTPostModel = { SETTINGS_DEFAULTS: { alpha: true, missingBoot: false, missingPopup: false } };',
+    'extension/rt-runtime.js': `
+      globalThis.RTRuntime = {
+        SETTINGS_SCHEMA: {
+          alpha: { type: 'boolean', default: true, bootMirror: true },
+          missingBoot: { type: 'boolean', default: false, bootMirror: true },
+          missingPopup: { type: 'boolean', default: false, bootMirror: true }
+        },
+        SETTINGS_DEFAULTS: { alpha: true, missingBoot: false, missingPopup: false, extraDefault: true },
+        BOOT_SETTING_KEYS: new Set(['alpha', 'missingPopup', 'extraBoot'])
+      };
+    `,
+    'extension/post-model.js': `
+      globalThis.RTPostModel = {
+        SETTINGS_SCHEMA: globalThis.RTRuntime.SETTINGS_SCHEMA,
+        SETTINGS_DEFAULTS: globalThis.RTRuntime.SETTINGS_DEFAULTS,
+        BOOT_SETTING_KEYS: globalThis.RTRuntime.BOOT_SETTING_KEYS
+      };
+    `,
     'extension/rt-core.js': "const BOOT_SETTING_KEYS = new Set(['alpha', 'missingPopup', 'extraBoot']);",
     'extension/popup.html': '<input data-setting="alpha"><input data-setting="orphanHtml">',
     'extension/popup.js':
@@ -50,8 +82,11 @@ test('checkSettingsParity passes on matching settings and catches every drift ty
     const res = checkSettingsParity(driftDir);
     assert.equal(res.ok, false);
     const joined = res.errors.join('\n');
+    assert.match(joined, /extraDefault/);
     assert.match(joined, /missingBoot/);
     assert.match(joined, /extraBoot/);
+    assert.match(joined, /must not duplicate a hardcoded BOOT_SETTING_KEYS/);
+    assert.match(joined, /must not duplicate FALLBACK_SETTINGS_DEFAULTS/);
     assert.match(joined, /missingPopup/);
     assert.match(joined, /orphanHtml/);
   } finally {

@@ -1698,7 +1698,7 @@ function rafflerWorker({ responses, settings = { raffles: true } }) {
       };
     }
   });
-  vm.runInContext(read('post-model.js'), context);
+  vm.runInContext(withRuntime(read('post-model.js')), context);
   vm.runInContext(withRuntime(read('raffler-broker.js')), context);
   const send = (message, sender = {}) =>
     new Promise((resolve) => {

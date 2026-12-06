@@ -3,7 +3,7 @@
  * Fast (<1s), zero-dependency repository health & drift checks.
  *
  * Checks:
- *  1. settings-parity     — RTPostModel.SETTINGS_DEFAULTS <-> RTCore BOOT_SETTING_KEYS <-> popup.html/popup.js
+ *  1. settings-parity     — unified declarative SETTINGS_SCHEMA <-> BOOT_SETTING_KEYS <-> rt-core.js <-> popup.html/popup.js
  *  2. privacy-parity      — extension/manifest.json permissions & hosts <-> PRIVACY.md
  *  3. feature-map         — every repo-relative path in docs/FEATURE-MAP.md exists on disk
  *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
@@ -176,16 +176,18 @@ export function stripJsComments(source) {
 }
 
 /**
- * Check 1: Settings parity across post-model.js, rt-core.js, and popup.html/popup.js.
+ * Check 1: Settings parity across the single declarative SETTINGS_SCHEMA (rt-runtime.js / post-model.js),
+ * rt-core.js (no duplicated BOOT_SETTING_KEYS), and popup.html/popup.js (no duplicated fallback defaults).
  */
 export function checkSettingsParity(rootDir = DEFAULT_ROOT) {
   const errors = [];
+  const runtimePath = path.join(rootDir, 'extension/rt-runtime.js');
   const postModelPath = path.join(rootDir, 'extension/post-model.js');
   const rtCorePath = path.join(rootDir, 'extension/rt-core.js');
   const popupHtmlPath = path.join(rootDir, 'extension/popup.html');
   const popupJsPath = path.join(rootDir, 'extension/popup.js');
 
-  for (const p of [postModelPath, rtCorePath, popupHtmlPath, popupJsPath]) {
+  for (const p of [runtimePath, postModelPath, rtCorePath, popupHtmlPath, popupJsPath]) {
     if (!fs.existsSync(p)) {
       errors.push(`Missing required file: ${path.relative(rootDir, p)}`);
     }
@@ -194,59 +196,106 @@ export function checkSettingsParity(rootDir = DEFAULT_ROOT) {
     return { name: 'settings-parity', ok: false, errors, summary: 'Missing extension files' };
   }
 
+  let schemaKeys = [];
   let defaultKeys = [];
+  let expectedBootKeys = [];
+  let actualBootKeys = [];
   try {
-    const ctx = { URL, RegExp, Date, Number, Boolean, String, Object, Array, Set, Map, Math, JSON, Error };
+    const ctx = {
+      URL,
+      RegExp,
+      Date,
+      Number,
+      Boolean,
+      String,
+      Object,
+      Array,
+      Set,
+      Map,
+      Math,
+      JSON,
+      Error,
+      TypeError
+    };
     ctx.globalThis = ctx;
-    vm.runInNewContext(readText(postModelPath), ctx, { filename: 'extension/post-model.js' });
+    vm.runInNewContext(readText(runtimePath), ctx, { filename: 'extension/rt-runtime.js' });
+    vm.runInContext(readText(postModelPath), vm.createContext(ctx), { filename: 'extension/post-model.js' });
+    const schema = ctx.RTPostModel?.SETTINGS_SCHEMA;
     const defaults = ctx.RTPostModel?.SETTINGS_DEFAULTS;
+    const bootKeys = ctx.RTPostModel?.BOOT_SETTING_KEYS;
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+      errors.push('extension/post-model.js did not expose RTPostModel.SETTINGS_SCHEMA');
+      return { name: 'settings-parity', ok: false, errors, summary: 'Could not read SETTINGS_SCHEMA' };
+    }
     if (!defaults || typeof defaults !== 'object') {
       errors.push('extension/post-model.js did not expose RTPostModel.SETTINGS_DEFAULTS');
       return { name: 'settings-parity', ok: false, errors, summary: 'Could not read SETTINGS_DEFAULTS' };
     }
+    if (!bootKeys || typeof bootKeys.has !== 'function' || typeof bootKeys[Symbol.iterator] !== 'function') {
+      errors.push('extension/post-model.js did not expose iterable RTPostModel.BOOT_SETTING_KEYS Set');
+      return { name: 'settings-parity', ok: false, errors, summary: 'Could not read BOOT_SETTING_KEYS' };
+    }
+    schemaKeys = Object.keys(schema);
     defaultKeys = Object.keys(defaults);
+    expectedBootKeys = schemaKeys.filter((k) => schema[k]?.bootMirror !== false);
+    actualBootKeys = [...bootKeys];
   } catch (err) {
-    errors.push(`Failed to evaluate extension/post-model.js: ${err.message}`);
-    return { name: 'settings-parity', ok: false, errors, summary: 'Failed to load post-model.js' };
+    errors.push(`Failed to evaluate extension/rt-runtime.js or extension/post-model.js: ${err.message}`);
+    return { name: 'settings-parity', ok: false, errors, summary: 'Failed to load settings schema' };
   }
 
-  const rtCoreText = readText(rtCorePath);
-  const bootMatch = rtCoreText.match(/BOOT_SETTING_KEYS\s*=\s*new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)/);
-  if (!bootMatch) {
-    errors.push('Could not locate BOOT_SETTING_KEYS = new Set([...]) in extension/rt-core.js');
-    return { name: 'settings-parity', ok: false, errors, summary: 'Could not parse BOOT_SETTING_KEYS' };
-  }
-  const bootKeys = [...bootMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map(m => m[1]);
+  const schemaSet = new Set(schemaKeys);
   const defaultSet = new Set(defaultKeys);
-  const bootSet = new Set(bootKeys);
+  const expectedBootSet = new Set(expectedBootKeys);
+  const actualBootSet = new Set(actualBootKeys);
 
-  const missingFromBoot = defaultKeys.filter(k => !bootSet.has(k));
-  const extraInBoot = [...bootSet].filter(k => !defaultSet.has(k));
+  const missingFromDefaults = schemaKeys.filter((k) => !defaultSet.has(k));
+  const extraInDefaults = defaultKeys.filter((k) => !schemaSet.has(k));
+  if (missingFromDefaults.length) {
+    errors.push(`Keys in SETTINGS_SCHEMA missing from SETTINGS_DEFAULTS: ${missingFromDefaults.join(', ')}`);
+  }
+  if (extraInDefaults.length) {
+    errors.push(`Keys in SETTINGS_DEFAULTS missing from SETTINGS_SCHEMA: ${extraInDefaults.join(', ')}`);
+  }
+
+  const missingFromBoot = expectedBootKeys.filter((k) => !actualBootSet.has(k));
+  const extraInBoot = actualBootKeys.filter((k) => !expectedBootSet.has(k));
   if (missingFromBoot.length) {
-    errors.push(`Keys in SETTINGS_DEFAULTS missing from RTCore BOOT_SETTING_KEYS: ${missingFromBoot.join(', ')}`);
+    errors.push(`Keys in SETTINGS_SCHEMA missing from BOOT_SETTING_KEYS: ${missingFromBoot.join(', ')}`);
   }
   if (extraInBoot.length) {
-    errors.push(`Keys in RTCore BOOT_SETTING_KEYS missing from SETTINGS_DEFAULTS: ${extraInBoot.join(', ')}`);
+    errors.push(`Keys in BOOT_SETTING_KEYS not allowed by SETTINGS_SCHEMA: ${extraInBoot.join(', ')}`);
+  }
+
+  const rtCoreText = stripJsComments(readText(rtCorePath));
+  if (/\bBOOT_SETTING_KEYS\s*=\s*new\s+Set\s*\(/.test(rtCoreText)) {
+    errors.push('extension/rt-core.js must not duplicate a hardcoded BOOT_SETTING_KEYS = new Set([...]) list');
+  }
+  if (!/(?:RTRuntime|RTPostModel)\.BOOT_SETTING_KEYS\b/.test(rtCoreText)) {
+    errors.push('extension/rt-core.js must read BOOT_SETTING_KEYS from RTRuntime or RTPostModel');
   }
 
   const popupHtml = readText(popupHtmlPath);
   const popupJs = stripJsComments(readText(popupJsPath));
-  const htmlControls = new Set(
-    [...popupHtml.matchAll(/data-(?:setting|choice)\s*=\s*["']([^"']+)["']/g)].map(m => m[1])
-  );
+  if (/\b(?:FALLBACK_SETTINGS_DEFAULTS|FALLBACK_VIDEO_DEFAULTS|fallbackNormalizeSettings)\b/.test(popupJs)) {
+    errors.push('extension/popup.js must not duplicate FALLBACK_SETTINGS_DEFAULTS or fallbackNormalizeSettings');
+  }
 
-  // Strip fallback mirror block in popup.js so a key ONLY listed in FALLBACK_SETTINGS_DEFAULTS does not hide a missing UI control.
   const popupJsEffective = popupJs
     .replace(/const\s+FALLBACK_VIDEO_DEFAULTS\s*=\s*\{[\s\S]*?\};/g, '')
     .replace(/const\s+FALLBACK_SETTINGS_DEFAULTS\s*=\s*\{[\s\S]*?\};/g, '')
     .replace(/function\s+fallbackNormalizeSettings\s*\([^)]*\)\s*\{[\s\S]*?\n\}/g, '');
 
-  const missingFromPopup = defaultKeys.filter(k => {
+  const htmlControls = new Set(
+    [...popupHtml.matchAll(/data-(?:setting|choice)\s*=\s*["']([^"']+)["']/g)].map((m) => m[1])
+  );
+
+  const missingFromPopup = defaultKeys.filter((k) => {
     if (htmlControls.has(k)) return false;
     const keyRe = new RegExp(`\\b${escapeRegExp(k)}\\b`);
     return !keyRe.test(popupJsEffective);
   });
-  const extraInPopupHtml = [...htmlControls].filter(k => !defaultSet.has(k));
+  const extraInPopupHtml = [...htmlControls].filter((k) => !defaultSet.has(k));
 
   if (missingFromPopup.length) {
     errors.push(`Keys in SETTINGS_DEFAULTS not referenced in popup.html or popup.js: ${missingFromPopup.join(', ')}`);
@@ -259,9 +308,10 @@ export function checkSettingsParity(rootDir = DEFAULT_ROOT) {
     name: 'settings-parity',
     ok: errors.length === 0,
     errors,
-    summary: errors.length === 0
-      ? `${defaultKeys.length} settings verified across post-model.js, rt-core.js, and popup`
-      : `${errors.length} settings parity issue(s)`,
+    summary:
+      errors.length === 0
+        ? `${defaultKeys.length} settings verified from unified SETTINGS_SCHEMA across rt-runtime.js, post-model.js, rt-core.js, and popup`
+        : `${errors.length} settings parity issue(s)`
   };
 }
 
