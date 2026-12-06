@@ -76,8 +76,8 @@
   async function featureEnabled() {
     try {
       if (globalThis.RTWorkerSettings) return (await RTWorkerSettings.get()).visualSearch;
-      const stored = await api()?.storage?.local?.get?.('rt-settings-v1');
-      const raw = stored?.['rt-settings-v1'];
+      const stored = await api()?.storage?.local?.get?.(globalThis.RTRuntime.SETTINGS_STORAGE_KEY);
+      const raw = stored?.[globalThis.RTRuntime.SETTINGS_STORAGE_KEY];
       if (PostModel?.normalizeSettings) return PostModel.normalizeSettings(raw).visualSearch;
       return raw?.visualSearch === true;
     } catch {
@@ -106,8 +106,8 @@
 
   try {
     api()?.storage?.onChanged?.addListener((changes, area) => {
-      if (area !== 'local' || !changes?.['rt-settings-v1']) return;
-      const raw = changes['rt-settings-v1'].newValue;
+      if (area !== 'local' || !changes?.[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
+      const raw = changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue;
       const enabled = PostModel?.normalizeSettings
         ? PostModel.normalizeSettings(raw).visualSearch
         : raw?.visualSearch === true;

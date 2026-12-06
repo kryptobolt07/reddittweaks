@@ -129,6 +129,7 @@
   }
   // Bound simultaneous work and honor server cooldowns; cursor-driven scrolling
   // must not stall behind an unrelated lifetime or rolling card-count quota.
+  const parseHtml = (html) => new DOMParser().parseFromString(html, 'text/html');
   const M = RTPostModel,
     jobs = new Map(),
     rendererWaits = new WeakMap(),
@@ -2696,7 +2697,7 @@
     username,
     { sort = 'new', range = 'all', q = authorQuery(username), search = false } = {}
   ) {
-    const doc = new DOMParser().parseFromString(text, 'text/html'),
+    const doc = parseHtml(text),
       posts = [],
       seen = new Set();
     // Crossposts have no search-sdui-post test ID. Their outer view tracker is
@@ -2798,7 +2799,7 @@
     username,
     { sort = 'new', range = 'all', stream = 'authenticated', q = authorQuery(username), search = false } = {}
   ) {
-    const doc = new DOMParser().parseFromString(text, 'text/html'),
+    const doc = parseHtml(text),
       posts = [],
       seen = new Set();
     let unread = 0,
@@ -2953,7 +2954,7 @@
         throw Error('Reddit navigation is rate limited.');
       }
       if (!response.ok) throw Error('Reddit navigation could not be loaded.');
-      const doc = new DOMParser().parseFromString(await boundedText(response), 'text/html'),
+      const doc = parseHtml(await boundedText(response)),
         navigation = doc.querySelector('flex-left-nav-container#left-sidebar-container');
       if (!navigation) throw Error('Reddit returned no native navigation.');
       const bootstrap = navigation.closest('.grid-container')?.previousElementSibling;
@@ -3036,7 +3037,7 @@
             typeof input.navigationLease === 'string' && /^[a-z0-9-]{1,60}$/i.test(input.navigationLease)
               ? input.navigationLease
               : input.target;
-          const doc = new DOMParser().parseFromString(await navigationText(lease), 'text/html'),
+          const doc = parseHtml(await navigationText(lease)),
             navigation = doc.querySelector('flex-left-nav-container#left-sidebar-container');
           if (!navigation) throw Error('Reddit returned no native navigation.');
           const bootstrap = navigation.closest('.grid-container')?.previousElementSibling,
@@ -3183,7 +3184,7 @@
                 signal: controller.signal
               });
               if (!response.ok) throw Error('Reddit comment components could not be loaded.');
-              const doc = new DOMParser().parseFromString(await boundedText(response), 'text/html');
+              const doc = parseHtml(await boundedText(response));
               if (!current() || !comment.isConnected || !shell.contains(comment))
                 throw Error('Page changed. Try again.');
               const loaders = [...doc.querySelectorAll('faceplate-loader')]
@@ -3276,8 +3277,7 @@
         .find((node) => !node.closest('[data-rt-ui]'))
         ?.cloneNode(true),
       cached = emptySearchReads.get(key);
-    if (!root && cached)
-      root = new DOMParser().parseFromString(cached.html, 'text/html').body.firstElementChild;
+    if (!root && cached) root = parseHtml(cached.html).body.firstElementChild;
     if (!root) {
       if (now < cooldown || active >= 2)
         return { deferred: true, retryAfterMs: Math.max(250, now < cooldown ? cooldown - now : 250) };
@@ -3296,7 +3296,7 @@
         });
         if (!response.ok)
           throw Error('Reddit could not load its empty search view (HTTP ' + response.status + ').');
-        const doc = new DOMParser().parseFromString(await boundedText(response, 6000000), 'text/html');
+        const doc = parseHtml(await boundedText(response, 6000000));
         root = doc.querySelector(emptySearchSelector);
         if (!root) throw Error('Reddit returned no native empty search view.');
         if (emptySearchReads.size >= 4) emptySearchReads.delete(emptySearchReads.keys().next().value);
@@ -3382,7 +3382,7 @@
           throw Error('Reddit feed controls are rate limited.');
         }
         if (!response.ok) throw Error('Reddit feed controls could not be loaded.');
-        const doc = new DOMParser().parseFromString(await boundedText(response), 'text/html'),
+        const doc = parseHtml(await boundedText(response)),
           button = doc.querySelector('button[aria-label="Feed options"]'),
           dropdown = button?.closest('rpl-dropdown'),
           root = button?.closest('shreddit-layout-event-setter') || dropdown;
@@ -3401,7 +3401,7 @@
         if (controlReads.get(key) === cached) controlReads.delete(key);
       });
     }
-    const doc = new DOMParser().parseFromString(await cached.promise, 'text/html'),
+    const doc = parseHtml(await cached.promise),
       root = doc.body.firstElementChild;
     if (
       signal?.aborted ||
@@ -3751,7 +3751,7 @@
           throw Error('Reddit returned no native card fragment.');
         text = await boundedText(response);
       }
-      const doc = new DOMParser().parseFromString(text, 'text/html'),
+      const doc = parseHtml(text),
         selector = comments
           ? `shreddit-profile-comment[comment-id="${fullname}"]`
           : `shreddit-post[id="${fullname}"]`;
@@ -3944,12 +3944,7 @@
                       spoiler: false
                     };
                   else if (!fragment.deferred)
-                    status = nativeStatus(
-                      new DOMParser().parseFromString(fragment.text, 'text/html'),
-                      comments,
-                      fullname,
-                      input.username
-                    );
+                    status = nativeStatus(parseHtml(fragment.text), comments, fullname, input.username);
                 } catch {
                   /* A failed or missing fragment establishes no current status. */
                 }
@@ -4085,7 +4080,7 @@
           throw Error('Reddit no longer has this comment.');
         }
         const { text, url } = fragment,
-          doc = new DOMParser().parseFromString(text, 'text/html');
+          doc = parseHtml(text);
         const evidence = nativeStatus(doc, comments, fullname, input.username);
         if (!anonymous) rememberStatus(path, fullname, evidence);
         if (
@@ -4263,7 +4258,7 @@
         try {
           const html = await publicBrowserRead(hoverUrl, controller.signal, input.refresh === true);
           ok = true;
-          url = extractHoverAvatar(new DOMParser().parseFromString(html, 'text/html'));
+          url = extractHoverAvatar(parseHtml(html));
         } catch (error) {
           if (signal?.aborted) throw Error('Post request cancelled.');
           ok = false;
@@ -4291,7 +4286,7 @@
         }
         ok = response.ok;
         if (response.ok) {
-          const doc = new DOMParser().parseFromString(await boundedText(response), 'text/html'),
+          const doc = parseHtml(await boundedText(response)),
             headshot = [...doc.querySelectorAll('[avatar] image[href],[avatar] img[src]')],
             pool = headshot.length ? headshot : [...doc.querySelectorAll('img[alt*="avatar" i][src]')];
           // The first safe headshot wins; a full-body Snoovatar is rejected by safeAvatar,
@@ -4404,7 +4399,7 @@
     return match ? match[0] : '';
   }
   function parseBlockedHoverCard(html, expectedUsername) {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const doc = parseHtml(html);
     const card = doc.querySelector('[data-testid="user-hover-card"]');
     if (!card) {
       const bodyText = visibleText(doc.body);
@@ -4893,14 +4888,10 @@
           q,
           search: hasQuery
         });
-        const nextCursor = searchCursor(
-          new DOMParser().parseFromString(html, 'text/html'),
-          input.username,
-          type,
-          sort,
-          range,
-          { q, search: hasQuery }
-        );
+        const nextCursor = searchCursor(parseHtml(html), input.username, type, sort, range, {
+          q,
+          search: hasQuery
+        });
         return {
           mode: 'search',
           type,
@@ -4986,7 +4977,7 @@
       ]);
       if (signal?.aborted || pageKey() !== path)
         throw Error(signal?.aborted ? 'Post request cancelled.' : 'Page changed. Try again.');
-      const doc = new DOMParser().parseFromString(html, 'text/html'),
+      const doc = parseHtml(html),
         parsed = parseBlockedProfileListing(doc, input.username, {
           continuation: isContinuation,
           previousUrl: isContinuation ? url.pathname + url.search : null
@@ -5145,7 +5136,7 @@
     const read = async (url) => {
       const text = await publicBrowserRead(url.href, controller.signal, false);
       if (controller.signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-      return new DOMParser().parseFromString(text, 'text/html');
+      return parseHtml(text);
     };
     const comments = [],
       missing = [];
@@ -5289,7 +5280,7 @@
         });
         if (!response.ok)
           throw Error('Reddit community suggestions are unavailable (HTTP ' + response.status + ').');
-        doc = new DOMParser().parseFromString(await boundedText(response), 'text/html');
+        doc = parseHtml(await boundedText(response));
         if (!query && !doc.querySelector('shreddit-feed'))
           throw Error('Reddit returned no profile suggestions.');
       } catch (error) {
@@ -5354,7 +5345,7 @@
     return value;
   }
   function historyListing(text) {
-    const doc = new DOMParser().parseFromString(text, 'text/html'),
+    const doc = parseHtml(text),
       cards = [...doc.querySelectorAll('main shreddit-post[id]')];
     if (
       cards.length > 100 ||
@@ -5544,7 +5535,7 @@
         let proof;
         try {
           const html = await publicBrowserRead(url.href, signal, input.refresh === true);
-          proof = N.publicItem(new DOMParser().parseFromString(html, 'text/html'), item);
+          proof = N.publicItem(parseHtml(html), item);
         } catch (error) {
           if (!current()) throw Error('Account or page changed. Try again.');
           proof = {
@@ -5608,7 +5599,7 @@
       now?.username.toLowerCase() !== me.username.toLowerCase()
     )
       throw Error('Account or page changed. Try again.');
-    const value = N.publicListing(new DOMParser().parseFromString(html, 'text/html'), me, {
+    const value = N.publicListing(parseHtml(html), me, {
       continuation: Boolean(input.after || input.anchor),
       source
     });
@@ -5663,7 +5654,7 @@
       now?.username.toLowerCase() !== me.username.toLowerCase()
     )
       throw Error('Account or page changed. Try again.');
-    const value = N.listing(new DOMParser().parseFromString(text, 'text/html'), me, source, {
+    const value = N.listing(parseHtml(text), me, source, {
       continuation: partial
     });
     for (const post of value.posts) rememberRemovalItem(post, me);
@@ -6143,7 +6134,7 @@
       };
     }
     if (!response.ok) throw Error('Reddit could not load the comments (HTTP ' + response.status + ').');
-    const doc = new DOMParser().parseFromString(await boundedText(response, 8000000), 'text/html');
+    const doc = parseHtml(await boundedText(response, 8000000));
     const entries = [],
       ids = new Set();
     for (const node of deepAll(doc, 'shreddit-comment[thingid]')) {
@@ -6605,7 +6596,7 @@
         'Reddit could not load your native ' + input.source + ' profile (HTTP ' + response.status + ').'
       );
     const text = await boundedText(response, 6000000),
-      doc = new DOMParser().parseFromString(text, 'text/html');
+      doc = parseHtml(text);
     if (!input.after && !doc.querySelector('shreddit-feed'))
       throw Error('Reddit returned no native profile feed.');
     if (

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -72,7 +73,7 @@ async function setup(
     }
   };
   W.eval(fs.readFileSync('extension/post-model.js', 'utf8'));
-  W.eval(fs.readFileSync('extension/popup.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/popup.js', 'utf8')));
   await settle();
   return { W, calls, opened, storage };
 }

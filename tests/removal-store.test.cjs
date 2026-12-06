@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -27,7 +28,7 @@ function setup({ limit = 5000, now = () => 1800000000000 } = {}) {
   };
   const c = vm.createContext({ Date, URL, URLSearchParams, Map, Set, Promise });
   for (const f of ['post-model.js', 'feed-filters.js', 'removal-model.js', 'removal-store.js'])
-    vm.runInContext(fs.readFileSync('extension/' + f, 'utf8'), c);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + f, 'utf8')), c);
   const restart = () => c.RTRemovalStore.create({ storage, now, limit });
   return {
     store: restart(),

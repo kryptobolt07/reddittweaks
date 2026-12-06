@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Archive feed loading, paging and states: Reddit-sized pages, one halo per loading group,
 // filter changes that drop stale work, bounded scans with explicit empty states, virtualized
@@ -138,7 +139,7 @@ async function boot({
     'feed-filters.js',
     'subreddit-archive.js'
   ])
-    W.eval(fs.readFileSync('extension/' + f, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + f, 'utf8')));
   const observers = io ? fakeIO(W) : null,
     calls = [];
   W.RTArchiveQuery = {

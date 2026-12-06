@@ -118,10 +118,7 @@
   const signedIn = () => {
     const app = document.querySelector('shreddit-app'),
       status = app?.getAttribute('user-logged-in');
-    if (status === 'true') {
-      const owner = (app.getAttribute('logged-in-user-id') || '').toLowerCase();
-      return /^t2_[a-z0-9]{1,13}$/.test(owner) ? owner : null;
-    }
+    if (status === 'true') return globalThis.RTRuntime.accountFromApp(app) || null;
     if (status === 'false' || (app && [...document.querySelectorAll(MENUS)].some(loginRow))) return '';
     return null;
   };
@@ -281,7 +278,7 @@
           ) {
             const response = await get(url.href, { Accept: 'text/vnd.reddit.partial+html' });
             if (response) {
-              const row = profileRow(new DOMParser().parseFromString(await response.text(), 'text/html')),
+              const row = profileRow(globalThis.RTRuntime.parseHtml(await response.text())),
                 username = profileName(row);
               if (username && signedIn() === owner) return { username, avatar: avatarOf(row) };
             }

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -69,7 +70,7 @@ async function setup(
     W.close();
   });
   for (const file of ['search-core.js', 'post-model.js', 'feed-filters.js', 'post-discovery.js'])
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   W.RTArchiveQuery = {
     async *search(args) {
       archives.push(args);
@@ -1236,7 +1237,7 @@ test('a cached signed-in name is used only for the same logged-in account', () =
       W = dom.window;
     W.sessionStorage.setItem('rt-own-identity-v1', JSON.stringify(saved));
     for (const f of ['search-core.js', 'post-model.js', 'feed-filters.js', 'post-discovery.js'])
-      W.eval(read(f));
+      W.eval(withRuntime(read(f)));
     const r = W.RTPostDiscovery.pageRoute('/user/Example/search/', '?rt_list=saved');
     W.close();
     return r;

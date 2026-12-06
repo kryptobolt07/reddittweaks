@@ -228,8 +228,11 @@
         }
       });
       ext?.storage?.onChanged?.addListener((changes, area) => {
-        if (area === 'local' && changes?.['rt-settings-v1']?.newValue) {
-          applyIncomingSettings(changes['rt-settings-v1'].newValue, { sync: false, source: 'change' });
+        if (area === 'local' && changes?.[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]?.newValue) {
+          applyIncomingSettings(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue, {
+            sync: false,
+            source: 'change'
+          });
         }
       });
     } catch {}
@@ -804,6 +807,8 @@
     settings,
     observer,
     routes,
-    adoptStyles
+    adoptStyles,
+    account: globalThis.RTRuntime.account,
+    parseElement: globalThis.RTRuntime.parseElement
   });
 })();

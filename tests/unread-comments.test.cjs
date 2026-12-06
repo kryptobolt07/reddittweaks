@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -244,7 +245,7 @@ test('RTThreadVisitsBroker: per-account isolation, incognito gating, and setting
   vm.runInContext(postModelSrc, ctx);
   vm.runInContext(visitsModelSrc, ctx);
   vm.runInContext(visitsStoreSrc, ctx);
-  vm.runInContext(visitsBrokerSrc, ctx);
+  vm.runInContext(withRuntime(visitsBrokerSrc), ctx);
   const broker = ctx.RTThreadVisitsBroker;
 
   const redditSender = (incognito = false) => ({
@@ -1974,7 +1975,7 @@ test('Previous visits shows timestamps and opens a keyboard-accessible list sepa
     })
   });
   t.after(() => s.ctrl.destroy());
-  s.window.eval(feedFiltersSrc);
+  s.window.eval(withRuntime(feedFiltersSrc));
   s.ctrl.configure({ unreadComments: true, unreadVisitLimit: 3 });
   await tick(80);
   s.document.querySelector('#rt-unread-cutoff-trigger').click();

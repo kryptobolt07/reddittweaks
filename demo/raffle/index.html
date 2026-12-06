@@ -35,7 +35,7 @@ customElements.define('rpl-modal-card',class extends HTMLElement{constructor(){s
 </style><div class="content"><div class="header"><slot name="title"></slot><slot name="close-button"></slot></div><slot></slot></div><div class="footer"><slot name="tertiary-button"></slot><div class="pair"><slot name="secondary-button"></slot><slot name="primary-button"></slot></div></div>`;}});
 customElements.define('faceplate-timeago',class extends HTMLElement{connectedCallback(){const s=Math.max(60,(Date.now()-Date.parse(this.getAttribute('ts')))/1000);this.textContent=s<3600?Math.round(s/60)+'m ago':s<86400?Math.round(s/3600)+'h ago':Math.round(s/86400)+'d ago';}});
 </script>
-<script src="/extension/post-model.js"></script>
+<script src="/extension/rt-runtime.js"></script><script src="/extension/post-model.js"></script>
 <script src="/extension/feed-filters.js"></script>
 <script src="/extension/raffle-model.js"></script>
 <script src="/extension/raffle-ui.js"></script>

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -222,7 +223,7 @@ test('the first signed-in page notes the account, so the very first switch clear
   t.after(() => W.close());
   W.__rtAccountSwitcherTest = true;
   W.chrome = { runtime: { id: 'x', sendMessage: (m, done) => done({ ok: true }) } };
-  W.eval(source('extension/account-switcher.js'));
+  W.eval(withRuntime(source('extension/account-switcher.js')));
   const s = new W.RTAccountSwitcher.Switcher({ send: async () => ({ ok: true }) });
   await wait(10);
   assert.equal(W.localStorage.getItem(LAST), 't2_old');
@@ -256,7 +257,8 @@ function chat(t, { rooms = [], token, seed } = {}) {
   const W = page(t);
   seed?.(W);
   W.eval(source('demo/fixture.js'));
-  for (const file of ['extension/history-store.js', 'extension/native-identities.js']) W.eval(source(file));
+  for (const file of ['extension/history-store.js', 'extension/native-identities.js'])
+    W.eval(withRuntime(source(file)));
   const api = W.ChatFixture.build(W.document.body),
     client = api.app.querySelector('rs-matrix-client').client;
   const list = [...rooms],

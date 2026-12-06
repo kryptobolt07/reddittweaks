@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // "Awaiting approval" filter: moderators’ queue and the archive source for everyone else (docs/unmoderated-filter-spec.md).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -61,7 +62,8 @@ async function setup(
     f?.destroy();
     W.close();
   });
-  for (const file of ['post-model.js', 'feed-filters.js', 'unapproved-filter.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'feed-filters.js', 'unapproved-filter.js'])
+    W.eval(withRuntime(read(file)));
   before?.(W);
   let current = settings;
   const reddit = async (args) => {
@@ -310,7 +312,7 @@ function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', respond } = {}) {
       text: async () => JSON.stringify(value)
     };
   };
-  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(withRuntime(read(file)));
   const send = (input) =>
     new Promise((resolve) => {
       const id = crypto.randomUUID(),

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -55,7 +56,7 @@ function setup(
     'post-discovery.js',
     'profile-search.js'
   ])
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   W.RTArchiveQuery = {
     async *search(args) {
       queries.push(args);
@@ -931,7 +932,7 @@ test('the early notice guard returns unavailable search pages when archive disco
       sendMessage: async () => ({ ok: true, settings: { postDiscovery: true, archiveDiscovery: false } })
     }
   };
-  W.eval(read('profile-notice.js'));
+  W.eval(withRuntime(read('profile-notice.js')));
   await flush();
   assert.ok(W.document.querySelector('img[alt="Deleted user"]'));
   assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-discovery'), false);

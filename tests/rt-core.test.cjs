@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -64,7 +65,7 @@ function setupCore(
     }
   };
 
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   return {
     W,
     D: W.document,
@@ -81,6 +82,45 @@ function setupCore(
     }
   };
 }
+
+test('shared runtime verifies the current owner and leaves parsed custom elements inert until insertion', (t) => {
+  const dom = new JSDOM('<shreddit-app logged-in-user-id="T2_First"></shreddit-app>', {
+    runScripts: 'outside-only',
+    url: 'https://www.reddit.com/'
+  });
+  const W = dom.window;
+  const { document } = W;
+  t.after(() => W.close());
+  W.eval(withRuntime(coreSource));
+
+  const app = document.querySelector('shreddit-app');
+  assert.equal(W.RTCore.account(document), '', 'the app has not confirmed a sign-in');
+  app.setAttribute('user-logged-in', 'true');
+  assert.equal(W.RTCore.account(document), 't2_first');
+  app.setAttribute('logged-in-user-id', 'T2_Second');
+  assert.equal(W.RTCore.account(document), 't2_second');
+  app.setAttribute('logged-in-user-id', 'not-a-fullname');
+  assert.equal(W.RTCore.account(document), '');
+  app.setAttribute('logged-in-user-id', 'T2_First');
+  app.setAttribute('user-logged-in', 'false');
+  assert.equal(W.RTCore.account(document), '');
+
+  let constructed = 0;
+  W.customElements.define(
+    'rt-parser-probe',
+    class extends W.HTMLElement {
+      constructor() {
+        super();
+        constructed++;
+      }
+    }
+  );
+  const element = W.RTCore.parseElement(document, '<rt-parser-probe></rt-parser-probe>');
+  assert.notEqual(element.ownerDocument, document);
+  assert.equal(constructed, 0);
+  document.body.append(document.adoptNode(element));
+  assert.equal(constructed, 1);
+});
 
 test('RTCore.settings shares one get-settings IPC, mirrors allowlisted primitives cleanly, and ignores foreign senders', async (t) => {
   const { W, core, ipcs, emitRuntime, emitStorage } = setupCore(t, {
@@ -248,7 +288,7 @@ test('RTCore.observer tears down its MutationObserver when the last subscriber l
       return super.disconnect();
     }
   };
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   assert.equal(observes, 0, 'idle RTCore does not start MutationObserver until first subscriber');
 
   const u1 = W.RTCore.observer.subscribe(() => {});
@@ -269,7 +309,7 @@ test('RTCore.routes fires on navigation API, popstate, reddit:route, and dedupli
   t.after(() => W.close());
   const navBus = new W.EventTarget();
   W.navigation = navBus;
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
 
   const seen = [];
   const off = W.RTCore.routes.subscribe((info) => seen.push([info.pathname, info.navType]));
@@ -334,7 +374,7 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   navBus.addEventListener('navigate', () => {
     barSeenByRouter = W.document.querySelector('[data-rt-ui="nav-progress"]');
   });
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
 
   const seen = [];
   const off = W.RTCore.routes.subscribe((info) => seen.push(info.navType));
@@ -409,7 +449,7 @@ test('RTCore starts the Firefox popstate fallback before Reddit handles Back and
   });
   const W = dom.window;
   t.after(() => W.close());
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   const bar = () => W.document.querySelector('[data-rt-ui="nav-progress"]');
   const observed = [];
@@ -437,7 +477,7 @@ test('RTCore finishes a popstate traversal when a reused main replaces an empty 
   });
   const W = dom.window;
   t.after(() => W.close());
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
@@ -457,7 +497,7 @@ test('RTCore omits the Back/Forward bar when a traversal settles inside Redditâ€
   });
   const W = dom.window;
   t.after(() => W.close());
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
@@ -516,7 +556,7 @@ test('RTCore.routes reports one settled event for an address, however often it i
     W = dom.window;
   t.after(() => W.close());
   W.navigation = new W.EventTarget();
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   const seen = [],
     settled = () => W.navigation.dispatchEvent(new W.Event('navigatesuccess'));
   W.RTCore.routes.subscribe((d) => {
@@ -548,7 +588,7 @@ test('a post that finishes loading after the reader scrolled keeps them where th
   W.scrollTo = (o) => {
     y = o.top;
   };
-  W.eval(coreSource);
+  W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   const start = (type) => {
     const e = new W.Event('navigate');

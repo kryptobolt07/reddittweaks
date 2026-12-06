@@ -22,8 +22,7 @@
       let prototype = customPrototypes.get(tag);
       if (!prototype) {
         if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-        prototype = new DOMParser().parseFromString('<' + tag + '></' + tag + '>', 'text/html').body
-          .firstElementChild;
+        prototype = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>');
         customPrototypes.set(tag, prototype);
       }
       el = document.adoptNode(prototype.cloneNode(false));
@@ -535,7 +534,7 @@
           document.addEventListener('reddit:route', this.onRoute);
         }
         this.onSettings = (changes, area) => {
-          if (area === 'local' && changes['rt-settings-v1']) this.loadSettings();
+          if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
         };
         this.onSettingsMessage = (message) => {
           if (message?.scope === 'rt-posts' && message.action === 'settings-changed') this.loadSettings();

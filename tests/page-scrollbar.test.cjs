@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -28,7 +29,7 @@ function setup(
     },
     storage: { onChanged: { addListener() {} } }
   };
-  if (core) W.eval(read('rt-core.js'));
+  if (core) W.eval(withRuntime(read('rt-core.js')));
   W.eval(read('page-scrollbar.js'));
   return {
     W,

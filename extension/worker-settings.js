@@ -1,7 +1,7 @@
 /* One normalized settings snapshot shared by background brokers. */
 (() => {
   'use strict';
-  const key = 'rt-settings-v1';
+  const key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   const normalize = (value) => globalThis.RTPostModel.normalizeSettings(value);
   let current, pending;
   chrome.storage.onChanged?.addListener?.((changes, area) => {

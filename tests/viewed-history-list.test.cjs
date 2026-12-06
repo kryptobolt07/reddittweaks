@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Viewed-posts History in the profile's History tab and in List → History search (docs/viewed-history-spec.md).
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
@@ -104,7 +105,7 @@ async function setup(
     'feed-filters.js',
     'post-discovery.js'
   ])
-    W.eval(read(f));
+    W.eval(withRuntime(read(f)));
   W.RTArchiveQuery = {
     async *search() {
       throw Error('History never reaches the archive');

@@ -23,6 +23,7 @@
       "all_frames": true,
       "run_at": "document_start",
       "js": [
+        "rt-runtime.js",
         "rt-core.js",
         "adapter.js",
         "chat-startup.js",

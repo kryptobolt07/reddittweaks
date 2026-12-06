@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,7 +23,7 @@ function setup(t, path = '/r/Example/', markup = feed()) {
     runScripts: 'outside-only'
   });
   for (const name of ['post-model.js', 'feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'])
-    W.eval(read(name));
+    W.eval(withRuntime(read(name)));
   const targets = [],
     api = W.RTLiveSubredditFilters;
   const controller = new api.Controller({ navigate: (url) => targets.push(String(url)) });
@@ -875,7 +876,7 @@ test('the production startup hides native feed sort before settings settle and r
   for (const name of script.js.filter((name) =>
     ['feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'].includes(name)
   ))
-    W.eval(read(name));
+    W.eval(withRuntime(read(name)));
   assert.equal(D.documentElement.hasAttribute(heldSorts), true, 'the gate is present before any feed markup');
   D.body.innerHTML = sortedFeed();
   const bootRule = read('post-discovery.css').match(
@@ -1449,7 +1450,7 @@ test('live filters bail out on banned subreddit archive feed and archive search'
     });
     W.document.documentElement.setAttribute('data-rt-subreddit-archive-search', '');
     for (const name of ['post-model.js', 'feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'])
-      W.eval(read(name));
+      W.eval(withRuntime(read(name)));
     const c = new W.RTLiveSubredditFilters.Controller();
     t.after(() => {
       c.destroy();
@@ -1682,7 +1683,8 @@ test('parked cards upgrade to weak storage after the isolated model loads', asyn
       '</faceplate-batch></shreddit-feed></main>',
     { url: 'https://www.reddit.com/r/Example/?rt_type=video', runScripts: 'outside-only' }
   );
-  for (const name of ['feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js']) W.eval(read(name));
+  for (const name of ['feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'])
+    W.eval(withRuntime(read(name)));
   const batch = W.document.querySelector('faceplate-batch');
   const original = batch.querySelectorAll('shreddit-post')[1];
   const controller = new W.RTLiveSubredditFilters.Controller();

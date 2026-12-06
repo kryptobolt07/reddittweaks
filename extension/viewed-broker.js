@@ -4,7 +4,7 @@
   'use strict';
   if (globalThis.RTViewedBroker) return;
   const store = globalThis.RTViewedStore.create({ indexedDB: globalThis.indexedDB }),
-    key = 'rt-settings-v1';
+    key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   const reddit = (sender) => {
     try {
       const u = new URL(sender.url);

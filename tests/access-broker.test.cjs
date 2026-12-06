@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -81,7 +82,7 @@ function worker({ granted = [], settings = {}, tabs = [{ id: 1 }, { id: 2 }] } =
     }
   });
   for (const file of ['post-model.js', 'embed-player-hosts.js', 'access-broker.js'])
-    vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), context);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + file, 'utf8')), context);
   const H = context.RTEmbedHosts,
     send = (message, sender) =>
       new Promise((resolve) => {

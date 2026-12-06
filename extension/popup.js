@@ -1,4 +1,4 @@
-const SETTINGS_KEY = 'rt-settings-v1';
+const SETTINGS_KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
 const FALLBACK_HISTORY_LIMITS = [20, 100, 500, 1000, 5000, 0];
 const FALLBACK_VIDEO_DEFAULTS = {
   videoStart: 'default',

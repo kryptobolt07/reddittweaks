@@ -8,12 +8,7 @@
     SHOWN = 5,
     OURS = '[data-rt-ui="recent-post"]',
     OUR_UI = '[data-rt-ui="recent-post"], [data-rt-ui="recent-rule"]';
-  const ownerOK = (value) => /^t2_[a-z0-9]{1,13}$/i.test(value || '');
-  const signedIn = (doc) => {
-    const app = doc.querySelector('shreddit-app'),
-      owner = app?.getAttribute('logged-in-user-id') || '';
-    return app?.getAttribute('user-logged-in') === 'true' && ownerOK(owner) ? owner.toLowerCase() : '';
-  };
+  const signedIn = globalThis.RTRuntime.account;
   const idsOf = (el) => {
     try {
       return JSON.parse(el.getAttribute('recent-post-ids') || '[]')
@@ -40,10 +35,7 @@
     '<div class="min-w-full mt-2xs truncate"><div class="text-secondary-plain-weak text-12" data-rt-facts></div></div></div></div></div>';
 
   function build(doc, item) {
-    const parse = (html) =>
-      doc.adoptNode(
-        new doc.defaultView.DOMParser().parseFromString(html, 'text/html').body.firstElementChild
-      );
+    const parse = (html) => doc.adoptNode(globalThis.RTRuntime.parseElement(doc, html));
     const row = parse(TEMPLATE),
       q = (selector) => row.querySelector(selector),
       user = /^u_(.+)$/i.exec(item.subreddit);

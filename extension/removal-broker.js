@@ -10,7 +10,10 @@
   let cachedSettings = null;
   const settings = async () =>
     globalThis.RTWorkerSettings?.get() ||
-    (cachedSettings ||= (await chrome.storage.local.get('rt-settings-v1'))?.['rt-settings-v1'] || {});
+    (cachedSettings ||=
+      (await chrome.storage.local.get(globalThis.RTRuntime.SETTINGS_STORAGE_KEY))?.[
+        globalThis.RTRuntime.SETTINGS_STORAGE_KEY
+      ] || {});
   const purposeSetting = {
     open: 'removalCheckOnOpen',
     item: 'removalCheckBrowsing',
@@ -498,8 +501,8 @@
     return true;
   });
   chrome.storage.onChanged?.addListener(async (changes, area) => {
-    if (area !== 'local' || !changes['rt-settings-v1']) return;
-    const cfg = (cachedSettings = changes['rt-settings-v1'].newValue || {});
+    if (area !== 'local' || !changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
+    const cfg = (cachedSettings = changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue || {});
     if (cfg.ownRemoval === true && cfg.removalNotifications === true) return;
     for (const tab of await chrome.tabs.query({
       url: [

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -82,7 +83,7 @@ async function boot(opts) {
     'feed-sheet.js',
     'subreddit-archive.js'
   ])
-    W.eval(fs.readFileSync('extension/' + f, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + f, 'utf8')));
   const calls = [],
     store = o.recents || new Map();
   W.RTArchiveQuery = {
@@ -447,7 +448,7 @@ test('reload with rt_view=archive mounts directly; early hold keeps the modal fr
       })
     }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   const modal = W.document.querySelector('guard-community-modal');
   assert.equal(modal.style.display, 'none');
   assert.equal(modal.getAttribute('data-rt-subreddit-hold'), 'true');
@@ -465,7 +466,7 @@ test('reload with rt_view=archive mounts directly; early hold keeps the modal fr
     d.chrome = {
       runtime: { id: 'x', sendMessage: async () => ({ ok: true, settings: { archiveDiscovery: true } }) }
     };
-    d.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+    d.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
     await tick();
     assert.equal(d.document.querySelector('guard-community-modal').style.display, '');
     d.close();
@@ -481,7 +482,7 @@ test('reload with rt_view=archive mounts directly; early hold keeps the modal fr
       sendMessage: async () => ({ ok: true, settings: { postDiscovery: true, archiveDiscovery: false } })
     }
   };
-  off.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  off.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   await tick();
   assert.equal(off.document.querySelector('guard-community-modal').style.display, '');
 });
@@ -1090,7 +1091,7 @@ test('RTPostDiscovery.archiveCard draws inert native-looking cards for non-profi
     pretendToBeVisual: true
   }).window;
   for (const f of ['post-model.js', 'archive-view.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + f, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + f, 'utf8')));
   const card = W.RTPostDiscovery.archiveCard(post('abc12', 1400000000)),
     native = card.querySelector('shreddit-post');
   assert.ok(native);

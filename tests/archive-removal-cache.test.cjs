@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
@@ -103,7 +104,7 @@ function setup({
     }
   });
   for (const file of ['post-model.js', 'archive-memo.js', 'post-broker.js'])
-    vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), c);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + file, 'utf8')), c);
   const send = (m = {}) =>
     new Promise((resolve) => {
       listener(

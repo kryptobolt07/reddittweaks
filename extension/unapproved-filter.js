@@ -37,8 +37,7 @@
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
       let proto = customPrototypes.get(tag);
       if (!proto) {
-        proto = new DOMParser().parseFromString('<' + tag + '></' + tag + '>', 'text/html').body
-          .firstElementChild;
+        proto = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>');
         customPrototypes.set(tag, proto);
       }
       el = document.adoptNode(proto.cloneNode(false));
@@ -150,8 +149,8 @@
         window.navigation?.addEventListener?.('currententrychange', this.onRoute);
         if (!useCoreSettings) {
           this.onSettings = (changes, area) => {
-            if (area === 'local' && changes['rt-settings-v1']?.newValue)
-              this.applySettings(changes['rt-settings-v1'].newValue);
+            if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]?.newValue)
+              this.applySettings(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue);
           };
           this.onSettingsMessage = (message) => {
             if (message?.scope === 'rt-posts' && message.action === 'settings-changed' && message.settings)

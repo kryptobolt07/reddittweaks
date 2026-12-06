@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -58,10 +59,10 @@ function setupPage(
   W.matchMedia = () => ({ matches: false });
 
   W.__rtCommentErgonomicsTest = true;
-  W.eval(postModelSrc);
-  W.eval(coreSrc);
-  W.eval(modelSrc);
-  W.eval(ctrlSrc);
+  W.eval(withRuntime(postModelSrc));
+  W.eval(withRuntime(coreSrc));
+  W.eval(withRuntime(modelSrc));
+  W.eval(withRuntime(ctrlSrc));
 
   const ctrl = new W.RTCommentErgonomics.Controller({
     win: W,

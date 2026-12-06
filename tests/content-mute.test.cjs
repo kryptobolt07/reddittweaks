@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -107,7 +108,7 @@ function createEnv({ url = 'https://www.reddit.com/' } = {}) {
   vm.runInContext(postModelSrc, ctx);
   vm.runInContext(ergModelSrc, ctx);
   vm.runInContext(muteModelSrc, ctx);
-  vm.runInContext(contentMuteSrc, ctx);
+  vm.runInContext(withRuntime(contentMuteSrc), ctx);
   return { dom, window, document: window.document };
 }
 
@@ -1186,7 +1187,10 @@ test('the right-click menu: there only while muting and its setting are on, and 
     };
     const ctx = vm.createContext({ chrome, Promise, Number, Object });
     ctx.globalThis = ctx;
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8'), ctx);
+    vm.runInContext(
+      withRuntime(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8')),
+      ctx
+    );
     return {
       made,
       sent,
@@ -1221,9 +1225,12 @@ test('the right-click menu: there only while muting and its setting are on, and 
   await s.set({ contentMuting: false });
   assert.equal(s.made.length, 0);
   // A browser without the menu (Firefox for Android): nothing breaks.
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8'), {
-    chrome: {}
-  });
+  vm.runInNewContext(
+    withRuntime(fs.readFileSync(path.join(__dirname, '..', 'extension', 'mute-menu.js'), 'utf8')),
+    {
+      chrome: {}
+    }
+  );
 });
 
 test('selected text is muted at once, with Undo and Edit; long text opens the manager to be shortened', async () => {
@@ -1453,7 +1460,10 @@ test('Mute… lists the person and the community by name only; what each mutes i
 
 test("a feed with muted posts paces Reddit's pager like a filtered feed, and only then", async () => {
   const { dom, window, document } = createEnv({ url: 'https://www.reddit.com/' });
-  vm.runInContext(fs.readFileSync(path.join(EXT, 'feed-filters.js'), 'utf8'), dom.getInternalVMContext());
+  vm.runInContext(
+    withRuntime(fs.readFileSync(path.join(EXT, 'feed-filters.js'), 'utf8')),
+    dom.getInternalVMContext()
+  );
   const ctrl = new window.RTContentMute.Controller({
     win: window,
     doc: document,

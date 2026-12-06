@@ -5,7 +5,7 @@
   'use strict';
   if (globalThis.RTThreadVisitsBroker) return;
   const Model = globalThis.RTThreadVisitsModel;
-  const SETTINGS_KEY = 'rt-settings-v1';
+  const SETTINGS_KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   if (!Model || !globalThis.RTThreadVisitsStore) return;
 
   let writeQueue = Promise.resolve();

@@ -130,9 +130,9 @@
       const card = this.doc.querySelector('shreddit-post[id="t3_' + id + '" i]');
       if (!card) return;
       // Post pages carry Reddit's logged-in account ID but no username; views are kept per account ID.
-      const owner = app?.getAttribute('logged-in-user-id');
-      if (app?.getAttribute('user-logged-in') !== 'true' || !/^t2_[a-z0-9]{1,13}$/i.test(owner || '')) return;
-      const visit = owner.toLowerCase() + '|' + path;
+      const owner = globalThis.RTRuntime.accountFromApp(app);
+      if (!owner) return;
+      const visit = owner + '|' + path;
       if (visit !== this.visit) {
         this.visit = visit;
         this.path = path;
@@ -169,7 +169,7 @@
       this.pending = pending;
       this.attempts++;
       try {
-        const result = await this.send({ action: 'record', owner: owner.toLowerCase(), item });
+        const result = await this.send({ action: 'record', owner, item });
         if (this.pending === pending) this.done = result?.ok === true && result.recorded !== false;
       } catch {
       } finally {

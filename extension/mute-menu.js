@@ -5,7 +5,7 @@
   'use strict';
   if (globalThis.RTMuteMenu) return;
   const ID = 'rt-mute-selection',
-    KEY = 'rt-settings-v1';
+    KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   const PAGES = [
     'https://reddit.com/*',
     'https://www.reddit.com/*',

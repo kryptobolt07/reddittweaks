@@ -32,8 +32,7 @@
     let el;
     if (tag.includes('-')) {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-      const parsed = new DOMParser().parseFromString('<' + tag + '></' + tag + '>', 'text/html');
-      el = document.adoptNode(parsed.body.firstElementChild);
+      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
     } else el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null && text !== '') el.textContent = text;

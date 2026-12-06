@@ -1,5 +1,5 @@
 /* Directory coordination and saved-message storage. Reddit credentials stay in the page. */
-importScripts('directory-model.js', 'post-model.js', 'worker-settings.js');
+importScripts('rt-runtime.js', 'directory-model.js', 'post-model.js', 'worker-settings.js');
 const Model = RCSDirectoryModel;
 const cachePrefix = 'rcs-directory-v2:';
 const oldPrefix = 'rcs-directory-v1:';

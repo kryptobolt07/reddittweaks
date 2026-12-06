@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // NSFW posts in Reddit's Recent Posts (docs/viewed-history-spec.md).
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
@@ -67,8 +68,8 @@ function page(
   });
   W.__rtRecentPostsTest = true;
   W.eval(read('post-model.js'));
-  W.eval(read('rt-core.js'));
-  W.eval(read('recent-posts.js'));
+  W.eval(withRuntime(read('rt-core.js')));
+  W.eval(withRuntime(read('recent-posts.js')));
   const r = new W.RTRecentPosts.Recent({
     doc: D,
     send: async (m) => {
@@ -324,7 +325,8 @@ function worker(settings = { historyLimit: 20, ...ON }) {
       structuredClone,
       RTRemovalBroker: { verify: async () => ({ owner: 't2_me', username: 'Me' }) }
     });
-  for (const f of ['post-model.js', 'viewed-store.js', 'viewed-broker.js']) vm.runInContext(read(f), ctx);
+  for (const f of ['post-model.js', 'viewed-store.js', 'viewed-broker.js'])
+    vm.runInContext(withRuntime(read(f)), ctx);
   const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/' },
     popup = { id: 'own', frameId: 0, url: 'chrome-extension://own/popup.html' };
   const send = (m, from = reddit) =>

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -161,11 +162,11 @@ function setupUi(
     'video-overlay.js',
     'visual-search-model.js'
   ]) {
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   }
   W.__rtVisualSearchTest = true;
   if (runtime) W.browser = { runtime };
-  W.eval(read('visual-search.js'));
+  W.eval(withRuntime(read('visual-search.js')));
 
   const controller = new W.RTVisualSearch.VisualSearchController({
     observe,

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -141,7 +142,7 @@ function setup({
     'visual-search-model.js',
     'visual-search-broker.js'
   ]) {
-    vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), context);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + file, 'utf8')), context);
   }
 
   return {

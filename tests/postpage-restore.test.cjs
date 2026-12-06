@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -52,7 +53,7 @@ function setup({
     'thread-restore.js'
   ]) {
     W.chrome.runtime.id = file === 'post-discovery.js' ? '' : 'own';
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   }
   W.chrome.runtime.id = 'own';
   if (css) {
@@ -519,7 +520,7 @@ test('profile-notice holds ambiguous deletions and leaves explicit removals and 
       })
     }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   W.RTProfileNoticeGuard.setRestoreEnabled(true);
   const removed = comment(W.document, 't1_a1');
   assert.equal(removed.hasAttribute('data-rt-pending'), false);

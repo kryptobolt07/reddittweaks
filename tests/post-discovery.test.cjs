@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -46,7 +47,7 @@ function setup(
       value: false
     });
   for (const file of [...pre, 'post-model.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const nativeRenderer =
     nativeRender ||
     (async (post, node) => {
@@ -573,7 +574,7 @@ test('settings use worker messaging without accessing trusted-only content-scrip
     }
   };
   for (const file of ['post-model.js', 'post-discovery.js'])
-    w.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    w.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const d = new w.RTPostDiscovery.Discovery({ observe: false });
   t.after(() => {
     d.destroy();
@@ -709,7 +710,7 @@ test('default discovery and native rendering communicate end to end without tran
     };
   };
   for (const file of ['post-model.js', 'post-page-bridge.js', 'post-discovery.js'])
-    w.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    w.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const d = new w.RTPostDiscovery.Discovery({
     observe: false,
     readSettings: async () => ({ 'rt-settings-v1': { postDiscovery: true } })
@@ -1135,7 +1136,7 @@ test('early guard runs without the shared model, including before the document r
   let resolve;
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise((r) => (resolve = r)) } };
   W.document.documentElement.remove();
-  assert.doesNotThrow(() => W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8')));
+  assert.doesNotThrow(() => W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8'))));
   assert.equal(W.RTPostModel, undefined);
   const root = W.document.createElement('html');
   W.document.append(root);
@@ -1154,7 +1155,7 @@ test('early guard respects newer opt-out and profile SPA route changes independe
   t.after(() => W.close());
   let resolve;
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise((r) => (resolve = r)) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   W.RTProfileNoticeGuard.setEnabled(false);
   resolve({ ok: true, settings: { postDiscovery: true } });
   await new Promise((r) => setImmediate(r));
@@ -1594,7 +1595,7 @@ test('early guard detaches native deletion notices, mounts from their anchors an
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   assert.equal(notice.isConnected, false);
   assert.ok(W.RTProfileNoticeGuard.unavailableNotice().anchor.isConnected);
   d.scan();
@@ -1623,7 +1624,7 @@ test('hidden-profile notices stay detached under native post overlays and restor
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   assert.equal(notice.isConnected, false);
   const host = d.host;
   W.history.pushState({}, '', '/r/example/comments/abc12/title/');
@@ -1815,7 +1816,7 @@ test('banned notice guard handles nested parser insertion, replacement, overlays
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   const notice = W.document.createElement('div');
   notice.id = 'shreddit-forbidden';
   notice.innerHTML =
@@ -1854,7 +1855,7 @@ test('generic forbidden pages and unsupported profile routes never become archiv
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   d.scan();
   assert.equal(d.host, null);
   assert.equal(wrong.isConnected, true);
@@ -1880,7 +1881,7 @@ test('notifications preserve the active recovered profile until native navigatio
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   d.scan();
   const shell = d.archiveShell,
     host = d.host;
@@ -2265,7 +2266,7 @@ test('Back restores loaded pages and rendered cards when Reddit reconnects a cac
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   d.scan();
   await d.loadArchive();
   await new Promise((r) => setImmediate(r));
@@ -3307,7 +3308,7 @@ test('profile notice callbacks tolerate a discarded document', async () => {
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   await new Promise((r) => setImmediate(r));
   const refresh = W.RTProfileNoticeGuard.refresh;
   W.close();
@@ -3622,7 +3623,7 @@ test('adapted empty states reuse a detached native creative without being recapt
   W.chrome = {
     runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings: { postDiscovery: true } }) }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   await d.loadReddit();
   d.activityFilter = 'hidden';
   d.deduplicate();
@@ -7580,9 +7581,9 @@ test('discovery reuses the document-start settings answer instead of asking the 
       }
     }
   };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   for (const file of ['post-model.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const d = W.RTDiscoveryDebug;
   await d.ready;
   try {
@@ -7806,7 +7807,7 @@ test("a deleted comment permalink plays Reddit's toast with our wording once res
       W = dom.window;
     t.after(() => W.close());
     W.chrome = { runtime: { id: 'fixture', sendMessage: async () => ({ ok: true, settings }) } };
-    W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
     const alert = W.document.createElement('faceplate-alert');
     alert.setAttribute('level', 'notice');
     alert.setAttribute('message', 'This comment no longer exists');
@@ -9437,7 +9438,7 @@ test('the extension’s Feed options row sits where Reddit’s own Posts row put
   );
   const W = dom.window;
   for (const file of ['post-model.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const d = new W.RTPostDiscovery.Discovery({
     observe: false,
     autoDiscover: true,
@@ -9523,7 +9524,7 @@ test('the early guard holds a signed-in profile fallback through the probe and r
   const notice = blockedNotFoundPage(W),
     root = W.document.documentElement;
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise(() => {}) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   assert.ok(root.hasAttribute('data-rt-blocked-profile-hold'));
   assert.ok(W.document.querySelector('[data-rt-ui="blocked-profile-loader"] shreddit-loading'));
   assert.equal(W.RTProfileNoticeGuard.notFoundNotice(), notice);
@@ -9551,7 +9552,7 @@ test('Back to a loaded blocked profile restores its cards without the first-load
   const notice = blockedNotFoundPage(W),
     app = notice.parentElement;
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise(() => {}) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   d.scan();
   await new Promise((r) => setImmediate(r));
   await d.refreshActivity();
@@ -9594,7 +9595,7 @@ test('the early guard never puts its first-load halo into a blocked view that al
     '<main><div data-rt-profile-activity><shreddit-feed><article data-rt-ui="activity-item"></article></shreddit-feed></div></main>';
   notice.before(shell);
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise(() => {}) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   W.RTProfileNoticeGuard.resolveBlockedNotice('Example', true);
   W.RTProfileNoticeGuard.refresh([]);
   assert.equal(W.document.querySelector('[data-rt-ui="blocked-profile-loader"]'), null);
@@ -9620,7 +9621,7 @@ test('a blocked profile retains one native halo and withholds search scope until
   d.reset();
   blockedNotFoundPage(W);
   W.chrome = { runtime: { id: 'fixture', sendMessage: () => new Promise(() => {}) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   const root = W.document.documentElement,
     loader = W.document.querySelector('[data-rt-ui="blocked-profile-loader"]');
   assert.ok(loader.querySelector('shreddit-loading'));
@@ -10620,7 +10621,7 @@ test('the shared route bus mounts Removed on an own profile reached from a feed 
     }
   };
   for (const file of ['post-model.js', 'native-removal.js', 'feed-filters.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const discovery = new W.RTPostDiscovery.Discovery({
     observe: true,
     autoDiscover: false,

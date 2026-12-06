@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
@@ -8,7 +9,7 @@ function setup(t, options = {}) {
   t.after(() => dom.window.close());
   const W = dom.window;
   for (const name of ['search-core.js', 'date-picker.js'])
-    W.eval(readFileSync(join(__dirname, '../extension', name), 'utf8'));
+    W.eval(withRuntime(readFileSync(join(__dirname, '../extension', name), 'utf8')));
   const changes = [],
     picker = new W.RCSDatePicker({
       ...options,

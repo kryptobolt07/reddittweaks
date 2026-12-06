@@ -328,7 +328,8 @@
           update(message.settings);
       });
       chrome.storage?.onChanged?.addListener((changes, area) => {
-        if (area === 'local' && changes['rt-settings-v1']) update(changes['rt-settings-v1'].newValue);
+        if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY])
+          update(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue);
       });
     } catch {}
   }

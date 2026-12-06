@@ -341,7 +341,7 @@
         )
           out.push(clean);
       };
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const doc = globalThis.RTRuntime.parseHtml(html);
     for (const embed of doc.querySelectorAll('shreddit-embed')) {
       for (const attr of thumbAttrs(embed)) add(attr);
       const t = templateAddress(embed);
@@ -516,11 +516,7 @@
   const kinds = ['video', 'gif', 'embed'];
   const mediaKind = (node) => (node?.matches?.(ANY_EMBED) ? 'embed' : Overlay.isGif(node) ? 'gif' : 'video');
   const viewMode = (mode, touch) => mode === 'autoplay' || (touch && mode === 'preview');
-  const owner = (doc) => {
-    const app = doc.querySelector('shreddit-app'),
-      id = (app?.getAttribute('logged-in-user-id') || '').toLowerCase();
-    return app?.getAttribute('user-logged-in') === 'true' && /^t2_[a-z0-9]{1,13}$/.test(id) ? id : '';
-  };
+  const owner = globalThis.RTRuntime.account;
   // Reddit's preference, from its settings page (the prefs API needs a token the page does not expose).
   async function readAutoplayDisabled({
     doc = document,

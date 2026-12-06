@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Removed list on your own profile (docs/own-removal-detection-spec.md U2): bridge, broker and view.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -85,7 +86,7 @@ async function view(
     'removal-model.js',
     'post-discovery.js'
   ])
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   const M = W.RTPostModel;
   if (publicProofs) W.RTNativeRemoval = { identity: () => ({ owner: 't2_self', username: 'Example' }) };
   const reddit = async (args) => {
@@ -422,7 +423,7 @@ function bridge(t, { children, username = 'Example' }) {
         )
     };
   };
-  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(withRuntime(read(file)));
   const send = (input) =>
     new Promise((resolve) => {
       const id = crypto.randomUUID(),
@@ -505,7 +506,7 @@ function broker({
       };
     }
   });
-  for (const file of ['post-model.js', 'post-broker.js']) vm.runInContext(read(file), context);
+  for (const file of ['post-model.js', 'post-broker.js']) vm.runInContext(withRuntime(read(file)), context);
   const send = (message, sender = {}) =>
     new Promise((resolve) => {
       const r = listener(

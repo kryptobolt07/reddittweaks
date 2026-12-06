@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
@@ -89,7 +90,7 @@ async function setup(
     'list-filters.js',
     'post-discovery.js'
   ])
-    W.eval(read(f));
+    W.eval(withRuntime(read(f)));
   const M = W.RTPostModel,
     items = [
       M.normalizePost({

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Viewed-posts History beyond Reddit's 20 (spec docs/viewed-history-spec.md): store, worker broker and page recorder.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -39,7 +40,7 @@ function storeContext(clock = { now: 1800000000000 }) {
     setTimeout,
     clearTimeout
   });
-  for (const file of ['post-model.js', 'viewed-store.js']) vm.runInContext(read(file), ctx);
+  for (const file of ['post-model.js', 'viewed-store.js']) vm.runInContext(withRuntime(read(file)), ctx);
   return { ctx, clock, store: ctx.RTViewedStore.create({ indexedDB: ctx.indexedDB, now: () => clock.now }) };
 }
 
@@ -230,7 +231,7 @@ function brokerContext({ limit = 1000, me = { owner: 't2_self', username: 'Examp
       }
     });
   for (const file of ['post-model.js', 'viewed-store.js', 'viewed-broker.js'])
-    vm.runInContext(read(file), ctx);
+    vm.runInContext(withRuntime(read(file)), ctx);
   const sender = {
     id: 'own',
     frameId: 0,
@@ -376,7 +377,7 @@ function page(
     W.close();
   });
   W.eval(read('post-model.js'));
-  W.eval(read('viewed-history.js'));
+  W.eval(withRuntime(read('viewed-history.js')));
   let settings = { historyLimit: limit };
   const r = new W.RTViewedHistory.Recorder({
     readSettings: async () => settings,
@@ -504,7 +505,7 @@ test('the recorder reads settings from the worker (pages cannot read extension s
     }
   };
   W.eval(read('post-model.js'));
-  W.eval(read('viewed-history.js'));
+  W.eval(withRuntime(read('viewed-history.js')));
   const r = new W.RTViewedHistory.Recorder({ observe: true, send: async () => ({ ok: true }) });
   t.after(() => r.destroy());
   await r.ready;
@@ -599,7 +600,7 @@ test('SPA hydration and a quick profile-link navigation record the visible post 
     W = dom.window;
   t.after(() => W.close());
   W.chrome = { runtime: { onMessage: { addListener() {}, removeListener() {} } } };
-  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(withRuntime(read(file)));
   const sent = [],
     r = new W.RTViewedHistory.Recorder({
       readSettings: async () => ({ historyLimit: 100 }),
@@ -630,7 +631,7 @@ test('native attribute hydration alone wakes the recorder and failures have boun
     W = dom.window;
   t.after(() => W.close());
   W.chrome = { runtime: { onMessage: { addListener() {}, removeListener() {} } } };
-  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'viewed-history.js']) W.eval(withRuntime(read(file)));
   let reads = 0;
   const r = new W.RTViewedHistory.Recorder({
     readSettings: async () => ({ historyLimit: 100 }),

@@ -3,7 +3,7 @@
   'use strict';
   const M = globalThis.RTPostModel;
   if (!M) return;
-  const key = 'rt-settings-v1';
+  const key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   // Reddit's profile button is "Sort & filter"; ours reads Sort & filter (docs/feed-controls-ux-plan.md, 1).
   const FEED_TRIGGER = 'button[aria-label="Feed options"],button[data-rt-feed-trigger]',
     MENU_LABEL = 'Sort & filter';
@@ -23,13 +23,7 @@
   // list search can show its pill with Reddit's first header; every list request still re-confirms the account.
   const identityKey = 'rt-own-identity-v1';
   // The cached name belongs to one Reddit account ID: after switching accounts (or signing out) it is never reused.
-  const loggedInOwner = () => {
-    const app = document.querySelector('shreddit-app'),
-      owner = app?.getAttribute('logged-in-user-id') || '';
-    return app?.getAttribute('user-logged-in') === 'true' && /^t2_[a-z0-9]{1,13}$/i.test(owner)
-      ? owner.toLowerCase()
-      : '';
-  };
+  const loggedInOwner = globalThis.RTRuntime.account;
   let signedInName = (() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(identityKey) || 'null'),

@@ -14,7 +14,7 @@
   if (!Model) return;
 
   const SVG = 'http://www.w3.org/2000/svg';
-  const SETTINGS_KEY = 'rt-settings-v1';
+  const SETTINGS_KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   const ENABLED_SESSION_KEY = 'rt-visual-enabled-v1';
   const UPLOAD_META_PREFIX = 'rt-visual-upload:';
   const POST_SEED_PREFIX = 'rt-visual-seed:';
@@ -466,7 +466,7 @@
         });
         if (response.status === 403 || response.status === 429) return null;
         if (!response.ok) continue;
-        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const doc = globalThis.RTRuntime.parseHtml(await response.text());
         const post = doc.querySelector('shreddit-post[id="' + fullname + '"]');
         const player = post?.querySelector(
           '[slot="post-media-container"] :is(' +
@@ -557,7 +557,7 @@
         headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' }
       });
       if (res.ok) {
-        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        const doc = globalThis.RTRuntime.parseHtml(await res.text());
         const urls = [];
         for (const node of doc.querySelectorAll(
           '[poster],[thumbnail-url],[thumbnail],[preview-image],[preview-url]'

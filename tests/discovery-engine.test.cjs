@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -48,7 +49,7 @@ function setup(
       value: false
     });
   for (const file of ['post-model.js', 'post-discovery.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const nativeRenderer = async (post, node) => {
     const native = W.document.createElement(
       post.kind === 'comment' ? 'shreddit-profile-comment' : 'shreddit-post'

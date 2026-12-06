@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // A menu belongs to the page it was made for: never on the page still on screen while another one loads.
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
@@ -80,7 +81,7 @@ async function page(t, [path, main, extra = {}]) {
     'list-filters.js',
     'post-discovery.js'
   ])
-    W.eval(read(f));
+    W.eval(withRuntime(read(f)));
   W.RTThreadRestore = {};
   const d = new W.RTPostDiscovery.Discovery({
     observe: true,

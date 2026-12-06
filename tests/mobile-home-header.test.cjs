@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,7 +24,7 @@ function fixture(t, path = '/', markup = native) {
   W.requestAnimationFrame = (fn) => frames.push(fn);
   W.cancelAnimationFrame = () => {};
   for (const file of ['feed-filters.js', 'mobile-home-header.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   const home = new W.RTMobileHomeHeader.HomeHeader();
   t.after(() => {
     home.destroy();

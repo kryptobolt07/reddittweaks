@@ -1,4 +1,5 @@
-'use strict';
+const { withRuntime } = require('./helpers/runtime.cjs');
+('use strict');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -32,7 +33,7 @@ function setup(html = POST, { phone = false } = {}) {
     'reverse-sites.js',
     'reverse-search.js'
   ])
-    W.eval(read(f));
+    W.eval(withRuntime(read(f)));
   const tabs = [],
     controller = new W.RTReverseSearch.ReverseSearchController({
       observe: false,
@@ -1017,7 +1018,7 @@ test('live reverseEntry and reverseImageSearch toggling syncs Visual search ⋯ 
     'reverse-sites.js',
     'reverse-search.js'
   ])
-    W.eval(read(f));
+    W.eval(withRuntime(read(f)));
   const vs = new W.RTVisualSearch.VisualSearchController({
     observe: false,
     readSettings: async () => ({ visualSearch: true, visualSearchPostMenu: true, reverseImageSearch: false })
@@ -1265,7 +1266,7 @@ test('passive RTVideoControlInstance (active: false) is still delegated to, and 
 test('the shared route signal dismisses the desktop popup and phone sheet after pushState', async () => {
   for (const phone of [false, true]) {
     const s = setup(POST, { phone });
-    s.W.eval(read('rt-core.js'));
+    s.W.eval(withRuntime(read('rt-core.js')));
     if (phone) {
       s.W.eval('globalThis.RTReverseSearch=undefined');
       s.W.eval(read('feed-sheet.js'));

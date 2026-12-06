@@ -10,8 +10,8 @@
   const readSettings = () =>
     globalThis.RTWorkerSettings?.get() ||
     chrome.storage.local
-      .get('rt-settings-v1')
-      .then((saved) => Model.normalizeSettings(saved['rt-settings-v1']));
+      .get(globalThis.RTRuntime.SETTINGS_STORAGE_KEY)
+      .then((saved) => Model.normalizeSettings(saved[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]));
   // Comment parent titles: in-memory only, keyed by post ID, shared across profiles.
   const titleTtl = 600000,
     titleMax = 2000,
@@ -1381,11 +1381,14 @@
   }
   // Only normalized public preferences cross the worker boundary. Chat storage stays trusted-only.
   chrome.storage.onChanged?.addListener(async (changes, area) => {
-    if (area !== 'local' || !changes['rt-settings-v1']) return;
+    if (area !== 'local' || !changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
     clearCache();
     titles.clear();
     commentContexts.clear();
-    if (Model.normalizeSettings(changes['rt-settings-v1'].newValue).archiveDiscovery !== true) {
+    if (
+      Model.normalizeSettings(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue)
+        .archiveDiscovery !== true
+    ) {
       ownArchiveEpoch++;
       await ownMemo?.clear();
     }
@@ -1398,7 +1401,7 @@
       })) || [])
         if (Number.isInteger(tab.id)) targets.add(tab.id);
     } catch {}
-    const settings = Model.normalizeSettings(changes['rt-settings-v1'].newValue);
+    const settings = Model.normalizeSettings(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue);
     for (const id of targets) {
       Promise.resolve(
         chrome.tabs?.sendMessage(id, { scope: 'rt-posts', action: 'settings-changed', settings })

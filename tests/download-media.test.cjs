@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -44,7 +45,7 @@ function ui(t, { type = 'image', extra = '', read: reader, mobile = false, onRes
     };
   }
   W.eval(read('post-menu-dom.js'));
-  W.eval(read('download-ui.js'));
+  W.eval(withRuntime(read('download-ui.js')));
   const post = D.querySelector('shreddit-post'),
     menu = D.querySelector('shreddit-post-overflow-menu'),
     trigger = menu.querySelector('button'),
@@ -404,7 +405,7 @@ test('defaultRead accepts callback and promise messaging APIs', async (t) => {
     }),
     W = dom.window;
   t.after(() => W.close());
-  for (const file of ['download-model.js', 'download-ui.js']) W.eval(read(file));
+  for (const file of ['download-model.js', 'download-ui.js']) W.eval(withRuntime(read(file)));
   let callback;
   W.chrome = {
     runtime: {
@@ -467,7 +468,8 @@ function broker(download, { callback = false, noDownloads = false } = {}) {
     Promise,
     setTimeout
   });
-  for (const file of ['download-model.js', 'download-broker.js']) vm.runInContext(read(file), context);
+  for (const file of ['download-model.js', 'download-broker.js'])
+    vm.runInContext(withRuntime(read(file)), context);
   return { B: context.RTDownloadBroker, downloads, listener };
 }
 const sender = { id: 'extension', frameId: 0, url: 'https://www.reddit.com/r/Alpha/' };
@@ -672,7 +674,7 @@ test('downloadMedia toggle cleanly removes and remounts desktop action bars and 
     shadow.innerHTML =
       '<rpl-action-bar><div data-testid="action-row"><slot name="share-button"></slot></div></rpl-action-bar>';
     for (const file of ['post-model.js', 'download-model.js', 'post-menu-dom.js', 'download-ui.js'])
-      W.eval(read(file));
+      W.eval(withRuntime(read(file)));
     await W.RTDownloadUIInstance.ready;
     if (mobile) {
       const item = D.querySelector('[data-rt-download="item"]');

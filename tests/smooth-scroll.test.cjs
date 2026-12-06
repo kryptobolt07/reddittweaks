@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Smooth scrolling across Reddit (docs/smooth-feeds-sitewide-spec.md).
 const { test } = require('node:test');
@@ -297,7 +298,7 @@ test('the shared route signal switches the active area after pushState on deskto
   for (const coarse of [false, true]) {
     const { W, d, io } = page(t);
     W.matchMedia = () => ({ matches: coarse });
-    W.eval(fs.readFileSync('extension/rt-core.js', 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/rt-core.js', 'utf8')));
     const s = new W.RTSmoothScroll.Smooth({
       readSettings: async () => ({ smoothHome: true, smoothComments: false })
     });

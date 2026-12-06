@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Filters on your own lists (docs/feed-controls-ux-plan.md §18): Reddit's Saved / Hidden / Upvoted / Downvoted / History,
 // and our Removed and viewed-posts History sections. Synthetic pages only.
 const { test } = require('node:test'),
@@ -102,7 +103,7 @@ async function nativeList(
     addEventListener() {},
     removeEventListener() {}
   });
-  for (const f of scripts) W.eval(read(f));
+  for (const f of scripts) W.eval(withRuntime(read(f)));
   W.RTArchiveQuery = {
     async *search() {
       archive.push('search');
@@ -401,7 +402,7 @@ async function section(t, { path, items, settings = {} }) {
       }
     }
   );
-  for (const f of scripts) W.eval(read(f));
+  for (const f of scripts) W.eval(withRuntime(read(f)));
   const M = W.RTPostModel,
     posts = items(M);
   d = new W.RTPostDiscovery.Discovery({

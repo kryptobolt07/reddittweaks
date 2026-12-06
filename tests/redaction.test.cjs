@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Bulk redaction (docs/redaction-spec.md). Synthetic only: nothing here talks to Reddit.
 const { test } = require('node:test');
@@ -214,7 +215,7 @@ function bridge(t, { fetcher, html = '<body></body>', url = 'https://www.reddit.
       text: async () => (typeof v.text === 'string' ? v.text : JSON.stringify(v.body ?? {}))
     };
   };
-  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(withRuntime(read(file)));
   const send = (input) =>
     new Promise((resolve) => {
       const id = crypto.randomUUID(),
@@ -400,10 +401,10 @@ async function dialog(
   W.HTMLDialogElement.prototype.close = function () {
     this.removeAttribute('open');
   };
-  W.eval(read('feed-filters.js'));
+  W.eval(withRuntime(read('feed-filters.js')));
   W.eval(read('date-picker.js'));
   W.eval(read('redaction-model.js'));
-  W.eval(read('redaction-ui.js'));
+  W.eval(withRuntime(read('redaction-ui.js')));
   const readFn = async (args) => {
     calls.push(args);
     if (args.action === 'community-suggestions') return suggestions(args);
@@ -1541,10 +1542,10 @@ test('the popup’s open message opens the dialog in place, without touching the
       sendMessage: async () => ({ ok: true, settings: {} })
     }
   };
-  W.eval(read('feed-filters.js'));
+  W.eval(withRuntime(read('feed-filters.js')));
   W.eval(read('date-picker.js'));
   W.eval(read('redaction-model.js'));
-  W.eval(read('redaction-ui.js'));
+  W.eval(withRuntime(read('redaction-ui.js')));
   assert.equal(listeners.length, 1);
   let answer;
   const kept = listeners[0]({ scope: 'rt-redact', action: 'open' }, { id: 'ext' }, (value) => {
@@ -1599,10 +1600,10 @@ test('on phones the redaction footer keeps Cancel and the main action on one lin
     removeEventListener() {}
   };
   W.matchMedia = () => media;
-  W.eval(read('feed-filters.js'));
+  W.eval(withRuntime(read('feed-filters.js')));
   W.eval(read('date-picker.js'));
   W.eval(read('redaction-model.js'));
-  W.eval(read('redaction-ui.js'));
+  W.eval(withRuntime(read('redaction-ui.js')));
   const r = new W.RTRedaction.Redaction({
     read: async () => ({}),
     sleep: async () => {},
@@ -1652,10 +1653,10 @@ test('P1 on phones the dialog is Reddit’s bottom sheet, switched live without 
     }
   };
   W.matchMedia = () => media;
-  W.eval(read('feed-filters.js'));
+  W.eval(withRuntime(read('feed-filters.js')));
   W.eval(read('date-picker.js'));
   W.eval(read('redaction-model.js'));
-  W.eval(read('redaction-ui.js'));
+  W.eval(withRuntime(read('redaction-ui.js')));
   const r = new W.RTRedaction.Redaction({ read: async () => ({}), observe: false });
   t.after(() => r.destroy());
   r.open();

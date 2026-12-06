@@ -594,7 +594,8 @@
   }
   try {
     chrome.storage?.onChanged?.addListener((changes, area) => {
-      if (area === 'local' && changes['rt-settings-v1']) updateSettings(changes['rt-settings-v1'].newValue);
+      if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY])
+        updateSettings(changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue);
     });
     // Trusted-only storage does not send storage events to content scripts; the worker forwards normalized settings.
     chrome.runtime?.onMessage?.addListener((message) => {

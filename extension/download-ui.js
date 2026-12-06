@@ -131,7 +131,7 @@
       if (this.enabled) this.startObserver();
       if (observe || this.readSettings) {
         this.onSettings = (changes, area) => {
-          if (area === 'local' && changes['rt-settings-v1']) this.loadSettings();
+          if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
         };
         this.onSettingsMessage = (message, sender) => {
           if (sender?.id && globalThis.chrome?.runtime?.id && sender.id !== chrome.runtime.id) return;

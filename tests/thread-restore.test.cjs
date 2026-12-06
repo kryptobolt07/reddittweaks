@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -48,7 +49,7 @@ function setup({
   W.RTThreadRestoreDisabled = true;
   for (const file of ['post-model.js', 'post-discovery.js', 'thread-restore.js']) {
     W.chrome.runtime.id = file === 'post-discovery.js' ? '' : 'own';
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   }
   W.chrome.runtime.id = 'own';
   const avatarCalls = [];
@@ -438,7 +439,7 @@ test('early comment guard masks only each deleted comment until archive work set
   const style = W.document.createElement('style');
   style.textContent = fs.readFileSync('extension/post-discovery.css', 'utf8');
   W.document.head.append(style);
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   assert.equal(
     W.document.querySelectorAll('[data-rt-pending]').length,
     0,
@@ -576,7 +577,7 @@ test('a delayed guard settings reply cannot re-enable restoration after a newer 
     W = dom.window;
   let finish;
   W.chrome = { runtime: { id: 'own', sendMessage: () => new Promise((resolve) => (finish = resolve)) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   W.RTProfileNoticeGuard.setRestoreEnabled(false);
   finish({
     ok: true,
@@ -1071,7 +1072,7 @@ test('the profile notice guard skips repeated identical values once discovery ha
     W = dom.window;
   // The guard's own settings read never answers: discovery applies settings first.
   W.chrome = { runtime: { id: 'own', sendMessage: () => new Promise(() => {}) } };
-  W.eval(fs.readFileSync('extension/profile-notice.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
   const guard = W.RTProfileNoticeGuard;
   guard.setEnabled(true, true);
   let reads = 0;

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
   fs = require('node:fs');
@@ -25,7 +26,7 @@ function start(t, { path = '/r/gone/', title = 'r/gone is banned', settings, fai
     },
     storage: { onChanged: { addListener: (fn) => (onChange = fn) } }
   };
-  W.eval(source);
+  W.eval(withRuntime(source));
   return {
     W,
     modal: W.document.querySelector('guard-community-modal'),
@@ -101,7 +102,7 @@ test('an abandoned archive startup shows a halo, then restores the native notice
     return 1;
   };
   W.chrome = { runtime: { id: 'test', sendMessage: () => new Promise(() => {}) } };
-  W.eval(source);
+  W.eval(withRuntime(source));
   assert.equal(expire, undefined, 'no startup timer while no notice is held');
   W.document.body.innerHTML =
     '<guard-community-modal subredditname="gone"><div slot="title">r/gone is banned</div></guard-community-modal>';

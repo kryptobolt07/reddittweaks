@@ -1,10 +1,11 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 function load(url = 'https://www.reddit.com/user/Example/submitted/?sort=top&t=week') {
   const dom = new JSDOM('<body></body>', { url, runScripts: 'outside-only' });
-  dom.window.eval(fs.readFileSync('extension/feed-filters.js', 'utf8'));
+  dom.window.eval(withRuntime(fs.readFileSync('extension/feed-filters.js', 'utf8')));
   return { dom, W: dom.window, F: dom.window.RTFeedFilters };
 }
 const full = {

@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -63,7 +64,7 @@ function env({
     }
   });
   for (const file of ['post-model.js', 'post-broker.js'])
-    vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), context);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + file, 'utf8')), context);
   return {
     calls,
     setSettings(value) {

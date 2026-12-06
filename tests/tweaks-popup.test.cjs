@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -79,9 +80,9 @@ function popup(
   w.chrome.tabs = tabs;
   Object.assign(w.chrome, embedAccess);
   prepare?.(w);
-  if (model) w.eval(modelScript);
-  w.eval(hostsScript);
-  w.eval(script);
+  if (model) w.eval(withRuntime(modelScript));
+  w.eval(withRuntime(hostsScript));
+  w.eval(withRuntime(script));
   // Where the test starts: the popup itself always opens on Home.
   if (openTab) w.document.querySelector('[role="tab"][data-tab="' + openTab + '"]').click();
   return {
@@ -2466,8 +2467,8 @@ test('popup Mute rules UI has zero raw selects, uses custom overlay menus, targe
       return { ok: true, stats: { messages: 0, rooms: 0, approxBytes: 0 } };
     }
   });
-  p.w.eval(muteModelSrc);
-  p.w.eval(popupMutesSrc);
+  p.w.eval(withRuntime(muteModelSrc));
+  p.w.eval(withRuntime(popupMutesSrc));
   await settle();
   const doc = p.w.document;
 

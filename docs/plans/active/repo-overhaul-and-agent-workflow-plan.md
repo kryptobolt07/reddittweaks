@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Checkpoint B in progress. Formatting and lint gates are in place)
-- **Progress:** `14 / 23` items complete
+- **Status:** `in-progress` (Checkpoint B in progress. Formatting, lint, and shared runtime helpers are in place)
+- **Progress:** `15 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -174,11 +174,11 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - Do a single, isolated formatting-only commit (`chore: format extension and tests with Biome`) so `git blame` can ignore it via `.git-blame-ignore-revs`.
   - *Verified 2026-12-06:* Both Biome commands, all 2,936 tests, Chromium and Firefox packages, and Firefox lint passed. Chromium parsed equivalent rules for all nine stylesheets. Lines longer than 140 characters fell from 12,710 to 993. Biome leaves literals, comments, and some syntax intact, so the format gate enforces the formatter output.
 - [x] **O14** Add `.git-blame-ignore-revs` pointing at the Phase 3 formatting commit so contributor and agent `git blame` stays clean.
-- [ ] **O15** Deduplicate the highest-frequency cross-file boilerplate into `extension/rt-core.js`:
-  - `RTCore.account(doc)` — replaces 23 duplicated `shreddit-app[logged-in-user-id]` readers across 14 files.
-  - `RTCore.parseElement(doc, html)` — replaces 50 ad-hoc `new DOMParser()` call sites across 19 files.
-  - Shared `SETTINGS_STORAGE_KEY = 'rt-settings-v1'` constant — replaces 36 hardcoded string literals across 19 files.
-  - *Verify:* Unit tests pass; grep confirms duplicates dropped.
+- [x] **O15** Consolidate account reads, inert HTML parsing, and the settings key.
+  - `RTCore.account(doc)` and `RTCore.parseElement(doc, html)` use `rt-runtime.js`. Strict account readers share the verified lowercase fullname. Presence-only, anonymous, and transition reads keep their existing meaning.
+  - The native page bridge uses one HTML parser in its own world. Chromium injects a file only once at a given timing, so the isolated runtime is kept out of the same-time MAIN group. The serialized removal sweep remains self-contained.
+  - The worker, popup, and content scripts share one `SETTINGS_STORAGE_KEY` declaration. The storage key and data format are unchanged.
+  - *Verified:* Account switch, sign-out, and delayed custom-element upgrade fixtures passed. Source and unpacked files matched both packages and Firefox lint was clean.
 - [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`extension/post-page-bridge.js`, `extension/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
   - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
 

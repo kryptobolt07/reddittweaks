@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Raffles (docs/raffle-spec.md): model, ⋯ menu item and dialog, page bridge.
 const { test } = require('node:test');
@@ -219,7 +220,7 @@ async function ui(
     'raffle-model.js',
     'raffle-ui.js'
   ])
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   let current = settings;
   const readFn = async (args) => {
     calls.push(args);
@@ -406,7 +407,7 @@ test('a failed settings read never turns raffles on and is retried, and a later 
     W.close();
   });
   for (const file of ['post-model.js', 'feed-filters.js', 'raffle-model.js', 'raffle-ui.js'])
-    W.eval(read(file));
+    W.eval(withRuntime(read(file)));
   r = new W.RTRaffle.Raffle({
     observe: false,
     read: async () => ({}),
@@ -976,7 +977,7 @@ function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', body, html, cookie
       text: async () => (typeof value?.text === 'string' ? value.text : JSON.stringify(value))
     };
   };
-  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(read(file));
+  for (const file of ['post-model.js', 'post-page-bridge.js']) W.eval(withRuntime(read(file)));
   const send = (input) =>
     new Promise((resolve) => {
       const id = crypto.randomUUID(),
@@ -1567,7 +1568,7 @@ function rafflerWorker({ responses, settings = { raffles: true } }) {
     }
   });
   vm.runInContext(read('post-model.js'), context);
-  vm.runInContext(read('raffler-broker.js'), context);
+  vm.runInContext(withRuntime(read('raffler-broker.js')), context);
   const send = (message, sender = {}) =>
     new Promise((resolve) => {
       const result = listener(

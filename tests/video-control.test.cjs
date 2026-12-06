@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Videos (docs/video-control-spec.md): Reddit's autoplay preference enforced, and pausing when scrolled away.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -58,7 +59,7 @@ function page(t, { owner = 't2_alice', detail = false } = {}) {
     '<button id="play" class="play-pause-button">Play</button><button id="mute" class="mute-button">Mute</button><button id="cc">Captions</button><video></video>';
   W.__rtVideoControlTest = true;
   for (const file of ['post-model.js', 'embed-player-hosts.js', 'video-overlay.js', 'video-control.js'])
-    W.eval(fs.readFileSync('extension/' + file, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
   // Defaults are passive (Reddit/Provider Default); behaviour tests opt into the features they exercise unless they say otherwise.
   const Raw = W.RTVideoControl;
   W.RTVideoControlRaw = Raw;
@@ -596,7 +597,7 @@ test('returning to the feed before metadata arrives cancels the pending detail p
 });
 function nativeMove(p) {
   for (const name of ['post-model.js', 'post-page-bridge.js'])
-    p.W.eval(fs.readFileSync('extension/' + name, 'utf8'));
+    p.W.eval(withRuntime(fs.readFileSync('extension/' + name, 'utf8')));
   const main = p.d.createElement('main');
   p.d.body.append(main);
   main.append(p.player.closest('shreddit-post'));

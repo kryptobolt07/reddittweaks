@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 // Account switcher (docs/account-switcher-spec.md): worker store and session swap, Reddit menu rows, popup card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -142,7 +143,7 @@ function worker({
     }
   };
   const ctx = vm.createContext({ chrome, URL, console, setTimeout, clearTimeout, structuredClone });
-  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(read(file), ctx);
+  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(withRuntime(read(file)), ctx);
   const reddit = { id: 'own', frameId: 0, tab: { id: 1 }, url: 'https://www.reddit.com/user/alice/' },
     popup = { id: 'own', url: 'chrome-extension://own/popup.html' };
   const send = (message, from = reddit) =>
@@ -635,7 +636,7 @@ test('Firefox for Android private tabs work without chrome.windows, with popup t
     }
   };
   const ctx = vm.createContext({ chrome, URL, console, setTimeout, clearTimeout, structuredClone });
-  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(read(file), ctx);
+  for (const file of ['post-model.js', 'account-broker.js']) vm.runInContext(withRuntime(read(file)), ctx);
   const send = (msg, from) =>
     new Promise((resolve) => {
       if (listener({ scope: 'rt-accounts', ...msg }, from, resolve) !== true) resolve(undefined);
@@ -768,7 +769,7 @@ async function page(
     W.close();
   });
   W.__rtAccountSwitcherTest = true;
-  W.eval(read('account-switcher.js'));
+  W.eval(withRuntime(read('account-switcher.js')));
   const transport = async (message) => {
     sent.push(JSON.parse(JSON.stringify(message)));
     if (message.action === 'list')
@@ -870,7 +871,7 @@ test('reattaching a menu reads the list before an explicit open and skips startu
     { url: 'https://www.reddit.com/', runScripts: 'outside-only' }
   );
   W.__rtAccountSwitcherTest = true;
-  W.eval(read('account-switcher.js'));
+  W.eval(withRuntime(read('account-switcher.js')));
   const sent = [],
     s = new W.RTAccountSwitcher.Switcher({
       reconnected: true,
@@ -1105,7 +1106,7 @@ test('after signing in through Add account the page saves the new account under 
       })
     };
   };
-  W.eval(read('account-switcher.js'));
+  W.eval(withRuntime(read('account-switcher.js')));
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (m) => {
       sent.push(JSON.parse(JSON.stringify(m)));
@@ -1207,7 +1208,7 @@ test('a page whose signed-in state arrives late still reports it, and reports ag
   const W = dom.window,
     sent = [];
   W.__rtAccountSwitcherTest = true;
-  W.eval(read('account-switcher.js'));
+  W.eval(withRuntime(read('account-switcher.js')));
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (message) => {
       sent.push(message.action + ':' + (message.owner ?? ''));
@@ -1266,7 +1267,7 @@ test('the phone sheet gets the same row; signed out it follows Log In when accou
     W = dom.window;
   t.after(() => W.close());
   W.__rtAccountSwitcherTest = true;
-  W.eval(read('account-switcher.js'));
+  W.eval(withRuntime(read('account-switcher.js')));
   const out = new W.RTAccountSwitcher.Switcher({
     send: async (m) =>
       m.action === 'list'
@@ -1291,7 +1292,7 @@ test('the phone sheet gets the same row; signed out it follows Log In when accou
   ).window;
   t.after(() => none.close());
   none.__rtAccountSwitcherTest = true;
-  none.eval(read('account-switcher.js'));
+  none.eval(withRuntime(read('account-switcher.js')));
   const empty = new none.RTAccountSwitcher.Switcher({
     send: async (m) => (m.action === 'list' ? { ok: true, anonymous: false, accounts: [] } : { ok: true })
   });

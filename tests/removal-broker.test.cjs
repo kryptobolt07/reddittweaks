@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -88,7 +89,7 @@ function setup({
   };
   const c = vm.createContext({ chrome, URL, Date, Map, Set, Promise, console });
   for (const f of ['removal-model.js', 'removal-store.js', 'removal-broker.js'])
-    vm.runInContext(fs.readFileSync('extension/' + f, 'utf8'), c);
+    vm.runInContext(withRuntime(fs.readFileSync('extension/' + f, 'utf8')), c);
   const sender = {
       id: 'extension',
       frameId: 0,

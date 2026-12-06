@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Phone Feed options sheet (docs/feed-options-sheet-spec.md): generic sheet behaviour.
 const { test } = require('node:test');
@@ -227,7 +228,7 @@ test('custom panels mount inline content with flush/fill layout and run onLeave 
 test('New uses Reddit’s own icon (icon-name="new", a filled clock with an up arrow), not a stroked sparkle', () => {
   const dom = new JSDOM('<body></body>', { runScripts: 'outside-only' }),
     W = dom.window;
-  W.eval(fs.readFileSync('extension/feed-filters.js', 'utf8'));
+  W.eval(withRuntime(fs.readFileSync('extension/feed-filters.js', 'utf8')));
   const svg = W.RTFeedFilters.svgIcon('new', 16);
   assert.equal(svg.getAttribute('fill'), 'currentColor');
   assert.equal(svg.hasAttribute('stroke'), false);

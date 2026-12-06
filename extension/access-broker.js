@@ -65,7 +65,7 @@
     if (!origins || !(Date.now() - want.at < WANT_MS) || !(await api.permissions.contains({ origins })))
       return false;
     await api.storage.session.remove(WANT);
-    const key = 'rt-settings-v1',
+    const key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY,
       saved = (await api.storage.local.get(key))[key] || {};
     if (saved[want.setting] !== true)
       await api.storage.local.set({ [key]: { ...saved, [want.setting]: true } });
@@ -144,8 +144,9 @@
         if (!granted) return { authorized: false, holdFeed: false };
         const settings = await (
           globalThis.RTWorkerSettings?.get() ||
-          Promise.resolve(api.storage?.local?.get?.('rt-settings-v1')).then((stored) =>
-            globalThis.RTPostModel?.normalizeSettings?.(stored?.['rt-settings-v1'])
+          Promise.resolve(api.storage?.local?.get?.(globalThis.RTRuntime.SETTINGS_STORAGE_KEY)).then(
+            (stored) =>
+              globalThis.RTPostModel?.normalizeSettings?.(stored?.[globalThis.RTRuntime.SETTINGS_STORAGE_KEY])
           )
         ).catch(() => null);
         return {

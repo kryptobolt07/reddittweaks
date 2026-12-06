@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -39,7 +40,7 @@ async function setup(t, { large = false, deferSearch = false, scope = 'all', nat
     clock = end;
     await settle();
   };
-  const load = (file) => w.eval(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+  const load = (file) => w.eval(withRuntime(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')));
   load('extension/search-core.js');
   load('extension/adapter.js');
   load('extension/date-picker.js');
@@ -963,7 +964,7 @@ test('extension popup explains incomplete saved history and shows cache statisti
       }
     }
   };
-  w.eval(fs.readFileSync(path.join(__dirname, '../extension/popup.js'), 'utf8'));
+  w.eval(withRuntime(fs.readFileSync(path.join(__dirname, '../extension/popup.js'), 'utf8')));
   await settle();
   assert.equal(calls.length, 0);
   w.document.getElementById('tab-data').click();

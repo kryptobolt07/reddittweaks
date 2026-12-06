@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,7 +25,7 @@ function setup(t, files) {
   });
   const scripts = JSON.parse(read('manifest.json')).content_scripts.flatMap((block) => block.js);
   if (scripts.includes('post-menu-dom.js')) W.eval(read('post-menu-dom.js'));
-  for (const name of files) W.eval(read(name));
+  for (const name of files) W.eval(withRuntime(read(name)));
   return {
     W,
     D: W.document,

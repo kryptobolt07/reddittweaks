@@ -238,11 +238,7 @@
   }
 
   function parsedCustomElement(doc, tag, cls) {
-    const parsed = new (doc.defaultView?.DOMParser || DOMParser)().parseFromString(
-      `<${tag}></${tag}>`,
-      'text/html'
-    );
-    const el = doc.adoptNode(parsed.body.firstElementChild);
+    const el = doc.adoptNode(globalThis.RTRuntime.parseElement(doc, '<' + tag + '></' + tag + '>'));
     if (cls) el.className = cls;
     return el;
   }

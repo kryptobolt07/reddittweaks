@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { compactCss } = require('./helpers/css.cjs');
 // Archive community search reads like Reddit's own search page: truthful sort label, media tiles,
 // native unit metadata, a first screen of results before "Search older", and no width jump on tab switches.
@@ -84,7 +85,7 @@ async function boot(o = {}) {
     'feed-filters.js',
     'subreddit-archive.js'
   ])
-    W.eval(fs.readFileSync('extension/' + f, 'utf8'));
+    W.eval(withRuntime(fs.readFileSync('extension/' + f, 'utf8')));
   const calls = [];
   if (o.send) {
     W.eval(fs.readFileSync('extension/archive-query.js', 'utf8'));

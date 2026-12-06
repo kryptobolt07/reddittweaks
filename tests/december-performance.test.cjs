@@ -1,3 +1,4 @@
+const { withRuntime } = require('./helpers/runtime.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -30,7 +31,8 @@ test('worker settings share the initial read and a change wins over an old resul
       }
     }
   });
-  for (const file of ['post-model.js', 'worker-settings.js']) vm.runInContext(source(file), coordinator);
+  for (const file of ['post-model.js', 'worker-settings.js'])
+    vm.runInContext(withRuntime(source(file)), coordinator);
   const { RTWorkerSettings: settings } = coordinator;
   const first = settings.get(),
     second = settings.get();
@@ -58,7 +60,7 @@ test('startup leaves the chat database engine in the worker and skips anonymous 
   );
   const anonymousFrame = vm.createContext({ window: { credentialless: true } });
   for (const file of ['chat-startup.js', 'message-cache-client.js', 'page-bridge.js', 'content.js']) {
-    assert.doesNotThrow(() => vm.runInContext(source(file), anonymousFrame));
+    assert.doesNotThrow(() => vm.runInContext(withRuntime(source(file)), anonymousFrame));
   }
   assert.equal(anonymousFrame.RCSContent, undefined);
   assert.equal(anonymousFrame.RCSMessages, undefined);

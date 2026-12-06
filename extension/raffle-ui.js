@@ -17,8 +17,7 @@
     let el;
     if (tag.includes('-')) {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-      const parsed = new DOMParser().parseFromString('<' + tag + '></' + tag + '>', 'text/html');
-      el = document.adoptNode(parsed.body.firstElementChild);
+      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
     } else el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null && text !== '') el.textContent = text;
@@ -317,7 +316,7 @@
           if (menus.size || portalChanged) this.dedupe();
         });
         this.onSettings = (changes, area) => {
-          if (area === 'local' && changes['rt-settings-v1']) this.loadSettings();
+          if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
         };
         this.onSettingsMessage = (message) => {
           if (message?.scope === 'rt-posts' && message.action === 'settings-changed') this.loadSettings();

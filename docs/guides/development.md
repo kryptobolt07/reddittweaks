@@ -61,6 +61,7 @@ Reddit Tweaks is a Manifest V3 extension targeting modern Shreddit (`www.reddit.
 1. **Page-World (`MAIN`) Bridges (`run_at: document_start`):**
    - Chat bridge (`chat-ownership.js`, `chat-cache-read.js`, `history-store.js`, `native-identities.js`, `page-bridge.js`) hooks Reddit's native Matrix chat client (`rs-matrix-client`) and cached chat store without starting a second sync loop.
    - Page/profile bridge (`post-model.js`, `native-removal.js`, `public-browser.js`, `post-page-bridge.js`, `share-links-page.js`) handles Shreddit navigation, native card hydration, signed-out credentialless-iframe reads (Chromium), and first-party `/svc/shreddit/*` calls so Reddit credentials stay in the page world.
+   - `rt-runtime.js` provides inert HTML parsing, the verified account-ID reader, and the settings storage key. The manifest loads it at document start in the isolated world. The page-world bridge keeps parsing in its own context. The worker and popup load the same file through their own entry points.
 2. **Isolated-World Content Scripts (`document_start` & `document_idle`):**
    - `rt-core.js` provides shared settings bootstrap (`RTCore.settings`), route tracking (`RTCore.routes`), shared DOM observation (`RTCore.observer`), and lazy style adoption.
    - `document_start` scripts handle anti-FOUC boot guards (scrollbar reservation, profile notice hold, feed filters/sheets, text selection, visual search boot, mobile headers/prompts).

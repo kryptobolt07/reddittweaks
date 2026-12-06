@@ -658,8 +658,7 @@
   // rejects ("The result must not have attributes"). Parsed elements are upgraded later, which is allowed.
   function parsedElement(tag, cls) {
     if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-    const parsed = new DOMParser().parseFromString('<' + tag + '></' + tag + '>', 'text/html'),
-      el = document.adoptNode(parsed.body.firstElementChild);
+    const el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
     if (cls) el.className = cls;
     return el;
   }
