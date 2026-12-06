@@ -1,3 +1,12 @@
+# 0.72.2 preview
+
+- **New comments.** The cutoff, count and actions stay on one row. The extra footer is gone. Load more and Stop appear inline when they apply.
+- **Back and Forward.** The orange bar starts when the browser reports the traversal and survives updates to the outgoing page. Firefox versions without the Navigation API use the first available history event.
+- **Mobile popup.** Home renders while settings and accounts load, and the account card shows its startup state. Narrow Firefox extension windows get the same fluid layout as touch browsers.
+- **Patch increment.** Fixes existing comment, navigation and popup behavior. Physical Android gestures and the toolbar popup on an Android device remain unverified.
+- **Browser checks.** On signed-in Reddit at phone width, the bar started 9–10 ms after Back and Forward and preceded the destination by 278–443 ms. Firefox 161 passed both directions with and without the Navigation API in a delayed fixture. The packaged Firefox popup fit a 320 px window. Both archives matched their source and unpacked builds, and Firefox lint reported zero errors, warnings or notices.
+- **Automated checks.** All 2,950 tests passed.
+
 # 0.72.1 preview
 
 - **Profile search uses less memory.** Search rows keep the facts used by filters and status labels. The temporary Reddit card that supplied them is released.
