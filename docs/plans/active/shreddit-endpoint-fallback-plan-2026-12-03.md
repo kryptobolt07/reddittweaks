@@ -131,6 +131,7 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
     - Post edit UI (`EditPost_wP71xp`, module `BrVsww9LLX`): `<edit-post-form>` extends `faceplate-form` and submits to `/svc/shreddit/edit-post/<postId>`, returning `<div data-edit-post-result="success|error">`; `UpdatePost` is also registered in `wGG0Lc_Ddv`.
     - Comment delete & edit: `CommentDeletionModal_NHxzSQ` + `DeleteComment` and `/svc/shreddit/edit-comment` + `UpdateComment` are registered in `BCS08t2ESI` / `wGG0Lc_Ddv` / `RwFFvksg4Q`.
   - **Remaining verification (1 read-only check on an authored item — do not submit):** Because the test profile has 0 authored posts/comments (`GET /svc/shreddit/edit-post/<otherId>` returned `"Post is not authored by the current user"`), inspect one authored post + comment once (open native `⋯` Edit / Delete UI without confirming) to record the exact `<edit-post-form>` / `/svc/shreddit/edit-comment` POST fields (or `UpdatePost`/`UpdateComment` GQL `variables.input`) and `DeleteComment` `variables.input` (`commentId`).
+  - **2026-12-06 recheck:** The signed-in test profile still had zero verified authored posts and comments on its native Overview. The remaining capture needs one authored post and one authored comment. The probe only read the native profile.
 
 - [ ] **S11 `[HIGH]` — Implement native Shreddit write fallback in `redactItem()`**
   - **Files:** `extension/post-page-bridge.js` (`redactItem:2847-2864`, `redactIdentity:2757-2765`).
