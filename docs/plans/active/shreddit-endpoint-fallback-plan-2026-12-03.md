@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `in-progress` (identity, subreddit archive and raffle account reads migrated)
-- **Progress:** `5 / 11` items complete
+- **Status:** `in-progress` (Waves 1–3 read migrations complete; only S10–S11 redaction writes remain)
+- **Progress:** `9 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -80,15 +80,10 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
   - Account rules treat a missing creation date or karma as unavailable rather than passing. Resolved chat recipients are cleared on account change and capped at 25,000. HTTP 429 sets the shared Retry-After cooldown.
   - *Verified 2026-12-06:* synthetic hover-card fixtures for facts, mismatched cards, suspension, 404, GraphQL ID fallback, 429 cooldown, account change and avatars. Not yet re-checked live; markup matches the 2026-12-03 capture.
 
-- [ ] **S04 `[HIGH]` — Close embed-still parity gaps in `video-control.js` (`readPostStills`) & `visual-search.js` (`postStill`)**
-  - **Files:** `extension/video-control.js` (`partialPostStills:146-185`), `extension/visual-search.js` (`postStill:347-370`).
-  - **Gaps proven live (`run1.json`, `run2.json` `embedCompare` on `t3_1ybskuf`, `run8.json` `gifsCompare` on `r/gifs`):**
-    1. `i.redd.it` GIFs and `v.redd.it` videos **already have full parity** in `partial-feed-post` via `<shreddit-player poster="https://preview.redd.it/..." preview="...">` + `<img src="https://preview.redd.it/...">`.
-    2. **External embeds (`shreddit-embed`) lack preview `<img>` tags** — e.g. YouTube posts render `<shreddit-embed html="<iframe src='https://www.youtube.com/embed/...'>">` with **no preview `<img>`**, so both `video-control.js` and `visual-search.js` return empty on YouTube/embed posts when `.json` is unavailable.
-    3. `visual-search.js` misses `<shreddit-player preview="...">` (proven present on `v.redd.it` in `run1.json`) and never pins `preferPartialStills` on `403`/`410`.
-  - **Changes:**
-    - Extend `partialPostStills(html)` to inspect: (a) `<shreddit-player>` `preview` & `poster` attributes, (b) `<shreddit-embed html="...">` iframe `src` (synthesizing `https://i.ytimg.com/vi/<id>/hqdefault.jpg` for YouTube embeds directly with 0 extra requests, plus `cdn.embedly.com?image=`), and (c) `shreddit-post[content-href]` / `embed-poster-broker` fallback for Vimeo/Streamable/RedGIFs when no still attribute exists.
-    - Reuse the same extractor + session-sticky `preferPartialStills` latch in `visual-search.js` (keeping its 480px+ preference).
+- [x] **S04** Read video and visual-search embed stills from Shreddit partials without `/comments/<id>.json`.
+  - `extension/video-control.js` (`partialPostStills`) and `extension/visual-search.js` (`postStill`) now read `/svc/shreddit/partial-feed-post/t3_<id>` with `?fvt=compactView` fallback for pictureless embeds and inspect `shreddit-player[preview], shreddit-player-2[preview]` alongside poster/thumbnail/preview attributes.
+  - `video-control.js` synthesizes YouTube stills directly from `shreddit-embed` iframe URLs (including Embedly-wrapped YouTube `src`); `visual-search.js` keeps `postStill` restricted to Reddit image hosts (`REDDIT_STILL_HOSTS`). Both `/comments/<id>.json` callers and their health-check allowlist entries are removed.
+  - *Verified 2026-12-06:* 245/245 tests in `tests/video-control.test.cjs` and `tests/visual-search-ui.test.cjs` covering Shreddit partials, `?fvt=compactView`, YouTube/Embedly embeds, `shreddit-player`/`shreddit-player-2` `preview`, and host restrictions. Living specs updated in place.
 
 ---
 
@@ -110,34 +105,21 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 
 ### Wave 3 — Own-Profile Lists, Redaction Listing & Moderator Unapproved Queue
 
-- [ ] **S07 `[HIGH]` — Native Shreddit fallback for Own-Profile List Search (`saved`, `upvoted`, `downvoted`, `hidden`)**
-  - **Files:** `extension/post-page-bridge.js` (`readOwnList:2503-2528`, `historyListing:2419-2434`).
-  - **Changes:**
-    - Add `readOwnListNative(input, username, signal)` using the verified Shreddit endpoints:
-      - Page 1: Reuse already-loaded `document` if the user is on `/user/<me>/<list>/` with unvirtualized cards; otherwise `GET /user/<me>/<list>/` (`Accept: text/html`).
-      - Continuation pages: Follow `faceplate-partial[src*="/svc/shreddit/profiles/profile_<list>-more-posts/new/"]` (all 4 endpoints verified `200 OK` in `run3.json`), validated strictly against same-origin + exact pathname + `name === username` + cursor allow-map (mirroring `removalCursors`).
-      - Parse `shreddit-post` (all 4 lists) AND `shreddit-profile-comment` (`saved`, matching `.json` behavior) into `M.normalizePost` / `M.normalizeComment`.
-    - Trigger automatically on `403`/`410` from `/user/<me>/<list>.json` and latch `preferNativeOwnList = true` for the session so pagination never bounces through `.json`.
+- [x] **S07** Own-Profile List Search (`saved`, `upvoted`, `downvoted`, `hidden`) without `/user/<me>/<list>.json`.
+  - `readOwnList` in `extension/post-page-bridge.js` reuses unvirtualized live DOM on `/user/<me>/<list>/` or fetches `GET /user/<me>/<list>/` (`Accept: text/html`) for page 1, then follows `faceplate-partial` continuations strictly validated against same-origin, `/svc/shreddit/profiles/profile_<list>-more-posts/new/`, `name === username`, and a bounded per-account cursor allow-map (`ownListCursors`).
+  - Parses `shreddit-post` (all 4 lists) and `shreddit-profile-comment` (`saved`) into `M.normalizePost` / `M.normalizeComment`, enforces shared 429 cooldown, and removes `/user/<me>/<list>.json`.
+  - *Verified 2026-12-06:* synthetic HTML/partial fixtures in `tests/own-list-bridge.test.cjs` and `tests/post-page-bridge.test.cjs` covering all 4 lists, saved comments, live DOM reuse, cursor validation, and 429 cooldown.
 
-- [ ] **S08 `[HIGH]` — Extend `redactNativeList()` to `top` & `controversial` sorts (zero `.json` dependency for Redaction discovery)**
-  - **Files:** `extension/post-page-bridge.js` (`redactNativePage:2766-2801`, `redactNativeList:2802-2821`, `redactList:2822-2846`), `extension/redaction-ui.js:291`.
-  - **Changes:**
-    - Remove the `input.sort !== 'new'` rejection in `redactNativeList()`.
-    - Build page-1 URL `/user/<me>/{''|'submitted/'|'comments/'}?sort=${sort}${sort === 'new' ? '' : '&t=all'}`.
-    - Validate continuation URLs against `/svc/shreddit/profiles/profile_${view}-more-posts/${sort}/` (verified live for `top` and `controversial` in `run2.json`, 25 items/page).
-    - Fall back automatically from `/user/<me>/<source>.json` to `redactNativeList()` on `403`/`410` (and latch `preferNativeRedactList = true`), or use `native: true` for all sorts directly.
+- [x] **S08** Extend `redactNativeList()` to `top` & `controversial` sorts (zero `.json` dependency for Redaction discovery).
+  - `redactNativePage`, `redactNativeList`, and `redactList` in `extension/post-page-bridge.js` now serve `new`, `top`, and `controversial` sorts natively (`?sort=<sort>` + `&t=all` for non-`new`), validating `/svc/shreddit/profiles/profile_<view>-more-posts/<sort>/` continuations scoped by `source:sort`, and `extension/redaction-ui.js` requests native discovery for all sorts.
+  - `/user/<me>/<source>.json` is removed; only `redactIdentity` (`GET /api/me.json` for `modhash`) and `redactItem` (`POST /api/editusertext` / `POST /api/del`) remain until S10–S11 land.
+  - *Verified 2026-12-06:* synthetic HTML/partial fixtures in `tests/redaction.test.cjs` and `tests/post-page-bridge.test.cjs`; `docs/specs/redaction-spec.md` updated in place.
 
-- [ ] **S09 `[HIGH]` — Native Shreddit fallback for Not Yet Approved (Mod) Filter (`mod-status` & `unapproved`)**
-  - **Files:** `extension/post-page-bridge.js` (`readModeration:2544-2561`), `extension/unapproved-filter.js`.
-  - **Changes:**
-    - **`mod-status`**:
-      1. Fast DOM check: if signed in and current subreddit page already has `shreddit-post-overflow-menu[is-moderator]` or `unpacking-overflow-menu[is-moderator]`, confirm `moderator: true` with 0 requests (still verify non-mod via GQL so a page with 0 posts isn't misclassified).
-      2. Fallback on `/r/<sub>/about.json` `403`/`410` (or direct): `shredditGql('ModPermissions', { subredditName: name })` (verified live `200 OK` in `run6.json`; returns `identity.isModerator` and `subredditInfoByName.modPermissions`). Cache `MyModeratedSubreddits` once per session for instant O(1) lookups across subreddit switches!
-    - **`unapproved` queue**:
-      - On `/r/<sub>/about/unmoderated.json` `403`/`410` (and latched for session), **first confirm moderator status via `ModPermissions`** (critical: non-mods get `200 OK` `"Queue is clean"` from the partial!).
-      - Fetch `GET /svc/shreddit/mod/queue/${encodeURIComponent(name)}/list?queueType=unmoderated&contentType=posts&sort=new&page=${page}&first=25` (+ `&after=${cursor}`, exact params verified from `B2740jw3WY.getModQueueParams()`).
-      - Parse `[slot="mod-queue-feed"] mod-queue-list-item, [slot="mod-queue-feed"] shreddit-post` (exact selectors verified in `B2740jw3WY`, `run8.json`; `mod-queue-list-item` exposes `id`, `permalink`, `subreddit-id`, `item-state`, `moderation-verdict`, `approved`, `removed`, `nsfw`, `spoiler`, `a[slot="full-post-link"]`) into `M.normalizePost(...)`, and extract the next cursor (`after` from pagination controls / partial).
-    - **`awaiting-status` (non-mod)**: Keep existing Arctic Shift bulk fallback, and stop wasting the initial doomed `/api/info.json` round-trip once `infoBlockedUntil` is active.
+- [x] **S09** Native Shreddit reads for Not Yet Approved (Mod) Filter (`mod-status` & `unapproved`) without `.json`.
+  - `readModeration` in `extension/post-page-bridge.js` removes `/r/<sub>/about.json` and `/r/<sub>/about/unmoderated.json`.
+  - `mod-status` uses a zero-request signed-out check, zero-request DOM fast path (`shreddit-post-overflow-menu[is-moderator]`, `unpacking-overflow-menu[is-moderator]`), or `shredditGraphql('ModPermissions', { subredditName })` with a bounded per-account cache (50 subs, 10 min, cleared on account switch).
+  - `unapproved` confirms `ModPermissions` first (so non-mods never mistake the 200 OK `"Queue is clean"` partial for an empty mod queue), then reads `/svc/shreddit/mod/queue/<sub>/list?queueType=unmoderated&contentType=posts&sort=new&page=<n>&first=25` (+ `&after=<cursor>`), parses `[slot="mod-queue-feed"] mod-queue-list-item, shreddit-post` into `M.normalizePost`, validates pagination cursors, and enforces 429 cooldown.
+  - *Verified 2026-12-06:* synthetic GQL/partial fixtures in `tests/unapproved-filter.test.cjs` and `tests/post-page-bridge.test.cjs`; `docs/specs/unmoderated-filter-spec.md` updated in place.
 
 ---
 

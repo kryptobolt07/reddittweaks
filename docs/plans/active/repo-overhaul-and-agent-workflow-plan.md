@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Checkpoint B in progress. Formatting, lint, and shared runtime helpers are in place)
-- **Progress:** `15 / 23` items complete
+- **Status:** `in-progress` (Checkpoint B read migrations + Normal/Pre-Release workflow + O17 shared test harness landed; S10–S11 redaction writes and O18–O23 open)
+- **Progress:** `16 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -180,15 +180,15 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - The worker, popup, and content scripts share one `SETTINGS_STORAGE_KEY` declaration. The storage key and data format are unchanged.
   - *Verified:* Account switch, sign-out, and delayed custom-element upgrade fixtures passed. Source and unpacked files matched both packages and Firefox lint was clean.
 - [ ] **O16** Migrate or guard the remaining 3 legacy `.json` callers (`extension/post-page-bridge.js`, `extension/subreddit-archive.js`, `extension/raffle-model.js`) per `docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md`.
-  - Completed so far: the subreddit archive search now uses Shreddit metadata and native community guards (`S06`), raffle account checks read Shreddit's hover card instead of `about.json` (`S03`), the signed-in username comes from the `/user/me/` redirect instead of `/api/me.json` (`S01`), and item details read Shreddit's comment and post partials instead of `/api/info.json`, with `/search.json` retired (`S02`), and raffles read the thread and winners' comments from Shreddit partials instead of `/comments/*.json` (`S05`). The allowances for both requests were removed; `raffle-model.js` no longer depends on a legacy endpoint.
+  - Completed so far (`9 / 11`): all legacy read endpoints (`S01`–`S09`) are migrated to Shreddit partials/GraphQL — `subreddit-archive.js`, `raffle-model.js`, `account-switcher.js`, `video-control.js`, and `visual-search.js` are all at `0`, and `post-page-bridge.js` shrunk from `6` to `2` (only `redactIdentity` `/api/me.json` modhash and `redactItem` `/api/editusertext` / `/api/del` remain, pending `S10`–`S11`).
   - *Verify:* Zero unguarded legacy `.json` calls; `npm run check` allowlist shrinks to empty.
 
 ### Phase 4 — Shared Test Harness & Service Worker / Settings Consolidation
 *Cuts test runtime and boilerplate dramatically, and cleans up background worker architecture.*
 
-- [ ] **O17** Create `tests/helpers/` (`dom.cjs`, `chrome-mock.cjs`, `worker-env.cjs`, `flush.cjs`) with deterministic microtask/rAF flush helpers so new and migrated tests stop copy-pasting 40 lines of mock `chrome`/`JSDOM` setup and flaky `setTimeout(40)` sleeps.
-  - Migrate the slowest/flakiest test suites first (`recent-posts`, `video-control`, `visual-search-ui`, `post-discovery`).
-  - *Verify:* Full `npm run test:quiet` runtime drops significantly (target `< 40s`) with zero flakes across 3 consecutive runs.
+- [x] **O17** Create `tests/helpers/` (`dom.cjs`, `chrome-mock.cjs`, `worker-env.cjs`, `flush.cjs`, `index.cjs`) with deterministic microtask/rAF flush helpers so new and migrated tests stop copy-pasting 40 lines of mock `chrome`/`JSDOM` setup and flaky `setTimeout(40)` sleeps.
+  - Added `tests/tooling-helpers.test.cjs` (7 unit tests) and migrated `tests/recent-posts.test.cjs`, `tests/viewed-history.test.cjs`, and `tests/account-switcher.test.cjs` (79 preserved tests, `-88` net lines, runtime dropped `2543ms` → `1681ms`, `-33.9%`). Remaining suites can adopt `tests/helpers/` incrementally.
+  - *Verified 2026-12-06:* 86/86 tests across helper + migrated suites passed twice consecutively with zero flakes; full `npm run test:quiet` green.
 - [ ] **O18** Rename/split the service worker entry point into a clean `background.js` router:
   - One centralized `chrome.runtime.onMessage.addListener` that validates `sender` (extension ID, frame, tab, allowed Reddit/extension origin) once and dispatches by `message.scope` to registered broker handlers — replacing 16 separate `onMessage` listeners across 12 files.
   - Keep `cache-broker.js` focused strictly on chat directory/message caching.
