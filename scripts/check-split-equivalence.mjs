@@ -78,6 +78,11 @@ const RUNTIME_GLOBALS = new Set([
 ]);
 const PURE_CALLEES = new Set(['Object.freeze', 'Symbol', 'Symbol.for', 'String.raw', 'installMethods']);
 const PURE_CONSTRUCTORS = new Set(['Set', 'Map', 'WeakMap', 'WeakSet', 'RegExp']);
+// Built-ins a module may name at load time. Any other free identifier is a page or extension global.
+const PURE_GLOBALS = new Set([
+  'undefined', 'NaN', 'Infinity', 'Object', 'Array', 'Set', 'Map', 'WeakMap', 'WeakSet', 'RegExp', 'Symbol',
+  'String', 'Number', 'Boolean', 'Math', 'JSON', 'Date', 'Error', 'TypeError', 'RangeError', 'Promise', 'BigInt'
+]);
 
 /** @param {string} code @param {string} file */
 async function toJs(code, file) {
@@ -166,11 +171,17 @@ function walk(node, visit, parent = null) {
 }
 
 /** Why evaluating an expression could have effects or read runtime state, or '' if it cannot. */
-function sideEffect(/** @type {any} */ node, /** @type {string} */ code) {
+function sideEffect(/** @type {any} */ node, /** @type {string} */ code, /** @type {Set<string> | null} */ declared = null) {
   let reason = '';
-  walk(node, (child) => {
+  walk(node, (child, parent) => {
     if (reason || isFunctionNode(child)) return false;
-    if (child.type === 'Identifier' && RUNTIME_GLOBALS.has(child.name)) reason = `reads ${child.name}`;
+    const reference =
+      child.type === 'Identifier' &&
+      !(parent?.type === 'MemberExpression' && parent.property === child && !parent.computed) &&
+      !(parent?.type === 'Property' && parent.key === child && !parent.computed && !parent.shorthand);
+    if (reference && RUNTIME_GLOBALS.has(child.name)) reason = `reads ${child.name}`;
+    else if (reference && declared && !declared.has(child.name) && !PURE_GLOBALS.has(child.name))
+      reason = `reads global ${child.name}`;
     else if (child.type === 'CallExpression') {
       const callee = code.slice(child.callee.start, child.callee.end);
       if (!PURE_CALLEES.has(callee)) reason = `calls ${callee}`;
@@ -325,41 +336,79 @@ function statementUnits(statements, code, file, aliases) {
   return units;
 }
 
+/** Unit for an object-literal property: methods and accessors become members. @returns {Unit | null} */
+function propertyUnit(/** @type {any} */ node, /** @type {string} */ code, /** @type {string} */ file, /** @type {Set<string>} */ aliases) {
+  if (node.type !== 'Property' || node.computed || node.shorthand) return null;
+  const name = keyName(node.key);
+  if (name === null) return null;
+  const value = node.value;
+  if (node.method || node.kind === 'get' || node.kind === 'set')
+    return {
+      name: `*.${name}`,
+      kind: 'member',
+      tokens: methodPrefix(value, node.method ? 'method' : node.kind) + tokensOf(code, value.start, value.end, aliases),
+      file,
+      start: node.start
+    };
+  return {
+    name,
+    kind: isFunctionNode(value) ? 'function' : 'variable',
+    tokens: tokensOf(code, value.start, value.end, aliases),
+    file,
+    start: node.start
+  };
+}
+
 /**
- * Every unit anywhere in a split file: nested statement lists, classes and object-literal members count,
- * so code may move into factories, method groups and shared state objects.
+ * Units at the top levels of a split file, where code from the original IIFE's top level may land: the module
+ * body, the body of a module-level IIFE, the bodies of module-level functions (install functions, factories),
+ * classes declared at those levels, and object literals assigned there (method groups, shared state). Code nested inside other functions
+ * or methods never stands in for a top-level unit, so a dropped boot call cannot hide behind a nested copy.
  * @param {any} program @param {string} code @param {string} file @param {Set<string>} aliases
  */
 function splitUnits(program, code, file, aliases) {
   /** @type {Unit[]} */
   const units = [];
-  walk(program, (node) => {
-    if (node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock')
-      units.push(...statementUnits(node.body, code, file, aliases));
-    else if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression')
-      units.push(...classUnits(node, code, file, aliases));
-    else if (node.type === 'Property' && !node.computed && !node.shorthand) {
-      const name = keyName(node.key);
-      if (name === null) return;
-      const value = node.value;
-      if (node.method || node.kind === 'get' || node.kind === 'set')
-        units.push({
-          name: `*.${name}`,
-          kind: 'member',
-          tokens: methodPrefix(value, node.method ? 'method' : node.kind) + tokensOf(code, value.start, value.end, aliases),
-          file,
-          start: node.start
-        });
-      else
-        units.push({
-          name,
-          kind: isFunctionNode(value) ? 'function' : 'variable',
-          tokens: tokensOf(code, value.start, value.end, aliases),
-          file,
-          start: node.start
-        });
+  /** @param {any[]} statements @param {boolean} moduleLevel */
+  const level = (statements, moduleLevel) => {
+    units.push(...statementUnits(statements, code, file, aliases));
+    for (const raw of statements) {
+      const statement =
+        raw.type === 'ExportNamedDeclaration' || raw.type === 'ExportDefaultDeclaration' ? raw.declaration : raw;
+      if (!statement) continue;
+      if (statement.type === 'FunctionDeclaration') {
+        if (moduleLevel) level(statement.body.body, false);
+      }
+      else if (statement.type === 'ClassDeclaration') units.push(...classUnits(statement, code, file, aliases));
+      else if (statement.type === 'VariableDeclaration') {
+        for (const declarator of statement.declarations) value(declarator.init, moduleLevel);
+      } else if (statement.type === 'ExpressionStatement') {
+        const expression = statement.expression;
+        const callee = expression.type === 'CallExpression' ? expression.callee : null;
+        if (callee && (callee.type === 'ArrowFunctionExpression' || callee.type === 'FunctionExpression'))
+          if (callee.body.type === 'BlockStatement') level(callee.body.body, false);
+        if (expression.type === 'AssignmentExpression') value(expression.right, moduleLevel);
+      }
     }
-  });
+  };
+  /** @param {any} node @param {boolean} moduleLevel */
+  const value = (node, moduleLevel) => {
+    while (node && (node.type === 'TSAsExpression' || node.type === 'ParenthesizedExpression')) node = node.expression;
+    if (!node) return;
+    if (node.type === 'ObjectExpression') {
+      for (const property of node.properties) {
+        const unit = propertyUnit(property, code, file, aliases);
+        if (unit) units.push(unit);
+      }
+    } else if (node.type === 'ClassExpression') units.push(...classUnits(node, code, file, aliases));
+    else if (
+      moduleLevel &&
+      (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') &&
+      node.body.type === 'BlockStatement'
+    )
+      level(node.body.body, false);
+  };
+  level(program.body, true);
   return units;
 }
 
@@ -369,6 +418,19 @@ function splitUnits(program, code, file, aliases) {
  */
 function moduleSideEffects(program, code) {
   const problems = [];
+  /** @type {Set<string>} */
+  const declared = new Set();
+  for (const raw of program.body) {
+    if (raw.type === 'ImportDeclaration') for (const spec of raw.specifiers) declared.add(spec.local.name);
+    const statement = raw.declaration ?? raw;
+    if ((statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') && statement.id)
+      declared.add(statement.id.name);
+    if (statement.type === 'VariableDeclaration')
+      for (const declarator of statement.declarations)
+        walk(declarator.id, (id) => {
+          if (id.type === 'Identifier') declared.add(id.name);
+        });
+  }
   for (const raw of program.body) {
     if (raw.type === 'ImportDeclaration' || raw.type === 'ExportAllDeclaration') continue;
     if (raw.type === 'ExportNamedDeclaration' && !raw.declaration) continue;
@@ -382,7 +444,8 @@ function moduleSideEffects(program, code) {
     }
     if (statement.type === 'VariableDeclaration') {
       for (const declarator of statement.declarations) {
-        const reason = declarator.init && !isFunctionNode(declarator.init) ? sideEffect(declarator.init, code) : '';
+        const reason =
+          declarator.init && !isFunctionNode(declarator.init) ? sideEffect(declarator.init, code, declared) : '';
         if (reason) problems.push(`${code.slice(declarator.id.start, declarator.id.end)} ${reason}`);
       }
       continue;
@@ -391,7 +454,7 @@ function moduleSideEffects(program, code) {
       statement.type === 'ExpressionStatement' &&
       statement.expression.type === 'CallExpression' &&
       code.slice(statement.expression.callee.start, statement.expression.callee.end) === 'installMethods' &&
-      !statement.expression.arguments.some((/** @type {any} */ arg) => sideEffect(arg, code))
+      !statement.expression.arguments.some((/** @type {any} */ arg) => sideEffect(arg, code, declared))
     )
       continue;
     problems.push(`top-level ${statement.type}: ${code.slice(statement.start, statement.start + 60)}`);
@@ -560,11 +623,17 @@ export async function checkSplit(configPath, root = ROOT) {
       if (unit.kind === 'field' && originalClasses.has(unit.name.split('.')[0]))
         errors.push(`${unit.file}: class field ${unit.name} is new and runs on construction (use declare)`);
 
-  const originalNames = new Set(
-    [...original, ...splitUnits(originalProgram, originalCode, config.original, none)].map((unit) =>
-      unit.name.replace(/^[^.]*\./, '')
-    )
-  );
+  // Every name the original binds anywhere, so nested helpers that moved with their parent are not "new".
+  /** @type {Set<string>} */
+  const originalNames = new Set();
+  walk(originalProgram, (node) => {
+    if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) originalNames.add(node.id.name);
+    else if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier') originalNames.add(node.id.name);
+    else if ((node.type === 'Property' || node.type === 'MethodDefinition') && !node.computed) {
+      const name = keyName(node.key);
+      if (name) originalNames.add(name);
+    }
+  });
   const added = [
     ...new Set(
       [...available.values()]

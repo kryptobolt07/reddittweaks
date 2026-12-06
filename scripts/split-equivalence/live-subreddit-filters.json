@@ -2,13 +2,10 @@
   "base": "29db016",
   "original": "src/feeds/live-subreddit-filters.js",
   "entry": "src/feeds/live-subreddit-filters.ts",
-  "files": ["src/feeds/live-filters/*.ts"],
-  "aliases": ["env"],
-  "allow": [
-    {
-      "kind": "member",
-      "name": "Controller.filterResults",
-      "reason": "esbuild renames the method's two local `shown` arrays to `shown2` in the original only because the IIFE also declares a top-level `shown` helper; the split file has no such binding. Verified by renaming them to `shown2` in the split, which made the checker pass with every other token identical."
-    }
+  "files": [
+    "src/feeds/live-filters/*.ts"
+  ],
+  "aliases": [
+    "env"
   ]
 }

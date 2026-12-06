@@ -277,3 +277,14 @@ test('split equivalence reads esbuild shadow renames back as the written name', 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('split equivalence rejects page globals read at load and boot calls hidden behind nested copies', async () => {
+  const withGlobal = await run({ ...faithful, 'src/x/panel-env.ts': `${ENV}export const model = Model;\n` });
+  assert.ok(withGlobal.errors.some((error) => /panel-env\.ts: model reads global Model/.test(error)));
+  const nestedCopy = ENTRY.replace(
+    '  panel.render();\n',
+    '  const later = () => {\n    panel.render();\n  };\n'
+  );
+  const hidden = await run({ ...faithful, 'src/x/panel.ts': nestedCopy }, { statementsInEntry: false });
+  assert.ok(hidden.errors.some((error) => /statement panel \. render/.test(error)));
+});
