@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "description": "Better feeds, media playback, account switching, downloads, raffles, chat search and profile archives for Reddit.",
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check",
     "test": "node --test tests/*.test.cjs",
     "test:quiet": "node --test --test-reporter=dot tests/*.test.cjs",
     "check": "node scripts/check-repo-health.mjs",
@@ -25,6 +27,7 @@
   "license": "GPL-3.0-only",
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "esbuild": "0.28.2",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^26.1.0",
     "typescript": "7.0.2",

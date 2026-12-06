@@ -10,6 +10,13 @@ function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-firefox-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.cpSync(path.join(repo, 'extension'), path.join(root, 'extension'), { recursive: true });
+  fs.cpSync(path.join(repo, 'src'), path.join(root, 'src'), { recursive: true });
+  fs.cpSync(path.join(repo, 'types'), path.join(root, 'types'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(repo, 'scripts/build.mjs'), path.join(root, 'scripts/build.mjs'));
+  for (const file of ['tsconfig.json', 'package.json', 'package-lock.json']) {
+    fs.copyFileSync(path.join(repo, file), path.join(root, file));
+  }
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json')));
   fs.writeFileSync(
     path.join(root, 'CHANGELOG.md'),
@@ -82,13 +89,31 @@ test('Firefox verifier rejects a modified generated manifest, background or shar
   assert.match(result.stderr, /XPI/i);
 });
 
-test('Firefox source export can reproduce the exact AMO upload ZIP using Python alone', (t) => {
+test('Firefox source export includes TypeScript build sources and reproduces the exact AMO upload ZIP', (t) => {
   const s = setup(t);
   assert.equal(s.run('package.py', '--target', 'firefox').status, 0);
   const source = path.join(s.root, 'artifacts', `reddit-tweaks-firefox-source-v${s.manifest.version}.zip`),
     folder = path.join(s.root, 'rebuild');
   const extracted = spawnSync('python3', ['-m', 'zipfile', '-e', source, folder], { encoding: 'utf8' });
   assert.equal(extracted.status, 0, extracted.stderr);
+  for (const required of [
+    'src/core/settings-schema.ts',
+    'src/core/rt-runtime.ts',
+    'src/worker/router.ts',
+    'src/worker/background.ts',
+    'src/worker/worker-settings.ts',
+    'types/extension.d.ts',
+    'tsconfig.json',
+    'package.json',
+    'package-lock.json',
+    'scripts/build.mjs',
+    'scripts/package.py',
+    'BUILDING.md'
+  ]) {
+    assert.ok(fs.existsSync(path.join(folder, required)), `Missing ${required} in Firefox source ZIP`);
+  }
+  const buildingMd = fs.readFileSync(path.join(folder, 'BUILDING.md'), 'utf8');
+  assert.match(buildingMd, /npm ci && npm run build && python3 scripts\/package\.py --target firefox/);
   const built = spawnSync(
     'python3',
     [path.join(folder, 'scripts/package.py'), '--root', folder, '--target', 'firefox'],

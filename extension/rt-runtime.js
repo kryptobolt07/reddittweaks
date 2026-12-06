@@ -1,92 +1,53 @@
-/* Stateless helpers shared across extension script contexts. */
+/* Built from src/core/rt-runtime.ts via scripts/build.mjs — edit src/ and run npm run build. */
 (() => {
-  'use strict';
-  if (globalThis.RTRuntime) return;
-
-  /**
-   * @param {Element | null | undefined} app
-   * @returns {string}
-   */
-  function accountFromApp(app) {
-    if (app?.getAttribute('user-logged-in') !== 'true') return '';
-    const id = app.getAttribute('logged-in-user-id') || '';
-    return /^t2_[a-z0-9]{1,13}$/i.test(id) ? id.toLowerCase() : '';
+  // src/core/settings-schema.ts
+  var HISTORY_LIMITS = Object.freeze([20, 100, 500, 1e3, 5e3, 0]);
+  var NAV_MODES = Object.freeze(["default", "scroll", "hidden"]);
+  var MEDIA_START_MODES = Object.freeze([
+    "default",
+    "autoplay",
+    "preview",
+    "play"
+  ]);
+  function mapMediaStart(value) {
+    if (typeof value === "string" && MEDIA_START_MODES.includes(value)) {
+      return value;
+    }
+    if (value === "hover" || value === "stop") return "preview";
+    if (value === "reddit") return "default";
+    return null;
   }
-
-  /**
-   * @param {Document} [doc]
-   * @returns {string}
-   */
-  function account(doc = globalThis.document) {
-    return accountFromApp(doc.querySelector('shreddit-app'));
+  function bool(def, extra) {
+    return Object.freeze({ type: "boolean", default: def, bootMirror: true, ...extra });
   }
-
-  /**
-   * @param {string} html
-   * @param {Document | null} [doc]
-   * @returns {Document}
-   */
-  function parseHtml(html, doc) {
-    const Parser = doc?.defaultView?.DOMParser || globalThis.DOMParser;
-    return new Parser().parseFromString(html, 'text/html');
-  }
-
-  // The caller adopts the inert element after setting its allowed attributes or validating its source.
-  /**
-   * @param {Document | null | undefined} doc
-   * @param {string} html
-   * @returns {Element | null}
-   */
-  function parseElement(doc, html) {
-    return parseHtml(html, doc).body.firstElementChild;
-  }
-
-  // Viewed-posts History: 20 is Reddit's own limit (nothing recorded); 0 means no limit.
-  /** @type {readonly RTHistoryLimit[]} */
-  const HISTORY_LIMITS = Object.freeze([20, 100, 500, 1000, 5000, 0]);
-  const NAV_MODES = Object.freeze(['default', 'scroll', 'hidden']);
-  const MEDIA_START_MODES = Object.freeze(['default', 'autoplay', 'preview', 'play']);
-
-  const mapMediaStart = (value) =>
-    MEDIA_START_MODES.includes(value)
-      ? value
-      : value === 'hover' || value === 'stop'
-        ? 'preview'
-        : value === 'reddit'
-          ? 'default'
-          : null;
-
-  const bool = (def, extra) => Object.freeze({ type: 'boolean', default: def, bootMirror: true, ...extra });
-  const choice = (def, values, extra) =>
-    Object.freeze({
-      type: 'enum',
+  function choice(def, values, extra) {
+    return Object.freeze({
+      type: "enum",
       default: def,
       values: Object.freeze([...values]),
       bootMirror: true,
       ...extra
     });
-  const numChoice = (def, values, extra) =>
-    Object.freeze({
-      type: 'number',
+  }
+  function numChoice(def, values, extra) {
+    return Object.freeze({
+      type: "number",
       default: def,
       values: Object.freeze([...values]),
       bootMirror: true,
       ...extra
     });
-  const intRange = (def, min, max, extra) =>
-    Object.freeze({ type: 'integer', default: def, min, max, bootMirror: true, ...extra });
-
-  // Single declarative source of truth for every user setting.
-  // Videos & Embeds entries default to passive ('default'/'muted'/'off'/'auto'/false) so fresh installs
-  // leave Reddit & third-party embeds untouched; legacy 0.46-0.54 explicit choices migrate cleanly.
-  const SETTINGS_SCHEMA = Object.freeze({
+  }
+  function intRange(def, min, max, extra) {
+    return Object.freeze({ type: "integer", default: def, min, max, bootMirror: true, ...extra });
+  }
+  var SETTINGS_SCHEMA = Object.freeze({
     postDiscovery: bool(true),
     feedControls: bool(true),
     blockedProfiles: bool(true),
     // Part of blockedProfiles in earlier versions: follows it until chosen.
     blockedAuthors: bool(true, {
-      normalize: (raw) =>
-        typeof raw?.blockedAuthors === 'boolean' ? raw.blockedAuthors : raw?.blockedProfiles !== false
+      normalize: (raw) => typeof raw?.blockedAuthors === "boolean" ? raw.blockedAuthors : raw?.blockedProfiles !== false
     }),
     signedOutSearch: bool(false),
     signedOutOverview: bool(true),
@@ -97,12 +58,12 @@
     subredditArchiveAutomatic: bool(false),
     visualSearch: bool(false),
     visualSearchPostMenu: bool(true),
-    visualClick: choice('post', ['post', 'viewer', 'inline']),
+    visualClick: choice("post", ["post", "viewer", "inline"]),
     visualSearchMediaButton: bool(false),
     visualNsfw: bool(false),
     reverseImageSearch: bool(false),
-    reverseEntry: choice('both', ['both', 'menu', 'lens']),
-    reverseCopyFrame: choice('manual', ['manual', 'off']),
+    reverseEntry: choice("both", ["both", "menu", "lens"]),
+    reverseCopyFrame: choice("manual", ["manual", "off"]),
     reverseGoogle: bool(true),
     reverseBing: bool(true),
     reverseYandex: bool(true),
@@ -117,10 +78,10 @@
     reverseFotoforensics: bool(false),
     cleanShareLinks: bool(false),
     stopAutoTranslation: bool(false),
-    commentThreadlines: choice('off', ['off', 'classic', 'muted', 'autumn']),
+    commentThreadlines: choice("off", ["off", "classic", "muted", "autumn"]),
     commentThreadlinesCvd: bool(false),
-    commentJump: choice('off', ['off', 'easy', 'pro']),
-    commentJumpSide: choice('right', ['right', 'left']),
+    commentJump: choice("off", ["off", "easy", "pro"]),
+    commentJumpSide: choice("right", ["right", "left"]),
     backToTop: bool(false),
     backForwardLoadingBar: bool(true),
     collapseAutoMod: bool(false),
@@ -130,17 +91,20 @@
     cardTextSelect: bool(true),
     unreadComments: bool(false),
     unreadFeedBadge: bool(true),
-    unreadDimVisited: choice('visited', ['visited', 'accent', 'dim', 'both', 'off'], {
-      normalize: (raw, entry) =>
-        entry.values.includes(raw?.unreadDimVisited)
-          ? raw.unreadDimVisited
-          : raw?.unreadDimVisited === true
-            ? 'dim'
-            : raw?.unreadDimVisited === false
-              ? 'off'
-              : entry.default
-    }),
-    unreadUnvisitedTheme: choice('match', ['match', 'gold', 'amber', 'teal', 'blue']),
+    unreadDimVisited: choice(
+      "visited",
+      ["visited", "accent", "dim", "both", "off"],
+      {
+        normalize: (raw, entry) => entry.values?.includes(raw?.unreadDimVisited) ? raw?.unreadDimVisited : raw?.unreadDimVisited === true ? "dim" : raw?.unreadDimVisited === false ? "off" : entry.default
+      }
+    ),
+    unreadUnvisitedTheme: choice("match", [
+      "match",
+      "gold",
+      "amber",
+      "teal",
+      "blue"
+    ]),
     unreadBadgeHome: bool(true),
     unreadBadgeSubreddits: bool(true),
     unreadBadgeProfiles: bool(true),
@@ -149,15 +113,26 @@
     unreadMarkSubreddits: bool(true),
     unreadMarkProfiles: bool(false),
     unreadMarkSearch: bool(true),
-    unreadDefaultMode: choice('lastVisit', ['lastVisit', '15m', '1h', '6h', '24h', 'off']),
-    unreadTheme: choice('gold', ['gold', 'amber', 'teal', 'blue']),
+    unreadDefaultMode: choice("lastVisit", [
+      "lastVisit",
+      "15m",
+      "1h",
+      "6h",
+      "24h",
+      "off"
+    ]),
+    unreadTheme: choice("gold", ["gold", "amber", "teal", "blue"]),
     unreadSkipOwn: bool(true),
     unreadTrackPrivate: bool(false),
     unreadRetentionDays: numChoice(30, [7, 30, 90, -1]),
     unreadVisitLimit: intRange(5, 1, 15),
     contentMuting: bool(false),
-    muteCommentAction: choice('placeholder', ['placeholder', 'collapse', 'hide']),
-    muteCommentReplies: choice('keep', ['keep', 'collapse', 'hide']),
+    muteCommentAction: choice("placeholder", [
+      "placeholder",
+      "collapse",
+      "hide"
+    ]),
+    muteCommentReplies: choice("keep", ["keep", "collapse", "hide"]),
     muteShowPeek: bool(true),
     muteHidePostBody: bool(false),
     muteSelection: bool(true),
@@ -182,10 +157,7 @@
     historyLimit: choice(20, HISTORY_LIMITS),
     // Before this choice existed, a longer History kept NSFW posts too: that stays until it is turned off.
     historyNsfw: bool(false, {
-      normalize: (raw) =>
-        typeof raw?.historyNsfw === 'boolean'
-          ? raw.historyNsfw
-          : HISTORY_LIMITS.includes(raw?.historyLimit) && raw.historyLimit !== 20
+      normalize: (raw) => typeof raw?.historyNsfw === "boolean" ? raw.historyNsfw : HISTORY_LIMITS.includes(raw?.historyLimit) && raw?.historyLimit !== 20
     }),
     historyNsfwTab: bool(true),
     historyNsfwRecent: bool(false),
@@ -200,86 +172,65 @@
     chatSearch: bool(true),
     fasterChatSync: bool(false),
     // Phone navigation bar per page group: Reddit's own ('default'), hidden while scrolling down ('scroll'), or 'hidden'.
-    navHome: choice('scroll', NAV_MODES, { group: 'nav' }),
-    navFeeds: choice('default', NAV_MODES, { group: 'nav' }),
-    navCommunity: choice('default', NAV_MODES, { group: 'nav' }),
-    navPost: choice('scroll', NAV_MODES, { group: 'nav' }),
-    navProfile: choice('default', NAV_MODES, { group: 'nav' }),
-    navSearch: choice('default', NAV_MODES, { group: 'nav' }),
-    videoStart: choice('default', MEDIA_START_MODES, {
-      group: 'video',
-      normalize: (raw) =>
-        mapMediaStart(raw?.videoStart) ??
-        mapMediaStart(raw?.videoStartTouch) ??
-        (raw?.videoPreviewsInView === true ? 'preview' : 'default')
+    navHome: choice("scroll", NAV_MODES, { group: "nav" }),
+    navFeeds: choice("default", NAV_MODES, { group: "nav" }),
+    navCommunity: choice("default", NAV_MODES, { group: "nav" }),
+    navPost: choice("scroll", NAV_MODES, { group: "nav" }),
+    navProfile: choice("default", NAV_MODES, { group: "nav" }),
+    navSearch: choice("default", NAV_MODES, { group: "nav" }),
+    videoStart: choice("default", MEDIA_START_MODES, {
+      group: "video",
+      normalize: (raw) => mapMediaStart(raw?.videoStart) ?? mapMediaStart(raw?.videoStartTouch) ?? (raw?.videoPreviewsInView === true ? "preview" : "default")
     }),
-    embedStart: choice('default', MEDIA_START_MODES, {
-      group: 'video',
-      normalize: (raw) => mapMediaStart(raw?.embedStart) ?? mapMediaStart(raw?.embedStartTouch) ?? 'default'
+    embedStart: choice("default", MEDIA_START_MODES, {
+      group: "video",
+      normalize: (raw) => mapMediaStart(raw?.embedStart) ?? mapMediaStart(raw?.embedStartTouch) ?? "default"
     }),
-    gifStart: choice('default', MEDIA_START_MODES, {
-      group: 'video',
-      normalize: (raw) => mapMediaStart(raw?.gifStart) ?? mapMediaStart(raw?.gifStartTouch) ?? 'default'
+    gifStart: choice("default", MEDIA_START_MODES, {
+      group: "video",
+      normalize: (raw) => mapMediaStart(raw?.gifStart) ?? mapMediaStart(raw?.gifStartTouch) ?? "default"
     }),
-    mediaClickAction: choice('default', ['default', 'inline', 'open', 'fullscreen'], {
-      group: 'video',
-      normalize: (raw, entry) =>
-        entry.values.includes(raw?.mediaClickAction)
-          ? raw.mediaClickAction
-          : ['muted', 'sound', 'here'].includes(raw?.videoPreviewClick) ||
-              raw?.videoPreviewClickPlays === true
-            ? 'inline'
-            : raw?.videoPreviewClick === 'open'
-              ? 'open'
-              : entry.default
+    mediaClickAction: choice(
+      "default",
+      ["default", "inline", "open", "fullscreen"],
+      {
+        group: "video",
+        normalize: (raw, entry) => entry.values?.includes(raw?.mediaClickAction) ? raw?.mediaClickAction : ["muted", "sound", "here"].includes(String(raw?.videoPreviewClick ?? "")) || raw?.videoPreviewClickPlays === true ? "inline" : raw?.videoPreviewClick === "open" ? "open" : entry.default
+      }
+    ),
+    clickAudio: choice("muted", ["muted", "unmute"], {
+      group: "video",
+      normalize: (raw, entry) => entry.values?.includes(raw?.clickAudio) ? raw?.clickAudio : raw?.videoPreviewClick === "muted" ? "muted" : raw?.videoPreviewClick === "sound" ? "unmute" : (raw?.videoPreviewClick === "here" || raw?.videoPreviewClickPlays === true) && raw?.videoUnmutePreview !== false ? "unmute" : raw?.videoUnmutePreview === true ? "unmute" : entry.default
     }),
-    clickAudio: choice('muted', ['muted', 'unmute'], {
-      group: 'video',
-      normalize: (raw, entry) =>
-        entry.values.includes(raw?.clickAudio)
-          ? raw.clickAudio
-          : raw?.videoPreviewClick === 'muted'
-            ? 'muted'
-            : raw?.videoPreviewClick === 'sound'
-              ? 'unmute'
-              : (raw?.videoPreviewClick === 'here' || raw?.videoPreviewClickPlays === true) &&
-                  raw?.videoUnmutePreview !== false
-                ? 'unmute'
-                : raw?.videoUnmutePreview === true
-                  ? 'unmute'
-                  : entry.default
+    embedBlockLinks: choice("off", ["off", "feed", "posts", "both"], {
+      group: "video"
     }),
-    embedBlockLinks: choice('off', ['off', 'feed', 'posts', 'both'], { group: 'video' }),
-    singleVideo: bool(false, { group: 'video' }),
-    volumeMemory: bool(false, { group: 'video' }),
-    videoScrollAway: choice('default', ['default', 'pause', 'mini'], { group: 'video' }),
-    videoOpenPost: choice('default', ['default', 'position', 'start'], {
-      group: 'video',
-      normalize: (raw, entry) =>
-        entry.values.includes(raw?.videoOpenPost)
-          ? raw.videoOpenPost
-          : raw?.videoOpenPost === 'reddit'
-            ? 'default'
-            : raw?.videoOpenPost === 'continue'
-              ? raw?.videoPreviewFrom === 'start' || raw?.videoPreviewRestart === true
-                ? 'start'
-                : 'position'
-              : raw?.videoPreviewFrom === 'start' || raw?.videoPreviewRestart === true
-                ? 'start'
-                : entry.default
+    singleVideo: bool(false, { group: "video" }),
+    volumeMemory: bool(false, { group: "video" }),
+    videoScrollAway: choice("default", ["default", "pause", "mini"], {
+      group: "video"
     }),
-    cardClickAudio: choice('keep', ['keep', 'muted', 'unmute'], { group: 'video' }),
+    videoOpenPost: choice("default", ["default", "position", "start"], {
+      group: "video",
+      normalize: (raw, entry) => entry.values?.includes(raw?.videoOpenPost) ? raw?.videoOpenPost : raw?.videoOpenPost === "reddit" ? "default" : raw?.videoOpenPost === "continue" ? raw?.videoPreviewFrom === "start" || raw?.videoPreviewRestart === true ? "start" : "position" : raw?.videoPreviewFrom === "start" || raw?.videoPreviewRestart === true ? "start" : entry.default
+    }),
+    cardClickAudio: choice("keep", ["keep", "muted", "unmute"], {
+      group: "video"
+    }),
     // A post's own video when the post is the page the tab first loaded (link, new tab, reload).
-    videoDirectOpen: choice('default', ['default', 'muted', 'sound', 'paused'], { group: 'video' }),
-    holdFor2x: bool(false, { group: 'video' }),
-    loopPolicy: choice('default', ['default', 'always', 'never', 'short'], { group: 'video' }),
-    streamQuality: choice('auto', ['auto', 'max', 'saver'], { group: 'video' })
+    videoDirectOpen: choice("default", ["default", "muted", "sound", "paused"], {
+      group: "video"
+    }),
+    holdFor2x: bool(false, { group: "video" }),
+    loopPolicy: choice("default", ["default", "always", "never", "short"], {
+      group: "video"
+    }),
+    streamQuality: choice("auto", ["auto", "max", "saver"], { group: "video" })
   });
-
   function freezeSet(values) {
     const set = new Set(values);
     const deny = () => {
-      throw new TypeError('BOOT_SETTING_KEYS is immutable');
+      throw new TypeError("BOOT_SETTING_KEYS is immutable");
     };
     Object.defineProperties(set, {
       add: { value: deny },
@@ -288,42 +239,36 @@
     });
     return Object.freeze(set);
   }
-
   function normalizeEntry(key, entry, raw) {
-    if (typeof entry.normalize === 'function') return entry.normalize(raw, entry);
+    if (typeof entry.normalize === "function") return entry.normalize(raw, entry);
     const value = raw?.[key];
-    if (entry.type === 'boolean') return entry.default ? value !== false : value === true;
-    if (entry.type === 'enum') return entry.values.includes(value) ? value : entry.default;
-    if (entry.type === 'number') {
-      if (value === null || value === undefined || value === '' || typeof value === 'boolean')
+    if (entry.type === "boolean") return entry.default ? value !== false : value === true;
+    if (entry.type === "enum") return entry.values?.includes(value) ? value : entry.default;
+    if (entry.type === "number") {
+      if (value === null || value === void 0 || value === "" || typeof value === "boolean") {
         return entry.default;
+      }
       const n = Number(value);
-      return entry.values.includes(n) ? n : entry.default;
+      return entry.values?.includes(n) ? n : entry.default;
     }
-    if (entry.type === 'integer') {
-      if (value === null || value === undefined || value === '' || typeof value === 'boolean')
+    if (entry.type === "integer") {
+      if (value === null || value === void 0 || value === "" || typeof value === "boolean") {
         return entry.default;
+      }
       const n = Number(value);
-      return Number.isInteger(n) && n >= entry.min && n <= entry.max ? n : entry.default;
+      return Number.isInteger(n) && n >= (entry.min ?? -Infinity) && n <= (entry.max ?? Infinity) ? n : entry.default;
     }
     return entry.default;
   }
-
-  /**
-   * @param {RTSettingsSchema} schema
-   * @returns {RTSettingsRegistry}
-   */
   function deriveSettingsRegistry(schema) {
     const entries = Object.entries(schema);
-    /** @type {Record<string, any>} */
     const defaults = {};
-    /** @type {Record<string, any>} */
     const videoDefaults = {};
     const videoEntries = [];
     const bootKeys = [];
     for (const [key, entry] of entries) {
       defaults[key] = entry.default;
-      if (entry.group === 'video') {
+      if (entry.group === "video") {
         videoDefaults[key] = entry.default;
         videoEntries.push([key, entry]);
       }
@@ -331,47 +276,55 @@
     }
     return Object.freeze({
       SETTINGS_SCHEMA: Object.freeze(schema),
-      SETTINGS_DEFAULTS: /** @type {Readonly<RTSettings>} */ (Object.freeze(defaults)),
-      VIDEO_DEFAULTS: /** @type {Readonly<RTVideoSettings>} */ (Object.freeze(videoDefaults)),
+      SETTINGS_DEFAULTS: Object.freeze(defaults),
+      VIDEO_DEFAULTS: Object.freeze(videoDefaults),
       BOOT_SETTING_KEYS: freezeSet(bootKeys),
-      /**
-       * @param {Record<string, any> | null} [raw]
-       * @returns {RTSettings}
-       */
       normalizeSettings(raw) {
-        /** @type {Record<string, any>} */
         const out = {};
         for (const [key, entry] of entries) out[key] = normalizeEntry(key, entry, raw);
-        return /** @type {RTSettings} */ (out);
+        return out;
       },
-      /**
-       * @param {Record<string, any> | null} [raw]
-       * @returns {RTVideoSettings}
-       */
       videoSettings(raw) {
-        /** @type {Record<string, any>} */
         const out = {};
         for (const [key, entry] of videoEntries) out[key] = normalizeEntry(key, entry, raw);
-        return /** @type {RTVideoSettings} */ (out);
+        return out;
       }
     });
   }
 
-  const registry = deriveSettingsRegistry(SETTINGS_SCHEMA);
-
-  globalThis.RTRuntime = Object.freeze({
-    SETTINGS_STORAGE_KEY: 'rt-settings-v1',
-    HISTORY_LIMITS,
-    SETTINGS_SCHEMA: registry.SETTINGS_SCHEMA,
-    SETTINGS_DEFAULTS: registry.SETTINGS_DEFAULTS,
-    VIDEO_DEFAULTS: registry.VIDEO_DEFAULTS,
-    BOOT_SETTING_KEYS: registry.BOOT_SETTING_KEYS,
-    normalizeSettings: registry.normalizeSettings,
-    videoSettings: registry.videoSettings,
-    deriveSettingsRegistry,
-    account,
-    accountFromApp,
-    parseHtml,
-    parseElement
-  });
+  // src/core/rt-runtime.ts
+  var SETTINGS_STORAGE_KEY = "rt-settings-v1";
+  function accountFromApp(app) {
+    if (app?.getAttribute("user-logged-in") !== "true") return "";
+    const id = app.getAttribute("logged-in-user-id") || "";
+    return /^t2_[a-z0-9]{1,13}$/i.test(id) ? id.toLowerCase() : "";
+  }
+  function account(doc = globalThis.document) {
+    return accountFromApp(doc.querySelector("shreddit-app"));
+  }
+  function parseHtml(html, doc) {
+    const Parser = doc?.defaultView?.DOMParser || globalThis.DOMParser;
+    return new Parser().parseFromString(html, "text/html");
+  }
+  function parseElement(doc, html) {
+    return parseHtml(html, doc).body.firstElementChild;
+  }
+  if (!globalThis.RTRuntime) {
+    const registry = deriveSettingsRegistry(SETTINGS_SCHEMA);
+    globalThis.RTRuntime = Object.freeze({
+      SETTINGS_STORAGE_KEY,
+      HISTORY_LIMITS,
+      SETTINGS_SCHEMA: registry.SETTINGS_SCHEMA,
+      SETTINGS_DEFAULTS: registry.SETTINGS_DEFAULTS,
+      VIDEO_DEFAULTS: registry.VIDEO_DEFAULTS,
+      BOOT_SETTING_KEYS: registry.BOOT_SETTING_KEYS,
+      normalizeSettings: registry.normalizeSettings,
+      videoSettings: registry.videoSettings,
+      deriveSettingsRegistry,
+      account,
+      accountFromApp,
+      parseHtml,
+      parseElement
+    });
+  }
 })();

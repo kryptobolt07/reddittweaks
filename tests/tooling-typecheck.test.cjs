@@ -20,11 +20,10 @@ test('tsconfig.json enables checkJs + noEmit across core runtime, worker, and sc
   assert.equal(tsconfig.compilerOptions.noEmit, true);
   for (const required of [
     'types/**/*.d.ts',
-    'extension/rt-runtime.js',
+    'src/**/*.ts',
     'extension/rt-core.js',
-    'extension/background.js',
     'extension/post-model.js',
-    'extension/worker-settings.js',
+    'scripts/build.mjs',
     'scripts/check-repo-health.mjs',
     'scripts/prepare-release.mjs'
   ]) {

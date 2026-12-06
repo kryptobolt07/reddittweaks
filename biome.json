@@ -1,7 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": ["extension/**", "tests/**/*.cjs", "package.json", "biome.json"]
+    "includes": [
+      "extension/**",
+      "!extension/rt-runtime.js",
+      "!extension/background.js",
+      "!extension/worker-settings.js",
+      "src/**/*.ts",
+      "scripts/build.mjs",
+      "tests/**/*.cjs",
+      "package.json",
+      "biome.json"
+    ]
   },
   "formatter": {
     "indentStyle": "space",
@@ -25,7 +35,7 @@
   },
   "overrides": [
     {
-      "includes": ["extension/**/*.js"],
+      "includes": ["extension/**/*.js", "src/**/*.ts"],
       "javascript": {
         "globals": [
           "browser",

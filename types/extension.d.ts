@@ -643,17 +643,23 @@ declare var process: {
   cwd(): string;
 };
 
+declare var Buffer: {
+  byteLength(string: string | Uint8Array, encoding?: string): number;
+};
+
 declare module 'node:fs' {
   export function existsSync(path: string): boolean;
   export function readFileSync(path: string, encoding: 'utf8' | 'utf-8'): string;
   export function readFileSync(path: string): Uint8Array;
   export function writeFileSync(path: string, data: string | Uint8Array, encoding?: 'utf8' | 'utf-8'): void;
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): string | undefined;
   export function readdirSync(path: string): string[];
   export function statSync(path: string): { isDirectory(): boolean; isFile(): boolean };
   const fs: {
     existsSync: typeof existsSync;
     readFileSync: typeof readFileSync;
     writeFileSync: typeof writeFileSync;
+    mkdirSync: typeof mkdirSync;
     readdirSync: typeof readdirSync;
     statSync: typeof statSync;
   };
