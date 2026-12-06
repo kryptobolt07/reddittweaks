@@ -1,4 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
+const { readStyleModule } = require('./helpers/css.cjs');
 ('use strict');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1127,7 +1128,7 @@ test('phone RTFeedSheet releases hold on close, closes on disable and route chan
   assert.deepEqual(calls, [['hold', true], ['release']]);
 
   // Verify CSS covers both visual-media-lens and reverse-lens with touch-action: manipulation and lens host positioning.
-  const css = read('visual-search.css');
+  const css = readStyleModule('extension/visual-search-styles.js', 'RTVisualSearchStyles');
   assert.match(css, /\[data-rt-lens-host\]\s*\{\s*position:\s*relative;/);
   assert.match(css, /\.rt-vs-media-lens\s*\{\s*touch-action:\s*manipulation;/);
 });

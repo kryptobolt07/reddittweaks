@@ -1,3 +1,7 @@
+/* Lazy-adopted styles for Subreddit Archive (adopted via RTCore.adoptStyles when active). */
+(() => {
+  'use strict';
+  globalThis.RTSubredditArchiveStyles = `
 /* Subreddit archive (banned/private communities): laid out like a normal subreddit and its search page.
    Cards, chips, menu rows, bottom sheets and glyphs reuse post-discovery.css. */
 /* Notice action: content-sized beside Reddit's "Browse Other Communities", same row and 40px height. */
@@ -1777,3 +1781,5 @@ img.rt-avatar-deleted {
   line-height: 16px;
   color: var(--color-neutral-content-weak, #576f76);
 }
+`;
+})();

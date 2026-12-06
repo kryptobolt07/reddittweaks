@@ -5,6 +5,42 @@
   'use strict';
   if (window.top !== window) return;
   const ENABLED_KEY = 'rt-visual-enabled-v1';
+  const BOOT_STYLE_ID = 'rt-visual-search-boot';
+  const BOOT_CSS = `@keyframes rt-visual-failsafe{to{visibility:visible;position:static;pointer-events:auto}}
+html[data-rt-visual-active] main > div.bg-neutral-background:not([data-rt-ui]):not(:has([data-rt-ui="visual-search"])),
+html[data-rt-visual-active] main search-media-feed:not([data-rt-ui] *),
+html[data-rt-visual-active] main [data-testid="search-sdui-post"]:not([data-rt-ui] *),
+html[data-rt-visual-active] main [data-testid="search-sdui-comment-unit"]:not([data-rt-ui] *),
+html[data-rt-visual-active] main [data-testid="search-error-message"]:not([data-rt-ui] *),
+html[data-rt-visual-active] main #empty-search-results:not([data-rt-ui] *),
+html[data-rt-visual-active] main shreddit-search-load-more:not([data-rt-ui] *),
+html[data-rt-visual-active] [slot="filters"]:not([data-rt-ui] *),
+html[data-rt-visual-active] [data-testid="search-results-filter-spacer"]:not([data-rt-ui] *),
+html[data-rt-visual-active] aside[data-testid="search-results-sidebar"]{display:none!important}
+html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-background:not([data-rt-ui]){animation:rt-visual-failsafe 0s 6s forwards}`;
+  let bootStylesAdopted = false;
+
+  function adoptBootStyles(active) {
+    const on = Boolean(active);
+    if (bootStylesAdopted === on) return;
+    bootStylesAdopted = on;
+    if (globalThis.RTCore?.adoptStyles) {
+      globalThis.RTCore.adoptStyles(document, BOOT_STYLE_ID, on ? BOOT_CSS : '');
+      return;
+    }
+    let el = document.querySelector?.(`style[data-rt-sheet="${BOOT_STYLE_ID}"]`);
+    if (!on) {
+      el?.remove();
+      return;
+    }
+    if (!el && document.createElement) {
+      el = document.createElement('style');
+      el.setAttribute('data-rt-sheet', BOOT_STYLE_ID);
+      (document.head || document.documentElement)?.append(el);
+    }
+    if (el) el.textContent = BOOT_CSS;
+  }
+
   const SEARCH_PATH_RE =
     /^\/(?:(?:r\/[A-Za-z0-9_]{2,24}|user\/[A-Za-z0-9_-]{1,24}(?:\/m\/[A-Za-z0-9_-]{1,50})?)\/)?search\/?$/i;
 
@@ -27,6 +63,7 @@
 
   function activateIfNeeded() {
     if (!enabledInSession() || !isVisualUrl()) return;
+    adoptBootStyles(true);
     document.documentElement?.setAttribute('data-rt-visual-active', '');
   }
 
@@ -173,6 +210,7 @@
       if (lens.on === enabled) return;
       lens.on = enabled;
       if (!enabled) {
+        adoptBootStyles(false);
         observer?.disconnect();
         observer = null;
         watched = new WeakSet();

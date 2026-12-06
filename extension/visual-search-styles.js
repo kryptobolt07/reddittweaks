@@ -1,3 +1,7 @@
+/* Lazy-adopted styles for Visual Search & Reverse Image Search (adopted via RTCore.adoptStyles when enabled). */
+(() => {
+  'use strict';
+  globalThis.RTVisualSearchStyles = `
 /* Visual Search (infini.wtf) — 1:1 Reddit theme tokens, desktop 3-col / phone 2-col grid,
    pre-paint transition gate, and zero horizontal overflow on phones. */
 
@@ -1423,3 +1427,157 @@ img.rt-reverse-icon {
     user-select: none;
   }
 }
+`;
+  globalThis.RTReverseSearchStyles = `
+/* Lens on Reddit's own media (opt-in): top left of the picture or player, on hover with a mouse, always on touch. */
+[data-rt-lens-host] {
+  position: relative;
+}
+
+.rt-vs-media-lens {
+  position: absolute;
+  top: 8px;
+  inset-inline-start: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+
+[slot="post-media-container"] > :hover > .rt-vs-media-lens,
+.rt-vs-media-lens:focus-visible {
+  opacity: 1;
+}
+
+.rt-vs-media-lens:hover {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.rt-vs-media-lens:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .rt-vs-media-lens {
+    opacity: 0.9;
+  }
+}
+
+.rt-vs-media-lens[data-busy] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* Where a picture can be searched (reverse-search.js), in the extension's own menu. */
+.rt-reverse-menu {
+  z-index: 2147482000;
+  min-width: 240px;
+}
+
+.rt-reverse-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rt-reverse-lead > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* A long list of sites scrolls inside the menu, without a scrollbar of its own. */
+.rt-reverse-menu .rt-inline-menu-list {
+  max-height: min(60vh, 440px);
+  scrollbar-width: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Some of these icons are dark: they always stand on white. */
+img.rt-reverse-icon {
+  display: block;
+  margin: 0;
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 1px;
+  border-radius: 5px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.rt-reverse-lead {
+  flex: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .rt-vs-media-lens {
+    touch-action: manipulation;
+  }
+}
+
+/* Quick-mute undo toast */
+.rt-mute-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px) + 14px);
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: var(--color-neutral-content-strong, #181c1f);
+  color: var(--color-neutral-background, #fff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font: 500 13px / 1.3 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+}
+.rt-mute-toast > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767.98px) {
+  .rt-mute-toast {
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    transform: none;
+    justify-content: space-between;
+    padding: 2px 4px 2px 16px;
+    font-size: 13px;
+  }
+  .rt-mute-toast > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+`;
+})();

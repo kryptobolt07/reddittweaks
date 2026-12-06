@@ -1,5 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
-const { compactCss } = require('./helpers/css.cjs');
+const { compactCss, readStyleModule } = require('./helpers/css.cjs');
 // Archive feed loading, paging and states: Reddit-sized pages, one halo per loading group,
 // filter changes that drop stale work, bounded scans with explicit empty states, virtualized
 // off-screen cards, and comment-page loading. Synthetic data only.
@@ -478,7 +478,9 @@ test('a collapsed archived comment hides its replies', () => {
     '<!doctype html><body><section><shreddit-comment class="rt-sra-thread-comment" collapsed=""><shreddit-comment class="rt-sra-thread-comment" slot="children" id="child"></shreddit-comment></shreddit-comment><shreddit-comment class="rt-sra-thread-comment" id="open"><shreddit-comment class="rt-sra-thread-comment" slot="children" id="kept"></shreddit-comment></shreddit-comment></section></body>',
     { pretendToBeVisual: true }
   ).window;
-  const css = compactCss(fs.readFileSync('extension/subreddit-archive.css', 'utf8'));
+  const css = compactCss(
+    readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles')
+  );
   const rule = css.match(/\.rt-sra-thread-comment\[collapsed\]>\[slot\^="children"\]\{[^}]*\}/)[0];
   const style = W.document.createElement('style');
   style.textContent = rule;

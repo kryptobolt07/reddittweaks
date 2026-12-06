@@ -1,3 +1,6 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+
 // Normalize formatting for source assertions while keeping literals, comments,
 // descendant selectors, and spaces between values intact.
 function compactCss(source) {
@@ -17,4 +20,11 @@ function compactCss(source) {
   );
 }
 
-module.exports = { compactCss };
+function readStyleModule(filePath, globalName) {
+  const ctx = {};
+  ctx.globalThis = ctx;
+  vm.runInNewContext(fs.readFileSync(filePath, 'utf8'), ctx);
+  return String(ctx[globalName] || '');
+}
+
+module.exports = { compactCss, readStyleModule };

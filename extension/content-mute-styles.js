@@ -1,3 +1,7 @@
+/* Lazy-adopted styles for Content Muting (adopted via RTCore.adoptStyles when active). */
+(() => {
+  'use strict';
+  globalThis.RTContentMuteStyles = `
 /* Local Keyword & Content Muting styles (Desktop + Phone Web).
    Aligned with Reddit Tweaks' native design system (post-discovery.css: .rt-filter-summary,
    .rt-raffle-dialog, .rt-redact-control, .rt-redact-popover, .rt-fsheet). */
@@ -1242,3 +1246,56 @@ dialog.rt-mute-dialog input.rt-mute-switch:checked::after {
     height: 36px;
   }
 }
+
+/* Where a picture can be searched (reverse-search.js), in the extension's own menu. */
+.rt-reverse-menu {
+  z-index: 2147482000;
+  min-width: 240px;
+}
+
+.rt-reverse-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rt-reverse-lead > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* A long list of sites scrolls inside the menu, without a scrollbar of its own. */
+.rt-reverse-menu .rt-inline-menu-list {
+  max-height: min(60vh, 440px);
+  scrollbar-width: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Some of these icons are dark: they always stand on white. */
+img.rt-reverse-icon {
+  display: block;
+  margin: 0;
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 1px;
+  border-radius: 5px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.rt-reverse-lead {
+  flex: none;
+}
+
+.rt-reverse-menu .rt-inline-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+`;
+})();

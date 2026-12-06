@@ -1,5 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
-const { compactCss } = require('./helpers/css.cjs');
+const { compactCss, readStyleModule } = require('./helpers/css.cjs');
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -1527,7 +1527,9 @@ test('the archive hides Back at phone widths and desktop Back still returns to t
   assert.equal(back.nextElementSibling.classList.contains('rt-archive-avatar'), true);
   assert.equal(back.querySelector('svg').getAttribute('width'), '16');
   assert.equal(archiveCard(archived(W, { id: 'feed1', is_self: true })).querySelector('.rt-sra-back'), null);
-  const css = compactCss(fs.readFileSync('extension/subreddit-archive.css', 'utf8'));
+  const css = compactCss(
+    readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles')
+  );
   const mobile = css.slice(css.indexOf('/* A mobile post detail'), css.indexOf('.rt-sra-thread-comment{'));
   assert.match(mobile, /\.rt-sra-thread-credit-start\{[^}]*flex-wrap:nowrap/);
   assert.match(mobile, /\.rt-sra-thread-credit-start \.rt-sra-back\{display:none\}/);
@@ -1597,7 +1599,9 @@ test('archived mobile posts and comments use phone controls and resize without r
   viewport.dispatchEvent(new Event('change'));
   assert.ok(postEl.hasAttribute('compact-ui'));
   assert.ok(controls.every((control) => !control.hasAttribute('is-desktop-viewport')));
-  const css = compactCss(fs.readFileSync('extension/subreddit-archive.css', 'utf8'));
+  const css = compactCss(
+    readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles')
+  );
   const mobile = css.slice(css.indexOf('/* A mobile post detail'), css.indexOf('.rt-sra-thread-comment{'));
   assert.match(mobile, /\[slot="post-media-container"\]\{[^}]*--rt-archive-media-max-height:min\(100vw/);
   assert.match(mobile, /\.rt-sra-thread-comments:not\(\[hidden\]\)\{[^}]*gap:16px/);
@@ -1648,7 +1652,7 @@ test('masthead matches Reddit’s no-banner geometry and leaves the title colour
   await tick();
   const { doc, W } = ctx;
   const style = doc.createElement('style');
-  style.textContent = fs.readFileSync('extension/subreddit-archive.css', 'utf8');
+  style.textContent = readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles');
   doc.head.append(style);
   const header = doc.querySelector('[data-rt-ui="archive-header"]'),
     banner = header.querySelector('.rt-sra-banner'),
@@ -1686,7 +1690,7 @@ test('notice action is content-sized on the row of Reddit’s own button', async
     b = button(doc),
     slot = b.parentElement;
   const style = doc.createElement('style');
-  style.textContent = fs.readFileSync('extension/subreddit-archive.css', 'utf8');
+  style.textContent = readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles');
   doc.head.append(style);
   assert.equal(b.classList.contains('w-100'), false);
   assert.match(b.className, /button-medium/);
@@ -2699,7 +2703,7 @@ test('on phones archive menus open as bottom sheets with a title, close button a
   assert.equal(sa.sortMenu.menu.classList.contains('rt-sra-sheet'), false, 'desktop popover');
   assert.equal(doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]'), null);
   assert.match(
-    compactCss(fs.readFileSync('extension/subreddit-archive.css', 'utf8')),
+    compactCss(readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles')),
     /\.rt-sra-menu\.rt-sra-sheet\{position:fixed/
   );
 });

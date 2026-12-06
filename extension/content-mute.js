@@ -10,6 +10,23 @@
   const ErgonomicsModel = globalThis.RTCommentErgonomicsModel;
   if (!Model) return;
 
+  const STYLE_ID = 'rt-content-mute';
+  function adoptCss(doc, id, cssText) {
+    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
+    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    if (!cssText) {
+      el?.remove();
+      return null;
+    }
+    if (!el && doc?.createElement) {
+      el = doc.createElement('style');
+      el.setAttribute('data-rt-sheet', id);
+      (doc.head || doc.documentElement)?.append(el);
+    }
+    if (el) el.textContent = cssText;
+    return el || null;
+  }
+
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const CARDS =
     'shreddit-post, [data-testid="search-sdui-post"], [data-rt-ui="activity-item"], .rt-native-card';
@@ -298,6 +315,7 @@
     } = {}) {
       this.win = win;
       this.doc = doc;
+      this.stylesAdopted = false;
       this.send = send;
       this.readStoreFn = readStore || (() => send({ action: 'get' }).then((r) => (r?.ok ? r.store : null)));
       this.dead = false;
@@ -444,6 +462,15 @@
       }
     }
 
+    syncStyles(active) {
+      const on = Boolean(active);
+      const css = this.win?.RTContentMuteStyles || globalThis.RTContentMuteStyles || '';
+      if (on && !css) return;
+      if (this.stylesAdopted === on) return;
+      this.stylesAdopted = on;
+      adoptCss(this.doc, STYLE_ID, on ? css : '');
+    }
+
     configure(raw) {
       if (this.dead) return this.settings;
       const prev = this.settings;
@@ -455,9 +482,11 @@
 
       if (!next.contentMuting) {
         if (prev.contentMuting) this.teardownAll();
+        if (!this.manager?.dialog?.isConnected) this.syncStyles(false);
         return next;
       }
 
+      this.syncStyles(true);
       if (!this.storeLoaded) this.loadStore();
       this.applyAll();
       return next;
@@ -1459,11 +1488,13 @@
         m.dialog.close();
       } catch {}
       m.dialog.remove();
+      if (!this.settings.contentMuting) this.syncStyles(false);
     }
 
     // edit: a rule's id, opened ready to change. prefill: the start of a new rule, as {kind, pattern, matchMode}.
     openMuteManager({ edit = '', prefill = null } = {}) {
       if (this.dead) return null;
+      this.syncStyles(true);
       if (this.manager?.dialog?.isConnected) {
         this.manager.start({ edit, prefill });
         return this.manager;
@@ -2710,6 +2741,7 @@
       for (const item of this.doc.querySelectorAll('[data-rt-ui="mute-menu-action"]')) {
         item.remove();
       }
+      this.syncStyles(false);
       this.doc.dispatchEvent(
         new this.win.CustomEvent('rt:mutes-applied', {
           detail: { mutedPostCount: 0, mutedCommentCount: 0 }

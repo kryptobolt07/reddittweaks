@@ -73,6 +73,22 @@
       }
     });
   }
+  const STYLE_ID = 'rt-download-media';
+  function adoptCss(doc, id, cssText) {
+    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
+    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    if (!cssText) {
+      el?.remove();
+      return null;
+    }
+    if (!el && doc?.createElement) {
+      el = doc.createElement('style');
+      el.setAttribute('data-rt-sheet', id);
+      (doc.head || doc.documentElement)?.append(el);
+    }
+    if (el) el.textContent = cssText;
+    return el || null;
+  }
   async function defaultSettings() {
     const response = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
@@ -84,6 +100,7 @@
       this.read = read;
       this.readSettings = readSettings || null;
       this.enabled = typeof enabled === 'boolean' ? enabled : !this.readSettings;
+      this.stylesAdopted = false;
       this.dead = false;
       this.settingsRetry = 0;
       this.dropdown = null;
@@ -128,7 +145,10 @@
       else this.mobile.addListener?.(this.onViewport);
       this.dirtyPosts = new Set();
       if (observe) this.observer = new MutationObserver((records) => this.postsChanged(records));
-      if (this.enabled) this.startObserver();
+      if (this.enabled) {
+        this.syncStyles(true);
+        this.startObserver();
+      }
       if (observe || this.readSettings) {
         this.onSettings = (changes, area) => {
           if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
@@ -178,13 +198,23 @@
           );
       }
     }
+    syncStyles(active) {
+      const on = Boolean(active);
+      const css = globalThis.RTDownloadMediaStyles || '';
+      if (on && !css) return;
+      if (this.stylesAdopted === on) return;
+      this.stylesAdopted = on;
+      adoptCss(document, STYLE_ID, on ? css : '');
+    }
     setEnabled(next) {
       if (this.dead || this.enabled === Boolean(next)) return;
       this.enabled = Boolean(next);
       if (!this.enabled) {
         this.stopObserver();
         this.teardownUI();
+        this.syncStyles(false);
       } else {
+        this.syncStyles(true);
         this.startObserver();
         this.sync();
       }
@@ -265,6 +295,7 @@
           chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);
         } catch {}
       this.teardownUI();
+      this.syncStyles(false);
     }
     sync(posts = null) {
       if (this.dead) return;

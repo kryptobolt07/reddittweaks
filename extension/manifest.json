@@ -90,16 +90,7 @@
         "mobile-home-header.js",
         "live-subreddit-filters.js"
       ],
-      "css": [
-        "post-discovery.css",
-        "profile-search.css",
-        "subreddit-archive.css",
-        "download-media.css",
-        "visual-search.css",
-        "comment-ergonomics.css",
-        "unread-comments.css",
-        "content-mute.css"
-      ]
+      "css": ["post-discovery.css", "profile-search.css", "comment-ergonomics.css", "unread-comments.css"]
     },
     {
       "matches": [
@@ -121,8 +112,10 @@
         "native-removal.js",
         "list-filters.js",
         "post-discovery.js",
+        "download-media-styles.js",
         "download-ui.js",
         "profile-search.js",
+        "subreddit-archive-styles.js",
         "subreddit-archive.js",
         "unapproved-filter.js",
         "raffle-model.js",
@@ -137,6 +130,7 @@
         "comment-ergonomics-model.js",
         "comment-ergonomics.js",
         "mute-model.js",
+        "content-mute-styles.js",
         "content-mute.js",
         "thread-visits-model.js",
         "unread-comments.js",
@@ -144,6 +138,7 @@
         "video-overlay.js",
         "video-control.js",
         "visual-search-model.js",
+        "visual-search-styles.js",
         "visual-search.js",
         "search-icons.js",
         "reverse-sites.js",

@@ -14,6 +14,23 @@
   if (!Model) return;
 
   const SVG = 'http://www.w3.org/2000/svg';
+  const STYLE_ID = 'rt-visual-search';
+  const BOOT_STYLE_ID = 'rt-visual-search-boot';
+  function adoptCss(doc, id, cssText) {
+    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
+    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    if (!cssText) {
+      el?.remove();
+      return null;
+    }
+    if (!el && doc?.createElement) {
+      el = doc.createElement('style');
+      el.setAttribute('data-rt-sheet', id);
+      (doc.head || doc.documentElement)?.append(el);
+    }
+    if (el) el.textContent = cssText;
+    return el || null;
+  }
   const SETTINGS_KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   const ENABLED_SESSION_KEY = 'rt-visual-enabled-v1';
   const UPLOAD_META_PREFIX = 'rt-visual-upload:';
@@ -1154,6 +1171,7 @@
       this.prepareImage = prepareImage;
       this.dead = false;
       this.enabled = false;
+      this.stylesAdopted = false;
       this.postMenuEnabled = false;
       this.mediaLensEnabled = false;
       this.settingsRevision = 0;
@@ -1400,6 +1418,7 @@
         this.teardownActive();
         return;
       }
+      this.syncStyles(true);
       this.syncObserver();
       if (!nextMenu) this.teardownPostMenus();
       if (!nextLens) this.teardownMediaLenses();
@@ -6317,7 +6336,25 @@
       }
     }
 
+    syncStyles(active) {
+      const on = Boolean(active);
+      if (on) {
+        const css = globalThis.RTVisualSearchStyles || '';
+        if (!css || this.stylesAdopted) return;
+        this.stylesAdopted = true;
+        adoptCss(document, STYLE_ID, css);
+        adoptCss(document, BOOT_STYLE_ID, '');
+        return;
+      }
+      if (this.stylesAdopted) {
+        this.stylesAdopted = false;
+        adoptCss(document, STYLE_ID, '');
+      }
+      adoptCss(document, BOOT_STYLE_ID, '');
+    }
+
     teardownActive() {
+      this.syncStyles(false);
       this.syncObserver();
       this.scheduleEpoch++;
       if (this.queuedFrame) cancelAnimationFrame(this.queuedFrame);

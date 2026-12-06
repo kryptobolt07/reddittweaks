@@ -9,6 +9,22 @@
 (() => {
   'use strict';
   if (globalThis.RTSubredditArchive) return;
+  const STYLE_ID = 'rt-subreddit-archive';
+  function adoptCss(doc, id, cssText) {
+    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
+    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    if (!cssText) {
+      el?.remove();
+      return null;
+    }
+    if (!el && doc?.createElement) {
+      el = doc.createElement('style');
+      el.setAttribute('data-rt-sheet', id);
+      (doc.head || doc.documentElement)?.append(el);
+    }
+    if (el) el.textContent = cssText;
+    return el || null;
+  }
   const holdAttr = 'data-rt-subreddit-hold',
     mountedAttr = 'data-rt-subreddit-mounted',
     hiddenAttr = 'data-rt-archive-hidden';
@@ -420,6 +436,7 @@
         (() =>
           globalThis.RCSDirectory?.getOwner?.() || globalThis.RCSMessages?.getSelfIdentity?.()?.id || '');
       this.enabled = null;
+      this.stylesAdopted = false;
       this.mounted = null;
       this.search = null;
       this.states = new Map();
@@ -543,9 +560,27 @@
       this.automatic = this.enabled && settings?.automatic === true;
       this.scan();
       if (!this.enabled) {
+        this.syncStyles(false);
         this.clearFeedStash();
         this.recentPosts?.clear();
         communityCache.clear();
+      }
+    }
+    syncStyles(active) {
+      const on = Boolean(active);
+      const css = globalThis.RTSubredditArchiveStyles || '';
+      if (on && !css) return;
+      if (this.stylesAdopted === on) return;
+      this.stylesAdopted = on;
+      adoptCss(document, STYLE_ID, on ? css : '');
+    }
+    syncIdleStyles() {
+      if (
+        !this.mounted &&
+        (!this.search || this.search.inactive) &&
+        !document.querySelector('[data-rt-ui="subreddit-archive-action"]')
+      ) {
+        this.syncStyles(false);
       }
     }
     destroy() {
@@ -570,6 +605,7 @@
       } catch {}
       this.unmount();
       this.unmountSearch();
+      this.syncStyles(false);
       this.clearFeedStash();
       this.recentPosts?.clear();
       this.keptNavigationController?.abort();
@@ -606,10 +642,14 @@
       ) {
         this.unmount();
       }
-      if (!modal) return;
+      if (!modal) {
+        this.syncIdleStyles();
+        return;
+      }
       if (!kind) {
         modal.querySelector('[data-rt-ui="subreddit-archive-action"]')?.remove();
         release(modal);
+        this.syncIdleStyles();
         return;
       }
       this.ensureButton(modal, kind);
@@ -618,6 +658,7 @@
     }
 
     ensureButton(modal, kind) {
+      this.syncStyles(true);
       if (modal.querySelector('[data-rt-ui="subreddit-archive-action"]')) return;
       // Same classes as the notice's own secondary button, placed in the same slot as its primary one.
       // Content-sized (no w-100) so it sits on the row of Reddit's own button at the same height.
@@ -728,6 +769,7 @@
 
     // ---- feed page ----------------------------------------------------------------------------------------------
     mount(modal, kind, thread = null) {
+      this.syncStyles(true);
       const name = modal.getAttribute('subredditname'),
         f = globalThis.RTFeedFilters,
         params = new URLSearchParams(location.search);
@@ -3395,11 +3437,13 @@
         node.removeAttribute(hiddenAttr);
       }
       document.documentElement.removeAttribute('data-rt-subreddit-archive-search');
+      this.syncIdleStyles();
     }
     // Reddit re-renders its search page on tab/sort changes: re-attach idempotently.
     ensureSearchMounted(records) {
       const search = this.search;
       if (!search || search.inactive || search.checking) return;
+      this.syncStyles(true);
       const main = document.querySelector('main');
       if (!main) return;
       if (!search.host?.isConnected || search.main !== main) records = undefined;

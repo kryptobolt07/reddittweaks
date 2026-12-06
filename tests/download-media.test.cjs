@@ -1,5 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
-const { compactCss } = require('./helpers/css.cjs');
+const { compactCss, readStyleModule } = require('./helpers/css.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -268,7 +268,7 @@ test('mobile keeps the download item in ⋯ and opens the phone submenu in place
   assert.equal(s.panel(), null);
   assert.equal(slot.style.display, '');
   assert.equal(item.querySelector('[role="menuitem"]').getAttribute('aria-expanded'), 'false');
-  const css = compactCss(read('download-media.css'));
+  const css = compactCss(readStyleModule('extension/download-media-styles.js', 'RTDownloadMediaStyles'));
   assert.match(css, /#post-overflow-menu-bottom-sheet \.rt-download-submenu\{[^}]*max-width:none/);
 });
 

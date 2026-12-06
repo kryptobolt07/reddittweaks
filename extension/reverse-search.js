@@ -12,6 +12,22 @@
   if (!Visual) return;
 
   const { PROVIDERS, publicImage, siteUrl } = globalThis.RTReverseSites;
+  const STYLE_ID = 'rt-reverse-search';
+  function adoptCss(doc, id, cssText) {
+    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
+    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    if (!cssText) {
+      el?.remove();
+      return null;
+    }
+    if (!el && doc?.createElement) {
+      el = doc.createElement('style');
+      el.setAttribute('data-rt-sheet', id);
+      (doc.head || doc.documentElement)?.append(el);
+    }
+    if (el) el.textContent = cssText;
+    return el || null;
+  }
   const MENU_ROW_CLS =
     'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
@@ -57,6 +73,7 @@
     } = {}) {
       this.send = send;
       this.enabled = false;
+      this.stylesAdopted = false;
       this.inMenu = false;
       this.onLens = false;
       this.lens = false;
@@ -127,6 +144,15 @@
       for (const child of node.querySelectorAll('shreddit-post')) this.schedule(child);
     }
 
+    syncStyles(active) {
+      const on = Boolean(active);
+      const css = globalThis.RTReverseSearchStyles || '';
+      if (on && !css) return;
+      if (this.stylesAdopted === on) return;
+      this.stylesAdopted = on;
+      adoptCss(document, STYLE_ID, on ? css : '');
+    }
+
     configure(settings) {
       const prevInMenu = this.inMenu;
       const prevOnLens = this.onLens;
@@ -135,6 +161,7 @@
       this.configured = true;
       this.settings = settings || {};
       this.enabled = this.settings.reverseImageSearch === true && providersFor(this.settings).length > 0;
+      this.syncStyles(this.enabled);
       // Where the list opens from: the ⋯ menu, the lens, or both.
       const entry = ['menu', 'lens'].includes(this.settings.reverseEntry)
         ? this.settings.reverseEntry
