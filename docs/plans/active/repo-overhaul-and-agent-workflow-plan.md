@@ -1,7 +1,7 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Checkpoint B read migrations + Normal/Pre-Release workflow + O17 shared test harness landed; S10–S11 redaction writes and O18–O23 open)
-- **Progress:** `16 / 23` items complete
+- **Status:** `in-progress` (Phase 4 complete; starting Phase 5)
+- **Progress:** `18 / 23` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
@@ -189,12 +189,14 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 - [x] **O17** Create `tests/helpers/` (`dom.cjs`, `chrome-mock.cjs`, `worker-env.cjs`, `flush.cjs`, `index.cjs`) with deterministic microtask/rAF flush helpers so new and migrated tests stop copy-pasting 40 lines of mock `chrome`/`JSDOM` setup and flaky `setTimeout(40)` sleeps.
   - Added `tests/tooling-helpers.test.cjs` (7 unit tests) and migrated `tests/recent-posts.test.cjs`, `tests/viewed-history.test.cjs`, and `tests/account-switcher.test.cjs` (79 preserved tests, `-88` net lines, runtime dropped `2543ms` → `1681ms`, `-33.9%`). Remaining suites can adopt `tests/helpers/` incrementally.
   - *Verified 2026-12-06:* 86/86 tests across helper + migrated suites passed twice consecutively with zero flakes; full `npm run test:quiet` green.
-- [ ] **O18** Rename/split the service worker entry point into a clean `background.js` router:
-  - One centralized `chrome.runtime.onMessage.addListener` that validates `sender` (extension ID, frame, tab, allowed Reddit/extension origin) once and dispatches by `message.scope` to registered broker handlers — replacing 16 separate `onMessage` listeners across 12 files.
-  - Keep `cache-broker.js` focused strictly on chat directory/message caching.
-  - *Verify:* All worker tests + `scripts/package.py` Chromium & Firefox builds + `web-ext lint` pass.
-- [ ] **O19** Unify the 121-key settings registry into a single declarative schema in `post-model.js` (default, validator, `bootMirror: true/false`) so `rt-core.js`, `worker-settings.js`, and `popup.js` derive from one source of truth instead of duplicating key lists.
-  - *Verify:* Adding a test setting requires editing 1 schema entry (plus its UI control if user-facing).
+- [x] **O18** Rename/split the service worker entry point into a clean `background.js` router:
+  - One centralized `chrome.runtime.onMessage.addListener` in `extension/background.js` (`RTBackground` with `register`, `registerFallback`, `dispatch`, `isOwnSender`, `registeredScopes`) validates `sender.id` centrally and dispatches by `message.scope` in O(1) via `Map` across all 16 scopes + fallback handlers — cutting worker `onMessage` listeners from 15 to 1 across 12 brokers (dual-mode fallback preserved for standalone unit tests).
+  - Stripped unrelated `importScripts(...)` out of `extension/cache-broker.js` (and duplicate `post-model.js` import from `post-broker.js`); `background.js` imports all 33 worker scripts in exact prior order using static literals compatible with `scripts/package.py` Firefox inlining.
+  - *Verified 2026-12-06:* `tests/background-router.test.cjs` (5/5), full `npm run test:quiet`, Chrome/Firefox packaging & verification, and `npm run lint:firefox` (0 errors/warnings/notices) all pass.
+- [x] **O19** Unify the 121-key settings registry into a single declarative schema so `post-model.js`, `rt-core.js`, `worker-settings.js`, and `popup.js` derive from one source of truth instead of duplicating key lists:
+  - Placed frozen declarative `SETTINGS_SCHEMA` + `deriveSettingsRegistry` in `extension/rt-runtime.js` (loaded before `rt-core.js` at ISOLATED `document_start`, in `popup.html`, and in `background.js`, avoiding Chromium's dual-world `document_start` collision on `post-model.js`), deriving `SETTINGS_DEFAULTS`, `VIDEO_DEFAULTS`, `BOOT_SETTING_KEYS`, `HISTORY_LIMITS`, `normalizeSettings`, and `videoSettings`, and re-exporting them on `RTPostModel`.
+  - Removed duplicated 121-key `BOOT_SETTING_KEYS` in `extension/rt-core.js` and `FALLBACK_*` defaults/normalizer blocks in `extension/popup.js` (`-508` net lines in `extension/`); updated `scripts/check-repo-health.mjs` (`checkSettingsParity`) and `tests/tooling-drift.test.cjs` to enforce single-source parity.
+  - *Verified 2026-12-06:* `tests/settings-schema.test.cjs` (4/4), `npm run check` (5/5), full `npm run test:quiet`, Chrome/Firefox packaging & verification, and `npm run lint:firefox` all pass.
 
 ### Phase 5 — Modular Architecture, God-File Split & Reproducible Build (Long-Term)
 *Transforms the flat 117-file `extension/` directory into a cleanly layered, type-checked codebase while keeping Firefox AMO source reviews effortless.*
