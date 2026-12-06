@@ -657,6 +657,7 @@ declare var RTRedaction: {
 } | undefined;
 declare var RTOpenRedaction: (() => boolean) | undefined;
 declare var RTPostModel: RTPostModel;
+declare var RTPublicBrowser: any;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
 declare var RTFeedFilters: {

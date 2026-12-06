@@ -1,0 +1,30 @@
+{
+  "base": "29db016",
+  "original": "src/posts/post-page-bridge.js",
+  "entry": "src/posts/post-page-bridge.ts",
+  "files": ["src/posts/page-bridge/*.ts"],
+  "aliases": ["env"],
+  "statementsInEntry": false,
+  "allow": [
+    {
+      "kind": "function",
+      "name": "followYouTube",
+      "reason": "esbuild renames the local `active` to `active2` in the original because it shadows the top-level `let active`; that variable now lives on env, so the local keeps its own name. Body is otherwise token-identical."
+    },
+    {
+      "kind": "function",
+      "name": "syncBlockedSearchHeader",
+      "reason": "esbuild renames the local `active` to `active2` in the original because it shadows the top-level `let active`; that variable now lives on env, so the local keeps its own name. Body is otherwise token-identical."
+    },
+    {
+      "kind": "function",
+      "name": "renderNavigation",
+      "reason": "esbuild renames the local `communityName` to `communityName2` in the original because it shadows the top-level `communityName` regexp, which is declared in another module; the local keeps its own name. Body is otherwise token-identical."
+    },
+    {
+      "kind": "function",
+      "name": "blockedThreadItems",
+      "reason": "esbuild renames the local `read` to `read2` in the original because it shadows the top-level `read` function, which is declared in another module; the local keeps its own name. Body is otherwise token-identical."
+    }
+  ]
+}
