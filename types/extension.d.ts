@@ -629,6 +629,18 @@ interface RTPostModel {
 declare var RTRuntime: RTRuntime;
 declare var RTCore: RTCore;
 declare var RTBackground: RTBackground;
+declare var RTVideoOverlay: {
+  searchPlayer: string;
+  searchTile: string;
+  redditVideo(url: unknown): string;
+  gifUrl(url: unknown): boolean;
+  isGif(node?: Element | null): boolean;
+  playingTime(video?: HTMLVideoElement | null): number;
+};
+declare var RTDownloadModel: {
+  galleryCurrent?(post?: Element | null): { url: string; index: number } | null;
+  mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
+} | undefined;
 declare var RTPostModel: RTPostModel;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;

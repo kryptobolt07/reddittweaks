@@ -11,6 +11,7 @@ node_modules/
 /extension/live-subreddit-filters.js
 /extension/mobile-home-header.js
 /extension/video-control.js
+/extension/visual-search.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

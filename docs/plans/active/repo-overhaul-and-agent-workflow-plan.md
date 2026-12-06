@@ -210,7 +210,8 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - Pinned `typescript@7.0.2` devDependency, added `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`, `ES2022` + `DOM`/`DOM.Iterable`), ambient contracts in `types/extension.d.ts` (WebExtension `chrome`/`browser`, Navigation API, full 121-key `RTSettings`, `RTRuntime`, `RTCore`, `RTBackground`, `RTPostModel`, `RTWorkerSettings`), JSDoc-only annotations across `extension/rt-runtime.js`, `extension/rt-core.js`, `extension/background.js`, `extension/post-model.js`, `extension/worker-settings.js` (zero runtime behavior changes), plus `scripts/check-repo-health.mjs` and `scripts/prepare-release.mjs`. Wired `npm run typecheck` into `.github/workflows/build.yml` right after `npm run lint`.
   - *Verified 2026-12-06:* `npm run typecheck` passes with 0 diagnostics in ~0.50s; `tests/tooling-typecheck.test.cjs` (4/4) enforces `RTSettings` ↔ `SETTINGS_SCHEMA` parity and confirms deliberate contract mismatches fail cleanly (`TS2339`, `TS2345`, `TS2554`).
 - [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
-  - `visual-search.js` (5,224 lines) → triggers, masonry grid, preview controller, lightbox viewer, uploader.
+  - `visual-search.js` → triggers, masonry grid, preview controller, lightbox viewer, uploader.
+    - Extracted image preparation, native Media tile/continuation reading, and post still selection into three TypeScript modules under `src/visual-search/`.
   - `post-discovery.js` (4,900 lines) → feed host, native-row lifecycle, archive/history/removed views, card renderer.
   - `video-control.js` → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.
     - Extracted provider frame discovery and player protocols into `src/media/embed-frames.ts` and `src/media/embed-protocol.ts`. Video playback fixtures use the same controller and modules as the shipped bundle.

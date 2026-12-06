@@ -36,7 +36,7 @@ import '../../extension/video-overlay.js';
 import '../media/video-control.js';
 import '../../extension/visual-search-model.js';
 import '../../extension/visual-search-styles.js';
-import '../../extension/visual-search.js';
+import '../visual-search/visual-search.js';
 import '../../extension/search-icons.js';
 import '../../extension/reverse-sites.js';
 import '../../extension/reverse-search.js';
