@@ -1,9 +1,10 @@
 # 0.72.8 preview
 
-- **Startup.** Raffles, Redaction, and Awaiting approval load on demand. Feed filters and active post menus share the document observer.
-- **Maintenance.** TypeScript modules now handle media uploads and native previews, embedded player messages, post route keys, and search resume cursors.
-- **Patch increment.** Less startup script parsing and fewer document observers improve the performance of existing features.
-- **Verification.** All 2,988 tests passed. Chromium desktop and phone-width fixtures verified on-demand loading and observer teardown with the affected features disabled. Firefox loaded the popup and background, both packages verified, and the Firefox source ZIP rebuilt byte-for-byte offline. Live Reddit performance and native redaction writes remain open.
+- **Startup.** Raffles, Redaction, and Awaiting approval load on demand. Chat discovery, feeds, and active post tools reuse the document observer. Each feature releases its attribute filters when it stops observing.
+- **Redaction.** Overwrite and delete keep Reddit's classic endpoints first and switch to Reddit's current post and comment edit and delete requests when the classic ones are gone.
+- **Maintenance.** TypeScript modules handle Visual Search grid rendering and frame capture, native feed card facts, embedded player messages and posters, post route keys, and search resume cursors.
+- **Patch increment.** Smaller startup bundles and fewer document watchers reduce the work required by existing features. This preview includes the follow-up refactors under the same version and the unreleased 0.72.5–0.72.7 changes: profile filters and navigation, removed-comment recovery, navigation and archive loading fixes, and Reddit's current page partials for reads.
+- **Verification.** All 2,999 tests passed. Desktop and phone-width Chromium checks confirmed feature gating and observer teardown in fixtures. On signed-in Reddit, disabled Community Archive and Visual Search stayed inactive and the Raffle bundle stayed unloaded at both widths. Firefox started the packaged popup and background. Both packages verified, Firefox lint passed, and the Firefox source ZIP reproduced the upload ZIP byte-for-byte offline. On signed-in Reddit, Redaction edited and deleted posts and comments through both the classic and the current endpoints. Live startup CPU and long-session memory remain unverified.
 
 # 0.72.7 preview
 
