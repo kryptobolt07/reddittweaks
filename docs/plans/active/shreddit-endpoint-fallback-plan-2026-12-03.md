@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
 - **Status:** `in-progress` (identity, subreddit archive and raffle account reads migrated)
-- **Progress:** `3 / 11` items complete
+- **Progress:** `4 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -66,12 +66,13 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
   - `redactIdentity()` still reads `/api/me.json` for the modhash until the redaction writes move (S11).
   - *Verified 2026-12-06:* unit fixtures for signed-out pages, a non-profile redirect, an account change during the request, one request per account, and the switcher's account check. The `/user/me/` redirect resolved to the signed-in profile live.
 
-- [ ] **S02 `[HIGH]` — Fix `action: 'info'` (already returning `403` live) with `/svc/shreddit/comment/t1_<id>` & `/svc/shreddit/partial-feed-post/t3_<id>`**
-  - **Files:** `extension/post-page-bridge.js` (`read:2905,2922-2927`), `extension/post-discovery.js` (`enrichReplyContexts:3982,3984`, post recovery `4057`).
-  - **Gap today:** `action: 'info'` hits `/api/info.json` with zero fallback, failing 100% on `www.reddit.com` (`403`).
-  - **Changes:**
-    - When `infoBlockedUntil > Date.now()` (or on first `403`/`410` — and default to Shreddit when `info` fails once), resolve `kind === 'comment'` via `GET /svc/shreddit/comment/t1_<id>` (extracting `id`, `fullname`, `author`, `parentId` from `parentid`, `linkId` from `postid`, `permalink`, `created_utc` from `created`, `score`, `body`) and `kind === 'post'` via `GET /svc/shreddit/partial-feed-post/t3_<id>` (extracting normalized post + `moderation-verdict` / `nsfw` / `spoiler`).
-    - Bound concurrency to 3, deduplicate in-flight IDs, and cache results in a bounded LRU (max 200 entries, 5 min TTL) so repeated reply-context lookups don't re-fetch the same parent comment.
+- [x] **S02** Item details (`action: 'info'`) without `/api/info.json`.
+  - Comments are read from `/svc/shreddit/comment/t1_<id>`, which returns that `<shreddit-comment>` with `thingid`, `author`, `created`, `postid`, `parentid` (replies only), `permalink`, `score` and the body in `#<id>-post-rtjson-content`. Posts are read from `/svc/shreddit/partial-feed-post/t3_<id>`, with status from the card's removal and deletion markers. Nested replies and other items in the answer are ignored.
+  - At most 3 reads at once. Answers are kept 5 minutes for at most 200 items, so repeated reply contexts cost nothing. A 429 stops every worker and starts the shared cooldown; an item answered 404 is simply left out; a batch where every read failed is an error.
+  - The status batch's `/api/info.json` fast path and its refusal latch are gone; every unknown ID goes to the native card budget (two status workers). `via: 'info'` now means every ID was proved by evidence already on the page.
+  - `awaiting-status` validates its IDs and answers `refused` without a request; the unmoderated filter already lists Arctic Shift's recorded state then (spec B8, L8). A per-post partial for 100 posts would cost 100 requests and carries no removal category.
+  - Profile searches always use the Shreddit search partial (`/svc/shreddit/search/`). The `/search.json` transport is gone; a page cursor left over from it asks for a refresh instead.
+  - *Verified 2026-12-06:* synthetic partial fixtures for comment parents, nested replies, foreign cards, 404, post status, concurrency, cache expiry, 429 and refusal. The partials' shape was captured live the same day (`artifacts/research/verify/shreddit-fallbacks-2/`).
 
 - [x] **S03** Replace `raffleUser`'s `/user/<name>/about.json` read with Shreddit's user hover card.
   - The hover card is the only source; `about.json` is never requested, so no latch is needed. The card's `/user/<name>/` link must match the requested name.

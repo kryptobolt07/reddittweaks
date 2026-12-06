@@ -1509,7 +1509,7 @@ test('detail lookup IDs must match the current post, including profile-hosted po
   const e = setup(t, { url: 'https://www.reddit.com/user/Example/comments/abc12/title/' });
   assert.equal((await e.send({ action: 'info', ids: ['other'] })).ok, false);
   assert.equal((await e.send({ action: 'info', ids: ['abc12'] })).ok, true);
-  assert.equal(new URL(e.calls[0][0]).pathname, '/api/info.json');
+  assert.equal(new URL(e.calls[0][0]).pathname, '/svc/shreddit/partial-feed-post/t3_abc12');
 });
 test('rate limits cool down future reads without an automatic retry loop', async (t) => {
   const e = setup(t, {
@@ -1780,10 +1780,150 @@ test('native component readiness cannot publish into another route and a missing
 test('public comment status lookups use t1 identities and cannot escape post-detail scope', async (t) => {
   const e = setup(t, { url: 'https://www.reddit.com/user/Example/comments/' });
   await e.send({ action: 'info', kind: 'comment', ids: ['19rktoupyflj9'] });
-  assert.equal(new URL(e.calls[0][0]).searchParams.get('id'), 't1_19rktoupyflj9');
+  assert.equal(new URL(e.calls[0][0]).pathname, '/svc/shreddit/comment/t1_19rktoupyflj9');
   const detail = setup(t, { url: 'https://www.reddit.com/comments/abc12/title/' });
   assert.equal((await detail.send({ action: 'info', kind: 'comment', ids: ['19rktoupyflj9'] })).ok, false);
   assert.equal(detail.calls.length, 0);
+});
+// Synthetic copies of the markup /svc/shreddit/comment/<t1> and /svc/shreddit/partial-feed-post/<t3> return (shape measured 2026-12-06).
+const detailComment = (id, { parent = '', author = 'Example', body = 'Synthetic reply', extra = '' } = {}) =>
+  `<shreddit-comment thingid="t1_${id}" author="${author}" created="2026-10-20T12:00:00.000000+0000" postid="t3_abc12"${parent ? ` parentid="${parent}"` : ''} depth="${parent ? 1 : 0}" permalink="/r/Example/comments/abc12/title/${id}/" score="4" ${extra}><div slot="comment" id="t1_${id}-post-rtjson-content"><p>${body}</p></div><shreddit-comment thingid="t1_child" author="Nested" created="2026-10-20T12:00:00Z" postid="t3_abc12" parentid="t1_${id}"><div slot="comment" id="t1_child-post-rtjson-content"><p>Nested</p></div></shreddit-comment></shreddit-comment>`;
+const detailPost = (id, extra = '', body = 'Synthetic body') =>
+  `<shreddit-post id="t3_${id}" author="Example" author-id="t2_example" post-title="Synthetic title" created-timestamp="2026-10-20T12:00:00.000000+0000" permalink="/r/Example/comments/${id}/title/" content-href="https://www.reddit.com/r/Example/comments/${id}/title/" subreddit-name="Example" post-type="text" score="7" comment-count="3" ${extra}><div slot="text-body"><div id="t3_${id}-post-rtjson-content"><p>${body}</p></div></div><input name="csrf_token" value="synthetic-private"></shreddit-post>`;
+test('item details read comments from their Shreddit partial with parent, post and author, ignoring nested replies', async (t) => {
+  const e = setup(t, {
+    url: 'https://www.reddit.com/user/Example/comments/',
+    fetcher: async (url) => {
+      const id = new URL(url).pathname.split('_').pop();
+      return id === 'gone'
+        ? nativeResponse('', 404)
+        : id === 'other'
+          ? nativeResponse(detailComment('elsewhere'))
+          : nativeResponse(detailComment(id, { parent: id === 'reply' ? 't1_top' : '' }));
+    }
+  });
+  const result = await e.send({ action: 'info', kind: 'comment', ids: ['reply', 'top', 'gone', 'other'] });
+  assert.equal(result.ok, true);
+  assert.equal(result.incomplete, true);
+  const by = Object.fromEntries(result.posts.map((p) => [p.fullname, p]));
+  assert.deepEqual(Object.keys(by).sort(), ['t1_reply', 't1_top']);
+  assert.equal(by.t1_reply.parentId, 't1_top');
+  assert.equal(by.t1_top.parentId, 't3_abc12');
+  assert.equal(by.t1_reply.linkId, 'abc12');
+  assert.equal(by.t1_reply.author, 'Example');
+  assert.equal(by.t1_reply.body, 'Synthetic reply');
+  assert.equal(by.t1_reply.status, 'available');
+  for (const [url, options] of e.calls) {
+    assert.match(new URL(url).pathname, /^\/svc\/shreddit\/comment\/t1_[a-z0-9]+$/);
+    assert.equal(new URL(url).search, '');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'same-origin');
+  }
+  assert.equal(e.calls.length, 4);
+});
+test('item details read posts from the feed partial with removal status and no authenticated markup', async (t) => {
+  const e = setup(t, {
+    fetcher: async (url) => {
+      const id = new URL(url).pathname.split('_').pop();
+      return nativeResponse(
+        id === 'removed'
+          ? detailPost(id, 'item-state="REMOVED"', '[removed]')
+          : id === 'deleted'
+            ? detailPost(id, 'deleted', '[deleted]')
+            : detailPost(id)
+      );
+    }
+  });
+  for (const [id, status] of [
+    ['live', 'available'],
+    ['removed', 'removed'],
+    ['deleted', 'deleted']
+  ]) {
+    const result = await e.send({ action: 'info', ids: [id] });
+    assert.equal(result.ok, true);
+    assert.equal(result.posts.length, 1);
+    const [post] = result.posts;
+    assert.equal(post.fullname, 't3_' + id);
+    assert.equal(post.status, status, id);
+    assert.equal(post.title, 'Synthetic title');
+    assert.equal(post.subreddit, 'Example');
+    assert.equal(JSON.stringify(result).includes('synthetic-private'), false);
+  }
+  assert.deepEqual(
+    e.calls.map(([url]) => new URL(url).pathname),
+    [
+      '/svc/shreddit/partial-feed-post/t3_live',
+      '/svc/shreddit/partial-feed-post/t3_removed',
+      '/svc/shreddit/partial-feed-post/t3_deleted'
+    ]
+  );
+});
+test('item details keep three reads in flight, cache answers for five minutes and bound the cache', async (t) => {
+  let running = 0,
+    maximum = 0;
+  const pending = [],
+    e = setup(t, {
+      url: 'https://www.reddit.com/user/Example/comments/',
+      fetcher: (url) => {
+        running++;
+        maximum = Math.max(maximum, running);
+        const id = new URL(url).pathname.split('_').pop();
+        return new Promise((resolve) =>
+          pending.push(() => {
+            running--;
+            resolve(nativeResponse(detailComment(id)));
+          })
+        );
+      }
+    });
+  let now = 10000;
+  e.W.Date.now = () => now;
+  const ids = ['a1', 'a2', 'a3', 'a4', 'a5'],
+    read = e.send({ action: 'info', kind: 'comment', ids });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pending.length, 3);
+  while (pending.length) {
+    pending.shift()();
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.equal((await read).posts.length, 5);
+  assert.equal(maximum, 3);
+  assert.equal((await e.send({ action: 'info', kind: 'comment', ids })).posts.length, 5);
+  assert.equal(e.calls.length, 5, 'cached answers cost no read');
+  now += 300001;
+  const again = e.send({ action: 'info', kind: 'comment', ids: ['a1'] });
+  await new Promise((r) => setImmediate(r));
+  pending.shift()();
+  assert.equal((await again).posts.length, 1);
+  assert.equal(e.calls.length, 6, 'expired answers are read again');
+});
+test('item details stop every worker at a rate limit and report a failed batch as an error', async (t) => {
+  const e = setup(t, {
+    url: 'https://www.reddit.com/user/Example/comments/',
+    fetcher: async () => ({ ok: false, status: 429, headers: new Headers({ 'Retry-After': '30' }) })
+  });
+  const limited = await e.send({ action: 'info', kind: 'comment', ids: ['b1', 'b2', 'b3', 'b4', 'b5'] });
+  assert.equal(limited.ok, false);
+  assert.match(limited.error, /rate limit/);
+  assert.ok(e.calls.length <= 3, 'no read starts after Reddit asked us to wait');
+  const before = e.calls.length;
+  assert.match((await e.send({ action: 'info', kind: 'comment', ids: ['b6'] })).error, /asked us to wait/);
+  assert.equal(e.calls.length, before);
+  const refused = setup(t, {
+    url: 'https://www.reddit.com/user/Example/comments/',
+    fetcher: async () => nativeResponse('', 403)
+  });
+  assert.match(
+    (await refused.send({ action: 'info', kind: 'comment', ids: ['c1', 'c2'] })).error,
+    /HTTP 403/
+  );
+  const missing = setup(t, {
+    url: 'https://www.reddit.com/user/Example/comments/',
+    fetcher: async () => nativeResponse('', 404)
+  });
+  const none = await missing.send({ action: 'info', kind: 'comment', ids: ['d1'] });
+  assert.equal(none.ok, true, 'an item Reddit no longer has is simply not answered');
+  assert.deepEqual(none.posts, []);
 });
 function nativeTarget(
   e,
@@ -2591,12 +2731,9 @@ test("Comments keeps Reddit's View section when the page shows its own layout co
 
 const statusPost = (id = 'abc12', extra = '', body = 'Public text', author = 'Example') =>
   `<shreddit-post id="t3_${id}" author="${author}" post-title="Synthetic public title" created-timestamp="2026-10-20T12:00:00Z" ${extra}><div slot="text-body">${body}</div><input name="csrf_token" value="synthetic-private"></shreddit-post>`;
-test('archive status uses authenticated native fragments when legacy info is forbidden, returning only compact evidence', async (t) => {
+test('archive status uses authenticated native fragments, returning only compact evidence', async (t) => {
   const e = setup(t, {
-    fetcher: async (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? nativeResponse('', 403)
-        : nativeResponse(statusPost('abc12', 'item-state="REMOVED"', '[removed]'))
+    fetcher: async () => nativeResponse(statusPost('abc12', 'item-state="REMOVED"', '[removed]'))
   });
   const result = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['abc12'] });
   assert.equal(result.ok, true);
@@ -2608,13 +2745,12 @@ test('archive status uses authenticated native fragments when legacy info is for
   assert.equal(JSON.stringify(result).includes('synthetic-private'), false);
   assert.equal(JSON.stringify(result).includes('Public text'), false);
   assert.equal(result.via, 'native');
-  assert.equal(new URL(e.calls[0][0]).pathname, '/api/info.json');
-  const [url, options] = e.calls[1];
+  const [url, options] = e.calls[0];
   assert.equal(new URL(url).pathname, '/svc/shreddit/partial-feed-post/t3_abc12');
   assert.equal(options.credentials, 'include');
   assert.equal(options.redirect, 'error');
   assert.equal(options.method, 'GET');
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1, 'no legacy /api/info.json read precedes the fragment');
 });
 test('status batches keep missing, denied, mismatched and gated fragments unknown without treating empty or link posts as deleted', async (t) => {
   const e = setup(t, {
@@ -2697,7 +2833,7 @@ test('status checks share native render evidence, deduplicate IDs and expire the
   assert.equal(e.calls.length, 1);
   now += 30001;
   assert.equal((await e.send(input)).statuses[0].status, 'available');
-  assert.equal(e.calls.length, 3);
+  assert.equal(e.calls.length, 2);
 });
 test('native comment status checks require their exact t1 identity and accept explicit tombstones with no archived body', async (t) => {
   const e = setup(t, {
@@ -2714,8 +2850,8 @@ test('native comment status checks require their exact t1 identity and accept ex
   });
   assert.equal(result.statuses[0].fullname, 't1_19rktoupyflj9');
   assert.equal(result.statuses[0].status, 'deleted');
-  assert.equal(new URL(e.calls[1][0]).pathname, '/svc/shreddit/comment/t1_19rktoupyflj9');
-  assert.equal(new URL(e.calls[1][0]).searchParams.get('isProfile'), 'true');
+  assert.equal(new URL(e.calls[0][0]).pathname, '/svc/shreddit/comment/t1_19rktoupyflj9');
+  assert.equal(new URL(e.calls[0][0]).searchParams.get('isProfile'), 'true');
 });
 test('status batch limits concurrent native requests to two and abandons a changed route', async (t) => {
   let running = 0,
@@ -2723,7 +2859,6 @@ test('status batch limits concurrent native requests to two and abandons a chang
   const pending = [],
     e = setup(t, {
       fetcher: (url) => {
-        if (new URL(url).pathname === '/api/info.json') return nativeResponse('', 403);
         running++;
         maximum = Math.max(maximum, running);
         return new Promise((resolve) =>
@@ -2744,7 +2879,7 @@ test('status batch limits concurrent native requests to two and abandons a chang
   e.W.history.pushState({}, '', '/user/Other/');
   for (const finish of pending) finish();
   assert.match((await read).error, /Page changed/);
-  assert.equal(e.calls.length, 4);
+  assert.equal(e.calls.length, 3);
 });
 test('native status rate limiting stops the batch without automatic retries and preserves unknown evidence', async (t) => {
   const e = setup(t, {
@@ -2782,9 +2917,8 @@ test('status reuses genuine native DOM but never trusts archive-generated cards 
   assert.equal(result.statuses.length, 1);
   assert.equal(result.statuses[0].fullname, 't3_native');
   assert.deepEqual(result.unknownIds, ['t3_archive']);
-  assert.equal(e.calls.length, 2);
-  assert.equal(new URL(e.calls[0][0]).pathname, '/api/info.json');
-  assert.equal(new URL(e.calls[1][0]).pathname, '/svc/shreddit/partial-feed-post/t3_archive');
+  assert.equal(e.calls.length, 1);
+  assert.equal(new URL(e.calls[0][0]).pathname, '/svc/shreddit/partial-feed-post/t3_archive');
 });
 test('a stalled native status batch returns unknown IDs and aborts its unshared authenticated reads', async (t) => {
   const signals = [],
@@ -2813,22 +2947,20 @@ test('a stalled native status batch returns unknown IDs and aborts its unshared 
   assert.deepEqual(result.statuses, []);
   assert.deepEqual(result.unknownIds, ['t3_one', 't3_two', 't3_three']);
   assert.equal(result.incomplete, true);
-  assert.equal(signals.length, 1);
+  assert.equal(signals.length, 2, 'two status workers were reading when the deadline passed');
   assert.ok(signals.every((signal) => signal.aborted));
-  assert.equal(e.calls.length, 1);
+  assert.equal(e.calls.length, 2);
 });
 test('archive status joins both busy native renders and waits for remaining capacity without false unknown results', async (t) => {
   const pending = [],
     e = setup(t, {
       fetcher: (url) =>
-        new URL(url).pathname === '/api/info.json'
-          ? nativeResponse('', 403)
-          : new Promise((resolve) =>
-              pending.push({
-                id: new URL(url).pathname.split('_').pop(),
-                finish: () => resolve(nativeResponse(statusPost(new URL(url).pathname.split('_').pop())))
-              })
-            )
+        new Promise((resolve) =>
+          pending.push({
+            id: new URL(url).pathname.split('_').pop(),
+            finish: () => resolve(nativeResponse(statusPost(new URL(url).pathname.split('_').pop())))
+          })
+        )
     });
   const one = nativeTarget(e, { id: 'one', target: 'rt-native-one' }),
     two = nativeTarget(e, { id: 'two', target: 'rt-native-two' }),
@@ -2843,7 +2975,7 @@ test('archive status joins both busy native renders and waits for remaining capa
   const r1 = render('one'),
     r2 = render('two'),
     status = e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one', 'two', 'three'] });
-  assert.equal(e.calls.length, 3);
+  assert.equal(e.calls.length, 2);
   assert.equal(pending.length, 2);
   pending.splice(0).forEach((read) => read.finish());
   await new Promise((r) => setImmediate(r));
@@ -2855,7 +2987,7 @@ test('archive status joins both busy native renders and waits for remaining capa
   const result = await status;
   assert.equal(result.statuses.length, 3);
   assert.deepEqual(result.unknownIds, []);
-  assert.equal(e.calls.length, 4);
+  assert.equal(e.calls.length, 3);
 });
 test('status fetched fragments render through Reddit native components without a second endpoint read', async (t) => {
   const e = setup(t, { fetcher: async () => nativeResponse(statusPost()) }),
@@ -2874,7 +3006,7 @@ test('status fetched fragments render through Reddit native components without a
     ).rendered,
     true
   );
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1);
   assert.equal(
     target.querySelector('faceplate-partial').src,
     '/svc/shreddit/partial-feed-post/t3_abc12?pvc=ProfileFeed2&fvt=cardView'
@@ -2932,21 +3064,19 @@ test('status workers wait for unrelated busy native cards instead of skipping al
   const pending = [],
     e = setup(t, {
       fetcher: (url) =>
-        new URL(url).pathname === '/api/info.json'
-          ? nativeResponse('', 403)
-          : new Promise((resolve) =>
-              pending.push(() => resolve(nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))))
-            )
+        new Promise((resolve) =>
+          pending.push(() => resolve(nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))))
+        )
     });
   const one = nativeTarget(e, { id: 'one', target: 'rt-native-one' }),
     two = nativeTarget(e, { id: 'two', target: 'rt-native-two' }),
     r1 = e.send({ action: 'render-card', username: 'Example', kind: 'post', postId: 'one', target: one.id }),
     r2 = e.send({ action: 'render-card', username: 'Example', kind: 'post', postId: 'two', target: two.id }),
     status = e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['three', 'four'] });
-  assert.equal(e.calls.length, 3);
+  assert.equal(e.calls.length, 2);
   pending.splice(0).forEach((finish) => finish());
   await new Promise((r) => setImmediate(r));
-  assert.equal(e.calls.length, 5);
+  assert.equal(e.calls.length, 4);
   pending.splice(0).forEach((finish) => finish());
   await Promise.all([r1, r2]);
   const result = await status;
@@ -2957,7 +3087,6 @@ test('a status timeout releases its consumer without aborting a native render sh
   let finish, physicalSignal;
   const e = setup(t, {
       fetcher: (url, options) => {
-        if (new URL(url).pathname === '/api/info.json') return nativeResponse('', 403);
         physicalSignal = options.signal;
         return new Promise((resolve) => (finish = () => resolve(nativeResponse(statusPost()))));
       }
@@ -2974,7 +3103,7 @@ test('a status timeout releases its consumer without aborting a native render sh
       postId: 'abc12',
       target: target.id
     });
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1);
   await new Promise((r) => setImmediate(r));
   timers[0]();
   const result = await status;
@@ -2984,13 +3113,12 @@ test('a status timeout releases its consumer without aborting a native render sh
   assert.equal(physicalSignal.aborted, false);
   finish();
   assert.equal((await render).rendered, true);
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1);
 });
 test('a render timeout cannot abort the status consumer that joined its native fragment request', async (t) => {
   let finish, physicalSignal;
   const e = setup(t, {
       fetcher: (url, options) => {
-        if (new URL(url).pathname === '/api/info.json') return nativeResponse('', 403);
         physicalSignal = options.signal;
         return new Promise((resolve) => (finish = () => resolve(nativeResponse(statusPost()))));
       }
@@ -3007,7 +3135,7 @@ test('a render timeout cannot abort the status consumer that joined its native f
       target: target.id
     }),
     status = e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['abc12'] });
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1);
   await new Promise((r) => setImmediate(r));
   timers[0]();
   assert.match((await render).error, /timed out/);
@@ -3017,13 +3145,12 @@ test('a render timeout cannot abort the status consumer that joined its native f
   assert.equal(result.statuses[0].status, 'available');
   assert.deepEqual(result.unknownIds, []);
   assert.equal(target.childElementCount, 0);
-  assert.equal(e.calls.length, 2);
+  assert.equal(e.calls.length, 1);
 });
 test('a status batch timeout retains finished proofs and reports every unresolved or unstarted ID as unknown', async (t) => {
   const signals = [],
     e = setup(t, {
       fetcher: (url, options) => {
-        if (new URL(url).pathname === '/api/info.json') return nativeResponse('', 403);
         if (new URL(url).pathname.endsWith('t3_one')) return nativeResponse(statusPost('one'));
         signals.push(options.signal);
         return new Promise((resolve, reject) =>
@@ -3041,7 +3168,7 @@ test('a status batch timeout retains finished proofs and reports every unresolve
     ids: ['one', 'two', 'three', 'four']
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 4);
+  assert.equal(e.calls.length, 3);
   timers[0]();
   const result = await status;
   assert.equal(result.ok, true);
@@ -3052,18 +3179,16 @@ test('a status batch timeout retains finished proofs and reports every unresolve
   );
   assert.deepEqual(result.unknownIds, ['t3_two', 't3_three', 't3_four']);
   assert.ok(signals.every((signal) => signal.aborted));
-  assert.equal(e.calls.length, 4);
+  assert.equal(e.calls.length, 3);
 });
 test('a changed route never receives partial status proofs when a batch deadline expires', async (t) => {
   const e = setup(t, {
       fetcher: (url, options) =>
-        new URL(url).pathname === '/api/info.json'
-          ? nativeResponse('', 403)
-          : new URL(url).pathname.endsWith('t3_one')
-            ? nativeResponse(statusPost('one'))
-            : new Promise((resolve, reject) =>
-                options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
-              )
+        new URL(url).pathname.endsWith('t3_one')
+          ? nativeResponse(statusPost('one'))
+          : new Promise((resolve, reject) =>
+              options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
+            )
     }),
     timers = [];
   e.W.setTimeout = (fn, ms) => (ms === 4000 ? 0 : timers.push(fn));
@@ -3078,88 +3203,6 @@ test('a changed route never receives partial status proofs when a batch deadline
   assert.equal(result.statuses, undefined);
 });
 
-const infoChild = (kind, id, data = {}) => ({
-  kind,
-  data: {
-    id,
-    name: (kind === 't1' ? 't1_' : 't3_') + id,
-    author: 'Example',
-    created_utc: 1700000000,
-    link_id: 't3_abc12',
-    ...data
-  }
-});
-const infoResponse = (children) => ({
-  ok: true,
-  status: 200,
-  headers: new Headers({ 'content-type': 'application/json' }),
-  text: async () => JSON.stringify({ data: { children } })
-});
-test('one info read resolves a full mixed post batch, and comment batches use their own read without fragments', async (t) => {
-  const outcome = (n) => ['available', 'deleted', 'removed'][n % 3];
-  const e = setup(t, {
-    fetcher: async (url) => {
-      const u = new URL(url),
-        requested = u.searchParams.get('id').split(',');
-      return infoResponse(
-        requested.map((fullname) => {
-          const n = Number(fullname.match(/\d+$/)[0]),
-            kind = outcome(n);
-          if (fullname.startsWith('t1_'))
-            return infoChild(
-              't1',
-              fullname.slice(3),
-              kind === 'available'
-                ? { body: 'Synthetic public comment' }
-                : kind === 'deleted'
-                  ? { author: '[deleted]', body: '[deleted]' }
-                  : { body: '[removed]', removed_by_category: 'moderator' }
-            );
-          return infoChild(
-            't3',
-            fullname.slice(3),
-            kind === 'available'
-              ? { selftext: 'Synthetic public text', over_18: n === 0 }
-              : kind === 'deleted'
-                ? { author: '[deleted]', selftext: '[deleted]' }
-                : { selftext: '[removed]', removed_by_category: 'moderator' }
-          );
-        })
-      );
-    }
-  });
-  const posts = await e.send({
-    action: 'status',
-    username: 'Example',
-    kind: 'post',
-    ids: Array.from({ length: 25 }, (_, n) => 'p' + String(n).padStart(3, '0'))
-  });
-  assert.equal(posts.ok, true);
-  assert.equal(posts.via, 'info');
-  assert.equal(posts.incomplete, false);
-  assert.equal(posts.statuses.length, 25);
-  for (const status of posts.statuses) {
-    const n = Number(status.fullname.match(/\d+$/)[0]);
-    assert.equal(status.status, outcome(n));
-    assert.equal(status.author, outcome(n) === 'deleted' ? '[deleted]' : 'Example');
-  }
-  assert.equal(posts.statuses.find((status) => status.fullname === 't3_p000').over18, true);
-  assert.equal(e.calls.length, 1, 'one info request covers all 25 posts');
-  const comments = await e.send({
-    action: 'status',
-    username: 'Example',
-    kind: 'comment',
-    ids: ['c000', 'c001', 'c002']
-  });
-  assert.equal(comments.via, 'info');
-  assert.deepEqual(Object.fromEntries(comments.statuses.map((status) => [status.fullname, status.status])), {
-    t1_c000: 'available',
-    t1_c001: 'deleted',
-    t1_c002: 'removed'
-  });
-  assert.equal(e.calls.length, 2);
-  assert.ok(e.calls.every(([url]) => new URL(url).pathname === '/api/info.json'));
-});
 test('Deleted can check Reddit fragments without a render target or legacy info read', async (t) => {
   const e = setup(t, {
     fetcher: async (url) => nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
@@ -3197,173 +3240,12 @@ test('blocked-profile Deleted checks use the signed-out fragment without attachi
   assert.equal(e.calls.length, 0);
   assert.equal(e.W.document.getElementById('t3_gone'), null);
 });
-test('a forbidden info read sends every ID to fragments and suppresses the fast path for later batches', async (t) => {
-  const e = setup(t, {
-    fetcher: async (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? nativeResponse('', 403)
-        : nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
-  });
-  const first = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one', 'two'] });
-  assert.equal(first.statuses.length, 2);
-  assert.equal(first.via, 'native');
-  const second = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['three'] });
-  assert.equal(second.statuses[0].fullname, 't3_three');
-  assert.equal(second.via, 'native');
-  assert.deepEqual(
-    e.calls.map(([url]) => new URL(url).pathname.split('/').pop()),
-    ['info.json', 't3_one', 't3_two', 't3_three']
-  );
-});
-test('network failures and malformed info bodies disable only the fast path and keep fragment evidence', async (t) => {
-  for (const failure of [
-    () => {
-      throw new TypeError('offline');
-    },
-    () => nativeResponse('<html>challenge</html>'),
-    () => infoResponse('not-a-list')
-  ]) {
-    const e = setup(t, {
-      fetcher: async (url) =>
-        new URL(url).pathname === '/api/info.json'
-          ? failure()
-          : nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
-    });
-    const first = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one'] });
-    assert.equal(first.statuses[0].status, 'available');
-    assert.equal(first.via, 'native');
-    assert.equal(
-      (await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['two'] })).statuses[0]
-        .status,
-      'available'
-    );
-    assert.equal(e.calls.filter(([url]) => new URL(url).pathname === '/api/info.json').length, 1);
-  }
-});
-test('an info rate limit starts the shared cooldown without falling back to fragment reads', async (t) => {
-  const e = setup(t, {
-    fetcher: async (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? { ok: false, status: 429, headers: new Headers({ 'Retry-After': '30' }) }
-        : nativeResponse(statusPost())
-  });
-  const result = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one', 'two'] });
-  assert.equal(result.ok, true);
-  assert.equal(result.statuses.length, 0);
-  assert.deepEqual(result.unknownIds, ['t3_one', 't3_two']);
-  assert.equal(result.via, 'native');
-  assert.equal(e.calls.length, 1);
-  assert.match(
-    (await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one'] })).error,
-    /asked us to wait/
-  );
-  assert.equal(e.calls.length, 1);
-});
-test('info cannot prove foreign, omitted or deleted-author available IDs, which keep their fragment checks', async (t) => {
-  const e = setup(t, {
-    fetcher: async (url) => {
-      const u = new URL(url);
-      if (u.pathname === '/api/info.json')
-        return infoResponse([
-          infoChild('t3', 'a', { selftext: 'Synthetic public text' }),
-          infoChild('t3', 'b', { author: 'Other', selftext: '[deleted]' }),
-          infoChild('t3', 'd', { author: '[deleted]', selftext: 'Synthetic public text' })
-        ]);
-      return nativeResponse(statusPost(u.pathname.split('_').pop()));
-    }
-  });
-  const result = await e.send({
-    action: 'status',
-    username: 'Example',
-    kind: 'post',
-    ids: ['a', 'b', 'c', 'd']
-  });
-  assert.equal(result.ok, true);
-  assert.equal(result.via, 'native');
-  assert.deepEqual(result.unknownIds, []);
-  const byName = Object.fromEntries(result.statuses.map((status) => [status.fullname, status]));
-  assert.equal(byName.t3_a.status, 'available');
-  assert.equal(byName.t3_b.status, 'available');
-  assert.equal(byName.t3_b.author, 'Example');
-  assert.equal(byName.t3_c.status, 'available');
-  assert.equal(byName.t3_d.author, 'Example');
-  assert.deepEqual(
-    e.calls
-      .slice(1)
-      .map(([url]) => new URL(url).pathname.split('_').pop())
-      .sort(),
-    ['b', 'c', 'd']
-  );
-});
-test('cancelling a pending info read rejects as cancelled and does not disable the fast path', async (t) => {
-  let stalled = true,
-    infoSignal;
-  const e = setup(t, {
-    fetcher: async (url, options) => {
-      if (new URL(url).pathname !== '/api/info.json') return nativeResponse(statusPost());
-      if (!stalled) return nativeResponse('', 403);
-      infoSignal = options.signal;
-      return new Promise((resolve, reject) =>
-        options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
-      );
-    }
-  });
-  const id = crypto.randomUUID();
-  const answer = new Promise((resolve) => {
-    const listener = (event) => {
-      const response = JSON.parse(event.detail);
-      if (response.id !== id) return;
-      e.W.document.removeEventListener('rt-post-response', listener);
-      resolve(response);
-    };
-    e.W.document.addEventListener('rt-post-response', listener);
-  });
-  const dispatch = (request) =>
-    e.W.document.dispatchEvent(
-      new e.W.CustomEvent('rt-post-request', { detail: JSON.stringify({ channel: 'test', id, ...request }) })
-    );
-  dispatch({ action: 'status', username: 'Example', kind: 'post', ids: ['abc12'] });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 1);
-  dispatch({ action: 'cancel' });
-  const result = await answer;
-  assert.equal(result.ok, false);
-  assert.equal(result.error, 'Post request cancelled.');
-  assert.equal(infoSignal.aborted, true);
-  stalled = false;
-  const retry = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['abc12'] });
-  assert.equal(retry.statuses[0].status, 'available');
-  assert.equal(
-    e.calls.filter(([url]) => new URL(url).pathname === '/api/info.json').length,
-    2,
-    'a cancelled read is not a failed info endpoint'
-  );
-});
-test('a route change while info is pending rejects before any status is returned', async (t) => {
-  let respond;
-  const e = setup(t, {
-    fetcher: (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? new Promise((resolve) => (respond = resolve))
-        : nativeResponse(statusPost())
-  });
-  const read = e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['abc12'] });
-  await new Promise((resolve) => setImmediate(resolve));
-  e.W.history.pushState({}, '', '/user/Other/');
-  respond(infoResponse([infoChild('t3', 'abc12', { selftext: 'Synthetic public text' })]));
-  const result = await read;
-  assert.equal(result.ok, false);
-  assert.match(result.error, /Page changed/);
-  assert.equal(result.statuses, undefined);
-  assert.equal(e.calls.length, 1);
-});
 function stalledNativeReads(t) {
   const pending = [];
   let running = 0,
     maximum = 0;
   const e = setup(t, {
     fetcher: (url) => {
-      if (new URL(url).pathname === '/api/info.json') return nativeResponse('', 403);
       running++;
       maximum = Math.max(maximum, running);
       const fullname = new URL(url).pathname.split('/').pop(),
@@ -3418,12 +3300,12 @@ test('two status workers and native comment renders share a four-read physical b
     status = e.send({ action: 'status', username: 'Example', kind: 'comment', ids: ['one', 'two', 'three'] }),
     cards = [render('comment', 'four'), render('comment', 'five')];
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 5);
+  assert.equal(e.calls.length, 4);
   assert.equal((await render('comment', 'six')).deferred, true);
   assert.equal(maximum(), 4);
   pending.splice(0).forEach((finish) => finish());
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 6, 'the next status item starts only after capacity is released');
+  assert.equal(e.calls.length, 5, 'the next status item starts only after capacity is released');
   assert.equal(pending.length, 1);
   pending.splice(0).forEach((finish) => finish());
   assert.equal((await status).statuses.length, 3);
@@ -3436,37 +3318,15 @@ test('a status worker waits when three comment renders leave only one physical s
     status = e.send({ action: 'status', username: 'Example', kind: 'comment', ids: ['four', 'five'] });
   assert.equal(e.calls.length, 4);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 5);
+  assert.equal(e.calls.length, 4, 'three renders and one status read fill the budget');
   pending.shift()();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(e.calls.length, 6);
+  assert.equal(e.calls.length, 5);
   assert.equal(maximum(), 4);
   pending.splice(0).forEach((finish) => finish());
   assert.equal((await status).statuses.length, 2);
   for (const result of await Promise.all(cards)) assert.equal(result.rendered, true);
   assert.equal(maximum(), 4);
-});
-test('a hung info read gives up after its own deadline so fragments still prove the batch', async (t) => {
-  const e = setup(t, {
-    fetcher: (url, options) =>
-      new URL(url).pathname === '/api/info.json'
-        ? new Promise((_, reject) =>
-            options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
-          )
-        : nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
-  });
-  const native = e.W.setTimeout.bind(e.W);
-  e.W.setTimeout = (fn, ms, ...args) => native(fn, ms === 4000 ? 5 : ms, ...args);
-  const result = await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one'] });
-  assert.equal(result.timedOut, undefined);
-  assert.equal(result.statuses[0].status, 'available');
-  assert.equal(result.via, 'native');
-  await e.send({ action: 'status', username: 'Example', kind: 'post', ids: ['two'] });
-  assert.equal(
-    e.calls.filter(([url]) => new URL(url).pathname === '/api/info.json').length,
-    1,
-    'the stalled fast path is suspended'
-  );
 });
 test('native status recognizes Reddit’s current deletion notices, removal banners and removed titles', async (t) => {
   const comment = (id, flags, text) =>
@@ -3479,7 +3339,6 @@ test('native status recognizes Reddit’s current deletion notices, removal bann
   const e = setup(t, {
     fetcher: async (url) => {
       const u = new URL(url);
-      if (u.pathname === '/api/info.json') return nativeResponse('', 403);
       return nativeResponse(pages[u.pathname.split('/').pop()] || '<div></div>');
     }
   });
@@ -5466,36 +5325,24 @@ test('a 403 from a hover card pauses every avatar lookup instead of trying the n
   assert.equal(e.calls.length, 1, 'no second request to Reddit');
 });
 
-test('infoStatuses and awaitingStatus remember 403/410 refusals and skip repeated /api/info.json calls', async (t) => {
+test('awaiting-status and status never call the refused /api/info.json', async (t) => {
   const e = setup(t, {
     url: 'https://www.reddit.com/r/Alpha/',
-    fetcher: async (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? nativeResponse('', 410)
-        : nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
+    fetcher: async (url) => nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
   });
   const r1 = await e.send({ action: 'awaiting-status', subreddit: 'Alpha', ids: ['aa'] });
+  assert.equal(r1.ok, true);
   assert.equal(r1.refused, true);
-  const r2 = await e.send({ action: 'awaiting-status', subreddit: 'Alpha', ids: ['bb'] });
-  assert.equal(r2.refused, true);
-  assert.equal(
-    e.calls.filter(([u]) => new URL(u).pathname === '/api/info.json').length,
-    1,
-    'awaitingStatus stops repeating refused /api/info.json'
-  );
-
+  assert.deepEqual(r1.statuses, []);
+  assert.equal(e.calls.length, 0, 'awaiting-status makes no request');
+  assert.equal((await e.send({ action: 'awaiting-status', subreddit: 'Alpha', ids: ['../x'] })).ok, false);
   const e2 = setup(t, {
-    fetcher: async (url) =>
-      new URL(url).pathname === '/api/info.json'
-        ? nativeResponse('', 410)
-        : nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
+    fetcher: async (url) => nativeResponse(statusPost(new URL(url).pathname.split('_').pop()))
   });
   await e2.send({ action: 'status', username: 'Example', kind: 'post', ids: ['one'] });
-  await e2.send({ action: 'status', username: 'Example', kind: 'post', ids: ['two'] });
-  assert.equal(
-    e2.calls.filter(([u]) => new URL(u).pathname === '/api/info.json').length,
-    1,
-    'infoStatuses suppresses fast path after 410'
+  assert.deepEqual(
+    e2.calls.map(([u]) => new URL(u).pathname),
+    ['/svc/shreddit/partial-feed-post/t3_one']
   );
 });
 test('a preview holds Reddit’s player muted (out of its volume sync) and hands it back; Reddit’s own force-muted stays', (t) => {

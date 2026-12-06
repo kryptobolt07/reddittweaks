@@ -719,51 +719,19 @@ test('a registered feed menu suppresses the standalone button; moderators keep t
   assert.equal(option.button(), null);
 });
 
-test('bridge checks archived IDs with one fixed info.json read and returns Reddit’s removal category', async (t) => {
-  const b = bridge(t, {
-    respond: (u) =>
-      u.pathname === '/api/info.json'
-        ? {
-            kind: 'Listing',
-            data: {
-              children: [
-                { kind: 't3', data: raw('aa', { removed_by_category: 'automod_filtered' }) },
-                { kind: 't3', data: raw('bb', { removed_by_category: null }) },
-                { kind: 't3', data: raw('cc', { subreddit: 'Other', removed_by_category: 'reddit' }) },
-                { kind: 't3', data: raw('dd', { removed_by_category: '<script>' }) },
-                { kind: 't3', data: raw('zz', { removed_by_category: 'reddit' }) }
-              ]
-            }
-          }
-        : {}
-  });
+test('bridge answers awaiting-status as refused without any request, since Reddit refuses /api/info.json', async (t) => {
+  const b = bridge(t, { respond: () => ({}) });
   const r = await b.send({
     action: 'awaiting-status',
     subreddit: 'alpha',
     ids: ['aa', 'bb', 'cc', 'dd', 'aa']
   });
   assert.equal(r.ok, true, r.error);
-  assert.deepEqual(
-    r.statuses.map((s) => [s.id, s.category]),
-    [
-      ['aa', 'automod_filtered'],
-      ['bb', null],
-      ['dd', null]
-    ],
-    'other communities and unrequested IDs are dropped; odd categories read as none'
-  );
-  assert.equal(b.calls.length, 1);
-  const c = b.calls[0];
-  assert.equal(c.url.origin, 'https://www.reddit.com');
-  assert.equal(c.url.pathname, '/api/info.json');
-  assert.equal(c.url.searchParams.get('id'), 't3_aa,t3_bb,t3_cc,t3_dd');
-  assert.equal(c.url.searchParams.get('raw_json'), '1');
-  assert.equal([...c.url.searchParams.keys()].length, 2);
-  assert.equal(c.options.credentials, 'include');
-  assert.equal(c.options.redirect, 'error');
-  assert.equal(c.options.method, 'GET');
+  assert.equal(r.refused, true, 'the caller falls back to Arctic Shift’s recorded state');
+  assert.deepEqual(plain(r.statuses), []);
+  assert.equal(b.calls.length, 0);
 });
-test('bridge rejects more than 100 IDs and anything that is not a bare base36 ID before any fetch', async (t) => {
+test('bridge rejects more than 100 IDs and anything that is not a bare base36 ID', async (t) => {
   const b = bridge(t);
   const many = Array.from({ length: 101 }, (_, i) => i.toString(36));
   for (const ids of [
@@ -795,23 +763,10 @@ test('bridge rejects more than 100 IDs and anything that is not a bare base36 ID
     ids: Array.from({ length: 100 }, (_, i) => i.toString(36))
   });
   assert.equal(ok.ok, true, 'exactly 100 is allowed');
-  assert.equal(b.calls.length, 1);
-  assert.equal(b.calls[0].url.searchParams.get('id').split(',').length, 100);
+  assert.equal(ok.refused, true);
+  assert.equal(b.calls.length, 0);
 });
-test('bridge reports a failed status read as an error, a refused one as refused, and a signed-out reader as signed out', async (t) => {
-  {
-    const b = bridge(t, { respond: () => ({ status: 500 }) });
-    const r = await b.send({ action: 'awaiting-status', subreddit: 'Alpha', ids: ['abc'] });
-    assert.equal(r.ok, false);
-    assert.match(r.error, /HTTP 500/);
-  }
-  for (const status of [401, 403]) {
-    const b = bridge(t, { respond: () => ({ status }) });
-    const r = await b.send({ action: 'awaiting-status', subreddit: 'Alpha', ids: ['abc'] });
-    assert.equal(r.ok, true, r.error);
-    assert.equal(r.refused, true, 'a refusal is reported as such, not as a failure');
-    assert.deepEqual(plain(r.statuses), []);
-  }
+test('bridge reports a signed-out moderation reader as signed out', async (t) => {
   const out = bridge(t, { respond: () => ({ data: { user_is_moderator: null, display_name: 'Alpha' } }) });
   const r = await out.send({ action: 'mod-status', subreddit: 'Alpha' });
   assert.equal(r.moderator, false);

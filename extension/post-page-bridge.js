@@ -2650,12 +2650,11 @@
         page.sort !== sort ||
         page.range !== range ||
         (page.q ?? authorQuery(username)) !== q ||
-        !['shreddit', 'json'].includes(page.transport) ||
+        page.transport !== 'shreddit' ||
         typeof page.cursor !== 'string' ||
         !page.cursor ||
         page.cursor.length > 4096 ||
-        /[\u0000-\u001f]/.test(page.cursor) ||
-        (page.transport === 'json' && !/^t3_[a-z0-9]{1,10}$/i.test(page.cursor))
+        /[\u0000-\u001f]/.test(page.cursor)
       )
         throw Error();
       return page;
@@ -3793,75 +3792,6 @@
     ].find((node) => !node.closest('[data-rt-ui]'));
     return native ? nativeStatus({ querySelector: () => native }, comments, fullname, username) : null;
   }
-  // Legacy info is only a fast path. After any failure it is skipped for ten minutes; fragments remain the authority.
-  let infoBlockedUntil = 0;
-  // One physical read covers every ID the cache and DOM could not prove. Only exact, authored
-  // public evidence resolves here; omitted, foreign-authored or ambiguous IDs stay for fragments.
-  async function infoStatuses(ids, comments, path, username, controller, signal) {
-    if (!ids.length || Date.now() < infoBlockedUntil) return [];
-    const url = new URL('/api/info.json', location.origin);
-    url.searchParams.set('id', ids.join(','));
-    url.searchParams.set('raw_json', '1');
-    // Its own short deadline leaves the batch time to fall back to fragments.
-    let children;
-    const local = new AbortController(),
-      link = () => local.abort(),
-      infoTimer = setTimeout(link, 4000);
-    controller.signal.addEventListener('abort', link, { once: true });
-    if (controller.signal.aborted) link();
-    try {
-      const response = await fetch(url.href, {
-        method: 'GET',
-        credentials: 'include',
-        redirect: 'error',
-        headers: { Accept: 'application/json' },
-        signal: local.signal
-      });
-      if (response.status === 429) {
-        const retry = Number(response.headers.get('retry-after'));
-        cooldown =
-          Date.now() +
-          Math.max(1000, Math.min(3600000, (Number.isFinite(retry) && retry > 0 ? retry : 60) * 1000));
-        return [];
-      }
-      if (response.status === 403 || response.status === 401 || response.status === 410) {
-        infoBlockedUntil = Date.now() + 86400000;
-        return [];
-      }
-      if (!response.ok) throw Error(`Reddit info could not be loaded (HTTP ${response.status}).`);
-      const data = JSON.parse(await boundedText(response));
-      if (!Array.isArray(data?.data?.children) || data.data.children.length > 100)
-        throw Error('Reddit returned an unexpected info response.');
-      children = data.data.children;
-    } catch {
-      // Caller cancellation and route changes reject as before. Anything else, including our own deadline, disables only the fast path.
-      if (signal?.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-      infoBlockedUntil = Date.now() + 600000;
-      return [];
-    } finally {
-      clearTimeout(infoTimer);
-      controller.signal.removeEventListener('abort', link);
-    }
-    if (controller.signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-    const resolved = new Map();
-    for (const child of children) {
-      if (child?.kind !== (comments ? 't1' : 't3')) continue;
-      const item = (comments ? M.normalizeComment : M.normalizePost)(child.data, { source: 'reddit' });
-      if (!item || !ids.includes(item.fullname) || resolved.has(item.fullname)) continue;
-      // Authorship must match this profile. A deleted account proves only its own tombstones, never that its content is available.
-      const own = item.author.toLowerCase() === username.toLowerCase(),
-        tombstone = item.author === '[deleted]' && item.status !== 'available';
-      if ((own || tombstone) && ['available', 'deleted', 'removed'].includes(item.status))
-        resolved.set(item.fullname, {
-          fullname: item.fullname,
-          status: item.status,
-          author: item.author,
-          over18: item.over18,
-          spoiler: item.spoiler
-        });
-    }
-    return [...resolved.values()];
-  }
   async function readStatuses(input, signal) {
     const context = route(),
       path = pageKey(),
@@ -3916,12 +3846,6 @@
           if (status) remember(status);
           else ids.push(fullname);
         }
-        const fast =
-          anonymous || nativeOnly
-            ? []
-            : await infoStatuses(ids, comments, path, input.username, controller, signal);
-        fast.forEach(remember);
-        ids = ids.filter((fullname) => !fast.some((status) => status.fullname === fullname));
         await Promise.all(
           Array.from({ length: Math.min(2, ids.length) }, async () => {
             while (ids.length) {
@@ -5393,24 +5317,7 @@
     const posts = [],
       seen = new Set();
     for (const card of cards) {
-      const flag = (name) => card.hasAttribute(name) && !['false', '0'].includes(card.getAttribute(name));
-      const post = M.normalizePost({
-        id: card.id,
-        author: card.getAttribute('author'),
-        title: card.getAttribute('post-title') || card.querySelector('[slot="title"]')?.textContent,
-        selftext: card.querySelector('[slot="text-body"],[id$="-post-rtjson-content"]')?.textContent || '',
-        subreddit: card.getAttribute('subreddit-name'),
-        created_utc: Date.parse(card.getAttribute('created-timestamp')) / 1000,
-        permalink: card.getAttribute('permalink'),
-        url: card.getAttribute('content-href'),
-        postType: card.getAttribute('post-type'),
-        is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')),
-        over_18: flag('nsfw') || flag('is-nsfw'),
-        spoiler: flag('spoiler'),
-        score: Number(card.getAttribute('score')),
-        num_comments: Number(card.getAttribute('comment-count')),
-        link_flair_text: card.querySelector('[slot="post-flair"]')?.textContent
-      });
+      const post = M.normalizePost(nativePostRaw(card));
       if (!post)
         throw Error('Reddit’s History format changed. Some recently viewed posts could not be read.');
       if (!seen.has(post.fullname)) {
@@ -5860,7 +5767,7 @@
             : name
       };
     }
-    if (input.action === 'awaiting-status') return awaitingStatus(input, name, path, signal);
+    if (input.action === 'awaiting-status') return awaitingStatus(input);
     if (input.after != null && (typeof input.after !== 'string' || !/^t3_[a-z0-9]{1,10}$/i.test(input.after)))
       throw Error('Invalid moderation queue cursor.');
     const params = { limit: '100', only: 'links', raw_json: '1' };
@@ -5888,8 +5795,9 @@
   // Awaiting approval for non-moderators (docs/unmoderated-filter-spec.md B8): Reddit's current state of up to 100
   // archived post IDs of this community, read with the reader's session. Posts from another community, and IDs Reddit
   // leaves out, are not answered; the caller counts them as unchecked, never as approved.
-  let awaitingInfoRefusedUntil = 0;
-  async function awaitingStatus(input, name, path, signal) {
+  // Reddit refuses /api/info.json from the page (HTTP 403, measured 2026-11-15, -20, -23 and 2026-12-06), and a
+  // per-post partial for up to 100 posts would cost 100 requests, so the caller uses Arctic Shift's recorded state.
+  function awaitingStatus(input) {
     if (
       !Array.isArray(input.ids) ||
       !input.ids.length ||
@@ -5897,64 +5805,7 @@
       !input.ids.every((id) => typeof id === 'string' && /^[a-z0-9]{1,10}$/.test(id))
     )
       throw Error('Invalid post IDs.');
-    const ids = [...new Set(input.ids)];
-    if (Date.now() < awaitingInfoRefusedUntil) return { statuses: [], refused: true };
-    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
-    const url = new URL('/api/info.json', location.origin);
-    url.searchParams.set('id', ids.map((id) => 't3_' + id).join(','));
-    url.searchParams.set('raw_json', '1');
-    const response = await fetch(url.href, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { Accept: 'application/json' },
-      signal
-    });
-    if (response.status === 429) {
-      const retry = Number(response.headers.get('retry-after'));
-      cooldown =
-        Date.now() +
-        Math.max(1000, Math.min(3600000, (Number.isFinite(retry) && retry > 0 ? retry : 60) * 1000));
-      throw Error('Reddit rate limit reached. Try again later.');
-    }
-    // Reddit refuses /api/info.json from the page (HTTP 403, measured 2026-11-15, -20 and -23); the caller then uses
-    // Arctic Shift's recorded state instead and remembers the refusal for the session.
-    if (response.status === 403 || response.status === 401 || response.status === 410) {
-      awaitingInfoRefusedUntil = Date.now() + 86400000;
-      return { statuses: [], refused: true };
-    }
-    if (!response.ok) throw Error('Reddit could not check these posts (HTTP ' + response.status + ').');
-    let data;
-    try {
-      data = JSON.parse(await boundedText(response));
-    } catch {
-      throw Error('Reddit returned an unexpected post status response.');
-    }
-    if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
-    if (data?.kind !== 'Listing' || !Array.isArray(data?.data?.children) || data.data.children.length > 100)
-      throw Error('Reddit returned an unexpected post status response.');
-    const statuses = [],
-      seen = new Set();
-    for (const child of data.data.children) {
-      if (child?.kind !== 't3') continue;
-      const post = M.normalizePost(child.data, { source: 'reddit' });
-      if (
-        !post ||
-        !ids.includes(post.id) ||
-        seen.has(post.id) ||
-        post.subreddit.toLowerCase() !== name.toLowerCase()
-      )
-        continue;
-      seen.add(post.id);
-      const category = child.data?.removed_by_category;
-      statuses.push({
-        id: post.id,
-        category: typeof category === 'string' && /^[a-z_]{1,40}$/.test(category) ? category : null,
-        post
-      });
-    }
-    return { statuses, subreddit: name };
+    return { statuses: [], refused: true };
   }
   // Raffles (docs/raffle-spec.md): comments of one post and account facts, read with the reader's session.
   const raffleId = /^[a-z0-9]{1,10}$/i,
@@ -6918,6 +6769,167 @@
     return title && title.length <= 160 ? { title } : {};
   }
 
+  // Shreddit card markup to the raw shapes M.normalizePost / M.normalizeComment read (S02, S07). A card is "available"
+  // only when nothing marks it removed or deleted and its author, time and content are all present.
+  function nativeCardStatus(card, text, complete) {
+    const marked = M.domStatus(card) || M.noticeStatus(text);
+    if (marked) return marked;
+    const state = (card.getAttribute('item-state') || '').toLowerCase();
+    if (state && !['normal', 'active', 'visible', 'available', 'unmoderated'].includes(state))
+      return 'unknown';
+    return complete ? 'available' : 'unknown';
+  }
+  function nativePostRaw(card, { status = false } = {}) {
+    const flag = (name) => card.hasAttribute(name) && !['false', '0'].includes(card.getAttribute(name));
+    const own = (selector) =>
+      [...card.querySelectorAll(selector)].find((node) => node.closest('shreddit-post') === card);
+    const title = card.getAttribute('post-title') || own('[slot="title"]')?.textContent || '',
+      selftext = own('[slot="text-body"],[id$="-post-rtjson-content"]')?.textContent || '',
+      created = Date.parse(card.getAttribute('created-timestamp')) / 1000;
+    const raw = {
+      id: card.id,
+      author: card.getAttribute('author'),
+      title,
+      selftext,
+      subreddit: card.getAttribute('subreddit-name'),
+      created_utc: created,
+      permalink: card.getAttribute('permalink'),
+      url: card.getAttribute('content-href'),
+      postType: card.getAttribute('post-type'),
+      is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')),
+      over_18: flag('nsfw') || flag('is-nsfw'),
+      spoiler: flag('spoiler'),
+      score: Number(card.getAttribute('score')),
+      num_comments: Number(card.getAttribute('comment-count')),
+      link_flair_text: own('[slot="post-flair"]')?.textContent
+    };
+    if (status)
+      raw.status = nativeCardStatus(
+        card,
+        selftext.trim(),
+        M.validateUsername(raw.author) && Number.isFinite(created) && Boolean(title)
+      );
+    return raw;
+  }
+  function nativeCommentRaw(card) {
+    const fullname = (card.getAttribute('thingid') || '').toLowerCase(),
+      own = (selector) =>
+        [...card.querySelectorAll(selector)].find((node) => node.closest('shreddit-comment') === card);
+    const postId = (card.getAttribute('postid') || '').toLowerCase(),
+      parent = (card.getAttribute('parentid') || '').toLowerCase(),
+      permalink = card.getAttribute('permalink') || '',
+      author = card.getAttribute('author') || '',
+      created = Date.parse(card.getAttribute('created')) / 1000,
+      { body } = threadBody(own('[id$="-post-rtjson-content"]') || own('[slot="comment"]'));
+    if (!/^t1_[a-z0-9]{1,32}$/.test(fullname) || !/^t3_[a-z0-9]{1,10}$/.test(postId)) return null;
+    return {
+      id: fullname,
+      author,
+      body,
+      link_id: postId,
+      parent_id: /^t[13]_[a-z0-9]{1,32}$/.test(parent) ? parent : postId,
+      subreddit: /^\/r\/([A-Za-z0-9_]{2,21})\//.exec(permalink)?.[1],
+      created_utc: created,
+      score: Number(card.getAttribute('score')),
+      permalink,
+      status: nativeCardStatus(
+        card,
+        body,
+        (M.validateUsername(author) || author === '[deleted]') && Number.isFinite(created) && Boolean(body)
+      )
+    };
+  }
+  // Item details (S02). Reddit refuses /api/info.json on www.reddit.com (HTTP 403 since 2026-11-15), so each item is read
+  // from the partial Reddit's own client renders: /svc/shreddit/comment/<t1_id> or /svc/shreddit/partial-feed-post/<t3_id>
+  // (measured 2026-12-06). At most 3 reads at once; answers are kept 5 minutes for at most 200 items, so reply contexts
+  // and parent authors asked for again cost nothing. An item Reddit leaves out is simply not answered.
+  const infoReads = new Map();
+  async function readInfo(input, context, path, signal) {
+    const comments = input.kind === 'comment';
+    if (['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined))
+      throw Error('Invalid item request.');
+    if (
+      !Array.isArray(input.ids) ||
+      !input.ids.length ||
+      input.ids.length > 25 ||
+      !input.ids.every((id) => (comments ? M.validateCommentId(id) : M.validateId(id)))
+    )
+      throw Error('Invalid public post IDs.');
+    const ids = [...new Set(input.ids.map((id) => id.toLowerCase().replace(/^t[13]_/, '')))];
+    if (context.id && (comments || ids.length !== 1 || ids[0] !== context.id))
+      throw Error('Post changed. Try again.');
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const fullnames = ids.map((id) => (comments ? 't1_' : 't3_') + id),
+      found = new Map(),
+      queue = [];
+    const now = Date.now();
+    for (const [key, entry] of infoReads) if (now - entry.at > 300000) infoReads.delete(key);
+    for (const fullname of fullnames) {
+      const hit = infoReads.get(fullname);
+      if (hit) {
+        if (hit.item) found.set(fullname, hit.item);
+      } else queue.push(fullname);
+    }
+    let failures = 0,
+      lastStatus = 0,
+      limited = false;
+    const one = async (fullname) => {
+      const response = await fetch(
+        new URL(
+          (comments ? '/svc/shreddit/comment/' : '/svc/shreddit/partial-feed-post/') + fullname,
+          location.origin
+        ).href,
+        {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
+          headers: { Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9' },
+          signal
+        }
+      );
+      if (redditRateLimited(response)) {
+        limited = true;
+        throw Error('Reddit rate limit reached. Try again later.');
+      }
+      if (!response.ok) {
+        lastStatus = response.status;
+        if (response.status !== 404) failures++;
+        return;
+      }
+      const doc = parseHtml(await boundedText(response, 1000000));
+      if (signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
+      let item = null;
+      if (comments) {
+        const card = [...doc.querySelectorAll('shreddit-comment[thingid]')].find(
+          (node) => node.getAttribute('thingid').toLowerCase() === fullname
+        );
+        item = card ? M.normalizeComment(nativeCommentRaw(card) || {}, { source: 'reddit' }) : null;
+      } else {
+        const card = doc.querySelector('shreddit-post[id="' + fullname + '"]');
+        item = card ? M.normalizePost(nativePostRaw(card, { status: true }), { source: 'reddit' }) : null;
+      }
+      if (item?.fullname !== fullname) item = null;
+      infoReads.delete(fullname);
+      infoReads.set(fullname, { at: Date.now(), item });
+      if (infoReads.size > 200) infoReads.delete(infoReads.keys().next().value);
+      if (item) found.set(fullname, item);
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(3, queue.length) }, async () => {
+        // A 429 stops every worker: no further reads start once Reddit asked us to wait.
+        while (queue.length && !limited) await one(queue.shift());
+      })
+    );
+    if (failures && failures === fullnames.length)
+      throw Error(`Reddit couldn’t load item details (HTTP ${lastStatus}).`);
+    return {
+      posts: fullnames.map((fullname) => found.get(fullname)).filter(Boolean),
+      after: null,
+      hasMore: false,
+      incomplete: true,
+      source: 'reddit'
+    };
+  }
   async function read(input, signal) {
     if (input.action === 'removal-public') return readRemovalPublic(input, signal);
     if (input.action === 'removal-public-profile') return readRemovalPublicProfile(input, signal);
@@ -6974,15 +6986,15 @@
     )
       throw Error('Invalid public feed sort.');
     if (input.kind != null && !['post', 'comment'].includes(input.kind)) throw Error('Invalid content type.');
+    if (input.action === 'info') return readInfo(input, context, path, signal);
     const stream = input.stream ?? 'authenticated';
     if (
       input.stream != null &&
       (input.action !== 'profile' || !comments || !['authenticated', 'public'].includes(stream))
     )
       throw Error('Invalid comment discovery stream.');
-    const url = new URL('/api/info.json', location.origin);
-    let nativeSearch = false,
-      postPage = null,
+    const url = new URL('/svc/shreddit/search/', location.origin);
+    let postPage = null,
       commentCursor = null,
       anonymous = false,
       q = '';
@@ -6996,9 +7008,7 @@
       q = authorQuery(input.username) + (query ? ' ' + query : '');
       if (comments) commentCursor = readCommentCursor(input.after, stream, input.username, sort, range, q);
       if (!comments) postPage = readPostCursor(input.after, input.username, sort, range, q);
-      // Signed-in Shreddit omits posts for explicitly blocked profiles in live
-      // comparisons. Keep the existing authenticated JSON path for that case;
-      // the page cursor pins its transport until Refresh starts a new scope.
+      // Signed-in Shreddit omits posts for explicitly blocked profiles in live comparisons.
       const blocked =
         !comments &&
         Boolean(
@@ -7006,32 +7016,17 @@
             '#right-sidebar-container faceplate-tracker[source="profile"][noun="unblock_user"]'
           )
         );
-      // Blocked profiles: signed-in search omits their posts and the legacy JSON
-      // route now answers 403, so search them without credentials instead.
-      nativeSearch = comments || (postPage?.transport || 'shreddit') === 'shreddit';
-      anonymous = comments ? stream === 'public' : blocked && nativeSearch;
-      url.pathname = nativeSearch ? '/svc/shreddit/search/' : '/search.json';
+      // Blocked profiles: signed-in search omits their posts, so search them without credentials instead. The
+      // retired /search.json transport is no longer followed (its old page cursors ask for a refresh).
+      anonymous = comments ? stream === 'public' : blocked;
       url.searchParams.set('q', q);
-      url.searchParams.set('type', comments ? 'comments' : nativeSearch ? 'posts' : 'link');
+      url.searchParams.set('type', comments ? 'comments' : 'posts');
       url.searchParams.set('sort', sort);
       if (sort === 'top' || (search && range !== 'all')) url.searchParams.set('t', range);
       url.searchParams.set('limit', '25');
-      if (input.after)
-        url.searchParams.set(nativeSearch ? 'cursor' : 'after', comments ? commentCursor : postPage.cursor);
+      if (input.after) url.searchParams.set('cursor', comments ? commentCursor : postPage.cursor);
       // Only credential-free extension searches opt into the browser's Google Referer rule.
-      if (nativeSearch && anonymous) url.searchParams.set('rt_public_search', '1');
-    } else if (input.action === 'info') {
-      if (
-        !Array.isArray(input.ids) ||
-        !input.ids.length ||
-        input.ids.length > 25 ||
-        !input.ids.every((id) => (comments ? M.validateCommentId(id) : M.validateId(id)))
-      )
-        throw Error('Invalid public post IDs.');
-      const ids = input.ids.map((id) => id.toLowerCase().replace(/^t[13]_/, ''));
-      if (context.id && (comments || ids.length !== 1 || ids[0] !== context.id))
-        throw Error('Post changed. Try again.');
-      url.searchParams.set('id', ids.map((id) => (comments ? 't1_' : 't3_') + id).join(','));
+      if (anonymous) url.searchParams.set('rt_public_search', '1');
     } else throw Error('Unknown public post operation.');
     // Signed-out reads need a signed-out session: without one a request could only be refused (S8, S15).
     if (anonymous && !publicBrowserSupported())
@@ -7040,7 +7035,6 @@
     if (now < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
     if (active >= 2) return { deferred: true, retryAfterMs: 250 };
     active++;
-    if (!nativeSearch) url.searchParams.set('raw_json', '1');
     const controller = new AbortController(),
       cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel, { once: true });
@@ -7048,23 +7042,21 @@
     let timer;
     try {
       const operation = (async () => {
-        const useBrowser = nativeSearch && anonymous && globalThis.RTPublicBrowser?.hasSession?.();
+        const useBrowser = anonymous && globalThis.RTPublicBrowser?.hasSession?.();
         const response = useBrowser
           ? null
           : await fetch(url.href, {
               method: 'GET',
-              credentials: input.action === 'profile' && anonymous ? 'omit' : 'include',
-              ...(input.action === 'profile' && nativeSearch && (comments || anonymous)
-                ? { cache: 'no-store', referrerPolicy: 'no-referrer' }
-                : {}),
+              credentials: anonymous ? 'omit' : 'include',
+              ...(comments || anonymous ? { cache: 'no-store', referrerPolicy: 'no-referrer' } : {}),
               redirect: 'error',
               headers: {
-                Accept: nativeSearch ? 'text/vnd.reddit.partial+html, text/html;q=0.9' : 'application/json'
+                Accept: 'text/vnd.reddit.partial+html, text/html;q=0.9'
               },
               signal: controller.signal
             }).catch((error) => {
               // Reddit redirects some cookie-free requests, which fails as a network error: refused, like 403 (S16).
-              if (nativeSearch && anonymous && error?.name === 'TypeError' && !controller.signal.aborted)
+              if (anonymous && error?.name === 'TypeError' && !controller.signal.aborted)
                 return { status: 403, ok: false, headers: new Headers() };
               throw error;
             });
@@ -7081,7 +7073,7 @@
         // Cold anonymous reads start a browser only after explicit refusal;
         // verified anonymous sessions are reused directly. Signed-in reads
         // never enter this transport or lend it their cookies.
-        if (nativeSearch && anonymous && response?.status === 403)
+        if (anonymous && response?.status === 403)
           publicText = await publicBrowserRead(url.href, controller.signal, input.refresh === true);
         if (response && !response.ok && publicText === undefined) {
           // Name the source so the page can explain it; 403 means Reddit refused this request.
@@ -7101,41 +7093,13 @@
         }
         const text = publicText === undefined ? await boundedText(response) : publicText;
         if (pageKey() !== path || controller.signal.aborted) throw Error('Page changed. Try again.');
-        if (nativeSearch)
-          return (comments ? commentListing : postListing)(text, input.username, {
-            sort,
-            range,
-            stream,
-            q,
-            search
-          });
-        let data;
-        try {
-          data = JSON.parse(text);
-        } catch {
-          throw Error('Reddit returned an unexpected response.');
-        }
-        if (!Array.isArray(data?.data?.children) || data.data.children.length > 100)
-          throw Error('Reddit returned an unexpected post listing.');
-        if (pageKey() !== path || controller.signal.aborted) throw Error('Page changed. Try again.');
-        const posts = data.data.children
-          .filter((item) => item.kind === (comments ? 't1' : 't3'))
-          .slice(0, 25)
-          .map((item) => (comments ? M.normalizeComment : M.normalizePost)(item.data, { source: 'reddit' }))
-          .filter(Boolean);
-        const filtered =
-          input.action === 'profile'
-            ? posts.filter((p) => p.author.toLowerCase() === input.username.toLowerCase())
-            : posts.filter((p) => input.ids.some((id) => id.toLowerCase().replace(/^t[13]_/, '') === p.id));
-        const cursor =
-          typeof data.data.after === 'string' && /^t3_[a-z0-9]{1,10}$/i.test(data.data.after)
-            ? data.data.after
-            : null;
-        const after =
-          input.action === 'profile'
-            ? postPageCursor(cursor, 'json', input.username, sort, range, q)
-            : cursor;
-        return { posts: filtered, after, hasMore: Boolean(after), incomplete: true, source: 'reddit' };
+        return (comments ? commentListing : postListing)(text, input.username, {
+          sort,
+          range,
+          stream,
+          q,
+          search
+        });
       })();
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(
@@ -7143,7 +7107,7 @@
             controller.abort();
             reject(Error('Reddit request timed out. Try again.'));
           },
-          nativeSearch && anonymous ? 25000 : 10000
+          anonymous ? 25000 : 10000
         );
       });
       return await Promise.race([operation, timeout]);
