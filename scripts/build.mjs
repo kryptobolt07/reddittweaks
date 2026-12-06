@@ -54,6 +54,13 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/posts/raffle-ui.js', outfile: 'extension/raffle-ui.js', fixture: true },
   { entry: 'src/posts/unapproved-filter.js', outfile: 'extension/unapproved-filter.js', fixture: true },
   { entry: 'src/entries/page-tools.ts', outfile: 'extension/page-tools.js', fixture: true },
+  { entry: 'src/feeds/subreddit-archive.js', outfile: 'extension/subreddit-archive.js', fixture: true },
+  {
+    entry: 'src/visual-search/visual-search-boot.js',
+    outfile: 'extension/visual-search-boot.js',
+    fixture: true
+  },
+  { entry: 'src/chat/chat-startup.js', outfile: 'extension/chat-startup.js', fixture: true },
   { entry: 'src/worker/worker-settings.ts', outfile: 'extension/worker-settings.js', fixture: true },
   {
     entry: 'src/feeds/live-subreddit-filters.js',

@@ -3,7 +3,7 @@ import '../../extension/post-menu-dom.js';
 import '../../extension/profile-notice.js';
 import '../../extension/share-links-settings.js';
 import '../../extension/android-app-prompt.js';
-import '../../extension/visual-search-boot.js';
+import '../visual-search/visual-search-boot.js';
 import '../../extension/page-arrival.js';
 import '../../extension/text-select.js';
 import '../../extension/feed-filters.js';

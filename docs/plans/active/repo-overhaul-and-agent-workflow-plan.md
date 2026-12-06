@@ -227,6 +227,7 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
   - The phone navigation controller now uses the shared observer on active routes and releases it on route, viewport, and setting transitions. The controller is TypeScript and covered by replacement and subscription lifecycle fixtures.
   - Raffles, Awaiting approval, and live feed filters now share the document child-list observer. The shared observer delivers native records before paint for pager pacing and menu anchoring. Targeted attribute and text watches retain their own scopes and release on teardown.
   - Installed desktop and phone-width Chromium fixtures verified gated injection, the popup opening Redaction in place, and adding/removing the raffle action in response to the setting. The ordinary posts-idle bundle fell from 2,481,593 to 2,242,843 bytes (238,750 fewer bytes, 9.6%). These figures measure shipped script size.
+  - Chat startup, mounted chat, Visual Search header discovery, and Community Archive now share document observation. Chat and the header retain scoped shadow-root watches. The archive controller releases document and avatar observation on disable or route departure.
   - *Verify:* Live Chromium desktop + phone benchmark confirms lower startup script/style cost and zero idle observers when disabled.
 
 ---

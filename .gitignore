@@ -16,6 +16,9 @@ node_modules/
 /extension/post-discovery.js
 /extension/raffle-ui.js
 /extension/page-tools.js
+/extension/subreddit-archive.js
+/extension/visual-search-boot.js
+/extension/chat-startup.js
 /extension/unapproved-filter.js
 
 # Build output, packages, local research captures and validation records

@@ -1,6 +1,8 @@
 /* Pre-paint route gate for Visual Search (matches the profile-discovery boot pattern):
    sets data-rt-visual-active before first paint when Visual Search is known active on this tab
    so Reddit's native search results / empty state never flash during initial load or Back traversal. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (window.top !== window) return;
@@ -168,8 +170,9 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
   }
   let frame = 0,
     timer = 0,
-    observer = null;
-  let watched = new WeakSet();
+    stopDocumentObservation = null,
+    shadowObserver = null;
+  let watched = [];
   const check = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -177,11 +180,12 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
     timer = 0;
     if (!lens.on) return;
     const hosts = document.querySelectorAll(HOSTS);
-    for (const host of hosts)
-      if (host.shadowRoot && !watched.has(host.shadowRoot)) {
-        watched.add(host.shadowRoot);
-        observer?.observe(host.shadowRoot, { childList: true, subtree: true });
-      }
+    const roots = [...hosts].map((host) => host.shadowRoot).filter(Boolean);
+    if (roots.length !== watched.length || roots.some((root, i) => watched[i] !== root)) {
+      shadowObserver?.disconnect();
+      for (const root of roots) shadowObserver?.observe(root, { childList: true, subtree: true });
+      watched = roots;
+    }
     attach(hosts);
   };
   const schedule = () => {
@@ -211,17 +215,20 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
       lens.on = enabled;
       if (!enabled) {
         adoptBootStyles(false);
-        observer?.disconnect();
-        observer = null;
-        watched = new WeakSet();
+        stopDocumentObservation?.();
+        stopDocumentObservation = null;
+        shadowObserver?.disconnect();
+        shadowObserver = null;
+        watched = [];
         check();
         detach();
         return;
       }
-      observer = new MutationObserver((records) => {
+      const onMutations = (records) => {
         if (records.some(concern)) schedule();
-      });
-      observer.observe(document, { childList: true, subtree: true });
+      };
+      stopDocumentObservation = watchDocumentChildren(onMutations);
+      shadowObserver = new MutationObserver(onMutations);
       check();
       schedule(); // Native shadow roots may hydrate after their host connects.
     }

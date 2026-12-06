@@ -1,7 +1,7 @@
 import '../core/rt-runtime';
 import '../../extension/rt-core.js';
 import '../../extension/adapter.js';
-import '../../extension/chat-startup.js';
+import '../chat/chat-startup.js';
 import '../../extension/directory-model.js';
 import '../../extension/search-core.js';
 import '../../extension/data-client.js';

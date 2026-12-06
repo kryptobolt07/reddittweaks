@@ -2720,10 +2720,7 @@
     }
     idle = false;
     probeDelay = 1800;
-    if (!documentObserved) {
-      observer.observe(document, { childList: true, subtree: true });
-      documentObserved = true;
-    }
+    watchChatDocument();
     startHeartbeat();
     const observedRoots = A.structuralChatRoots ? A.structuralChatRoots(roots) : roots;
     const liveRoots = new Set(observedRoots);
@@ -2860,8 +2857,7 @@
     }
     if (!hasChat && !controls.size && !collapsedControl) {
       stopHeartbeat();
-      observer.disconnect();
-      documentObserved = false;
+      stopWatchingChatDocument();
     }
     if (controls.size && !globalThis.RCSDirectory?.getStartup?.().pending)
       globalThis.RCSNativeLabels?.update(
@@ -2902,8 +2898,7 @@
     chatEnabled = value;
     if (!chatEnabled) {
       stopHeartbeat();
-      observer.disconnect();
-      documentObserved = false;
+      stopWatchingChatDocument();
       teardownChatUI();
       return;
     }
@@ -2915,7 +2910,7 @@
   // shadow roots hydrate, then rely on mutations within the active roots.
   let heartbeat = 0,
     hydrateUntil = 0,
-    documentObserved = false;
+    stopDocumentObservation = null;
   function stopHeartbeat() {
     clearTimeout(heartbeat);
     heartbeat = 0;
@@ -2930,9 +2925,24 @@
       controls.size ? 18000 : 1800
     );
   }
-  const observer = new MutationObserver((records) => {
-    if (chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) mutationsChanged(records);
-  });
+  function watchChatDocument() {
+    if (stopDocumentObservation) return;
+    const changed = (records) => {
+      if (chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) mutationsChanged(records);
+    };
+    const hub = globalThis.RTCore?.observer;
+    if (hub?.subscribeRecords) {
+      stopDocumentObservation = hub.subscribeRecords(changed);
+      return;
+    }
+    const observer = new MutationObserver(changed);
+    observer.observe(document, { childList: true, subtree: true });
+    stopDocumentObservation = () => observer.disconnect();
+  }
+  function stopWatchingChatDocument() {
+    stopDocumentObservation?.();
+    stopDocumentObservation = null;
+  }
   function chatAppeared() {
     if (!chatEnabled || stopped) return;
     hydrateUntil = Date.now() + 4500;
@@ -2987,8 +2997,7 @@
     if (event.persisted) return;
     stopped = true;
     stopHeartbeat();
-    observer.disconnect();
-    documentObserved = false;
+    stopWatchingChatDocument();
     document.removeEventListener('rcs-chat-sync-ready', onChatSyncReady);
     if (onChatSettings)
       try {
@@ -2999,9 +3008,6 @@
     directory.clear();
     completeRooms.clear();
   });
-  if (!globalThis.chrome?.runtime?.id) {
-    observer.observe(document, { childList: true, subtree: true });
-    documentObserved = true;
-  }
+  if (!globalThis.chrome?.runtime?.id) watchChatDocument();
   refresh();
 })();

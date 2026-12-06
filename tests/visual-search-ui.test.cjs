@@ -884,7 +884,7 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   const routeSrc = fs.readFileSync(join(__dirname, '../src/posts/discovery-route.ts'), 'utf8');
   assert.match(routeSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*visualActive/);
   assert.match(pdSrc, /visualActive: document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
-  const saSrc = read('subreddit-archive.js');
+  const saSrc = fs.readFileSync(join(__dirname, '../src/feeds/subreddit-archive.js'), 'utf8');
   assert.match(
     saSrc,
     /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/

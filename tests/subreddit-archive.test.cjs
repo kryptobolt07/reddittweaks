@@ -73,6 +73,7 @@ async function boot(opts) {
   const o = { enabled: true, pages: null, owner: 'me', meta: null, recents: null, ...opts };
   if (o.matchMedia) W.matchMedia = o.matchMedia;
   if (o.observeWith) W.IntersectionObserver = o.observeWith;
+  if (o.core) W.RTCore = o.core;
   for (const f of [
     'search-core.js',
     'post-model.js',
@@ -149,8 +150,8 @@ async function boot(opts) {
   const sa = new W.RTSubredditArchive.SubredditArchive({
     autoRetries: o.autoRetries ?? 0,
     autoRetryWaits: o.autoRetryWaits || [0, 0, 0],
-    observe: false,
-    readSettings: async () => ({ enabled: o.enabled, automatic: o.automatic }),
+    observe: Boolean(o.core),
+    readSettings: o.readSettings || (async () => ({ enabled: o.enabled, automatic: o.automatic })),
     getOwner: () => o.owner,
     communityState: o.nativeCommunityState ? undefined : async () => o.communityKind ?? 'banned',
     reddit:
@@ -168,6 +169,36 @@ async function boot(opts) {
   await sa.ready;
   return { W, doc: W.document, sa, calls, store };
 }
+test('community archive owns a shared document subscription only on enabled community routes', async () => {
+  const active = new Set();
+  let enabled = true;
+  const { W, sa } = await boot({
+    html: '',
+    core: {
+      observer: {
+        subscribeRecords(fn) {
+          active.add(fn);
+          return () => active.delete(fn);
+        }
+      }
+    },
+    readSettings: async () => ({ enabled, automatic: false })
+  });
+  assert.equal(active.size, 1);
+
+  W.history.replaceState({}, '', '/settings');
+  W.document.dispatchEvent(new W.Event('reddit:route'));
+  assert.equal(active.size, 0);
+  W.history.replaceState({}, '', '/r/gone/search/?rt_visual=1');
+  W.document.documentElement.setAttribute('data-rt-visual-active', '');
+  W.document.dispatchEvent(new W.Event('reddit:route'));
+  assert.equal(active.size, 1);
+  enabled = false;
+  await sa.loadSettings();
+  assert.equal(active.size, 0);
+  sa.destroy();
+});
+
 const button = (doc) => doc.querySelector('[data-rt-ui="subreddit-archive-action"] button');
 const open = async (ctx) => {
   button(ctx.doc).click();

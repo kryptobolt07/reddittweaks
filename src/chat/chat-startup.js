@@ -1,4 +1,6 @@
 /* One bounded presentation hold; Reddit still owns the list, focus, scroll and sync. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   if (globalThis.window?.credentialless === true) return;
   const A = globalThis.RCSAdapter;
@@ -177,7 +179,7 @@
         (node.localName?.startsWith('rs-') || node.matches?.('[data-testid="chat-room-list"]'));
   function endDiscovery() {
     clearTimeout(discoveryTimer);
-    documentObserver.disconnect();
+    stopDocumentObservation();
     for (const observer of watched.values()) observer.disconnect();
     watched.clear();
     document.removeEventListener('rcs-chat-present', wake);
@@ -251,7 +253,7 @@
     onSettingsMessage = null;
     document.removeEventListener('rcs-chat-sync-ready', onSyncReady);
   }
-  const documentObserver = new MutationObserver((records) => {
+  const stopDocumentObservation = watchDocumentChildren((records) => {
     if (
       records.some(
         (record) =>
@@ -261,7 +263,6 @@
       wake();
     else if (watched.size && records.some((record) => record.removedNodes.length)) pruneRoots();
   });
-  documentObserver.observe(document, { childList: true, subtree: true });
   document.addEventListener('rcs-chat-present', wake);
   document.addEventListener('rcs-chat-starting', wake);
   const stop = () => {

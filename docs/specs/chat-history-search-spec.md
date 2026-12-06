@@ -1,5 +1,7 @@
 # Chat History Search & Storage v2 Specification
 
+Chat startup and mounted chat share the document child-list observer. Chat keeps its pre-paint discovery and observes hydrated chat shadow roots separately.
+
 ## Overview
 
 Reddit's Matrix homeserver (`matrix.redditspace.com`) does not expose `/_matrix/client/v3/search` for chat messages. Finding matches in unfetched chat history therefore requires fetching uncovered history ranges at most once, persisting verified coverage spans, and executing all search queries locally.

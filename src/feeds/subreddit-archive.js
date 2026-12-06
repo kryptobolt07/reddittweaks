@@ -6,6 +6,8 @@
      Reddit's tabs (Posts/Comments/Media) and sort/time controls drive the archive query.
    Live, quarantined (gated) and nonexistent communities are never touched. Data comes from the
    Arctic Shift archive through RTArchiveQuery; coverage is always described as partial. */
+import { watchDocumentChildren } from '../core/document-observer';
+
 (() => {
   'use strict';
   if (globalThis.RTSubredditArchive) return;
@@ -312,15 +314,16 @@
     };
   }
   // Reddit's own search page for a community: /r/<name>/search/?q=…&type=…&sort=…&t=…
+  const searchCommunity = () => location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/search\/?$/i)?.[1];
   function searchRoute() {
-    const match = location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/search\/?$/i);
-    if (!match) return null;
+    const name = searchCommunity();
+    if (!name) return null;
     const params = new URLSearchParams(location.search),
       pick = (key, list, fallback) => (list.includes(params.get(key)) ? params.get(key) : fallback);
     if (params.get('rt_visual') === '1' && document.documentElement?.hasAttribute('data-rt-visual-active'))
       return null;
     return {
-      name: match[1],
+      name,
       q: (params.get('q') || '').trim().slice(0, 256),
       type: pick('type', ['posts', 'comments', 'media'], 'posts'),
       sort: pick('sort', ['relevance', 'hot', 'top', 'new', 'comments'], 'relevance'),
@@ -495,7 +498,7 @@
       if (observe) {
         this.pendingRecords = [];
         this.scanQueued = false;
-        this.observer = new MutationObserver((records) => {
+        this.onRecords = (records) => {
           if (this.dead || this.enabled === null) return;
           if (!this.enabled && !this.mounted && !this.search && !this.avatarWatching.size) return;
           let hasElement = false;
@@ -527,8 +530,7 @@
             this.pendingRecords = [];
             if (!this.dead) this.scan(batch || undefined);
           });
-        });
-        this.observer.observe(document.documentElement, { childList: true, subtree: true });
+        };
         this.unsubscribeRoute = globalThis.RTCore?.routes?.subscribe(this.onRoute);
         if (!this.unsubscribeRoute) {
           window.addEventListener('popstate', this.onRoute);
@@ -566,6 +568,15 @@
         communityCache.clear();
       }
     }
+    observePage(active) {
+      if (active && this.onRecords) this.stopPageObservation ||= watchDocumentChildren(this.onRecords);
+      else {
+        this.stopPageObservation?.();
+        this.stopPageObservation = undefined;
+        this.pendingRecords = [];
+      }
+    }
+
     syncStyles(active) {
       const on = Boolean(active);
       const css = globalThis.RTSubredditArchiveStyles || '';
@@ -588,11 +599,8 @@
       this.chipsMedia = null;
       if (this.dead) return;
       this.dead = true;
-      this.observer?.disconnect();
-      this.avatarIO?.disconnect();
-      for (const img of this.avatarWatching) img.removeAttribute('data-rt-avatar-watched');
-      this.avatarWatching.clear();
-      this.avatarCandidates.clear();
+      this.observePage(false);
+      this.stopAvatarObservation();
       this.unsubscribeRoute?.();
       window.removeEventListener('popstate', this.onRoute);
       document.removeEventListener('reddit:route', this.onRoute);
@@ -615,8 +623,14 @@
     // Called on every relevant change. Until settings are known nothing is added (an early hold may stay).
     scan(records) {
       if (this.dead || this.enabled === null) return;
-      this.queueAvatars(records);
       const route = this.enabled ? searchRoute() : null;
+      const routeName = location.pathname.match(
+        /^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i
+      )?.[1];
+      const eligible = this.enabled && Boolean(routeName || searchCommunity());
+      if (eligible) this.queueAvatars(records);
+      else this.stopAvatarObservation();
+      this.observePage(eligible);
       if (route) {
         this.unmount();
         this.scanSearch(route, records);
@@ -624,9 +638,6 @@
       }
       this.unmountSearch();
       const modal = document.querySelector('guard-community-modal[subredditname]'),
-        routeName = location.pathname.match(
-          /^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i
-        )?.[1],
         kind =
           this.enabled && routeName?.toLowerCase() === modal?.getAttribute('subredditname')?.toLowerCase()
             ? unavailable(modal)
@@ -1370,6 +1381,16 @@
     // Archive records carry no avatars: once a default avatar nears the screen, ask Reddit (through the page
     // bridge's hover-card lookup, which throttles itself) for that user's real picture. Deleted or suspended
     // accounts and accounts without one keep the default. One lookup per user per page.
+    stopAvatarObservation() {
+      this.avatarIO?.disconnect();
+      this.avatarIO = undefined;
+      for (const img of this.avatarWatching) img.removeAttribute('data-rt-avatar-watched');
+      this.avatarWatching.clear();
+      this.avatarCandidates.clear();
+      this.avatarRescan = false;
+      if (this.avatarSweep) (globalThis.cancelAnimationFrame || clearTimeout)(this.avatarSweep);
+      this.avatarSweep = 0;
+    }
     queueAvatars(records) {
       if (!records) this.avatarRescan = true;
       else
@@ -1393,9 +1414,8 @@
           }
         }
       if (this.avatarSweep || (!this.avatarRescan && !this.avatarCandidates.size)) return;
-      this.avatarSweep = true;
-      (globalThis.requestAnimationFrame || setTimeout)(() => {
-        this.avatarSweep = false;
+      this.avatarSweep = (globalThis.requestAnimationFrame || setTimeout)(() => {
+        this.avatarSweep = 0;
         if (!this.dead) this.watchAvatars();
       });
     }

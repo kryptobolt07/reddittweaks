@@ -13,7 +13,7 @@ import '../../extension/download-media-styles.js';
 import '../../extension/download-ui.js';
 import '../../extension/profile-search.js';
 import '../../extension/subreddit-archive-styles.js';
-import '../../extension/subreddit-archive.js';
+import '../feeds/subreddit-archive.js';
 import '../../extension/thread-restore.js';
 import '../../extension/own-removal.js';
 import '../../extension/viewed-history.js';
