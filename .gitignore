@@ -10,6 +10,7 @@ node_modules/
 /extension/worker-settings.js
 /extension/live-subreddit-filters.js
 /extension/mobile-home-header.js
+/extension/video-control.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

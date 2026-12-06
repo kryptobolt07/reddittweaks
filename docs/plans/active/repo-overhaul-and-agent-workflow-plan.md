@@ -212,7 +212,8 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 - [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
   - `visual-search.js` (5,224 lines) → triggers, masonry grid, preview controller, lightbox viewer, uploader.
   - `post-discovery.js` (4,900 lines) → feed host, native-row lifecycle, archive/history/removed views, card renderer.
-  - `video-control.js` (3,724 lines) → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.
+  - `video-control.js` → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.
+    - Extracted provider frame discovery and player protocols into `src/media/embed-frames.ts` and `src/media/embed-protocol.ts`. Video playback fixtures use the same controller and modules as the shipped bundle.
   - `post-page-bridge.js` (3,030 lines) → route/navigation bridge, feed/profile interceptors, search/archive fetchers.
   - `live-subreddit-filters.js` → filter state, toolbar UI, feed coordinator.
     - Moved native route, ownership checks, flair/NSFW and sort URL handling into `src/feeds/feed-routes.ts` and `src/feeds/feed-url-filters.ts`. The production boot bundle and test fixture use the same source controller, and route and URL unit tests import the modules directly.

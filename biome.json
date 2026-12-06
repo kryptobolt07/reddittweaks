@@ -8,6 +8,7 @@
       "!extension/native-removal.js",
       "!extension/live-subreddit-filters.js",
       "!extension/mobile-home-header.js",
+      "!extension/video-control.js",
       "!extension/rt-runtime.js",
       "!extension/background.js",
       "!extension/worker-settings.js",

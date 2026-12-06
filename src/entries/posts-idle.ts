@@ -33,7 +33,7 @@ import '../../extension/thread-visits-model.js';
 import '../../extension/unread-comments.js';
 import '../../extension/embed-player-hosts.js';
 import '../../extension/video-overlay.js';
-import '../../extension/video-control.js';
+import '../media/video-control.js';
 import '../../extension/visual-search-model.js';
 import '../../extension/visual-search-styles.js';
 import '../../extension/visual-search.js';

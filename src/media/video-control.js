@@ -3,6 +3,32 @@
    video in view on phones), and keep playing the same video when its post opens. Reddit's player (shreddit-player)
    keeps its <video> in an open shadow root and starts it from script, so its non-bubbling play event is caught there
    in the capture phase. */
+import {
+  ANY_EMBED,
+  EMBED,
+  allowAutoplay,
+  controlFrame,
+  embedAddress,
+  embedOfFrame,
+  liteYouTube,
+  rawFrame,
+  sourceAddress,
+  templateAddress,
+  vimeoLite,
+  youTubeFrame,
+  youTubeLite
+} from './embed-frames';
+import {
+  flagged,
+  frameEvent,
+  frameKind,
+  frameLevel,
+  frameMessage,
+  idleSource,
+  isYouTubeSource,
+  levelMessages
+} from './embed-protocol';
+
 (() => {
   'use strict';
   if (globalThis.RTVideoControl || window.top !== window) return;
@@ -55,9 +81,7 @@
   const SEARCH_TILE = Overlay.searchTile,
     SEARCH_RESULT = SEARCH_TILE + ',[data-rt-ui="visual-search"] .rt-vs-tile';
   // YouTube embeds Reddit renders as lite-youtube with the YouTube player API (controlled by the page bridge).
-  const EMBED = 'shreddit-embed[providername="YouTube"]',
-    EMBED_KEY = 'rt-embed-continue-v1',
-    ANY_EMBED = 'shreddit-embed';
+  const EMBED_KEY = 'rt-embed-continue-v1';
   const DISCOVERY_NODES = PLAYERS + ',video,' + ANY_EMBED;
   const EMBED_UI =
     '[data-rt-ui],[data-rt-pre-still],[data-rt-pre-mark],[data-rt-parked-still],[data-rt-parked-cover],[data-rt-parked-play],[data-rt-parked-label],[data-rt-embed-shield]';
@@ -70,223 +94,13 @@
       ? button
       : null;
   }
-  // Other providers (Streamable, Twitch, Dailymotion, …): Reddit renders their oEmbed iframe directly in the embed.
-  const rawFrame = (embed) => {
-    const frame = embed?.shadowRoot?.querySelector?.('iframe');
-    return frame && !frame.closest('lite-youtube,lite-vimeo') ? frame : null;
-  };
-  const embedOfFrame = (frame) => {
-    const host = frame.getRootNode()?.host;
-    return host?.matches?.(ANY_EMBED) ? host : host?.getRootNode()?.host;
-  };
-  const FLAGS = [
-    [/(^|\.)twitch\.tv$/i, { autoplay: 'true', muted: 'true' }],
-    [/(^|\.)dailymotion\.com$/i, { autoplay: '1', mute: '1' }],
-    [/./, { autoplay: '1', muted: '1', mute: '1' }]
-  ];
-  // Control protocols of the players Reddit embeds as plain iframes (read from Reddit's stored embed code 2026-11-19):
-  // Embedly's wrapper (Streamable, Vimeo, Twitch, some YouTube) speaks player.js; YouTube's own player its iframe API
-  // (Reddit's embed code has enablejsapi=1); Vimeo's player its message API. RedGIFs and others take only address flags.
-  function frameKind(frame) {
-    let url;
-    try {
-      url = new URL(frame.getAttribute('src') || '', 'https://www.reddit.com');
-    } catch {
-      return 'flags';
-    }
-    if (/(^|\.)embedly\.com$/i.test(url.hostname)) return 'playerjs';
-    if (/(^|\.)youtube(-nocookie)?\.com$/i.test(url.hostname) && url.searchParams.get('enablejsapi') === '1')
-      return 'youtube';
-    if (/^player\.vimeo\.com$/i.test(url.hostname)) return 'vimeo';
-    return 'flags';
-  }
-  function frameMessage(kind, method) {
-    if (kind === 'playerjs') return JSON.stringify({ context: 'player.js', version: '0.0.11', method });
-    // Vimeo keeps muted apart from volume: a player loaded with muted=1 stays silent at any volume until setMuted(false).
-    if (kind === 'vimeo')
-      return method === 'mute'
-        ? [JSON.stringify({ method: 'setMuted', value: true })]
-        : method === 'unmute'
-          ? [JSON.stringify({ method: 'setMuted', value: false })]
-          : JSON.stringify({ method });
-    if (kind === 'youtube')
-      return JSON.stringify({
-        event: 'command',
-        func: { play: 'playVideo', pause: 'pauseVideo', mute: 'mute', unmute: 'unMute' }[method],
-        args: []
-      });
-    return '';
-  }
-  // The viewer's level (volume 0–1, muted) in a player's own protocol. YouTube and player.js count to 100.
-  function levelMessages(kind, { volume, muted }) {
-    const messages = [];
-    if (kind === 'vimeo') {
-      if (volume > 0) messages.push(JSON.stringify({ method: 'setVolume', value: volume }));
-      if (muted) messages.push(JSON.stringify({ method: 'setMuted', value: true }));
-    } else if (kind === 'youtube') {
-      if (volume > 0)
-        messages.push(
-          JSON.stringify({ event: 'command', func: 'setVolume', args: [Math.round(volume * 100)] })
-        );
-      if (muted) messages.push(JSON.stringify({ event: 'command', func: 'mute', args: [] }));
-    } else if (kind === 'playerjs') {
-      const say = (method, value) =>
-        messages.push(
-          JSON.stringify({
-            context: 'player.js',
-            version: '0.0.11',
-            method,
-            ...(value === undefined ? {} : { value })
-          })
-        );
-      if (volume > 0) say('setVolume', Math.round(volume * 100));
-      if (muted) say('mute');
-    }
-    return messages;
-  }
-  // What a player without our script says its level is now, or null.
-  function frameLevel(kind, raw) {
-    let data = raw;
-    if (typeof data === 'string') {
-      if (!/volume|muted/.test(data)) return null;
-      try {
-        data = JSON.parse(data);
-      } catch {
-        return null;
-      }
-    }
-    if (!data || typeof data !== 'object') return null;
-    const info =
-      kind === 'vimeo' && data.event === 'volumechange'
-        ? data.data
-        : kind === 'youtube' && (data.event === 'infoDelivery' || data.event === 'initialDelivery')
-          ? data.info
-          : null;
-    if (!info || typeof info !== 'object') return null;
-    const volume = Number.isFinite(info.volume)
-        ? Math.max(0, Math.min(1, kind === 'youtube' ? info.volume / 100 : info.volume))
-        : undefined,
-      muted = typeof info.muted === 'boolean' ? info.muted : undefined;
-    return volume === undefined && muted === undefined ? null : { volume, muted };
-  }
-  // Whether a player's message says it started playing, or is ready for commands.
-  function frameEvent(kind, raw) {
-    let data = raw;
-    if (typeof data === 'string') {
-      try {
-        data = JSON.parse(data);
-      } catch {
-        return '';
-      }
-    }
-    if (!data || typeof data !== 'object') return '';
-    if (kind === 'playerjs')
-      return data.context !== 'player.js'
-        ? ''
-        : data.event === 'play'
-          ? 'play'
-          : ['pause', 'ended'].includes(data.event)
-            ? 'pause'
-            : 'ready';
-    if (kind === 'vimeo')
-      return ['pause', 'ended'].includes(data.event)
-        ? 'pause'
-        : ['play', 'ready'].includes(data.event)
-          ? data.event
-          : '';
-    if (kind === 'youtube') {
-      const state =
-        data.event === 'onStateChange'
-          ? data.info
-          : data.event === 'infoDelivery'
-            ? data.info?.playerState
-            : null;
-      return state === 1
-        ? 'play'
-        : state === 0 || state === 2
-          ? 'pause'
-          : data.event === 'onReady'
-            ? 'ready'
-            : '';
-    }
-    return '';
-  }
-  // Vimeo: Reddit renders its own lite-vimeo placeholder (read from Reddit's code 2026-11-19): a click adds
-  // player.vimeo.com/video/<id>?dnt=1 inside its shadow root, with autoplay=1 only when it has both autoload and autoplay.
-  const vimeoLite = (embed) => embed?.shadowRoot?.querySelector?.('lite-vimeo') || null;
-  // The player frame that can be driven: a plain provider iframe, or Vimeo's once lite-vimeo made it (activate: make it
-  // now, playing with the requested sound state).
-  function controlFrame(embed, activate = '') {
-    const raw = rawFrame(embed);
-    if (raw) return raw;
-    const lite = vimeoLite(embed);
-    if (!lite) return null;
-    let frame = lite.shadowRoot?.querySelector('iframe') || null;
-    if (!frame && activate) {
-      lite.setAttribute('autoload', '');
-      lite.setAttribute('autoplay', 'autoplay');
-      lite.click();
-      frame = lite.shadowRoot?.querySelector('iframe') || null;
-      if (frame) {
-        try {
-          const url = new URL(frame.getAttribute('src'));
-          url.searchParams.set('autoplay', '1');
-          url.searchParams.set('muted', activate === 'muted' ? '1' : '0');
-          allowAutoplay(frame);
-          frame.setAttribute('src', url.href);
-        } catch {}
-      }
-    }
-    return frame;
-  }
-  const youTubeLite = (embed) => embed?.shadowRoot?.querySelector?.('lite-youtube') || null;
-  // A YouTube embed Reddit renders as its lite-youtube player (driven through YouTube's API). A YouTube playlist comes
-  // through Embedly instead (an ordinary provider frame): sent down the YouTube path, its preview found no player and
-  // was cancelled at once, so it never played on hover (measured in Brave 2026-12-03).
-  const liteYouTube = (embed) => Boolean(embed?.matches?.(EMBED) && youTubeLite(embed));
-  const youTubeFrame = (embed) => {
-    const lite = youTubeLite(embed);
-    return lite?.querySelector?.('iframe') || lite?.shadowRoot?.querySelector?.('iframe') || null;
-  };
   const embedHosts = globalThis.RTEmbedHosts;
-  // A player reloaded to start by itself may play sound only if its frame is allowed to autoplay (Reddit's Embedly
-  // frames are; a RedGIFs one may not be). The permission applies from its next load.
-  function allowAutoplay(frame) {
-    const allow = frame.getAttribute('allow') || '';
-    if (!/(^|;)\s*autoplay\b/.test(allow))
-      frame.setAttribute(
-        'allow',
-        (allow.trim() ? allow.trim().replace(/;?$/, '; ') : '') + 'autoplay; fullscreen; picture-in-picture'
-      );
-  }
   const posterOK = (url) =>
     typeof url === 'string' && url.length <= 2048 && /^https:\/\/[^\s"'()\\]+$/.test(url);
   const thumbAttrs = (node) =>
     ['poster', 'thumbnail-url', 'thumbnail', 'preview-image', 'preview-url'].map((name) =>
       node?.getAttribute(name)
     );
-  function templateAddress(embed) {
-    for (const name of ['embedly-iframe', 'embed-html', 'html']) {
-      const src = /<iframe\b[^>]*\ssrc\s*=\s*(['"])(.*?)\1/i.exec(embed.getAttribute(name) || '')?.[2];
-      if (src) return src.replaceAll('&amp;', '&');
-    }
-    return '';
-  }
-  function embedAddress(embed) {
-    const frame = controlFrame(embed),
-      lite = vimeoLite(embed);
-    const original = frame?.dataset.rtSrc || frame?.getAttribute('src') || templateAddress(embed);
-    const vimeo = lite?.getAttribute('videoid') || lite?.getAttribute('video-id');
-    try {
-      return new URL(
-        original || (/^\d+$/.test(vimeo || '') ? 'https://player.vimeo.com/video/' + vimeo : '')
-      );
-    } catch {
-      return null;
-    }
-  }
-  const sourceAddress = (url) =>
-    url?.hostname === 'cdn.embedly.com' ? url.searchParams.get('src') : url?.href;
   function embedPosters(embed) {
     const url = embedAddress(embed),
       lite = vimeoLite(embed) || youTubeLite(embed);
@@ -436,50 +250,6 @@
     return missing.length ? { ...found, ...(await readPostStills(missing, onFound)) } : found;
   }
   // The player's address without a request to start by itself (also inside Embedly's wrapper).
-  function idleSource(src) {
-    let url;
-    try {
-      url = new URL(src);
-    } catch {
-      return src;
-    }
-    if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src'))
-      url.searchParams.set('src', idleSource(url.searchParams.get('src')));
-    for (const key of ['autoplay', 'auto_play'])
-      if (['1', 'true'].includes(url.searchParams.get(key))) url.searchParams.delete(key);
-    return url.href;
-  }
-  function isYouTubeSource(src) {
-    let url;
-    try {
-      url = new URL(src);
-    } catch {
-      return false;
-    }
-    if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src'))
-      return isYouTubeSource(url.searchParams.get('src'));
-    return /(^|\.)youtube(-nocookie)?\.com$/i.test(url.hostname);
-  }
-  function flagged(src, sound) {
-    let url;
-    try {
-      url = new URL(src);
-    } catch {
-      return src;
-    }
-    // Embedly's wrapper: the flags belong on the provider's own address inside it.
-    if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src')) {
-      url.searchParams.set('src', flagged(url.searchParams.get('src'), sound));
-      return url.href;
-    }
-    const flags = FLAGS.find(([host]) => host.test(url.hostname))[1];
-    for (const [key, value] of Object.entries(flags)) {
-      if (!sound || key === 'autoplay') url.searchParams.set(key, value);
-      else if (value === 'true') url.searchParams.set(key, 'false');
-      else url.searchParams.delete(key);
-    }
-    return url.href;
-  }
   const postId = (path) =>
     /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(path)?.[1].toLowerCase() || '';
   const urlKey = (raw, base) => {
