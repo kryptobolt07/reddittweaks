@@ -1,3 +1,10 @@
+# 0.72.3 preview
+
+- **Back and Forward.** Start feedback from a history shortcut the page receives when its destination is in the same document. Toolbar Back and Forward start from the browser's history event. Feedback for a shortcut that never navigates expires automatically.
+- **Patch increment.** Improves the timing of the existing loading bar. Browser controls only reach the page through history events. The in-page bar can paint when the rendering thread yields.
+- **Browser checks.** In Chromium with DevTools set to 6× CPU slowdown, the fixture's blocking router let the updated Alt+Left path reach a frame before the destination. Toolbar Back reached a frame during a yielding route. When the toolbar route held the rendering thread, the bar was mounted before the router ran and its first frame followed the destination. Firefox 161 passed Back and Forward with the Navigation API and with the fallback. Both archives verified and Firefox lint passed.
+- **Automated checks.** All 2,950 tests passed.
+
 # 0.72.2 preview
 
 - **New comments.** The cutoff, count and actions stay on one row. The extra footer is gone. Load more and Stop appear inline when they apply.
