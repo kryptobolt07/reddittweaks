@@ -90,7 +90,7 @@
     settingsRevision++;
     currentSettings = next;
     writeSync(next);
-    if (next.backForwardLoadingBar === false) finishTraverseBar();
+    if (next.backForwardLoadingBar === false) clearTraverseBar();
     for (const listener of [...settingsListeners]) {
       try { listener(next, meta); } catch {}
     }
@@ -208,7 +208,8 @@
     pendingRemoved.clear();
 
     if (routeSubscribers.size && location.href !== lastHref) notifyRoute({ navType: 'mutation' });
-    if (navBar && added.some(n => n.matches?.('shreddit-post, shreddit-feed, shreddit-comment-tree, main') || n.querySelector?.('shreddit-post, shreddit-feed, shreddit-comment-tree'))) {
+    if (navBar && !navBar.outgoing?.deref()?.isConnected && added.some(node =>
+      node.matches?.(NAV_SURFACE) || node.querySelector?.(NAV_SURFACE))) {
       finishTraverseBar();
     }
     if (!added.length && !removed.length) return;
@@ -312,14 +313,14 @@
   let lastHref = location.href;
   let routeEventsBound = false;
   let navBar = null;
-  let navBarTimer = 0;
-  let navBarCapTimer = 0;
-  let navBarStartedAt = 0;
-  // A Back that the page doesn't take over (Firefox: Reddit's router answers popstate there) reports success in the same
-  // moment it starts, long before the old page is replaced. That success is no end; the new content is.
-  const NAV_SETTLE_MS = 80;
+  const NAV_UNITS = 'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
+  const NAV_SURFACE = 'main, shreddit-feed, ' + NAV_UNITS;
+  // Some browsers report history success before Reddit starts its popstate route.
+  const NAV_SETTLE_MS = 100;
+  const NAV_FAILSAFE_MS = 6000;
 
   function pathAndSearch(href) {
+    if (!href) return '';
     try {
       const u = new URL(href, location.origin);
       return u.pathname + u.search;
@@ -339,41 +340,44 @@
     return true;
   }
 
-  function startTraverseBar() {
-    if (!isTraverseBarEnabled()) return;
-    if (typeof document === 'undefined' || !document.documentElement) return;
-    if (document.querySelector('[data-rt-ui="visual-progress"]')) return;
-    clearTimeout(navBarTimer);
-    clearTimeout(navBarCapTimer);
-    if (!navBar || !navBar.isConnected) {
-      navBar = document.createElement('div');
-      navBar.className = 'rt-nav-progress';
-      navBar.setAttribute('data-rt-ui', 'nav-progress');
-      navBar.setAttribute('role', 'progressbar');
-      navBar.setAttribute('aria-label', 'Loading page');
-      (document.body || document.documentElement).append(navBar);
-    }
-    navBar.classList.remove('is-finishing');
-    navBarStartedAt = Date.now();
-    // Restart sweep animation cleanly on rapid consecutive Back/Forward taps
-    void navBar.offsetWidth;
-    navBarCapTimer = setTimeout(() => finishTraverseBar(), 2400);
+  function startTraverseBar(destination) {
+    if (!destination || navBar?.destination === destination || !isTraverseBarEnabled() || !document.documentElement) return;
+    const outgoing = document.querySelector(`main :is(${NAV_UNITS})`) ||
+      document.querySelector(NAV_SURFACE);
+    clearTraverseBar();
+    const element = document.createElement('div');
+    element.className = 'rt-nav-progress';
+    element.setAttribute('data-rt-ui', 'nav-progress');
+    element.setAttribute('role', 'progressbar');
+    element.setAttribute('aria-label', 'Loading page');
+    document.documentElement.append(element);
+    navBar = {
+      element, destination, started: performance.now(),
+      outgoing: outgoing ? new WeakRef(outgoing) : null,
+      finishTimer: 0, capTimer: setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
+    };
+  }
+
+  function clearTraverseBar() {
+    if (!navBar) return;
+    clearTimeout(navBar.finishTimer);
+    clearTimeout(navBar.capTimer);
+    navBar.element.remove();
+    navBar = null;
   }
 
   function finishTraverseBar() {
-    clearTimeout(navBarCapTimer);
-    navBarCapTimer = 0;
     const bar = navBar;
-    if (!bar || !bar.isConnected) { navBar = null; return; }
-    if (bar.classList.contains('is-finishing')) return;
-    clearTimeout(navBarTimer);
-    bar.classList.add('is-finishing');
-    navBarTimer = setTimeout(() => {
-      if (navBar === bar) {
-        bar.remove();
-        navBar = null;
-      }
-    }, 260);
+    if (!bar || bar.finishTimer) return;
+    clearTimeout(bar.capTimer);
+    bar.capTimer = 0;
+    const finish = () => {
+      bar.element.classList.add('is-finishing');
+      bar.finishTimer = setTimeout(clearTraverseBar, 260);
+    };
+    const remaining = NAV_SETTLE_MS - (performance.now() - bar.started);
+    if (remaining > 0) bar.finishTimer = setTimeout(finish, remaining);
+    else finish();
   }
 
   // Reddit takes over a post's navigation, and when its loading ends the browser puts the page at the top. Once the post
@@ -397,17 +401,21 @@
   }
 
   const onNavStart = event => {
+    const type = event?.navigationType;
     // Back and Forward restore their own positions: only a new page is looked after.
-    if (event?.navigationType === 'push' || event?.navigationType === 'replace') { navPushAt = performance.now(); userY = 0; } else navPushAt = 0;
-    if (event?.navigationType !== 'traverse') return;
-    const dest = event?.destination?.url || '';
-    if (dest && pathAndSearch(dest) !== pathAndSearch(location.href)) {
-      startTraverseBar();
+    navPushAt = type === 'push' || type === 'replace' ? performance.now() : 0;
+    if (navPushAt) userY = 0;
+    const destination = pathAndSearch(event?.destination?.url);
+    if (type === 'traverse' && destination && destination !== pathAndSearch(location.href)) {
+      startTraverseBar(destination);
+    } else if (navBar && destination && destination !== navBar.destination) {
+      clearTraverseBar();
     }
   };
   const onNavEvent = event => {
-    if (event?.navigationType === 'traverse' && pathAndSearch(location.href) !== pathAndSearch(lastHref)) {
-      startTraverseBar();
+    const destination = pathAndSearch(location.href);
+    if (event?.navigationType === 'traverse' && destination !== pathAndSearch(event.from?.url || lastHref)) {
+      startTraverseBar(destination);
     }
     notifyRoute({ navType: event?.navigationType || '' });
   };
@@ -417,25 +425,26 @@
   const onNavSuccess = () => {
     keepReaderPlace();
     navPushAt=0;
-    if (!navBar || Date.now() - navBarStartedAt >= NAV_SETTLE_MS) finishTraverseBar();
+    if (window.navigation?.transition?.navigationType === 'traverse' &&
+        navBar?.destination === pathAndSearch(location.href)) finishTraverseBar();
     const key = pathAndSearch(location.href);
     if (key === settledFor && location.href === lastHref) return;
     settledFor = key;
     notifyRoute({ force: true, navType: 'settled' });
   };
-  const onNavError = () => { navPushAt = 0; finishTraverseBar(); };
+  const onNavError = () => { navPushAt = 0; clearTraverseBar(); };
   const onPopState = () => {
-    if (pathAndSearch(location.href) !== pathAndSearch(lastHref)) {
-      startTraverseBar();
-    }
+    const destination = pathAndSearch(location.href);
+    if (destination !== pathAndSearch(lastHref)) startTraverseBar(destination);
     notifyRoute({ navType: 'traverse' });
   };
   const onPageShow = event => {
-    finishTraverseBar();
+    if (event?.persisted) clearTraverseBar();
     notifyRoute({ force: Boolean(event?.persisted), navType: 'pageshow' });
   };
   const onRedditRoute = () => {
-    finishTraverseBar();
+    // Visual Search can reuse Reddit's entire search surface. It signals after taking ownership.
+    if (document.documentElement.hasAttribute('data-rt-visual-active')) finishTraverseBar();
     notifyRoute({ force: true, navType: 'reddit' });
   };
 
@@ -465,7 +474,8 @@
     window.navigation?.addEventListener?.('currententrychange', onNavEvent);
     window.navigation?.addEventListener?.('navigatesuccess', onNavSuccess);
     window.navigation?.addEventListener?.('navigateerror', onNavError);
-    window.addEventListener('popstate', onPopState);
+    window.addEventListener('popstate', onPopState, true);
+    window.addEventListener('pagehide', clearTraverseBar);
     window.addEventListener('pageshow', onPageShow);
     for (const type of ['wheel', 'touchmove', 'keydown']) window.addEventListener(type, onUserInput, { capture: true, passive: true });
     window.addEventListener('scroll', onUserScroll, { capture: true, passive: true });
@@ -481,7 +491,8 @@
         window?.navigation?.removeEventListener?.('currententrychange', onNavEvent);
         window?.navigation?.removeEventListener?.('navigatesuccess', onNavSuccess);
         window?.navigation?.removeEventListener?.('navigateerror', onNavError);
-        window?.removeEventListener?.('popstate', onPopState);
+        window?.removeEventListener?.('popstate', onPopState, true);
+        window?.removeEventListener?.('pagehide', clearTraverseBar);
         window?.removeEventListener?.('pageshow', onPageShow);
         for (const type of ['wheel', 'touchmove', 'keydown']) window?.removeEventListener?.(type, onUserInput, { capture: true });
         window?.removeEventListener?.('scroll', onUserScroll, { capture: true });
@@ -490,7 +501,7 @@
         document?.removeEventListener?.('reddit:route', onRedditRoute);
       }
     } catch {}
-    finishTraverseBar();
+    clearTraverseBar();
     teardownRootObserverIfIdle();
   }
 

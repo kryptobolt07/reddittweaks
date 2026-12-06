@@ -2,6 +2,10 @@
 
 Applies to every feature that injects UI or data into Reddit's pages. Written 2026-11-12 from the bugs we actually shipped and fixed; performance and memory rules added later. A feature isn't done when it looks right in a settled screenshot. It's done when it behaves correctly **through** every transition below, with no flash, blank, jump, duplicate request or lost state.
 
+**Back/Forward loading bar (2026-12-06).** Start at `navigate` for a path or query traversal, or at the first available history event (capture-phase `popstate` on older Firefox). Duplicate signals for the same destination share one bar. The bar stays visible for at least 100 ms and finishes when native content replaces the outgoing surface or an intercepted traversal settles. While Reddit handles `popstate` itself, an immediate browser success or a late update to the outgoing page leaves the bar active. The six-second fallback bounds a stalled route. A new traversal restarts the animation. Navigation errors, disabling the setting and leaving the document remove it and clear its timers. Without the Navigation API, a full-document traversal is subject to the browser's own progress UI.
+
+In the delayed same-document fixture, 0.71.0 and 0.72.1 began fading at about 60–75 ms after a change in the outgoing page. The updated bar was visible by 15 ms in Firefox 161 and phone-width Chromium. It held until the destination arrived about 520 ms later. Firefox was exercised both with the Navigation API and with it disabled in the fixture. Signed-in Chromium Back began showing the bar before the new feed on desktop and with the phone viewport and user agent.
+
 Each feature spec lists which transitions apply (T…) and adds its own. The verify-loop's standing check S9 means: every applicable T-row has a `probe-timeline` run, native vs ours, with the expected sequence written down **before** the run.
 
 ## 1. How Reddit behaves (facts we must design around)

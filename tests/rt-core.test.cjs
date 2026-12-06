@@ -246,8 +246,8 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
   assert.equal(D.querySelector('[data-rt-sheet="rt-test"]'), null);
 });
 
-test('RTCore shows native-style top orange loading bar on Back/Forward traverse and finishes on settles', async t => {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.reddit.com/r/pics/comments/abc12/post/', runScripts: 'outside-only' });
+test('RTCore starts the Back/Forward bar before commit and keeps it through the native swap', async t => {
+  const dom = new JSDOM('<!doctype html><main><shreddit-comment-tree></shreddit-comment-tree></main>', { url: 'https://www.reddit.com/r/pics/comments/abc12/post/', runScripts: 'outside-only' });
   const W = dom.window;
   t.after(() => W.close());
   const navBus = new W.EventTarget();
@@ -257,38 +257,77 @@ test('RTCore shows native-style top orange loading bar on Back/Forward traverse 
   const seen = [];
   const off = W.RTCore.routes.subscribe(info => seen.push(info.navType));
 
-  // Simulate Back/Forward traverse to a different path
-  W.history.pushState({}, '', '/r/pics/');
-  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  const start = new W.Event('navigate');
+  start.navigationType = 'traverse';
+  start.destination = { url: 'https://www.reddit.com/r/pics/' };
+  navBus.dispatchEvent(start);
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
-  assert.ok(bar, 'traverse popstate mounts top orange progress bar');
+  assert.ok(bar, 'the bar is present before the destination commits');
+  assert.match(W.location.pathname, /comments/);
+
+  W.history.pushState({}, '', '/r/pics/');
+  const commit = new W.Event('currententrychange');
+  commit.navigationType = 'traverse';
+  navBus.dispatchEvent(commit);
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), bar, 'commit and popstate share the same bar');
   assert.equal(bar.classList.contains('is-finishing'), false);
 
   // A success in the same moment as the start (Firefox: nobody took the navigation over) is no end: the bar must be seen.
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(bar.classList.contains('is-finishing'), false);
   assert.ok(seen.includes('settled'));
-  // The new page's content ends it.
-  W.document.body.append(W.document.createElement('shreddit-feed'));
+  const main = W.document.querySelector('main');
+  main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
   await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(bar.classList.contains('is-finishing'), false, 'changes in the outgoing tree do not settle the navigation');
+  main.replaceChildren(W.document.createElement('shreddit-feed'));
+  await new Promise(resolve => setTimeout(resolve, 110));
   assert.equal(bar.classList.contains('is-finishing'), true);
-  // A later success ends it too (Chrome: Reddit's router took the navigation over and finished).
+  // An intercepted navigation can report completion without replacing the native container.
   bar.remove();
   W.history.pushState({}, '', '/r/pics/new/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const next = W.document.querySelector('[data-rt-ui="nav-progress"]');
   await new Promise(resolve => setTimeout(resolve, 120));
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(next.classList.contains('is-finishing'), false, 'an unrelated history success does not finish a fallback bar');
+  navBus.transition = { navigationType: 'traverse' };
+  navBus.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(next.classList.contains('is-finishing'), true);
   next.remove();
 
-  // Turning backForwardLoadingBar off suppresses the traverse bar completely
-  bar.remove();
+  // Turning backForwardLoadingBar off suppresses the traverse bar completely.
   W.localStorage.setItem(W.RTCore.BOOT_KEY, JSON.stringify({ backForwardLoadingBar: false }));
   W.history.pushState({}, '', '/r/pics/comments/def34/post2/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), null);
 
+  off();
+});
+
+test('RTCore starts the Firefox popstate fallback before Reddit handles Back and clears it on pagehide', t => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+  const W = dom.window;
+  t.after(() => W.close());
+  W.eval(coreSource);
+  const off = W.RTCore.routes.subscribe(() => {});
+  const bar = () => W.document.querySelector('[data-rt-ui="nav-progress"]');
+  const observed = [];
+  W.addEventListener('popstate', () => observed.push(bar()));
+  W.history.pushState({}, '', '/r/pics/#comments');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  W.history.pushState({}, '', '/r/pics/new/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  W.history.pushState({}, '', '/r/pics/top/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  assert.equal(observed[0], null, 'hash-only changes are ignored');
+  assert.ok(observed[1]);
+  assert.ok(observed[2]);
+  assert.notEqual(observed[1], observed[2], 'rapid traversals get a new animation');
+  assert.equal(W.document.querySelectorAll('[data-rt-ui="nav-progress"]').length, 1);
+  W.dispatchEvent(new W.PageTransitionEvent('pagehide', { persisted: true }));
+  assert.equal(bar(), null);
   off();
 });
 
