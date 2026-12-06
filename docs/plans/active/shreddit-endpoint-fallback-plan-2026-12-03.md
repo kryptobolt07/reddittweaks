@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
-- **Status:** `in-progress` (subreddit archive and raffle account reads migrated)
-- **Progress:** `2 / 11` items complete
+- **Status:** `in-progress` (identity, subreddit archive and raffle account reads migrated)
+- **Progress:** `3 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -58,14 +58,12 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 
 ### Wave 1 — Shared Infrastructure & Already-Broken / High-Impact Parity Fixes
 
-- [ ] **S01 `[HIGH]` — Shared `shredditGql()` helper + sticky `403`/`410` transport latches + `Identity` fallback for `/api/me.json`**
-  - **Files:** `extension/post-page-bridge.js` (`signedInUsername:2376`, `redactIdentity:2757`), `extension/account-switcher.js` (`readAccount:113-141`).
-  - **Changes:**
-    - Add `readCsrfToken()` and `shredditGql(operation, variables, signal)` in `post-page-bridge.js`.
-    - Update `signedInUsername()` to try: `RTNativeRemoval.identity(document)` → `shredditGql('Identity')` → `/user/me/` redirect → `/api/me.json` (last resort).
-    - Update `account-switcher.js` `readAccount(owner)` to try: DOM / `user-drawer-menu` partial → `POST /svc/shreddit/graphql` (`Identity`, verifying `id === owner`) → `/api/me.json`.
-    - Update `redactIdentity()` so if `/api/me.json` returns `403`/`410` (or lacks `modhash`), it resolves `{ username, canWrite: Boolean(csrf), transport: 'shreddit-gql' }` via `Identity` + `csrf_token` cookie.
-  - **Efficiency:** 1 tiny ~200 B POST only when DOM identity is missing; cached per session/owner.
+- [x] **S01** Shared Shreddit GraphQL transport and signed-in identity without `/api/me.json`.
+  - `shredditGraphql(operation, variables, signal)` and `redditRateLimited(response)` in `post-page-bridge.js` read the `csrf_token` cookie per call, post same-origin with `redirect: 'error'`, and share the bridge's Retry-After cooldown.
+  - `shredditIdentity()` returns nothing on a signed-out page. Otherwise it tries the page's own identity (`RTNativeRemoval.identity`), then `Identity` (its `t2_` ID must equal `shreddit-app[logged-in-user-id]`), then the `/user/me/` redirect target. `signedInUsername()` (own lists, raffles) uses it, and `/api/me.json` is no longer read there.
+  - `account-switcher.js` `readAccount()` uses the account menu partial, then `Identity` with the same ID check. Its `/api/me.json` read is gone.
+  - `redactIdentity()` still reads `/api/me.json` for the modhash until the redaction writes move (S11).
+  - *Verified 2026-12-06:* unit fixtures for signed-out pages, Identity for another ID, nameless Identity with and without a `/user/me/` redirect, and the switcher's ID check. The Identity response shape matches the 2026-12-03 live capture (`run6.json`).
 
 - [ ] **S02 `[HIGH]` — Fix `action: 'info'` (already returning `403` live) with `/svc/shreddit/comment/t1_<id>` & `/svc/shreddit/partial-feed-post/t3_<id>`**
   - **Files:** `extension/post-page-bridge.js` (`read:2905,2922-2927`), `extension/post-discovery.js` (`enrichReplyContexts:3982,3984`, post recovery `4057`).

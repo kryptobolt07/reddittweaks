@@ -1088,6 +1088,35 @@ test('switching sends the current account; Browse signed out, Add account and ex
   await flush();
   assert.equal(sent.length, before, 'the current account does nothing');
 });
+test('Add account never saves a name Reddit’s Identity reports for a different account', async (t) => {
+  const dom = new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>', {
+      url: 'https://www.reddit.com/',
+      runScripts: 'outside-only'
+    }),
+    W = dom.window,
+    sent = [];
+  t.after(() => W.close());
+  W.__rtAccountSwitcherTest = true;
+  W.document.cookie = 'csrf_token=synthetic';
+  W.fetch = async () => ({
+    ok: true,
+    json: async () => ({ data: { identity: { redditor: { id: 't2_alice', name: 'alice' } } } })
+  });
+  W.eval(withRuntime(read('account-switcher.js')));
+  const s = new W.RTAccountSwitcher.Switcher({
+    send: async (m) => {
+      sent.push(JSON.parse(JSON.stringify(m)));
+      return m.action === 'remember' ? { ok: true, save: true } : { ok: true };
+    }
+  });
+  await s.ready;
+  await flush();
+  s.destroy();
+  assert.equal(
+    sent.some((m) => m.action === 'save-current'),
+    false
+  );
+});
 test('after signing in through Add account the page saves the new account under its own name', async (t) => {
   const dom = new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>', {
       url: 'https://www.reddit.com/',
@@ -1097,12 +1126,23 @@ test('after signing in through Add account the page saves the new account under 
     sent = [];
   t.after(() => W.close());
   W.__rtAccountSwitcherTest = true;
-  W.fetch = async (url) => {
-    assert.equal(url, '/api/me.json');
+  W.document.cookie = 'csrf_token=synthetic%2Btoken';
+  W.fetch = async (url, options) => {
+    assert.equal(url, 'https://www.reddit.com/svc/shreddit/graphql');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), {
+      operation: 'Identity',
+      variables: {},
+      csrf_token: 'synthetic+token'
+    });
     return {
       ok: true,
       json: async () => ({
-        data: { id: 'bob', name: 'bob', icon_img: 'https://styles.redditmedia.com/b.png?x=1' }
+        data: {
+          identity: {
+            redditor: { id: 't2_bob', name: 'bob', icon: { url: 'https://styles.redditmedia.com/b.png?x=1' } }
+          }
+        }
       })
     };
   };

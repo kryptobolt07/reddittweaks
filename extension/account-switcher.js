@@ -284,15 +284,37 @@
             }
           }
         } catch {}
+      // Shreddit's Identity operation (S01), with the csrf_token cookie the way Reddit's own client sends it.
       try {
-        const response = await get('/api/me.json', { Accept: 'application/json' });
-        if (!response) return;
-        const me = (await response.json())?.data;
-        if ('t2_' + String(me?.id || '').toLowerCase() === owner && /^[\w-]{3,20}$/.test(me?.name || ''))
-          return {
-            username: me.name,
-            avatar: String(me.icon_img || '').startsWith('https://') ? me.icon_img : ''
-          };
+        const csrf = decodeURIComponent(/(?:^|;\s*)csrf_token=([^;]+)/.exec(document.cookie)?.[1] || '');
+        if (!csrf) return;
+        for (const fn of fetchers) {
+          let me;
+          try {
+            const response = await fn(new URL('/svc/shreddit/graphql', location.origin).href, {
+              method: 'POST',
+              credentials: 'include',
+              cache: 'no-store',
+              redirect: 'error',
+              headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+              body: JSON.stringify({ operation: 'Identity', variables: {}, csrf_token: csrf })
+            });
+            if (!response?.ok) continue;
+            me = (await response.json())?.data?.identity?.redditor;
+          } catch {
+            continue;
+          }
+          if (
+            String(me?.id || '').toLowerCase() === owner &&
+            /^[\w-]{3,20}$/.test(me?.name || '') &&
+            signedIn() === owner
+          )
+            return {
+              username: me.name,
+              avatar: String(me.icon?.url || '').startsWith('https://') ? me.icon.url : ''
+            };
+          return;
+        }
       } catch {}
     }
     async saveNew(owner, account = this.nativeAccount(owner)) {

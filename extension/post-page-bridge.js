@@ -5208,31 +5208,58 @@
       throw Error('Invalid own-list request.');
     return context;
   }
-  async function signedInUsername(signal) {
+  // The signed-in account without /api/me.json (docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md S01):
+  // the page's own markup, then Shreddit's Identity operation, then where Reddit redirects /user/me/.
+  async function shredditIdentity(signal) {
+    const app = document.querySelector('shreddit-app'),
+      owner =
+        app?.getAttribute('user-logged-in') === 'true'
+          ? String(app.getAttribute('logged-in-user-id') || '').toLowerCase()
+          : '';
+    if (app && !owner) return null;
     const native = globalThis.RTNativeRemoval?.identity(document);
-    if (native) return native.username;
-    const response = await fetch(new URL('/api/me.json', location.origin).href, {
-      method: 'GET',
-      credentials: 'include',
+    if (native) return { username: native.username, owner: native.owner };
+    if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
+    const response = await shredditGraphql('Identity', {}, signal);
+    if (response) {
+      if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
+      if (response.ok) {
+        let redditor;
+        try {
+          redditor = JSON.parse(await boundedText(response, 64000))?.data?.identity?.redditor;
+        } catch {}
+        const id = typeof redditor?.id === 'string' ? redditor.id.toLowerCase() : '';
+        if (M.validateUsername(redditor?.name) && /^t2_[a-z0-9]{1,13}$/.test(id) && (!owner || id === owner))
+          return { username: redditor.name, owner: id };
+        if (id && owner && id !== owner) return null;
+      }
+    }
+    if (signal.aborted) throw Error('Post request cancelled.');
+    // Last resort, one HTML request: Reddit redirects /user/me/ to the signed-in profile.
+    const me = await fetch(new URL('/user/me/', location.origin).href, {
+      credentials: 'same-origin',
       cache: 'no-store',
-      redirect: 'error',
-      headers: { Accept: 'application/json' },
+      redirect: 'follow',
+      headers: { Accept: 'text/html' },
       signal
     });
-    if (!response.ok)
-      throw Error(
-        response.status === 401 || response.status === 403
-          ? 'Sign in to Reddit to search your lists.'
-          : 'Reddit could not verify your signed-in account (HTTP ' + response.status + ').'
-      );
-    let data;
+    me.body?.cancel?.().catch?.(() => {});
+    if (redditRateLimited(me)) throw Error('Reddit rate limit reached. Try again later.');
+    let url;
     try {
-      data = JSON.parse(await boundedText(response));
+      url = new URL(me.url);
     } catch {
-      throw Error('Reddit could not verify your signed-in account.');
+      return null;
     }
-    if (!M.validateUsername(data?.data?.name)) throw Error('Sign in to Reddit to search your lists.');
-    return data.data.name;
+    const name = /^\/user\/([\w-]{1,20})\/?$/.exec(url.pathname)?.[1];
+    if (!me.ok || url.origin !== location.origin || !M.validateUsername(name) || /^me$/i.test(name))
+      return null;
+    return { username: name, owner };
+  }
+  async function signedInUsername(signal) {
+    const identity = await shredditIdentity(signal);
+    if (!identity) throw Error('Sign in to Reddit to search your lists.');
+    return identity.username;
   }
   const communitySuggestions = new Map();
   function safeSuggestionIcon(raw) {

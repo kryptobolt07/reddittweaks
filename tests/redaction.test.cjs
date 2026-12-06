@@ -198,12 +198,13 @@ test('three failures in a row stop the run; Stop ends it after the current reque
 });
 
 // --- Bridge
-function bridge(t, { fetcher, html = '<body></body>', url = 'https://www.reddit.com/' } = {}) {
+function bridge(t, { fetcher, html = '<body></body>', url = 'https://www.reddit.com/', cookie = '' } = {}) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only' }),
     W = dom.window,
     calls = [];
   t.after(() => W.close());
   W.AbortController = AbortController;
+  if (cookie) W.document.cookie = cookie;
   W.fetch = async (href, options) => {
     const u = new URL(href);
     calls.push({ url: u, options });
@@ -1152,9 +1153,10 @@ test('community suggestions use authored profile activity and native typeahead, 
   const b = bridge(t, {
     url: 'https://www.reddit.com/user/Example/comments/',
     html: nativeComments([{ id: 'own' }, { id: 'other', author: 'Other' }]),
+    cookie: 'csrf_token=synthetic',
     fetcher: (u) =>
-      u.pathname === '/api/me.json'
-        ? { body: { data: { name: account, modhash: 'NOT-FOR-CALLERS' } } }
+      u.pathname === '/svc/shreddit/graphql'
+        ? { body: { data: { identity: { redditor: { name: account, id: 't2_' + account.toLowerCase() } } } } }
         : u.pathname === '/svc/shreddit/search-typeahead'
           ? {
               text: '<a href="/r/Laptops/">Laptops</a><a href="https://evil.test/r/Evil/">ignore</a><a href="/r/Laptops/comments/x/">ignore</a>'

@@ -15,13 +15,24 @@ const listing = (children, after = null) => ({ kind: 'Listing', data: { children
 const json = (value) => JSON.stringify(value);
 function setup(
   t,
-  { url = 'https://www.reddit.com/user/Example/search/?rt_list=saved', username = 'Example', fetcher } = {}
+  {
+    url = 'https://www.reddit.com/user/Example/search/?rt_list=saved',
+    username = 'Example',
+    fetcher,
+    signedIn = true
+  } = {}
 ) {
-  const dom = new JSDOM('<body></body>', { url, runScripts: 'outside-only' }),
+  const dom = new JSDOM(
+      signedIn
+        ? '<body><shreddit-app user-logged-in="true" logged-in-user-id="t2_example"></shreddit-app></body>'
+        : '<body><shreddit-app user-logged-in="false"></shreddit-app></body>',
+      { url, runScripts: 'outside-only' }
+    ),
     W = dom.window,
     calls = [];
   t.after(() => W.close());
   W.AbortController = AbortController;
+  W.document.cookie = 'csrf_token=synthetic';
   W.fetch = async (url, options) => {
     calls.push({ url: new URL(url), options });
     const response = {
@@ -29,8 +40,8 @@ function setup(
       status: 200,
       headers: new Headers(),
       text: async () =>
-        new URL(url).pathname === '/api/me.json'
-          ? json({ data: { name: username } })
+        new URL(url).pathname === '/svc/shreddit/graphql'
+          ? json({ data: { identity: { redditor: { name: username, id: 't2_example' } } } })
           : json(listing([{ kind: 't3', data: post }]))
     };
     return fetcher ? fetcher(new URL(url), options, response) : response;
@@ -65,13 +76,14 @@ for (const list of ['saved', 'hidden', 'upvoted', 'downvoted'])
       assert.equal(result.incomplete, true);
       assert.deepEqual(
         s.calls.map((c) => c.url.pathname),
-        ['/api/me.json', '/user/Example/' + list + '.json']
+        ['/svc/shreddit/graphql', '/user/Example/' + list + '.json']
       );
+      assert.equal(JSON.parse(s.calls[0].options.body).operation, 'Identity');
       const url = s.calls[1].url;
       assert.equal(url.searchParams.get('limit'), '100');
       assert.equal(url.searchParams.get('raw_json'), '1');
       assert.equal(url.searchParams.get('after'), 't3_cursor');
-      for (const call of s.calls) {
+      for (const call of s.calls.slice(1)) {
         assert.equal(call.url.origin, 'https://www.reddit.com');
         assert.equal(call.options.method, 'GET');
         assert.equal(call.options.credentials, 'include');
@@ -93,7 +105,7 @@ test('Saved bridge normalizes comments and preserves Reddit order without an aut
   };
   const s = setup(t, {
     fetcher: async (url, options, response) =>
-      url.pathname === '/api/me.json'
+      url.pathname === '/svc/shreddit/graphql'
         ? response
         : {
             ...response,
@@ -164,7 +176,7 @@ for (const status of [401, 403, 500])
   test('own-list HTTP ' + status + ' errors explicitly report incomplete access', async (t) => {
     const s = setup(t, {
       fetcher: (url, options, response) =>
-        url.pathname === '/api/me.json' ? response : { ...response, ok: false, status }
+        url.pathname === '/svc/shreddit/graphql' ? response : { ...response, ok: false, status }
     });
     const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
     assert.equal(result.ok, false);
@@ -172,11 +184,45 @@ for (const status of [401, 403, 500])
     assert.equal(result.posts, undefined);
   });
 test('signed out and network failures do not become empty successful listings', async (t) => {
-  const out = setup(t, { username: null });
+  const out = setup(t, { signedIn: false });
   const result = await out.send({ action: 'own-list', username: 'Example', list: 'saved' });
   assert.equal(result.ok, false);
   assert.match(result.error, /Sign in/);
-  assert.equal(out.calls.length, 1);
+  assert.equal(out.calls.length, 0, 'a signed-out page asks Reddit nothing');
+  // Identity without a name falls back to where Reddit redirects /user/me/; a signed-out redirect is not an account.
+  const nameless = setup(t, {
+    username: null,
+    fetcher: (url, options, response) =>
+      url.pathname === '/user/me/' ? { ...response, url: 'https://www.reddit.com/login/' } : response
+  });
+  const unnamed = await nameless.send({ action: 'own-list', username: 'Example', list: 'saved' });
+  assert.equal(unnamed.ok, false);
+  assert.match(unnamed.error, /Sign in/);
+  assert.deepEqual(
+    nameless.calls.map((c) => c.url.pathname),
+    ['/svc/shreddit/graphql', '/user/me/']
+  );
+  const redirected = setup(t, {
+    username: null,
+    fetcher: (url, options, response) =>
+      url.pathname === '/user/me/' ? { ...response, url: 'https://www.reddit.com/user/Example/' } : response
+  });
+  assert.equal(
+    (await redirected.send({ action: 'own-list-identity', username: 'Example' })).username,
+    'Example'
+  );
+  const other = setup(t, {
+    fetcher: (url, options, response) =>
+      url.pathname === '/svc/shreddit/graphql'
+        ? {
+            ...response,
+            text: async () => json({ data: { identity: { redditor: { name: 'Other', id: 't2_other' } } } })
+          }
+        : response
+  });
+  const mismatch = await other.send({ action: 'own-list-identity', username: 'Example' });
+  assert.equal(mismatch.ok, false, 'an Identity answer for another account ID is never used');
+  assert.equal(other.calls.length, 1);
   const network = setup(t, {
     fetcher: () => {
       throw Error('Synthetic network failure');
@@ -198,7 +244,7 @@ for (const data of [
     async (t) => {
       const s = setup(t, {
         fetcher: (url, options, response) =>
-          url.pathname === '/api/me.json' ? response : { ...response, text: async () => json(data) }
+          url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => json(data) }
       });
       const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
       assert.equal(result.ok, false);
@@ -210,7 +256,7 @@ test('History fetches HTML once and returns only normalized posts, never HTML/sc
     '<main><shreddit-post id="t3_synthetic" author="Writer" subreddit-name="Alpha" post-title="Synthetic History" created-timestamp="2023-11-14T22:13:20.000Z" post-type="image" content-href="https://example.test/synthetic.jpg" permalink="/r/Alpha/comments/synthetic/test/" nsfw="false" spoiler="false" score="3" comment-count="2"><span slot="text-body">Synthetic body</span><span slot="post-flair">News</span></shreddit-post></main><script>privateState="synthetic-secret"</script>';
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/api/me.json' ? response : { ...response, text: async () => html }
+      url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => html }
   });
   const result = await s.send({ action: 'own-list', username: 'Example', list: 'history' });
   assert.equal(result.ok, true);
@@ -233,7 +279,7 @@ for (const html of [
   test('History markup failure never becomes an empty complete result', async (t) => {
     const s = setup(t, {
       fetcher: (url, options, response) =>
-        url.pathname === '/api/me.json' ? response : { ...response, text: async () => html }
+        url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => html }
     });
     const result = await s.send({ action: 'own-list', username: 'Example', list: 'history' });
     assert.equal(result.ok, false);
@@ -242,7 +288,7 @@ for (const html of [
 test('History accepts an explicitly empty native feed', async (t) => {
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/api/me.json'
+      url.pathname === '/svc/shreddit/graphql'
         ? response
         : { ...response, text: async () => '<main><div id="empty-feed-content"></div></main>' }
   });
@@ -256,7 +302,7 @@ test('bridge cancellation aborts the authenticated fetch and rejects the respons
   const pending = new Promise((resolve) => (started = resolve));
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/api/me.json'
+      url.pathname === '/svc/shreddit/graphql'
         ? response
         : new Promise((resolve, reject) => {
             started(options.signal);
@@ -281,7 +327,7 @@ test('changing the list scope during a read rejects even on the same search path
   const pending = new Promise((resolve) => (release = resolve));
   const s = setup(t, {
     fetcher: async (url, options, response) => {
-      if (url.pathname !== '/api/me.json') await pending;
+      if (url.pathname !== '/svc/shreddit/graphql') await pending;
       return response;
     }
   });
