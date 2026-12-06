@@ -889,7 +889,7 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
     saSrc,
     /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
   );
-  const lsfSrc = fs.readFileSync(join(__dirname, '../src/feeds/live-subreddit-filters.js'), 'utf8');
+  const lsfSrc = fs.readFileSync(join(__dirname, '../src/feeds/live-filters/helpers.ts'), 'utf8');
   assert.ok(lsfSrc.includes("'data-rt-visual-active'") && lsfSrc.includes('[data-rt-ui="visual-search"]'));
 });
 
