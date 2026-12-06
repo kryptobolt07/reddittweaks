@@ -1,3 +1,11 @@
+# 0.72.1 preview
+
+- **Profile search uses less memory.** Search rows keep the facts used by filters and status labels. The temporary Reddit card that supplied them is released.
+- **Profile feeds do less background work.** They schedule up to 64 card loads at a time and pick up the rest as slots open. Unshown cards use fewer elements. Leaving a profile clears queued work while preserving cards and scroll position for Back.
+- **History and Removed transitions.** If Reddit never replaces the page, the selected tab now opens when the wait expires, even when the browser wakes the timer early.
+- **Patch increment.** Improves retention and existing profile transitions. Reddit’s own scrolling and feed retention still apply.
+- **Verification.** All 2,948 tests passed and Chromium and Firefox packages matched the source and unpacked files. Firefox lint passed. In a 250-row profile search fixture, the same 130 rows matched the filters and the result surface went from 17,500 elements to 6,250. A signed-in desktop profile restored the first post link on Back. Renderer memory on a deeply scrolled Reddit feed remains unmeasured for this build.
+
 # 0.72.0 preview
 
 - **Removed opens from saved results.** The profile tab shows what the extension already checked and runs a small check of your newest activity. Each check shows its age. Stale cards can be rechecked as you scroll. If an item is approved, the card says so until you leave. **Check everything** starts a paced profile walk when you want one.
