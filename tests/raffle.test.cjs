@@ -698,6 +698,33 @@ test('from any page, comments past the JSON are read with Reddit’s own client 
   assert.equal(s.status(), '4 people can win');
   assert.equal(s.q('.rt-raffle-ack').hidden, true);
 });
+test('a thread read that carries the first comments page continues from its loaders without reading page one again', async (t) => {
+  const L = (n, top = true) => ({
+    src: '/svc/shreddit/more-comments/r/Alpha/t3_post1?top-level=' + (top ? 1 : 0) + '&n=' + n,
+    cursor: 'c' + n,
+    topLevel: top
+  });
+  const s = await ui(t, {
+    thread: () => ({
+      post: { author: 'Owner', subreddit: 'Alpha', numComments: 3 },
+      entries: [comment('a1', 'Alice'), comment('b1', 'Bob')],
+      loaders: [L(1), L(9, false)],
+      missingTopLevel: ['comments'],
+      missingReplies: 1
+    }),
+    tree: () => ({ entries: [comment('c1', 'Carol')], loaders: [] })
+  });
+  await s.open();
+  await loadPrivate(s);
+  const trees = s.calls.filter((c) => c.action === 'raffle-tree');
+  assert.deepEqual(
+    trees.map((c) => c.loader?.cursor ?? null),
+    ['c1'],
+    'only the next top-level page is read; reply loaders are skipped in top-level mode'
+  );
+  s.mode('private');
+  assert.equal(s.status(), '3 people can win');
+});
 test('“more replies” threads are followed only when replies count as entries', async (t) => {
   const L = (n, top) => ({
     src: '/svc/shreddit/more-comments/r/Alpha/t3_post1?x=' + n,
@@ -1025,58 +1052,61 @@ function bridge(t, { url = 'https://www.reddit.com/r/Alpha/', body, html, cookie
     });
   return { calls, send, window: W };
 }
-test('bridge reads the thread JSON with the session and lists top-level IDs Reddit didn’t return', async (t) => {
+const raffleRow = (id, author, depth, body, extra = '') =>
+  `<shreddit-comment thingid="t1_${id}" author="${author}" depth="${depth}" postid="t3_post1" created="2026-11-13T18:00:00.000000+0000" permalink="/r/Alpha/comments/post1/x/${id}/" score="5" ${extra}><div slot="comment" id="t1_${id}-post-rtjson-content"><p>${body}</p></div></shreddit-comment>`;
+const rafflePost = (id = 'post1', sub = 'Alpha') =>
+  `<shreddit-post id="t3_${id}" author="Owner" post-title="Giveaway" subreddit-name="${sub}" comment-count="9" permalink="/r/${sub}/comments/${id}/giveaway/" created-timestamp="2026-11-13T17:00:00.000000+0000"></shreddit-post>`;
+test('bridge reads the thread from the post partial and the first comments page, handing back its loaders', async (t) => {
+  const loader = (q, cursor) =>
+    `<faceplate-partial src="/svc/shreddit/more-comments/r/Alpha/t3_post1?${q}" method="post"><input type="hidden" name="cursor" value="${cursor}"></faceplate-partial>`;
   const b = bridge(t, {
-    body: () => [
-      {
-        data: {
-          children: [
-            {
-              kind: 't3',
-              data: { id: 'post1', author: 'Owner', title: 'Giveaway', subreddit: 'Alpha', num_comments: 9 }
-            }
-          ]
-        }
-      },
-      {
-        data: {
-          children: [
-            {
-              kind: 't1',
-              data: {
-                ...comment('a1', 'Alice'),
-                replies: {
-                  data: {
-                    children: [
-                      { kind: 't1', data: comment('r1', 'Rae', { parent_id: 't1_a1' }) },
-                      { kind: 'more', data: { parent_id: 't1_a1', children: ['r2'], count: 4 } }
-                    ]
-                  }
-                }
-              }
-            },
-            { kind: 'more', data: { parent_id: 't3_post1', children: ['c1', 'c2'], count: 7 } }
-          ]
-        }
-      }
-    ]
+    body: (u) =>
+      u.pathname === '/svc/shreddit/partial-feed-post/t3_post1'
+        ? { text: rafflePost() }
+        : {
+            text:
+              raffleRow('a1', 'Alice', 0, 'Hello') +
+              raffleRow('r1', 'Rae', 1, 'A reply', 'parentid="t1_a1"') +
+              loader('top-level=1&amp;commentPositionOffset=7', 'CUR1') +
+              loader('startingDepth=1&amp;commentParentPositions=3', 'CUR9')
+          }
   });
   const r = await b.send({ action: 'raffle-thread', postId: 'post1', topLevelOnly: false });
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(
-    r.entries.map((e) => e.id),
-    ['a1', 'r1']
+    r.entries.map((e) => [e.id, e.parent_id]),
+    [
+      ['a1', 't3_post1'],
+      ['r1', 't1_a1']
+    ]
   );
-  assert.deepEqual(r.missingTopLevel, ['c1', 'c2']);
-  assert.equal(r.missingReplies, 4);
-  assert.equal(r.post.subreddit, 'Alpha');
-  const u = b.calls[0].url;
-  assert.equal(u.pathname, '/comments/post1.json');
-  assert.equal(u.searchParams.get('limit'), '500');
-  assert.equal(u.searchParams.get('depth'), null);
-  assert.equal(b.calls[0].options.credentials, 'include');
-  await b.send({ action: 'raffle-thread', postId: 'post1' });
-  assert.equal(b.calls[1].url.searchParams.get('depth'), '1');
+  assert.deepEqual(r.post, {
+    id: 'post1',
+    author: 'Owner',
+    title: 'Giveaway',
+    subreddit: 'Alpha',
+    numComments: 9,
+    permalink: '/r/Alpha/comments/post1/giveaway/'
+  });
+  assert.deepEqual(r.missingTopLevel, ['comments']);
+  assert.equal(r.missingReplies, 1);
+  assert.deepEqual(
+    r.loaders.map((l) => [l.cursor, l.topLevel]),
+    [
+      ['CUR1', true],
+      ['CUR9', false]
+    ]
+  );
+  assert.deepEqual(
+    b.calls.map((c) => c.url.pathname),
+    ['/svc/shreddit/partial-feed-post/t3_post1', '/svc/shreddit/comments/r/Alpha/post1']
+  );
+  assert.ok(b.calls.every((c) => c.options.credentials === 'include' && c.options.method === 'GET'));
+  assert.ok(!b.calls.some((c) => c.url.pathname.endsWith('.json')), 'no legacy thread JSON');
+  const other = bridge(t, { body: () => ({ text: rafflePost('other') }) });
+  assert.match((await other.send({ action: 'raffle-thread', postId: 'post1' })).error, /unexpected post/);
+  const refused = bridge(t, { body: () => ({ status: 403 }) });
+  assert.match((await refused.send({ action: 'raffle-thread', postId: 'post1' })).error, /HTTP 403/);
 });
 test('bridge raffle-tree makes Reddit’s own client requests and reads comments inside templates', async (t) => {
   const row = (id, author, depth, body) =>
@@ -2038,17 +2068,19 @@ test('public results enrich only winning comments without scanning entrants', as
   assert.equal(s.r.dialog.entries.size, 0);
   assert.match(s.q('.rt-raffle-excerpt').textContent, /First line/);
 });
-test('winner comments are read from each comment’s permalink JSON (Reddit now refuses /api/info.json), read-only, own post only', async (t) => {
-  const thread = (id, data) => [
-    { kind: 'Listing', data: { children: [{ kind: 't3', data: { id: 'post1' } }] } },
-    { kind: 'Listing', data: { children: data ? [{ kind: 't1', data }] : [] } }
-  ];
+test('winner comments are read from each comment’s Shreddit partial, read-only, own post only', async (t) => {
   const b = bridge(t, {
     body: (u) => {
-      const id = u.pathname.split('/')[4].replace(/\.json$/, '');
+      const id = u.pathname.split('/').pop().replace(/^t1_/, '');
       if (id === 'gone') return { status: 404 };
-      if (id === 'b1') return thread(id, comment('b1', 'Bob', { link_id: 't3_other' }));
-      return thread(id, comment(id, 'Winner ' + id, { link_id: 't3_post1' }));
+      if (id === 'b1')
+        return { text: raffleRow('b1', 'Bob', 0, 'Elsewhere').replace('t3_post1', 't3_other') };
+      return {
+        text: raffleRow(id, 'Winner' + id, 1, 'Entry ' + id, 'parentid="t1_top"').replace(
+          '</shreddit-comment>',
+          raffleRow('nested', 'Nested', 2, 'Not this one') + '</shreddit-comment>'
+        )
+      };
     }
   });
   const result = await b.send({
@@ -2058,26 +2090,23 @@ test('winner comments are read from each comment’s permalink JSON (Reddit now 
   });
   assert.equal(result.ok, true, result.error);
   assert.deepEqual(
-    result.entries.map((e) => e.id).sort(),
-    ['a1', 'c1'],
+    result.entries.map((e) => [e.id, e.author, e.body, e.parent_id]).sort(),
+    [
+      ['a1', 'Winnera1', 'Entry a1', 't1_top'],
+      ['c1', 'Winnerc1', 'Entry c1', 't1_top']
+    ],
     'another post’s comment and a missing one are left out; the rest still load'
   );
   assert.ok(
     b.calls.every(
       (c) =>
-        c.url.pathname.startsWith('/comments/post1/_/') &&
-        c.url.pathname.endsWith('.json') &&
-        c.url.searchParams.get('depth') === '1' &&
-        c.url.searchParams.get('limit') === '1' &&
+        /^\/svc\/shreddit\/comment\/t1_[a-z0-9]+$/.test(c.url.pathname) &&
+        c.url.search === '' &&
         c.options.method === 'GET'
     )
   );
-  assert.equal(
-    b.calls.some((c) => c.url.pathname === '/api/info.json'),
-    false
-  );
   assert.deepEqual(
-    b.calls.map((c) => c.url.pathname.split('/')[4].replace(/\.json$/, '')).sort(),
+    b.calls.map((c) => c.url.pathname.split('_').pop()).sort(),
     ['a1', 'b1', 'c1', 'gone'],
     'one read per winner'
   );
@@ -2094,6 +2123,18 @@ test('winner comments are read from each comment’s permalink JSON (Reddit now 
     false,
     'every read failing reports an error'
   );
+  const limited = bridge(t, { body: () => ({ status: 429, headers: { 'Retry-After': '30' } }) });
+  await limited.send({
+    action: 'raffle-winner-comments',
+    postId: 'post1',
+    ids: ['a1', 'a2', 'a3', 'a4', 'a5']
+  });
+  assert.equal(limited.calls.length, 3, 'a rate limit stops the next group of reads');
+  assert.match(
+    (await limited.send({ action: 'raffle-winner-comments', postId: 'post1', ids: ['a1'] })).error,
+    /asked us to wait/
+  );
+  assert.equal(limited.calls.length, 3);
 });
 
 // --- 0.36: rules layout, user suggestions, winner facts, one results layout

@@ -1,7 +1,7 @@
 # Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)
 
 - **Status:** `in-progress` (identity, subreddit archive and raffle account reads migrated)
-- **Progress:** `4 / 11` items complete
+- **Progress:** `5 / 11` items complete
 - **Branch:** `chore/repo-overhaul`
 - **Last Updated:** `2026-12-06`
 - **Related Specs:** `docs/specs/subreddit-archive-spec.md`, `docs/specs/raffle-spec.md`, `docs/specs/redaction-spec.md`, `docs/specs/unmoderated-filter-spec.md`, `docs/specs/video-control-spec.md`, `docs/specs/visual-search-spec.md`, `docs/specs/account-switcher-spec.md`
@@ -94,11 +94,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 
 ### Wave 2 — Raffles & Subreddit Archive Primary Fallbacks
 
-- [ ] **S05 `[HIGH]` — Full Shreddit fallback for `raffleWinnerComments` + complete `raffleThread` post metadata**
-  - **Files:** `extension/post-page-bridge.js` (`raffleWinnerComments:2601-2615`, `raffleThread:2621-2638`), `extension/raffle-ui.js:435-443,516-521`.
-  - **Changes:**
-    - In `raffleWinnerComments`: on `403`/`410` (and latched for the session), fetch `GET /svc/shreddit/comment/t1_<id>` (3 concurrent), parsing `<shreddit-comment>` into exact `raffleEntry` fields (`id`, `author`, `created_utc` from `created`, `parent_id` from `parentid`, `body` from `.md`/`[slot="comment"]`, `permalink`, `removed_by_category`).
-    - In `raffleThread` fallback (`raffle-ui.js` / bridge): when `/comments/<postId>.json` returns `403`/`410`, fetch `GET /svc/shreddit/partial-feed-post/t3_<postId>` (1 request; backup `shredditGql('PostWithoutSubreddit', { id: 't3_' + postId })` if subreddit missing) to populate `post.{ id, author, title, subreddit, numComments, permalink }`, then stream comments via existing `raffle-tree` (`/svc/shreddit/comments/...` + `/svc/shreddit/more-comments/...`). Now works even if opened without DOM post metadata and preserves `excludeAuthor` + `numComments`!
+- [x] **S05** Raffle thread and winners' comments without `/comments/*.json`.
+  - `raffle-thread` reads the post's facts (author, title, community, comment count, permalink) from `/svc/shreddit/partial-feed-post/t3_<id>`, then the first page of Reddit's comments partial (`raffleTree`). It returns that page's entries and loaders, and the dialog continues the "more comments" chain from those loaders, so page one is read once. The legacy JSON is not used even as a first try, since a fallback would keep the allowlist entry alive.
+  - `raffle-winner-comments` reads each winner from `/svc/shreddit/comment/t1_<id>`, three at a time, keeping only that `<shreddit-comment>` (not nested replies) and only when its `postid` is the open post. HTTP 429 stops the remaining groups and starts the shared cooldown.
+  - Both share one comment parser (`raffleNodeEntry`) with `raffle-tree`, which now also keeps a reply's real `parentid`.
+  - *Verified 2026-12-06:* synthetic partial fixtures for post facts, a foreign post, refusal, first-page loaders, the dialog continuing from them, winners on other posts, nested replies, 404, 500 and 429.
 
 - [x] **S06** Replace subreddit archive search's legacy community probe.
   - Read an exact matching native guard in the current document without a request.

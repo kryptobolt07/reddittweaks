@@ -1132,10 +1132,9 @@
       return R.normalizeRules(raw);
     }
 
-    /* B3/B4: the thread JSON first (one request, up to 500 top-level comments). When Reddit has more, read them the
-       way Reddit's client does (raffle-tree: the comments partial, then its "more comments" chain) until the chain
-       ends, which is where a person scrolling reaches the bottom. The JSON's "more" placeholder lists replies too,
-       so it is only a signal that more exist, never the expected count (measured 2026-11-14). */
+    /* B3/B4: the thread read first (the post's facts and the first page of Reddit's comments partial). When Reddit
+       has more, follow the way Reddit's client does (raffle-tree: its "more comments" chain) until the chain ends,
+       which is where a person scrolling reaches the bottom. */
     async readEntries() {
       const state = this.dialog;
       if (!state) return;
@@ -1221,7 +1220,8 @@
             return needTop ? loaders.filter((l) => l.topLevel).pop() || null : null;
           };
           try {
-            let next = step(await tree(null));
+            // The thread read already holds the comments partial's first page; continue from its loaders.
+            let next = step(Array.isArray(thread.loaders) ? { loaders: thread.loaders } : await tree(null));
             if (!current()) return;
             pages++;
             while (next) {
@@ -1283,8 +1283,9 @@
         }
       }
     }
-    /* The thread JSON (one request), shared by user suggestions and the private draw: kept for two minutes, so
-       suggesting names and then drawing reads the thread once. A failed read is never kept. */
+    /* The thread read (the post partial and the comments partial's first page), shared by user suggestions and the
+       private draw: kept for two minutes, so suggesting names and then drawing reads it once. A failed read is never
+       kept. */
     thread(topLevelOnly) {
       const state = this.dialog;
       state.threads ||= new Map();
@@ -1302,7 +1303,7 @@
       state.threads.set(key, entry);
       return entry.pending;
     }
-    // Commenters to suggest for Exclude users: from the comments already read, else from the thread JSON.
+    // Commenters to suggest for Exclude users: from the comments already read, else from the thread read.
     commenters() {
       const state = this.dialog,
         rules = this.rules(),
@@ -1330,7 +1331,7 @@
         if (!person.avatar) person.avatar = state.pictures?.get(person.author.toLowerCase()) || '';
       return [...people.values()];
     }
-    /* Pictures for commenters the page hasn't drawn (the thread JSON has none): looked up only for rows that are shown,
+    /* Pictures for commenters the page hasn't drawn (rows the comments partial gave no picture): looked up only for rows that are shown,
        with the extension's cached avatar read, at most 60 per dialog and kept for the dialog. */
     loadPicture(name) {
       const state = this.dialog,
