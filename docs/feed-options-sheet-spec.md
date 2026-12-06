@@ -1,5 +1,9 @@
 # Feed options on phones
 
+Updated: 2026-12-06
+
+On desktop profiles, selecting Top inside Sort replaces that panel with a time-range panel populated by Reddit’s existing time links. Back and Escape return focus to Top in Sort. On phones, the sheet shows the same native time ranges in its existing drill-in.
+
 Profiles and subreddit feeds use a short first page with the current value of each option. Each row opens a page inside the same sheet. The title, close button and Back stay in the same header.
 
 ## Measured (live, read-only, phone view 390×844)

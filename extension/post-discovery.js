@@ -333,7 +333,9 @@
         globalThis.RTFeedSheet?.close();if(ownListCandidate())this.ownIdentityChecked=false;this.syncProfileNotice();
         const route=pageRoute();
         if(route?.key!==this.context?.key)this.profileScrollRestore?.abort();
-        if(event?.type==='popstate')this.profileReturnKey=route?.kind==='profile' && (this.blockedProfile || route.view!=='search' && this.parkedFor(route,true))?route.key:null;
+        if(event?.type==='popstate' || event?.navType==='traverse')this.profileReturnKey=route?.kind==='profile' && (this.blockedProfile || route.view!=='search' && this.parkedFor(route,true))?route.key:null;
+        if(event?.prevHref && new URL(event.prevHref).pathname!==location.pathname)this.watchProfileArrival(route);
+        this.syncDiscoveryWatch(route);
         if(this.blockedProfile || this.profileHandoff || this.profileReturnKey || this.hasSearchPark(route))this.scan();else this.schedule();
       };this.onSettings=(changes,area)=>{if(area==='local' && changes[key])this.applySettings(M.normalizeSettings(changes[key].newValue));};
       this.onUserScroll=()=>{this.lastScrollAt=performance.now();if(this.context?.kind==='profile' && this.profilePathname===location.pathname){this.profileScrollY=scrollY;if(scrollY>0 && (!this.profileAnchorAt || this.lastScrollAt-this.profileAnchorAt>120)){this.profileAnchorAt=this.lastScrollAt;this.profileScrollAnchor=this.captureFeedViewport();}}};
@@ -372,7 +374,11 @@
         // Late native empty/skeleton content must not paint over a retained result feed.
         if(this.context?.view==='search' && this.feed?.isConnected && pageRoute()?.key===this.context.key && records.some(record=>!this.ownsMutation(record) && !this.feed.contains(record.target)))this.suppressSearchPage();
         // Nothing mounted and not a page discovery acts on: unrelated page churn.
-        if(this.idleRoute())return;if(records.some(r=>!this.ownsMutation(r) && !(this.feedPresentationObserver && this.feed?.contains(r.target))))this.schedule(true);});window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);globalThis.chrome?.storage?.onChanged?.addListener(this.onSettings);}
+        if(this.idleRoute())return;if(records.some(r=>!this.ownsMutation(r) && !(this.feedPresentationObserver && this.feed?.contains(r.target))))this.schedule(true);});
+        this.unsubscribeRoute=globalThis.RTCore?.routes?.subscribe(this.onRoute);
+        if(!this.unsubscribeRoute){window.addEventListener('popstate',this.onRoute);document.addEventListener('reddit:route',this.onRoute);}
+        globalThis.chrome?.storage?.onChanged?.addListener(this.onSettings);
+      }
       this.onWorkerSettings=(message,sender)=>{if(message?.scope==='rt-posts' && message.action==='settings-changed' && sender?.id===globalThis.chrome?.runtime?.id)this.onSettings({[key]:{newValue:message.settings}},'local');};
       if(observe)globalThis.chrome?.runtime?.onMessage?.addListener(this.onWorkerSettings);
       this.avatarUnsubscribe=globalThis.RCSDirectory?.onChange?.(value=>{const owner=globalThis.RCSDirectory?.getOwner?.() || '';if(value?.owner && value.owner!==owner)return;// Learning the account at start-up (none → yours) isn't a switch; a different account or signing out is.
@@ -457,6 +463,47 @@
       }
     }
     idleRoute(){if(this.host || this.context)return false;const route=pageRoute();return route?.kind!=='profile' && !(route?.kind==='post' && !globalThis.RTThreadRestore);}
+    watchProfileArrival(route){
+      if(this.profileArrival?.href===location.href)return;
+      this.clearProfileArrival();
+      if(!this.settings.postDiscovery || location.hostname==='old.reddit.com' || route?.kind!=='profile' || !['overview','posts','comments'].includes(route.view))return;
+      const pending=this.profileArrival={href:location.href,show:0,retry:0,loader:null};
+      pending.show=setTimeout(()=>{
+        pending.show=0;
+        this.syncProfileArrival();
+      },350);
+      // A single normal reload can recover a stalled SPA swap. Direct page
+      // loads do not arm this timer, so errors cannot enter a reload loop.
+      pending.retry=setTimeout(()=>{
+        const retry=this.blankProfileArrival();
+        this.clearProfileArrival();
+        if(retry)this.reloadPage();
+      },this.outgoingHoldMs ?? 6000);
+    }
+    blankProfileArrival(){
+      if(!this.profileArrival || this.profileArrival.href!==location.href || this.dead || !this.settings.postDiscovery)return false;
+      const main=pageMain();
+      return !main?.querySelector('h1,shreddit-feed,#profile-feed-tabgroup,shreddit-post,shreddit-comment-tree,[role="alert"],shreddit-loading:not([data-rt-ui="profile-arrival"] *),shreddit-feed-page-loading,faceplate-progress') &&
+        !document.querySelector('#shreddit-forbidden,#challenge-form,[data-rt-ui="blocked-profile-loader"],shreddit-app > div > img[alt="Deleted user"]') &&
+        !globalThis.RTProfileNoticeGuard?.unavailableNotice?.();
+    }
+    syncProfileArrival(){
+      const pending=this.profileArrival;
+      if(!pending)return;
+      if(!this.settings.postDiscovery || pending.href!==location.href){this.clearProfileArrival();return;}
+      if(!this.blankProfileArrival()){pending.loader?.remove();pending.loader=null;return;}
+      if(pending.show || pending.loader?.isConnected)return;
+      const parent=pageMain() || document.querySelector('shreddit-app');
+      if(!parent)return;
+      const loader=make('div','rt-sra-halo-wrap');loader.dataset.rtUi='profile-arrival';
+      loader.setAttribute('role','status');loader.setAttribute('aria-label','Loading profile');
+      const halo=make('shreddit-loading','rt-sra-halo');halo.setAttribute('aria-hidden','true');
+      loader.append(halo);parent.append(loader);pending.loader=loader;
+    }
+    clearProfileArrival(){
+      const pending=this.profileArrival;if(!pending)return;
+      clearTimeout(pending.show);clearTimeout(pending.retry);pending.loader?.remove();this.profileArrival=null;
+    }
     syncProfileNotice(fromMutation=false){
       // The independent early guard needs no shared model. Discovery itself
       // retains its established document_idle registration in the isolated world.
@@ -1000,9 +1047,10 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       return null;
     }
     scan({cheap=false}={}){
-      if(this.orphaned())return;this.syncDiscoveryWatch();globalThis.RTPageArrival?.note();this.syncProfileNotice();
-      this.ensureOwnIdentity();this.syncOwnListHeader();
-      const context=pageRoute(),nativeAccount=globalThis.RTNativeRemoval?.identity(document);
+      if(this.orphaned())return;this.syncDiscoveryWatch();globalThis.RTPageArrival?.note();this.syncProfileNotice();this.syncProfileArrival();
+      const nativeAccount=(/^\/user\//i.test(location.pathname) && globalThis.RTNativeRemoval?.identity(document)) || null;
+      this.ensureOwnIdentity(nativeAccount);this.syncOwnListHeader();
+      const context=pageRoute();
       if(context?.key!==this.context?.key)this.profileScrollRestore?.abort();
       if(this.profileReturnKey!==context?.key)this.profileReturnKey=null;
       if(this.profileHandoff && this.profileHandoff.key!==context?.key){
@@ -1014,7 +1062,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       if(this.blockedProfile && document.querySelector('shreddit-app[user-logged-in="false"]')){this.blockedProbes?.clear();this.discardAllParked();this.reset();}
       if(this.context?.section && (nativeAccount && nativeAccount.username.toLowerCase()!==this.context.username.toLowerCase() || document.querySelector('shreddit-app[user-logged-in="false"]'))){this.discardAllParked();this.reset({restoreImmediately:true});}
       const held=this.holdsOutgoingTab(context);
-      this.syncRemovedTab(this.settings.postDiscovery?nativeAccount?.owner:'',context);
+      this.syncRemovedTab(this.settings.postDiscovery?nativeAccount?.owner:'',context,nativeAccount);
       if(held){this.profileTransition=true;return;}
       if(this.holdsListTab(context))return;
       this.releaseStrayHidden(context);
@@ -1151,9 +1199,8 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       else if(context.kind==='profile' && this.autoDiscover && !restored)queueMicrotask(()=>{if(this.host===host){if(this.isSearch())this.refreshActivity();else if(this.archiveOnly){if(this.settings.archiveDiscovery)this.loadArchive();}else this.refreshActivity();}});
       this.maybeRestoreDetail();this.capturePresentedFeed();this.mountSeen=this.mountIdentity();this.syncDiscoveryWatch(context);
     }
-    ensureOwnIdentity(){
+    ensureOwnIdentity(native=globalThis.RTNativeRemoval?.identity(document)){
       // Native account markup is already available on signed-in profile pages.
-      const native=globalThis.RTNativeRemoval?.identity(document);
       if(native){if(signedInName!==native.username){signedInName=native.username;rememberIdentity(signedInName);}return;}
       if(document.querySelector('shreddit-app[user-logged-in="false"]')){signedInName='';rememberIdentity('');return;}
       // A profile search may be your own: learn the account once (cached for the tab) to offer the List switcher.
@@ -2452,9 +2499,9 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
     }
     /* Removed beside Saved and History (spec §18 P4): a tab in Reddit's own profile tab bar, on your own profile only.
        It copies Reddit's last tab (unselected) and opens the Removed list; a stale tab never navigates. */
-    syncRemovedTab(owner,route=pageRoute()){
+    syncRemovedTab(owner,route=pageRoute(),me=owner && globalThis.RTNativeRemoval?.identity(document)){
       const group=document.querySelector('#profile-feed-tabgroup');let tab=document.querySelector('[data-rt-ui="removed-tab"]');
-      const me=globalThis.RTNativeRemoval?.identity(document),allowed=!this.dead && this.settings.postDiscovery && owner && me?.owner===owner && route?.kind==='profile' && me.username.toLowerCase()===route.username.toLowerCase();
+      const allowed=!this.dead && this.settings.postDiscovery && owner && me?.owner===owner && route?.kind==='profile' && me.username.toLowerCase()===route.username.toLowerCase();
       const restoreTab=(node,state)=>{node.className=state.cls;node.tabIndex=state.index;node.toggleAttribute('faceplate-tab-selected',state.selected);if(state.current==null)node.removeAttribute('aria-current');else node.setAttribute('aria-current',state.current);if(state.style==null)node.removeAttribute('style');else if(node.getAttribute('style')!==state.style)node.setAttribute('style',state.style);};
       const restore=()=>{
         this.removedTabObserver?.disconnect();this.removedTabObserver=null;
@@ -2659,7 +2706,6 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
       if(popper)popper.host.toggleAttribute('data-rt-sheet',!this.isSearch());this.syncFeedSheet(dropdown);this.hookPhoneSheet(dropdown);
       const nativeOwner=!this.archiveOnly && !this.blockedProfile && ['overview','posts','comments'].includes(this.context.view)?globalThis.RTNativeRemoval?.identity(document):null;
       const removalOwner=nativeOwner?.username.toLowerCase()===this.context.username.toLowerCase()?nativeOwner.owner:'';
-      this.syncRemovedTab(globalThis.RTNativeRemoval?.identity(document)?.owner,this.context);
       if(this.activityMain===menu && (this.activityMenu?.dataset.rtRemovalOwner || '')!==removalOwner)this.clearActivityMenu();
       if(this.activityMain!==menu){
         this.clearActivityMenu();this.activityMain=menu;this.activityDropdown=dropdown;this.relabelTrigger(dropdown);
@@ -2672,7 +2718,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
         const submenu=key=>{const el=make('rpl-menu','rt-activity-submenu hidden');el.dataset.rtUi='activity-filter-option';if(key)el.dataset.rtSubKey=key;if(polished)el.dataset.rtFeedOptions='true';el.setAttribute('wrap','');el.setAttribute('role','menu');subs.push(el);return el;};
         // Top-style navigation: one submenu open at a time, inside the same dropdown.
         // Search-page submenus keep the main menu's height; profile Sort & filter submenus size to their own content (see CSS).
-        const open=target=>{if(target && !menu.classList.contains('hidden')){const height=menu.getBoundingClientRect().height;if(height>0)target.style.setProperty('--rt-menu-height',Math.round(height)+'px');}this.openSubmenu=target || null;this.activityOpen=target===this.activityMenu;menu.classList.toggle('hidden',Boolean(target));for(const sub of subs)sub.classList.toggle('hidden',sub!==target);for(const entry of this.activityMenuRows)if(entry.matches?.('rpl-menu-item'))entry.setAttribute('aria-expanded',String(entry.rtSubmenu===target));(target?target.querySelector(polished?'.rt-sub-back,rpl-menu-item':'rpl-menu-item'):this.lastSubmenuRow)?.focus({preventScroll:true});};
+        const open=(target,focus)=>{if(target && !menu.classList.contains('hidden')){const height=menu.getBoundingClientRect().height;if(height>0)target.style.setProperty('--rt-menu-height',Math.round(height)+'px');}this.openSubmenu=target || null;this.activityOpen=target===this.activityMenu;menu.classList.toggle('hidden',Boolean(target));for(const sub of subs)sub.classList.toggle('hidden',sub!==target);for(const entry of this.activityMenuRows)if(entry.matches?.('rpl-menu-item'))entry.setAttribute('aria-expanded',String(entry.rtSubmenu===target));(focus || (target?target.querySelector(polished?'.rt-sub-back,rpl-menu-item':'rpl-menu-item'):this.lastSubmenuRow))?.focus({preventScroll:true});};
         this.openFeedSubmenu=open;
         const entry=(label,icon,sub,{back=true}={})=>{const el=row(label,icon,'chevron-right');el.setAttribute('aria-haspopup','menu');el.rtSubmenu=sub;el.rtLabel=label;const value=make('span','rt-menu-value text-12 text-neutral-content-weak ms-auto me-xs');value.dataset.rtMenuValue='true';el.firstElementChild.insertBefore(value,el.firstElementChild.lastElementChild);activate(el,()=>{this.lastSubmenuRow=el;open(sub);el.rtOnOpen?.();});if(back){if(polished && globalThis.RTFeedFilters?.submenuHeader){const header=globalThis.RTFeedFilters.submenuHeader(label,()=>open(null));header.head.dataset.rtUi='submenu-back';sub.append(header.head);}else{const backRow=row('Back','arrow-back');backRow.dataset.rtUi='submenu-back';activate(backRow,()=>open(null));sub.append(backRow);}}return el;};
         this.activityMenuRows=[];this.purgeStaleMenu(content,menu);
@@ -2698,6 +2744,26 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
           const el=entry(label,polished?(index===0?'sort':'card'):'activity',sub);el.dataset.rtUi='menu-group';el.rtGroup={anchor,group};anchor.before(el);for(const item of group.items)sub.append(item);content.append(sub);
           if(index>0 && group.header){group.headerHidden=group.header.hidden;group.header.hidden=true;}
           this.menuGroups.push({...group,anchor,row:el,sub});this.activityMenuRows.push(el,sub);
+          if(index===0 && !this.isSearch()){
+            const top=group.items.find(item=>item.matches('[aria-label="Top"]:not([href])'));
+            const times=[...(content.querySelector('.submenu-container')?.querySelectorAll('rpl-menu-item[href]') || [])];
+            if(top && times.length){
+              // The native Top handler expects its row in the native main menu.
+              // Keep the time links and use the same panel switch as the other filters.
+              const time=submenu('top'),back=()=>open(sub,top);
+              const header=globalThis.RTFeedFilters?.submenuHeader?.('Time range',back)?.head || button('Back',back);
+              header.dataset.rtUi='submenu-back';time.append(header,...times.map(item=>item.cloneNode(true)));
+              content.append(time);this.activityMenuRows.push(time);
+              const openTime=event=>{
+                if(event.type==='keydown' && !['Enter',' '].includes(event.key))return;
+                if(!event.composedPath().includes(top))return;
+                event.preventDefault();event.stopImmediatePropagation();open(time);
+              };
+              for(const type of ['click','keydown'])dropdown.addEventListener(type,openTime,true);
+              group.rtIconRestores.push(()=>{for(const type of ['click','keydown'])dropdown.removeEventListener(type,openTime,true);});
+              time.rtBack=back;
+            }
+          }
         }
         const sub=this.activityMenu=submenu('activity'),activity=entry(this.isOwnList()?'List':'Activity','activity',sub);activity.dataset.rtActivity='true';activity.dataset.rtUi='activity-filter-option';activity.querySelector('[data-rt-menu-value]').dataset.rtActivityValue='true';menu.append(activity);
         for(const [value,label,icon] of (this.isOwnList()?[]:[['all','All activity','show'],['hidden','Hidden','hidden'],['deleted','Deleted','deleted']])){
@@ -2726,7 +2792,7 @@ if(this.batchFrame)cancelAnimationFrame(this.batchFrame);this.batchFrame=null;th
         if(polished)for(const sub of subs){if(sub.hasAttribute('data-rt-panel'))continue;const list=make('div','rt-sub-list');list.dataset.rtMenuList='true';for(const node of [...sub.children])if(!node.matches('.rt-sub-head'))list.append(node);sub.append(list);}
         this.host?.setAttribute('data-rt-menu-ready','');menu.setAttribute('data-rt-menu-ready','');
         this.activityKeydown=event=>{
-          if(event.key==='Escape' && this.openSubmenu){event.preventDefault();event.stopImmediatePropagation();open(null);return;}
+          if(event.key==='Escape' && this.openSubmenu){event.preventDefault();event.stopImmediatePropagation();if(this.openSubmenu.rtBack)this.openSubmenu.rtBack();else open(null);return;}
           // The list wrapper is not an rpl-menu-item. Navigate its rows explicitly,
           // keeping the header reachable and leaving text-field editing alone.
           if(!polished || !this.openSubmenu || event.target.matches('input') || !['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
@@ -4857,7 +4923,7 @@ let host='';try{host=new URL(linkUrl).hostname.replace(/^www\./,'');}catch{}cons
       else if(hasText)note.append(this.snapshot(archived.body));else note.append(make('p','rt-post-source','The archive has no original text for this post.'));
       this.results.append(note);this.setStatus(live?`${live.status==='deleted'?'Deleted':'Removed'} on Reddit · Separate archived snapshot`:'Archived snapshot · Current Reddit status unknown');
     });}
-    destroy(){this.dead=true;if(this.onOwnListLink)window.removeEventListener('click',this.onOwnListLink,true);this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
+    destroy(){this.dead=true;this.unsubscribeRoute?.();this.clearProfileArrival();if(this.onOwnListLink)window.removeEventListener('click',this.onOwnListLink,true);this.stopRemovedRechecks();this.pagerPacer?.destroy();this.pagerPacer=null;this.listFilters?.detach();this.listFilters=null;this.syncRemovedTab('');if(this.onRemovedTab){window.removeEventListener('click',this.onRemovedTab,true);window.removeEventListener('keydown',this.onRemovedTab,true);}document.querySelector('[data-rt-ui="removed-tab"]')?.remove();if(this.onHeaderResize)removeEventListener('resize',this.onHeaderResize);this.ownIdentityController?.abort();this.clearOwnListHeader();this.clearHeaderFilters();this.ownIdentityError?.remove();document.removeEventListener('submit',this.onOwnSubmit,true);document.removeEventListener('focusin',this.onOwnFocus,true);this.discardAllParked();this.avatarUnsubscribe?.();clearTimeout(this.timer);this.observer?.disconnect();
       // An orphaned script can no longer reach its extension's APIs.
       try{globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.onWorkerSettings);}catch{}try{globalThis.chrome?.storage?.onChanged?.removeListener?.(this.onSettings);}catch{}
       document.documentElement.removeAttribute('data-rt-smooth-feed');window.removeEventListener('popstate',this.onRoute);if(this.onUserScroll)window.removeEventListener('scroll',this.onUserScroll);if(this.onFeedClick)document.removeEventListener('click',this.onFeedClick,true);clearTimeout(this.scrollDeferTimer);document.removeEventListener('reddit:route',this.onRoute);document.removeEventListener('keydown',this.onEmptyProfileSearch,true);this.reset({retainNavigation:false});globalThis.RTProfileNoticeGuard?.setEnabled(false);document.documentElement.removeAttribute('data-rt-profile-discovery');}

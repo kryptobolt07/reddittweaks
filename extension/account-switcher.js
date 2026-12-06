@@ -37,7 +37,12 @@
   });}catch(error){done(transportFailure(error.message));}
  });
  const profileName=row=>/^\/user\/([\w-]{3,20})\/?$/i.exec(row?.querySelector(':scope > a')?.getAttribute('href') || '')?.[1] || '';
- const profileRow=menu=>[...menu.querySelectorAll('li')].find(li=>!li.closest('[data-rt-ui]') && profileName(li)) || null;
+ const profileRow=menu=>{
+  for(const link of menu.querySelectorAll('li > a[href^="/user/"]')){
+   if(!link.closest('[data-rt-ui]') && /^\/user\/[\w-]{3,20}\/?$/i.test(link.getAttribute('href')))return link.parentElement;
+  }
+  return null;
+ };
  const loginRow=menu=>[...menu.querySelectorAll('ul li')].find(li=>{
   if(li.closest('[data-rt-ui]'))return false;
   const action=li.querySelector(':scope > a, :scope > button');
@@ -68,18 +73,21 @@
   constructor({send:transport=send,reconnected=false}={}){
    this.send=transport;this.lists=new WeakMap();this.panels=new WeakMap();this.queued=false;this.dead=false;this.reconnected=reconnected;
    this.observer=new MutationObserver(records=>{
-    const selector=MENUS+',#expand-user-drawer-button,shreddit-app';
+    if(this.openMenu && !this.openMenu.isConnected)this.closePanel(this.openMenu);
+    const header=MENUS+',#expand-user-drawer-button';
+    const selector=header+',shreddit-app';
     for(const record of records){
      if(record.type==='attributes' && record.target.localName==='shreddit-app'){this.schedule();return;}
-     if(record.target.closest?.(MENUS+',#expand-user-drawer-button') &&
+     if(record.target.closest?.(header) &&
        !record.target.closest('[data-rt-ui]') && [...record.addedNodes,...record.removedNodes].some(node=>!node.matches?.('[data-rt-ui]'))){this.schedule();return;}
+     if(record.target.closest?.('main,shreddit-feed,shreddit-comment-tree'))continue;
      if([...record.addedNodes].some(node=>node.matches?.(selector) || node.firstElementChild && node.querySelector(selector))){this.schedule();return;}
     }
    });
    this.observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id']});
    // Opening Reddit's menu again always starts from its own view.
-   this.onPress=event=>{if(event.target?.closest?.('#expand-user-drawer-button'))for(const menu of document.querySelectorAll(MENUS))this.closePanel(menu);};
-   this.onKey=event=>{if(event.key!=='Escape')return;const menu=[...document.querySelectorAll(MENUS)].find(m=>this.panels.get(m)?.open);if(!menu)return;event.preventDefault();event.stopPropagation();this.closePanel(menu,true);};
+   this.onPress=event=>{if(this.openMenu && event.target?.closest?.('#expand-user-drawer-button'))this.closePanel(this.openMenu);};
+   this.onKey=event=>{if(event.key!=='Escape' || !this.openMenu)return;event.preventDefault();event.stopPropagation();this.closePanel(this.openMenu,true);};
    document.addEventListener('pointerdown',this.onPress,true);document.addEventListener('keydown',this.onKey,true);
    if(reconnected){
     // Already-open documents may show stale identity markup. Only a new
@@ -219,8 +227,9 @@
    const entry=menu.querySelector('[data-rt-ui="accounts"]'),caption=entry?.querySelector('.text-caption-1');
    if(!caption || entry.dataset.owner!==owner)return;
    const others=result?.ok?result.accounts.filter(a=>a.owner!==owner).length:0;
-   caption.textContent=result?.ok?(result.anonymous?'Browsing anonymously':!owner || result.signedOut?'Signed out here':others?others+(others===1?' other account':' other accounts'):'Add another account'):(result?.error || '');
-   caption.hidden=!caption.textContent;
+   const text=result?.ok?(result.anonymous?'Browsing anonymously':!owner || result.signedOut?'Signed out here':others?others+(others===1?' other account':' other accounts'):'Add another account'):(result?.error || '');
+   if(caption.textContent!==text)caption.textContent=text;
+   if(caption.hidden===Boolean(text))caption.hidden=!text;
   }
   retryAction(result,retry){
    if(result?.needsReload)return {label:'Reload this tab',caption:'Reconnect the account switcher',run:async()=>{location.reload();return {ok:true};}};
@@ -243,7 +252,7 @@
    this.closePanel(menu);
    const panel=document.createElement('ul');panel.className=list.className;panel.dataset.rtUi='accounts-panel';panel.setAttribute('role','menu');panel.setAttribute('aria-label','Switch accounts');
    const hidden=[];for(const child of container.children){if(child===panel || child.dataset?.rtUi==='accounts-panel')continue;hidden.push([child,child.style.display]);child.style.display='none';}
-   state.hidden=hidden;state.node=panel;state.open=true;container.append(panel);
+   state.hidden=hidden;state.node=panel;state.open=true;this.openMenu=menu;container.append(panel);
    // A compact header: round Back (Reddit's arrow) and the panel's title, rather than repeating the row we came from.
    const me=state.me,back=document.createElement('li');back.className='rt-accounts-head list-none';back.setAttribute('role','presentation');back.dataset.rtUi='account-back';
    const backButton=document.createElement('button');backButton.type='button';backButton.className='rt-accounts-back';backButton.setAttribute('aria-label','Back to menu');backButton.title='Back';
@@ -299,11 +308,21 @@
   closePanel(menu,focus=false){
    const state=this.panels.get(menu);if(!state?.open)return;
    for(const [child,display] of state.hidden || [])child.style.display=display;
-   state.node?.remove();state.open=false;state.hidden=null;state.node=null;
+   state.node?.remove();state.open=false;state.hidden=null;state.node=null;if(this.openMenu===menu)this.openMenu=null;
    if(focus)menu.querySelector('[data-rt-ui="accounts"] a,[data-rt-ui="accounts"]')?.focus?.({preventScroll:true});
   }
   row(source,{label,caption,avatar='',keepAvatar=false,check=false,lead='',tail='',disabled=false,owner='',confirm=false,run=null}){
-   const li=source.cloneNode(true);li.classList.add('rt-account-row');let a=li.querySelector(':scope > a, :scope > button');
+   // The leading icon replaces the native portrait. Skip cloning that subtree,
+   // including any native avatar elements, during the first drawer paint.
+   const action=source.querySelector(':scope > a, :scope > button');
+   const portrait=lead && !keepAvatar && (action?.querySelector('span.shrink-0.items-center.justify-center') || action?.firstElementChild?.firstElementChild);
+   const clone=node=>{
+    if(!portrait || !node.contains(portrait))return node.cloneNode(true);
+    const copy=node.cloneNode(false);
+    if(node!==portrait)for(const child of node.childNodes)copy.append(clone(child));
+    return copy;
+   };
+   const li=clone(source);li.classList.add('rt-account-row');let a=li.querySelector(':scope > a, :scope > button');
    if(a?.tagName==='BUTTON'){const link=document.createElement('a');link.className=a.className;link.append(...a.childNodes);a.replaceWith(link);a=link;}
    if(!a){a=document.createElement('a');a.className='flex justify-between relative px-md gap-xs text-secondary-plain hover:bg-neutral-background-hover cursor-pointer py-xs no-underline';li.replaceChildren(a);}
    li.dataset.rtUi='account-row';if(owner)li.dataset.owner=owner;for(const attr of ['id','noun','data-testid'])li.removeAttribute(attr);

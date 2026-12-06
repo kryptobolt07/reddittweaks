@@ -1,5 +1,9 @@
 # Account switcher (2026-11-17)
 
+Updated: 2026-12-06
+
+The drawer skips feed and comment-tree mutations. It reuses the native row structure without cloning the avatar subtree that the Switch accounts icon replaces. The native popup and phone sheet keep the same rows, disclosure, and keyboard behavior.
+
 User request: switch between Reddit accounts easily, built into Reddit's own interface at the right places (desktop and phone, transitions handled), with a copy in the extension popup; extension settings stay shared. User decisions: the extension stores each saved account's Reddit session on this device (an explicit exception to AGENTS.md "keep credentials inside Reddit's page world", recorded there); a second account is added through an "Add account" flow.
 
 ## Measured (live, read-only, cookie names only)
