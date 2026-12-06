@@ -29,6 +29,7 @@
     return count ? out : null;
   }
 
+  /** @returns {Partial<RTSettings> | null} */
   function readSync() {
     try {
       const parsed = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null');
@@ -38,6 +39,10 @@
     }
   }
 
+  /**
+   * @param {Record<string, any> | null | undefined} raw
+   * @returns {boolean}
+   */
   function writeSync(raw) {
     const clean = allowlistedPrimitives(raw);
     if (!clean) return false;
@@ -116,6 +121,7 @@
     } catch {}
   }
 
+  /** @returns {Promise<RTSettingsResponse>} */
   function getResponse() {
     if (currentSettings) return Promise.resolve({ ok: true, settings: currentSettings });
     if (settingsPromise) return settingsPromise;
@@ -154,6 +160,10 @@
 
   const getSettings = () => getResponse().then((res) => (res?.ok ? res.settings : null));
 
+  /**
+   * @param {(settings: Partial<RTSettings> | null, meta: RTSettingsMeta) => void} fn
+   * @returns {() => void}
+   */
   function subscribeSettings(fn) {
     if (typeof fn !== 'function') return () => {};
     bindSettingsEvents();
@@ -278,6 +288,10 @@
     hiddenFlush = 0;
   }
 
+  /**
+   * @param {(batch: RTObserverBatch) => void} fn
+   * @returns {() => void}
+   */
   function subscribeObserver(fn) {
     if (typeof fn !== 'function') return () => {};
     observerSubscribers.add(fn);
@@ -288,6 +302,11 @@
     };
   }
 
+  /**
+   * @param {string} selector
+   * @param {RTWatchSelectorOptions} [options]
+   * @returns {() => void}
+   */
   function watchSelector(selector, { onAdd, onRemove, existing = true } = {}) {
     if (typeof selector !== 'string' || !selector) return () => {};
     const seen = new WeakSet();
@@ -602,6 +621,10 @@
     teardownRootObserverIfIdle();
   }
 
+  /**
+   * @param {(detail: RTRouteDetail) => void} fn
+   * @returns {() => void}
+   */
   function subscribeRoutes(fn) {
     if (typeof fn !== 'function') return () => {};
     if (!routeSubscribers.size) lastHref = location.href;
@@ -621,6 +644,12 @@
   // Toggleable adoptedStyleSheets with automatic <style> element fallback.
   const docSheets = new WeakMap();
 
+  /**
+   * @param {Document | null | undefined} doc
+   * @param {string} id
+   * @param {string | null | undefined} cssText
+   * @returns {CSSStyleSheet | HTMLStyleElement | null}
+   */
   function adoptStyles(doc, id, cssText) {
     const targetDoc = doc || document;
     if (!targetDoc || !id) return null;

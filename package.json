@@ -17,6 +17,7 @@
     "release:stable": "node scripts/prepare-release.mjs --stable",
     "live": "node scripts/live/browser.mjs",
     "lint": "biome lint --diagnostic-level=error",
+    "typecheck": "tsc --noEmit",
     "format:check": "biome format"
   },
   "keywords": [],
@@ -26,6 +27,7 @@
     "@biomejs/biome": "2.6.10",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^26.1.0",
+    "typescript": "7.0.2",
     "web-ext": "10.8.0"
   },
   "private": true

@@ -3,19 +3,29 @@
   'use strict';
   if (globalThis.RTBackground) return;
 
+  /** @type {Map<string, RTBackgroundHandler[]>} */
   const scopedHandlers = new Map();
+  /** @type {RTBackgroundHandler[]} */
   const fallbackHandlers = [];
 
   function runtimeApi() {
     return typeof chrome !== 'undefined' ? chrome : globalThis.browser || globalThis.chrome;
   }
 
+  /**
+   * @param {RTMessageSender | null | undefined} sender
+   * @returns {boolean}
+   */
   function isOwnSender(sender) {
     const runtimeId = runtimeApi()?.runtime?.id;
     if (runtimeId && sender?.id && sender.id !== runtimeId) return false;
     return true;
   }
 
+  /**
+   * @param {string} scope
+   * @param {RTBackgroundHandler} handler
+   */
   function register(scope, handler) {
     if (typeof scope !== 'string' || !scope || typeof handler !== 'function') {
       throw TypeError('RTBackground.register requires a non-empty scope string and handler function.');
@@ -28,6 +38,7 @@
     list.push(handler);
   }
 
+  /** @param {RTBackgroundHandler} handler */
   function registerFallback(handler) {
     if (typeof handler !== 'function') {
       throw TypeError('RTBackground.registerFallback requires a handler function.');
@@ -35,10 +46,17 @@
     fallbackHandlers.push(handler);
   }
 
+  /** @returns {string[]} */
   function registeredScopes() {
     return [...scopedHandlers.keys()];
   }
 
+  /**
+   * @param {any} message
+   * @param {RTMessageSender} sender
+   * @param {(value?: any) => void} respond
+   * @returns {boolean}
+   */
   function dispatch(message, sender, respond) {
     if (!isOwnSender(sender)) return false;
     let replied = false;

@@ -1,0 +1,697 @@
+/* Ambient type declarations for Reddit Tweaks core runtime, worker contracts,
+   WebExtension APIs, and local Node repository scripts. */
+
+// --- WebExtension APIs (Chromium + Firefox MV3) ---
+
+interface RTMessageSender {
+  id?: string;
+  url?: string;
+  origin?: string;
+  frameId?: number;
+  documentId?: string;
+  tab?: {
+    id?: number;
+    url?: string;
+    windowId?: number;
+    incognito?: boolean;
+    active?: boolean;
+  };
+}
+
+interface RTStorageChange {
+  oldValue?: any;
+  newValue?: any;
+}
+
+interface RTStorageArea {
+  get(keys?: string | string[] | Record<string, any> | null): Promise<Record<string, any>>;
+  set(items: Record<string, any>): Promise<void>;
+  remove(keys: string | string[]): Promise<void>;
+  clear(): Promise<void>;
+}
+
+interface RTBrowserEvent<TListener extends (...args: any[]) => any> {
+  addListener(callback: TListener): void;
+  removeListener?(callback: TListener): void;
+  hasListener?(callback: TListener): boolean;
+}
+
+type RTMessageListener = (
+  message: any,
+  sender: RTMessageSender,
+  sendResponse: (response?: any) => void
+) => boolean | Promise<any> | void;
+
+interface RTExtensionAPI {
+  runtime: {
+    id?: string;
+    lastError?: { message?: string };
+    getURL(path: string): string;
+    getManifest(): Record<string, any>;
+    sendMessage(message: any): Promise<any>;
+    onMessage: RTBrowserEvent<RTMessageListener>;
+  };
+  storage: {
+    local: RTStorageArea;
+    session?: RTStorageArea;
+    sync?: RTStorageArea;
+    onChanged: RTBrowserEvent<(changes: Record<string, RTStorageChange>, areaName: string) => void>;
+  };
+  tabs?: Record<string, any>;
+  cookies?: Record<string, any>;
+  downloads?: Record<string, any>;
+  notifications?: Record<string, any>;
+  contextMenus?: Record<string, any>;
+  permissions?: Record<string, any>;
+  scripting?: Record<string, any>;
+  alarms?: Record<string, any>;
+  declarativeNetRequest?: Record<string, any>;
+}
+
+declare var chrome: RTExtensionAPI;
+declare var browser: RTExtensionAPI | undefined;
+declare function importScripts(...urls: string[]): void;
+
+// --- Baseline Navigation API (Chromium / modern browsers) ---
+
+interface RTNavigationHistoryEntry {
+  readonly id?: string;
+  readonly key?: string;
+  readonly index: number;
+  readonly url: string | null;
+  readonly sameDocument: boolean;
+}
+
+interface RTNavigationTransition {
+  readonly navigationType: 'push' | 'replace' | 'reload' | 'traverse';
+  readonly from: RTNavigationHistoryEntry;
+}
+
+interface RTNavigationEvent extends Event {
+  readonly navigationType?: 'push' | 'replace' | 'reload' | 'traverse';
+  readonly destination?: { readonly url: string };
+  readonly from?: RTNavigationHistoryEntry;
+}
+
+interface RTNavigationAPI extends EventTarget {
+  readonly currentEntry: RTNavigationHistoryEntry | null;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly transition: RTNavigationTransition | null;
+  entries(): RTNavigationHistoryEntry[];
+}
+
+interface Window {
+  navigation?: RTNavigationAPI;
+}
+
+// --- Settings Schema & Contracts ---
+
+type RTNavMode = 'default' | 'scroll' | 'hidden';
+type RTMediaStartMode = 'default' | 'autoplay' | 'preview' | 'play';
+type RTHistoryLimit = 20 | 100 | 500 | 1000 | 5000 | 0;
+type RTUnreadRetentionDays = 7 | 30 | 90 | -1;
+
+interface RTVideoSettings {
+  videoStart: RTMediaStartMode;
+  embedStart: RTMediaStartMode;
+  gifStart: RTMediaStartMode;
+  mediaClickAction: 'default' | 'inline' | 'open' | 'fullscreen';
+  clickAudio: 'muted' | 'unmute';
+  embedBlockLinks: 'off' | 'feed' | 'posts' | 'both';
+  singleVideo: boolean;
+  volumeMemory: boolean;
+  videoScrollAway: 'default' | 'pause' | 'mini';
+  videoOpenPost: 'default' | 'position' | 'start';
+  cardClickAudio: 'keep' | 'muted' | 'unmute';
+  videoDirectOpen: 'default' | 'muted' | 'sound' | 'paused';
+  holdFor2x: boolean;
+  loopPolicy: 'default' | 'always' | 'never' | 'short';
+  streamQuality: 'auto' | 'max' | 'saver';
+}
+
+interface RTSettings extends RTVideoSettings {
+  postDiscovery: boolean;
+  feedControls: boolean;
+  blockedProfiles: boolean;
+  blockedAuthors: boolean;
+  signedOutSearch: boolean;
+  signedOutOverview: boolean;
+  signedOutComments: boolean;
+  archiveDiscovery: boolean;
+  restoreDeletedContent: boolean;
+  subredditArchive: boolean;
+  subredditArchiveAutomatic: boolean;
+  visualSearch: boolean;
+  visualSearchPostMenu: boolean;
+  visualClick: 'post' | 'viewer' | 'inline';
+  visualSearchMediaButton: boolean;
+  visualNsfw: boolean;
+  reverseImageSearch: boolean;
+  reverseEntry: 'both' | 'menu' | 'lens';
+  reverseCopyFrame: 'manual' | 'off';
+  reverseGoogle: boolean;
+  reverseBing: boolean;
+  reverseYandex: boolean;
+  reverseTineye: boolean;
+  reverseSaucenao: boolean;
+  reverseTracemoe: boolean;
+  reverseCopyseeker: boolean;
+  reverseAscii2d: boolean;
+  reverseIqdb: boolean;
+  reverseAnimetrace: boolean;
+  reverseImgops: boolean;
+  reverseFotoforensics: boolean;
+  cleanShareLinks: boolean;
+  stopAutoTranslation: boolean;
+  commentThreadlines: 'off' | 'classic' | 'muted' | 'autumn';
+  commentThreadlinesCvd: boolean;
+  commentJump: 'off' | 'easy' | 'pro';
+  commentJumpSide: 'right' | 'left';
+  backToTop: boolean;
+  backForwardLoadingBar: boolean;
+  collapseAutoMod: boolean;
+  collapseChildComments: boolean;
+  autoLoadMoreComments: boolean;
+  betterComposer: boolean;
+  cardTextSelect: boolean;
+  unreadComments: boolean;
+  unreadFeedBadge: boolean;
+  unreadDimVisited: 'visited' | 'accent' | 'dim' | 'both' | 'off';
+  unreadUnvisitedTheme: 'match' | 'gold' | 'amber' | 'teal' | 'blue';
+  unreadBadgeHome: boolean;
+  unreadBadgeSubreddits: boolean;
+  unreadBadgeProfiles: boolean;
+  unreadBadgeSearch: boolean;
+  unreadMarkHome: boolean;
+  unreadMarkSubreddits: boolean;
+  unreadMarkProfiles: boolean;
+  unreadMarkSearch: boolean;
+  unreadDefaultMode: 'lastVisit' | '15m' | '1h' | '6h' | '24h' | 'off';
+  unreadTheme: 'gold' | 'amber' | 'teal' | 'blue';
+  unreadSkipOwn: boolean;
+  unreadTrackPrivate: boolean;
+  unreadRetentionDays: RTUnreadRetentionDays;
+  unreadVisitLimit: number;
+  contentMuting: boolean;
+  muteCommentAction: 'placeholder' | 'collapse' | 'hide';
+  muteCommentReplies: 'keep' | 'collapse' | 'hide';
+  muteShowPeek: boolean;
+  muteHidePostBody: boolean;
+  muteSelection: boolean;
+  muteHome: boolean;
+  muteSubreddits: boolean;
+  muteProfiles: boolean;
+  muteSearch: boolean;
+  muteComments: boolean;
+  modUnapprovedFilter: boolean;
+  raffles: boolean;
+  downloadMedia: boolean;
+  ownRemoval: boolean;
+  removalCheckRecent: boolean;
+  removalCheckOlder: boolean;
+  removalFollowUps: boolean;
+  removalCheckBrowsing: boolean;
+  removalCheckOnOpen: boolean;
+  removalCheckOnScroll: boolean;
+  removalShowCardStatus: boolean;
+  removalNotifications: boolean;
+  removalNotify: boolean;
+  historyLimit: RTHistoryLimit;
+  historyNsfw: boolean;
+  historyNsfwTab: boolean;
+  historyNsfwRecent: boolean;
+  smoothFeeds: boolean;
+  smoothHome: boolean;
+  smoothSubreddits: boolean;
+  smoothProfiles: boolean;
+  smoothSearch: boolean;
+  smoothComments: boolean;
+  hideMatureOverlay: boolean;
+  revealNsfwPostMedia: boolean;
+  chatSearch: boolean;
+  fasterChatSync: boolean;
+  navHome: RTNavMode;
+  navFeeds: RTNavMode;
+  navCommunity: RTNavMode;
+  navPost: RTNavMode;
+  navProfile: RTNavMode;
+  navSearch: RTNavMode;
+}
+
+interface RTSettingsSchemaEntry<T = any> {
+  readonly type: 'boolean' | 'enum' | 'number' | 'integer';
+  readonly default: T;
+  readonly values?: readonly T[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly bootMirror?: boolean;
+  readonly group?: string;
+  readonly normalize?: (raw: Record<string, any> | null | undefined, entry: RTSettingsSchemaEntry<T>) => T;
+}
+
+type RTSettingsSchema = Readonly<Record<string, RTSettingsSchemaEntry>>;
+
+interface RTSettingsRegistry {
+  readonly SETTINGS_SCHEMA: RTSettingsSchema;
+  readonly SETTINGS_DEFAULTS: Readonly<RTSettings>;
+  readonly VIDEO_DEFAULTS: Readonly<RTVideoSettings>;
+  readonly BOOT_SETTING_KEYS: ReadonlySet<string>;
+  normalizeSettings(raw?: Record<string, any> | null): RTSettings;
+  videoSettings(raw?: Record<string, any> | null): RTVideoSettings;
+}
+
+// --- Core Runtime Namespaces ---
+
+interface RTRuntime extends RTSettingsRegistry {
+  readonly SETTINGS_STORAGE_KEY: 'rt-settings-v1';
+  readonly HISTORY_LIMITS: readonly RTHistoryLimit[];
+  deriveSettingsRegistry(schema: RTSettingsSchema): RTSettingsRegistry;
+  account(doc?: Document): string;
+  accountFromApp(app: Element | null | undefined): string;
+  parseHtml(html: string, doc?: Document | null): Document;
+  parseElement(doc: Document | null | undefined, html: string): Element | null;
+}
+
+interface RTSettingsMeta {
+  sync: boolean;
+  source: 'worker' | 'cache' | 'mirror' | 'change';
+}
+
+interface RTSettingsResponse {
+  ok: boolean;
+  settings: RTSettings | null;
+  [key: string]: any;
+}
+
+interface RTObserverBatch {
+  added: Element[];
+  removed: Element[];
+}
+
+interface RTWatchSelectorOptions {
+  onAdd?: (element: Element) => void;
+  onRemove?: (element: Element) => void;
+  existing?: boolean;
+}
+
+interface RTRouteDetail {
+  href: string;
+  pathname: string;
+  search: string;
+  hash: string;
+  prevHref: string;
+  navType: string;
+}
+
+interface RTCore {
+  readonly BOOT_KEY: string;
+  readonly settings: Readonly<{
+    readSync(): Partial<RTSettings> | null;
+    writeSync(raw: Record<string, any> | null | undefined): boolean;
+    getResponse(): Promise<RTSettingsResponse>;
+    get(): Promise<RTSettings | null>;
+    subscribe(fn: (settings: Partial<RTSettings> | null, meta: RTSettingsMeta) => void): () => void;
+  }>;
+  readonly observer: Readonly<{
+    subscribe(fn: (batch: RTObserverBatch) => void): () => void;
+    watchSelector(selector: string, options?: RTWatchSelectorOptions): () => void;
+  }>;
+  readonly routes: Readonly<{
+    subscribe(fn: (detail: RTRouteDetail) => void): () => void;
+  }>;
+  adoptStyles(
+    doc: Document | null | undefined,
+    id: string,
+    cssText: string | null | undefined
+  ): CSSStyleSheet | HTMLStyleElement | null;
+  account(doc?: Document): string;
+  parseElement(doc: Document | null | undefined, html: string): Element | null;
+}
+
+// --- Service Worker Contracts ---
+
+type RTBackgroundHandler = (
+  message: any,
+  sender: RTMessageSender,
+  reply: (value?: any) => void
+) => boolean | void;
+
+interface RTBackground {
+  register(scope: string, handler: RTBackgroundHandler): void;
+  registerFallback(handler: RTBackgroundHandler): void;
+  dispatch(message: any, sender: RTMessageSender, respond: (value?: any) => void): boolean;
+  isOwnSender(sender: RTMessageSender | null | undefined): boolean;
+  registeredScopes(): string[];
+}
+
+interface RTWorkerSettings {
+  get(): Promise<RTSettings>;
+}
+
+// --- Post Model Contracts ---
+
+type RTSurface = 'home' | 'subreddits' | 'profiles' | 'search' | 'comments';
+type RTPostType =
+  | 'text'
+  | 'textmedia'
+  | 'poll'
+  | 'image'
+  | 'gif'
+  | 'video'
+  | 'gallery'
+  | 'link'
+  | 'embed'
+  | 'crosspost';
+
+interface RTSettingsConflictRule {
+  readonly target: string;
+  readonly by: string;
+  readonly kind: 'scoped' | 'paused';
+  readonly when: (settings: RTSettings) => boolean;
+  readonly message: string;
+  readonly overrideValue?: any;
+}
+
+interface RTSettingsConflict {
+  target: string;
+  by: string;
+  kind: 'scoped' | 'paused';
+  message: string;
+  overrideValue?: any;
+}
+
+interface RTMediaImageItem {
+  url: string;
+  kind: 'image' | 'preview' | 'thumbnail';
+  width?: number;
+  height?: number;
+}
+
+interface RTMediaVideoItem {
+  kind: 'video';
+  hls: string;
+  dash: string;
+  fallback: string;
+  poster: string;
+  hasAudio: boolean | null;
+  width?: number;
+  height?: number;
+  duration?: number;
+}
+
+type RTMediaItem = RTMediaImageItem | RTMediaVideoItem;
+
+interface RTFlairRichtextItem {
+  e: 'text' | 'emoji';
+  t?: string;
+  u?: string;
+}
+
+interface RTCrosspost {
+  id: string;
+  subreddit: string;
+  author: string;
+  title: string;
+  permalink: string;
+  created: number;
+  score: number;
+  numComments: number;
+  media: RTMediaItem[];
+}
+
+interface RTPoll {
+  options: Array<{ text: string; votes: number | null }>;
+  totalVotes: number;
+  closed: boolean;
+}
+
+interface RTOembed {
+  provider: string;
+  title: string;
+  thumbnail: string;
+}
+
+interface RTNormalizedPost {
+  id: string;
+  fullname: string;
+  author: string;
+  subreddit: string;
+  title: string;
+  body: string;
+  created: number;
+  permalink: string;
+  url: string;
+  thumbnail: string;
+  media: RTMediaItem[];
+  over18: boolean;
+  spoiler: boolean;
+  score: number;
+  comments: number;
+  status: 'available' | 'deleted' | 'removed' | 'unknown';
+  source: 'reddit' | 'arctic-shift';
+  bodySource: 'reddit' | 'arctic-shift';
+  postType?: RTPostType;
+  flair?: string;
+  flairBg?: string;
+  flairTextColor?: 'light' | 'dark' | '';
+  flairRichtext?: RTFlairRichtextItem[];
+  stickied?: boolean;
+  locked?: boolean;
+  distinguished?: 'moderator' | 'admin';
+  crosspost?: RTCrosspost;
+  poll?: RTPoll;
+  oembed?: RTOembed;
+  domain?: string;
+  subredditIcon?: string;
+  subredditColor?: string;
+  postScore?: number;
+  postComments?: number;
+  bodyMedia?: RTMediaImageItem[];
+  isSelf?: boolean;
+  archiveStatus?: 'available' | 'deleted' | 'removed' | 'unknown';
+  archiveRemovedBy?: 'moderator' | 'reddit' | 'automod_filtered' | '';
+  archiveDeletedLater?: boolean;
+  retrieved?: number;
+  bodyHtml?: string;
+  archiveAvailable?: boolean;
+  archivedBody?: string;
+  archivedBodySource?: 'arctic-shift';
+  archiveAuthor?: string;
+  archivedBodyHtml?: string;
+  visible?: boolean;
+  outsideVisibleFeed?: boolean;
+  kind?: string;
+}
+
+interface RTNormalizedComment extends RTNormalizedPost {
+  kind: 'comment';
+  linkId: string;
+  parentId: string;
+  isSubmitter?: boolean;
+  edited?: boolean | number;
+  authorFlair?: string;
+  authorFlairBg?: string;
+  authorFlairTextColor?: 'light' | 'dark' | '';
+}
+
+interface RTLinkInfo {
+  id: string;
+  title: string;
+  subreddit: string;
+  over18: boolean;
+  spoiler: boolean;
+}
+
+interface RTSettingsBackupPayload {
+  app: 'Reddit Tweaks';
+  schema: 1;
+  version: string;
+  exportedAt: string;
+  settings: RTSettings;
+  muteRules?: Record<string, any>;
+}
+
+type RTSettingsBackupParseResult =
+  | { ok: false; error: string }
+  | { ok: true; settings: RTSettings; keyCount: number; muteRules?: Record<string, any> };
+
+interface RTSearchNativeFacts {
+  comment: boolean;
+  type: any;
+  title: string | null | undefined;
+  body: string | null | undefined;
+  author: string | undefined;
+  subreddit: string | undefined;
+  url: string | undefined;
+  domain: string | undefined;
+  flair: string | null | undefined;
+  isSelf: boolean | undefined;
+  nsfw: boolean | undefined;
+  spoiler: boolean | undefined;
+  created: string | undefined;
+}
+
+interface RTSearchRecord {
+  title: any;
+  body: any;
+  author: any;
+  subreddit: any;
+  url: any;
+  domain: any;
+  flair: any;
+  isSelf: any;
+  nsfw: any;
+  spoiler: any;
+  type: any;
+  created: any;
+}
+
+interface RTWeakElementMap<K extends object = Element, V = any> extends Iterable<[K, V]> {
+  readonly size: number;
+  has(key: K): boolean;
+  get(key: K): V | undefined;
+  set(key: K, value: V): this;
+  delete(key: K): boolean;
+  clear(): void;
+  keys(): Generator<K, void, unknown>;
+}
+
+interface RTWeakElementSet<K extends object = Element> extends Iterable<K> {
+  readonly size: number;
+  has(key: K): boolean;
+  add(value: K): this;
+  delete(key: K): boolean;
+  clear(): void;
+  keys(): Generator<K, void, unknown>;
+  values(): Generator<K, void, unknown>;
+}
+
+interface RTPostModel {
+  surfaceOf(path?: string): RTSurface;
+  surfaceOn(settings: Partial<RTSettings> | null | undefined, prefix: string, surface: string): any;
+  WeakElementMap: { new <K extends object = Element, V = any>(): RTWeakElementMap<K, V> };
+  WeakElementSet: { new <K extends object = Element>(values?: Iterable<K>): RTWeakElementSet<K> };
+  readonly SETTINGS_SCHEMA: RTSettingsSchema;
+  readonly SETTINGS_DEFAULTS: Readonly<RTSettings>;
+  readonly BOOT_SETTING_KEYS: ReadonlySet<string>;
+  readonly SETTINGS_CONFLICTS: readonly RTSettingsConflictRule[];
+  readonly VIDEO_DEFAULTS: Readonly<RTVideoSettings>;
+  readonly HISTORY_LIMITS: readonly RTHistoryLimit[];
+  noticeStatus(text: unknown): 'deleted' | 'removed' | '';
+  noticeParagraph(node: Element | null | undefined): Element | null;
+  ownElements(node: Element | null | undefined, selector: string, skip?: string): Generator<Element, void, unknown>;
+  domStatus(node: Element | null | undefined, paragraph?: Element | null): 'deleted' | 'removed' | '';
+  signedOutReads(): boolean;
+  avatarUrl(value: unknown): string;
+  validateUsername(value: unknown): boolean;
+  validateId(value: unknown): boolean;
+  validateCommentId(value: unknown): boolean;
+  mediaUrl(value: unknown): string;
+  videoUrl(value: unknown, extension: string): string;
+  normalizePost(raw: any, options?: { source?: 'reddit' | 'arctic-shift' }): RTNormalizedPost | null;
+  normalizeComment(raw: any, options?: { source?: 'reddit' | 'arctic-shift' }): RTNormalizedComment | null;
+  normalizeItem(
+    raw: any,
+    options?: { source?: 'reddit' | 'arctic-shift' }
+  ): RTNormalizedPost | RTNormalizedComment | null;
+  normalizeLinkInfo(raw: any): RTLinkInfo | null;
+  mergePosts(
+    livePosts: any[],
+    archivePosts: any[],
+    options?: {
+      username?: string;
+      visibleIds?: Iterable<string>;
+      sort?: string;
+      range?: string;
+      now?: number;
+    }
+  ): Array<RTNormalizedPost | RTNormalizedComment>;
+  normalizeSettings(raw?: Record<string, any> | null): RTSettings;
+  resolveSettingsConflicts(raw?: Record<string, any> | null, rules?: readonly RTSettingsConflictRule[]): RTSettingsConflict[];
+  effectiveSettings(raw?: Record<string, any> | null, rules?: readonly RTSettingsConflictRule[]): RTSettings;
+  exportSettingsPayload(
+    raw?: Record<string, any> | null,
+    version?: string,
+    options?: { muteRules?: Record<string, any> | null }
+  ): RTSettingsBackupPayload;
+  parseSettingsBackup(text: unknown): RTSettingsBackupParseResult;
+  videoSettings(raw?: Record<string, any> | null): RTVideoSettings;
+  cleanShareUrl(value: unknown, canonical?: string): any;
+  stripTranslationParam(value: unknown): string;
+  searchNativeFacts(native: Element): RTSearchNativeFacts;
+  searchRecord(item?: any, native?: any): RTSearchRecord;
+  filteredCommunity(url: URL): string;
+}
+
+// --- Global Scope Bindings ---
+
+declare var RTRuntime: RTRuntime;
+declare var RTCore: RTCore;
+declare var RTBackground: RTBackground;
+declare var RTPostModel: RTPostModel;
+declare var RTWorkerSettings: RTWorkerSettings;
+declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
+declare var RTFeedFilters: { inferType?(item: any): any } | undefined;
+
+// --- Minimal Node Builtin Ambient Declarations (for scripts/*.mjs) ---
+
+declare var process: {
+  argv: string[];
+  env: Record<string, string | undefined>;
+  exit(code?: number): never;
+  cwd(): string;
+};
+
+declare module 'node:fs' {
+  export function existsSync(path: string): boolean;
+  export function readFileSync(path: string, encoding: 'utf8' | 'utf-8'): string;
+  export function readFileSync(path: string): Uint8Array;
+  export function writeFileSync(path: string, data: string | Uint8Array, encoding?: 'utf8' | 'utf-8'): void;
+  export function readdirSync(path: string): string[];
+  export function statSync(path: string): { isDirectory(): boolean; isFile(): boolean };
+  const fs: {
+    existsSync: typeof existsSync;
+    readFileSync: typeof readFileSync;
+    writeFileSync: typeof writeFileSync;
+    readdirSync: typeof readdirSync;
+    statSync: typeof statSync;
+  };
+  export default fs;
+}
+
+declare module 'node:path' {
+  export function resolve(...paths: string[]): string;
+  export function join(...paths: string[]): string;
+  export function dirname(p: string): string;
+  export function basename(p: string, ext?: string): string;
+  export function relative(from: string, to: string): string;
+  const path: {
+    resolve: typeof resolve;
+    join: typeof join;
+    dirname: typeof dirname;
+    basename: typeof basename;
+    relative: typeof relative;
+  };
+  export default path;
+}
+
+declare module 'node:vm' {
+  export function createContext(contextObject?: Record<string, any>): Record<string, any>;
+  export function runInNewContext(code: string, contextObject?: Record<string, any>, options?: any): any;
+  export function runInContext(code: string, contextifiedObject: Record<string, any>, options?: any): any;
+  const vm: {
+    createContext: typeof createContext;
+    runInNewContext: typeof runInNewContext;
+    runInContext: typeof runInContext;
+  };
+  export default vm;
+}
+
+declare module 'node:url' {
+  export function fileURLToPath(url: string | URL): string;
+  const url: {
+    fileURLToPath: typeof fileURLToPath;
+  };
+  export default url;
+}

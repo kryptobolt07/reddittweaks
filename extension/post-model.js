@@ -24,6 +24,10 @@
       return '';
     }
   }
+  /**
+   * @param {unknown} value
+   * @returns {'light' | 'dark' | ''}
+   */
   const flairTone = (value) => {
     const tone = typeof value === 'string' ? value.trim().toLowerCase() : '';
     return tone === 'light' || tone === 'dark' ? tone : '';
@@ -282,10 +286,12 @@
   const HISTORY_LIMITS = Runtime?.HISTORY_LIMITS || Object.freeze([]);
   const SETTINGS_SCHEMA = Runtime?.SETTINGS_SCHEMA || Object.freeze({});
   const BOOT_SETTING_KEYS = Runtime?.BOOT_SETTING_KEYS || Object.freeze(new Set());
-  const VIDEO_DEFAULTS = Runtime?.VIDEO_DEFAULTS || Object.freeze({});
-  const SETTINGS_DEFAULTS = Runtime?.SETTINGS_DEFAULTS || Object.freeze({});
-  const normalizeSettings = Runtime?.normalizeSettings || (() => ({}));
-  const videoSettings = Runtime?.videoSettings || (() => ({}));
+  const VIDEO_DEFAULTS =
+    Runtime?.VIDEO_DEFAULTS || /** @type {Readonly<RTVideoSettings>} */ (Object.freeze({}));
+  const SETTINGS_DEFAULTS =
+    Runtime?.SETTINGS_DEFAULTS || /** @type {Readonly<RTSettings>} */ (Object.freeze({}));
+  const normalizeSettings = Runtime?.normalizeSettings || (() => /** @type {RTSettings} */ ({}));
+  const videoSettings = Runtime?.videoSettings || (() => /** @type {RTVideoSettings} */ ({}));
   // Strip share tracking without resolving URLs or touching message/clipboard contents that are not a single URL.
   function cleanShareUrl(value, canonical = '') {
     if (typeof value !== 'string' || value !== value.trim()) return value;
@@ -424,7 +430,14 @@
     }
     return normalized;
   }
+  /**
+   * @param {Record<string, any> | null} [raw]
+   * @param {string} [version]
+   * @param {{ muteRules?: Record<string, any> | null }} [options]
+   * @returns {RTSettingsBackupPayload}
+   */
   function exportSettingsPayload(raw, version = '', { muteRules = null } = {}) {
+    /** @type {RTSettingsBackupPayload} */
     const payload = {
       app: 'Reddit Tweaks',
       schema: 1,
@@ -441,6 +454,10 @@
     }
     return payload;
   }
+  /**
+   * @param {unknown} text
+   * @returns {RTSettingsBackupParseResult}
+   */
   function parseSettingsBackup(text) {
     if (typeof text !== 'string' || !text.trim() || text.length > 524288)
       return { ok: false, error: 'Settings backup file is empty or too large.' };
@@ -636,6 +653,11 @@
     }
     return media;
   }
+  /**
+   * @param {any} raw
+   * @param {{ source?: 'reddit' | 'arctic-shift' }} [options]
+   * @returns {RTNormalizedPost | null}
+   */
   function normalizePost(raw, { source = 'reddit' } = {}) {
     raw = raw?.data || raw;
     if (!raw || typeof raw !== 'object' || !['reddit', 'arctic-shift'].includes(source)) return null;
@@ -652,6 +674,7 @@
       return null;
     const body = str(raw.selftext ?? raw.body, 40000),
       status = snapshotStatus(raw, body);
+    /** @type {RTNormalizedPost} */
     const result = {
       id,
       fullname: 't3_' + id,
@@ -739,6 +762,11 @@
     }
     return result;
   }
+  /**
+   * @param {any} raw
+   * @param {{ source?: 'reddit' | 'arctic-shift' }} [options]
+   * @returns {RTNormalizedComment | null}
+   */
   function normalizeComment(raw, { source = 'reddit' } = {}) {
     raw = raw?.data || raw;
     if (!raw || typeof raw !== 'object' || !['reddit', 'arctic-shift'].includes(source)) return null;
@@ -887,6 +915,12 @@
     raw?.kind === 'comment' || /^t1_/i.test(raw?.name || raw?.fullname || raw?.id || '')
       ? normalizeComment(raw, options)
       : normalizePost(raw, options);
+  /**
+   * @param {any[]} livePosts
+   * @param {any[]} archivePosts
+   * @param {{ username?: string, visibleIds?: Iterable<string>, sort?: string, range?: string, now?: number }} [options]
+   * @returns {Array<RTNormalizedPost | RTNormalizedComment>}
+   */
   function mergePosts(
     livePosts,
     archivePosts,
@@ -907,6 +941,7 @@
       if (!rank.has(post.fullname)) rank.set(post.fullname, rank.size);
       const archived = posts.get(post.fullname);
       if (!same(post) && !(post.author === '[deleted]' && archived)) continue;
+      /** @type {RTNormalizedPost | RTNormalizedComment} */
       const merged = {
         ...post,
         over18: post.over18 || archived?.over18 === true,
@@ -1030,6 +1065,11 @@
       : '';
   }
   // Preserve insertion order for live DOM keys without keeping abandoned elements alive.
+  /**
+   * @template {object} [K=Element]
+   * @template [V=any]
+   * @template [Entry=[K, V]]
+   */
   class WeakElementMap {
     #entries = new WeakMap();
     #ordered = new Set();
@@ -1068,17 +1108,23 @@
       this.#ordered.clear();
       this.#entries = new WeakMap();
     }
+    /** @returns {Generator<K, void, unknown>} */
     *keys() {
-      for (const [key] of this) yield key;
+      for (const [key] of /** @type {Iterable<[K, V]>} */ (this)) yield key;
     }
+    /** @returns {Generator<Entry, void, unknown>} */
     *[Symbol.iterator]() {
       for (const ref of this.#ordered) {
         const key = ref.deref();
-        if (key) yield [key, this.#entries.get(key).value];
+        if (key) yield/** @type {any} */ ([key, this.#entries.get(key).value]);
         else this.#ordered.delete(ref);
       }
     }
   }
+  /**
+   * @template {object} [K=Element]
+   * @extends {WeakElementMap<K, boolean, K>}
+   */
   class WeakElementSet extends WeakElementMap {
     constructor(values = []) {
       super();
@@ -1091,14 +1137,20 @@
     keys() {
       return this.values();
     }
+    /** @returns {Generator<K, void, unknown>} */
     *values() {
-      for (const [key] of super[Symbol.iterator]()) yield key;
+      for (const [key] of /** @type {Generator<[K, boolean], void, unknown>} */ (super[Symbol.iterator]()))
+        yield key;
     }
     [Symbol.iterator]() {
       return this.values();
     }
   }
   // The surfaces every "Choose surfaces" list in the popup offers, and which one an address is.
+  /**
+   * @param {string} [path]
+   * @returns {RTSurface}
+   */
   function surfaceOf(path = globalThis.location?.pathname || '/') {
     // Post pages carry the post ID after /comments/; a profile's Comments tab (/user/x/comments/) does not.
     if (/\/comments\/[a-z0-9]+(\/|$)/i.test(path)) return 'comments';
@@ -1114,6 +1166,11 @@
     return 'home';
   }
   // Whether a feature is on there. A surface it has no choice for (a post's own page) follows the rest of them.
+  /**
+   * @param {Partial<RTSettings> | null | undefined} settings
+   * @param {string} prefix
+   * @param {string} surface
+   */
   function surfaceOn(settings, prefix, surface) {
     const key = prefix + surface[0].toUpperCase() + surface.slice(1);
     if (Object.hasOwn(SETTINGS_DEFAULTS, key)) return settings?.[key] ?? SETTINGS_DEFAULTS[key];

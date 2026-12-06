@@ -3,27 +3,46 @@
   'use strict';
   if (globalThis.RTRuntime) return;
 
+  /**
+   * @param {Element | null | undefined} app
+   * @returns {string}
+   */
   function accountFromApp(app) {
     if (app?.getAttribute('user-logged-in') !== 'true') return '';
     const id = app.getAttribute('logged-in-user-id') || '';
     return /^t2_[a-z0-9]{1,13}$/i.test(id) ? id.toLowerCase() : '';
   }
 
+  /**
+   * @param {Document} [doc]
+   * @returns {string}
+   */
   function account(doc = globalThis.document) {
     return accountFromApp(doc.querySelector('shreddit-app'));
   }
 
+  /**
+   * @param {string} html
+   * @param {Document | null} [doc]
+   * @returns {Document}
+   */
   function parseHtml(html, doc) {
     const Parser = doc?.defaultView?.DOMParser || globalThis.DOMParser;
     return new Parser().parseFromString(html, 'text/html');
   }
 
   // The caller adopts the inert element after setting its allowed attributes or validating its source.
+  /**
+   * @param {Document | null | undefined} doc
+   * @param {string} html
+   * @returns {Element | null}
+   */
   function parseElement(doc, html) {
     return parseHtml(html, doc).body.firstElementChild;
   }
 
   // Viewed-posts History: 20 is Reddit's own limit (nothing recorded); 0 means no limit.
+  /** @type {readonly RTHistoryLimit[]} */
   const HISTORY_LIMITS = Object.freeze([20, 100, 500, 1000, 5000, 0]);
   const NAV_MODES = Object.freeze(['default', 'scroll', 'hidden']);
   const MEDIA_START_MODES = Object.freeze(['default', 'autoplay', 'preview', 'play']);
@@ -290,9 +309,15 @@
     return entry.default;
   }
 
+  /**
+   * @param {RTSettingsSchema} schema
+   * @returns {RTSettingsRegistry}
+   */
   function deriveSettingsRegistry(schema) {
     const entries = Object.entries(schema);
+    /** @type {Record<string, any>} */
     const defaults = {};
+    /** @type {Record<string, any>} */
     const videoDefaults = {};
     const videoEntries = [];
     const bootKeys = [];
@@ -306,18 +331,28 @@
     }
     return Object.freeze({
       SETTINGS_SCHEMA: Object.freeze(schema),
-      SETTINGS_DEFAULTS: Object.freeze(defaults),
-      VIDEO_DEFAULTS: Object.freeze(videoDefaults),
+      SETTINGS_DEFAULTS: /** @type {Readonly<RTSettings>} */ (Object.freeze(defaults)),
+      VIDEO_DEFAULTS: /** @type {Readonly<RTVideoSettings>} */ (Object.freeze(videoDefaults)),
       BOOT_SETTING_KEYS: freezeSet(bootKeys),
+      /**
+       * @param {Record<string, any> | null} [raw]
+       * @returns {RTSettings}
+       */
       normalizeSettings(raw) {
+        /** @type {Record<string, any>} */
         const out = {};
         for (const [key, entry] of entries) out[key] = normalizeEntry(key, entry, raw);
-        return out;
+        return /** @type {RTSettings} */ (out);
       },
+      /**
+       * @param {Record<string, any> | null} [raw]
+       * @returns {RTVideoSettings}
+       */
       videoSettings(raw) {
+        /** @type {Record<string, any>} */
         const out = {};
         for (const [key, entry] of videoEntries) out[key] = normalizeEntry(key, entry, raw);
-        return out;
+        return /** @type {RTVideoSettings} */ (out);
       }
     });
   }

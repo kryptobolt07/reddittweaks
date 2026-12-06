@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": false,
+    "strictNullChecks": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "extension/rt-runtime.js",
+    "extension/rt-core.js",
+    "extension/background.js",
+    "extension/post-model.js",
+    "extension/worker-settings.js",
+    "scripts/check-repo-health.mjs",
+    "scripts/prepare-release.mjs"
+  ]
+}

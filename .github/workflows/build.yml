@@ -66,6 +66,7 @@ jobs:
         run: find extension -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: npm run check
       - run: npm run lint
+      - run: npm run typecheck
       - run: npm run format:check
       - run: npm test
       - run: npm run package
