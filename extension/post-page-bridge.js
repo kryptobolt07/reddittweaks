@@ -1308,13 +1308,16 @@
   // reads of ours; the full measure-and-virtualize pass waits until scrolling pauses.
   let lastScroll=-Infinity,idleTimer=null,restoreFrame=null;const pendingRestore=new Set(),observedPlaceholders=new Set();
   const idleMs=()=>Number(window.__rtFeedIdleMs) || 200;
-  const restoreObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{const near=entries.filter(entry=>entry.isIntersecting).map(entry=>entry.target);if(near.length)queueRestore(near);},{rootMargin:'400% 0px 400% 0px'}):null;
+  const restoreObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{const near=entries.filter(entry=>entry.isIntersecting && observedPlaceholders.has(entry.target)).map(entry=>entry.target);if(near.length)queueRestore(near);},{rootMargin:'400% 0px 400% 0px'}):null;
   function watchPlaceholder(node){
     if(!restoreObserver || !node.classList?.contains('virtualized-placeholder') || observedPlaceholders.has(node))return;
     observedPlaceholders.add(node);
     restoreObserver.observe(node);
   }
   function stopObservingFeed(){
+    clearTimeout(idleTimer);idleTimer=null;
+    if(syncFrame!==null){window.cancelAnimationFrame?.(syncFrame);syncFrame=null;}
+    if(restoreFrame!==null){window.cancelAnimationFrame?.(restoreFrame);restoreFrame=null;}
     if(!observedFeed)return;
     feedObserver?.disconnect();
     restoreObserver?.disconnect?.();
@@ -1365,13 +1368,18 @@
   const skipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
     const on=smoothFeed();
     for(const entry of entries){const node=entry.target,height=Math.round(entry.boundingClientRect?.height || 0);
-      if(!on || entry.isIntersecting){if(node.hasAttribute('data-rt-skip'))node.removeAttribute('data-rt-skip');continue;}
+      if(!skipObserved.has(node) || node.parentElement!==observedFeed)continue;
+      if(!on || entry.isIntersecting){if(node.hasAttribute('data-rt-skip')){node.removeAttribute('data-rt-skip');node.style.removeProperty('contain-intrinsic-size');}continue;}
       if(height>0 && !node.hasAttribute('data-rt-skip')){node.style.containIntrinsicSize='auto '+height+'px';node.setAttribute('data-rt-skip','');}}
   },{rootMargin:'200% 0px 200% 0px'}):null;
   const skipObserved=new Set();
   function observeForSkip(child,smooth){
     if(!skipObserver)return;
-    if(!smooth){if(child.hasAttribute('data-rt-skip'))child.removeAttribute('data-rt-skip');return;}
+    if(!smooth){
+      if(skipObserved.delete(child))skipObserver.unobserve(child);
+      if(child.hasAttribute('data-rt-skip')){child.removeAttribute('data-rt-skip');child.style.removeProperty('contain-intrinsic-size');}
+      return;
+    }
     if(skipObserved.has(child) || child.classList.contains('virtualized-placeholder') || child.dataset.rtUi && child.dataset.rtUi!=='activity-item')return;
     skipObserved.add(child);skipObserver.observe(child);
   }

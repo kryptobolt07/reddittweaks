@@ -57,3 +57,7 @@ A 45 s recording of the user flicking through the feed: the page's main thread w
 ## Performance update (2026-12-04)
 
 Smooth scrolling subscribes to the shared mutation observer only in an enabled area. A hidden tab still releases removed targets even if animation frames pause.
+
+## Profile feed cleanup (2026-12-06)
+
+Managed profile feeds stop queued observer and animation work when observation ends. Turning Smooth long feeds off releases the skip observer's targets and clears the temporary height on skipped cards. The existing restore distance, same-card scroll-back and Reddit virtualization state are preserved.

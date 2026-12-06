@@ -182,6 +182,45 @@ test('native hydration keeps a two-request bound and never publishes unfinished 
  assert.equal(peak,2);assert.deepEqual(order,['item0','item1','item2','item3','item4']);d.scan();assert.equal(order.length,5);assert.equal(W.document.querySelectorAll('shreddit-post[id^=t3_item]').length,5);
 });
 
+test('native hydration keeps a bounded reverse-order burst and drains every remaining connected card',async t=>{
+ const {W,d}=setup(t);await d.ready;
+ const started=[];let finishFirst,peak=0;
+ d.batchedProfile=false;d.reconcileFeed=()=>{};d.updateProfileLoading=()=>{};
+ d.nativeRenderer=async(post,node)=>{
+  started.push(post.id);peak=Math.max(peak,d.nativeBatch.queue.length);
+  if(started.length===1)await new Promise(resolve=>finishFirst=resolve);
+  node.replaceChildren(W.document.createElement('shreddit-post'));
+ };
+ const cards=Array.from({length:500},(_,i)=>{
+  const post=W.RTPostModel.normalizePost(raw('burst'+i)),node=d.card(post,{staged:true});
+  d.nodes.set(post.id,node);d.postMetadata.set(post.id,post);return node;
+ });
+ d.feed.append(...cards);
+ for(const node of [...cards].reverse())d.queueNative(node);
+ assert.equal(d.nativeBatch.queue.length,64);
+ d.dropCard('burst4');cards[90].hidden=true;
+ await new Promise(r=>setImmediate(r));assert.deepEqual(started,['burst0']);
+ finishFirst();await new Promise(r=>setImmediate(r));
+ assert.equal(started.length,498);assert.equal(new Set(started).size,498);assert.ok(peak<=64);
+ assert.equal(started.includes('burst4') || started.includes('burst90'),false);
+ assert.equal(d.nativeBatch.queue.length,0);assert.equal(d.nativeBatch.requests.size,0);assert.equal(d.nativeBatch.overflow,false);
+});
+
+test('dropping a published card releases pending work and the same key can publish again',async t=>{
+ const {d}=setup(t);await d.ready;
+ let finish;d.nativeRenderer=async()=>new Promise(resolve=>finish=resolve);
+ await d.loadReddit();await new Promise(r=>setImmediate(r));
+ const card=d.nodes.get('abc12'),controller=d.nativeBatch.requests.get(card);
+ d.publishedCards.add('abc12');d.dropCard('abc12');
+ assert.equal(controller.signal.aborted,true);assert.equal(card.isConnected,false);
+ assert.equal(d.nodes.has('abc12') || d.postMetadata.has('abc12') || d.publishedCards.has('abc12'),false);
+ d.nativeRenderer=async(post,node)=>{node.innerHTML='<shreddit-post></shreddit-post>';};
+ finish({status:'removed',fullname:'t3_abc12'});await new Promise(r=>setImmediate(r));
+ assert.equal(d.postStatuses.has('t3_abc12'),false,'the retired request cannot publish evidence');
+ d.activeProfileBatch=null;d.render();await new Promise(r=>setImmediate(r));
+ assert.notEqual(d.nodes.get('abc12'),card);assert.equal(d.publishedCards.has('abc12'),true);
+});
+
 test('each extension card keeps exactly one native-style separator through hydration, filtering and virtualization',async t=>{
  let release;const {W,d}=setup(t,{reddit:async()=>({posts:[raw('good'),raw('bad')],hasMore:false}),nativeRender:async(post,node)=>{
   if(post.id==='bad')throw Error('Reddit returned no matching native card');
@@ -578,9 +617,11 @@ test('near-tail source reads overlap hydration but stop at a bounded unpublished
 });
 test('partial progress resumes from ready cards on Back and does not replay completed renders',async t=>{
  let releases=[],renders=0;const {W,d}=setup(t,{settings:{archiveDiscovery:true},archive:async()=>({posts:Array.from({length:3},(_,i)=>raw('rest'+i,{created_utc:1700000000-i})),hasMore:false}),nativeRender:async(post,node)=>{renders++;await new Promise(r=>releases.push(r));node.innerHTML='<shreddit-post id="'+post.fullname+'"><span slot="credit-bar"></span></shreddit-post>';}});await d.ready;d.reset();deletedPage(W);d.scan();await d.loadArchive();releases.shift()();await new Promise(r=>setImmediate(r));assert.equal(d.feed.querySelectorAll('.rt-native-card').length,1);
- const view=W.document.querySelector('shreddit-app') || W.document.body.firstElementChild,started=renders,key=W.location.pathname;
+ const view=W.document.querySelector('shreddit-app') || W.document.body.firstElementChild,started=renders,key=W.location.pathname,batch=d.nativeBatch;
  // Leave while renders are pending; their late results are ignored.
- W.history.pushState({},'','/user/Example/comments/rest0/title/');W.document.body.innerHTML='<main id="main-content"><shreddit-post id="t3_rest0"></shreddit-post></main>';d.scan();assert.equal(d.parked.size,1);while(releases.length)releases.shift()();await new Promise(r=>setImmediate(r));
+ W.history.pushState({},'','/user/Example/comments/rest0/title/');W.document.body.innerHTML='<main id="main-content"><shreddit-post id="t3_rest0"></shreddit-post></main>';d.scan();assert.equal(d.parked.size,1);
+ const state=[...d.parked.values()][0];assert.equal(state.nativeBatch,null);assert.equal(state.batchObserver,null);assert.equal(state.recoveryObserver,null);assert.equal(batch.requests.size,0);
+ while(releases.length)releases.shift()();await new Promise(r=>setImmediate(r));
  W.history.pushState({},'',key);W.document.body.replaceChildren(view);d.scan();await new Promise(r=>setImmediate(r));
  assert.equal(d.feed.querySelectorAll('.rt-native-card').length>=1,true);while(releases.length){releases.shift()();await new Promise(r=>setImmediate(r));}
  assert.equal(renders,started+2,'only the two cards cut off by leaving render again');assert.equal(d.feed.querySelectorAll('.rt-native-card').length,3);assert.equal(d.loading.hidden,true);

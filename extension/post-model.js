@@ -683,20 +683,26 @@
   }
   // One record shape for search predicates, whether backed by API/archive data
   // or a native card. Comment parent titles must never become comment body text.
+  function searchNativeFacts(native){
+    const attr=(...names)=>{for(const name of names){const value=native.getAttribute(name);if(value!=null)return value;}return undefined;};
+    const flag=(...names)=>{const value=attr(...names);return value==null?undefined:!['false','no','0'].includes(value.toLowerCase());};
+    const comment=native.matches('shreddit-profile-comment'),type=globalThis.RTFeedFilters?.inferType(native);
+    return {comment,type,title:comment?'':attr('post-title') || native.querySelector('[slot="title"]')?.textContent,
+      body:native.querySelector('[slot="text-body"],[slot="comment-body"],[id$="-post-rtjson-content"],.md')?.textContent,
+      author:attr('author'),subreddit:attr('subreddit-name','subreddit-prefixed-name'),url:attr('content-href','url'),domain:attr('domain'),
+      flair:native.querySelector('[slot="post-flair"],.linkflairlabel')?.textContent,
+      isSelf:flag('is-self') ?? (['text','textmedia'].includes(type)?true:['link','image','gif','video','gallery','embed'].includes(type)?false:undefined),
+      nsfw:flag('nsfw','is-nsfw'),spoiler:flag('spoiler','is-spoiler'),created:attr('created-timestamp')};
+  }
   function searchRecord(item={},native=null){
     if(item?.nodeType===1){native=item;item={};}
-    const attr=(...names)=>{for(const name of names){const value=native?.getAttribute(name);if(value!=null)return value;}return undefined;};
-    const flag=(...names)=>{const value=attr(...names);return value==null?undefined:!['false','no','0'].includes(value.toLowerCase());};
-    const comment=item.kind==='comment' || native?.matches('shreddit-profile-comment');
-    const url=item.url || attr('content-href','url'),nativeType=native && globalThis.RTFeedFilters?.inferType(native),type=nativeType || globalThis.RTFeedFilters?.inferType(item) || item.postType;
-    const nativeSelf=flag('is-self') ?? (['text','textmedia'].includes(nativeType)?true:['link','image','gif','video','gallery','embed'].includes(nativeType)?false:undefined);
-    let domain=item.domain || attr('domain');if(!domain && url)try{domain=new URL(url).hostname;}catch{}
-    return {title:comment?'':item.title || attr('post-title') || native?.querySelector('[slot="title"]')?.textContent,
-      body:item.body || item.selftext || native?.querySelector('[slot="text-body"],[slot="comment-body"],[id$="-post-rtjson-content"],.md')?.textContent || '',
-      author:item.author || attr('author'),subreddit:item.subreddit || attr('subreddit-name','subreddit-prefixed-name'),url,domain,
-      flair:item.flair || item.link_flair_text || native?.querySelector('[slot="post-flair"],.linkflairlabel')?.textContent,
-      isSelf:item.isSelf ?? item.is_self ?? nativeSelf,nsfw:item.nsfw ?? item.over_18 ?? item.over18 ?? flag('nsfw','is-nsfw'),
-      spoiler:item.spoiler ?? flag('spoiler','is-spoiler'),type:comment?undefined:type,created:item.created ?? item.created_utc ?? attr('created-timestamp')};
+    const facts=native?.nodeType===1?searchNativeFacts(native):native,comment=item.kind==='comment' || facts?.comment;
+    const url=item.url || facts?.url,type=facts?.type || globalThis.RTFeedFilters?.inferType(item) || item.postType;
+    let domain=item.domain || facts?.domain;if(!domain && url)try{domain=new URL(url).hostname;}catch{}
+    return {title:comment?'':item.title || facts?.title,body:item.body || item.selftext || facts?.body || '',
+      author:item.author || facts?.author,subreddit:item.subreddit || facts?.subreddit,url,domain,flair:item.flair || item.link_flair_text || facts?.flair,
+      isSelf:item.isSelf ?? item.is_self ?? facts?.isSelf,nsfw:item.nsfw ?? item.over_18 ?? item.over18 ?? facts?.nsfw,
+      spoiler:item.spoiler ?? facts?.spoiler,type:comment?undefined:type,created:item.created ?? item.created_utc ?? facts?.created};
   }
   function filteredCommunity(url){
     const match=/^\/r\/([a-z0-9_]{2,21})(?:\/(?:best|hot|new|top|rising|controversial))?\/?$/i.exec(url.pathname);
@@ -732,6 +738,7 @@
       this.#ordered.clear();
       this.#entries=new WeakMap();
     }
+    *keys(){for(const [key] of this)yield key;}
     *[Symbol.iterator](){
       for(const ref of this.#ordered){
         const key=ref.deref();
@@ -743,6 +750,7 @@
   class WeakElementSet extends WeakElementMap {
     constructor(values=[]){super();for(const value of values)this.add(value);}
     add(value){this.set(value,true);return this;}
+    keys(){return this.values();}
     *values(){for(const [key] of super[Symbol.iterator]())yield key;}
     [Symbol.iterator](){return this.values();}
   }
@@ -764,5 +772,5 @@
       const name=prefix+surface;return Object.hasOwn(SETTINGS_DEFAULTS,name) && (settings?.[name] ?? SETTINGS_DEFAULTS[name]);
     });
   }
-  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,WeakElementSet,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,ownElements,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchRecord,filteredCommunity});
+  globalThis.RTPostModel=Object.freeze({surfaceOf,surfaceOn,WeakElementMap,WeakElementSet,SETTINGS_DEFAULTS,SETTINGS_CONFLICTS,VIDEO_DEFAULTS,HISTORY_LIMITS,noticeStatus,noticeParagraph,ownElements,domStatus,signedOutReads,avatarUrl,validateUsername,validateId,validateCommentId,mediaUrl,videoUrl,normalizePost,normalizeComment,normalizeItem,normalizeLinkInfo,mergePosts,normalizeSettings,resolveSettingsConflicts,effectiveSettings,exportSettingsPayload,parseSettingsBackup,videoSettings,cleanShareUrl,stripTranslationParam,searchNativeFacts,searchRecord,filteredCommunity});
 })();

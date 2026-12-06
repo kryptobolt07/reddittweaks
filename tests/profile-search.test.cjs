@@ -384,6 +384,8 @@ test('query type waits for native proof, then all structured metadata uses the s
   const s=await boot(t,{url:'https://www.reddit.com/user/Example/search/?q='+encodeURIComponent('type:image self:no site:example.test flair:news nsfw:no'),reddit:async()=>({posts:[raw('image',{is_self:false,url:'https://example.test/image',link_flair_text:'news'}),raw('text',{is_self:false,url:'https://example.test/text',link_flair_text:'news'})],hasMore:false}),archive:async()=>({items:[],hasMore:false}),renderer:async(post,node)=>{node.innerHTML='<shreddit-post id="'+post.fullname+'" post-type="'+(post.id==='image'?'image':'text')+'"><span slot="credit-bar"></span></shreddit-post>';}});await search(s);assert.deepEqual(shown(s.d),['t3_image']);
   const card=s.D.createElement('shreddit-post');card.setAttribute('post-title','Native title');card.setAttribute('post-type','image');card.setAttribute('content-href','https://www.example.test/a');card.setAttribute('is-self','false');card.innerHTML='<p slot="text-body">Native body</p><span slot="post-flair">news</span>';
   const record=s.W.RTPostModel.searchRecord(card);assert.equal(record.title,'Native title');assert.equal(record.body,'Native body');assert.equal(record.domain,'www.example.test');assert.equal(record.type,'image');assert.equal(record.isSelf,false);
+  const row=s.d.nodes.get('image');assert.equal(row.querySelector('shreddit-post'),null,'the visible search row does not retain a hidden Reddit card');
+  s.d.render({reuseCards:true});await flush();assert.deepEqual(shown(s.d),['t3_image']);assert.equal(s.d.nodes.get('image'),row);
 });
 
 test('comment predicates search comment bodies and never borrowed parent titles',async t=>{

@@ -1134,6 +1134,8 @@ test('with smooth feeds, posts beyond two screens skip drawing at their measured
  assert.equal(far.hasAttribute('data-rt-skip'),true);assert.equal(far.style.containIntrinsicSize,'auto 480px');assert.equal(near.hasAttribute('data-rt-skip'),false);
  skip.callback([{target:far,isIntersecting:true,boundingClientRect:{height:480}}],skip);run();assert.equal(far.hasAttribute('data-rt-skip'),false,'drawn again as it nears');
  W.document.documentElement.removeAttribute('data-rt-smooth-feed');W.document.dispatchEvent(new W.Event('scroll'));await new Promise(r=>setTimeout(r,W.__rtFeedIdleMs*2+20));run();
+ assert.equal(skip.targets.has(far),false,'turning the setting off releases observed cards');
+ assert.equal(far.style.containIntrinsicSize,'');
  skip.callback([{target:far,isIntersecting:false,boundingClientRect:{height:480}}],skip);run();assert.equal(far.hasAttribute('data-rt-skip'),false,'off: nothing is skipped');
 });
 test('the skip rule hides drawing only, keeping the remembered height',()=>{
