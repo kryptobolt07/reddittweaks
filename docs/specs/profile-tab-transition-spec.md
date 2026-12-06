@@ -1,5 +1,13 @@
 # Own-profile tab transitions
 
+Updated: 2026-12-06
+
+## Profile arrivals from the feed or account drawer
+
+Discovery now uses the shared same-document route signal, so entering a profile from a feed or the account drawer activates its observer even if the browser emits neither `popstate` nor `reddit:route`. Own-profile tabs verify the authenticated account from Reddit's markup and attach Removed on the incoming tab group. The feed keeps its native loader until discovery owns the loading presentation.
+
+A same-document path change to a profile checks for an empty content area after 350 ms. If there is no content or native status, the page shows one loading halo. If the profile is still blank after six seconds, the browser retries the current address once. Native content and error pages keep their own presentation. Changing routes, disabling discovery, or destroying the instance clears the pending work. A direct document load does not schedule another retry.
+
 ## Expected behavior
 
 Switching among Overview, Posts and Comments keeps the profile tab strip stable while Reddit updates the selected tab and feed. The own-account Removed tab stays alongside Reddit's native tabs; it is absent on another account's profile and after sign-out. Reddit continues to own tab selection, focus, navigation, and the surrounding layout.

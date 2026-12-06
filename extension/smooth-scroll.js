@@ -38,21 +38,31 @@
     }
     if(this.pending.size || this.removed.size)this.schedule();
    }):null;
-   this.onRoute=()=>this.sync();addEventListener('popstate',this.onRoute);doc.addEventListener('reddit:route',this.onRoute);
+   this.onRoute=()=>{if(area()!==this.currentArea || !this.observe && this.io)this.sync();};
    this.ready=(readSettings?readSettings():Promise.resolve({})).then(s=>{this.configure(s);},()=>{this.configure({});});
   }
   configure(settings){
+   if(this.dead)return;
    this.settings=settings || {};this.sync();
+   if(this.settings.smoothFeeds===false){this.stopRoute?.();this.stopRoute=null;return;}
+   if(this.stopRoute)return;
+   this.stopRoute=this.doc===document && globalThis.RTCore?.routes?.subscribe(this.onRoute);
+   if(this.stopRoute)return;
+   addEventListener('popstate',this.onRoute);this.doc.addEventListener('reddit:route',this.onRoute);
+   this.stopRoute=()=>{
+    removeEventListener('popstate',this.onRoute);this.doc.removeEventListener('reddit:route',this.onRoute);
+   };
   }
   sync(){
    if(!this.settings || this.dead)return;
-   const name=area(),active=enabled(this.settings,name);
+   const name=area(),active=enabled(this.settings,name),changed=name!==this.currentArea;
+   this.currentArea=name;
    // The page bridge uses measurement caches while the current area's Smooth scrolling option is enabled.
    this.doc.documentElement.toggleAttribute('data-rt-smooth-site',active);
    if(!this.io)return;
-   if(name!==this.currentArea || !active){this.clearBatch();this.clear();}
+   if(changed || !active){this.clearBatch();this.clear();}
    else for(const unit of this.observed)if(!unit.isConnected)this.unwatch(unit);
-   this.currentArea=name;this.active=active;
+   this.active=active;
    if(!active){
     this.mo?.disconnect();
     this.stopWatching?.();this.stopWatching=null;
@@ -115,7 +125,7 @@
    unit.removeAttribute('data-rt-skip');unit.removeAttribute('data-rt-smooth');unit.style.removeProperty('contain-intrinsic-size');
   }
   clear(){for(const unit of this.observed)this.unwatch(unit);this.io?.takeRecords?.();}
-  destroy(){this.dead=true;this.doc.documentElement.removeAttribute('data-rt-smooth-site');this.mo?.disconnect();this.stopWatching?.();this.stopWatching=null;this.clearBatch();this.clear();this.io?.disconnect();removeEventListener('popstate',this.onRoute);this.doc.removeEventListener('reddit:route',this.onRoute);}
+  destroy(){this.dead=true;this.doc.documentElement.removeAttribute('data-rt-smooth-site');this.stopRoute?.();this.stopRoute=null;this.mo?.disconnect();this.stopWatching?.();this.stopWatching=null;this.clearBatch();this.clear();this.io?.disconnect();}
  }
  function reveal(unit){
   const target=unit?.hasAttribute?.('data-rt-skip')?unit:unit?.closest?.('[data-rt-smooth][data-rt-skip]');

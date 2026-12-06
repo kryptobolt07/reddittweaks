@@ -12,12 +12,12 @@ const thread=`<main><shreddit-comment-tree>
 <shreddit-comment thingid="t1_late1" postid="t3_abc12" author="[deleted]"><details><summary><div slot="commentMeta"></div></summary><div class="notice"><p>[deleted]</p></div></details></shreddit-comment>
 </shreddit-comment-tree></main>`;
 const archived=(id,body,extra={})=>({id,author:'Original'+id,body,created_utc:1700000000,link_id:'t3_abc12',parent_id:'t3_abc12',retrieved_on:1700086400,...extra});
-function setup({url='https://www.reddit.com/r/example/comments/abc12/title/',settings={postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true},archive,avatar=async()=>({avatar:'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png'}),signedOut=true}={}){
+function setup({url='https://www.reddit.com/r/example/comments/abc12/title/',settings={postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true},archive,avatar=async()=>({avatar:'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png'}),signedOut=true,observe=false}={}){
  const dom=new JSDOM(thread,{url,runScripts:'outside-only'}),W=dom.window,calls=[];
  if(signedOut)Object.defineProperty(W.HTMLIFrameElement.prototype,'credentialless',{configurable:true,writable:true,value:false});
  W.chrome={runtime:{id:'own',onMessage:{addListener(){},removeListener(){}},sendMessage:async()=>({ok:true})}};W.RTThreadRestoreDisabled=true;
  for(const file of ['post-model.js','post-discovery.js','thread-restore.js']){W.chrome.runtime.id=file==='post-discovery.js'?'':'own';W.eval(fs.readFileSync('extension/'+file,'utf8'));}W.chrome.runtime.id='own';
- const avatarCalls=[];const r=new W.RTThreadRestore.ThreadRestore({observe:false,retryMs:5,reddit:async message=>{avatarCalls.push(message);return avatar(message);},settings:async()=>settings,archive:async message=>{calls.push(message);return archive?archive(message):{ok:true,posts:message.ids.map(id=>archived(id.slice(3),id==='t1_late1'?'[deleted]':'Original words of '+id+'\n\nSecond paragraph'))}}});
+ const avatarCalls=[];const r=new W.RTThreadRestore.ThreadRestore({observe,retryMs:5,reddit:async message=>{avatarCalls.push(message);return avatar(message);},settings:async()=>settings,archive:async message=>{calls.push(message);return archive?archive(message):{ok:true,posts:message.ids.map(id=>archived(id.slice(3),id==='t1_late1'?'[deleted]':'Original words of '+id+'\n\nSecond paragraph'))}}});
  return {W,r,calls,avatarCalls,doc:W.document};
 }
 const comment=(doc,id)=>doc.querySelector(`shreddit-comment[thingid="${id}"]`);
@@ -122,15 +122,15 @@ test('early comment guard masks only each deleted comment until archive work set
  W.chrome={runtime:{id:'own',sendMessage:()=>new Promise(resolve=>settings=resolve)}};const style=W.document.createElement('style');style.textContent=fs.readFileSync('extension/post-discovery.css','utf8');W.document.head.append(style);
  W.eval(fs.readFileSync('extension/profile-notice.js','utf8'));assert.equal(W.document.querySelectorAll('[data-rt-pending]').length,0,'no restoration masking before preferences are known');
  settings({ok:true,settings:{postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true}});await settle();
- const gone=comment(W.document,'t1_gone1'),normal=comment(W.document,'t1_norm1'),meta=gone.querySelector('[slot="commentMeta"]');meta.style.backgroundColor='rgb(255, 248, 220)';assert.equal(gone.hasAttribute('data-rt-pending'),true);assert.equal(gone.querySelectorAll(':scope > details .notice > [data-rt-skeleton]').length,2,'one skeleton each for parent and reply');assert.equal(W.getComputedStyle(meta).visibility,'visible','Reddit’s selected-comment background remains painted');assert.equal(W.getComputedStyle(meta).backgroundColor,'rgb(255, 248, 220)');assert.equal(W.getComputedStyle(meta.firstElementChild).visibility,'hidden','native identity stays masked');assert.equal(W.getComputedStyle(gone.querySelector('[slot="commentAvatar"]')).visibility,'hidden');assert.equal(W.getComputedStyle(normal.querySelector('[slot="commentMeta"]')).visibility,'visible');assert.equal(normal.hasAttribute('data-rt-pending'),false);
- const late=W.document.createElement('shreddit-comment');late.setAttribute('thingid','t1_new');late.setAttribute('postid','t3_abc12');late.innerHTML='<details><summary><div slot="commentMeta">[deleted]</div></summary><div class="notice"><p>[removed]</p></div></details>';W.document.querySelector('shreddit-comment-tree').append(late);await Promise.resolve();assert.equal(late.hasAttribute('data-rt-pending'),true,'mutation microtask precedes the delayed thread scan');
+ const gone=comment(W.document,'t1_gone1'),normal=comment(W.document,'t1_norm1'),meta=gone.querySelector('[slot="commentMeta"]');meta.style.backgroundColor='rgb(255, 248, 220)';assert.equal(gone.hasAttribute('data-rt-pending'),true);assert.equal(gone.querySelectorAll(':scope > details .notice > [data-rt-skeleton]').length,1,'only the ambiguous parent needs a recovery skeleton');assert.equal(W.getComputedStyle(meta).visibility,'visible','Reddit’s selected-comment background remains painted');assert.equal(W.getComputedStyle(meta).backgroundColor,'rgb(255, 248, 220)');assert.equal(W.getComputedStyle(meta.firstElementChild).visibility,'hidden','native identity stays masked');assert.equal(W.getComputedStyle(gone.querySelector('[slot="commentAvatar"]')).visibility,'hidden');assert.equal(W.getComputedStyle(normal.querySelector('[slot="commentMeta"]')).visibility,'visible');assert.equal(normal.hasAttribute('data-rt-pending'),false);
+ const late=W.document.createElement('shreddit-comment');late.setAttribute('thingid','t1_new');late.setAttribute('postid','t3_abc12');late.innerHTML='<details><summary><div slot="commentMeta">[deleted]</div></summary><div class="notice"><p>[removed]</p></div></details>';W.document.querySelector('shreddit-comment-tree').append(late);await Promise.resolve();assert.equal(late.hasAttribute('data-rt-pending'),false,'an explicit removal never waits for the thread scan');assert.equal(W.getComputedStyle(late.querySelector('p')).visibility,'visible');
  // A newer preference update cannot be undone by a stale guard settings read.
  W.RTProfileNoticeGuard.setRestoreEnabled(false);assert.equal(W.document.documentElement.hasAttribute('data-rt-restore'),false);W.close();
 });
 
 test('pending comment skeletons survive transient archive retries without flashing the native identity',async()=>{
  let reject;const {r,doc,W,calls}=setup({archive:()=>new Promise((resolve,fail)=>reject=fail)});W.eval(fs.readFileSync('extension/archive-view.js','utf8'));const style=doc.createElement('style');style.textContent=fs.readFileSync('extension/post-discovery.css','utf8');doc.head.append(style);await r.ready;await settle();
- const gone=comment(doc,'t1_gone1');assert.equal(gone.querySelectorAll('.notice > [data-rt-skeleton]').length,2);assert.equal(W.getComputedStyle(gone.querySelector('[slot="commentMeta"] > *')).visibility,'hidden');reject(Object.assign(Error('Wait'),{code:'rate-limited',retryAt:Date.now()+10000}));await settle();
+ const gone=comment(doc,'t1_gone1');assert.equal(gone.querySelectorAll('.notice > [data-rt-skeleton]').length,1);assert.equal(W.getComputedStyle(gone.querySelector('[slot="commentMeta"] > *')).visibility,'hidden');reject(Object.assign(Error('Wait'),{code:'rate-limited',retryAt:Date.now()+10000}));await settle();
  assert.equal(gone.hasAttribute('data-rt-pending'),true);assert.equal(gone.hasAttribute('data-rt-settled'),false);assert.ok(gone.querySelector('[data-rt-skeleton]'));await r.scan();assert.equal(calls.length,1,'ordinary scans do not bypass server retry backoff');r.destroy();W.close();
 });
 
@@ -188,22 +188,22 @@ const blockedReply=({comments={},post=null}={})=>async message=>{
 test('a blocker’s comment shows its signed-out author and text first, and only real deletions reach the archive',async()=>{
  const e=setup({avatar:blockedReply({comments:{t1_gone1:{author:'Blocker',body:'Real words',bodyHtml:'<p>Real words</p>',avatar:'https://styles.redditmedia.com/t5_b/styles/profileIcon_b.png'}}})});signedInPage(e.doc);
  await e.r.ready;await settle();await settle();
- const asked=e.avatarCalls.filter(c=>c.action==='blocked-thread-items');assert.equal(asked.length,1);assert.equal(asked[0].postId,'abc12');assert.deepEqual([...asked[0].ids].sort(),['t1_gone1','t1_kid1','t1_late1']);
+ const asked=e.avatarCalls.filter(c=>c.action==='blocked-thread-items');assert.equal(asked.length,1);assert.equal(asked[0].postId,'abc12');assert.deepEqual([...asked[0].ids].sort(),['t1_gone1','t1_late1']);
  const gone=comment(e.doc,'t1_gone1');assert.match(gone.querySelector('[data-rt-recovered-text]').textContent,/Real words/);
  const badge=gone.querySelector('[data-rt-source]');assert.equal(badge.title,'u/Blocker has blocked you · Shown from Reddit’s signed-out view');assert.equal(badge.dataset.state,'blocked');
  const author=gone.querySelector('[data-rt-archived-author]');assert.equal(author.textContent,'Blocker');assert.equal(author.title,'Author from Reddit’s signed-out view');
  assert.equal(gone.querySelector(':scope > details').open,true);
- const archived=e.calls.filter(c=>c.action==='archive-comments').flatMap(c=>c.ids).sort();assert.deepEqual(archived,['t1_kid1','t1_late1'],'the archive is asked only about what the signed-out view did not show');
+ const archived=e.calls.filter(c=>c.action==='archive-comments').flatMap(c=>c.ids).sort();assert.deepEqual(archived,['t1_kid1','t1_late1'],'confirmed removals and missing deletions reach the archive');
  assert.equal(e.avatarCalls.some(c=>c.action==='user-avatar' && c.username==='Blocker'),false,'the signed-out picture is used');
 });
 test('blocked content is filled from the signed-out view without the archive, and never for a signed-out reader',async()=>{
  const off={postDiscovery:true,archiveDiscovery:false,restoreDeletedContent:true};
- const e=setup({settings:off,avatar:blockedReply({comments:{t1_kid1:{author:'Blocker',body:'Reply words'}}})});signedInPage(e.doc);
+ const e=setup({settings:off,avatar:blockedReply({comments:{t1_late1:{author:'Blocker',body:'Reply words'}}})});signedInPage(e.doc);
  await e.r.ready;await settle();await settle();
- assert.match(comment(e.doc,'t1_kid1').textContent,/Reply words/);assert.equal(e.calls.length,0,'no archive request');
+ assert.match(comment(e.doc,'t1_late1').textContent,/Reply words/);assert.equal(e.calls.length,0,'no archive request');
  assert.equal(comment(e.doc,'t1_gone1').querySelector('.notice p').textContent,'Comment deleted by user','a real deletion keeps Reddit’s notice');
  assert.equal(comment(e.doc,'t1_gone1').hasAttribute('data-rt-settled'),true);
- const out=setup({settings:off,avatar:blockedReply({comments:{t1_kid1:{author:'Blocker',body:'Reply words'}}})});
+ const out=setup({settings:off,avatar:blockedReply({comments:{t1_late1:{author:'Blocker',body:'Reply words'}}})});
  await out.r.ready;await settle();assert.equal(out.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);
  const optOut=setup({settings:{...off,blockedProfiles:false},avatar:blockedReply()});signedInPage(optOut.doc);
  await optOut.r.ready;await settle();assert.equal(optOut.avatarCalls.some(c=>c.action==='blocked-thread-items'),false);
@@ -284,5 +284,33 @@ test('the profile notice guard skips repeated identical values once discovery ha
  assert.equal(reads,0,'no refresh for unchanged values');
  guard.syncEnabled(false,false);
  assert.ok(reads>0,'a changed value still refreshes');
+ W.close();
+});
+
+test('an archive miss leaves the moderator notice and native Share usable through a late action-row render',async()=>{
+ let finish;
+ const {r,doc,W}=setup({observe:true,archive:()=>new Promise(resolve=>{finish=resolve;})});
+ const removed=comment(doc,'t1_kid1');
+ await r.ready;
+ assert.equal(removed.hasAttribute('data-rt-pending'),false);
+ assert.equal(removed.querySelector('p').textContent,'Comment removed by moderator');
+ assert.equal(removed.querySelector('[data-rt-skeleton]'),null);
+ finish({ok:true,posts:[]});
+ await settle();
+ const row=doc.createElement('shreddit-comment-action-row');
+ row.innerHTML='<button disabled>Reply</button><shreddit-comment-share-button disabled permalink="/r/example/comments/abc12/comment/kid1/"></shreddit-comment-share-button>';
+ const share=row.querySelector('shreddit-comment-share-button'),root=share.attachShadow({mode:'open'});
+ root.innerHTML='<button disabled aria-disabled="true">Share</button>';
+ removed.querySelector('details').append(row);
+ await settle();
+ const trigger=root.querySelector('button');
+ let clicks=0;
+ trigger.addEventListener('click',()=>clicks++);
+ trigger.click();
+ assert.equal(clicks,1);
+ assert.equal(share.getAttribute('permalink'),'/r/example/comments/abc12/comment/kid1/');
+ assert.equal(row.querySelector('button').disabled,true);
+ assert.equal(removed.querySelector('[data-rt-skeleton],[data-rt-recovered-text]'),null);
+ r.destroy();
  W.close();
 });

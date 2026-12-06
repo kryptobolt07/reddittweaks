@@ -1,6 +1,6 @@
 # Developer Setup & Architecture Guide
 
-Concise contributor guide for **Reddit Tweaks** (`v0.72.4`). For user-facing feature descriptions see [README.md](../../README.md); for exact file-to-feature routing see [docs/FEATURE-MAP.md](../FEATURE-MAP.md); for legacy pre-overhaul notes see [docs/archive/development-legacy.md](../archive/development-legacy.md).
+Concise contributor guide for **Reddit Tweaks**. For user-facing feature descriptions see [README.md](../../README.md); for exact file-to-feature routing see [docs/FEATURE-MAP.md](../FEATURE-MAP.md); for legacy pre-overhaul notes see [docs/archive/development-legacy.md](../archive/development-legacy.md).
 
 ---
 

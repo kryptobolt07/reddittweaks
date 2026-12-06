@@ -23,10 +23,28 @@ test('settings updates beat a stale startup answer and route changes release hel
   const c=start(t,{settings:{subredditArchiveAutomatic:true}});c.change({postDiscovery:true,archiveDiscovery:true,subredditArchive:false,subredditArchiveAutomatic:true});c.answer();await tick();assert.equal(c.modal.style.display,'');
   const d=start(t,{settings:{subredditArchiveAutomatic:true}});d.answer();await tick();d.W.history.pushState({},'','/r/live/');d.W.dispatchEvent(new d.W.PopStateEvent('popstate'));assert.equal(d.modal.style.display,'');
 });
-test('an abandoned archive startup fails open after the bounded hold',async t=>{
+test('an abandoned archive startup shows a halo, then restores the native notice after two seconds',async t=>{
   const W=new JSDOM('<!doctype html><body></body>',{url:'https://www.reddit.com/r/gone/',runScripts:'outside-only'}).window;t.after(()=>W.close());let expire;
-  W.setTimeout=(fn,ms)=>{if(ms===10000)expire=fn;return 1;};W.chrome={runtime:{id:'test',sendMessage:()=>new Promise(()=>{})}};W.eval(source);
-  W.document.body.innerHTML='<guard-community-modal subredditname="gone"><div slot="title">r/gone is banned</div></guard-community-modal>';await tick();const modal=W.document.querySelector('guard-community-modal');assert.equal(modal.style.display,'none');expire();assert.equal(modal.style.display,'');
+  W.setTimeout=(fn,ms)=>{if(ms===2000)expire=fn;return 1;};W.chrome={runtime:{id:'test',sendMessage:()=>new Promise(()=>{})}};W.eval(source);
+  assert.equal(expire,undefined,'no startup timer while no notice is held');
+  W.document.body.innerHTML='<guard-community-modal subredditname="gone"><div slot="title">r/gone is banned</div></guard-community-modal>';
+  await tick();
+  const modal=W.document.querySelector('guard-community-modal');
+  assert.equal(modal.style.display,'none');
+  assert.ok(W.document.querySelector('[data-rt-ui="community-startup-loader"] shreddit-loading'));
+  expire();
+  assert.equal(modal.style.display,'');
+  assert.equal(W.document.querySelector('[data-rt-ui="community-startup-loader"]'),null);
+});
+
+test('a mounted archive takes over from the startup halo without revealing the native notice',async t=>{
+  const c=start(t,{settings:{subredditArchiveAutomatic:true}});
+  c.answer();await tick();
+  assert.equal(c.W.document.querySelectorAll('[data-rt-ui="community-startup-loader"]').length,1);
+  c.modal.setAttribute('data-rt-subreddit-mounted','true');
+  await tick();
+  assert.equal(c.W.document.querySelector('[data-rt-ui="community-startup-loader"]'),null);
+  assert.equal(c.modal.style.display,'none');
 });
 
 test('forwarded worker settings release an automatic hold when trusted-only storage hides local events',async t=>{

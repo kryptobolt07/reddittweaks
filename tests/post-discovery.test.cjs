@@ -1260,7 +1260,7 @@ test('profile loading suppresses supplemental progress bars while retaining halo
  const {W,d}=setup(t);await d.ready;const css=W.document.createElement('style');css.textContent=fs.readFileSync('extension/post-discovery.css','utf8');W.document.head.append(css);
  const bar=W.document.createElement('faceplate-progress');d.feed.insertBefore(bar,d.loading);const pager=W.document.createElement('faceplate-partial');pager.slot='load-after';pager.innerHTML='<faceplate-progress></faceplate-progress>';d.feed.insertBefore(pager,d.loading);
  const shadow=d.feed.attachShadow({mode:'open'});shadow.innerHTML='<faceplate-progress></faceplate-progress><shreddit-loading></shreddit-loading><slot></slot>';const loader=d.loading.querySelector('shreddit-feed-page-loading');loader.attachShadow({mode:'open'}).innerHTML='<progress></progress><shreddit-loading></shreddit-loading>';const native=d.feed.querySelector('shreddit-post');native.attachShadow({mode:'open'}).innerHTML='<progress data-video-progress></progress>';
- d.observeNativeLoading();assert.equal(W.getComputedStyle(bar).display,'none');assert.equal(W.getComputedStyle(pager.firstElementChild).display,'none');assert.match(shadow.querySelector('style').textContent,/faceplate-progress,progress/);assert.ok(shadow.querySelector('shreddit-loading'));assert.ok(loader.shadowRoot.querySelector('shreddit-loading'));assert.equal(native.shadowRoot.querySelector('style'),null);const styles=[...d.nativeLoadingStyles];d.observeNativeLoading();assert.equal(d.nativeLoadingStyles.size,styles.length,'repeated scans do not add styles repeatedly');
+ assert.notEqual(W.getComputedStyle(bar).display,'none','an unclaimed native feed keeps its loader');d.updateProfileLoading();d.observeNativeLoading();assert.equal(W.getComputedStyle(bar).display,'none');assert.equal(W.getComputedStyle(pager.firstElementChild).display,'none');assert.match(shadow.querySelector('style').textContent,/faceplate-progress,progress/);assert.ok(shadow.querySelector('shreddit-loading'));assert.ok(loader.shadowRoot.querySelector('shreddit-loading'));assert.equal(native.shadowRoot.querySelector('style'),null);const styles=[...d.nativeLoadingStyles];d.observeNativeLoading();assert.equal(d.nativeLoadingStyles.size,styles.length,'repeated scans do not add styles repeatedly');
  d.onSettings({'rt-settings-v1':{newValue:{postDiscovery:false}}},'local');assert.equal(shadow.querySelector('style'),null);assert.equal(loader.shadowRoot.querySelector('style'),null);assert.notEqual(W.getComputedStyle(bar).display,'none');assert.ok(native.shadowRoot.querySelector('[data-video-progress]'));
 });
 
@@ -2077,21 +2077,21 @@ const removedTab=W=>W.document.querySelector('#profile-feed-tabgroup [data-rt-ui
 // A stand-in for Reddit's faceplate-tabgroup: it renders only "pages" slots, set as a component property.
 const defineTabgroup=W=>{if(!W.customElements.get('faceplate-tabgroup'))W.customElements.define('faceplate-tabgroup',class extends W.HTMLElement{get pages(){return Number(this.getAttribute('pages')) || undefined;}set pages(value){this.setAttribute('pages',String(value));}});};
 test('your own profile’s tab bar gets a Removed tab like Saved and History, without reads, opening the Removed list',async t=>{
- const {W,d,calls}=setup(t);defineTabgroup(W);W.document.querySelector('main').insertAdjacentHTML('afterbegin',profileTabs());ownProfileAccount(W);const urls=removedEntryNavigations(W);await d.ready;d.ensureActivityMenu();
+ const {W,d,calls}=setup(t);defineTabgroup(W);W.document.querySelector('main').insertAdjacentHTML('afterbegin',profileTabs());ownProfileAccount(W);const urls=removedEntryNavigations(W);await d.ready;d.scan();
  const tab=removedTab(W);assert.ok(tab);assert.equal(tab.textContent.trim(),'Removed');assert.equal(tab.getAttribute('slot'),'page-4','after Reddit’s last tab');const group=W.document.querySelector('#profile-feed-tabgroup');assert.equal(group.pages,4,'Reddit’s tab group renders one more page slot (measured: it renders only "pages" slots)');assert.equal(tab.id,'profile-tab-removed_tab');
  assert.match(tab.className,/button-medium .*button-plain/);assert.doesNotMatch(tab.className,/tab-selected|bg-secondary-background-selected/);assert.equal(tab.hasAttribute('faceplate-tab-selected'),false);assert.equal(tab.tabIndex,-1);
  const href=new URL(tab.href);assert.equal(href.pathname,'/user/Example/hidden/');assert.equal(href.searchParams.get('rt_view'),'removed');
  assert.equal(calls.length,0,'mounting the tab must not scan');assert.equal(d.activityMenu.querySelector('[data-rt-activity-filter="removed"]'),null,'no second entry in Feed options');
  tab.click();assert.equal(urls.length,1);assert.equal(urls[0].searchParams.get('rt_view'),'removed');
  tab.dispatchEvent(new W.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.equal(urls.length,2,'keyboard opens it too');
- d.ensureActivityMenu();assert.equal(W.document.querySelectorAll('[data-rt-ui="removed-tab"]').length,1,'added once');
- const old=W.document.querySelector('#profile-feed-tabgroup');old.outerHTML=profileTabs();d.ensureActivityMenu();assert.ok(removedTab(W),'restored after Reddit redraws its tab bar');
+ d.scan();assert.equal(W.document.querySelectorAll('[data-rt-ui="removed-tab"]').length,1,'added once');
+ const old=W.document.querySelector('#profile-feed-tabgroup');old.outerHTML=profileTabs();d.scan();assert.ok(removedTab(W),'restored after Reddit redraws its tab bar');
 });
 test('the Removed tab is own-only and leaves after a sign-out or account switch',async t=>{
- const {W,d}=setup(t);defineTabgroup(W);W.document.querySelector('main').insertAdjacentHTML('afterbegin',profileTabs());const app=ownProfileAccount(W,'Other');await d.ready;d.ensureActivityMenu();assert.equal(removedTab(W),null,'another person’s profile');
- ownProfileAccount(W);d.ensureActivityMenu();const tab=removedTab(W);assert.ok(tab);const urls=removedEntryNavigations(W);
+ const {W,d}=setup(t);defineTabgroup(W);W.document.querySelector('main').insertAdjacentHTML('afterbegin',profileTabs());const app=ownProfileAccount(W,'Other');await d.ready;d.scan();assert.equal(removedTab(W),null,'another person’s profile');
+ ownProfileAccount(W);d.scan();const tab=removedTab(W);assert.ok(tab);const urls=removedEntryNavigations(W);
  ownProfileAccount(W,'Example','t2_other');tab.click();assert.equal(urls.length,0,'a stale tab never navigates for another account');
- app.setAttribute('user-logged-in','false');d.ensureActivityMenu();assert.equal(removedTab(W),null);assert.equal(W.document.querySelector('#profile-feed-tabgroup').pages,3,'the native count comes back');
+ app.setAttribute('user-logged-in','false');d.scan();assert.equal(removedTab(W),null);assert.equal(W.document.querySelector('#profile-feed-tabgroup').pages,3,'the native count comes back');
 });
 // Measured 2026-11-17 (phone emulation, 4x CPU, fast flick up a long profile): each finished background card re-ordered the
 // whole feed with forced layouts (~165 ms each), starving Reddit's own placeholder swaps, so the flick showed blank screens.
@@ -2694,4 +2694,66 @@ test('a full archive page of inconclusive results leaves no hidden cards in Dele
   assert.match(d.status.title,/unverified current Reddit status/);
   d.setActivityFilter('all',()=>{});
   assert.ok(d.nodes.has('cand0'),'clearing Deleted can use the original archived results');
+});
+
+test('profile Top replaces Sort with the native time links and returns focus to Top',async t=>{
+ const {W,d}=await menuSetup(t);
+ const dropdown=d.activityDropdown;
+ dropdown.setAttribute('open','');
+ await Promise.resolve();
+ const sort=d.menuGroups[0],top=sort.items.find(el=>el.getAttribute('aria-label')==='Top');
+ const time=dropdown.querySelector('[data-rt-sub-key="top"]');
+ const native=dropdown.querySelector('.submenu-container');
+ sort.row.click();
+ top.click();
+ assert.equal(sort.sub.classList.contains('hidden'),true);
+ assert.equal(d.activityMain.classList.contains('hidden'),true);
+ assert.equal(native.classList.contains('hidden'),true);
+ assert.equal(time.classList.contains('hidden'),false);
+ assert.equal(time.querySelector('rpl-menu-item[href]').getAttribute('href'),native.querySelector('[href]').getAttribute('href'));
+ W.document.activeElement.dispatchEvent(new W.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ assert.equal(W.document.activeElement,top);
+ assert.equal(time.classList.contains('hidden'),true);
+ assert.equal(sort.sub.classList.contains('hidden'),false);
+ d.clearActivityMenu();
+ assert.equal(dropdown.querySelector('[data-rt-sub-key="top"]'),null);
+ assert.equal(top.parentElement,dropdown.querySelector('.main-menu-container'));
+});
+
+test('the shared route bus mounts Removed on an own profile reached from a feed and retries only a blank SPA profile',async t=>{
+ const dom=new JSDOM('<main></main>',{url:'https://www.reddit.com/',runScripts:'outside-only',pretendToBeVisual:true}),W=dom.window;
+ const doc=W.document;
+ let route;
+ W.RTCore={routes:{subscribe(callback){route=callback;return ()=>{route=null;};}}};
+ for(const file of ['post-model.js','native-removal.js','feed-filters.js','post-discovery.js'])W.eval(fs.readFileSync('extension/'+file,'utf8'));
+ const discovery=new W.RTPostDiscovery.Discovery({observe:true,autoDiscover:false,readSettings:async()=>({'rt-settings-v1':{postDiscovery:true}})});
+ t.after(()=>{discovery.destroy();W.close();});
+ await discovery.ready;
+ assert.equal(Boolean(discovery.watchingDiscovery),false);
+ const visit=path=>{
+  const prevHref=W.location.href;
+  W.history.pushState({},'',path);
+  route({prevHref,navType:'push'});
+ };
+ defineTabgroup(W);
+ visit('/user/Example/');
+ doc.body.insertAdjacentHTML('afterbegin','<shreddit-app user-logged-in="true" logged-in-user-id="t2_self"></shreddit-app><reddit-page-data data=\'{"profile":{"id":"t2_self","name":"Example"}}\'></reddit-page-data>');
+ doc.querySelector('main').insertAdjacentHTML('afterbegin',profileTabs());
+ await new Promise(resolve=>setTimeout(resolve,100));
+ assert.ok(removedTab(W));
+ assert.equal(discovery.watchingDiscovery,true);
+ discovery.outgoingHoldMs=520;
+ let retries=0;
+ discovery.reloadPage=()=>retries++;
+ visit('/user/Missing/');
+ doc.querySelector('main').replaceChildren();
+ await new Promise(resolve=>setTimeout(resolve,395));
+ assert.ok(doc.querySelector('[data-rt-ui="profile-arrival"] shreddit-loading'));
+ await new Promise(resolve=>setTimeout(resolve,175));
+ assert.equal(retries,1);
+ assert.equal(doc.querySelector('[data-rt-ui="profile-arrival"]'),null);
+ visit('/user/Other/');
+ doc.querySelector('main').innerHTML='<h1>Other</h1><shreddit-feed></shreddit-feed>';
+ await new Promise(resolve=>setTimeout(resolve,560));
+ assert.equal(retries,1,'native content cancels the retry');
 });

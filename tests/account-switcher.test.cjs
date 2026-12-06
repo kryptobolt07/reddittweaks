@@ -459,3 +459,18 @@ test('a tab still on the old account right after a switch cannot file the new se
  assert.equal(after.ok,true);
  assert.equal(w.jar.get('reddit_session').value,'reddit_session-bob','Bob\'s saved cookies are still Bob\'s');
 });
+
+test('opening a newly rendered account drawer does not clone its native avatar subtree',async t=>{
+ const {W,d}=await page(t,{menu:''});
+ let avatars=0;
+ W.customElements.define('fixture-account-avatar',class extends W.HTMLElement{
+  constructor(){super();avatars++;}
+ });
+ const html=menuHtml('user-drawer-content','alice').replace('default','<fixture-account-avatar></fixture-account-avatar>');
+ d.body.insertAdjacentHTML('beforeend',html);
+ await flush();
+ assert.equal(avatars,1,'only the native portrait was constructed');
+ assert.ok(d.querySelector('#user-drawer-content a[href="/user/alice/"] fixture-account-avatar'));
+ assert.ok(entry(d).querySelector('[data-rt-icon="switchAccount"]'));
+ assert.equal(entry(d).querySelector('.text-caption-1').textContent,'1 other account');
+});

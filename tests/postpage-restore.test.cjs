@@ -164,12 +164,14 @@ test('restored comment spoilers stay hidden until revealed and are operable by k
  e.r.destroy();e.W.close();
 });
 
-test('profile-notice marks the held notice paragraph, ignores later "[removed]" user paragraphs, and shares the notice wording',async()=>{
- const html=page(row('t1_a1','<p>[ Removed by Reddit ]</p>'),`<shreddit-comment thingid="t1_u1" postid="t3_abc12"><details><summary></summary><div><p>user says</p><p>[removed]</p></div></details></shreddit-comment>`);
+test('profile-notice holds ambiguous deletions and leaves explicit removals and user text visible',async()=>{
+ const html=page(row('t1_a1','<p>[ Removed by Reddit ]</p>')+row('t1_a2','<p>[deleted]</p>'),`<shreddit-comment thingid="t1_u1" postid="t3_abc12"><details><summary></summary><div><p>user says</p><p>[removed]</p></div></details></shreddit-comment>`);
  const dom=new JSDOM(html,{url:'https://www.reddit.com/r/example/comments/abc12/title/',runScripts:'outside-only'}),W=dom.window;
  W.chrome={runtime:{id:'own',sendMessage:async()=>({ok:true,settings:{postDiscovery:true,archiveDiscovery:true,restoreDeletedContent:true}})}};W.eval(fs.readFileSync('extension/profile-notice.js','utf8'));
  W.RTProfileNoticeGuard.setRestoreEnabled(true);
- const held=W.document.querySelector('shreddit-comment[thingid="t1_a1"] p');assert.equal(held.dataset.rtHold,'');assert.equal(held.dataset.rtNotice,'true');assert.equal(W.document.querySelector('shreddit-comment[thingid="t1_u1"]').hasAttribute('data-rt-pending'),false);
+ const removed=comment(W.document,'t1_a1');assert.equal(removed.hasAttribute('data-rt-pending'),false);assert.equal(removed.querySelector('[data-rt-skeleton]'),null);
+ const held=comment(W.document,'t1_a2').querySelector('p');assert.equal(held.dataset.rtHold,'');assert.equal(held.dataset.rtNotice,'true');
+ assert.equal(W.document.querySelector('shreddit-comment[thingid="t1_u1"]').hasAttribute('data-rt-pending'),false);
  W.close();
 });
 

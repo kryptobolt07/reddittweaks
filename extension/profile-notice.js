@@ -57,6 +57,9 @@
   // has loaded into this same isolated world, its shared test is used instead.
   const noticePattern=/^(?:\[deleted\]|comment deleted by user|\[\s*deleted by user\s*\]|\[removed\]|comment removed by moderator|\[\s*removed by (?:moderator|reddit)\s*\])$/i;
   const isNotice=text=>globalThis.RTPostModel?.noticeStatus?Boolean(globalThis.RTPostModel.noticeStatus(text)):noticePattern.test(String(text || '').trim());
+  const isRemoval=text=>globalThis.RTPostModel?.noticeStatus
+    ? globalThis.RTPostModel.noticeStatus(text)==='removed'
+    : /^\[\s*removed(?: by (?:moderator|reddit))?\s*\]$|^comment removed by moderator$/i.test(text.trim());
   // A comment's own notice is its first non-empty own body paragraph; a later "[removed]"
   // paragraph is user text.
   const ownNotice=comment=>{
@@ -83,7 +86,7 @@
     if(Array.isArray(records)){for(const record of records){if(record.target.nodeType===1){const parent=record.target.closest(selector);if(parent)candidates.add(parent);}for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches(selector))candidates.add(node);for(const comment of node.querySelectorAll(selector))candidates.add(comment);}}}else for(const comment of doc.querySelectorAll(selector))candidates.add(comment);
     const post=window.location.pathname.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]?.toLowerCase();
     for(const comment of candidates){if(comment.closest('[data-rt-ui="archive-subreddit"]') || comment.hasAttribute('data-rt-settled') || comment.getAttribute('postid') && comment.getAttribute('postid').toLowerCase()!=='t3_'+post)continue;
-      const notice=ownNotice(comment);if(!notice)continue;
+      const notice=ownNotice(comment);if(!notice || isRemoval(notice.textContent))continue;
       notice.dataset.rtNotice='true';notice.dataset.rtHold='';comment.setAttribute('data-rt-pending','');
       if(notice.nextElementSibling?.hasAttribute('data-rt-skeleton'))continue;
       const skeleton=doc.createElement('div');skeleton.className='rt-skeleton';skeleton.dataset.rtSkeleton='true';skeleton.setAttribute('aria-hidden','true');
@@ -121,39 +124,61 @@
   // Hold matching community notices while settings load, then retain the hold only for an explicit
   // archive URL/thread or automatic mode. Mutation microtasks run before the native notice can paint.
   // subreddit-archive.js owns the modal afterwards; this only releases it if that never happens.
-  let archiveOn=true,communityOn=false,automatic=false,holdExpired=false,holdTimer=0,holdRoute='';
+  let archiveOn=true,communityOn=false,automatic=false,holdExpired=false,holdTimer=0,holdRoute='',communityLoader=null;
   const holdAttr='data-rt-subreddit-hold',mountedAttr='data-rt-subreddit-mounted',modalWording=/\bis (?:banned|private)\.?$/i;
   function releaseModal(modal){if(modal.hasAttribute(mountedAttr))return;modal.removeAttribute(holdAttr);modal.style.removeProperty('display');}
   const heldModals=new Set();
   const modalSelector='guard-community-modal[subredditname]';
   function holdModals(doc,loc,records){
     const path=loc?.pathname || '',match=path.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i);
-    if(holdRoute!==path){clearTimeout(holdTimer);holdTimer=0;holdExpired=false;holdRoute=path;}
     const requested=new URLSearchParams(loc?.search || '').get('rt_view')==='archive' || /\/comments\//i.test(path);
+    const route=path+'?archive='+requested;
+    if(holdRoute!==route){clearTimeout(holdTimer);holdTimer=0;holdExpired=false;holdRoute=route;}
     const wanted=!holdExpired && Boolean(match) && (!settingsKnown || enabled && archiveOn && communityOn && (automatic || requested));
     doc.documentElement?.toggleAttribute('data-rt-community-pending',wanted);
-    for(const modal of heldModals)if(!wanted || !modal.isConnected){releaseModal(modal);heldModals.delete(modal);}
-    if(!wanted)return;
-    const candidates=new Set(heldModals);
-    if(!Array.isArray(records)){
-      for(const modal of doc.querySelectorAll(modalSelector))candidates.add(modal);
-    }else for(const record of records){
-      const parent=record.target.closest?.(modalSelector);
-      if(parent)candidates.add(parent);
-      for(const node of record.addedNodes){
-        if(node.matches?.(modalSelector))candidates.add(node);
-        else if(node.firstElementChild && !node.closest('[data-rt-ui]'))for(const modal of node.querySelectorAll(modalSelector))candidates.add(modal);
+    for(const modal of heldModals)if(!wanted || !modal.isConnected || modal.hasAttribute(mountedAttr)){
+      releaseModal(modal);heldModals.delete(modal);
+    }
+    if(wanted){
+      const candidates=new Set(heldModals);
+      if(!Array.isArray(records)){
+        for(const modal of doc.querySelectorAll(modalSelector))candidates.add(modal);
+      }else for(const record of records){
+        const parent=record.target.closest?.(modalSelector);
+        if(parent)candidates.add(parent);
+        for(const node of record.addedNodes){
+          if(node.matches?.(modalSelector))candidates.add(node);
+          else if(node.firstElementChild && !node.closest('[data-rt-ui]'))for(const modal of node.querySelectorAll(modalSelector))candidates.add(modal);
+        }
+      }
+      for(const modal of candidates){
+        if(!modal.isConnected || modal.hasAttribute(mountedAttr))continue;
+        // The title may not have been parsed yet: hold first, and let go once it names another state (e.g. quarantine).
+        const title=modal.querySelector('[slot="title"]')?.textContent.replace(/\s+/g,' ').trim() || '';
+        if(modal.getAttribute('subredditname')?.toLowerCase()!==match[1].toLowerCase() || title && !modalWording.test(title)){
+          if(modal.hasAttribute(holdAttr))releaseModal(modal);
+          heldModals.delete(modal);
+          continue;
+        }
+        heldModals.add(modal);
+        if(!modal.hasAttribute(holdAttr)){modal.setAttribute(holdAttr,'true');modal.style.setProperty('display','none','important');}
       }
     }
-    for(const modal of candidates){
-      if(!modal.isConnected)continue;
-      // The title may not have been parsed yet: hold first, and let go once it names another state (e.g. quarantine).
-      const title=modal.querySelector('[slot="title"]')?.textContent.replace(/\s+/g,' ').trim() || '';
-      if(modal.getAttribute('subredditname')?.toLowerCase()!==match[1].toLowerCase() || title && !modalWording.test(title)){if(modal.hasAttribute(holdAttr))releaseModal(modal);heldModals.delete(modal);continue;}
-      heldModals.add(modal);
-      if(!modal.hasAttribute(holdAttr)){modal.setAttribute(holdAttr,'true');modal.style.setProperty('display','none','important');}
+    const waiting=heldModals.values().next().value;
+    if(!waiting){
+      clearTimeout(holdTimer);holdTimer=0;
+      communityLoader?.remove();communityLoader=null;
+      return;
     }
-    if(!holdTimer)holdTimer=setTimeout(()=>{holdExpired=true;refresh([]);},10000);
+    if(!communityLoader){
+      communityLoader=doc.createElement('div');communityLoader.dataset.rtUi='community-startup-loader';
+      communityLoader.className='rt-sra-halo-wrap';
+      communityLoader.setAttribute('role','status');communityLoader.setAttribute('aria-label','Loading community');
+      const halo=doc.createElement('shreddit-loading');halo.className='rt-sra-halo';halo.setAttribute('aria-hidden','true');
+      communityLoader.append(halo);
+    }
+    if(communityLoader.nextElementSibling!==waiting)waiting.before(communityLoader);
+    if(!holdTimer)holdTimer=setTimeout(()=>{holdExpired=true;refresh([]);},2000);
   }
   function refresh(records){
     const doc=globalThis.document || window.document;if(!doc)return;
@@ -223,8 +248,12 @@
   // Observe the Document: the root may not exist yet at document_start.
   const observer=new MutationObserver(records=>{
     if(!globalThis.RTPostMenuDOM?.onlyMenuChanges(records))refresh(records);
-  });observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id']});
-  window.addEventListener('popstate',refresh);document.addEventListener('reddit:route',refresh);
+  });observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['user-logged-in','logged-in-user-id',mountedAttr]});
+  if(!globalThis.RTCore?.routes?.subscribe(({href,prevHref,navType})=>{
+    if(href!==prevHref || navType==='pageshow')refresh();
+  })){
+    window.addEventListener('popstate',refresh);document.addEventListener('reddit:route',refresh);
+  }
   document.addEventListener('DOMContentLoaded',()=>updateBlockedHold(document,window.location),{once:true});
   refresh();
   const initialRevision=revision,initialRestoreRevision=restoreRevision;

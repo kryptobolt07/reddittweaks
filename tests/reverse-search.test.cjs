@@ -483,3 +483,32 @@ test('passive RTVideoControlInstance (active: false) is still delegated to, and 
   assert.deepEqual(evs,['prepare','release'],'releases feed preview mute on cleanup/user gesture');
   vsN.destroy();
 });
+
+test('the shared route signal dismisses the desktop popup and phone sheet after pushState',async()=>{
+ for(const phone of [false,true]){
+  const s=setup(POST,{phone});
+  s.W.eval(read('rt-core.js'));
+  if(phone){
+   s.W.eval('globalThis.RTReverseSearch=undefined');
+   s.W.eval(read('feed-sheet.js'));
+   s.W.eval(read('reverse-search.js'));
+  }
+  const c=new s.W.RTReverseSearch.ReverseSearchController({observe:false});
+  const open=()=>phone?s.W.RTFeedSheet.isOpen():Boolean(s.menu());
+  try {
+   if(s.D.readyState!=='complete')await new Promise(resolve=>s.W.addEventListener('load',resolve,{once:true}));
+   c.configure({reverseImageSearch:true,reverseEntry:'menu'});
+   assert.equal(c.open(s.post,s.post),true);
+   assert.equal(open(),true);
+   s.D.dispatchEvent(new s.W.Event('reddit:route'));
+   assert.equal(open(),true,'same-address updates leave the menu open');
+   s.W.history.pushState({},'','/user/Fixture/');
+   s.D.querySelector('main').replaceChildren(s.D.createElement('shreddit-feed'));
+   await new Promise(resolve=>s.W.requestAnimationFrame(()=>s.W.requestAnimationFrame(resolve)));
+   assert.equal(open(),false);
+  } finally {
+   c.destroy();
+   s.W.close();
+  }
+ }
+});
