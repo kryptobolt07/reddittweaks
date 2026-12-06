@@ -268,6 +268,7 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
   assert.ok(bar, 'the bar is present before the destination commits');
   assert.equal(barSeenByRouter, bar, 'capture starts the bar before a previously registered page handler');
+  assert.equal(bar.classList.contains('is-animating'), true, 'uses Reddit’s delayed sweep');
   assert.match(W.location.pathname, /comments/);
 
   W.history.pushState({}, '', '/r/pics/');
@@ -284,17 +285,17 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   assert.ok(seen.includes('settled'));
   const main = W.document.querySelector('main');
   main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await new Promise(resolve => setTimeout(resolve, 160));
   assert.equal(bar.classList.contains('is-finishing'), false, 'changes in the outgoing tree do not settle the navigation');
   main.replaceChildren(W.document.createElement('shreddit-feed'));
-  await new Promise(resolve => setTimeout(resolve, 110));
+  await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(bar.classList.contains('is-finishing'), true);
   // An intercepted navigation can report completion without replacing the native container.
   bar.remove();
   W.history.pushState({}, '', '/r/pics/new/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const next = W.document.querySelector('[data-rt-ui="nav-progress"]');
-  await new Promise(resolve => setTimeout(resolve, 120));
+  await new Promise(resolve => setTimeout(resolve, 200));
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(next.classList.contains('is-finishing'), false, 'an unrelated history success does not finish a fallback bar');
   navBus.transition = { navigationType: 'traverse' };
@@ -346,10 +347,36 @@ test('RTCore finishes a popstate traversal when a reused main replaces an empty 
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
   assert.ok(bar);
+  await new Promise(resolve => setTimeout(resolve, 160));
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
-  await new Promise(resolve => setTimeout(resolve, 120));
+  await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(bar.classList.contains('is-finishing'), true);
   off();
+});
+
+test('RTCore omits the Back/Forward bar when a traversal settles inside Reddit’s 150 ms delay', async t => {
+  const dom = new JSDOM('<main><shreddit-feed></shreddit-feed></main>', { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only' });
+  const W = dom.window;
+  t.after(() => W.close());
+  W.eval(coreSource);
+  const off = W.RTCore.routes.subscribe(() => {});
+  W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
+  assert.ok(bar);
+  assert.equal(bar.classList.contains('is-animating'), true);
+  W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(W.document.querySelector('[data-rt-ui="nav-progress"]'), null, 'a quick route never paints the bar');
+  off();
+});
+
+test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../extension/post-discovery.css'), 'utf8');
+  assert.match(css, /\.rt-nav-progress\.is-animating\{[^}]*animation:rt-nav-progress-expand 15s cubic-bezier\(\.21,\.62,\.15,\.99\) 150ms 1 forwards/);
+  assert.match(css, /\.rt-nav-progress\.is-finishing\{[^}]*animation:rt-nav-progress-hide 250ms ease-out 1 forwards/);
+  assert.match(css, /@keyframes rt-nav-progress-expand\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(\.99\)\}\}/);
+  assert.match(css, /@keyframes rt-nav-progress-hide\{from\{transform:translateY\(0\)\}to\{transform:translateY\(-100%\)\}\}/);
 });
 
 test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async t => {

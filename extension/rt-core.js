@@ -315,8 +315,10 @@
   let navBar = null;
   const NAV_UNITS = 'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
   const NAV_SURFACE = 'main, shreddit-feed, ' + NAV_UNITS;
-  // Some browsers report history success before Reddit starts its popstate route.
-  const NAV_SETTLE_MS = 100;
+  // Reddit's navigation-indicator waits 150 ms before it animates, then sweeps for 15 s and
+  // slides up over 250 ms. A route that settles inside the delay never shows the bar.
+  const NAV_BAR_DELAY_MS = 150;
+  const NAV_BAR_HIDE_MS = 250;
   const NAV_FAILSAFE_MS = 6000;
   const NAV_INTENT_MS = 250;
 
@@ -355,7 +357,7 @@
       document.querySelector('main shreddit-feed') || document.querySelector(NAV_UNITS);
     clearTraverseBar();
     const element = document.createElement('div');
-    element.className = 'rt-nav-progress';
+    element.className = 'rt-nav-progress is-animating';
     element.setAttribute('data-rt-ui', 'nav-progress');
     element.setAttribute('role', 'progressbar');
     element.setAttribute('aria-label', 'Loading page');
@@ -380,13 +382,15 @@
     if (!bar || bar.awaiting || bar.finishTimer) return;
     clearTimeout(bar.capTimer);
     bar.capTimer = 0;
-    const finish = () => {
-      bar.element.classList.add('is-finishing');
-      bar.finishTimer = setTimeout(clearTraverseBar, 260);
-    };
-    const remaining = NAV_SETTLE_MS - (performance.now() - bar.started);
-    if (remaining > 0) bar.finishTimer = setTimeout(finish, remaining);
-    else finish();
+    // Match Reddit's navigation-indicator: a traversal that completes before its 150 ms
+    // delay never appears at all; otherwise the bar slides up over 250 ms.
+    if (performance.now() - bar.started < NAV_BAR_DELAY_MS) {
+      clearTraverseBar();
+      return;
+    }
+    bar.element.classList.remove('is-animating');
+    bar.element.classList.add('is-finishing');
+    bar.finishTimer = setTimeout(clearTraverseBar, NAV_BAR_HIDE_MS);
   }
 
   // Reddit takes over a post's navigation, and when its loading ends the browser puts the page at the top. Once the post
