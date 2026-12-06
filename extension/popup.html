@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Reddit Tweaks</title>
   <link rel="stylesheet" href="popup.css">
+  <script defer src="post-model.js"></script>
+  <script defer src="mute-model.js"></script>
+  <script defer src="embed-player-hosts.js"></script>
+  <script defer src="search-icons.js"></script>
+  <script defer src="popup.js"></script>
+  <script defer src="popup-accounts.js"></script>
+  <script defer src="popup-mutes.js"></script>
 </head>
 <body>
   <header class="brand">
@@ -24,8 +31,8 @@
       <section class="card tool-card" id="accounts-home" aria-labelledby="accounts-heading">
         <div class="tool-head"><span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M7.5 9.5a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5Zm0-1.8a1.95 1.95 0 1 1 0-3.9 1.95 1.95 0 0 1 0 3.9ZM1 17.1c0-3.04 2.91-5.5 6.5-5.5s6.5 2.46 6.5 5.5a.9.9 0 0 1-1.8 0c0-1.97-2.06-3.7-4.7-3.7s-4.7 1.73-4.7 3.7a.9.9 0 0 1-1.8 0ZM15.6 6.1h1.3V4.8a.9.9 0 0 1 1.8 0v1.3H20v1.8h-1.3v1.3a.9.9 0 0 1-1.8 0V7.9h-1.3V6.1Z"/></svg></span><div class="tool-copy"><h2 id="accounts-heading">Accounts</h2><p id="accounts-desc">Switch Reddit accounts here or from Reddit’s account menu. Sessions are saved on this device only.</p></div></div>
         <ul id="account-list" class="account-list" aria-describedby="accounts-desc"></ul>
-        <div class="account-actions"><button id="add-account" class="secondary-action" type="button">Add account</button><button id="browse-signed-out" class="secondary-action" type="button">Anonymous browsing</button></div>
-        <p id="accounts-status" class="settings-status inline-status" role="status" aria-live="polite"></p>
+        <div class="account-actions"><button id="add-account" class="secondary-action" type="button">Add account</button><button id="browse-signed-out" class="secondary-action" type="button" disabled>Anonymous browsing</button></div>
+        <p id="accounts-status" class="settings-status inline-status" role="status" aria-live="polite">Checking saved accounts…</p>
       </section>
 
       <section class="card tool-card" aria-labelledby="redaction-heading">
@@ -1079,12 +1086,5 @@
   </main>
   <p id="settings-status" class="settings-status settings-status-bar" role="status" aria-live="polite" data-inactive="true">Loading settings…</p>
   <footer>Independent extension, not affiliated with Reddit.</footer>
-  <script src="post-model.js"></script>
-  <script src="mute-model.js"></script>
-  <script src="embed-player-hosts.js"></script>
-  <script src="search-icons.js"></script>
-  <script src="popup.js"></script>
-  <script src="popup-accounts.js"></script>
-  <script src="popup-mutes.js"></script>
 </body>
 </html>

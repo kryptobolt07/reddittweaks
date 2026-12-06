@@ -576,11 +576,11 @@ test('popup styles: fixed desktop height, scroll fade, fluid touch targets, and 
   assert.match(css,/\.panel::-webkit-scrollbar\{display:none\}/);
   assert.match(css,/html\{[^}]*overflow:hidden/);
   assert.match(css,/@media\(hover:hover\) and \(pointer:fine\)\{[^}]*\[data-device="touch"\]\{display:none\}/);
-  const touchBlock=css.slice(css.indexOf('@media(hover:none) and (pointer:coarse){'));
+  const touchBlock=css.slice(css.indexOf('@media (max-width:383px), (hover:none) and (pointer:coarse){'));
   const block=touchBlock.slice(0,touchBlock.indexOf('\n}')+2);
   assert.match(css,/\.settings-search-input:focus\{outline:0;border-color:var\(--accent\)\}/,'the search box only recolors its border');
   assert.match(css,/\.link-action\[hidden\]\{display:none\}/,'display must not override hidden');
-  for(const rule of ['html,body{width:auto;min-width:0}','.tabs{position:sticky;top:0','.tab{min-height:44px','.switch{width:52px;height:32px}','.setting-row .setting-choice{min-height:40px','.info-trigger{width:40px;height:40px','.link-action,.chat-link{min-height:40px','.account-switch,.account-remove{min-height:40px}'])assert.ok(block.includes(rule),rule);
+  for(const rule of ['html{width:auto}','.tabs{position:sticky;top:0','.tab{min-height:44px','.switch{width:52px;height:32px}','.setting-row .setting-choice{min-height:40px','.info-trigger{width:40px;height:40px','.link-action,.chat-link{min-height:40px','.account-switch,.account-remove{min-height:40px}'])assert.ok(block.includes(rule),rule);
   assert.match(css,/\.account-actions\{display:flex;flex-wrap:wrap;gap:8px\}\.account-actions \.secondary-action\{flex:1 1 auto;width:auto;white-space:nowrap\}/);
 });
 

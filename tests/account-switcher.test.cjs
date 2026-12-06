@@ -396,7 +396,7 @@ async function popupPage(t,{accounts=[{owner:'t2_alice',username:'alice',avatar:
 }
 const popupRows=d=>[...d.querySelectorAll('#account-list > li')].map(li=>li.querySelector('.account-name').textContent+'|'+li.querySelector('.account-caption').textContent+'|'+[...li.querySelectorAll('button')].map(b=>b.textContent).join(','));
 test('the popup Accounts card lists saved accounts with Switch, Sign in again and Remove, and Add account',async t=>{
- const {d,sent}=await popupPage(t);assert.ok(d.querySelector('#panel-home #accounts-home'),'on Home');assert.match(fs.readFileSync('extension/popup.html','utf8'),/<script src="popup-accounts\.js"><\/script>/);
+ const {d,sent}=await popupPage(t);assert.ok(d.querySelector('#panel-home #accounts-home'),'on Home');assert.ok(d.querySelector('script[defer][src="popup-accounts.js"]'));
  assert.deepEqual(popupRows(d),['u/alice|Signed in|','u/bob|Saved on this device|Switch,×','u/carol|Session expired|Sign in again,×']);
  assert.equal(d.querySelector('#account-list > li:nth-child(2) img').src,'https://styles.redditmedia.com/b.png');
  d.querySelector('#account-list > li:nth-child(2) .account-switch').click();await flush();assert.deepEqual(sent.find(m=>m.action==='switch'),{scope:'rt-accounts',action:'switch',owner:'t2_bob'});assert.match(d.querySelector('#accounts-status').textContent,/Reddit tabs reload/);

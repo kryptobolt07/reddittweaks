@@ -167,3 +167,9 @@ On a Reddit route change or Back/Forward, the selection controller releases its 
 ## Performance update (2026-12-03)
 
 The Home tab does not read optional player permissions or load mute rules. Opening Settings reads the grants. Opening the Mute rules drawer loads the rules. Settings search caches the searchable text of each row.
+
+## Popup first paint (2026-12-06)
+
+Home's header, tabs and cards are present in HTML and can paint while deferred scripts and the account lookup are pending. The Accounts card reports the pending read or a failure inline. Anonymous browsing becomes available after the account state is known. The desktop toolbar panel keeps its 384 px width and scrollable inner panel. Touch browsers and viewports narrower than that width use a fluid page with sticky tabs, page scrolling and larger controls. This also covers Firefox extension tabs that report mouse input in a narrow window.
+
+In a Chromium fixture at 320 and 412 px, Home painted at about 32 ms with the popup script delayed by 650 ms and its storage response delayed by another 850 ms. The 0.71.0 and 0.72.1 builds also painted early in that fixture, with an empty Accounts status. The temporarily installed Firefox 161 package opened at 384 px on desktop and fit a 320 px extension window with 44 px tabs and no horizontal scrolling. No physical Android device was available.
