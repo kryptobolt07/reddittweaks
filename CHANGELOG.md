@@ -1,3 +1,10 @@
+# 0.72.7 preview
+
+- **Native Reddit reads.** Community Archive, raffle accounts and threads, video and Visual Search previews, your profile lists, and the moderation queue use Reddit’s current page partials or queries.
+- **Extension build.** Six non-minified content bundles preserve the existing injection schedule. Chromium and Firefox share the same background bundle. The Firefox source ZIP includes reproducible esbuild instructions.
+- **Patch increment.** The native reads fix features affected by Reddit’s retiring endpoints.
+- **Verification.** All 2,987 tests passed. Chromium and Firefox packages verified, both loaded in browser smoke tests, and Firefox lint reported zero errors, warnings, and notices. The Firefox source ZIP reproduced the upload ZIP byte-for-byte offline with cached npm dependencies. Reddit’s native redaction write forms still need verification against authored items.
+
 # 0.72.6 preview
 
 - **Navigation.** Smooth Scrolling follows the destination’s settings after same-document navigation. Reverse Image Search closes its desktop popup and phone sheet when the reader leaves.
