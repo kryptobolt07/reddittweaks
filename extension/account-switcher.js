@@ -284,38 +284,25 @@
             }
           }
         } catch {}
-      // Shreddit's Identity operation (S01), with the csrf_token cookie the way Reddit's own client sends it.
-      try {
-        const csrf = decodeURIComponent(/(?:^|;\s*)csrf_token=([^;]+)/.exec(document.cookie)?.[1] || '');
-        if (!csrf) return;
-        for (const fn of fetchers) {
-          let me;
+      // Where Reddit redirects /user/me/ (S01): the signed-in profile. Shreddit's Identity operation does not return the
+      // username (measured 2026-12-06), and /api/me.json is retired. The page must still show the same account afterwards.
+      for (const fn of fetchers)
+        try {
+          const response = await fn(new URL('/user/me/', location.origin).href, {
+            credentials: 'include',
+            cache: 'no-store',
+            redirect: 'follow',
+            headers: { Accept: 'text/html' }
+          });
           try {
-            const response = await fn(new URL('/svc/shreddit/graphql', location.origin).href, {
-              method: 'POST',
-              credentials: 'include',
-              cache: 'no-store',
-              redirect: 'error',
-              headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-              body: JSON.stringify({ operation: 'Identity', variables: {}, csrf_token: csrf })
-            });
-            if (!response?.ok) continue;
-            me = (await response.json())?.data?.identity?.redditor;
-          } catch {
-            continue;
-          }
-          if (
-            String(me?.id || '').toLowerCase() === owner &&
-            /^[\w-]{3,20}$/.test(me?.name || '') &&
-            signedIn() === owner
-          )
-            return {
-              username: me.name,
-              avatar: String(me.icon?.url || '').startsWith('https://') ? me.icon.url : ''
-            };
-          return;
-        }
-      } catch {}
+            response?.body?.cancel?.()?.catch?.(() => {});
+          } catch {}
+          if (!response?.ok) continue;
+          const url = new URL(response.url);
+          const name = /^\/user\/([\w-]{3,20})\/?$/.exec(url.pathname)?.[1];
+          if (url.origin !== location.origin || !name || /^me$/i.test(name) || signedIn() !== owner) return;
+          return { username: name, avatar: '' };
+        } catch {}
     }
     async saveNew(owner, account = this.nativeAccount(owner)) {
       account ||= await this.readAccount(owner);

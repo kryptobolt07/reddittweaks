@@ -35,14 +35,17 @@ function setup(
   W.document.cookie = 'csrf_token=synthetic';
   W.fetch = async (url, options) => {
     calls.push({ url: new URL(url), options });
+    const me = new URL(url).pathname === '/user/me/';
     const response = {
       ok: true,
       status: 200,
+      url: me
+        ? username
+          ? 'https://www.reddit.com/user/' + username + '/'
+          : 'https://www.reddit.com/login/'
+        : url,
       headers: new Headers(),
-      text: async () =>
-        new URL(url).pathname === '/svc/shreddit/graphql'
-          ? json({ data: { identity: { redditor: { name: username, id: 't2_example' } } } })
-          : json(listing([{ kind: 't3', data: post }]))
+      text: async () => (me ? '<html></html>' : json(listing([{ kind: 't3', data: post }])))
     };
     return fetcher ? fetcher(new URL(url), options, response) : response;
   };
@@ -76,9 +79,9 @@ for (const list of ['saved', 'hidden', 'upvoted', 'downvoted'])
       assert.equal(result.incomplete, true);
       assert.deepEqual(
         s.calls.map((c) => c.url.pathname),
-        ['/svc/shreddit/graphql', '/user/Example/' + list + '.json']
+        ['/user/me/', '/user/Example/' + list + '.json']
       );
-      assert.equal(JSON.parse(s.calls[0].options.body).operation, 'Identity');
+      assert.equal(s.calls[0].options.redirect, 'follow');
       const url = s.calls[1].url;
       assert.equal(url.searchParams.get('limit'), '100');
       assert.equal(url.searchParams.get('raw_json'), '1');
@@ -105,7 +108,7 @@ test('Saved bridge normalizes comments and preserves Reddit order without an aut
   };
   const s = setup(t, {
     fetcher: async (url, options, response) =>
-      url.pathname === '/svc/shreddit/graphql'
+      url.pathname === '/user/me/'
         ? response
         : {
             ...response,
@@ -176,7 +179,7 @@ for (const status of [401, 403, 500])
   test('own-list HTTP ' + status + ' errors explicitly report incomplete access', async (t) => {
     const s = setup(t, {
       fetcher: (url, options, response) =>
-        url.pathname === '/svc/shreddit/graphql' ? response : { ...response, ok: false, status }
+        url.pathname === '/user/me/' ? response : { ...response, ok: false, status }
     });
     const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
     assert.equal(result.ok, false);
@@ -189,40 +192,31 @@ test('signed out and network failures do not become empty successful listings', 
   assert.equal(result.ok, false);
   assert.match(result.error, /Sign in/);
   assert.equal(out.calls.length, 0, 'a signed-out page asks Reddit nothing');
-  // Identity without a name falls back to where Reddit redirects /user/me/; a signed-out redirect is not an account.
-  const nameless = setup(t, {
-    username: null,
-    fetcher: (url, options, response) =>
-      url.pathname === '/user/me/' ? { ...response, url: 'https://www.reddit.com/login/' } : response
-  });
+  // A /user/me/ answer that is not a profile (signed out elsewhere) is not an account.
+  const nameless = setup(t, { username: null });
   const unnamed = await nameless.send({ action: 'own-list', username: 'Example', list: 'saved' });
   assert.equal(unnamed.ok, false);
   assert.match(unnamed.error, /Sign in/);
   assert.deepEqual(
     nameless.calls.map((c) => c.url.pathname),
-    ['/svc/shreddit/graphql', '/user/me/']
+    ['/user/me/']
   );
-  const redirected = setup(t, {
-    username: null,
-    fetcher: (url, options, response) =>
-      url.pathname === '/user/me/' ? { ...response, url: 'https://www.reddit.com/user/Example/' } : response
+  // The page's account changing while Reddit answers discards the answer.
+  let swap;
+  const switching = setup(t, {
+    fetcher: (url, options, response) => {
+      if (url.pathname === '/user/me/') swap();
+      return response;
+    }
   });
-  assert.equal(
-    (await redirected.send({ action: 'own-list-identity', username: 'Example' })).username,
-    'Example'
-  );
-  const other = setup(t, {
-    fetcher: (url, options, response) =>
-      url.pathname === '/svc/shreddit/graphql'
-        ? {
-            ...response,
-            text: async () => json({ data: { identity: { redditor: { name: 'Other', id: 't2_other' } } } })
-          }
-        : response
-  });
-  const mismatch = await other.send({ action: 'own-list-identity', username: 'Example' });
-  assert.equal(mismatch.ok, false, 'an Identity answer for another account ID is never used');
-  assert.equal(other.calls.length, 1);
+  swap = () =>
+    switching.W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_other');
+  assert.equal((await switching.send({ action: 'own-list-identity', username: 'Example' })).ok, false);
+  // One redirect per account ID per page.
+  const cached = setup(t);
+  await cached.send({ action: 'own-list-identity', username: 'Example' });
+  await cached.send({ action: 'own-list-identity', username: 'Example' });
+  assert.equal(cached.calls.length, 1);
   const network = setup(t, {
     fetcher: () => {
       throw Error('Synthetic network failure');
@@ -244,7 +238,7 @@ for (const data of [
     async (t) => {
       const s = setup(t, {
         fetcher: (url, options, response) =>
-          url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => json(data) }
+          url.pathname === '/user/me/' ? response : { ...response, text: async () => json(data) }
       });
       const result = await s.send({ action: 'own-list', username: 'Example', list: 'hidden' });
       assert.equal(result.ok, false);
@@ -256,7 +250,7 @@ test('History fetches HTML once and returns only normalized posts, never HTML/sc
     '<main><shreddit-post id="t3_synthetic" author="Writer" subreddit-name="Alpha" post-title="Synthetic History" created-timestamp="2023-11-14T22:13:20.000Z" post-type="image" content-href="https://example.test/synthetic.jpg" permalink="/r/Alpha/comments/synthetic/test/" nsfw="false" spoiler="false" score="3" comment-count="2"><span slot="text-body">Synthetic body</span><span slot="post-flair">News</span></shreddit-post></main><script>privateState="synthetic-secret"</script>';
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => html }
+      url.pathname === '/user/me/' ? response : { ...response, text: async () => html }
   });
   const result = await s.send({ action: 'own-list', username: 'Example', list: 'history' });
   assert.equal(result.ok, true);
@@ -279,7 +273,7 @@ for (const html of [
   test('History markup failure never becomes an empty complete result', async (t) => {
     const s = setup(t, {
       fetcher: (url, options, response) =>
-        url.pathname === '/svc/shreddit/graphql' ? response : { ...response, text: async () => html }
+        url.pathname === '/user/me/' ? response : { ...response, text: async () => html }
     });
     const result = await s.send({ action: 'own-list', username: 'Example', list: 'history' });
     assert.equal(result.ok, false);
@@ -288,7 +282,7 @@ for (const html of [
 test('History accepts an explicitly empty native feed', async (t) => {
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/svc/shreddit/graphql'
+      url.pathname === '/user/me/'
         ? response
         : { ...response, text: async () => '<main><div id="empty-feed-content"></div></main>' }
   });
@@ -302,7 +296,7 @@ test('bridge cancellation aborts the authenticated fetch and rejects the respons
   const pending = new Promise((resolve) => (started = resolve));
   const s = setup(t, {
     fetcher: (url, options, response) =>
-      url.pathname === '/svc/shreddit/graphql'
+      url.pathname === '/user/me/'
         ? response
         : new Promise((resolve, reject) => {
             started(options.signal);

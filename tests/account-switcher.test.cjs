@@ -1088,7 +1088,7 @@ test('switching sends the current account; Browse signed out, Add account and ex
   await flush();
   assert.equal(sent.length, before, 'the current account does nothing');
 });
-test('Add account never saves a name Reddit’s Identity reports for a different account', async (t) => {
+test('Add account never saves a name when the page’s account changes while Reddit answers', async (t) => {
   const dom = new JSDOM('<shreddit-app user-logged-in="true" logged-in-user-id="t2_bob"></shreddit-app>', {
       url: 'https://www.reddit.com/',
       runScripts: 'outside-only'
@@ -1097,11 +1097,10 @@ test('Add account never saves a name Reddit’s Identity reports for a different
     sent = [];
   t.after(() => W.close());
   W.__rtAccountSwitcherTest = true;
-  W.document.cookie = 'csrf_token=synthetic';
-  W.fetch = async () => ({
-    ok: true,
-    json: async () => ({ data: { identity: { redditor: { id: 't2_alice', name: 'alice' } } } })
-  });
+  W.fetch = async () => {
+    W.document.querySelector('shreddit-app').setAttribute('logged-in-user-id', 't2_alice');
+    return { ok: true, url: 'https://www.reddit.com/user/alice/' };
+  };
   W.eval(withRuntime(read('account-switcher.js')));
   const s = new W.RTAccountSwitcher.Switcher({
     send: async (m) => {
@@ -1113,8 +1112,9 @@ test('Add account never saves a name Reddit’s Identity reports for a different
   await flush();
   s.destroy();
   assert.equal(
-    sent.some((m) => m.action === 'save-current'),
-    false
+    sent.some((m) => m.action === 'save-current' && m.owner === 't2_bob'),
+    false,
+    'the name Reddit gave after the switch is never saved for the previous account'
   );
 });
 test('after signing in through Add account the page saves the new account under its own name', async (t) => {
@@ -1126,25 +1126,10 @@ test('after signing in through Add account the page saves the new account under 
     sent = [];
   t.after(() => W.close());
   W.__rtAccountSwitcherTest = true;
-  W.document.cookie = 'csrf_token=synthetic%2Btoken';
   W.fetch = async (url, options) => {
-    assert.equal(url, 'https://www.reddit.com/svc/shreddit/graphql');
-    assert.equal(options.method, 'POST');
-    assert.deepEqual(JSON.parse(options.body), {
-      operation: 'Identity',
-      variables: {},
-      csrf_token: 'synthetic+token'
-    });
-    return {
-      ok: true,
-      json: async () => ({
-        data: {
-          identity: {
-            redditor: { id: 't2_bob', name: 'bob', icon: { url: 'https://styles.redditmedia.com/b.png?x=1' } }
-          }
-        }
-      })
-    };
+    assert.equal(url, 'https://www.reddit.com/user/me/');
+    assert.equal(options.redirect, 'follow');
+    return { ok: true, url: 'https://www.reddit.com/user/bob/' };
   };
   W.eval(withRuntime(read('account-switcher.js')));
   const s = new W.RTAccountSwitcher.Switcher({
@@ -1160,7 +1145,7 @@ test('after signing in through Add account the page saves the new account under 
     action: 'save-current',
     owner: 't2_bob',
     username: 'bob',
-    avatar: 'https://styles.redditmedia.com/b.png?x=1'
+    avatar: ''
   });
 });
 test('a scripted click (not the person) never switches, and taps on rows never reach Reddit’s menu handlers', async (t) => {

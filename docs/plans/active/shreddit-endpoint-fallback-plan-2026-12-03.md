@@ -60,10 +60,11 @@ To avoid duplicated fetch code, repeated `403` round-trips, and extra bandwidth 
 
 - [x] **S01** Shared Shreddit GraphQL transport and signed-in identity without `/api/me.json`.
   - `shredditGraphql(operation, variables, signal)` and `redditRateLimited(response)` in `post-page-bridge.js` read the `csrf_token` cookie per call, post same-origin with `redirect: 'error'`, and share the bridge's Retry-After cooldown.
-  - `shredditIdentity()` returns nothing on a signed-out page. Otherwise it tries the page's own identity (`RTNativeRemoval.identity`), then `Identity` (its `t2_` ID must equal `shreddit-app[logged-in-user-id]`), then the `/user/me/` redirect target. `signedInUsername()` (own lists, raffles) uses it, and `/api/me.json` is no longer read there.
-  - `account-switcher.js` `readAccount()` uses the account menu partial, then `Identity` with the same ID check. Its `/api/me.json` read is gone.
+  - **Live correction (2026-12-06):** `Identity` returns `redditor.{displayName, id, icon}` and no `name`. The 2026-12-03 capture had relabelled `displayName` while redacting it, and a display name is not proof of the username, so `Identity` is not used to name the account.
+  - `shredditIdentity()` returns nothing on a signed-out page. Otherwise it uses the page's own identity (`RTNativeRemoval.identity`), else the profile Reddit redirects `/user/me/` to (the body is never read, and the page's logged-in ID must be unchanged afterwards). The name is kept per account ID for the page, at most 4 IDs. `signedInUsername()` (own lists, raffles, community suggestions) uses it.
+  - `account-switcher.js` `readAccount()` uses the account menu partial, then the same redirect with the same account check. Its `/api/me.json` read is gone.
   - `redactIdentity()` still reads `/api/me.json` for the modhash until the redaction writes move (S11).
-  - *Verified 2026-12-06:* unit fixtures for signed-out pages, Identity for another ID, nameless Identity with and without a `/user/me/` redirect, and the switcher's ID check. The Identity response shape matches the 2026-12-03 live capture (`run6.json`).
+  - *Verified 2026-12-06:* unit fixtures for signed-out pages, a non-profile redirect, an account change during the request, one request per account, and the switcher's account check. The `/user/me/` redirect resolved to the signed-in profile live.
 
 - [ ] **S02 `[HIGH]` — Fix `action: 'info'` (already returning `403` live) with `/svc/shreddit/comment/t1_<id>` & `/svc/shreddit/partial-feed-post/t3_<id>`**
   - **Files:** `extension/post-page-bridge.js` (`read:2905,2922-2927`), `extension/post-discovery.js` (`enrichReplyContexts:3982,3984`, post recovery `4057`).

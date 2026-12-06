@@ -212,6 +212,7 @@ function bridge(t, { fetcher, html = '<body></body>', url = 'https://www.reddit.
     return {
       ok: (v.status ?? 200) === 200,
       status: v.status ?? 200,
+      url: v.url || href,
       headers: new Headers(v.headers || {}),
       text: async () => (typeof v.text === 'string' ? v.text : JSON.stringify(v.body ?? {}))
     };
@@ -1153,10 +1154,9 @@ test('community suggestions use authored profile activity and native typeahead, 
   const b = bridge(t, {
     url: 'https://www.reddit.com/user/Example/comments/',
     html: nativeComments([{ id: 'own' }, { id: 'other', author: 'Other' }]),
-    cookie: 'csrf_token=synthetic',
     fetcher: (u) =>
-      u.pathname === '/svc/shreddit/graphql'
-        ? { body: { data: { identity: { redditor: { name: account, id: 't2_' + account.toLowerCase() } } } } }
+      u.pathname === '/user/me/'
+        ? { url: 'https://www.reddit.com/user/' + account + '/', text: '' }
         : u.pathname === '/svc/shreddit/search-typeahead'
           ? {
               text: '<a href="/r/Laptops/">Laptops</a><a href="https://evil.test/r/Evil/">ignore</a><a href="/r/Laptops/comments/x/">ignore</a>'

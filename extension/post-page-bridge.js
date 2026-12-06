@@ -5209,33 +5209,25 @@
     return context;
   }
   // The signed-in account without /api/me.json (docs/plans/active/shreddit-endpoint-fallback-plan-2026-12-03.md S01):
-  // the page's own markup, then Shreddit's Identity operation, then where Reddit redirects /user/me/.
+  // the page's own markup, else where Reddit redirects /user/me/. Shreddit's Identity operation returns the account ID and
+  // a display name but not the username (measured 2026-12-06), so it cannot name the account. A redirect answer is kept
+  // per logged-in account ID for this page (at most 4 IDs).
+  const identityNames = new Map();
   async function shredditIdentity(signal) {
-    const app = document.querySelector('shreddit-app'),
-      owner =
-        app?.getAttribute('user-logged-in') === 'true'
+    const ownerNow = () => {
+        const app = document.querySelector('shreddit-app');
+        if (!app) return '';
+        return app.getAttribute('user-logged-in') === 'true'
           ? String(app.getAttribute('logged-in-user-id') || '').toLowerCase()
-          : '';
-    if (app && !owner) return null;
+          : null;
+      },
+      owner = ownerNow();
+    if (owner === null || (owner && !/^t2_[a-z0-9]{1,13}$/.test(owner))) return null;
     const native = globalThis.RTNativeRemoval?.identity(document);
     if (native) return { username: native.username, owner: native.owner };
+    if (owner && identityNames.has(owner)) return { username: identityNames.get(owner), owner };
     if (Date.now() < cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
-    const response = await shredditGraphql('Identity', {}, signal);
-    if (response) {
-      if (redditRateLimited(response)) throw Error('Reddit rate limit reached. Try again later.');
-      if (response.ok) {
-        let redditor;
-        try {
-          redditor = JSON.parse(await boundedText(response, 64000))?.data?.identity?.redditor;
-        } catch {}
-        const id = typeof redditor?.id === 'string' ? redditor.id.toLowerCase() : '';
-        if (M.validateUsername(redditor?.name) && /^t2_[a-z0-9]{1,13}$/.test(id) && (!owner || id === owner))
-          return { username: redditor.name, owner: id };
-        if (id && owner && id !== owner) return null;
-      }
-    }
-    if (signal.aborted) throw Error('Post request cancelled.');
-    // Last resort, one HTML request: Reddit redirects /user/me/ to the signed-in profile.
+    // One HTML request: Reddit redirects /user/me/ to the signed-in profile. The body is never read.
     const me = await fetch(new URL('/user/me/', location.origin).href, {
       credentials: 'same-origin',
       cache: 'no-store',
@@ -5243,8 +5235,11 @@
       headers: { Accept: 'text/html' },
       signal
     });
-    me.body?.cancel?.().catch?.(() => {});
+    try {
+      me.body?.cancel?.()?.catch?.(() => {});
+    } catch {}
     if (redditRateLimited(me)) throw Error('Reddit rate limit reached. Try again later.');
+    if (signal.aborted) throw Error('Post request cancelled.');
     let url;
     try {
       url = new URL(me.url);
@@ -5254,6 +5249,13 @@
     const name = /^\/user\/([\w-]{1,20})\/?$/.exec(url.pathname)?.[1];
     if (!me.ok || url.origin !== location.origin || !M.validateUsername(name) || /^me$/i.test(name))
       return null;
+    // The account must not have changed while Reddit answered.
+    if (ownerNow() !== owner) return null;
+    if (owner) {
+      identityNames.delete(owner);
+      identityNames.set(owner, name);
+      if (identityNames.size > 4) identityNames.delete(identityNames.keys().next().value);
+    }
     return { username: name, owner };
   }
   async function signedInUsername(signal) {
