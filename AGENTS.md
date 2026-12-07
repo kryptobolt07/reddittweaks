@@ -9,6 +9,7 @@ Universal operating manual for all contributors and coding agents. Follow the us
 - **Credentials & data boundaries:** Keep credentials inside Reddit's page world and scope persistent data to the authenticated account. Sole user-approved exception: account switcher worker-only session cookies in `extension/account-broker.js` (never widen). Never label incomplete or failed loads as complete.
 - **Read-only live testing:** Run live browser checks only via `node scripts/live/browser.mjs` (never type passwords, never bypass CAPTCHAs or 403s, never launch with `--password-store=basic` or `--use-mock-keychain`, no custom CDP).
 - **Fixtures & diagnostics:** Commit synthetic fixtures only; put private live diagnostics and captures exclusively in ignored `artifacts/research/`.
+- **Cohesive modules:** Put a new concern in its own module rather than growing the largest nearby file, and write new `src/` code as strict TypeScript (see `docs/guides/module-structure.md`). Split a module by moving code verbatim and proving it with `npm run check:split`; fix behaviour in separate commits.
 
 ## Follow-Up & Tracking ("Fix Now or Log It")
 
@@ -32,10 +33,13 @@ Before finishing any change, check downstream impact: living specs, active plan 
 | Signed-in live Playwright testing | `docs/guides/live-testing.md` |
 | Versioning, Chrome & Firefox AMO releases | `docs/guides/release-process.md` |
 | Contributor & local preview setup | `docs/guides/development.md` |
+| Module cohesion, split patterns & strict TypeScript | `docs/guides/module-structure.md` |
 
 ## Standard Commands
 
-- `npm run check` — fast repo-health, parity, feature-map, plan-progress, and legacy-endpoint checks
+- `npm run check` — fast repo-health, parity, feature-map, plan-progress, legacy-endpoint and TypeScript-source checks
+- `npm run typecheck` — TypeScript checks, including the strict project in `tsconfig.strict.json`
+- `npm run check:split` / `npm run check:types-only -- <base>` — prove a module split or a typing change left runtime code unchanged
 - `npm run test:quiet` — full unit test suite (or `node --test tests/<file>.test.cjs` for one suite)
 - `npm run package` — rebuild Chrome zip and `artifacts/reddit-chat-search/`
 - `npm run sync` — rebuild both Chrome and Firefox unpacked folders

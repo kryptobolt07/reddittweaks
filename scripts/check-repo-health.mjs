@@ -9,6 +9,8 @@
  *  3. feature-map         — every repo-relative path in docs/FEATURE-MAP.md exists on disk
  *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
  *  5. legacy-endpoints    — guards extension and TypeScript sources against new legacy Reddit .json/.rss/oauth/old/api calls
+ *  6. typescript-sources  — new src/ code is TypeScript in the strict project (shrinking allowlists for older files)
+ *  7. module-growth       — advisory only: the modules this branch grew most, as a prompt to keep each one cohesive
  *
  * CLI:
  *   node scripts/check-repo-health.mjs [--strict]
@@ -18,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,6 +48,73 @@ export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
   'src/posts/page-bridge/redaction.ts': 1, // legacy-first redaction identity (/api/me.json), kept by decision 2026-12-07
   'src/posts/redaction-writes.ts': 2, // legacy-first /api/editusertext and /api/del, kept by decision; Shreddit fallback verified live
 });
+
+// Shrinking allowlist of JavaScript sources under src/. New source files are TypeScript; convert these over time.
+export const LEGACY_JS_SOURCES = Object.freeze([
+  'src/accounts/account-switcher.js',
+  'src/chat/chat-startup.js',
+  'src/feeds/android-app-prompt.js',
+  'src/feeds/subreddit-archive.js',
+  'src/media/download-ui.js',
+  'src/posts/post-model.js',
+  'src/posts/post-settings.js',
+  'src/posts/profile-notice.js',
+  'src/posts/raffle-ui.js',
+  'src/posts/thread-restore.js',
+  'src/posts/unapproved-filter.js',
+  'src/posts/viewed-history.js',
+  'src/visual-search/reverse-search.js',
+  'src/visual-search/visual-search-boot.js',
+]);
+
+// Shrinking allowlist of TypeScript sources outside tsconfig.strict.json. New .ts files belong to the strict project.
+export const LOOSE_TS_SOURCES = Object.freeze([
+  'src/core/document-observer.ts',
+  'src/core/rt-runtime.ts',
+  'src/core/settings-schema.ts',
+  'src/entries/account-refresh.ts',
+  'src/entries/chat-idle.ts',
+  'src/entries/chat-main.ts',
+  'src/entries/isolated-boot.ts',
+  'src/entries/moderation.ts',
+  'src/entries/native-removal-isolated.ts',
+  'src/entries/native-removal-main.ts',
+  'src/entries/page-tools.ts',
+  'src/entries/popup.ts',
+  'src/entries/post-model-main.ts',
+  'src/entries/post-model.ts',
+  'src/entries/posts-boot.ts',
+  'src/entries/posts-idle.ts',
+  'src/entries/posts-main.ts',
+  'src/entries/raffle.ts',
+  'src/entries/redaction.ts',
+  'src/feeds/feed-card-facts.ts',
+  'src/feeds/feed-routes.ts',
+  'src/feeds/feed-url-filters.ts',
+  'src/feeds/mobile-home-header.ts',
+  'src/media/embed-frames.ts',
+  'src/media/embed-posters.ts',
+  'src/media/embed-protocol.ts',
+  'src/posts/discovery-route.ts',
+  'src/posts/native-removal.ts',
+  'src/posts/page-tool-policy.ts',
+  'src/posts/page-tool-request.ts',
+  'src/posts/page-tools.ts',
+  'src/posts/redaction-writes.ts',
+  'src/posts/search-cursor.ts',
+  'src/posts/stream-manifest.ts',
+  'src/visual-search/frame-capture.ts',
+  'src/visual-search/image-preparation.ts',
+  'src/visual-search/masonry-grid.ts',
+  'src/visual-search/native-media.ts',
+  'src/visual-search/post-stills.ts',
+  'src/worker/background.ts',
+  'src/worker/extension-api.ts',
+  'src/worker/page-tools.ts',
+  'src/worker/router-registration.ts',
+  'src/worker/router.ts',
+  'src/worker/worker-settings.ts',
+]);
 
 const REDDIT_CORE_HOSTS = new Set([
   'reddit.com',
@@ -686,6 +756,105 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
   };
 }
 
+/** Source files under src/ (repo-relative, posix). */
+function srcFiles(rootDir) {
+  const srcDir = path.join(rootDir, 'src');
+  if (!fs.existsSync(srcDir)) return [];
+  return fs
+    .readdirSync(srcDir, { recursive: true })
+    .map((file) => 'src/' + String(file).split(path.sep).join('/'))
+    .filter((file) => /\.(?:js|ts)$/.test(file) && !file.endsWith('.d.ts'))
+    .sort();
+}
+
+/** Does a tsconfig include pattern (an exact path or a glob with * and **) cover this file? */
+function includeCovers(pattern, file) {
+  const re = new RegExp(
+    '^' +
+      pattern
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\//g, '(?:.*/)?')
+        .replace(/\*/g, '[^/]*') +
+      '$'
+  );
+  return re.test(file);
+}
+
+/**
+ * New source code under src/ is TypeScript and belongs to the strict project. Older files are listed in
+ * shrinking allowlists; listed files that were converted or moved must be removed from the lists.
+ */
+export function checkTypeScriptSources(
+  rootDir = DEFAULT_ROOT,
+  { legacyJs = LEGACY_JS_SOURCES, looseTs = LOOSE_TS_SOURCES } = {}
+) {
+  const errors = [];
+  const files = srcFiles(rootDir);
+  const present = new Set(files);
+  const strictPath = path.join(rootDir, 'tsconfig.strict.json');
+  const include = fs.existsSync(strictPath) ? JSON.parse(readText(strictPath)).include || [] : [];
+  const strict = (file) => include.some((pattern) => includeCovers(pattern, file));
+  const jsAllowed = new Set(legacyJs),
+    looseAllowed = new Set(looseTs);
+  for (const file of files) {
+    if (file.endsWith('.js') && !jsAllowed.has(file))
+      errors.push(`${file}: new source files under src/ must be TypeScript`);
+    if (file.endsWith('.ts') && !strict(file) && !looseAllowed.has(file))
+      errors.push(`${file}: new TypeScript files must be covered by tsconfig.strict.json`);
+  }
+  for (const file of legacyJs)
+    if (!present.has(file)) errors.push(`${file}: no longer exists; remove it from LEGACY_JS_SOURCES`);
+  for (const file of looseTs) {
+    if (!present.has(file)) errors.push(`${file}: no longer exists; remove it from LOOSE_TS_SOURCES`);
+    else if (strict(file)) errors.push(`${file}: now in the strict project; remove it from LOOSE_TS_SOURCES`);
+  }
+  return {
+    name: 'typescript-sources',
+    ok: errors.length === 0,
+    errors,
+    summary:
+      errors.length === 0
+        ? `New src/ code is strict TypeScript (${legacyJs.length} JS and ${looseTs.length} loose TS files left to convert)`
+        : `${errors.length} source typing violation(s)`,
+  };
+}
+
+/**
+ * Advisory only: which modules this branch grew most compared with main, counting top-level declarations
+ * added. It never fails; it is a prompt to check that each grown module still has one concern
+ * (docs/guides/module-structure.md).
+ */
+export function checkModuleGrowth(rootDir = DEFAULT_ROOT) {
+  const result = (summary) => ({ name: 'module-growth', ok: true, skipped: !summary, errors: [], summary });
+  let diff;
+  try {
+    const git = (...args) => execFileSync('git', args, {
+        cwd: rootDir,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    const base = git('merge-base', 'HEAD', 'main').trim();
+    diff = git('diff', '--unified=0', base, '--', 'src', 'extension');
+  } catch {
+    return result('');
+  }
+  const grown = new Map();
+  let file = '';
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++ ')) file = line.slice(6);
+    else if (line.startsWith('+') && /^\+(?:export\s+)?(?:async\s+)?(?:function\b|class\b|const\b|let\b)|^\+ {2}(?:async\s+)?[A-Za-z_$][\w$]*\(.*\)\s*\{$/.test(line))
+      grown.set(file, (grown.get(file) || 0) + 1);
+    else if (line.startsWith('-') && !line.startsWith('--- ') && /^-(?:export\s+)?(?:async\s+)?(?:function\b|class\b|const\b|let\b)|^- {2}(?:async\s+)?[A-Za-z_$][\w$]*\(.*\)\s*\{$/.test(line))
+      grown.set(file, (grown.get(file) || 0) - 1);
+  }
+  const top = [...grown].filter(([, added]) => added > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!top.length) return result('No module gained top-level declarations on this branch');
+  return result(
+    `Most grown on this branch: ${top.map(([name, added]) => `${name} (+${added})`).join(', ')} — check each still has one concern`
+  );
+}
+
 /**
  * Run all repository health checks.
  */
@@ -696,6 +865,8 @@ export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
     checkFeatureMapIntegrity(rootDir, options),
     checkActivePlanProgress(rootDir, options),
     checkLegacyEndpoints(rootDir, options),
+    checkTypeScriptSources(rootDir),
+    checkModuleGrowth(rootDir),
   ];
   return {
     ok: results.every(r => r.ok),
@@ -711,7 +882,7 @@ function main() {
   const elapsedMs = Math.round(performance.now() - start);
 
   for (const r of results) {
-    const tag = !r.ok ? 'FAIL' : r.skipped ? 'SKIP' : 'PASS';
+    const tag = !r.ok ? 'FAIL' : r.skipped ? 'SKIP' : r.name === 'module-growth' ? 'INFO' : 'PASS';
     console.log(`[${tag}] ${r.name}: ${r.summary}`);
     for (const err of r.errors) {
       console.error(`  - ${err}`);
