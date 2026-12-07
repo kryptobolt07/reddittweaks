@@ -1,0 +1,105 @@
+# Module Splits — Second Pass
+
+- **Status:** `draft`
+- **Progress:** `0 / 10` items complete
+- **Branch:** `refactor/module-splits-2`
+- **Last Updated:** `2026-12-08`
+- **Related Specs:** `docs/guides/module-structure.md`
+
+---
+
+## Goal
+
+Split the remaining large source files (identified post-TypeScript-migration) into focused, cohesive modules. The targets listed below are **proposals based on observed structure** — the implementing agent is expected to read each file, judge whether the split still makes sense, adjust the boundary if a better one exists, and update the checkboxes and file lists here before committing. Discovering that a file is better left whole is a valid outcome; note it in the commit message and flip the item done.
+
+## Non-Goals
+
+- Behaviour changes of any kind. All splits must pass `npm run check:split`.
+- Fixing bugs found during a split (log to `docs/TODO.md` instead).
+- Splitting files whose bulk is a single class or deeply shared private state (e.g. `search-core.ts`, `date-picker.ts`, `removal-store.ts`).
+- Style blob files (`*-styles.ts`) — these are CSS, not logic.
+
+---
+
+## Progress Sync Rule
+
+- Every commit that finishes a plan item **must** flip `- [ ]` → `- [x]` and update `Progress: X / Y` in the same commit (`npm run check` enforces exact parity between `Progress: X / Y` and the checkboxes below).
+- Keep stable IDs (`S01`, `S02`, …) so commits and specs can cite them unambiguously.
+- When `X == Y`, update `Status` to `completed`, move this file to `docs/plans/archive/`, and remove its row from `docs/plans/README.md`.
+
+---
+
+## Tier 1 — High value, clean seams
+
+These files have clearly independent concerns sharing almost no private state.
+
+- [ ] **S01** Split `src/posts/post-broker.ts` (1,604 lines) into an HTTP infrastructure layer and feature handlers.
+  - *Suggested modules:* `src/posts/archive-http.ts` (cache, rate-limit, slot/cooldown, backoff, `request`, `readBounded`), `src/posts/archive-comments.ts`, `src/posts/archive-removal.ts`, `src/posts/archive-search.ts`, thin router stays in `post-broker.ts`.
+  - *Agent note:* The HTTP layer is duplicated almost verbatim in `visual-search-broker.ts` — if extracting it here, consider whether a single shared `src/worker/archive-http.ts` serves both. Update this item if you do.
+  - *Files:* `src/posts/post-broker.ts`, `tests/post-broker.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/post-broker.test.cjs`
+
+- [ ] **S02** Split `src/visual-search/visual-search-broker.ts` (1,054 lines) into HTTP infrastructure and handlers.
+  - *Suggested modules:* `src/visual-search/visual-search-http.ts` (cache, slot/cooldown, backoff, `readBounded`), handlers stay in `visual-search-broker.ts`.
+  - *Agent note:* Coordinate with S01 — if a shared HTTP layer was extracted there, use it here instead of creating a second copy.
+  - *Files:* `src/visual-search/visual-search-broker.ts`, `tests/visual-search-broker.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/visual-search-broker.test.cjs`
+
+- [ ] **S03** Split `src/core/rt-core.ts` (761 lines) into three independent sub-systems.
+  - *Suggested modules:* `src/core/rt-settings.ts` (settings mirror + IPC), `src/core/rt-observer.ts` (pooled MutationObserver), `src/core/rt-routes.ts` (SPA route bus + traverse bar). `rt-core.ts` becomes the assembly that exposes `RTCore`.
+  - *Agent note:* These three sub-systems share zero private state — verify that before splitting. If the assembly pattern doesn't work cleanly, keeping two of the three together is fine.
+  - *Files:* `src/core/rt-core.ts`, `tests/rt-core.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/rt-core.test.cjs`
+
+- [ ] **S04** Split `src/media/embed-player.ts` (1,144 lines) by lifecycle concern.
+  - *Suggested modules:* `src/media/embed-player-volume.ts` (volume, loop, mute icon, hold-for-2×), `src/media/embed-player-seek.ts` (frame capture, `resumeAt`, `seekAt`), `embed-player.ts` (message dispatch, `attach`, `detach`, `listen`).
+  - *Agent note:* The file runs inside an iframe — `media()` and the shared `sound`/`owned` state touch everything. Read the actual coupling before committing to three files; two may be the right answer.
+  - *Files:* `src/media/embed-player.ts`, `tests/embed-player.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/embed-player.test.cjs`
+
+- [ ] **S05** Split `src/chat/message-cache-client.ts` (1,009 lines) into transport and write-queue layers.
+  - *Suggested modules:* `src/chat/message-cache-transport.ts` (`call`, `receiveRoom`, `context`, `workerResponsive`, `transportError`, `discard`), `src/chat/message-cache-queue.ts` (`enqueue`, `drain`, `flush`, `schedule`, `ensureReady`). Read and dimension helpers stay with transport.
+  - *Files:* `src/chat/message-cache-client.ts`, `tests/message-cache.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/message-cache.test.cjs`
+
+---
+
+## Tier 2 — Worth doing, slightly more coupling
+
+Read each file carefully before splitting; the boundary may need adjustment.
+
+- [ ] **S06** Split `src/chat/message-accounts.ts` (866 lines) along its labelled section boundaries.
+  - *Suggested modules:* `src/chat/message-account-registry.ts` (registry + which-database routing), `src/chat/message-account-migration.ts` (shared-database legacy + migration-out), `src/chat/message-account-delete.ts` (delete + popup list). The multi-account dispatcher stays in `message-accounts.ts`.
+  - *Agent note:* The sections are already commented `// --- Registry ---` etc. — follow those unless the shared state makes a boundary awkward.
+  - *Files:* `src/chat/message-accounts.ts`, `tests/message-accounts.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/message-accounts.test.cjs`
+
+- [ ] **S07** Split `src/accounts/account-broker.ts` (841 lines) into cookie-jar resolution and state management.
+  - *Suggested modules:* `src/accounts/account-jar.ts` (`jarOf`, `jarForTab`, `cookieStores`, `activeTab`), `src/accounts/account-state.ts` (state read/write/snapshot, sign-in tab tracking). Thin message router stays in `account-broker.ts`.
+  - *Files:* `src/accounts/account-broker.ts`, `tests/account-switcher.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/account-switcher.test.cjs`
+
+- [ ] **S08** Split `src/feeds/mute-model.ts` (776 lines) into rule normalisation and rule matching.
+  - *Suggested modules:* `src/feeds/mute-normalise.ts` (`normalizeRule`, `normalizeStore`, `compileRules`, `compileTextMatcher`), `src/feeds/mute-match.ts` (`matchPost`, `matchComment`, `matchText`, `scopeAllows`, `reasonLabel`). Both are pure functions with no DOM or side effects.
+  - *Files:* `src/feeds/mute-model.ts`, `tests/content-mute.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/content-mute.test.cjs`
+
+- [ ] **S09** Split `src/posts/archive-view.ts` (990 lines) into media rendering and unavailability handling.
+  - *Suggested modules:* `src/posts/archive-view-media.ts` (image, gallery, HLS observer, lightbox), `src/posts/archive-view-unavailable.ts` (`watchUnavailable`, `hydrateBackdrop`). Shared types and the public API stay in `archive-view.ts`.
+  - *Files:* `src/posts/archive-view.ts`, `tests/archive-view.test.cjs`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && node --test tests/archive-view.test.cjs`
+
+- [ ] **S10** Split `src/posts/profile-notice.ts` (652 lines) into blocked-profile and unavailable-notice flows.
+  - *Suggested modules:* `src/posts/profile-notice-blocked.ts` (`updateBlockedHold`, `resolveBlockedNotice`, `holdAlert`, `resolveCommentAlert`), `src/posts/profile-notice-unavailable.ts` (`unavailableNotice`, `notFoundNotice`, `linkSuspendedCards`). DOM helpers and the main observer stay in `profile-notice.ts`.
+  - *Agent note:* Both flows share `holdModals` and `refresh` — keep those in the main file or extract to a shared helpers file, whichever is cleaner.
+  - *Files:* `src/posts/profile-notice.ts`, `docs/FEATURE-MAP.md`
+  - *Verify:* `npm run check:split && npm run test:quiet`
+
+---
+
+## Open Decisions / Risks
+
+- **Shared HTTP layer (S01 + S02):** `post-broker.ts` and `visual-search-broker.ts` have near-identical HTTP infrastructure. Extracting a shared module in S01 and reusing it in S02 is the ideal outcome, but it requires both splits to be coordinated. If done independently, the duplication stays. Decide before starting S02 whether to block it on S01.
+- **`check:split` coverage:** Some of these files may not have a named entrypoint in the split-equivalence script. Verify that `npm run check:split` actually exercises the target before claiming it as proof.
+- **Feature-map completeness:** Every new file created by a split must be added to `docs/FEATURE-MAP.md` in the same commit. `npm run check` will fail otherwise.
+- **New files discovered during review:** If a file not on this list clearly warrants a split, add it as `S11`, `S12`, etc. and update `Progress: X / Y` to match.
