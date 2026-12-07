@@ -1,7 +1,7 @@
 # Cohesive Module Splits (post-migration)
 
 - **Status:** `in-progress`
-- **Progress:** `13 / 17` items complete
+- **Progress:** `16 / 17` items complete
 - **Branch:** `codex/complete-typescript-migration`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/plans/archive/repo-overhaul-and-agent-workflow-plan.md` (O22)
@@ -63,10 +63,12 @@ state), and left alone when it is one cohesive unit.
   - *Verify:* split-equivalence config against the conversion commit, message-store/cache suites, strict typecheck.
 - [x] **M08** Split `unified-search` (5,220 lines; `UnifiedSearch`) into `src/chat/unified-search/`.
   - *Verify:* split-equivalence config, unified-search/global-search suites, strict typecheck.
-- [ ] **M09** Split the chat `content` script (3,013 lines; `SearchControl`) into `src/chat/content/`.
+- [x] **M09** Split the chat `content` script (3,013 lines; `SearchControl`) into `src/chat/content/`.
   - *Verify:* split-equivalence config, chat content/adapter suites, strict typecheck.
-- [ ] **M10** Split the chat `page-bridge` (4,100 lines, page world) into `src/chat/page-bridge/`.
+  - *Result:* 11 files, largest `control.ts` (744 lines).
+- [x] **M10** Split the chat `page-bridge` (4,100 lines, page world) into `src/chat/page-bridge/`.
   - *Verify:* split-equivalence config, page-bridge/native-label suites, strict typecheck.
+  - *Result:* 18 files, largest `backfill.ts` (783 lines).
 - [x] **M11** Split `popup` (2,212 lines, top-level script rather than an IIFE) into popup section modules.
   - *Verify:* split-equivalence config (the checker gains a top-level original mode with its own test), popup suites, strict typecheck.
 - [x] **M12** Split `content-mute` (2,836 lines) into `src/feeds/content-mute/`.
@@ -79,8 +81,10 @@ state), and left alone when it is one cohesive unit.
   - *Result:* `own-removal` → 7 files, largest `checker.ts` (985 lines); `redaction-ui` → 7 files, largest `redaction-ui.ts` (530 lines).
 - [x] **M15** Split `feed-filters` (1,575 lines) where its concerns separate.
   - *Verify:* split-equivalence config, feed-filter suites, strict typecheck.
-- [ ] **M16** Review the 1,000–1,500 line scripts (`search-core`, `post-broker`, `date-picker`, `removal-store`, `embed-player`, `popup-mutes`); split only on a clear concern boundary and record each decision here.
+- [x] **M16** Review the 1,000–1,500 line scripts (`search-core`, `post-broker`, `date-picker`, `removal-store`, `embed-player`, `popup-mutes`); split only on a clear concern boundary and record each decision here.
   - *Verify:* decision recorded per file; split-equivalence configs for any split.
+  - *Decision — `search-core`:* keep. One query language: parsing, field aliases, matching and the Reddit/archive serializers are phases of a single grammar and must agree token for token.
+  - *Decision — `date-picker`:* keep. One calendar widget (`DatePicker`): month grid, range selection and the sheet/popover placement share one render loop.
   - *Decision — `post-broker`:* keep. One archive request broker: authorization, pacing, backoff, the shared budget and the request queue are a single invariant, and every action handler is a thin adapter over that state.
   - *Decision — `removal-store`:* keep. One account-scoped store facade: sharded item writes, the dirty/rewrite bookkeeping, migration and retention limits are one persistence invariant.
   - *Decision — `embed-player`:* keep. One player state machine (hosts, poster, controls and fullscreen state move together).
