@@ -14,11 +14,11 @@
   const MAX_REGEX_CHARS = 2000;
   const SLOW_REGEX_MS = 50;
 
-  const KINDS = Object.freeze(['keyword', 'user', 'subreddit', 'domain', 'flair']);
-  const MATCH_MODES = Object.freeze(['word', 'contains', 'regex']);
-  const TARGETS = Object.freeze(['title', 'body', 'comment']);
-  const SCOPES = Object.freeze(['everywhere', 'onlyOn', 'everywhereBut']);
-  const EXPIRY_PRESETS = Object.freeze([
+  const KINDS: readonly RTMuteKind[] = Object.freeze(['keyword', 'user', 'subreddit', 'domain', 'flair']);
+  const MATCH_MODES: readonly RTMuteMatchMode[] = Object.freeze(['word', 'contains', 'regex']);
+  const TARGETS: readonly RTMuteTarget[] = Object.freeze(['title', 'body', 'comment']);
+  const SCOPES: readonly RTMuteScope[] = Object.freeze(['everywhere', 'onlyOn', 'everywhereBut']);
+  const EXPIRY_PRESETS: readonly RTMuteExpiryPreset[] = Object.freeze([
     Object.freeze({ id: 'never', label: 'Permanent', ms: 0 }),
     Object.freeze({ id: '24h', label: '24 hours', ms: 24 * 60 * 60 * 1000 }),
     Object.freeze({ id: '7d', label: '7 days', ms: 7 * 24 * 60 * 60 * 1000 }),
@@ -29,7 +29,7 @@
   const USER_RE = /^[a-z0-9_-]{1,20}$/i;
   const DOMAIN_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$|^self\.[a-z0-9_]{2,21}$/i;
 
-  function cleanStr(value, max) {
+  function cleanStr(value: unknown, max: number): string {
     return typeof value === 'string'
       ? value
           .replace(/\u0000/g, '')
@@ -38,11 +38,11 @@
       : '';
   }
 
-  function escapeRegex(text) {
+  function escapeRegex(text: unknown): string {
     return String(text || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function normalizeSubreddit(raw) {
+  function normalizeSubreddit(raw: unknown): string {
     const clean = cleanStr(raw, 40)
       .replace(/^\/?r\//i, '')
       .replace(/\/.*$/, '')
@@ -50,10 +50,10 @@
     return SUB_RE.test(clean) ? clean : '';
   }
 
-  function normalizeSubList(list, max = MAX_SUBS_PER_RULE) {
+  function normalizeSubList(list: unknown, max = MAX_SUBS_PER_RULE): string[] {
     const items = Array.isArray(list) ? list : typeof list === 'string' ? list.split(/[\s,+]+/) : [];
-    const seen = new Set();
-    const out = [];
+    const seen = new Set<string>();
+    const out: string[] = [];
     for (const item of items) {
       const sub = normalizeSubreddit(item);
       if (sub && !seen.has(sub)) {
@@ -65,14 +65,14 @@
     return out;
   }
 
-  function normalizeUsername(raw) {
+  function normalizeUsername(raw: unknown): string {
     const clean = cleanStr(raw, 30)
       .replace(/^\/?u\//i, '')
       .replace(/\/.*$/, '');
     return USER_RE.test(clean) ? clean.toLowerCase() : '';
   }
 
-  function normalizeDomain(raw) {
+  function normalizeDomain(raw: unknown): string {
     let clean = cleanStr(raw, 255).toLowerCase();
     if (!clean) return '';
     if (/^https?:\/\//i.test(clean)) {
@@ -92,7 +92,7 @@
   // to match the rest. Anything else is refused with the reason.
   const MAX_CHOICES = 1000,
     MAX_CHOICES_WITH_REPEAT = 64;
-  function validateSafeRegex(rawPattern) {
+  function validateSafeRegex(rawPattern: unknown): RTMuteRegexCheck {
     if (typeof rawPattern !== 'string') return { ok: false, error: 'Regex pattern must be text.' };
     let source = rawPattern.trim();
     if (!source) return { ok: false, error: 'Pattern cannot be empty.' };
@@ -100,7 +100,7 @@
       return { ok: false, error: `Regex pattern must be ${MAX_PATTERN_LEN} characters or fewer.` };
     }
     // Strip optional /.../flags wrapper if user pasted regex literal syntax
-    let inlineCaseInsensitive = null;
+    let inlineCaseInsensitive: boolean | null = null;
     const literal = /^\/([\s\S]+)\/([a-z]*)$/.exec(source);
     if (literal) {
       source = literal[1];
@@ -109,11 +109,16 @@
     }
     if (!source) return { ok: false, error: 'Pattern cannot be empty.' };
 
-    const fail = (error) => ({ ok: false, error });
-    const root = { group: false, quantified: false, alternatives: 1 };
-    const stack = [root];
+    const fail = (error: string): RTMuteRegexCheck => ({ ok: false, error });
+    interface Frame {
+      group: boolean;
+      quantified: boolean;
+      alternatives: number;
+    }
+    const root: Frame = { group: false, quantified: false, alternatives: 1 };
+    const stack: Frame[] = [root];
     const top = () => stack[stack.length - 1];
-    let atom = null; // what a quantifier would apply to: {text, frame?}
+    let atom: { text: string; frame?: Frame } | null = null; // what a quantifier would apply to: {text, frame?}
     let choices = 1,
       openRepeats = 0,
       spaceRun = false,
@@ -138,7 +143,7 @@
       } else if (startsAtom) text = ch;
 
       if (ch === '(') {
-        const head = /^\((?:\?(?::|<[A-Za-z_]\w*>|<=|<!|=|!|))?/.exec(source.slice(i))[0];
+        const head = /^\((?:\?(?::|<[A-Za-z_]\w*>|<=|<!|=|!|))?/.exec(source.slice(i))![0];
         if (/^\(\?(?:<=|<!|=|!)$/.test(head))
           return fail('Lookahead and lookbehind assertions are not allowed in mute regexes.');
         if (head === '(?') return fail('Unsupported group in regex.');
@@ -150,7 +155,7 @@
       }
       if (ch === ')') {
         if (stack.length === 1) return fail('Unbalanced parentheses in regex.');
-        const frame = stack.pop();
+        const frame = stack.pop()!;
         choices *= frame.alternatives;
         if (frame.quantified) top().quantified = true;
         atom = { text: ')', frame };
@@ -218,13 +223,13 @@
     try {
       new RegExp(source, 'i');
     } catch (err) {
-      return { ok: false, error: err?.message || 'Invalid regular expression.' };
+      return { ok: false, error: (err as Error | undefined)?.message || 'Invalid regular expression.' };
     }
     return { ok: true, source, inlineCaseInsensitive };
   }
 
   // Word-boundary regex that still works cleanly when a keyword starts/ends with punctuation (e.g. "C++", "$NVDA").
-  function buildWordRegex(pattern, caseSensitive) {
+  function buildWordRegex(pattern: string, caseSensitive: boolean): RegExp {
     const escaped = escapeRegex(pattern);
     const startsWord = /^[A-Za-z0-9_]/.test(pattern);
     const endsWord = /[A-Za-z0-9_]$/.test(pattern);
@@ -233,7 +238,7 @@
     return new RegExp(left + escaped + right, caseSensitive ? '' : 'i');
   }
 
-  function makeRuleId(rawId, fallbackIndex = 0) {
+  function makeRuleId(rawId: unknown, fallbackIndex = 0): string {
     const clean = cleanStr(rawId, 40).replace(/[^a-z0-9_-]/gi, '');
     if (clean) return clean;
     return (
@@ -241,18 +246,21 @@
     );
   }
 
-  function normalizeRule(raw, fallbackIndex = 0) {
+  type RawRule = Record<string, unknown>;
+  function normalizeRule(raw: unknown, fallbackIndex = 0): RTMuteRule | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const kind = KINDS.includes(raw.kind) ? raw.kind : 'keyword';
-    let pattern = cleanStr(raw.pattern, MAX_PATTERN_LEN);
+    const kind: RTMuteKind = KINDS.includes((raw as RawRule).kind as RTMuteKind)
+      ? ((raw as RawRule).kind as RTMuteKind)
+      : 'keyword';
+    let pattern = cleanStr((raw as RawRule).pattern, MAX_PATTERN_LEN);
     if (!pattern) return null;
 
-    let matchMode = MATCH_MODES.includes(raw.matchMode)
-      ? raw.matchMode
+    let matchMode: RTMuteMatchMode = MATCH_MODES.includes((raw as RawRule).matchMode as RTMuteMatchMode)
+      ? ((raw as RawRule).matchMode as RTMuteMatchMode)
       : kind === 'keyword'
         ? 'word'
         : 'contains';
-    let caseSensitive = raw.caseSensitive === true;
+    let caseSensitive = (raw as RawRule).caseSensitive === true;
 
     if (kind === 'user') {
       pattern = normalizeUsername(pattern);
@@ -276,51 +284,67 @@
       if (check.inlineCaseInsensitive) caseSensitive = false;
     }
 
-    let targets;
+    let targets: RTMuteTarget[];
     if (kind === 'keyword') {
-      const list = Array.isArray(raw.targets) ? raw.targets.filter((t) => TARGETS.includes(t)) : [];
+      const list: RTMuteTarget[] = Array.isArray((raw as RawRule).targets)
+        ? ((raw as RawRule).targets as unknown[]).filter((t): t is RTMuteTarget =>
+            TARGETS.includes(t as RTMuteTarget)
+          )
+        : [];
       targets = list.length ? [...new Set(list)] : ['title', 'comment'];
     } else if (kind === 'flair' || kind === 'domain') {
       targets = ['title'];
     } else {
-      const list = Array.isArray(raw.targets)
-        ? raw.targets.filter((t) => t === 'title' || t === 'comment')
+      const list: RTMuteTarget[] = Array.isArray((raw as RawRule).targets)
+        ? ((raw as RawRule).targets as unknown[]).filter(
+            (t): t is RTMuteTarget => t === 'title' || t === 'comment'
+          )
         : [];
       targets = list.length ? [...new Set(list)] : ['title', 'comment'];
     }
 
-    const scope = SCOPES.includes(raw.scope) ? raw.scope : 'everywhere';
-    const subreddits = scope === 'everywhere' ? [] : normalizeSubList(raw.subreddits);
+    const scope: RTMuteScope = SCOPES.includes((raw as RawRule).scope as RTMuteScope)
+      ? ((raw as RawRule).scope as RTMuteScope)
+      : 'everywhere';
+    const subreddits = scope === 'everywhere' ? [] : normalizeSubList((raw as RawRule).subreddits);
     const effectiveScope = scope !== 'everywhere' && !subreddits.length ? 'everywhere' : scope;
 
-    const expiresNum = Number(raw.expiresAt);
+    const expiresNum = Number((raw as RawRule).expiresAt);
     const expiresAt =
       Number.isFinite(expiresNum) && expiresNum > 0 && expiresNum < 32503680000000
         ? Math.floor(expiresNum)
         : 0;
-    const createdNum = Number(raw.createdAt);
+    const createdNum = Number((raw as RawRule).createdAt);
     const createdAt = Number.isFinite(createdNum) && createdNum > 0 ? Math.floor(createdNum) : 0;
 
     return {
-      id: makeRuleId(raw.id, fallbackIndex),
+      id: makeRuleId((raw as RawRule).id, fallbackIndex),
       kind,
       pattern,
       matchMode,
       caseSensitive,
-      unless: kind === 'keyword' || kind === 'flair' ? cleanStr(raw.unless, MAX_UNLESS_LEN) : '',
+      unless: kind === 'keyword' || kind === 'flair' ? cleanStr((raw as RawRule).unless, MAX_UNLESS_LEN) : '',
       targets,
       scope: effectiveScope,
       subreddits,
-      enabled: raw.enabled !== false,
+      enabled: (raw as RawRule).enabled !== false,
       expiresAt,
       createdAt
     };
   }
 
-  function normalizeStore(raw, { pruneExpired = false, now = Date.now() } = {}) {
-    const sourceRules = Array.isArray(raw?.rules) ? raw.rules : Array.isArray(raw) ? raw : [];
-    const seenIds = new Set();
-    const rules = [];
+  type RawStore = { rules?: unknown; allowlistSubreddits?: unknown } | unknown[];
+  function normalizeStore(
+    raw: unknown,
+    { pruneExpired = false, now = Date.now() }: { pruneExpired?: boolean; now?: number } = {}
+  ): RTMuteStore {
+    const sourceRules: unknown[] = Array.isArray((raw as { rules?: unknown } | null | undefined)?.rules)
+      ? (raw as { rules: unknown[] }).rules
+      : Array.isArray(raw)
+        ? raw
+        : [];
+    const seenIds = new Set<string>();
+    const rules: RTMuteRule[] = [];
     for (let i = 0; i < sourceRules.length && rules.length < MAX_RULES; i++) {
       const rule = normalizeRule(sourceRules[i], i);
       if (!rule) continue;
@@ -329,11 +353,18 @@
       seenIds.add(rule.id);
       rules.push(rule);
     }
-    const allowlistSubreddits = normalizeSubList(raw?.allowlistSubreddits, MAX_ALLOWLIST_SUBS);
+    const allowlistSubreddits = normalizeSubList(
+      (raw as RawStore | null | undefined as { allowlistSubreddits?: unknown } | null | undefined)
+        ?.allowlistSubreddits,
+      MAX_ALLOWLIST_SUBS
+    );
     return { schema: 1, rules, allowlistSubreddits };
   }
 
-  function compileUnlessMatcher(rawUnless, caseSensitive) {
+  function compileUnlessMatcher(
+    rawUnless: unknown,
+    caseSensitive: boolean
+  ): ((text: string) => boolean) | null {
     const clean = cleanStr(rawUnless, MAX_UNLESS_LEN);
     if (!clean) return null;
     const parts = clean
@@ -342,7 +373,7 @@
       .filter(Boolean)
       .slice(0, 12);
     if (!parts.length) return null;
-    const matchers = [];
+    const matchers: ((text: string) => boolean)[] = [];
     for (const part of parts) {
       if (part.startsWith('/') && part.lastIndexOf('/') > 0) {
         const check = validateSafeRegex(part);
@@ -359,7 +390,7 @@
     return (text) => matchers.some((fn) => fn(text));
   }
 
-  function compileTextMatcher(rule) {
+  function compileTextMatcher(rule: RTMuteRule): RTMuteTextTest | null {
     if (rule.matchMode === 'regex') {
       const check = validateSafeRegex(rule.pattern);
       if (!check.ok) return null;
@@ -376,34 +407,38 @@
     }
     if (rule.matchMode === 'contains') {
       const needle = rule.caseSensitive ? rule.pattern : rule.pattern.toLowerCase();
-      return (text, lower) => (rule.caseSensitive ? text : lower).includes(needle);
+      return (text: string, lower: string) => (rule.caseSensitive ? text : lower).includes(needle);
     }
     const rx = buildWordRegex(rule.pattern, rule.caseSensitive);
     return (text) => rx.test(text);
   }
 
-  function compileRules(store, now = Date.now()) {
+  function compileRules(store: unknown, now = Date.now()): RTMuteCompiled {
     const normalized = normalizeStore(store, { pruneExpired: true, now });
     const allowlist = new Set(normalized.allowlistSubreddits);
-    const active = [],
-      postChecks = [],
-      commentChecks = [];
-    const postExact = { user: new Map(), subreddit: new Map(), domain: new Map() };
-    const commentExact = { user: new Map(), subreddit: new Map() };
+    const active: RTMuteCompiledItem[] = [],
+      postChecks: RTMuteCompiledItem[] = [],
+      commentChecks: RTMuteCompiledItem[] = [];
+    const postExact: RTMuteCompiled['postExact'] = {
+      user: new Map(),
+      subreddit: new Map(),
+      domain: new Map()
+    };
+    const commentExact: RTMuteCompiled['commentExact'] = { user: new Map(), subreddit: new Map() };
     let hasCommentBodyRules = false,
       hasFlairRules = false,
       needsFold = false;
     for (const rule of normalized.rules) {
       if (!rule.enabled) continue;
       const subSet = rule.subreddits.length ? new Set(rule.subreddits) : null;
-      let testText = null;
-      let testUnless = null;
+      let testText: RTMuteTextTest | null = null;
+      let testUnless: ((text: string) => boolean) | null = null;
       if (rule.kind === 'keyword' || rule.kind === 'flair') {
         testText = compileTextMatcher(rule);
         if (!testText) continue;
         testUnless = compileUnlessMatcher(rule.unless, rule.caseSensitive);
       }
-      const item = {
+      const item: RTMuteCompiledItem = {
         rule,
         subSet,
         targets: new Set(rule.targets),
@@ -420,13 +455,13 @@
         item.targets.has('body');
       const onComments = item.targets.has('comment') && ['user', 'subreddit', 'keyword'].includes(rule.kind);
       if (onPosts) {
-        const index = exact && postExact[rule.kind];
+        const index = exact && postExact[rule.kind as keyof RTMuteCompiled['postExact']];
         if (index && (rule.kind === 'domain' || item.targets.has('title'))) {
           if (!index.has(rule.pattern)) index.set(rule.pattern, item);
         } else postChecks.push(item);
       }
       if (onComments) {
-        const index = exact && commentExact[rule.kind];
+        const index = exact && commentExact[rule.kind as keyof RTMuteCompiled['commentExact']];
         if (index) {
           if (!index.has(rule.pattern)) index.set(rule.pattern, item);
         } else commentChecks.push(item);
@@ -452,13 +487,15 @@
     };
   }
 
-  const firstOf = (a, b) => (!a || (b && b.order < a.order) ? b : a);
-  const hitOf = (item) => (item ? { rule: item.rule, reason: reasonLabel(item.rule) } : null);
-  function matchText(item, text, lower) {
-    return text && item.testText(text, lower) && (!item.testUnless || !item.testUnless(text));
+  type MaybeItem = RTMuteCompiledItem | false | undefined | null;
+  const firstOf = (a: MaybeItem, b: MaybeItem) => (!a || (b && b.order < a.order) ? b : a);
+  const hitOf = (item: MaybeItem): RTMuteHit | null =>
+    item ? { rule: item.rule, reason: reasonLabel(item.rule) } : null;
+  function matchText(item: RTMuteCompiledItem, text: string, lower: string) {
+    return text && item.testText!(text, lower) && (!item.testUnless || !item.testUnless(text));
   }
 
-  function scopeAllows(compiledRule, sub) {
+  function scopeAllows(compiledRule: RTMuteCompiledItem, sub: string) {
     const { scope } = compiledRule.rule;
     if (scope === 'everywhere') return true;
     if (scope === 'onlyOn') return Boolean(sub && compiledRule.subSet?.has(sub));
@@ -466,7 +503,7 @@
     return true;
   }
 
-  function reasonLabel(rule) {
+  function reasonLabel(rule: RTMuteRule): string {
     if (rule.kind === 'user') return `u/${rule.pattern}`;
     if (rule.kind === 'subreddit') return `r/${rule.pattern}`;
     if (rule.kind === 'domain') return rule.pattern;
@@ -477,11 +514,11 @@
   // A rule from text the reader selected: a name, a community, or the words themselves without the spaces, quotes and
   // punctuation around them. `long` text is unlikely to appear again word for word.
   const LONG_TEXT = 60;
-  function ruleFromText(raw) {
+  function ruleFromText(raw: unknown): RTMuteRuleSeed | null {
     const text = cleanStr(typeof raw === 'string' ? raw.replace(/\s+/g, ' ') : '', 1000);
     const name = /^(?:https?:\/\/(?:www\.)?reddit\.com)?\/?(u|user|r)\/([a-z0-9_-]{2,21})\/?$/i.exec(text);
     if (name) {
-      const kind = name[1].toLowerCase() === 'r' ? 'subreddit' : 'user';
+      const kind: RTMuteKind = name[1].toLowerCase() === 'r' ? 'subreddit' : 'user';
       const pattern = kind === 'user' ? normalizeUsername(name[2]) : normalizeSubreddit(name[2]);
       if (pattern) return { kind, pattern, targets: kind === 'user' ? ['title', 'comment'] : ['title'] };
     }
@@ -500,7 +537,11 @@
     };
   }
 
-  function matchPost(compiled, meta, { includeBody = false, contextSubreddit = '', contextUser = '' } = {}) {
+  function matchPost(
+    compiled: RTMuteCompiled | null | undefined,
+    meta: RTMutePostMeta | null | undefined,
+    { includeBody = false, contextSubreddit = '', contextUser = '' }: RTMuteMatchOptions = {}
+  ): RTMuteHit | null {
     if (!compiled?.active?.length || !meta) return null;
     const postSub = normalizeSubreddit(meta.subreddit || contextSubreddit);
     const ctxSub = normalizeSubreddit(contextSubreddit);
@@ -516,7 +557,7 @@
 
     const own = normalizeUsername(contextUser);
     const { postExact, postChecks, needsFold } = compiled;
-    let exact = firstOf(
+    let exact: MaybeItem = firstOf(
       author !== own && postExact.user.get(author),
       postSub !== ctxSub && postExact.subreddit.get(postSub)
     );
@@ -550,7 +591,11 @@
     return hitOf(exact);
   }
 
-  function matchComment(compiled, meta, { contextSubreddit = '', contextUser = '' } = {}) {
+  function matchComment(
+    compiled: RTMuteCompiled | null | undefined,
+    meta: RTMuteCommentMeta | null | undefined,
+    { contextSubreddit = '', contextUser = '' }: RTMuteMatchOptions = {}
+  ): RTMuteHit | null {
     if (!compiled?.hasCommentRules || !meta) return null;
     const ctxSub = normalizeSubreddit(contextSubreddit),
       sub = normalizeSubreddit(meta.subreddit || contextSubreddit);
@@ -579,8 +624,8 @@
   }
 
   // Import RES filteReddit JSON backup (.resbackup or extracted filteReddit section).
-  function importResFilteReddit(input) {
-    let parsed = input;
+  function importResFilteReddit(input: unknown): RTMuteImportResult {
+    let parsed: unknown = input;
     if (typeof input === 'string') {
       if (!input.trim() || input.length > 524288) {
         return { ok: false, error: 'RES backup file is empty or too large.', rules: [], skipped: 0 };
@@ -595,9 +640,13 @@
       return { ok: false, error: 'Unexpected RES backup format.', rules: [], skipped: 0 };
     }
 
-    const root = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+    const root = (
+      (parsed as Record<string, unknown>).data && typeof (parsed as Record<string, unknown>).data === 'object'
+        ? (parsed as Record<string, unknown>).data
+        : parsed
+    ) as Record<string, unknown>;
     const rawModule = root['RESoptions.filteReddit'] || root.filteReddit || root;
-    let mod = rawModule;
+    let mod: Record<string, unknown> | string | null = rawModule as Record<string, unknown> | string;
     if (typeof mod === 'string') {
       try {
         mod = JSON.parse(mod);
@@ -609,16 +658,16 @@
       return { ok: false, error: 'No RES filteReddit rules found in file.', rules: [], skipped: 0 };
     }
 
-    const extractRows = (section) => {
-      const val = section?.value ?? section;
+    const extractRows = (section: unknown): unknown[] => {
+      const val = (section as { value?: unknown } | null | undefined)?.value ?? section;
       return Array.isArray(val) ? val : [];
     };
 
-    const rules = [];
+    const rules: RTMuteRule[] = [];
     let skipped = 0;
     const now = Date.now();
 
-    const addFromRows = (rows, kind, defaultTargets) => {
+    const addFromRows = (rows: unknown[], kind: RTMuteKind, defaultTargets: RTMuteTarget[]) => {
       for (const row of rows) {
         if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[0].trim()) continue;
         const rawPattern = row[0].trim();
@@ -665,7 +714,7 @@
     return { ok: true, rules: rules.slice(0, MAX_RULES), skipped };
   }
 
-  function ruleFingerprint(rule) {
+  function ruleFingerprint(rule: RTMuteRule): string {
     return [
       rule.kind,
       rule.caseSensitive ? rule.pattern : rule.pattern.toLowerCase(),
@@ -676,7 +725,10 @@
     ].join('|');
   }
 
-  function mergeImportedRules(existingStore, incomingRules) {
+  function mergeImportedRules(
+    existingStore: unknown,
+    incomingRules: unknown
+  ): { store: RTMuteStore; added: number } {
     const base = normalizeStore(existingStore);
     const seen = new Set(base.rules.map(ruleFingerprint));
     let added = 0;

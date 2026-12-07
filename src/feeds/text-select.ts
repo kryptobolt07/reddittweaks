@@ -25,8 +25,45 @@
     REACH_X = 12,
     REACH_Y = 5;
 
+  interface TextLine {
+    node: Text;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    from: number;
+    to: number;
+    reach: number;
+  }
+  interface Caret {
+    node: Node;
+    offset: number;
+  }
+  interface Press {
+    unit: Element;
+    anchor: Element | null;
+    x: number;
+    y: number;
+    lines?: TextLine[];
+    scroll?: number;
+    from?: Caret | null;
+  }
+  type Listener = [string, (event: Event) => unknown];
+
   class Controller {
-    constructor({ win = window, doc = document } = {}) {
+    declare win: Window;
+    declare doc: Document;
+    declare on: boolean;
+    declare press: Press | null;
+    declare dragging: boolean;
+    declare unit: Element | null;
+    declare swallow: boolean;
+    declare clearing: boolean;
+    declare pointer: string | undefined;
+    declare listeners: Listener[];
+    declare onRoute: () => void;
+    declare onSelection: () => void;
+    constructor({ win = window, doc = document }: RTTextSelectControllerOptions = {}) {
       this.win = win;
       this.doc = doc;
       this.on = false;
@@ -34,18 +71,18 @@
       this.dragging = false;
       this.unit = null; // the card whose text is selected
       this.swallow = false; // the click a drag ends with
-      this.listeners = [
+      this.listeners = <Listener[]>[
         [
           'pointerdown',
           (e) => {
-            this.pointer = e.pointerType;
+            this.pointer = (e as PointerEvent).pointerType;
           }
         ],
-        ['mousedown', (e) => this.down(e)],
-        ['mousemove', (e) => this.move(e)],
-        ['mouseup', (e) => this.up(e)],
-        ['dragstart', (e) => this.dragstart(e)],
-        ['click', (e) => this.click(e)],
+        ['mousedown', (e) => this.down(e as MouseEvent)],
+        ['mousemove', (e) => this.move(e as MouseEvent)],
+        ['mouseup', (e) => this.up(e as MouseEvent)],
+        ['dragstart', (e) => this.dragstart(e as DragEvent)],
+        ['click', (e) => this.click(e as MouseEvent)],
         [
           'blur',
           (e) => {
@@ -62,7 +99,7 @@
       };
     }
 
-    configure(settings) {
+    configure(settings: Partial<RTSettings> | null | undefined) {
       const on = settings ? settings.cardTextSelect !== false : false;
       if (on === this.on) return;
       this.on = on;
@@ -81,18 +118,18 @@
 
     // Which card a press is on, when that press would open the card. A press on something of its own (a name, a link
     // written in the text, a button, media) is none.
-    unitAt(event) {
-      const path = event.composedPath?.() || [];
+    unitAt(event: Event): { unit: Element; anchor: HTMLElement | null } | null {
+      const path = (event.composedPath?.() || []) as Element[];
       const end = path.findIndex((node) => node?.matches?.(UNITS));
       if (end < 0) return null;
       const unit = path[end];
       if (unit.matches('shreddit-post[view-context="CommentsPage"]')) return null;
-      let anchor = null,
+      let anchor: HTMLElement | null = null,
         words = false;
       for (const node of path.slice(0, end)) {
         if (!node?.matches) continue;
         if (node.matches(CONTROLS)) return null;
-        if (!anchor && node.localName === 'a') anchor = node;
+        if (!anchor && node.localName === 'a') anchor = node as HTMLElement;
         if (node.slot === 'title' || node.localName === 'delegated-link') words = true;
       }
       // An ad's title is a link to its advertiser inside Reddit's own link element.
@@ -113,18 +150,18 @@
     }
 
     // Every drawn line of the card's text: its box, and for the main text how far along it a press still counts.
-    lines(unit) {
-      const found = [],
+    lines(unit: Element): TextLine[] {
+      const found: TextLine[] = [],
         walker = this.doc.createTreeWalker(unit, 4 /* text */),
         range = this.doc.createRange();
-      const clips = new Map(),
-        bounds = new Map();
-      const rectFor = (element) => {
+      const clips = new Map<Element, { hidden: boolean; rect: DOMRect | null }>(),
+        bounds = new Map<Element, DOMRect>();
+      const rectFor = (element: Element): DOMRect => {
         if (!bounds.has(element)) bounds.set(element, element.getBoundingClientRect());
-        return bounds.get(element);
+        return bounds.get(element)!;
       };
-      const clipFor = (element) => {
-        if (clips.has(element)) return clips.get(element);
+      const clipFor = (element: Element) => {
+        if (clips.has(element)) return clips.get(element)!;
         const style = this.win.getComputedStyle(element);
         const clip = {
           hidden: style.visibility === 'hidden',
@@ -133,9 +170,9 @@
         clips.set(element, clip);
         return clip;
       };
-      let node,
+      let node: Text | null,
         seen = 0;
-      while ((node = walker.nextNode()) && seen++ < MAX_NODES) {
+      while ((node = walker.nextNode() as Text | null) && seen++ < MAX_NODES) {
         if (!/\S/.test(node.data)) continue;
         const parent = node.parentElement;
         if (!parent || parent.closest(NOT_TEXT)) continue;
@@ -148,7 +185,7 @@
           bottom = Infinity,
           left = -Infinity,
           right = Infinity;
-        for (let box = parent; box && shown; box = box === unit ? null : box.parentElement) {
+        for (let box: Element | null = parent; box && shown; box = box === unit ? null : box.parentElement) {
           const clip = clipFor(box);
           if (clip.hidden) shown = false;
           const b = clip.rect;
@@ -179,15 +216,15 @@
     }
 
     // The line a press is on, and the nearest one to a point: a drag may run past the end of the text.
-    lineAt(lines, x, y) {
+    lineAt(lines: TextLine[], x: number, y: number) {
       const hit = lines.filter(
         (l) => x >= l.from && x <= l.to && y >= l.top - l.reach && y <= l.bottom + l.reach
       );
       return this.nearest(hit, x, y);
     }
 
-    nearest(lines, x, y) {
-      let best = null,
+    nearest(lines: TextLine[], x: number, y: number) {
+      let best: TextLine | null = null,
         least = Infinity;
       for (const l of lines) {
         const dy = y < l.top ? l.top - y : y > l.bottom ? y - l.bottom : 0,
@@ -202,10 +239,10 @@
       return best;
     }
 
-    caretAt(x, y) {
+    caretAt(x: number, y: number): Caret | null {
       const at = this.doc.caretPositionFromPoint?.(x, y);
       const node = at ? at.offsetNode : null;
-      if (node?.nodeType === 3) return { node, offset: at.offset };
+      if (node?.nodeType === 3) return { node, offset: at!.offset };
       const range = this.doc.caretRangeFromPoint?.(x, y);
       return range?.startContainer?.nodeType === 3
         ? { node: range.startContainer, offset: range.startOffset }
@@ -213,7 +250,7 @@
     }
 
     // The place in the text for a point: in the line it is on, or at the start or end of the nearest one.
-    caretNear(lines, x, y) {
+    caretNear(lines: TextLine[], x: number, y: number): Caret | null {
       const line = this.nearest(lines, x, y);
       if (!line) return null;
       const inside = Math.min(Math.max(x, line.left + 0.5), line.right - 0.5),
@@ -227,7 +264,7 @@
     }
 
     // Something lies over the text, so the browser can't say which letter is there: the letters of the line are measured.
-    measure(line, x) {
+    measure(line: TextLine, x: number): Caret {
       const range = this.doc.createRange(),
         length = line.node.data.length;
       let first = -1,
@@ -248,7 +285,7 @@
     }
 
     // Past the last letter of a line a caret lands before or after it, by half a letter: after it.
-    lineEnd(line, offset) {
+    lineEnd(line: TextLine, offset: number) {
       const range = this.doc.createRange();
       if (offset >= line.node.data.length) return offset;
       range.setStart(line.node, offset);
@@ -259,7 +296,7 @@
         : offset;
     }
 
-    overSelection(x, y) {
+    overSelection(x: number, y: number) {
       const selection = this.win.getSelection();
       if (!selection?.rangeCount || selection.isCollapsed) return false;
       return [...selection.getRangeAt(0).getClientRects()].some(
@@ -267,7 +304,7 @@
       );
     }
 
-    down(event) {
+    down(event: MouseEvent) {
       this.end();
       this.swallow = false;
       if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -280,24 +317,24 @@
       this.press = { ...found, x: event.clientX, y: event.clientY };
     }
 
-    prepareDrag(press) {
+    prepareDrag(press: Press) {
       if (!press.lines) {
         press.scroll = this.win.scrollY || 0;
         press.lines = this.lines(press.unit);
       }
-      if (this.lineAt(press.lines, press.x, press.y)) return true;
+      if (this.lineAt(press.lines!, press.x, press.y)) return true;
       this.end();
       return false;
     }
 
-    dragstart(event) {
+    dragstart(event: DragEvent) {
       // Reddit's card link would be dragged; from its text it is selected instead.
       if (!this.press || !this.prepareDrag(this.press)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }
 
-    move(event) {
+    move(event: MouseEvent) {
       const press = this.press;
       if (!press) {
         if (this.unit) this.hover(event);
@@ -310,7 +347,7 @@
       if (!this.dragging) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < START_PX) return;
         if (!this.prepareDrag(press)) return;
-        press.from = this.caretNear(press.lines, press.x, press.y);
+        press.from = this.caretNear(press.lines!, press.x, press.y);
         if (!press.from) {
           this.end();
           return;
@@ -324,15 +361,15 @@
         press.scroll = this.win.scrollY || 0;
         press.lines = this.lines(press.unit);
       }
-      const to = this.caretNear(press.lines, event.clientX, event.clientY);
+      const to = this.caretNear(press.lines!, event.clientX, event.clientY);
       if (!to) return;
       try {
-        this.win.getSelection().setBaseAndExtent(press.from.node, press.from.offset, to.node, to.offset);
+        this.win.getSelection()!.setBaseAndExtent(press.from!.node, press.from!.offset, to.node, to.offset);
       } catch {}
       this.unit = press.unit;
     }
 
-    up(event) {
+    up(event: MouseEvent) {
       if (event.button !== 0) return;
       const { dragging, press } = this;
       const selection = this.win.getSelection();
@@ -341,7 +378,7 @@
         (Boolean(press?.lines) &&
           selection &&
           !selection.isCollapsed &&
-          Math.hypot(event.clientX - press.x, event.clientY - press.y) >= START_PX);
+          Math.hypot(event.clientX - press!.x, event.clientY - press!.y) >= START_PX);
       this.end();
       if (!made) return;
       this.clearing = false;
@@ -353,7 +390,7 @@
       this.hover(event);
     }
 
-    click(event) {
+    click(event: MouseEvent) {
       if (!this.swallow && !this.clearing) return;
       if (event.button !== 0 || event.detail === 0) return;
       const clearing = this.clearing;
@@ -364,7 +401,7 @@
     }
 
     // Over its own selection a card's link steps aside, so a right click offers Copy and everything else for text.
-    hover(event) {
+    hover(event: MouseEvent) {
       const over = this.overSelection(event.clientX, event.clientY);
       if (over !== this.doc.documentElement.hasAttribute(OVER))
         this.doc.documentElement.toggleAttribute(OVER, over);
@@ -383,7 +420,7 @@
   }
 
   globalThis.RTTextSelect = Object.freeze({ Controller });
-  if (globalThis.__rtTextSelectTest) return;
+  if ((globalThis as { __rtTextSelectTest?: boolean }).__rtTextSelectTest) return;
   const controller = new Controller();
   globalThis.RTCore?.settings?.subscribe((settings) => controller.configure(settings));
 })();

@@ -1,6 +1,6 @@
 import '../core/rt-runtime';
 import './post-model';
-import '../../extension/mute-model.js';
+import '../feeds/mute-model';
 import '../media/embed-player-hosts';
 import '../visual-search/search-icons';
 import '../popup/popup';

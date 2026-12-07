@@ -15,16 +15,17 @@
   const menus = chrome.contextMenus;
   if (!menus?.create) return;
 
-  const wanted = (settings) => settings?.contentMuting === true && settings.muteSelection !== false;
+  const wanted = (settings: { contentMuting?: unknown; muteSelection?: unknown } | undefined) =>
+    settings?.contentMuting === true && settings.muteSelection !== false;
   // One at a time: removing and creating are asynchronous, and creating an ID that is still there fails.
   let work = Promise.resolve(),
-    shown;
+    shown: boolean | undefined;
   const sync = () =>
     (work = work
       .then(async () => {
         const on = wanted((await chrome.storage.local.get(KEY))?.[KEY]);
         if (on === shown) return;
-        await new Promise((resolve) =>
+        await new Promise<void>((resolve) =>
           menus.removeAll(() => {
             void chrome.runtime.lastError;
             resolve();
@@ -42,20 +43,26 @@
       })
       .catch(() => {}));
 
-  menus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId !== ID || !Number.isInteger(tab?.id) || typeof info.selectionText !== 'string')
-      return;
-    Promise.resolve(
-      chrome.tabs.sendMessage(
-        tab.id,
-        { scope: 'rt-mutes-page', action: 'mute-selection', text: info.selectionText.slice(0, 1000) },
-        { frameId: 0 }
-      )
-    ).catch(() => {});
-  });
+  menus.onClicked.addListener(
+    (info: { menuItemId?: unknown; selectionText?: unknown }, tab?: { id?: number }) => {
+      if (info.menuItemId !== ID || !Number.isInteger(tab?.id) || typeof info.selectionText !== 'string')
+        return;
+      Promise.resolve(
+        chrome.tabs!.sendMessage(
+          tab!.id,
+          { scope: 'rt-mutes-page', action: 'mute-selection', text: info.selectionText.slice(0, 1000) },
+          { frameId: 0 }
+        )
+      ).catch(() => {});
+    }
+  );
   // The browser keeps the menu while the worker sleeps: it is checked when it can have changed.
-  chrome.runtime.onInstalled?.addListener(sync);
-  chrome.runtime.onStartup?.addListener(sync);
+  type RuntimeLifecycle = Record<
+    'onInstalled' | 'onStartup',
+    { addListener(callback: () => unknown): void } | undefined
+  >;
+  (chrome.runtime as unknown as RuntimeLifecycle).onInstalled?.addListener(sync);
+  (chrome.runtime as unknown as RuntimeLifecycle).onStartup?.addListener(sync);
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area === 'local' && changes?.[KEY]) sync();
   });

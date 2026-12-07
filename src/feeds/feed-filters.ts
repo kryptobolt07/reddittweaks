@@ -3,6 +3,12 @@
 (() => {
   'use strict';
   const params = { date: 'rt_date', types: 'rt_type', subreddits: 'rt_sub', sort: 'rt_sort' };
+  type DayRange = Extract<RTFeedFilterDate, { from: string }>;
+  interface Preset {
+    id: string;
+    label: string;
+    seconds: number;
+  }
   // Post types, grouped in the menu's sections. Icons are Reddit's own (see iconPaths); GIF is a text tag.
   const typeDefs = Object.freeze([
     { id: 'text', label: 'Text', icon: 'text-post', section: 'Text' },
@@ -16,9 +22,13 @@
     { id: 'embed', label: 'Embedded media', icon: 'browser', section: 'Links' },
     { id: 'crosspost', label: 'Crossposts', icon: 'rotate', section: 'Links' }
   ]);
-  const types = Object.freeze(typeDefs.map((t) => t.id));
-  const typeLabels = Object.freeze(Object.fromEntries(typeDefs.map((t) => [t.id, t.label])));
-  const typeIcons = Object.freeze(Object.fromEntries(typeDefs.map((t) => [t.id, t.icon])));
+  const types: readonly string[] = Object.freeze(typeDefs.map((t) => t.id));
+  const typeLabels: Readonly<Record<string, string>> = Object.freeze(
+    Object.fromEntries(typeDefs.map((t) => [t.id, t.label]))
+  );
+  const typeIcons: Readonly<Record<string, string>> = Object.freeze(
+    Object.fromEntries(typeDefs.map((t) => [t.id, t.icon]))
+  );
   const typeSections = Object.freeze(
     ['Text', 'Media', 'Links'].map((label) =>
       Object.freeze({
@@ -28,7 +38,7 @@
     )
   );
   // Reddit's 20x20 glyphs (outline silhouettes use fill=currentColor).
-  const iconPaths = {
+  const iconPaths: Record<string, string | string[]> = {
     'nsfw-fill-12':
       'M6.506 5.119a.641.641 0 01.002-.723.74.74 0 01.31-.244 1.16 1.16 0 01.874 0 .695.695 0 01.306.244.647.647 0 01-.001.723.768.768 0 01-.303.259 1.008 1.008 0 01-.439.095 1.01 1.01 0 01-.44-.095.765.765 0 01-.309-.259Zm1.255 1.406a1.176 1.176 0 00-.507-.106c-.189 0-.36.036-.508.106a.854.854 0 00-.348.279.647.647 0 00-.127.386.6.6 0 00.13.382.87.87 0 00.353.266c.154.063.317.096.5.096s.352-.034.5-.1a.895.895 0 00.35-.27.625.625 0 00.123-.378.632.632 0 00-.124-.382.85.85 0 00-.342-.279Zm3.918.668c-.359.671-.958 1.57-1.937 2.55-.979.98-1.879 1.579-2.55 1.937-.749.4-1.637.4-2.386 0-.67-.358-1.57-.958-2.55-1.937-.98-.979-1.579-1.879-1.938-2.55-.4-.749-.4-1.637 0-2.387.36-.671.958-1.57 1.937-2.55.98-.98 1.88-1.579 2.55-1.937.75-.4 1.637-.4 2.386 0 .671.358 1.57.958 2.55 1.937.98.98 1.58 1.879 1.938 2.55.4.749.4 1.637 0 2.387ZM4 3.2H2.8v5.6H4V3.2Zm5.5 4.01a1.39 1.39 0 00-.246-.794 1.776 1.776 0 00-.6-.544c.168-.144.3-.312.395-.501.108-.21.163-.44.163-.682 0-.315-.089-.597-.266-.836a1.73 1.73 0 00-.712-.556A2.387 2.387 0 007.26 3.1c-.35 0-.677.065-.976.195-.298.13-.54.316-.72.555-.18.238-.27.521-.27.836 0 .243.054.472.163.684.096.189.228.357.394.501a1.788 1.788 0 00-.6.547 1.393 1.393 0 00.046 1.651c.192.255.465.46.806.608.341.148.727.223 1.151.223.416 0 .8-.074 1.14-.217.341-.145.613-.348.81-.605.197-.258.297-.549.297-.867l-.003-.001Z',
     tag: 'M9.15 2H4.3A2.3 2.3 0 0 0 2 4.3v4.85c0 .61.24 1.19.67 1.63l6.55 6.55a2.3 2.3 0 0 0 3.25 0l4.86-4.86a2.3 2.3 0 0 0 0-3.25l-6.55-6.55A2.3 2.3 0 0 0 9.15 2ZM3.8 4.3a.5.5 0 0 1 .5-.5h4.85a.5.5 0 0 1 .35.15l6.55 6.55a.5.5 0 0 1 0 .7l-4.85 4.85a.5.5 0 0 1-.7 0L3.95 9.5a.5.5 0 0 1-.15-.35V4.3Zm2.7.9a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z',
@@ -133,7 +143,7 @@
   };
   const SVG = 'http://www.w3.org/2000/svg';
   // An SVG glyph for a known icon name (20x20 viewBox), or the GIF tag. Null for unknown names.
-  function svgIcon(name, size = 20) {
+  function svgIcon(name: string, size = 20): HTMLElement | SVGSVGElement | null {
     if (name === 'gif') {
       const tag = document.createElement('span');
       tag.className = 'rt-gif-tag';
@@ -162,7 +172,7 @@
     s.dataset.icon = name;
     s.dataset.nativeIcon = 'true';
     s.classList.add('rt-activity-icon');
-    for (const d of [].concat(paths)) {
+    for (const d of ([] as string[]).concat(paths)) {
       const path = document.createElementNS(SVG, 'path');
       path.setAttribute('d', d);
       if (name === 'calendar' || name === 'archive') path.setAttribute('fill-rule', 'evenodd');
@@ -170,39 +180,39 @@
     }
     return s;
   }
-  const hourPreset = Object.freeze({ id: 'hour', label: 'Past hour', seconds: 3600 });
-  const presets = Object.freeze([
+  const hourPreset: Preset = Object.freeze({ id: 'hour', label: 'Past hour', seconds: 3600 });
+  const presets: readonly Preset[] = Object.freeze([
     Object.freeze({ id: '24h', label: 'Past 24 hours', seconds: 86400 }),
     Object.freeze({ id: 'week', label: 'Past week', seconds: 604800 }),
     Object.freeze({ id: 'month', label: 'Past month', seconds: 2592000 }),
     Object.freeze({ id: 'year', label: 'Past year', seconds: 31536000 })
   ]);
-  const allPresets = Object.freeze([hourPreset, ...presets]);
-  const findPreset = (id) => allPresets.find((x) => x.id === id) || null;
-  const sorts = Object.freeze(['old', 'comments']),
+  const allPresets: readonly Preset[] = Object.freeze([hourPreset, ...presets]);
+  const findPreset = (id: string | null | undefined) => allPresets.find((x) => x.id === id) || null;
+  const sorts: readonly string[] = Object.freeze(['old', 'comments']),
     maxSubreddits = 8;
   const isoDay = /^(\d{4})-(\d{2})-(\d{2})$/;
-  const validDay = (value) => {
+  const validDay = (value: string | null | undefined) => {
     const m = isoDay.exec(value || '');
     if (!m) return false;
     const d = new Date(+m[1], +m[2] - 1, +m[3]);
     return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3];
   };
-  const empty = () => ({ date: null, types: [], subreddits: [], sort: null });
-  const clone = (state) => ({
+  const empty = (): RTFeedFilterState => ({ date: null, types: [], subreddits: [], sort: null });
+  const clone = (state: RTFeedFilterState): RTFeedFilterState => ({
     date: state.date ? { ...state.date } : null,
     types: [...state.types],
     subreddits: [...state.subreddits],
     sort: state.sort
   });
-  const subName = (value) =>
+  const subName = (value: unknown): string =>
     String(value || '')
       .trim()
       .replace(/^\/?r\//i, '')
       .replace(/[^\w]/g, '')
       .slice(0, 40);
   // Reddit's own post-type values, and archive values, reduced to ours. Unknown values map to ''.
-  const typeAliases = {
+  const typeAliases: Record<string, string> = {
     self: 'text',
     rtjson: 'text',
     richtext: 'text',
@@ -230,18 +240,18 @@
     external: 'link',
     article_link: 'link'
   };
-  function normalizeType(value) {
+  function normalizeType(value: unknown): string {
     const v = String(value || '')
       .trim()
       .toLowerCase();
     if (types.includes(v)) return v;
     return typeAliases[v] || '';
   }
-  function parse(search) {
+  function parse(search?: string): RTFeedFilterState {
     const p = new URLSearchParams(search || ''),
       state = empty(),
       date = p.get(params.date);
-    if (findPreset(date)) state.date = { preset: date };
+    if (findPreset(date)) state.date = { preset: date! };
     else {
       const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(date || '');
       if (m && validDay(m[1]) && validDay(m[2]))
@@ -261,15 +271,15 @@
         state.subreddits.push(n);
     }
     const sort = p.get(params.sort);
-    if (sorts.includes(sort)) state.sort = sort;
+    if (sorts.includes(sort!)) state.sort = sort;
     return state;
   }
-  function dateParam(date) {
+  function dateParam(date: { preset?: string; from?: string; to?: string } | null | undefined): string {
     return date?.preset ? date.preset : date?.from && date?.to ? date.from + '..' + date.to : '';
   }
   // Only the rt_* values for a state, in a stable order.
-  function serialize(state) {
-    const out = {},
+  function serialize(state: RTFeedFilterState): Record<string, string> {
+    const out: Record<string, string> = {},
       date = dateParam(state.date);
     if (date) out[params.date] = date;
     if (state.types.length) out[params.types] = state.types.join(',');
@@ -277,11 +287,12 @@
     if (state.sort) out[params.sort] = state.sort;
     return out;
   }
-  const isActive = (state) =>
+  const isActive = (state: RTFeedFilterState) =>
     Boolean(state.date || state.types.length || state.subreddits.length || state.sort);
-  const equal = (a, b) => JSON.stringify(serialize(a)) === JSON.stringify(serialize(b));
+  const equal = (a: RTFeedFilterState, b: RTFeedFilterState) =>
+    JSON.stringify(serialize(a)) === JSON.stringify(serialize(b));
   // Search string with our params replaced and everything else kept as-is.
-  function applyToSearch(search, state) {
+  function applyToSearch(search: string | undefined, state: RTFeedFilterState): string {
     const p = new URLSearchParams(search || '');
     for (const name of Object.values(params)) p.delete(name);
     for (const [name, value] of Object.entries(serialize(state))) p.set(name, value);
@@ -289,7 +300,13 @@
     return text ? '?' + text : '';
   }
   // history.replaceState keeps history.state; no navigation, no popstate.
-  function write(state, { location: loc = globalThis.location, history: hist = globalThis.history } = {}) {
+  function write(
+    state: RTFeedFilterState,
+    {
+      location: loc = globalThis.location,
+      history: hist = globalThis.history
+    }: { location?: Pick<Location, 'search' | 'pathname' | 'hash'>; history?: History } = {}
+  ) {
     const search = applyToSearch(loc.search, state);
     if (search === loc.search) return false;
     try {
@@ -299,28 +316,31 @@
       return false;
     }
   }
-  const read = (loc = globalThis.location) => parse(loc.search);
+  const read = (loc: Pick<Location, 'search'> = globalThis.location) => parse(loc.search);
   // Inclusive seconds range {after,before}: after is the start, before is exclusive. Null when no date filter.
-  function dateRange(state, now = Date.now() / 1000) {
+  function dateRange(
+    state: Pick<RTFeedFilterState, 'date'>,
+    now = Date.now() / 1000
+  ): { after: number; before: number | null } | null {
     const date = state.date;
     if (!date) return null;
     if (date.preset) {
       const preset = findPreset(date.preset);
       return preset ? { after: Math.floor(now - preset.seconds), before: null } : null;
     }
-    const [fy, fm, fd] = date.from.split('-').map(Number),
-      [ty, tm, td] = date.to.split('-').map(Number);
+    const [fy, fm, fd] = (date as DayRange).from.split('-').map(Number),
+      [ty, tm, td] = (date as DayRange).to.split('-').map(Number);
     return {
       after: Math.floor(new Date(fy, fm - 1, fd).getTime() / 1000),
       before: Math.floor(new Date(ty, tm - 1, td + 1).getTime() / 1000)
     };
   }
   // item: {created (seconds), postType, subreddit, kind}. Comments carry no post type, so a type filter excludes them.
-  function predicate(state, now = Date.now() / 1000) {
+  function predicate(state: RTFeedFilterState, now = Date.now() / 1000) {
     const range = dateRange(state, now),
       wanted = new Set(state.types),
       subs = new Set(state.subreddits.map((s) => s.toLowerCase()));
-    return (item) => {
+    return (item: RTFeedFilterItem) => {
       if (range) {
         const t = Number(item.created);
         if (!Number.isFinite(t) || t < range.after || (range.before != null && t >= range.before))
@@ -334,14 +354,14 @@
   // Hosts whose links play inside Reddit as embeds.
   const embedHosts =
     /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|streamable\.com|twitch\.tv|dailymotion\.com|dai\.ly|gfycat\.com|redgifs\.com|tiktok\.com|rumble\.com|soundcloud\.com|spotify\.com)$/i;
-  const hostOf = (value) => {
+  const hostOf = (value: unknown) => {
     try {
       return new URL(String(value || ''), 'https://www.reddit.com').hostname.toLowerCase();
     } catch {
       return '';
     }
   };
-  const gifHref = (value) => {
+  const gifHref = (value: unknown) => {
     try {
       return /\.gif$/i.test(new URL(String(value || ''), 'https://www.reddit.com').pathname);
     } catch {
@@ -349,9 +369,9 @@
     }
   };
   // A native shreddit-post card: its post-type attribute plus markers inside it. Unknown values stay ''.
-  function nativeType(node) {
-    const attr = (name) => String(node.getAttribute(name) || '').trim(),
-      has = (sel) => {
+  function nativeType(node: Element): string {
+    const attr = (name: string) => String(node.getAttribute(name) || '').trim(),
+      has = (sel: string) => {
         try {
           return Boolean(node.querySelector(sel));
         } catch {
@@ -389,10 +409,17 @@
     return normalizeType(kind);
   }
   // Best-effort type for an item (archive/post object) or a native card element; shared by every feed filter.
-  function inferType(post) {
+  interface InferablePost extends Partial<Element> {
+    kind?: string;
+    postType?: string;
+    media?: { url?: string; kind?: string }[];
+    url?: string;
+    permalink?: string;
+  }
+  function inferType(post: InferablePost | null | undefined): string {
     if (post && typeof post.getAttribute === 'function' && post.nodeType === 1) {
       if (post.matches?.('shreddit-profile-comment')) return '';
-      return nativeType(post);
+      return nativeType(post as Element);
     }
     if (!post || post.kind === 'comment') return '';
     const known = normalizeType(post.postType);
@@ -402,7 +429,7 @@
     if (media.length > 1) return 'gallery';
     if (media[0]) return media[0].kind === 'video' ? 'video' : 'image';
     try {
-      const url = new URL(post.url),
+      const url = new URL(post.url!),
         permalink = post.permalink ? new URL(post.permalink) : null;
       if (
         post.url &&
@@ -413,8 +440,8 @@
     } catch {}
     return 'text';
   }
-  function countSubreddits(items) {
-    const counts = new Map();
+  function countSubreddits(items: Iterable<{ subreddit?: string }>) {
+    const counts = new Map<string, RTSubredditCount>();
     for (const item of items) {
       const n = subName(item.subreddit);
       if (!n) continue;
@@ -426,8 +453,11 @@
     return counts;
   }
   // Archive buckets plus loaded items not already counted by the archive, as sorted [{key,count}].
-  function mergeCounts(buckets, loaded = []) {
-    const counts = new Map();
+  function mergeCounts(
+    buckets: Iterable<{ key: string; count?: number | string }> | null | undefined,
+    loaded: Iterable<{ subreddit?: string }> = []
+  ): RTSubredditCount[] {
+    const counts = new Map<string, RTSubredditCount>();
     for (const bucket of buckets || []) {
       const n = subName(bucket.key);
       if (!n) continue;
@@ -437,7 +467,7 @@
       else counts.set(k, { key: n, count: Number(bucket.count) || 0 });
     }
     // Loaded items are mostly already inside the archive totals: take the larger count, never the sum.
-    const seen = new Map();
+    const seen = new Map<string, RTSubredditCount>();
     for (const item of loaded) {
       const n = subName(item.subreddit);
       if (!n) continue;
@@ -453,7 +483,7 @@
     }
     return [...counts.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
   }
-  const dayLabel = (value) => {
+  const dayLabel = (value: string) => {
     const [y, m, d] = value.split('-').map(Number);
     return new Date(y, m - 1, d).toLocaleDateString(undefined, {
       month: 'short',
@@ -461,16 +491,18 @@
       year: 'numeric'
     });
   };
-  function dateLabel(date) {
+  function dateLabel(date: RTFeedFilterDate | null): string {
     if (!date) return '';
     if (date.preset) return findPreset(date.preset)?.label || '';
-    return date.from === date.to ? dayLabel(date.from) : dayLabel(date.from) + ' – ' + dayLabel(date.to);
+    return (date as DayRange).from === (date as DayRange).to
+      ? dayLabel((date as DayRange).from)
+      : dayLabel((date as DayRange).from) + ' – ' + dayLabel((date as DayRange).to);
   }
   // Short value for the main menu row: "Any time", "Past year", "Oct 1 – Oct 20" (years only when not this year).
-  function dateShort(date, now = new Date()) {
+  function dateShort(date: RTFeedFilterDate | null, now = new Date()): string {
     if (!date) return 'Any time';
     if (date.preset) return findPreset(date.preset)?.label || 'Any time';
-    const day = (value) => {
+    const day = (value: string) => {
       const [y, m, d] = value.split('-').map(Number);
       return new Date(y, m - 1, d).toLocaleDateString(
         undefined,
@@ -479,12 +511,14 @@
           : { month: 'short', day: 'numeric', year: 'numeric' }
       );
     };
-    return date.from === date.to ? day(date.from) : day(date.from) + ' – ' + day(date.to);
+    return (date as DayRange).from === (date as DayRange).to
+      ? day((date as DayRange).from)
+      : day((date as DayRange).from) + ' – ' + day((date as DayRange).to);
   }
   // r/name, or u/name for a user profile feed (stored as u_name).
-  const subLabel = (name) => (/^u_./i.test(name) ? 'u/' + String(name).slice(2) : 'r/' + name);
+  const subLabel = (name: string) => (/^u_./i.test(name) ? 'u/' + String(name).slice(2) : 'r/' + name);
   // Current value shown beside each main-menu row.
-  function valueLabels(state, now) {
+  function valueLabels(state: RTFeedFilterState, now?: Date) {
     return {
       date: dateShort(state.date, now),
       type:
@@ -502,8 +536,8 @@
     };
   }
   // Chips to show, each with the state that removes it and the icon of its menu row.
-  function chipList(state) {
-    const chips = [];
+  function chipList(state: RTFeedFilterState): RTFeedFilterChip[] {
+    const chips: RTFeedFilterChip[] = [];
     if (state.sort === 'old')
       chips.push({
         id: 'sort',
@@ -545,7 +579,7 @@
   // ---------- community icons ----------
   const iconsApi = () => globalThis.RTCommunityIcons,
     span24 = 24;
-  function applyIcon(span, url) {
+  function applyIcon(span: HTMLElement, url: string | null | undefined) {
     if (!url) return;
     const img = document.createElement('img');
     img.className = 'rt-community-img';
@@ -556,14 +590,14 @@
     img.addEventListener(
       'error',
       () => {
-        img.replaceWith(placeholderIcon(span.dataset.rtCommunity, span.dataset.rtPlaceholder));
+        img.replaceWith(placeholderIcon(span.dataset.rtCommunity!, span.dataset.rtPlaceholder));
       },
       { once: true }
     );
     span.replaceChildren(img);
     span.dataset.rtIconApplied = 'true';
   }
-  function placeholderIcon(name, placeholder) {
+  function placeholderIcon(name: string, placeholder?: string) {
     return (
       svgIcon(
         placeholder || (/^u_./i.test(name) ? 'profile-fill' : 'community-fill'),
@@ -572,7 +606,7 @@
     );
   }
   // A fixed-size round community icon: the placeholder glyph now, the real icon swapped in without moving anything.
-  function communityIcon(name, size = span24, placeholder) {
+  function communityIcon(name: string, size = span24, placeholder?: string): HTMLElement {
     const span = document.createElement('span');
     span.className = 'rt-community-icon';
     span.dataset.rtCommunity = name;
@@ -584,15 +618,15 @@
       const g = placeholderIcon(name, placeholder);
       if (g.nodeType === 1) {
         const glyphSize = String(placeholder ? Math.min(size, 16) : size);
-        g.setAttribute('width', glyphSize);
-        g.setAttribute('height', glyphSize);
+        (g as Element).setAttribute('width', glyphSize);
+        (g as Element).setAttribute('height', glyphSize);
       }
       span.append(g);
     }
     return span;
   }
   // Fill in one community's icon, if the loader can find it.
-  function loadIcon(span) {
+  function loadIcon(span: HTMLElement) {
     if (span.dataset.rtIconApplied || span.dataset.rtIconRequested) return;
     span.dataset.rtIconRequested = 'true';
     const api = iconsApi();
@@ -606,16 +640,16 @@
   }
   // Reddit-style chip row. Re-renders only inside click handlers, never on pointer-down,
   // so a real mouse click always reaches its button.
-  function chipIcon(chip) {
+  function chipIcon(chip: RTFeedPillChip) {
     const holder = document.createElement('span');
     holder.className = 'rt-filter-chip-icon';
     holder.setAttribute('aria-hidden', 'true');
-    const glyph = () => svgIcon(chip.icon, 16);
+    const glyph = () => svgIcon(chip.icon!, 16);
     if (chip.community) {
       // Fixed 16px round slot: the glyph now, the community's own icon swapped in when known, without moving the label.
       holder.dataset.rtCommunity = chip.community;
       holder.classList.add('rt-filter-chip-icon-community');
-      const show = (url) => {
+      const show = (url: string) => {
         const img = document.createElement('img');
         img.className = 'rt-community-img';
         img.alt = '';
@@ -656,13 +690,15 @@
   // leading icon, label, trailing close; a click anywhere on it removes the filter.
   // Reddit's custom elements may set attributes in their constructor, which document.createElement
   // rejects ("The result must not have attributes"). Parsed elements are upgraded later, which is allowed.
-  function parsedElement(tag, cls) {
+  function parsedElement(tag: string, cls?: string): HTMLElement {
     if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-    const el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
+    const el = document.adoptNode(
+      globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>')!
+    ) as HTMLElement;
     if (cls) el.className = cls;
     return el;
   }
-  function pill(chip, { make, glyph, onRemove }) {
+  function pill(chip: RTFeedPillChip, { make, glyph, onRemove }: RTFeedPillOptions): HTMLElement {
     const el = parsedElement('rpl-input-chip', 'rt-filter-chip');
     el.dataset.rtChip = chip.id;
     for (const [key, value] of [
@@ -680,11 +716,11 @@
       'rt-filter-chip-label whitespace-nowrap overflow-hidden text-ellipsis text-label-2',
       chip.label
     );
-    const remove = make('button', 'rt-filter-chip-remove');
+    const remove = make('button', 'rt-filter-chip-remove') as HTMLButtonElement;
     remove.type = 'button';
     remove.setAttribute('aria-label', 'Remove filter ' + chip.label);
     remove.dataset.rtChipRemove = chip.id;
-    remove.append(glyph('close'));
+    remove.append(glyph('close')!);
     const trail = make('span', 'flex items-center ms-2xs');
     trail.slot = 'trailing';
     trail.append(remove);
@@ -696,14 +732,32 @@
     el.append(lead, text, trail);
     return el;
   }
-  function renderChips(container, state, { onChange, make, glyph }) {
+  function renderChips(
+    container: HTMLElement,
+    state: RTFeedFilterState,
+    {
+      onChange,
+      make,
+      glyph
+    }: {
+      onChange: (next: RTFeedFilterState) => void;
+      make: RTFeedPillOptions['make'];
+      glyph: (kind?: string) => Element;
+    }
+  ) {
     const chips = chipList(state);
     container.replaceChildren();
     container.hidden = !chips.length;
     for (const chip of chips)
-      container.append(pill(chip, { make, glyph, onRemove: () => onChange(chip.remove(clone(state))) }));
+      container.append(
+        pill(chip, {
+          make,
+          glyph: glyph as RTFeedPillOptions['glyph'],
+          onRemove: () => onChange(chip.remove(clone(state)))
+        })
+      );
     if (chips.length) {
-      const clear = make('button', 'rt-filter-clear', 'Clear filters');
+      const clear = make('button', 'rt-filter-clear', 'Clear filters') as HTMLButtonElement;
       clear.type = 'button';
       clear.dataset.rtFilterClear = 'true';
       clear.addEventListener('click', (event) => {
@@ -719,10 +773,15 @@
   // and its remove handler, but are not shown in the row. The owner's button (badgeFor) carries the count; computers add
   // one summary chip in the row's leftover width ("Videos · r/pics"), truncated, then "N filters", then nothing. The
   // chip opens the Applied filters list (popover on computers, the Sort & filter sheet on phones); its × clears all.
-  const rails = new WeakMap();
-  function fitRail(container, options) {
+  interface Rail {
+    badgeFor: Element | null;
+    frame: number;
+    observer: ResizeObserver | null;
+  }
+  const rails = new WeakMap<Element, Rail>();
+  function fitRail(container: Element | null | undefined, options?: { badgeFor?: Element | null }) {
     if (!container?.hasAttribute('data-rt-rail')) return;
-    let rail = rails.get(container);
+    let rail: Rail | undefined = rails.get(container);
     if (!rail) {
       rail = { badgeFor: null, frame: 0, observer: null };
       rails.set(container, rail);
@@ -732,30 +791,30 @@
             releaseRail(container);
             return;
           }
-          if (!rail.frame)
-            rail.frame = requestAnimationFrame(() => {
-              rail.frame = 0;
-              layoutRail(container);
+          if (!rail!.frame)
+            rail!.frame = requestAnimationFrame(() => {
+              rail!.frame = 0;
+              layoutRail(container as HTMLElement);
             });
         });
         rail.observer.observe(container);
       }
     }
     if (options && 'badgeFor' in options) rail.badgeFor = options.badgeFor || null;
-    layoutRail(container);
+    layoutRail(container as HTMLElement);
   }
-  function releaseRail(container) {
-    const rail = rails.get(container);
+  function releaseRail(container: Element | null | undefined) {
+    const rail = rails.get(container!);
     if (!rail) return;
     rail.observer?.disconnect();
     if (rail.frame) cancelAnimationFrame(rail.frame);
     rail.frame = 0;
-    rails.delete(container);
+    rails.delete(container!);
   }
-  function railBadge(container, count) {
+  function railBadge(container: Element, count: number) {
     const button = rails.get(container)?.badgeFor;
     if (!button?.isConnected) return;
-    let badge = button.querySelector(':scope>.rt-filter-count');
+    let badge: HTMLElement | null = button.querySelector(':scope>.rt-filter-count');
     if (!count) {
       badge?.remove();
       button.removeAttribute('data-rt-filter-count');
@@ -770,21 +829,23 @@
     badge.textContent = String(count);
     button.setAttribute('data-rt-filter-count', String(count));
   }
-  const chipLabel = (node) =>
-    node.querySelector('.rt-filter-chip-label')?.textContent.trim() || node.dataset.rtChip || 'Filter';
-  const appliedPills = (container) =>
-    container ? [...container.children].filter((node) => node.matches('.rt-filter-chip')) : [];
-  function clearAllPills(container) {
-    const clear = container.querySelector(':scope>.rt-filter-clear');
+  const chipLabel = (node: HTMLElement) =>
+    node.querySelector('.rt-filter-chip-label')?.textContent!.trim() || node.dataset.rtChip || 'Filter';
+  const appliedPills = (container: Element | null | undefined) =>
+    container
+      ? ([...container.children] as HTMLElement[]).filter((node) => node.matches('.rt-filter-chip'))
+      : [];
+  function clearAllPills(container: Element) {
+    const clear = container.querySelector<HTMLElement>(':scope>.rt-filter-clear');
     if (clear) clear.click();
     else for (const node of appliedPills(container).reverse()) node.click();
   }
-  function layoutRail(container) {
+  function layoutRail(container: HTMLElement) {
     if (!container.isConnected || !container.hasAttribute('data-rt-rail')) return;
     for (const node of container.querySelectorAll(':scope>.rt-filter-summary,:scope>.rt-filter-more'))
       node.remove();
     const pills = appliedPills(container),
-      clear = container.querySelector(':scope>.rt-filter-clear');
+      clear = container.querySelector<HTMLElement>(':scope>.rt-filter-clear');
     for (const node of [...pills, clear]) if (node) node.hidden = true;
     container.removeAttribute('data-rt-collapsed');
     railBadge(container, pills.length);
@@ -833,13 +894,15 @@
     }
   }
   // A phone Sort & filter sheet's first row: every applied filter on its own page, each removable, with Clear all.
-  function appliedRow(ui, container) {
-    const pills = container ? [...container.children].filter((node) => node.matches('.rt-filter-chip')) : [];
+  function appliedRow(ui: RTFeedSheetUi, container: Element | null | undefined): HTMLElement | null {
+    const pills = container
+      ? ([...container.children] as HTMLElement[]).filter((node) => node.matches('.rt-filter-chip'))
+      : [];
     if (!pills.length) return null;
-    const clear = container.querySelector(':scope>.rt-filter-clear');
-    const page = (_body, list) => {
+    const clear = container!.querySelector<HTMLElement>(':scope>.rt-filter-clear');
+    const page = (_body: HTMLElement, list: RTFeedSheetUi) => {
       for (const node of pills) {
-        const label = node.querySelector('.rt-filter-chip-label')?.textContent.trim() || 'Filter';
+        const label = node.querySelector('.rt-filter-chip-label')?.textContent!.trim() || 'Filter';
         list.row({
           label,
           icon: node.querySelector('[slot="leading"] svg,[slot="leading"] img')?.cloneNode(true) || null,
@@ -875,13 +938,13 @@
     return row;
   }
   // Every applied filter, each removable by its own pill's handler, plus Clear all.
-  let railList = null;
+  let railList: { close(): void } | null = null;
   function closeRailList() {
     const list = railList;
     railList = null;
     list?.close();
   }
-  function openRailList(container, anchor) {
+  function openRailList(container: HTMLElement, anchor: HTMLElement) {
     closeRailList();
     const entries = appliedPills(container).map((node) => ({
       node,
@@ -892,7 +955,7 @@
     const phone = globalThis.matchMedia?.('(max-width: 767.98px)')?.matches && globalThis.RTFeedSheet;
     anchor.setAttribute('aria-expanded', 'true');
     if (phone) {
-      const sheet = globalThis.RTFeedSheet.open({
+      const sheet = globalThis.RTFeedSheet!.open({
         title: 'Applied filters',
         returnFocus: anchor,
         onClose: () => anchor.setAttribute('aria-expanded', 'false'),
@@ -962,10 +1025,10 @@
         Math.min(box.left, (document.documentElement.clientWidth || innerWidth) - width - 8)
       );
     pop.style.cssText = `position:fixed;z-index:2147483000;top:${Math.round(box.bottom + 4)}px;left:${Math.round(left)}px;width:${width}px`;
-    const away = (event) => {
+    const away = (event: Event) => {
       if (!event.composedPath().includes(pop) && !event.composedPath().includes(anchor)) closeRailList();
     };
-    const keys = (event) => {
+    const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         closeRailList();
@@ -990,11 +1053,20 @@
   // Menu rows in the caller's own style: ctx supplies row(label,icon), activate(el,fn), glyph(kind).
   // icon: a glyph name, a node, or false for no icon. tail: right-aligned muted text. slot: reserve the checkmark column.
   function menuOption(
-    ctx,
-    { label, subtitle = '', icon = null, checked = false, onSelect, value = '', tail = '', slot = false }
-  ) {
+    ctx: RTFeedMenuContext,
+    {
+      label,
+      subtitle = '',
+      icon = null,
+      checked = false,
+      onSelect,
+      value = '',
+      tail = '',
+      slot = false
+    }: RTFeedMenuOption
+  ): HTMLElement {
     const el = ctx.row(label, icon === false ? document.createDocumentFragment() : icon || 'filter'),
-      body = el.firstElementChild;
+      body = el.firstElementChild as HTMLElement;
     if (icon !== false) {
       const lead = body.firstElementChild?.firstElementChild;
       if (lead?.nodeType === 1) lead.classList.add('rt-menu-lead');
@@ -1004,7 +1076,7 @@
       sub.className = 'text-12 text-neutral-content-weak ms-xs';
       sub.dataset.rtOptionSubtitle = 'true';
       sub.textContent = subtitle;
-      body.firstElementChild.append(sub);
+      body.firstElementChild!.append(sub);
     }
     if (tail) {
       const t = document.createElement('span');
@@ -1020,27 +1092,30 @@
       body.append(s);
     }
     if (value) el.dataset.rtOption = value;
-    ctx.activate(el, onSelect);
+    ctx.activate(el, onSelect!);
     markChecked(ctx, el, checked);
     return el;
   }
-  function markChecked(ctx, el, checked) {
+  function markChecked(ctx: RTFeedMenuContext, el: HTMLElement, checked: boolean) {
     if (el.getAttribute('aria-checked') !== String(checked)) el.setAttribute('aria-checked', String(checked));
-    let mark = el.querySelector('[data-rt-check]');
+    let mark: Element | null = el.querySelector('[data-rt-check]');
     if (checked && !mark) {
-      mark = ctx.glyph('checkmark');
-      mark.dataset.rtCheck = 'true';
-      (el.querySelector('[data-rt-check-slot]') || el.firstElementChild).append(mark);
+      mark = ctx.glyph('checkmark')!;
+      (mark as HTMLElement).dataset.rtCheck = 'true';
+      (el.querySelector('[data-rt-check-slot]') || el.firstElementChild)!.append(mark);
     } else if (!checked) mark?.remove();
   }
   // Menu rows for hosts without Reddit's rpl-menu-item (profile search page, subreddit archive popover): same structure, same CSS.
-  function plainContext(glyph, { role = 'menuitemcheckbox' } = {}) {
-    const mk = (cls) => {
+  function plainContext(
+    glyph: (name: string) => Element | null,
+    { role = 'menuitemcheckbox' }: { role?: string } = {}
+  ): RTFeedMenuContext {
+    const mk = (cls: string) => {
       const el = document.createElement('div');
       el.className = cls;
       return el;
     };
-    const row = (label, icon) => {
+    const row = (label: string, icon?: Node | string | null) => {
       const el = mk('rt-menu-row cursor-pointer'),
         body = mk('flex justify-between items-center w-full'),
         caption = mk('flex items-center gap-xs rt-menu-caption');
@@ -1048,13 +1123,13 @@
       el.tabIndex = -1;
       el.setAttribute('aria-label', label);
       const lead = typeof icon === 'string' ? svgIcon(icon, 20) || glyph(icon) : icon;
-      lead?.classList?.add('rt-menu-lead');
-      caption.append(lead, document.createTextNode(label));
+      (lead as Element | null | undefined)?.classList?.add('rt-menu-lead');
+      caption.append(lead as Node, document.createTextNode(label));
       body.append(caption);
       el.append(body);
       return el;
     };
-    const activate = (el, fn) => {
+    const activate = (el: HTMLElement, fn: (event: Event) => void) => {
       el.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1067,10 +1142,10 @@
         }
       });
     };
-    return { row, activate, glyph: (name) => svgIcon(name, 20) || glyph(name) };
+    return { row, activate, glyph: (name: string) => svgIcon(name, 20) || glyph(name) };
   }
   // Small non-interactive section title inside a menu (Reddit's menu-section-title style).
-  function sectionLabel(text) {
+  function sectionLabel(text: string): HTMLElement {
     const el = document.createElement('div');
     el.className = 'rt-menu-section text-12 font-semibold text-neutral-content-weak';
     el.setAttribute('role', 'presentation');
@@ -1080,10 +1155,13 @@
     return el;
   }
   // Post type list: "All types" then the Text / Media / Links sections. Multi-select; append(el) places each element.
-  function typeOptions(ctx, { append, onToggle, onClear, iconSize = 20, allIcon = false, outline = false }) {
-    const rows = new Map(),
-      elements = [],
-      add = (el) => {
+  function typeOptions(
+    ctx: RTFeedMenuContext,
+    { append, onToggle, onClear, iconSize = 20, allIcon = false, outline = false }: RTFeedTypeOptionsOptions
+  ): RTTypeOptions {
+    const rows = new Map<string, HTMLElement>(),
+      elements: HTMLElement[] = [],
+      add = (el: HTMLElement) => {
         el.dataset.rtUi = 'filter-option';
         append(el);
         elements.push(el);
@@ -1111,13 +1189,13 @@
       all,
       rows,
       elements,
-      sync(selected) {
+      sync(selected: readonly string[]) {
         markChecked(ctx, all, !selected.length);
         for (const [id, el] of rows) markChecked(ctx, el, selected.includes(id));
       }
     };
   }
-  function submenuHeader(label, onBack) {
+  function submenuHeader(label: string, onBack: () => void): { head: HTMLElement; back: HTMLButtonElement } {
     const head = document.createElement('div');
     head.className = 'rt-sub-head';
     const back = document.createElement('button');
@@ -1126,7 +1204,7 @@
     back.dataset.rtSubBack = 'true';
     back.setAttribute('aria-label', 'Back');
     back.title = 'Back';
-    back.append(svgIcon('arrow-back', 16));
+    back.append(svgIcon('arrow-back', 16)!);
     back.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1141,7 +1219,7 @@
     }
     return { head, back };
   }
-  const sourceNotes = {
+  const sourceNotes: Record<string, string> = {
     archive: 'Counts from the archive',
     loaded: 'Counts from loaded items',
     loading: 'Loading counts…',
@@ -1158,8 +1236,8 @@
     nativeHeader = false,
     onClear = null,
     clearLabel = 'All communities'
-  }) {
-    const mk = (tag, cls, text) => {
+  }: Parameters<RTFeedFiltersApi['subredditPanel']>[0]): RTSubredditPanel {
+    const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null) => {
       const el = document.createElement(tag);
       if (cls) el.className = cls;
       if (text != null) el.textContent = text;
@@ -1178,7 +1256,7 @@
     list.setAttribute('aria-label', 'Communities');
     note.dataset.rtSubNote = 'true';
     head.dataset.rtSubHead = 'true';
-    let back = header?.back || null;
+    let back: HTMLButtonElement | null = header?.back || null;
     if (onBack && !header) {
       back = mk('button', 'rt-sub-back');
       back.type = 'button';
@@ -1186,7 +1264,7 @@
       back.setAttribute('aria-label', 'Back');
       back.title = 'Back';
       const arrow = svgIcon('arrow-back', 20);
-      back.append(arrow);
+      back.append(arrow!);
       back.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1202,16 +1280,16 @@
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') event.stopPropagation();
     });
-    let field = null,
-      clear = null;
+    let field: HTMLElement | null = null,
+      clear: HTMLButtonElement | null = null;
     if (nativeHeader) {
       field = mk('div', 'rt-filter-field');
       clear = mk('button', 'rt-filter-search-clear');
       clear.type = 'button';
       clear.setAttribute('aria-label', 'Clear community search');
       clear.hidden = true;
-      clear.append(svgIcon('close', 14));
-      field.append(svgIcon('search', 18), input, clear);
+      clear.append(svgIcon('close', 14)!);
+      field.append(svgIcon('search', 18)!, input, clear);
       head.append(field);
       clear.addEventListener('click', (event) => {
         event.preventDefault();
@@ -1223,9 +1301,9 @@
       });
     } else head.append(input);
     el.append(head, list, note);
-    let observer = null,
-      last = { entries: [], picked: [], source: 'none' };
-    const render = (data = last) => {
+    let observer: IntersectionObserver | null = null,
+      last: RTSubredditPanelData = { entries: [], picked: [], source: 'none' };
+    const render = (data: RTSubredditPanelData = last) => {
       if (clear) clear.hidden = !input.value;
       last = data;
       const picked = data.picked || [],
@@ -1240,7 +1318,7 @@
             (e) =>
               !pickedKeys.has(e.key.toLowerCase()) &&
               (!term ||
-                e.matched === true ||
+                (e as { matched?: boolean }).matched === true ||
                 e.key.toLowerCase().includes(term) ||
                 subLabel(e.key).toLowerCase().includes(input.value.trim().toLowerCase()))
           )
@@ -1256,7 +1334,7 @@
                 for (const item of items)
                   if (item.isIntersecting) {
                     observer?.unobserve(item.target);
-                    loadIcon(item.target);
+                    loadIcon(item.target as HTMLElement);
                   }
               },
               { root: list, rootMargin: '48px' }
@@ -1296,10 +1374,10 @@
         });
         if (nativeHeader) {
           icon.classList.add('rt-sub-icon-box');
-          const caption = row.firstElementChild.firstElementChild,
-            text = caption.lastChild,
+          const caption = row.firstElementChild!.firstElementChild!,
+            text = caption.lastChild!,
             name = mk('span', 'rt-sub-name', text.textContent);
-          text.replaceWith(name);
+          (text as ChildNode).replaceWith(name);
         }
         row.dataset.rtUi = 'filter-option';
         row.dataset.rtSubRow = entry.key;
@@ -1359,12 +1437,12 @@
       document.querySelector('reddit-header-large,reddit-header-small')?.getBoundingClientRect().bottom || 0;
     return bottom > 0 ? bottom : 0;
   }
-  function pastFeedStart(start) {
+  function pastFeedStart(start: Element | null | undefined) {
     if (!start?.isConnected) return false;
     const box = start.getBoundingClientRect();
     return Boolean(box.width || box.height) && box.top < headerBottom();
   }
-  function toFeedStart(start) {
+  function toFeedStart(start: Element | null | undefined) {
     if (!start?.isConnected) return false;
     const top = start.getBoundingClientRect().top - headerBottom() - 8;
     if (top >= 0) return false;
@@ -1374,14 +1452,14 @@
   // Runs a filter change and keeps the list's start where the reader sees it: back at the start when they had scrolled
   // past it, otherwise exactly where it was. Keeping whichever card was on screen instead moved the page by every card
   // the change added or hid above it (clearing a filter put a reader hundreds of pixels down the unfiltered feed).
-  function keepFeedStart(start, change) {
+  function keepFeedStart<T>(start: Element | null | undefined, change: () => T): T {
     if (!start?.isConnected) return change();
     const { top, width, height } = start.getBoundingClientRect();
     if (!width && !height) return change();
     const header = headerBottom(),
       target = top < header ? header + 8 : top;
     const scroller = document.scrollingElement || document.documentElement;
-    const style = scroller.style,
+    const style = (scroller as HTMLElement).style,
       anchor = style.getPropertyValue('overflow-anchor'),
       priority = style.getPropertyPriority('overflow-anchor');
     // Prevent the browser from re-anchoring to a card when previously hidden cards return above it.
@@ -1407,17 +1485,20 @@
      observer has nothing to see. If the end of the feed is on screen and the reader stays still, one more page comes
      after 1, 2, 4 and 8 s, then it waits for the reader. Pages that bring a screen of matches push the pager away
      exactly as on Reddit. `scope()` is the element holding the pager; `active()` says whether a filter hides cards. */
-  function createPagerPacer({
-    win = globalThis.window,
-    scope,
-    active,
-    budget = 2,
-    gapMs = 700,
-    attr = 'data-rt-filter-paced',
-    near = 1.5,
-    idleRefills = 4,
-    idleMs = 1000
-  } = {}) {
+  type PacerOptions = NonNullable<Parameters<RTFeedFiltersApi['createPagerPacer']>[0]>;
+  function createPagerPacer(
+    {
+      win = globalThis.window,
+      scope,
+      active,
+      budget = 2,
+      gapMs = 700,
+      attr = 'data-rt-filter-paced',
+      near = 1.5,
+      idleRefills = 4,
+      idleMs = 1000
+    }: PacerOptions = {} as PacerOptions
+  ): RTFeedPagerPacer {
     let left = budget,
       last = -Infinity,
       gapTimer = 0,
@@ -1468,13 +1549,15 @@
           idleMs * 2 ** refills
         );
     };
-    const ask = (event) => {
+    const ask = (event: Event) => {
       if (dead || !active()) return;
-      if (event.type === 'wheel' && !(event.deltaY > 0)) return;
+      if (event.type === 'wheel' && !((event as WheelEvent).deltaY > 0)) return;
       if (
         event.type === 'keydown' &&
-        (!['PageDown', 'End', ' ', 'ArrowDown'].includes(event.key) ||
-          event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))
+        (!['PageDown', 'End', ' ', 'ArrowDown'].includes((event as KeyboardEvent).key) ||
+          (event.target as Element | null)?.closest?.(
+            'input,textarea,select,[contenteditable]:not([contenteditable="false"])'
+          ))
       )
         return;
       if (event.type === 'scroll') {
@@ -1553,7 +1636,7 @@
     releaseRail,
     appliedRow,
     openApplied: openRailList,
-    appliedCount: (container) => appliedPills(container).length,
+    appliedCount: (container: HTMLElement) => appliedPills(container).length,
     pill,
     parsedElement,
     menuOption,

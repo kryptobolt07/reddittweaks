@@ -1,2 +1,2 @@
-import '../../extension/feed-sheet.js';
+import '../feeds/feed-sheet';
 import '../accounts/account-switcher.js';

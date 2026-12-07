@@ -15,22 +15,41 @@
   const OWN =
     '[data-rt-ui="activity-item"], [data-rt-ui="archive-item"], [data-rt-ui="posts"] .rt-native-card, [data-rt-ui="archive-subreddit"] .rt-native-card';
   // Which page kind determines the selectors and comment-thread opt-in.
-  const area = (path) => globalThis.RTPostModel.surfaceOf(path);
-  const KEYS = {
+  const area = (path?: string): RTSurface => globalThis.RTPostModel.surfaceOf(path);
+  const KEYS: Record<RTSurface, keyof RTSettings> = {
     home: 'smoothHome',
     subreddits: 'smoothSubreddits',
     profiles: 'smoothProfiles',
     search: 'smoothSearch',
     comments: 'smoothComments'
   };
-  const enabled = (settings, name) =>
+  const enabled = (settings: Partial<RTSettings> | null | undefined, name: RTSurface): boolean =>
     settings?.smoothFeeds !== false &&
     (name === 'comments' ? settings?.[KEYS[name]] === true : settings?.[KEYS[name]] !== false);
-  const selectorFor = (name) =>
+  const selectorFor = (name: RTSurface) =>
     (name === 'comments' ? UNITS.comments : name === 'search' ? UNITS.search : UNITS.feed) + ', ' + OWN;
 
   class Smooth {
-    constructor({ doc = document, readSettings, observe = true } = {}) {
+    declare doc: Document;
+    declare settings: Partial<RTSettings> | null;
+    declare dead: boolean;
+    declare observed: Set<Element>;
+    declare pending: Set<Element>;
+    declare removed: Set<Element>;
+    declare frame: number;
+    declare currentArea: RTSurface | null;
+    declare active: boolean;
+    declare touch: boolean;
+    declare io: IntersectionObserver | null;
+    declare observe: boolean;
+    declare useHub: boolean | RTCore['observer'] | undefined;
+    declare mo: MutationObserver | null;
+    declare ready: Promise<void>;
+    declare stopRoute: (() => void) | null | undefined;
+    declare stopWatching: (() => void) | null | undefined;
+    declare onRoute: () => void;
+    declare batchTimer: ReturnType<typeof setTimeout> | 0;
+    constructor({ doc = document, readSettings, observe = true }: RTSmoothScrollOptions = {}) {
       this.doc = doc;
       this.settings = null;
       this.dead = false;
@@ -58,8 +77,10 @@
         this.observe && !this.useHub
           ? new MutationObserver((records) => {
               for (const record of records) {
-                for (const node of record.addedNodes) if (node.nodeType === 1) this.pending.add(node);
-                for (const node of record.removedNodes) if (node.nodeType === 1) this.removed.add(node);
+                for (const node of record.addedNodes)
+                  if (node.nodeType === 1) this.pending.add(node as Element);
+                for (const node of record.removedNodes)
+                  if (node.nodeType === 1) this.removed.add(node as Element);
               }
               if (this.pending.size || this.removed.size) this.schedule();
             })
@@ -67,7 +88,7 @@
       this.onRoute = () => {
         if (area() !== this.currentArea || (!this.observe && this.io)) this.sync();
       };
-      this.ready = (readSettings ? readSettings() : Promise.resolve({})).then(
+      this.ready = (readSettings ? readSettings() : Promise.resolve({} as Partial<RTSettings>)).then(
         (s) => {
           this.configure(s);
         },
@@ -76,7 +97,7 @@
         }
       );
     }
-    configure(settings) {
+    configure(settings: Partial<RTSettings> | null) {
       if (this.dead) return;
       this.settings = settings || {};
       this.sync();
@@ -86,7 +107,9 @@
         return;
       }
       if (this.stopRoute) return;
-      this.stopRoute = this.doc === document && globalThis.RTCore?.routes?.subscribe(this.onRoute);
+      this.stopRoute = (this.doc === document && globalThis.RTCore?.routes?.subscribe(this.onRoute)) as
+        | (() => void)
+        | undefined;
       if (this.stopRoute) return;
       addEventListener('popstate', this.onRoute);
       this.doc.addEventListener('reddit:route', this.onRoute);
@@ -116,7 +139,7 @@
         return;
       }
       if (this.useHub)
-        this.stopWatching ||= this.useHub.subscribe(({ added, removed }) => {
+        this.stopWatching ||= (this.useHub as RTCore['observer']).subscribe(({ added, removed }) => {
           for (const node of added) this.pending.add(node);
           for (const node of removed) this.removed.add(node);
           this.flush();
@@ -158,14 +181,14 @@
       this.removed.clear();
       const nodes = [...this.pending];
       this.pending.clear();
-      const selector = selectorFor(this.currentArea);
+      const selector = selectorFor(this.currentArea!);
       for (const node of nodes) {
         if (!node.isConnected) continue;
         if (node.matches?.(selector)) this.watch(node);
         if (node.firstElementChild) for (const unit of node.querySelectorAll(selector)) this.watch(unit);
       }
     }
-    watch(unit) {
+    watch(unit: Element) {
       if (this.observed.has(unit) || !this.io || unit.hasAttribute('data-rt-muted')) return;
       // The extension's own profile feeds are handled by its page-world bridge; its own UI is never touched.
       if (unit.closest('shreddit-feed[data-rt-loading-owner]')) return;
@@ -181,9 +204,9 @@
       unit.setAttribute('data-rt-smooth', '');
       this.io.observe(unit);
     }
-    onIntersect(entries) {
+    onIntersect(entries: IntersectionObserverEntry[]) {
       for (const entry of entries) {
-        const unit = entry.target,
+        const unit = entry.target as HTMLElement,
           height = Math.round(entry.boundingClientRect?.height || 0);
         if (!this.observed.has(unit)) continue;
         if (!unit.isConnected) {
@@ -200,15 +223,15 @@
         }
       }
     }
-    reveal(unit) {
+    reveal(unit: Element | null | undefined) {
       return reveal(unit);
     }
-    unwatch(unit) {
+    unwatch(unit: Element) {
       this.observed.delete(unit);
       this.io?.unobserve(unit);
       unit.removeAttribute('data-rt-skip');
       unit.removeAttribute('data-rt-smooth');
-      unit.style.removeProperty('contain-intrinsic-size');
+      (unit as HTMLElement).style.removeProperty('contain-intrinsic-size');
     }
     clear() {
       for (const unit of this.observed) this.unwatch(unit);
@@ -227,7 +250,7 @@
       this.io?.disconnect();
     }
   }
-  function reveal(unit) {
+  function reveal(unit: Element | null | undefined): boolean {
     const target = unit?.hasAttribute?.('data-rt-skip')
       ? unit
       : unit?.closest?.('[data-rt-smooth][data-rt-skip]');
@@ -236,7 +259,7 @@
     return true;
   }
   globalThis.RTSmoothScroll = Object.freeze({ Smooth, area, enabled, reveal });
-  if (!globalThis.__rtSmoothScrollTest) {
+  if (!(globalThis as { __rtSmoothScrollTest?: boolean }).__rtSmoothScrollTest) {
     if (globalThis.RTCore?.settings) {
       const sync = globalThis.RTCore.settings.readSync();
       const smooth = new Smooth({

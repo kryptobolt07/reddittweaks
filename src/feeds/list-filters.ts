@@ -11,7 +11,7 @@
 (() => {
   'use strict';
   if (globalThis.RTListFilters) return;
-  const F = () => globalThis.RTFeedFilters;
+  const F = () => globalThis.RTFeedFilters as RTFeedFiltersApi;
   const LABEL = 'Filter';
   const FILTERED = 'data-rt-list-filtered';
   // Reddit's View (Card / Compact) pill row on its list pages (measured on Saved 2026-12-03).
@@ -21,28 +21,32 @@
   const PAGER = 'faceplate-partial[slot="load-after"],shreddit-feed-load-more-observer';
   const OURS = '[data-rt-ui="list-filters"],[data-rt-ui="list-filter-row"]';
   const params = ['rt_date', 'rt_type', 'rt_sub', 'rt_sort'];
-  const make = (tag, cls, text) => {
+  const make = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls?: string,
+    text?: string | null
+  ): HTMLElementTagNameMap[K] => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   };
-  const icon = (name, size = 16) => F()?.svgIcon(name, size) || document.createDocumentFragment();
+  const icon = (name: string, size = 16) => F()?.svgIcon(name, size) || document.createDocumentFragment();
   const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
   const now = () => globalThis.performance?.now?.() ?? Date.now();
-  const children = (element) => {
-    const out = [];
+  const children = (element: Element | null | undefined): Element[] => {
+    const out: Element[] = [];
     for (let node = element?.firstElementChild; node; node = node.nextElementSibling) out.push(node);
     return out;
   };
 
   // The filters a list can use, from an address: everything the profile reads, without a sort.
-  function readState(loc = location) {
+  function readState(loc: Pick<Location, 'search'> = location): RTFeedFilterState {
     const state = F().read(loc);
     state.sort = null;
     return state;
   }
-  function cleanState(state) {
+  function cleanState(state?: RTFeedFilterState | null): RTFeedFilterState {
     const f = F(),
       next = f.clone(state || f.empty());
     next.sort = null;
@@ -51,21 +55,21 @@
   }
 
   // Reddit's View pill row on this page, if it shows one.
-  function viewRow(main) {
-    for (const row of main?.querySelectorAll(VIEW_ROW) || [])
+  function viewRow(main: Element | null | undefined): HTMLElement | null {
+    for (const row of main?.querySelectorAll<HTMLElement>(VIEW_ROW) || [])
       if (!row.closest('[hidden],[data-rt-search-hidden]')) return row;
     return null;
   }
 
   // Reddit's View links reload the list; they carry the filters so a layout change keeps them.
-  function carryParams(root, state) {
+  function carryParams(root: Element | null | undefined, state: RTFeedFilterState | null | undefined) {
     const f = F();
     if (!f || !root) return;
     const values = Object.entries(f.serialize(cleanState(state)));
     for (const link of root.querySelectorAll(VIEW_LINKS)) {
-      let url;
+      let url: URL;
       try {
-        url = new URL(link.getAttribute('href'), location.href);
+        url = new URL(link.getAttribute('href')!, location.href);
       } catch {
         continue;
       }
@@ -79,11 +83,11 @@
   }
 
   // Facts of a card that never change (kind, date, community, post type), kept with the card.
-  const facts = new WeakMap();
-  function cardOf(node) {
+  const facts = new WeakMap<Element, RTFeedFilterItem>();
+  function cardOf(node: Element): Element | null {
     return node.matches(CARD) ? node : node.querySelector(CARD);
   }
-  function itemOf(card) {
+  function itemOf(card: Element): RTFeedFilterItem {
     let item = facts.get(card);
     if (item) return item;
     const f = F(),
@@ -112,13 +116,44 @@
 
   /* The Filter pill, its menu and the applied-filter chips. read() gives the current filters, apply(next) changes them,
      communities() gives {entries:[{key,count}],source} for the Community list. */
+  interface ListMenu {
+    root: HTMLElement;
+    view: string;
+    rows: Map<string, HTMLElement> | null;
+    types: RTTypeOptions | null;
+    panel: RTSubredditPanel | null;
+    values: Map<string, HTMLElement> | null;
+    sync(): void;
+    close(focus?: boolean): void;
+  }
+  interface ControlsOptions {
+    read: () => RTFeedFilterState;
+    apply: (next: RTFeedFilterState) => void;
+    communities?: () => { entries: RTSubredditCount[]; source: string };
+    dateLabel?: string;
+  }
+  interface Controls {
+    placed?: boolean;
+  }
   class Controls {
+    declare read: () => RTFeedFilterState;
+    declare apply: (next: RTFeedFilterState) => void;
+    declare communities: () => { entries: RTSubredditCount[]; source: string };
+    declare dateLabel: string;
+    declare bar: HTMLElement;
+    declare button: HTMLButtonElement;
+    declare chips: HTMLElement;
+    declare menu: ListMenu | null;
+    declare sheet: RTFeedSheetHandle | null;
+    declare sheetPanel: RTSubredditPanel | null;
+    declare picker: RCSDatePickerInstance | null;
+    declare row: HTMLElement | null;
     constructor({
       read,
       apply,
       communities = () => ({ entries: [], source: 'loaded' }),
       dateLabel = 'Filter by date'
-    }) {
+    }: ControlsOptions) {
       this.read = read;
       this.apply = apply;
       this.communities = communities;
@@ -149,12 +184,15 @@
       this.picker = null;
       this.row = null;
     }
-    owns(node) {
+    owns(node: Node) {
       return node === this.bar || node === this.row;
     }
     // Beside Reddit's View pill when the page has its row; otherwise in a row of our own, right before `before`, or
     // first in `parent`.
-    place(row, { parent = null, before = null } = {}) {
+    place(
+      row: Element | null,
+      { parent = null, before = null }: { parent?: Element | null; before?: Element | null } = {}
+    ) {
       let moved = !this.placed;
       if (row) {
         if (this.bar.parentElement !== row) {
@@ -196,7 +234,7 @@
       const state = cleanState(this.read());
       f.renderChips(this.chips, state, {
         make,
-        glyph: (name) => icon(name),
+        glyph: (name?: string) => icon(name!) as Element,
         onChange: (next) => this.apply(cleanState(next))
       });
       f.fitRail?.(this.chips, { badgeFor: this.button });
@@ -217,18 +255,18 @@
       const { entries = [], source = 'loaded' } = this.communities() || {};
       return { entries, source, picked: cleanState(this.read()).subreddits };
     }
-    choose(change, { close = false } = {}) {
+    choose(change: (next: RTFeedFilterState) => void, { close = false }: { close?: boolean } = {}) {
       const next = cleanState(this.read());
       change(next);
       if (close) this.close(false);
       this.apply(next);
     }
-    toggleType(type) {
+    toggleType(type: string) {
       this.choose((next) => {
         next.types = next.types.includes(type) ? next.types.filter((x) => x !== type) : [...next.types, type];
       });
     }
-    toggleCommunity(name) {
+    toggleCommunity(name: string) {
       const f = F();
       this.choose((next) => {
         const at = next.subreddits.findIndex((x) => x.toLowerCase() === String(name).toLowerCase());
@@ -236,10 +274,10 @@
         else if (next.subreddits.length < f.maxSubreddits) next.subreddits.push(name);
       });
     }
-    communityPanel(onBack) {
+    communityPanel(onBack: (() => void) | null) {
       const f = F();
       const panel = f.subredditPanel({
-        ctx: f.plainContext((name) => icon(name)),
+        ctx: f.plainContext((name) => icon(name) as Element),
         nativeHeader: Boolean(onBack),
         onBack,
         onClear: () =>
@@ -255,7 +293,7 @@
       const Picker = globalThis.RCSDatePicker;
       if (!Picker?.hosted) return;
       this.picker?.close(false);
-      const picker = (this.picker = Picker.hosted({
+      const picker: RCSDatePickerInstance = (this.picker = Picker.hosted({
         label: this.dateLabel,
         anchor: () => this.button,
         onChange: (bounds) =>
@@ -302,25 +340,32 @@
       root.dataset.rtUi = 'list-filter-menu';
       root.setAttribute('role', 'menu');
       root.setAttribute('aria-label', LABEL);
-      const ctx = f.plainContext((name) => icon(name), { role: 'menuitem' });
-      const radios = f.plainContext((name) => icon(name), { role: 'menuitemradio' });
-      const checks = f.plainContext((name) => icon(name));
+      const ctx = f.plainContext((name) => icon(name) as Element, { role: 'menuitem' });
+      const radios = f.plainContext((name) => icon(name) as Element, { role: 'menuitemradio' });
+      const checks = f.plainContext((name) => icon(name) as Element);
       const button = this.button;
-      const menu = { root, view: '', rows: null, types: null, panel: null, values: null };
+      const menu = {
+        root,
+        view: '',
+        rows: null,
+        types: null,
+        panel: null,
+        values: null
+      } as unknown as ListMenu;
       const back = () => {
         if (!menu.view) return false;
         const from = menu.view;
         render('');
-        root.querySelector('[aria-label="' + from + '"]')?.focus({ preventScroll: true });
+        root.querySelector<HTMLElement>('[aria-label="' + from + '"]')?.focus({ preventScroll: true });
         return true;
       };
-      const header = (view) => {
+      const header = (view: string) => {
         const head = f.submenuHeader(view, back);
         const list = make('div', 'rt-community-menu-body');
         root.append(head.head, list);
         return { head, list };
       };
-      const render = (view) => {
+      const render = (view: string) => {
         menu.view = view;
         menu.rows = null;
         menu.types = null;
@@ -332,11 +377,11 @@
         if (view === 'Date') {
           const { head, list } = header(view);
           menu.rows = new Map();
-          const add = (key, label, glyph, run) => {
+          const add = (key: string, label: string, glyph: string, run: () => void) => {
             const row = f.menuOption(radios, { label, icon: glyph, value: key, slot: true, onSelect: run });
             row.dataset.rtUi = 'filter-option';
             list.append(row);
-            menu.rows.set(key, row);
+            menu.rows!.set(key, row);
           };
           add('any', 'Any time', 'show', () =>
             this.choose(
@@ -394,16 +439,16 @@
         root.append(f.sectionLabel(LABEL), list);
         const labels = f.valueLabels(state);
         menu.values = new Map();
-        const entry = (label, glyph, value) => {
+        const entry = (label: string, glyph: string, value: string) => {
           const row = ctx.row(label, glyph);
           row.setAttribute('aria-haspopup', 'menu');
           row.dataset.rtFilterGroup = label;
           const trailing = make('span', 'rt-menu-value text-12 text-neutral-content-weak', value);
           trailing.dataset.rtMenuValue = '';
-          row.firstElementChild.append(trailing, icon('chevron-right'));
+          row.firstElementChild!.append(trailing, icon('chevron-right'));
           ctx.activate(row, () => render(label));
           list.append(row);
-          menu.values.set(label, trailing);
+          menu.values!.set(label, trailing);
         };
         entry('Date', 'calendar', labels.date);
         entry('Post type', 'text-post', labels.type);
@@ -431,7 +476,7 @@
             ['Date', 'date'],
             ['Post type', 'type'],
             ['Community', 'sub']
-          ]) {
+          ] as const) {
             const el = menu.values.get(label);
             if (el && el.textContent !== labels[key]) el.textContent = labels[key];
           }
@@ -451,11 +496,11 @@
         root.style.top = flip ? 'auto' : box.bottom + 8 + 'px';
         root.style.bottom = flip ? vh - box.top + 8 + 'px' : 'auto';
       };
-      const outside = (event) => {
+      const outside = (event: Event) => {
         const path = event.composedPath();
         if (!path.includes(root) && !path.includes(button)) this.close(false);
       };
-      const keys = (event) => {
+      const keys = (event: KeyboardEvent) => {
         if (
           event.key === 'Escape' &&
           (root.contains(document.activeElement) || document.activeElement === button)
@@ -468,12 +513,14 @@
         if (
           !['ArrowDown', 'ArrowUp'].includes(event.key) ||
           !root.contains(document.activeElement) ||
-          document.activeElement.matches('input,textarea')
+          document.activeElement!.matches('input,textarea')
         )
           return;
-        const rows = [...root.querySelectorAll('[role^="menuitem"]:not([hidden]),[data-rt-sub-back]')];
+        const rows = [
+          ...root.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([hidden]),[data-rt-sub-back]')
+        ];
         if (!rows.length) return;
-        const index = rows.indexOf(document.activeElement);
+        const index = rows.indexOf(document.activeElement as HTMLElement);
         event.preventDefault();
         rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus({
           preventScroll: true
@@ -483,7 +530,7 @@
         if (isPhone()) this.close(false);
         else place();
       };
-      menu.close = (focus) => {
+      menu.close = (focus?: boolean) => {
         document.removeEventListener('pointerdown', outside, true);
         document.removeEventListener('keydown', keys, true);
         removeEventListener('resize', resize);
@@ -499,15 +546,15 @@
       document.addEventListener('keydown', keys, true);
       addEventListener('resize', resize);
       addEventListener('scroll', place, { passive: true });
-      root.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+      root.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     }
     // Phones: Reddit's bottom sheet, the profile's rows (Applied filters, Date, Post type, Community).
     openSheet() {
       const f = F(),
-        S = globalThis.RTFeedSheet,
+        S = globalThis.RTFeedSheet!,
         button = this.button;
       button.setAttribute('aria-expanded', 'true');
-      const sheet = (this.sheet = S.open({
+      const sheet: RTFeedSheetHandle = (this.sheet = S.open({
         title: LABEL,
         returnFocus: button,
         className: 'rt-community-sheet',
@@ -621,8 +668,29 @@
 
   /* A list Reddit draws itself (Saved, Hidden, Upvoted, Downvoted, or History when ours is off). attach() is called on
      every pass while such a list is the page; it is cheap once attached. Each change judges only the cards it adds. */
+  interface NativeListOptions {
+    keepLimit?: number;
+    holdMs?: number;
+    reload?: () => void;
+  }
   class NativeList {
-    constructor({ keepLimit = 15, holdMs = 6000, reload = () => location.reload() } = {}) {
+    declare keepLimit: number;
+    declare holdMs: number;
+    declare reload: () => void;
+    declare feed: HTMLElement | null;
+    declare controls: Controls | null;
+    declare state: RTFeedFilterState | null;
+    declare search: string;
+    declare path: string;
+    declare pathAt: number;
+    declare hidden: RTWeakElementMap<Element, boolean> | Map<Element, boolean> | null;
+    declare released: number;
+    declare releasedCommunities: Map<string, RTSubredditCount>;
+    declare left: { controls: WeakRef<Controls>; feed: WeakRef<HTMLElement> } | null;
+    declare seenPages: WeakSet<Element> | null;
+    declare observer: MutationObserver | null;
+    declare pacer: RTFeedPagerPacer | null;
+    constructor({ keepLimit = 15, holdMs = 6000, reload = () => location.reload() }: NativeListOptions = {}) {
       this.keepLimit = keepLimit;
       this.holdMs = holdMs;
       this.reload = reload;
@@ -643,7 +711,7 @@
     pacingActive() {
       return Boolean(this.feed?.isConnected && this.active());
     }
-    attach({ feed, main }) {
+    attach({ feed, main }: { feed: HTMLElement; main: HTMLElement | null }) {
       const f = F();
       if (!f || !feed?.isConnected) return;
       const path = location.pathname.toLowerCase();
@@ -673,7 +741,7 @@
       this.state = readState();
       this.search = location.search;
       const Weak = globalThis.RTPostModel?.WeakElementMap;
-      this.hidden = Weak ? new Weak() : new Map();
+      this.hidden = Weak ? new Weak<Element, boolean>() : new Map();
       this.released = 0;
       this.releasedCommunities = new Map();
       this.seenPages = new WeakSet();
@@ -686,14 +754,14 @@
       this.controls = kept && main?.contains(kept.bar) ? kept : null;
       this.left = null;
       this.controls ||= new Controls({
-        read: () => this.state,
+        read: () => this.state!,
         apply: (next) => this.setFilters(next),
         communities: () => this.communityCounts()
       });
       this.placeControls(main);
       this.judgeAll();
     }
-    placeControls(main) {
+    placeControls(main: Element | null | undefined) {
       const c = this.controls;
       if (!c || !this.feed) return;
       for (const stale of main?.querySelectorAll(OURS) || [])
@@ -706,23 +774,23 @@
         c.bar.parentElement !== c.row ||
         c.row.nextElementSibling !== this.feed
       )
-        c.place(null, { parent: this.feed.parentNode, before: this.feed });
+        c.place(null, { parent: this.feed.parentNode as Element | null, before: this.feed });
       carryParams(main, this.state);
     }
     syncFromUrl() {
       if (this.search === location.search) return;
       this.search = location.search;
       const next = readState();
-      if (F().equal(next, this.state)) return;
+      if (F().equal(next, this.state!)) return;
       this.state = next;
       this.judgeAll();
       this.controls?.sync();
     }
-    setFilters(next) {
+    setFilters(next: RTFeedFilterState) {
       const f = F();
       if (!this.feed?.isConnected) return;
       next = cleanState(next);
-      if (f.equal(next, this.state)) return;
+      if (f.equal(next, this.state!)) return;
       // Cards let go while filtering are gone from the page; only Reddit can bring them back, once.
       if (this.released) {
         this.released = 0;
@@ -744,8 +812,8 @@
     }
     // Every card of the list in page order: Reddit's later pages are faceplate-batch wrappers of about 25 cards each.
     entries() {
-      const out = [];
-      const add = (node) => {
+      const out: Element[] = [];
+      const add = (node: Element) => {
         if (node.nodeType === 1 && !node.hasAttribute('data-rt-ui') && cardOf(node)) out.push(node);
       };
       for (const node of children(this.feed)) {
@@ -757,22 +825,22 @@
       }
       return out;
     }
-    judge(nodes, predicate) {
+    judge(nodes: Element[], predicate: ((item: RTFeedFilterItem) => boolean) | null) {
       for (const node of nodes) {
         const card = cardOf(node);
         if (!card) continue;
-        const hide = Boolean(predicate) && !predicate(itemOf(card));
+        const hide = Boolean(predicate) && !predicate!(itemOf(card));
         if (node.hasAttribute(FILTERED) !== hide) node.toggleAttribute(FILTERED, hide);
-        if (hide) this.hidden.set(node, true);
-        else this.hidden.delete(node);
+        if (hide) this.hidden!.set(node, true);
+        else this.hidden!.delete(node);
       }
     }
     // One pass over the whole list: at attach and when the filters change.
     judgeAll() {
       if (!this.feed) return;
       const f = F(),
-        predicate = this.active() ? f.predicate(this.state) : null;
-      this.hidden.clear?.();
+        predicate = this.active() ? f.predicate(this.state!) : null;
+      this.hidden!.clear?.();
       this.judge(this.entries(), predicate);
       // A card already gone to Reddit's batches (or a page restored for Back) never keeps a stale mark.
       if (!predicate)
@@ -780,18 +848,19 @@
       this.release();
       this.pacer?.sync();
     }
-    onMutations(records) {
+    onMutations(records: MutationRecord[]) {
       if (!this.feed) return;
       this.notePageArrival(records);
-      const added = [];
+      const added: Element[] = [];
       for (const record of records) {
-        const target = record.target,
+        const target = record.target as Element,
           batch = target.localName === 'faceplate-batch' && target.parentElement === this.feed;
         if (target !== this.feed && !batch) continue;
         for (const node of record.addedNodes) {
-          if (node.nodeType !== 1 || node.hasAttribute('data-rt-ui')) continue;
-          if (!batch && node.localName === 'faceplate-batch') added.push(...children(node));
-          else added.push(node);
+          if (node.nodeType !== 1 || (node as Element).hasAttribute('data-rt-ui')) continue;
+          if (!batch && (node as Element).localName === 'faceplate-batch')
+            added.push(...children(node as Element));
+          else added.push(node as Element);
         }
       }
       if (!added.length) return;
@@ -800,25 +869,25 @@
         for (const node of added) if (node.hasAttribute(FILTERED)) node.removeAttribute(FILTERED);
         return;
       }
-      this.judge(added, F().predicate(this.state));
+      this.judge(added, F().predicate(this.state!));
       this.release();
       this.pacer?.sync();
     }
     // While a filter hides Reddit's cards its pager is paced (RTFeedFilters.createPagerPacer), as on profiles: a page is
     // noted in the mutation callback that delivers it, before Reddit's observer can see the next pager.
-    notePageArrival(records) {
+    notePageArrival(records: MutationRecord[]) {
       if (!this.pacer) return;
       let arrived = false;
       for (const record of records)
         for (const node of record.addedNodes) {
           if (
             node.nodeType !== 1 ||
-            this.seenPages.has(node) ||
-            node.closest?.('[data-rt-ui]') ||
-            !node.matches('faceplate-batch,faceplate-partial[slot="load-after"]')
+            this.seenPages!.has(node as Element) ||
+            (node as Element).closest?.('[data-rt-ui]') ||
+            !(node as Element).matches('faceplate-batch,faceplate-partial[slot="load-after"]')
           )
             continue;
-          this.seenPages.add(node);
+          this.seenPages!.add(node as Element);
           if (record.removedNodes.length !== 1) arrived = true;
         }
       if (arrived) this.pacer.page();
@@ -828,10 +897,10 @@
        height), and their communities are remembered for the Community list. Changing the filter after a release
        reloads the page once, as on profiles. The card holding focus and the pager Reddit continues from stay. */
     release() {
-      const kept = [];
-      for (const [node] of this.hidden) {
+      const kept: Element[] = [];
+      for (const [node] of this.hidden!) {
         if (!node.hasAttribute(FILTERED)) {
-          this.hidden.delete(node);
+          this.hidden!.delete(node);
           continue;
         }
         if (node.isConnected) kept.push(node);
@@ -851,14 +920,14 @@
         const rule = node.nextElementSibling;
         if (rule?.matches('hr')) rule.remove();
         node.remove();
-        this.hidden.delete(node);
+        this.hidden!.delete(node);
         this.released++;
       }
     }
     // Communities in this list: its cards on the page and those let go, counted when the list is opened.
     communityCounts() {
-      const counts = new Map();
-      const add = (name, count = 1) => {
+      const counts = new Map<string, RTSubredditCount>();
+      const add = (name: unknown, count = 1) => {
         const n = F().subName(name);
         if (!n) return;
         const key = n.toLowerCase(),
@@ -922,7 +991,7 @@
     // Turning the feature off, or the script going away: everything of ours leaves the page.
     detach() {
       if (!this.feed && !this.left) return;
-      const feeds = [this.feed, this.left?.feed.deref()].filter(Boolean),
+      const feeds = [this.feed, this.left?.feed.deref()].filter(Boolean) as HTMLElement[],
         main = this.feed?.closest('main');
       this.controls?.destroy();
       this.left?.controls.deref()?.destroy();

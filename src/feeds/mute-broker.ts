@@ -4,15 +4,16 @@
 (() => {
   'use strict';
   if (globalThis.RTMuteBroker) return;
-  const Model = globalThis.RTMuteModel;
+  const Model = globalThis.RTMuteModel as RTMuteModelApi;
   if (!Model) return;
+  type Sender = RTMessageSender | undefined;
 
-  let writeQueue = Promise.resolve();
+  let writeQueue: Promise<unknown> = Promise.resolve();
 
-  const isPopup = (sender) =>
+  const isPopup = (sender: Sender) =>
     (sender?.frameId ?? 0) === 0 && sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
 
-  const isRedditTop = (sender) => {
+  const isRedditTop = (sender: Sender) => {
     try {
       const u = new URL(sender?.url || sender?.tab?.url || '');
       return (
@@ -31,16 +32,16 @@
     return Model.normalizeStore(stored?.[Model.STORAGE_KEY], { pruneExpired, now: Date.now() });
   }
 
-  async function saveStore(store) {
+  async function saveStore(store: unknown) {
     const clean = Model.normalizeStore(store, { pruneExpired: true, now: Date.now() });
     await chrome.storage.local.set({ [Model.STORAGE_KEY]: clean });
     // Not awaited: a frozen or busy tab must never hold up the answer, or the changes queued behind it.
-    Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] }))
-      .then((tabs) => {
+    Promise.resolve(chrome.tabs!.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] }))
+      .then((tabs: { id?: number }[]) => {
         for (const tab of tabs) {
           if (Number.isInteger(tab?.id))
             Promise.resolve(
-              chrome.tabs.sendMessage(
+              chrome.tabs!.sendMessage(
                 tab.id,
                 { scope: 'rt-mutes', action: 'rules-changed', store: clean },
                 { frameId: 0 }
@@ -52,7 +53,10 @@
     return clean;
   }
 
-  async function handle(message, sender) {
+  async function handle(
+    message: RTMuteBrokerMessage,
+    sender: RTMessageSender | undefined
+  ): Promise<RTMuteBrokerReply> {
     if (sender?.id !== chrome.runtime.id) throw Error('Invalid extension sender.');
     const popup = isPopup(sender);
     const reddit = isRedditTop(sender);
@@ -68,7 +72,7 @@
       if (!raw || typeof raw !== 'object') throw Error('Invalid mute rule.');
       if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
         const check = Model.validateSafeRegex(raw.pattern);
-        if (!check.ok) throw Error(check.error);
+        if (!check.ok) throw Error((check as { error: string }).error);
       }
       const rule = Model.normalizeRule({ ...raw, createdAt: Date.now() });
       if (!rule) throw Error('Invalid mute rule pattern.');
@@ -142,7 +146,7 @@
             };
       if ((raw.kind === 'keyword' || raw.kind === 'flair') && raw.matchMode === 'regex') {
         const check = Model.validateSafeRegex(raw.pattern);
-        if (!check.ok) throw Error(check.error);
+        if (!check.ok) throw Error((check as { error: string }).error);
       }
       const next = Model.normalizeRule(raw);
       if (!next) throw Error('Invalid mute rule.');
@@ -167,7 +171,7 @@
 
     if (action === 'import-res') {
       const parsed = Model.importResFilteReddit(message.text);
-      if (!parsed.ok) throw Error(parsed.error);
+      if (!parsed.ok) throw Error((parsed as { error: string }).error);
       const current = await readStore({ pruneExpired: true });
       const merged = Model.mergeImportedRules(current, parsed.rules);
       const saved = await saveStore(merged.store);
@@ -177,13 +181,19 @@
     throw Error('Unknown mute action.');
   }
 
-  const onMessage = (message, sender, respond) => {
+  const onMessage = (
+    message: RTMuteBrokerMessage | undefined,
+    sender: RTMessageSender,
+    respond: (response: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-mutes') return;
     const isRead = message.action === 'get';
     const work = isRead
-      ? handle(message, sender)
-      : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
-    work.then(respond, (err) => respond({ ok: false, error: err?.message || 'Mute rules unavailable.' }));
+      ? handle(message!, sender)
+      : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message!, sender)));
+    work.then(respond, (err) =>
+      respond({ ok: false, error: (err as Error | undefined)?.message || 'Mute rules unavailable.' })
+    );
     return true;
   };
   if (globalThis.RTBackground) globalThis.RTBackground.register('rt-mutes', onMessage);

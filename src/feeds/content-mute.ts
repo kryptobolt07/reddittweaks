@@ -5,15 +5,15 @@
   'use strict';
   if (window.top !== window || globalThis.RTContentMute) return;
 
-  const Model = globalThis.RTMuteModel;
+  const Model = globalThis.RTMuteModel as RTMuteModelApi;
   const PostModel = globalThis.RTPostModel;
   const ErgonomicsModel = globalThis.RTCommentErgonomicsModel;
   if (!Model) return;
 
   const STYLE_ID = 'rt-content-mute';
-  function adoptCss(doc, id, cssText) {
+  function adoptCss(doc: Document | null | undefined, id: string, cssText: string | null | undefined) {
     if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+    let el: Element | null | undefined = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
     if (!cssText) {
       el?.remove();
       return null;
@@ -34,48 +34,62 @@
   const MENU_ROW_CLS =
     'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 
-  function normalizeSettings(raw) {
+  type MuteSettings = Pick<
+    RTSettings,
+    | 'contentMuting'
+    | 'muteCommentAction'
+    | 'muteCommentReplies'
+    | 'muteShowPeek'
+    | 'muteHidePostBody'
+    | 'muteSelection'
+    | 'muteHome'
+    | 'muteSubreddits'
+    | 'muteProfiles'
+    | 'muteSearch'
+    | 'muteComments'
+  >;
+  function normalizeSettings(raw?: Partial<RTSettings> | Record<string, unknown> | null): MuteSettings {
     if (PostModel?.effectiveSettings) return PostModel.effectiveSettings(raw || {});
     return {
       contentMuting: raw?.contentMuting === true,
-      muteCommentAction: ['placeholder', 'collapse', 'hide'].includes(raw?.muteCommentAction)
-        ? raw.muteCommentAction
+      muteCommentAction: ['placeholder', 'collapse', 'hide'].includes(raw?.muteCommentAction as string)
+        ? (raw!.muteCommentAction as MuteSettings['muteCommentAction'])
         : 'placeholder',
-      muteCommentReplies: ['keep', 'collapse', 'hide'].includes(raw?.muteCommentReplies)
-        ? raw.muteCommentReplies
+      muteCommentReplies: ['keep', 'collapse', 'hide'].includes(raw?.muteCommentReplies as string)
+        ? (raw!.muteCommentReplies as MuteSettings['muteCommentReplies'])
         : 'keep',
       muteShowPeek: raw?.muteShowPeek !== false,
       muteHidePostBody: raw?.muteHidePostBody === true,
       muteSelection: raw?.muteSelection !== false,
-      ...Object.fromEntries(
+      ...(Object.fromEntries(
         ['Home', 'Subreddits', 'Profiles', 'Search', 'Comments'].map((s) => [
           'mute' + s,
-          raw?.['mute' + s] !== false
+          (raw as Record<string, unknown> | null | undefined)?.['mute' + s] !== false
         ])
-      )
+      ) as Pick<RTSettings, 'muteHome' | 'muteSubreddits' | 'muteProfiles' | 'muteSearch' | 'muteComments'>)
     };
   }
 
-  const isPhone = (win) =>
+  const isPhone = (win: Window | null | undefined) =>
     Boolean(win?.matchMedia?.('(max-width: 767.98px)')?.matches ?? (win?.innerWidth || 1024) <= 767);
 
-  function contextSubredditFromPath(pathname) {
+  function contextSubredditFromPath(pathname: unknown): string {
     const m = /^\/r\/([a-z0-9_]{2,21})(?:\/|$)/i.exec(String(pathname || ''));
     const sub = m?.[1]?.toLowerCase() || '';
     return sub && sub !== 'all' && sub !== 'popular' ? sub : '';
   }
 
-  function profileUserFromPath(pathname) {
+  function profileUserFromPath(pathname: unknown): string {
     const m = /^\/(?:u|user)\/([a-z0-9_-]{3,20})(?:\/|$)/i.exec(String(pathname || ''));
     return m ? m[1] : '';
   }
 
-  function postIdFromPath(pathname) {
+  function postIdFromPath(pathname: unknown): string {
     const m = /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(String(pathname || ''));
     return m ? 't3_' + m[1].toLowerCase() : '';
   }
 
-  function permalinkCommentId(pathname) {
+  function permalinkCommentId(pathname: string): string {
     if (ErgonomicsModel?.permalinkCommentId) return ErgonomicsModel.permalinkCommentId(pathname);
     const m =
       /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/[a-z0-9]{1,10}\/(?:comment\/([a-z0-9]{1,32})|[^/]+\/([a-z0-9]{1,32}))\/?$/i.exec(
@@ -84,12 +98,12 @@
     return (m?.[1] || m?.[2] || '').toLowerCase();
   }
 
-  function directDetails(comment) {
-    for (const ch of comment?.children || []) if (ch.tagName === 'DETAILS') return ch;
+  function directDetails(comment: Element | null | undefined): HTMLDetailsElement | null {
+    for (const ch of comment?.children || []) if (ch.tagName === 'DETAILS') return ch as HTMLDetailsElement;
     return null;
   }
 
-  function ownCommentSlot(comment) {
+  function ownCommentSlot(comment: Element): Element | null {
     const details = directDetails(comment);
     const grid = details?.querySelector(':scope > .comment-main-grid');
     if (grid) {
@@ -104,7 +118,7 @@
     return null;
   }
 
-  function ownCommentMeta(comment) {
+  function ownCommentMeta(comment: Element): Element | null {
     const details = directDetails(comment);
     const summary = details?.querySelector(':scope > summary');
     const inSummary = summary?.querySelector('[slot="commentMeta"], [slot="comment-header"]');
@@ -115,7 +129,7 @@
     return null;
   }
 
-  function extractPostMeta(card, includeBody, fallbackAuthor = '') {
+  function extractPostMeta(card: Element, includeBody: boolean, fallbackAuthor = ''): RTContentMutePostMeta {
     const title =
       card.getAttribute('post-title') ||
       card.querySelector('[slot="title"], a[data-testid="post-title-text"], [id^="post-title-"]')
@@ -151,7 +165,11 @@
     return { id, title, body, author, subreddit, domain, url, flair };
   }
 
-  function extractCommentMeta(comment, contextSubreddit, includeBody = true) {
+  function extractCommentMeta(
+    comment: Element,
+    contextSubreddit: string,
+    includeBody = true
+  ): RTContentMuteCommentMeta {
     const author = comment.getAttribute('author') || '';
     const bodyEl = includeBody ? ownCommentSlot(comment) : null;
     const body = bodyEl?.textContent || '';
@@ -166,7 +184,11 @@
     };
   }
 
-  function extractProfileCommentMeta(el, profileUser, contextSubreddit) {
+  function extractProfileCommentMeta(
+    el: Element,
+    profileUser: string,
+    contextSubreddit: string
+  ): RTContentMuteCommentMeta {
     const author =
       el.getAttribute('author') ||
       el
@@ -190,7 +212,7 @@
     return { thingId, author, body, subreddit };
   }
 
-  function muteIconSvg(doc, size = 20) {
+  function muteIconSvg(doc: Document, size = 20) {
     const svg = doc.createElementNS(SVG_NS, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -210,7 +232,7 @@
     return svg;
   }
 
-  function closeIconSvg(doc, size = 16) {
+  function closeIconSvg(doc: Document, size = 16) {
     const svg = doc.createElementNS(SVG_NS, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -230,14 +252,14 @@
     return svg;
   }
 
-  const GLYPHS = {
+  const GLYPHS: Record<'edit' | 'remove' | 'plus', string> = {
     edit: 'M13.6 2.7a2 2 0 0 1 2.83 0l.87.87a2 2 0 0 1 0 2.83l-9.9 9.9-4.2 1a.75.75 0 0 1-.9-.9l1-4.2 10.3-9.5Zm1.27 1.27-9.9 9.9-.46 1.92 1.92-.46 9.9-9.9-.06-.23-.87-.87a.2.2 0 0 0-.28 0l-.25-.36Z',
     remove:
       'M8.2 2.2h3.6c.8 0 1.4.6 1.4 1.4v.7h3.3a.9.9 0 1 1 0 1.8h-.7l-.7 9.7a2.1 2.1 0 0 1-2.1 2H7a2.1 2.1 0 0 1-2.1-2l-.7-9.7h-.7a.9.9 0 0 1 0-1.8h3.3v-.7c0-.8.6-1.4 1.4-1.4Zm.4 2.1h2.8V4H8.6v.3ZM6 6.1l.68 9.55c.01.2.16.35.32.35h6c.16 0 .31-.15.32-.35L14 6.1H6Z',
     plus: 'M10 3.2c.5 0 .9.4.9.9v5h5a.9.9 0 1 1 0 1.8h-5v5a.9.9 0 0 1-1.8 0v-5h-5a.9.9 0 1 1 0-1.8h5v-5c0-.5.4-.9.9-.9Z'
   };
 
-  function glyphSvg(doc, name, size = 16) {
+  function glyphSvg(doc: Document, name: keyof typeof GLYPHS, size = 16) {
     const svg = doc.createElementNS(SVG_NS, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -254,16 +276,18 @@
     return svg;
   }
 
-  function parsedCustomElement(doc, tag, cls) {
-    const el = doc.adoptNode(globalThis.RTRuntime.parseElement(doc, '<' + tag + '></' + tag + '>'));
+  function parsedCustomElement(doc: Document, tag: string, cls?: string): HTMLElement {
+    const el = doc.adoptNode(
+      globalThis.RTRuntime.parseElement(doc, '<' + tag + '></' + tag + '>')!
+    ) as HTMLElement;
     if (cls) el.className = cls;
     return el;
   }
 
   // Instant local community list from current route, sidebar navigation, and visible feed cards.
-  function collectPageCommunities(doc, win) {
-    const counts = new Map();
-    const add = (raw, weight = 1) => {
+  function collectPageCommunities(doc: Document, win: Window | null | undefined): RTContentMuteCommunity[] {
+    const counts = new Map<string, { key: string; count: number }>();
+    const add = (raw: unknown, weight = 1) => {
       const sub = Model.normalizeSubreddit(raw);
       if (!sub || sub === 'all' || sub === 'popular') return;
       const prev = counts.get(sub);
@@ -292,32 +316,118 @@
       }));
   }
 
-  function defaultSend(message) {
+  function defaultSend(message: RTMuteBrokerMessage): Promise<RTMuteBrokerReply> {
     // After an extension update the page keeps this script without its runtime, and sending throws.
     if (!globalThis.chrome?.runtime?.id) return Promise.resolve({ ok: false });
     try {
       return Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-mutes', ...message })).catch(() => ({
         ok: false
-      }));
+      })) as Promise<RTMuteBrokerReply>;
     } catch {
       return Promise.resolve({ ok: false });
     }
   }
 
+  interface MuteWhere {
+    ctxSub: string;
+    profileUser: string;
+    openPostId: string;
+    permCid: string;
+  }
+  interface ManagerPopup {
+    name?: string;
+    button?: HTMLElement;
+    sheet?: RTFeedSheetHandle;
+    el?: HTMLElement;
+    place?: () => void;
+    outside?: (event: Event) => void;
+    onKey?: (event: KeyboardEvent) => void;
+    searchTimer?: ReturnType<typeof setTimeout>;
+  }
+  type CommunityEntry = RTContentMuteCommunity;
+  interface MuteManager {
+    dialog: HTMLDialogElement;
+    card: HTMLElement;
+    media: MediaQueryList | undefined;
+    onMedia: () => void;
+    controller: AbortController;
+    patternInput: HTMLInputElement;
+    popup: ManagerPopup | null;
+    controls: Record<string, { button: HTMLButtonElement; caption: HTMLElement; wrap: HTMLElement }>;
+    historyEntries: CommunityEntry[] | null;
+    sync(): void;
+    start(options?: RTContentMuteManagerStart): void;
+  }
+  interface MuteChoices {
+    list: HTMLElement;
+    undo(): void;
+  }
   class Controller {
+    declare win: Window & typeof globalThis;
+    declare doc: Document;
+    declare stylesAdopted: boolean;
+    declare send: RTContentMuteSend;
+    declare readStoreFn: () => Promise<RTMuteStore | null>;
+    declare dead: boolean;
+    declare settings: MuteSettings;
+    declare store: RTMuteStore;
+    declare compiled: RTMuteCompiled;
+    declare storeLoaded: boolean;
+    declare storePromise: Promise<boolean> | null;
+    declare nextExpiry: number;
+    declare applied: WeakSet<Element>;
+    declare openPost: { card: Element; hit: RTMuteHit } | null;
+    declare hiddenPending: boolean;
+    declare peekSync: number;
+    declare peekActive: boolean;
+    declare revealedComments: WeakSet<Element>;
+    declare autoCollapsedComments: WeakSet<Element>;
+    declare dismissedBanners: Set<string>;
+    declare peekBar: HTMLElement | null;
+    declare openPostBanner: HTMLElement | null;
+    declare toast: HTMLElement | null;
+    declare toastTimer: ReturnType<typeof setTimeout> | 0;
+    declare mutedUnits: WeakSet<Element>;
+    declare mutedCounts: RTContentMuteCounts;
+    declare manager: MuteManager | null;
+    declare lastRouteKey: string;
+    declare scanFrame: number;
+    declare unsubs: (() => void)[];
+    declare onRouteChange: () => void;
+    declare onHashChange: () => void;
+    declare onDetailsToggle: (event: Event) => void;
+    declare onPointerDownMenu: (event: Event) => void;
+    declare onRuntimeMessage: RTMessageListener;
+    declare onVisible: () => void;
+    declare onPageShow: (event?: PageTransitionEvent) => void;
+    declare observe: boolean;
+    declare ready: Promise<MuteSettings>;
+    declare watchingDom: boolean | undefined;
+    declare mo: MutationObserver | undefined;
+    declare peekLeaving: Element | null | undefined;
+    declare shownSurface: RTSurface | undefined;
+    declare arrivalAgain: (() => void) | undefined;
+    declare here: boolean;
+    declare muteChoices: MuteChoices | null | undefined;
+    declare selectionTimer: ReturnType<typeof setTimeout> | undefined;
+    declare selectionButton: HTMLButtonElement | null | undefined;
+    declare onSelection: (() => void) | null | undefined;
+    declare pagerPacer: RTFeedPagerPacer | undefined;
+    declare seenPages: WeakSet<Element> | undefined;
     constructor({
-      win = window,
+      win = window as Window & typeof globalThis,
       doc = document,
       send = defaultSend,
       readSettings,
       readStore,
       observe = true
-    } = {}) {
+    }: RTContentMuteOptions = {}) {
       this.win = win;
       this.doc = doc;
       this.stylesAdopted = false;
       this.send = send;
-      this.readStoreFn = readStore || (() => send({ action: 'get' }).then((r) => (r?.ok ? r.store : null)));
+      this.readStoreFn =
+        readStore || (() => send({ action: 'get' }).then((r) => (r?.ok ? (r.store as RTMuteStore) : null)));
       this.dead = false;
       this.settings = normalizeSettings({});
       this.store = Model.normalizeStore(null);
@@ -361,7 +471,7 @@
         }
       };
       // A page kept for Back missed every change to the rules while it was away.
-      this.onPageShow = (event) => {
+      this.onPageShow = (event?: PageTransitionEvent) => {
         if (event?.persisted && this.settings.contentMuting)
           this.loadStore(true).then(() => this.scheduleScan());
       };
@@ -397,7 +507,7 @@
         }));
     }
 
-    setStore(rawStore, { scan = true } = {}) {
+    setStore(rawStore: unknown, { scan = true }: { scan?: boolean } = {}) {
       if (this.dead) return;
       this.store = Model.normalizeStore(rawStore, { pruneExpired: true, now: Date.now() });
       this.storeLoaded = true;
@@ -415,7 +525,7 @@
       );
     }
 
-    watchDom(enabled) {
+    watchDom(enabled: boolean) {
       if (this.watchingDom === enabled) return;
       this.watchingDom = enabled;
       const { doc, win } = this;
@@ -448,11 +558,11 @@
           );
         } else if (typeof win.MutationObserver === 'function') {
           this.mo ||= new win.MutationObserver((records) => {
-            const added = [],
-              removed = [];
+            const added: Element[] = [],
+              removed: Element[] = [];
             for (const r of records) {
-              for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) added.push(n);
-              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n);
+              for (const n of r.addedNodes) if (n.nodeType === 1 && n.isConnected) added.push(n as Element);
+              for (const n of r.removedNodes) if (n.nodeType === 1) removed.push(n as Element);
             }
             if (added.length || removed.length) this.onMutations(added, removed);
             this.notePageArrival(records);
@@ -462,7 +572,7 @@
       }
     }
 
-    syncStyles(active) {
+    syncStyles(active: boolean) {
       const on = Boolean(active);
       const css = this.win?.RTContentMuteStyles || globalThis.RTContentMuteStyles || '';
       if (on && !css) return;
@@ -471,7 +581,7 @@
       adoptCss(this.doc, STYLE_ID, on ? css : '');
     }
 
-    configure(raw) {
+    configure(raw?: Partial<RTSettings> | Record<string, unknown> | null) {
       if (this.dead) return this.settings;
       const prev = this.settings;
       const next = normalizeSettings(raw || {});
@@ -520,7 +630,7 @@
       if (this.settings.contentMuting) this.scheduleScan();
     }
 
-    onMutations(added, removed) {
+    onMutations(added: Element[] | undefined, removed: Element[] | undefined) {
       if (this.dead || !this.settings.contentMuting) return;
       if (this.peekLeaving && !this.peekLeaving.isConnected) {
         this.peekLeaving = null;
@@ -545,7 +655,7 @@
         return;
       }
       if (!this.compiled.active.length || (!this.surfaceOn() && !this.peekBar)) return;
-      const found = new Set();
+      const found = new Set<Element>();
       for (const root of added || []) {
         // A post or comment, what is inside one that was already here (its text arriving later), or a batch of them.
         const host = root.closest?.(UNITS);
@@ -570,7 +680,7 @@
         return;
       }
       if (this.scanFrame) return;
-      const raf = this.win.requestAnimationFrame || ((fn) => this.win.setTimeout(fn, 16));
+      const raf = this.win.requestAnimationFrame || ((fn: () => void) => this.win.setTimeout(fn, 16));
       this.scanFrame = raf(() => {
         this.scanFrame = 0;
         if (!this.dead && this.settings.contentMuting) this.applyAll();
@@ -608,7 +718,7 @@
       return PostModel?.surfaceOn ? PostModel.surfaceOn(this.settings, 'mute', this.shownSurface) : true;
     }
 
-    applyTo(units) {
+    applyTo(units: Iterable<Element>) {
       this.here = this.surfaceOn();
       const pathname = this.win.location?.pathname || '';
       const where = {
@@ -633,7 +743,7 @@
       if (changed) this.doc.dispatchEvent(new this.win.CustomEvent('rt:mutes-applied', { detail: counts }));
     }
 
-    setHidden(unit, hit) {
+    setHidden(unit: Element, hit: RTMuteHit | null | false | undefined) {
       this.trackMuted(unit, Boolean(hit));
       if (hit) {
         if (this.peekActive) globalThis.RTSmoothScroll?.reveal?.(unit);
@@ -653,7 +763,7 @@
       return true;
     }
 
-    applyPost(card, { ctxSub, profileUser, openPostId }) {
+    applyPost(card: Element, { ctxSub, profileUser, openPostId }: MuteWhere) {
       const meta = extractPostMeta(card, this.settings.muteHidePostBody, profileUser);
       const hit =
         this.here &&
@@ -670,7 +780,7 @@
       return this.setHidden((card.tagName === 'SHREDDIT-POST' && card.closest('article')) || card, hit);
     }
 
-    applyProfileComment(el, { ctxSub, profileUser }) {
+    applyProfileComment(el: Element, { ctxSub, profileUser }: MuteWhere) {
       const hit =
         this.here &&
         Model.matchComment(this.compiled, extractProfileCommentMeta(el, profileUser, ctxSub), {
@@ -680,7 +790,7 @@
       return this.setHidden(el.closest('article') || el, hit);
     }
 
-    applyComment(comment, { ctxSub, permCid }) {
+    applyComment(comment: Element, { ctxSub, permCid }: MuteWhere) {
       const meta =
         this.here &&
         this.compiled.hasCommentRules &&
@@ -698,7 +808,7 @@
       return changed;
     }
 
-    trackMuted(unit, muted) {
+    trackMuted(unit: Element, muted: boolean) {
       if (this.mutedUnits.has(unit) === muted) return false;
       const count = unit.localName === 'shreddit-comment' ? 'mutedCommentCount' : 'mutedPostCount';
       if (muted) this.mutedUnits.add(unit);
@@ -714,14 +824,18 @@
       return { mutedPostCount, mutedCommentCount };
     }
 
-    applyCommentMute(comment, hit, { isTargetPermalink = false } = {}) {
+    applyCommentMute(
+      comment: Element,
+      hit: RTMuteHit,
+      { isTargetPermalink = false }: { isTargetPermalink?: boolean } = {}
+    ) {
       let action = this.settings.muteCommentAction;
       const replies = this.settings.muteCommentReplies;
       // Never silently vanish a directly linked permalink comment; downgrade to 1-tap placeholder.
       if (isTargetPermalink && action === 'hide') action = 'placeholder';
 
       const details = directDetails(comment);
-      const mark = (kind) => {
+      const mark = (kind: string) => {
         if (
           comment.getAttribute('data-rt-muted-comment') === kind &&
           comment.getAttribute('data-rt-muted-reason') === hit.reason
@@ -769,10 +883,10 @@
       return changed;
     }
 
-    ensureCommentPlaceholder(comment, reason) {
+    ensureCommentPlaceholder(comment: Element, reason: string) {
       const slot = ownCommentSlot(comment);
       if (!slot || !slot.parentElement) return;
-      let bar = slot.parentElement.querySelector(':scope > [data-rt-mute-placeholder="true"]');
+      let bar = slot.parentElement.querySelector<HTMLElement>(':scope > [data-rt-mute-placeholder="true"]');
       if (!bar) {
         bar = this.doc.createElement('div');
         bar.className = 'rt-mute-comment-placeholder';
@@ -800,15 +914,15 @@
       if (label && label.textContent !== text) label.textContent = text;
     }
 
-    removeCommentPlaceholder(comment) {
+    removeCommentPlaceholder(comment: Element) {
       const slot = ownCommentSlot(comment);
       slot?.parentElement?.querySelector(':scope > [data-rt-mute-placeholder="true"]')?.remove();
     }
 
-    ensureCommentMetaChip(comment, text) {
+    ensureCommentMetaChip(comment: Element, text: string) {
       const meta = ownCommentMeta(comment);
       if (!meta) return;
-      let chip = meta.querySelector('[data-rt-mute-chip="true"]');
+      let chip = meta.querySelector<HTMLElement>('[data-rt-mute-chip="true"]');
       if (!chip) {
         chip = this.doc.createElement('span');
         chip.className = 'rt-mute-meta-chip';
@@ -818,12 +932,12 @@
       if (chip.textContent !== text) chip.textContent = text;
     }
 
-    removeCommentMetaChip(comment) {
+    removeCommentMetaChip(comment: Element) {
       const meta = ownCommentMeta(comment);
       meta?.querySelector('[data-rt-mute-chip="true"]')?.remove();
     }
 
-    restoreComment(comment) {
+    restoreComment(comment: Element) {
       this.trackMuted(comment, false);
       let changed = false;
       this.applied.delete(comment);
@@ -851,9 +965,9 @@
       return changed;
     }
 
-    handleDetailsToggle(event) {
+    handleDetailsToggle(event: Event) {
       if (this.dead || !this.settings.contentMuting) return;
-      const details = event?.target;
+      const details = event?.target as HTMLDetailsElement | null;
       if (!details || details.tagName !== 'DETAILS' || !details.open) return;
       const comment = details.parentElement;
       if (comment?.tagName === 'SHREDDIT-COMMENT' && this.autoCollapsedComments.has(comment)) {
@@ -865,7 +979,11 @@
       }
     }
 
-    syncOpenPostBanner(postEl, postId, hit) {
+    syncOpenPostBanner(
+      postEl: Element | null | undefined,
+      postId: string,
+      hit: RTMuteHit | null | undefined
+    ) {
       if (!postEl || !hit || !postId) {
         this.openPostBanner?.remove();
         this.openPostBanner = null;
@@ -897,7 +1015,7 @@
       }
     }
 
-    syncPeekBar(count, isPostPage) {
+    syncPeekBar(count: number, isPostPage: boolean) {
       if (!this.settings.muteShowPeek || count <= 0) {
         this.peekBar?.remove();
         this.peekBar = null;
@@ -956,7 +1074,7 @@
       const showBtn = this.peekBar.querySelector('[data-rt-mute-peek-toggle]');
       this.peekBar.dataset.active = this.peekActive ? 'true' : 'false';
       this.peekBar.dataset.phone = phone ? 'true' : 'false';
-      const chip = this.peekBar.querySelector('.rt-mute-peek-chip'),
+      const chip = this.peekBar.querySelector<HTMLElement>('.rt-mute-peek-chip')!,
         inBar = Boolean(phone && unreadBar);
       this.peekBar.dataset.inBar = String(inBar);
       const [chipCount, chipWord] = chip.querySelectorAll('span'),
@@ -985,11 +1103,11 @@
 
     openPeekSheet() {
       const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet,
-        chip = this.peekBar?.querySelector('.rt-mute-peek-chip');
+        chip = this.peekBar?.querySelector<HTMLElement>('.rt-mute-peek-chip');
       if (!Sheet || !chip) return;
       Sheet.open({
         title: chip
-          .getAttribute('aria-label')
+          .getAttribute('aria-label')!
           .replace(/, shown$/, '')
           .replace(/^./, (c) => c.toUpperCase()),
         returnFocus: chip,
@@ -1012,7 +1130,7 @@
       });
     }
 
-    setPeek(active, { rescan = true } = {}) {
+    setPeek(active: boolean, { rescan = true }: { rescan?: boolean } = {}) {
       this.peekActive = Boolean(active);
       this.peekLeaving = null;
       if (this.peekActive) {
@@ -1030,9 +1148,9 @@
 
     // --- Quick Mute from Post ⋯ Menu + 5s Undo Toast ---
 
-    handleMenuOpen(event) {
+    handleMenuOpen(event: Event) {
       if (this.dead || !this.settings.contentMuting) return;
-      const path = event.composedPath?.() || [];
+      const path = (event.composedPath?.() || []) as Element[];
       const menu = path.find((n) => n?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
       if (!menu) return;
       const post =
@@ -1051,7 +1169,7 @@
         const slot = portal.querySelector('[slot="devvit-context-actions"]');
         if (!slot) return;
         // On phones every post shares one sheet: a row left from another post would mute that post's author.
-        for (const item of slot.querySelectorAll('[data-rt-ui="mute-menu-action"]'))
+        for (const item of slot.querySelectorAll<HTMLElement>('[data-rt-ui="mute-menu-action"]'))
           if (item.dataset.rtMutePost !== meta.id) item.remove();
         if (
           portal.querySelector('[data-rt-menu-action="mute"]') ||
@@ -1071,9 +1189,15 @@
     }
 
     // After Reddit's menu closes (during the press it would keep itself open): a list at its ⋯ button, a sheet on phones.
-    openMuteChoices(menu, post, { author, sub }) {
+    openMuteChoices(menu: Element, post: Element, { author, sub }: { author: string; sub: string }) {
       const at = globalThis.RTPostMenuDOM?.panelRect?.(menu);
-      const rows = [];
+      interface ChoiceRow {
+        label: string;
+        name?: string;
+        icon: string;
+        run: () => unknown;
+      }
+      const rows: ChoiceRow[] = [];
       if (author)
         rows.push({
           label: 'u/' + author,
@@ -1092,22 +1216,24 @@
       const F = this.win.RTFeedFilters || globalThis.RTFeedFilters,
         Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
       // The person's and the community's own pictures (from the page, or their hover cards), placeholders until then.
-      const picture = (name) => {
-        const s = F.communityIcon(name, 20);
-        F.loadIcon?.(s);
+      const picture = (name: string) => {
+        const s = F!.communityIcon(name, 20);
+        F!.loadIcon?.(s);
         return s;
       };
-      const lead = (row) =>
+      const lead = (row: ChoiceRow) =>
         row.icon === 'sub' && F?.communityIcon
           ? picture(sub)
           : row.icon === 'user' && F?.communityIcon
             ? picture('u_' + author)
             : F?.svgIcon?.(row.icon === 'user' ? 'profile-fill' : 'filter', 20) || muteIconSvg(this.doc, 20);
       this.win.setTimeout(() => {
-        const button = menu.querySelector('button[aria-expanded="true"]');
+        const button = menu.querySelector('button[aria-expanded="true"]') as HTMLElement | null;
         if (button) button.click();
         else
-          this.doc.querySelector('#post-overflow-menu-bottom-sheet button[aria-label^="Close" i]')?.click();
+          this.doc
+            .querySelector<HTMLElement>('#post-overflow-menu-bottom-sheet button[aria-label^="Close" i]')
+            ?.click();
         if (isPhone(this.win) && Sheet) {
           Sheet.open({
             title: 'Mute',
@@ -1147,7 +1273,7 @@
             li.setAttribute('aria-label', row.name);
             li.title = row.name;
           }
-          const run = (event) => {
+          const run = (event: Event) => {
             event.preventDefault();
             event.stopPropagation();
             this.closeMuteChoices();
@@ -1156,10 +1282,10 @@
           li.addEventListener('click', run);
           li.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') run(e);
-            const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            const step = ({ ArrowDown: 1, ArrowUp: -1 } as Record<string, number>)[e.key];
             if (step) {
               e.preventDefault();
-              const all = [...ul.children];
+              const all = [...ul.children] as HTMLElement[];
               all[(all.indexOf(li) + step + all.length) % all.length].focus({ preventScroll: true });
             }
           });
@@ -1179,14 +1305,14 @@
           list.style.top =
             (box.bottom + 4 + h <= vh - 8 ? box.bottom + 4 : Math.max(8, box.top - h - 4)) + 'px';
         }
-        const outside = (event) => {
+        const outside = (event: Event) => {
           const path = event.composedPath?.() || [];
           if (path.includes(list)) return;
           // ⋯ pressed again: the list closes, and Reddit's menu does not open in its place.
           if (path.includes(menu)) globalThis.RTPostMenuDOM?.swallowPress?.(event, menu);
           this.closeMuteChoices();
         };
-        const keys = (event) => {
+        const keys = (event: KeyboardEvent) => {
           if (event.key === 'Escape') {
             event.preventDefault();
             this.closeMuteChoices();
@@ -1204,7 +1330,7 @@
             this.win.removeEventListener('scroll', gone, { capture: true });
           }
         };
-        ul.firstElementChild?.focus({ preventScroll: true });
+        (ul.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true });
       }, 0);
     }
 
@@ -1216,7 +1342,7 @@
       open.list.remove();
     }
 
-    buildMenuAction(key, labelText, onClick) {
+    buildMenuAction(key: string, labelText: string, onClick: () => void) {
       const li = this.doc.createElement('li');
       li.className = 'relative list-none mt-0';
       li.setAttribute('role', 'presentation');
@@ -1240,7 +1366,7 @@
       lead.append(iconBox, textWrap);
       row.append(lead);
       li.append(row);
-      const run = (event) => {
+      const run = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
         globalThis.RTPostMenuDOM?.closeSubmenu?.(false);
@@ -1253,7 +1379,7 @@
       return li;
     }
 
-    async quickMute(ruleInput) {
+    async quickMute(ruleInput: Partial<RTMuteRule>) {
       const res = await this.send({ action: 'add-rule', rule: ruleInput });
       if (!res?.ok || !res.rule) {
         this.showToast(res?.error || 'That could not be muted. Try again.');
@@ -1266,7 +1392,7 @@
 
     // Text picked on the page, from the right-click menu or the button beside a touch selection. A word or short phrase
     // is muted at once, with Undo and Edit; a longer one opens the manager, since few posts repeat it word for word.
-    muteSelection(text) {
+    muteSelection(text: unknown) {
       if (this.dead || !this.settings.contentMuting || !this.settings.muteSelection) return;
       const rule = Model.ruleFromText(text);
       if (!rule) {
@@ -1289,7 +1415,7 @@
           ? this.win.getSelection?.()
           : null;
       const node = selection && !selection.isCollapsed ? selection.anchorNode : null;
-      const host = node && (node.nodeType === 1 ? node : node.parentElement);
+      const host = node && ((node.nodeType === 1 ? node : node.parentElement) as Element | null);
       const rule =
         host?.closest(UNITS) &&
         !host.closest('[contenteditable="true"], textarea, input, [data-rt-ui^="mute-"]')
@@ -1320,18 +1446,18 @@
         this.selectionButton = btn;
       }
       this.selectionButton.dataset.rtText = String(selection).slice(0, 1000);
-      this.selectionButton.lastElementChild.textContent =
-        'Mute ' + (rule.kind === 'keyword' ? `“${rule.pattern}”` : Model.reasonLabel(rule));
+      this.selectionButton.lastElementChild!.textContent =
+        'Mute ' + (rule.kind === 'keyword' ? `“${rule.pattern}”` : Model.reasonLabel(rule as RTMuteRule));
     }
 
-    watchSelection(on) {
+    watchSelection(on: boolean) {
       if (on === Boolean(this.onSelection)) return;
       if (on) {
         this.onSelection = () => this.onSelectionChange();
         this.doc.addEventListener('selectionchange', this.onSelection);
         return;
       }
-      this.doc.removeEventListener('selectionchange', this.onSelection);
+      this.doc.removeEventListener('selectionchange', this.onSelection!);
       this.onSelection = null;
       clearTimeout(this.selectionTimer);
       this.selectionButton?.remove();
@@ -1339,7 +1465,7 @@
     }
 
     // One message at a time, at the bottom of the window, gone after a few seconds.
-    showToast(text, buttons = []) {
+    showToast(text: string, buttons: [string, string, () => unknown][] = []) {
       this.toast?.remove();
       clearTimeout(this.toastTimer);
       const toast = this.doc.createElement('div');
@@ -1372,22 +1498,24 @@
       }, 6000);
     }
 
-    showUndoToast(rule, { duplicate = false } = {}) {
+    showUndoToast(rule: RTMuteRule, { duplicate = false }: { duplicate?: boolean } = {}) {
       const label =
         rule.kind === 'keyword' && rule.matchMode !== 'regex' ? `“${rule.pattern}”` : Model.reasonLabel(rule);
       this.showToast(
         duplicate ? `${label} is already muted` : `Muted ${label}`,
-        [
-          ['Edit', 'rt-mute-toast-edit', () => this.openMuteManager({ edit: rule.id })],
+        (
           [
-            'Undo',
-            'rt-mute-toast-undo',
-            async () => {
-              const res = await this.send({ action: 'remove-rule', id: rule.id });
-              if (res?.ok && res.store) this.setStore(res.store, { scan: true });
-            }
-          ]
-        ].filter(([name]) => !duplicate || name === 'Edit')
+            ['Edit', 'rt-mute-toast-edit', () => this.openMuteManager({ edit: rule.id })],
+            [
+              'Undo',
+              'rt-mute-toast-undo',
+              async () => {
+                const res = await this.send({ action: 'remove-rule', id: rule.id });
+                if (res?.ok && res.store) this.setStore(res.store, { scan: true });
+              }
+            ]
+          ] as [string, string, () => unknown][]
+        ).filter(([name]) => !duplicate || name === 'Edit')
       );
     }
 
@@ -1405,9 +1533,9 @@
       this.openMuteManager();
     }
 
-    async fetchCommunitySuggestions(query = '', signal) {
+    async fetchCommunitySuggestions(query = '', signal?: AbortSignal): Promise<CommunityEntry[]> {
       const base = collectPageCommunities(this.doc, this.win);
-      const map = new Map(base.map((e) => [e.key.toLowerCase(), e]));
+      const map = new Map<string, CommunityEntry>(base.map((e) => [e.key.toLowerCase(), e]));
       for (const r of this.store.rules || []) {
         if (r.kind === 'subreddit') {
           const k = r.pattern.toLowerCase();
@@ -1427,7 +1555,17 @@
       const cleanQ = String(query || '')
         .trim()
         .replace(/^\/?r\//i, '');
-      const bridgeRead = this.win.RTRaffle?.bridgeRead || globalThis.RTRaffle?.bridgeRead;
+      type RaffleBridge = {
+        bridgeRead?: (
+          request: { action: string; query: string },
+          options: { signal?: AbortSignal; timeout: number }
+        ) => Promise<
+          { entries?: { key?: string; icon?: string; count?: number | string }[] } | null | undefined
+        >;
+      };
+      const bridgeRead =
+        (this.win.RTRaffle as RaffleBridge | undefined)?.bridgeRead ||
+        (globalThis.RTRaffle as RaffleBridge | undefined)?.bridgeRead;
       if (bridgeRead && (cleanQ.length >= 2 || cleanQ === '')) {
         try {
           const remote = await bridgeRead(
@@ -1492,7 +1630,7 @@
     }
 
     // edit: a rule's id, opened ready to change. prefill: the start of a new rule, as {kind, pattern, matchMode}.
-    openMuteManager({ edit = '', prefill = null } = {}) {
+    openMuteManager({ edit = '', prefill = null }: RTContentMuteManagerStart = {}): MuteManager | null {
       if (this.dead) return null;
       this.syncStyles(true);
       if (this.manager?.dialog?.isConnected) {
@@ -1502,11 +1640,14 @@
 
       const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
       const Sheet = this.win.RTFeedSheet || globalThis.RTFeedSheet;
-      const make = (tag, cls, text) => {
+      type Made<K extends string> = K extends keyof HTMLElementTagNameMap
+        ? HTMLElementTagNameMap[K]
+        : HTMLElement;
+      const make = <K extends string>(tag: K, cls?: string, text?: string): Made<K> => {
         const el = tag.includes('-') ? parsedCustomElement(this.doc, tag, cls) : this.doc.createElement(tag);
         if (!tag.includes('-') && cls) el.className = cls;
         if (text != null && text !== '') el.textContent = text;
-        return el;
+        return el as Made<K>;
       };
 
       const dialog = make('dialog', 'rt-raffle-dialog rt-redact-dialog rt-mute-dialog');
@@ -1534,42 +1675,64 @@
       const form = make('form', 'rt-raffle-form');
       form.noValidate = true;
 
-      const draft = {
+      type DraftExpiry = 'keep' | 'never' | '24h' | '7d' | '30d';
+      const draft: {
+        editId: string;
+        kind: RTMuteKind;
+        matchMode: RTMuteMatchMode;
+        scope: RTMuteScope;
+        expiry: DraftExpiry;
+        expiresAt: number;
+        targets: Set<RTMuteTarget>;
+        subreddits: string[];
+        allowlist: string[];
+      } = {
         editId: '',
         kind: 'keyword',
         matchMode: 'word',
         scope: 'everywhere',
         expiry: 'never',
         expiresAt: 0,
-        targets: new Set(['title', 'comment']),
+        targets: new Set<RTMuteTarget>(['title', 'comment']),
         subreddits: [],
         allowlist: [...(this.store.allowlistSubreddits || [])]
       };
 
-      const KINDS = [
+      const KINDS: [RTMuteKind, string, string][] = [
         ['keyword', 'Words', 'text-post'],
         ['user', 'Users', 'profile-fill'],
         ['subreddit', 'Communities', 'community-fill'],
         ['domain', 'Domains', 'link'],
         ['flair', 'Flairs', 'tag']
       ];
-      const KIND_ICON = Object.fromEntries(KINDS.map(([key, , icon]) => [key, icon]));
-      const MODE_LABELS = { word: 'Whole word', contains: 'Contains', regex: 'Safe regex' };
-      const SCOPE_LABELS = {
+      const KIND_ICON = Object.fromEntries(KINDS.map(([key, , icon]) => [key, icon])) as Record<
+        RTMuteKind,
+        string
+      >;
+      const MODE_LABELS: Record<RTMuteMatchMode, string> = {
+        word: 'Whole word',
+        contains: 'Contains',
+        regex: 'Safe regex'
+      };
+      const SCOPE_LABELS: Record<RTMuteScope, string> = {
         everywhere: 'Everywhere',
         onlyOn: 'Only in communities',
         everywhereBut: 'Except in communities'
       };
-      const EXPIRY_LABELS = {
+      const EXPIRY_LABELS: Record<DraftExpiry, string> = {
         keep: 'Keep its end date',
         never: 'Permanent',
         '24h': '24 hours',
         '7d': '7 days',
         '30d': '30 days'
       };
-      const TARGET_LABELS = { title: 'Titles', comment: 'Comments', body: 'Post text' };
+      const TARGET_LABELS: Record<RTMuteTarget, string> = {
+        title: 'Titles',
+        comment: 'Comments',
+        body: 'Post text'
+      };
 
-      const icon = (name, size = 20) => F?.svgIcon?.(name, size) || muteIconSvg(this.doc, size);
+      const icon = (name: string, size = 20) => F?.svgIcon?.(name, size) || muteIconSvg(this.doc, size);
       // A community's own icon, its placeholder until it is known. Loaded only once it is on screen: a list can hold
       // hundreds, and each unknown one is a request to Reddit.
       const seen =
@@ -1577,19 +1740,19 @@
           ? new this.win.IntersectionObserver((entries) => {
               for (const e of entries)
                 if (e.isIntersecting) {
-                  seen.unobserve(e.target);
+                  seen!.unobserve(e.target);
                   F?.loadIcon?.(e.target);
                 }
             })
           : null;
-      const subIcon = (sub, size = 20) => {
+      const subIcon = (sub: string, size = 20) => {
         const span = F?.communityIcon?.(sub, size) || make('span', 'rt-community-icon');
         span.setAttribute('aria-hidden', 'true');
         if (seen) seen.observe(span);
         else F?.loadIcon?.(span);
         return span;
       };
-      const iconButton = (name, label, cls = '') => {
+      const iconButton = (name: keyof typeof GLYPHS, label: string, cls = '') => {
         const btn = make('button', 'rt-mute-icon-btn ' + cls);
         btn.type = 'button';
         btn.title = label;
@@ -1597,7 +1760,7 @@
         btn.append(glyphSvg(this.doc, name, 16));
         return btn;
       };
-      const section = (cls, titleText) => {
+      const section = (cls: string, titleText: string) => {
         const el = make('section', 'rt-mute-section ' + cls);
         const row = make('div', 'rt-mute-section-head');
         const h3 = make('h3', 'rt-mute-section-title', titleText);
@@ -1606,8 +1769,8 @@
         return { el, row, h3 };
       };
 
-      const controls = {};
-      const makeChoiceField = (name, labelText, iconName, initialLabel) => {
+      const controls: MuteManager['controls'] = {};
+      const makeChoiceField = (name: string, labelText: string, iconName: string, initialLabel: string) => {
         const button = make('button', 'rt-redact-control');
         button.type = 'button';
         button.dataset.rtMuteControl = name;
@@ -1615,7 +1778,7 @@
         button.setAttribute('aria-haspopup', 'menu');
         button.setAttribute('aria-expanded', 'false');
         const caption = make('span', 'rt-redact-control-value', initialLabel);
-        const caret = F?.svgIcon ? F.svgIcon('caret-down', 16) : this.doc.createTextNode('▾');
+        const caret = F?.svgIcon ? F.svgIcon('caret-down', 16)! : this.doc.createTextNode('▾');
         button.append(icon(iconName, 20), caption, caret);
         const wrap = make('div', 'rt-raffle-field');
         wrap.append(make('span', 'rt-raffle-label', labelText), button);
@@ -1627,7 +1790,7 @@
       const kindRow = make('div', 'rt-mute-kinds');
       kindRow.setAttribute('role', 'radiogroup');
       kindRow.setAttribute('aria-label', 'What to mute');
-      const kindButtons = new Map();
+      const kindButtons = new Map<RTMuteKind, HTMLButtonElement>();
       for (const [key, text, iconName] of KINDS) {
         const btn = make('button', 'rt-mute-kind');
         btn.type = 'button';
@@ -1646,12 +1809,14 @@
         kindRow.append(btn);
       }
       kindRow.addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        const step = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[
+          e.key
+        ];
         if (!step) return;
         e.preventDefault();
         const keys = KINDS.map((k) => k[0]);
-        const next = kindButtons.get(keys[(keys.indexOf(draft.kind) + step + keys.length) % keys.length]);
-        draft.kind = next.dataset.rtMuteKind;
+        const next = kindButtons.get(keys[(keys.indexOf(draft.kind) + step + keys.length) % keys.length])!;
+        draft.kind = next.dataset.rtMuteKind as RTMuteKind;
         syncDraftUI();
         next.focus({ preventScroll: true });
       });
@@ -1695,13 +1860,13 @@
       optionsBtn.append(
         icon('filter', 16),
         optionsText,
-        F?.svgIcon ? F.svgIcon('caret-down', 16) : this.doc.createTextNode('▾')
+        F?.svgIcon ? F.svgIcon('caret-down', 16)! : this.doc.createTextNode('▾')
       );
       const options = make('div', 'rt-mute-grid');
       options.id = 'rt-mute-options';
       options.hidden = true;
       optionsBtn.setAttribute('aria-controls', options.id);
-      const setOptions = (open) => {
+      const setOptions = (open: boolean | string) => {
         options.hidden = !open;
         optionsBtn.setAttribute('aria-expanded', String(open));
       };
@@ -1720,12 +1885,12 @@
       const targetsWrap = make('div', 'rt-raffle-field rt-mute-full');
       targetsWrap.append(make('span', 'rt-raffle-label', 'Look in'));
       const targetsRow = make('div', 'rt-mute-targets-row');
-      const targetChips = new Map();
+      const targetChips = new Map<RTMuteTarget, HTMLButtonElement>();
       for (const [key, text] of [
         ['title', 'Post titles'],
         ['comment', 'Comments'],
         ['body', 'Post text']
-      ]) {
+      ] as [RTMuteTarget, string][]) {
         const chip = make('button', 'rt-fsheet-chip', text);
         chip.type = 'button';
         chip.addEventListener('click', () => {
@@ -1804,7 +1969,7 @@
         'community-fill',
         'Add communities'
       );
-      allowlistField.querySelector('.rt-raffle-label').remove();
+      allowlistField.querySelector('.rt-raffle-label')!.remove();
       const allowChips = make('div', 'rt-mute-chip-row');
       allowlistField.prepend(allowChips);
       allowPart.el.append(allowlistField);
@@ -1844,7 +2009,7 @@
         popup: null,
         controls,
         historyEntries: null
-      };
+      } as unknown as MuteManager;
       // Rules are not read while muting is off: the list fills in when they arrive.
       mState.sync = () => {
         if (this.manager !== mState) return;
@@ -1855,13 +2020,13 @@
       this.manager = mState;
       const phone = () => Boolean(this.win.matchMedia?.('(max-width: 767.98px)')?.matches);
 
-      const setMsg = (msg, isError = false) => {
+      const setMsg = (msg: string, isError = false) => {
         status.textContent = msg;
         if (isError) status.dataset.error = 'true';
         else delete status.dataset.error;
       };
 
-      const renderChips = (container, list, onRemove) => {
+      const renderChips = (container: Element, list: string[], onRemove: (sub: string) => void) => {
         container.replaceChildren(
           ...list.map((sub) => {
             const chip = make('span', 'rt-mute-sub-chip');
@@ -1917,7 +2082,7 @@
         if (!isSubKind && subsField.parentElement !== options) options.append(subsField);
         entryIcon.replaceChildren(icon(KIND_ICON[draft.kind], 20));
 
-        const subsLabel = subsField.querySelector('.rt-raffle-label');
+        const subsLabel = subsField.querySelector('.rt-raffle-label') as HTMLElement | null;
         if (subsLabel) {
           subsLabel.textContent =
             draft.scope === 'onlyOn' ? 'Only in these communities' : 'Except in these communities';
@@ -1993,14 +2158,14 @@
         syncDraftUI();
       };
 
-      const editRule = (rule) => {
+      const editRule = (rule: RTMuteRule) => {
         draft.editId = rule.id;
         draft.kind = rule.kind;
         draft.matchMode = rule.matchMode || 'word';
         draft.scope = rule.scope || 'everywhere';
         draft.expiresAt = rule.expiresAt > 0 ? rule.expiresAt : 0;
         draft.expiry = draft.expiresAt ? 'keep' : 'never';
-        draft.targets = new Set(rule.targets?.length ? rule.targets : ['title', 'comment']);
+        draft.targets = new Set<RTMuteTarget>(rule.targets?.length ? rule.targets : ['title', 'comment']);
         draft.subreddits = rule.kind === 'subreddit' ? [rule.pattern] : [...(rule.subreddits || [])];
         patternInput.value = rule.kind === 'subreddit' ? '' : rule.pattern;
         unlessInput.value = rule.unless || '';
@@ -2013,12 +2178,12 @@
         if (!phone()) patternInput.focus({ preventScroll: true });
       };
 
-      const timeLeft = (at) => {
+      const timeLeft = (at: number) => {
         const hours = Math.max(1, Math.round((at - Date.now()) / 36e5));
         return hours < 48 ? `${hours}h left` : `${Math.round(hours / 24)} days left`;
       };
 
-      const buildRule = (rule) => {
+      const buildRule = (rule: RTMuteRule) => {
         const li = make('li', 'rt-mute-list-item');
         li.dataset.enabled = String(rule.enabled);
         li.dataset.kind = rule.kind;
@@ -2047,7 +2212,7 @@
           )
         );
         const meta = make('span', 'rt-mute-list-meta');
-        const tag = (text, cls = '') => {
+        const tag = (text: string, cls = '') => {
           if (text) meta.append(make('span', 'rt-mute-tag ' + cls, text));
         };
         if (rule.kind === 'keyword' || rule.kind === 'flair') tag(MODE_LABELS[rule.matchMode]);
@@ -2092,7 +2257,9 @@
           renderRuleList();
           setMsg(`${name} is no longer muted.`);
           const next = rulesList.children[Math.min(at, rulesList.children.length - 1)];
-          (next?.querySelector('.rt-mute-icon-danger') || doneBtn).focus({ preventScroll: true });
+          ((next?.querySelector('.rt-mute-icon-danger') || doneBtn) as HTMLElement).focus({
+            preventScroll: true
+          });
         });
         const toggle = make('input', 'rt-mute-switch');
         toggle.type = 'checkbox';
@@ -2128,9 +2295,9 @@
 
       const renderRuleList = () => {
         const rules = this.store.rules || [];
-        const counts = new Map();
+        const counts = new Map<RTMuteKind, number>();
         for (const r of rules) counts.set(r.kind, (counts.get(r.kind) || 0) + 1);
-        if (view.kind && !counts.has(view.kind)) view.kind = '';
+        if (view.kind && !counts.has(view.kind as RTMuteKind)) view.kind = '';
         syncCount();
         // Filters and search come with a list long enough to need them.
         filterRow.hidden = counts.size < 2 || rules.length < 4;
@@ -2142,7 +2309,13 @@
         if (filterRow.hidden) view.kind = '';
         tools.hidden = filterRow.hidden && findField.hidden;
         filterRow.replaceChildren(
-          ...[['', 'All', ''], ...KINDS.filter(([key]) => counts.has(key))].map(([key, text]) => {
+          ...(
+            [['', 'All', ''], ...KINDS.filter(([key]) => counts.has(key))] as [
+              RTMuteKind | '',
+              string,
+              string
+            ][]
+          ).map(([key, text]) => {
             const btn = make('button', 'rt-mute-filter', text);
             btn.type = 'button';
             btn.append(make('span', 'rt-mute-filter-count', String(key ? counts.get(key) : rules.length)));
@@ -2150,9 +2323,11 @@
             btn.addEventListener('click', () => {
               view.kind = key;
               renderRuleList();
-              filterRow.children[
-                [...filterRow.children].findIndex((b) => b.getAttribute('aria-pressed') === 'true')
-              ]?.focus({ preventScroll: true });
+              (
+                filterRow.children[
+                  [...filterRow.children].findIndex((b) => b.getAttribute('aria-pressed') === 'true')
+                ] as HTMLElement | undefined
+              )?.focus({ preventScroll: true });
             });
             return btn;
           })
@@ -2200,7 +2375,7 @@
             (this.win.matchMedia?.('(max-width: 767.98px)')?.matches || (this.win.innerWidth || 1024) <= 767)
         );
 
-      const openControlMenu = (name) => {
+      const openControlMenu = (name: 'matchMode' | 'scope' | 'expiry' | 'subreddits' | 'allowlist') => {
         if (mState.popup?.name === name) {
           this.closeManagerPopup(true);
           return;
@@ -2213,16 +2388,16 @@
           const map = name === 'matchMode' ? MODE_LABELS : name === 'scope' ? SCOPE_LABELS : EXPIRY_LABELS;
           const current = draft[name];
           const entries = Object.entries(map).filter(([val]) => val !== 'keep' || draft.expiresAt > 0);
-          const pickValue = (val) => {
-            draft[name] = val;
+          const pickValue = (val: string) => {
+            (draft as Record<string, unknown>)[name] = val;
             syncDraftUI();
             this.closeManagerPopup(true);
           };
 
           if (isPhone()) {
             button.setAttribute('aria-expanded', 'true');
-            const sheet = Sheet.open({
-              title: button.getAttribute('aria-label'),
+            const sheet = Sheet!.open({
+              title: button.getAttribute('aria-label')!,
               modal: true,
               returnFocus: button,
               build: (_b, ui) => {
@@ -2242,7 +2417,9 @@
           const menu = make('div', 'rt-redact-popover');
           menu.setAttribute('role', 'menu');
           menu.setAttribute('data-rt-feed-options', '');
-          const ctx = F?.plainContext ? F.plainContext((k) => F.svgIcon(k), { role: 'menuitemradio' }) : null;
+          const ctx = F?.plainContext
+            ? F.plainContext((k) => F.svgIcon!(k)!, { role: 'menuitemradio' })
+            : null;
           for (const [val, lbl] of entries) {
             if (ctx && F?.menuOption) {
               menu.append(
@@ -2270,7 +2447,7 @@
         // Real Reddit Tweaks Community Selector (RTFeedFilters.subredditPanel + RTCommunityIcons + live typeahead!)
         const isAllowlist = name === 'allowlist';
         const getPicked = () => (isAllowlist ? draft.allowlist : draft.subreddits);
-        const setPicked = async (next) => {
+        const setPicked = async (next: string[]) => {
           if (isAllowlist) {
             draft.allowlist = next;
             syncDraftUI();
@@ -2286,9 +2463,9 @@
         menu.setAttribute('role', 'menu');
         menu.setAttribute('data-rt-feed-options', '');
         const ctx = F?.plainContext
-          ? F.plainContext((k) => F.svgIcon(k), { role: 'menuitemcheckbox' })
+          ? F.plainContext((k) => F.svgIcon!(k)!, { role: 'menuitemcheckbox' })
           : null;
-        let remoteEntries = [];
+        let remoteEntries: CommunityEntry[] = [];
         let searching = false;
         const note = make('p', 'rt-redact-suggestion-status text-12 text-neutral-content-weak');
         note.setAttribute('role', 'status');
@@ -2335,13 +2512,13 @@
         panel.input.maxLength = 50;
 
         const syncPanel = () => {
-          const merged = new Map();
+          const merged = new Map<string, CommunityEntry>();
           for (const e of mState.historyEntries || collectPageCommunities(this.doc, this.win)) {
             merged.set(e.key.toLowerCase(), { key: e.key, count: e.count || 0 });
           }
           for (const e of remoteEntries) {
             const k = e.key.toLowerCase();
-            if (merged.has(k)) merged.get(k).matched = true;
+            if (merged.has(k)) merged.get(k)!.matched = true;
             else merged.set(k, { key: e.key, count: 0, matched: true });
           }
           const typed = Model.normalizeSubreddit(panel.input.value);
@@ -2384,7 +2561,7 @@
             if (typed) {
               e.preventDefault();
               e.stopPropagation();
-              const row = panel.list.querySelector(`[data-rt-sub-row="${typed}"]`);
+              const row = panel.list.querySelector(`[data-rt-sub-row="${typed}"]`) as HTMLElement | null;
               if (row) row.click();
               else if (!getPicked().includes(typed)) {
                 setPicked([...getPicked(), typed]);
@@ -2407,8 +2584,8 @@
 
         if (isPhone()) {
           button.setAttribute('aria-expanded', 'true');
-          const sheet = Sheet.open({
-            title: button.getAttribute('aria-label'),
+          const sheet = Sheet!.open({
+            title: button.getAttribute('aria-label')!,
             modal: true,
             returnFocus: button,
             className: 'rt-redact-sheet-tall',
@@ -2433,7 +2610,7 @@
         panel.input.focus({ preventScroll: true });
       };
 
-      const attachDesktopPopover = (name, button, menu) => {
+      const attachDesktopPopover = (name: string, button: HTMLElement, menu: HTMLElement) => {
         const place = () => {
           if (!button.isConnected) {
             this.closeManagerPopup(false);
@@ -2451,11 +2628,11 @@
           menu.style.left = Math.round(left) + 'px';
           menu.style.top = Math.round(top) + 'px';
         };
-        const outside = (event) => {
+        const outside = (event: Event) => {
           const path = event.composedPath?.() || [event.target];
           if (!path.includes(menu) && !path.includes(button)) this.closeManagerPopup(false);
         };
-        const onKey = (event) => {
+        const onKey = (event: KeyboardEvent) => {
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
@@ -2473,7 +2650,9 @@
       };
 
       for (const key of Object.keys(controls)) {
-        controls[key].button.addEventListener('click', () => openControlMenu(key));
+        controls[key].button.addEventListener('click', () =>
+          openControlMenu(key as 'matchMode' | 'scope' | 'expiry' | 'subreddits' | 'allowlist')
+        );
       }
 
       const handleSaveRule = async () => {
@@ -2533,7 +2712,7 @@
         if ((draft.kind === 'keyword' || draft.kind === 'flair') && draft.matchMode === 'regex') {
           const check = Model.validateSafeRegex(rawPattern);
           if (!check.ok) {
-            setMsg(check.error, true);
+            setMsg((check as { error: string }).error, true);
             patternInput.focus();
             return;
           }
@@ -2543,7 +2722,7 @@
           return;
         }
 
-        const rulePayload = {
+        const rulePayload: Partial<RTMuteRule> = {
           ...(draft.editId ? { id: draft.editId } : {}),
           kind: draft.kind,
           pattern: rawPattern,
@@ -2619,7 +2798,7 @@
       syncDraftUI();
       renderRuleList();
       // Where to begin: a rule to change, or the start of a new one.
-      mState.start = ({ edit: id = '', prefill: rule = null } = {}) => {
+      mState.start = ({ edit: id = '', prefill: rule = null }: RTContentMuteManagerStart = {}) => {
         const existing = id ? (this.store.rules || []).find((r) => r.id === id) : null;
         if (existing) editRule(existing);
         else if (rule) {
@@ -2649,7 +2828,7 @@
         dialog.setAttribute('open', '');
       }
       // On phones a focused field opens the keyboard over the sheet before anything has been read.
-      if (isPhone(this.win)) {
+      if ((isPhone as (w?: Window) => boolean)(this.win)) {
         h2.tabIndex = -1;
         h2.focus({ preventScroll: true });
       } else patternInput.focus({ preventScroll: true });
@@ -2657,7 +2836,11 @@
       return mState;
     }
 
-    handleBrokerMessage(message, sender, respond) {
+    handleBrokerMessage(
+      message: Record<string, unknown> | undefined,
+      sender: RTMessageSender | undefined,
+      respond: ((response: unknown) => void) | undefined
+    ) {
       if (this.dead) return;
       const ownId = globalThis.chrome?.runtime?.id;
       if (sender?.id && ownId && sender.id !== ownId) return;
@@ -2672,7 +2855,7 @@
 
       if (message?.scope === 'rt-mutes-page') {
         if (message.action === 'mute-selection') {
-          this.muteSelection(message.text);
+          this.muteSelection(message.text as string);
           return;
         }
         if (message.action === 'open-manager') {
@@ -2694,7 +2877,7 @@
           return true;
         }
         if (message.action === 'community-suggestions') {
-          const toPayload = (list) => {
+          const toPayload = (list: CommunityEntry[]) => {
             const entries = list.slice(0, 40);
             const items = entries.map((e) => ({
               name: e.key,
@@ -2705,7 +2888,7 @@
             }));
             return { ok: true, entries, items };
           };
-          this.fetchCommunitySuggestions(message.query || '').then(
+          this.fetchCommunitySuggestions((message.query as string) || '').then(
             (entries) => respond?.(toPayload(entries)),
             () => respond?.(toPayload(collectPageCommunities(this.doc, this.win)))
           );
@@ -2751,7 +2934,7 @@
 
     // Muted posts take no space either, so a broad rule can leave Reddit's next pager in view and it loads page after
     // page. The same pacer as the feed filters (RTFeedFilters.createPagerPacer) runs while a feed holds a muted post.
-    notePageArrival(records) {
+    notePageArrival(records: MutationRecord[]) {
       const F = this.win.RTFeedFilters || globalThis.RTFeedFilters;
       if (!F?.createPagerPacer || this.dead) return;
       let arrived = false;
@@ -2760,13 +2943,13 @@
         for (const n of r.addedNodes) {
           if (
             n.nodeType !== 1 ||
-            seen.has(n) ||
-            !n.matches('faceplate-batch,faceplate-partial[slot="load-after"]') ||
-            !n.parentElement?.closest('shreddit-feed') ||
-            n.closest('[data-rt-ui]')
+            seen.has(n as Element) ||
+            !(n as Element).matches('faceplate-batch,faceplate-partial[slot="load-after"]') ||
+            !(n as Element).parentElement?.closest('shreddit-feed') ||
+            (n as Element).closest('[data-rt-ui]')
           )
             continue;
-          seen.add(n);
+          seen.add(n as Element);
           if (r.removedNodes.length !== 1) arrived = true;
         }
       if (!arrived) return;
@@ -2788,7 +2971,7 @@
       this.watchSelection(false);
       this.win.removeEventListener('hashchange', this.onHashChange);
       if (globalThis.chrome?.runtime?.onMessage) {
-        chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
+        chrome.runtime.onMessage.removeListener!(this.onRuntimeMessage);
       }
       this.teardownAll();
     }

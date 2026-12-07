@@ -4,17 +4,20 @@
   if (window.top !== window || globalThis.RTPublicBrowser) return;
   const origin = 'https://www.reddit.com',
     maxBytes = 3000000;
-  const itemRefusals = new Map();
-  let frame = null,
-    queue = Promise.resolve(),
+  type PublicError = Error & { status?: number; unsupported?: boolean };
+  type AnonymousFrame = HTMLIFrameElement & { credentialless?: boolean };
+  type AnonymousContext = { window: Window & { credentialless?: boolean }; document: Document };
+  const itemRefusals = new Map<string, number>();
+  let frame: AnonymousFrame | null = null,
+    queue: Promise<unknown> = Promise.resolve(),
     pending = 0,
-    idleTimer = null,
+    idleTimer: ReturnType<typeof setTimeout> | null = null,
     cooldownUntil = 0,
     rateLimited = false,
     verifiedSession = false,
-    activeController = null,
+    activeController: AbortController | null = null,
     revision = 0;
-  const failure = (message = 'Reddit blocked logged-out search (HTTP 403).') => Error(message);
+  const failure = (message = 'Reddit blocked logged-out search (HTTP 403).'): PublicError => Error(message);
   function discard() {
     frame?.remove();
     frame = null;
@@ -23,17 +26,17 @@
   function close() {
     revision++;
     verifiedSession = false;
-    clearTimeout(idleTimer);
+    clearTimeout(idleTimer as unknown as number | undefined);
     activeController?.abort();
     discard();
   }
   function idle() {
-    clearTimeout(idleTimer);
+    clearTimeout(idleTimer as unknown as number | undefined);
     if (!pending) idleTimer = setTimeout(discard, 60000);
   }
   const sorts = ['new', 'hot', 'top'],
     ranges = ['hour', 'day', 'week', 'month', 'year', 'all'];
-  function validate(value) {
+  function validate(value: string | URL): URL {
     const url = new URL(value),
       p = url.searchParams;
     const clean =
@@ -57,10 +60,10 @@
             topApp.hasAttribute?.('logged-in-user-id') ||
             topApp.getAttribute?.('user-logged-in') === 'true'))
     );
-    const allowedUser = (name) =>
+    const allowedUser = (name: string | null) =>
       Boolean(name) &&
-      ((me && name.toLowerCase() === me.username.toLowerCase()) ||
-        (signedInTop && visited && name.toLowerCase() === visited.toLowerCase()));
+      ((me && name!.toLowerCase() === me.username.toLowerCase()) ||
+        (signedInTop && visited && name!.toLowerCase() === visited.toLowerCase()));
     const item = url.pathname.match(
       /^\/svc\/shreddit\/(comment\/t1_[a-z0-9]{1,32}|partial-feed-post\/t3_[a-z0-9]{1,10})$/
     );
@@ -69,8 +72,8 @@
         allowed = isPost ? ['isProfile', 'pvc', 'fvt'] : ['isProfile'];
       const bad =
         p.get('isProfile') !== 'true' ||
-        (p.has('pvc') && !/^Profile[A-Za-z0-9]{0,24}$/.test(p.get('pvc'))) ||
-        (p.has('fvt') && !['cardView', 'compactView'].includes(p.get('fvt'))) ||
+        (p.has('pvc') && !/^Profile[A-Za-z0-9]{0,24}$/.test(p.get('pvc')!)) ||
+        (p.has('fvt') && !['cardView', 'compactView'].includes(p.get('fvt')!)) ||
         [...p.keys()].some((key) => !allowed.includes(key) || p.getAll(key).length !== 1);
       // On a post page, a signed-in reader may check that post and comments shown in its thread: an account
       // that blocked the reader appears there as [deleted], and only its signed-out view tells them apart.
@@ -94,8 +97,8 @@
     const page = url.pathname.match(/^\/user\/([\w-]{1,20})(?:\/(submitted|comments))?\/$/i);
     if (page) {
       const bad =
-        (p.has('sort') && !sorts.includes(p.get('sort'))) ||
-        (p.has('t') && !ranges.includes(p.get('t'))) ||
+        (p.has('sort') && !sorts.includes(p.get('sort')!)) ||
+        (p.has('t') && !ranges.includes(p.get('t')!)) ||
         [...p.keys()].some((key) => !['sort', 't'].includes(key) || p.getAll(key).length !== 1);
       if (!allowedUser(page[1]) || bad) throw failure('Invalid signed-out profile read.');
       return url;
@@ -119,7 +122,7 @@
       if (
         !allowedUser(p.get('name')) ||
         (p.has('sort') && p.get('sort') !== more[2]) ||
-        (p.has('t') && !ranges.includes(p.get('t'))) ||
+        (p.has('t') && !ranges.includes(p.get('t')!)) ||
         url.href.length > 4096 ||
         [...p.keys()].some((key) => !allowed.includes(key) || p.getAll(key).length !== 1) ||
         [...p.values()].some((value) => /[\u0000-\u001f\u007f]/.test(value))
@@ -133,15 +136,17 @@
     if (
       !author ||
       author[1].toLowerCase() !== profile[1].toLowerCase() ||
-      !['posts', 'comments'].includes(p.get('type')) ||
-      !['new', 'hot', 'top', 'relevance', 'comments'].includes(p.get('sort')) ||
+      !['posts', 'comments'].includes(p.get('type')!) ||
+      !['new', 'hot', 'top', 'relevance', 'comments'].includes(p.get('sort')!) ||
       p.get('limit') !== '25'
     )
       throw failure();
     if (
-      (p.has('t') && !ranges.includes(p.get('t'))) ||
+      (p.has('t') && !ranges.includes(p.get('t')!)) ||
       (p.has('cursor') &&
-        (!p.get('cursor') || p.get('cursor').length > 4096 || /[\u0000-\u001f\u007f]/.test(p.get('cursor'))))
+        (!p.get('cursor') ||
+          p.get('cursor')!.length > 4096 ||
+          /[\u0000-\u001f\u007f]/.test(p.get('cursor')!)))
     )
       throw failure();
     for (const key of p.keys())
@@ -165,10 +170,10 @@
       return false;
     }
   }
-  function create() {
+  function create(): AnonymousFrame {
     if (frame?.isConnected) return frame;
     discard();
-    const node = document.createElement('iframe');
+    const node: AnonymousFrame = document.createElement('iframe');
     if (!('credentialless' in node)) throw Object.assign(failure(), { unsupported: true });
     node.credentialless = true;
     // Reddit's automatic JS check submits its own verification form. Keep
@@ -197,10 +202,10 @@
     window.addEventListener('pagehide', close);
     return node;
   }
-  function context(node) {
+  function context(node: AnonymousFrame): AnonymousContext | null {
     try {
-      const w = node.contentWindow,
-        d = node.contentDocument,
+      const w = node.contentWindow as AnonymousContext['window'],
+        d = node.contentDocument!,
         app = d?.querySelector('shreddit-app');
       if (
         node !== frame ||
@@ -224,18 +229,18 @@
       // Desktop markup shows Log In; Reddit's phone markup (mobile user agents) shows Open App in its place.
       return app && d.querySelector('#login-button,#open-app-header-cta') ? { window: w, document: d } : null;
     } catch (error) {
-      if (error.name === 'SecurityError') return null;
+      if ((error as Error).name === 'SecurityError') return null;
       throw error;
     }
   }
-  function ready(node, signal) {
-    return new Promise((resolve, reject) => {
-      let interval, timer;
-      const finish = (error, value) => {
+  function ready(node: AnonymousFrame, signal: AbortSignal): Promise<AnonymousContext> {
+    return new Promise<AnonymousContext>((resolve, reject) => {
+      let interval: ReturnType<typeof setInterval>, timer: ReturnType<typeof setTimeout>;
+      const finish = (error: unknown, value?: AnonymousContext) => {
         clearInterval(interval);
         clearTimeout(timer);
         signal.removeEventListener('abort', cancel);
-        error ? reject(error) : resolve(value);
+        error ? reject(error) : resolve(value!);
       };
       const cancel = () => finish(failure('Post request cancelled.'));
       const check = () => {
@@ -253,7 +258,7 @@
       else check();
     });
   }
-  async function text(response, controller) {
+  async function text(response: Response, controller: AbortController): Promise<string> {
     if (Number(response.headers.get('content-length')) > maxBytes)
       throw failure('Reddit returned an oversized public response.');
     const reader = response.body?.getReader();
@@ -277,7 +282,10 @@
       await reader.cancel().catch(() => {});
     }
   }
-  async function perform(value, { signal, refresh = false } = {}) {
+  async function perform(
+    value: string | URL,
+    { signal, refresh = false }: { signal?: AbortSignal; refresh?: boolean } = {}
+  ): Promise<string> {
     const url = validate(value),
       page = location.href,
       generation = revision,
@@ -295,8 +303,8 @@
       cancel = () => controller.abort();
     activeController = controller;
     signal?.addEventListener('abort', cancel, { once: true });
-    let timer,
-      node,
+    let timer: ReturnType<typeof setTimeout> | undefined,
+      node: AnonymousFrame | undefined,
       responseStatus = 0,
       timedOut = false;
     try {
@@ -318,7 +326,7 @@
       });
       responseStatus = response.status;
       if (response.status === 429) {
-        const hint = response.headers.get('retry-after'),
+        const hint = response.headers.get('retry-after') as string,
           seconds = Number(hint),
           retry = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now();
         cooldownUntil = Date.now() + Math.min(3600000, retry > 0 ? retry : 60000);
@@ -330,7 +338,7 @@
           status: response.status
         });
       if (itemRead && response.status === 403) {
-        if (itemRefusals.size >= 1000) itemRefusals.delete(itemRefusals.keys().next().value);
+        if (itemRefusals.size >= 1000) itemRefusals.delete(itemRefusals.keys().next().value!);
         itemRefusals.set(url.pathname, Date.now() + 600000);
       }
       if (!response.ok || response.redirected || response.url !== url.href)
@@ -360,7 +368,7 @@
       let reusable = false;
       try {
         reusable =
-          !!context(node) &&
+          !!context(node!) &&
           (responseStatus === 429 ||
             responseStatus >= 500 ||
             (hoverRead && responseStatus === 404) ||
@@ -370,7 +378,7 @@
               location.href === page &&
               (!responseStatus || responseStatus === 200)) ||
             timedOut ||
-            error.name === 'TypeError');
+            (error as Error).name === 'TypeError');
       } catch {}
       if (!reusable) {
         verifiedSession = false;
@@ -389,7 +397,10 @@
       if (activeController === controller) activeController = null;
     }
   }
-  function read(value, options = {}) {
+  function read(
+    value: string | URL,
+    options: { signal?: AbortSignal; refresh?: boolean } = {}
+  ): Promise<string> {
     try {
       validate(value);
     } catch (error) {
@@ -397,7 +408,7 @@
     }
     if (pending >= 2) return Promise.reject(failure('Public checks are busy. Try again shortly.'));
     pending++;
-    clearTimeout(idleTimer);
+    clearTimeout(idleTimer as unknown as number | undefined);
     const generation = revision;
     const result = queue.then(() => {
       if (revision !== generation) throw failure('Post request cancelled.');

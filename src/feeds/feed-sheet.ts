@@ -6,7 +6,7 @@
   'use strict';
   if (globalThis.RTFeedSheet) return;
   const SVG = 'http://www.w3.org/2000/svg';
-  const PATHS = {
+  const PATHS: Record<'close' | 'check' | 'next' | 'back', string> = {
     close:
       'm11.273 10 5.363-5.363a.9.9 0 10-1.273-1.273L10 8.727 4.637 3.364a.9.9 0 10-1.273 1.273L8.727 10l-5.363 5.363a.9.9 0 101.274 1.273L10 11.273l5.363 5.363a.897.897 0 001.274 0 .9.9 0 000-1.273L11.275 10h-.002Z',
     check:
@@ -14,13 +14,17 @@
     next: 'M7.4 3.6 6.1 4.9 11.2 10l-5.1 5.1 1.3 1.3 6.4-6.4-6.4-6.4Z',
     back: 'M12.6 3.6 6.2 10l6.4 6.4 1.3-1.3L8.8 10l5.1-5.1-1.3-1.3Z'
   };
-  const make = (tag, cls, text) => {
+  const make = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls?: string,
+    text?: string | null
+  ): HTMLElementTagNameMap[K] => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   };
-  const glyph = (name, size = 20) => {
+  const glyph = (name: keyof typeof PATHS, size = 20) => {
     const s = document.createElementNS(SVG, 'svg');
     s.setAttribute('viewBox', '0 0 20 20');
     s.setAttribute('width', String(size));
@@ -33,10 +37,33 @@
     s.append(p);
     return s;
   };
-  let active = null,
+  interface SheetState {
+    root: HTMLElement;
+    body: HTMLElement;
+    closeFn: (() => void) | null;
+    returnFocus: Element | null;
+    onClose: (() => void) | null;
+    pages: RTFeedSheetPage[];
+    leaving: (() => void)[];
+  }
+  let active: SheetState | null = null,
     seq = 0;
 
-  function open({ title, build, returnFocus = null, onClose = null, modal = false, className = '' }) {
+  function open({
+    title,
+    build,
+    returnFocus = null,
+    onClose = null,
+    modal = false,
+    className = ''
+  }: {
+    title: string;
+    build: RTFeedSheetPage['build'];
+    returnFocus?: Element | null;
+    onClose?: (() => void) | null;
+    modal?: boolean;
+    className?: string;
+  }): RTFeedSheetHandle {
     close();
     const id = 'rt-fsheet-title-' + ++seq,
       root = make(modal ? 'dialog' : 'div', 'rt-fsheet-root'),
@@ -66,8 +93,8 @@
     root.append(scrim, sheet);
     const pages = [{ title, build }],
       openedAt = performance.now();
-    const state = { root, body, closeFn: null, returnFocus, onClose, pages, leaving: [] };
-    const ui = {
+    const state: SheetState = { root, body, closeFn: null, returnFocus, onClose, pages, leaving: [] };
+    const ui: RTFeedSheetUi = {
       // A list row: real link when href is given (Reddit's own navigation), else a button. Optional: an avatar (URL or
       // node) in the lead, a trailing action button (for example sign out), ask-twice (confirm), and an async onSelect
       // whose {ok:false,error} result stays on screen.
@@ -86,8 +113,9 @@
         confirm = false,
         busy = '',
         action = null
-      }) {
-        const el = make(href ? 'a' : 'button', 'rt-fsheet-row');
+      }: RTFeedSheetRowOptions) {
+        const el = make(href ? 'a' : 'button', 'rt-fsheet-row') as HTMLButtonElement &
+          HTMLAnchorElement & { rtDisarm?: ReturnType<typeof setTimeout> };
         if (href) el.href = href;
         else el.type = 'button';
         if (role) el.setAttribute('role', role);
@@ -108,7 +136,7 @@
         el.append(lead);
         const copy = make('span', 'rt-fsheet-copy'),
           sub = make('span', 'rt-fsheet-sub');
-        const say = (value) => {
+        const say = (value: string | Node | null | undefined) => {
           sub.replaceChildren(...(value ? [value] : []));
           sub.hidden = !value;
         };
@@ -119,7 +147,10 @@
         if (selected) tail.append(glyph('check'));
         else if (chevron) tail.append(glyph('next'));
         el.append(tail);
-        const run = async (handler, { ask, working, stay }) => {
+        const run = async (
+          handler: () => unknown,
+          { ask, working, stay }: { ask?: boolean; working?: string; stay?: boolean }
+        ) => {
           if (el.getAttribute('aria-busy') === 'true') return;
           if (ask && !el.dataset.armed) {
             el.dataset.armed = 'true';
@@ -139,14 +170,17 @@
             if (pages.at(-1) === previous) ui.refresh(focus);
           };
           const result = handler();
-          if (!result || typeof result.then !== 'function') {
+          if (!result || typeof (result as Promise<unknown>).then !== 'function') {
             if (!stay) close();
             else refresh();
             return;
           }
           el.setAttribute('aria-busy', 'true');
           if (working) say(working);
-          const value = await result.catch((error) => ({ ok: false, error: error?.message }));
+          const value = (await (result as Promise<unknown>).catch((error: Error | undefined) => ({
+            ok: false,
+            error: error?.message
+          }))) as { ok?: boolean; error?: string; stay?: boolean } | undefined;
           el.removeAttribute('aria-busy');
           if (value?.ok === false) {
             say(value.error || 'Something went wrong. Try again.');
@@ -237,7 +271,7 @@
           if (active !== state) return;
           render(true);
           if (focus)
-            [...body.querySelectorAll('.rt-fsheet-row')]
+            [...body.querySelectorAll<HTMLElement>('.rt-fsheet-row')]
               .find((row) => row.querySelector('.rt-fsheet-label')?.textContent === focus)
               ?.focus({ preventScroll: true });
         }, 0);
@@ -270,14 +304,20 @@
       const top = keepScroll ? body.scrollTop : 0;
       giveBack();
       body.replaceChildren();
-      const page = pages.at(-1);
+      const page = pages.at(-1)!;
       heading.textContent = page.title;
       back.hidden = pages.length < 2;
       sheet.dataset.depth = String(pages.length);
       try {
         page.build(body, ui);
       } catch (error) {
-        body.append(make('p', 'rt-fsheet-error', error?.message || 'Sort & filter is unavailable.'));
+        body.append(
+          make(
+            'p',
+            'rt-fsheet-error',
+            (error as Error | undefined)?.message || 'Sort & filter is unavailable.'
+          )
+        );
       }
       if (!body.lastElementChild) close();
       else body.scrollTop = top;
@@ -300,7 +340,7 @@
         event.preventDefault();
         close();
       });
-    const onKey = (event) => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
@@ -317,13 +357,13 @@
       giveBack();
       document.removeEventListener('keydown', onKey, true);
       media?.removeEventListener?.('change', onMedia);
-      if (modal) root.close?.();
+      if (modal) (root as HTMLDialogElement).close?.();
       root.remove();
     };
     active = state;
     document.body.append(root);
     if (modal) {
-      if (root.showModal) root.showModal();
+      if ((root as HTMLDialogElement).showModal) (root as HTMLDialogElement).showModal();
       else root.setAttribute('open', '');
       root.scrollTop = 0;
     }
@@ -346,10 +386,17 @@
     try {
       state.onClose?.();
     } catch {}
-    if (state.returnFocus?.isConnected) state.returnFocus.focus?.({ preventScroll: true });
+    if (state.returnFocus?.isConnected) (state.returnFocus as HTMLElement).focus?.({ preventScroll: true });
   }
-  function postTypeRows(ui, { selected, onClear, onToggle }) {
-    const filters = globalThis.RTFeedFilters;
+  function postTypeRows(
+    ui: RTFeedSheetUi,
+    {
+      selected,
+      onClear,
+      onToggle
+    }: { selected: string[]; onClear: () => void; onToggle: (type: string) => void }
+  ) {
+    const filters = globalThis.RTFeedFilters!;
     ui.row({
       label: 'All types',
       selected: !selected.length,
