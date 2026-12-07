@@ -145,6 +145,22 @@ type NativeQueueMethods = typeof nativeQueueMethods;
 type RecoveryMethods = typeof recoveryMethods;
 type NativeDecorateMethods = typeof nativeDecorateMethods;
 
+type E = Element;
+type H = HTMLElement;
+
+export interface DiscoveryOptions {
+  reddit?: RedditRead;
+  archive?: ArchiveRead;
+  readSettings?: SettingsRead;
+  observe?: boolean;
+  autoDiscover?: boolean;
+  nativeRenderer?: NativeRenderer | null;
+  timing?: { nativeWaitMs?: number; retryUnitMs?: number; sourceWaitMs?: number };
+  removalCache?: RemovalCacheRequest;
+  removalChecker?: () => RemovalChecker | undefined;
+  viewedHistory?: ViewedHistoryRequest;
+}
+
 export interface Discovery
   extends SettingsArrivalMethods,
     ViewResetMethods,
@@ -183,9 +199,7 @@ export interface Discovery
     SearchUnitMethods,
     NativeQueueMethods,
     RecoveryMethods,
-    NativeDecorateMethods {
-  [key: string]: any;
-}
+    NativeDecorateMethods {}
 
 export class Discovery {
   // Injected collaborators and timing.
@@ -502,16 +516,16 @@ export class Discovery {
     autoDiscover = observe,
     nativeRenderer = null,
     timing = {},
-    removalCache = (message?) => chrome.runtime.sendMessage({ scope: 'rt-removal', ...message }),
+    removalCache = (message) => chrome.runtime.sendMessage({ scope: 'rt-removal', ...message }),
     removalChecker = () => globalThis.RTOwnRemovalInstance?.checker,
-    viewedHistory = (message?) => chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message })
-  } = {}) {
+    viewedHistory = (message) => chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message })
+  }: DiscoveryOptions = {}) {
     this.removalCache = removalCache;
     this.removalChecker = removalChecker;
     this.viewedHistory = viewedHistory;
-    this.nativeWaitMs = (timing as any).nativeWaitMs ?? nativeWaitMs;
-    this.retryUnitMs = (timing as any).retryUnitMs ?? 1000;
-    this.sourceWaitMs = (timing as any).sourceWaitMs ?? sourceWaitMs;
+    this.nativeWaitMs = timing.nativeWaitMs ?? nativeWaitMs;
+    this.retryUnitMs = timing.retryUnitMs ?? 1000;
+    this.sourceWaitMs = timing.sourceWaitMs ?? sourceWaitMs;
     this.runtimeId = globalThis.chrome?.runtime?.id;
     this.navigationLease = crypto.randomUUID();
     this.parked = new Map();
@@ -521,7 +535,7 @@ export class Discovery {
     this.reddit = reddit;
     this.archive = archive;
     this.readSettings = readSettings;
-    this.settings = { postDiscovery: false, archiveDiscovery: false };
+    this.settings = { postDiscovery: false, archiveDiscovery: false } as RTSettings;
     this.settingsRevision = 0;
     this.generation = 0;
     this.controllers = new Set();
@@ -531,7 +545,7 @@ export class Discovery {
     this.syncProfileNotice();
     // The signed-in account is checked again on every route, but the last confirmed one stays in use meanwhile
     // (every list request re-confirms it in the page world), so Back to a parked list doesn't wait or flash.
-    this.onRoute = (event?) => {
+    this.onRoute = (event) => {
       globalThis.RTFeedSheet?.close();
       if (ownListCandidate()) this.ownIdentityChecked = false;
       this.syncProfileNotice();
@@ -550,7 +564,7 @@ export class Discovery {
         this.scan();
       else this.schedule();
     };
-    this.onSettings = (changes?, area?) => {
+    this.onSettings = (changes, area) => {
       if (area === 'local' && changes[env.key])
         this.applySettings(env.M.normalizeSettings(changes[env.key].newValue));
     };
@@ -564,7 +578,7 @@ export class Discovery {
         }
       }
     };
-    this.onFeedClick = (event?) => {
+    this.onFeedClick = (event) => {
       if (
         this.context?.kind !== 'profile' ||
         !this.feed?.isConnected ||
@@ -577,8 +591,8 @@ export class Discovery {
         return;
       const path = event.composedPath?.() || [];
       if (!path.includes(this.feed)) return;
-      let card = null;
-      for (const node of path) {
+      let card: H | null = null;
+      for (const node of path as H[]) {
         if (node?.parentElement === this.feed) {
           card = node;
           break;
@@ -587,16 +601,16 @@ export class Discovery {
       const rect = card && !card.hidden && card !== this.loading ? card.getBoundingClientRect() : null;
       const anchor =
         rect && rect.height > 0
-          ? { node: card, top: rect.top, scrollY: window.scrollY }
+          ? { node: card!, top: rect.top, scrollY: window.scrollY }
           : this.captureFeedViewport();
       this.profileClickScroll = { key: this.context.key, y: window.scrollY, anchor, at: Date.now() };
     };
     if (!observe) document.addEventListener('click', this.onFeedClick, true);
-    this.onOwnSubmit = (event?) => this.submitBlockedSearch(event) || this.submitOwnList(event);
+    this.onOwnSubmit = (event) => this.submitBlockedSearch(event) || this.submitOwnList(event);
     if (!observe) document.addEventListener('submit', this.onOwnSubmit, true);
     this.onOwnFocus = () => this.syncOwnListHeader();
     if (!observe) document.addEventListener('focusin', this.onOwnFocus, true);
-    this.onEmptyProfileSearch = (event?) => {
+    this.onEmptyProfileSearch = (event) => {
       if (this.onOwnSubmit(event)) return;
       if (
         this.orphaned() ||
@@ -615,9 +629,9 @@ export class Discovery {
       )
         return;
       const route = pageRoute(),
-        path = event.composedPath();
+        path = event.composedPath() as E[];
       if (route?.kind !== 'profile' || route.view === 'search') return;
-      const input = path[0],
+      const input = path[0] as HTMLInputElement | HTMLTextAreaElement | undefined,
         form = path.find((node) => node.matches?.('form')),
         host = path.find((node) => node.matches?.('reddit-search-large')),
         field = path.find((node) => node.matches?.('faceplate-search-input[name="q"]'));
@@ -636,7 +650,7 @@ export class Discovery {
         return;
       let scope;
       try {
-        scope = JSON.parse(host.getAttribute('scope'));
+        scope = JSON.parse(host.getAttribute('scope')!);
       } catch {
         return;
       }
@@ -665,7 +679,7 @@ export class Discovery {
     // Changes inside the observed feed are handled by its own observer; only
     // route/page-level changes need a scan.
     if (observe) {
-      this.onDocumentRecords = (records?) => {
+      this.onDocumentRecords = (records) => {
         if (this.orphaned() || this.settingsError || globalThis.RTPostMenuDOM?.onlyMenuChanges(records))
           return;
         this.syncProfileNotice(true);
@@ -701,7 +715,7 @@ export class Discovery {
           this.context?.view === 'search' &&
           this.feed?.isConnected &&
           pageRoute()?.key === this.context.key &&
-          records.some((record) => !this.ownsMutation(record) && !this.feed.contains(record.target))
+          records.some((record) => !this.ownsMutation(record) && !this.feed!.contains(record.target))
         )
           this.suppressSearchPage();
         // Nothing mounted and not a page discovery acts on: unrelated page churn.
@@ -720,7 +734,7 @@ export class Discovery {
       }
       globalThis.chrome?.storage?.onChanged?.addListener(this.onSettings);
     }
-    this.onWorkerSettings = (message?, sender?) => {
+    this.onWorkerSettings = (message, sender) => {
       if (
         message?.scope === 'rt-posts' &&
         message.action === 'settings-changed' &&

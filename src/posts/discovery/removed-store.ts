@@ -167,11 +167,11 @@ export const removedStoreMethods: RemovedStoreMethods = {
       context = this.context;
     if (!state?.localPage || !context?.section) return;
     if (context.list === 'removed')
-      return this.loadRemovedPage(state, context, { replace: !state.localPage.ready });
+      return this.loadRemovedPage(state, context as ProfileRoute, { replace: !state.localPage.ready });
     if (context.list === 'history')
       return state.localPage.ready
         ? this.revealMoreHistory()
-        : this.loadViewedPage(state, context, { replace: true });
+        : this.loadViewedPage(state, context as ProfileRoute, { replace: true });
   },
 
   async loadRemovedPage(

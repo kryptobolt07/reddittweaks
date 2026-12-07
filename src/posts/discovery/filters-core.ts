@@ -2,7 +2,7 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { FEED_TRIGGER, mediaTypes, searchProofs } from './constants';
 import { itemKey, replaceUrl } from './dom-helpers';
-import type { DiscoveryPost, FeedFilterState } from './types';
+import type { DiscoveryPost, FeedFilterState, ProfileRoute } from './types';
 
 export const filtersCoreMethods = {
   // Feed filters: date, post type, subreddit and the archive-backed Old sort. State lives in
@@ -187,9 +187,9 @@ export const filtersCoreMethods = {
         this.rtSearch = location.search;
         const state = this.listState;
         if (state?.localPage && this.context!.list === 'removed')
-          this.loadRemovedPage(state, this.context!, { replace: true });
+          this.loadRemovedPage(state, this.context as ProfileRoute, { replace: true });
         else if (state?.localPage && this.context!.list === 'history')
-          this.loadViewedPage(state, this.context!, { replace: true });
+          this.loadViewedPage(state, this.context as ProfileRoute, { replace: true });
         else this.renderOwnList();
         this.renderFilterChips();
         this.syncFilterMenu();

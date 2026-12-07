@@ -1,7 +1,7 @@
 import { discoveryRoute } from '../discovery-route';
 import { env } from './env';
 import { identityKey } from './constants';
-import type { ProfileRoute } from './types';
+import type { DiscoveryRoute } from './types';
 
 export const rememberIdentity = (name?: string | null) => {
   try {
@@ -22,7 +22,7 @@ export const ownListCandidate = () => {
     : null;
 };
 
-export function parseProfileSearch(context: ProfileRoute) {
+export function parseProfileSearch(context: DiscoveryRoute) {
   const comments = context.type === 'comments',
     fields = comments
       ? ['body', 'subreddit', 'author']
@@ -39,7 +39,7 @@ export function parseProfileSearch(context: ProfileRoute) {
       !context.list &&
       node.type === 'field' &&
       node.field === 'author' &&
-      node.value!.toLowerCase() !== context.username.toLowerCase()
+      node.value!.toLowerCase() !== context.username!.toLowerCase()
     )
       parsed.errors.push(
         'Author is fixed to u/' + context.username + '; another user cannot be searched here'

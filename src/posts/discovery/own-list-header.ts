@@ -4,7 +4,7 @@ import { make } from './dom-helpers';
 import { glyph, redditIcon } from './icons';
 import { listLabel, ownListCandidate, pageRoute, rememberIdentity } from './route-identity';
 import type { NativeIdentity } from '../native-removal';
-import type { ProfileRoute } from './types';
+import type { DiscoveryRoute, ProfileRoute } from './types';
 
 type E = Element;
 type H = HTMLElement;
@@ -304,7 +304,7 @@ export const ownListHeaderMethods = {
     return true;
   },
 
-  navigateProfileSearch(this: Discovery, route: ProfileRoute, q: string | undefined, withList = true) {
+  navigateProfileSearch(this: Discovery, route: DiscoveryRoute, q: string | undefined, withList = true) {
     const params = new URLSearchParams({ q: q! });
     // Removing the list changes that scope only; native and extension filters are independent.
     if (route.view === 'search' && !route.section)
@@ -314,7 +314,7 @@ export const ownListHeaderMethods = {
     if (withList && route.list) params.set('rt_list', route.list);
     if (route.view === 'search' || route.list)
       params.set('type', ['posts', 'comments', 'media'].includes(route.type!) ? route.type! : 'posts');
-    const href = '/user/' + encodeURIComponent(route.username) + '/search/?' + params;
+    const href = '/user/' + encodeURIComponent(route.username!) + '/search/?' + params;
     if (this.blockedProfile && this.navigateBlockedProfile(href)) return;
     const anchor = make('a');
     anchor.href = href;

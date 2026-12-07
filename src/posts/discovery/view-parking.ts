@@ -11,7 +11,7 @@ interface ViewParkingMethods {
   searchParkKey(this: Discovery, context?: Context | null): string;
   hasSearchPark(this: Discovery, context?: DiscoveryRoute | null): boolean;
   parkSearch(this: Discovery, options?: { keepVisible?: boolean }): boolean;
-  restoreSearchPark(this: Discovery, context: ProfileRoute, main: Element): boolean;
+  restoreSearchPark(this: Discovery, context: DiscoveryRoute, main: Element): boolean;
   leaveProfile(this: Discovery, options?: { retainNavigation?: boolean; always?: boolean }): void;
   parkedFor(
     this: Discovery,
@@ -117,7 +117,7 @@ export const viewParkingMethods: ViewParkingMethods = {
     return true;
   },
 
-  restoreSearchPark(this: Discovery, context: ProfileRoute, main: Element) {
+  restoreSearchPark(this: Discovery, context: DiscoveryRoute, main: Element) {
     const key = this.searchParkKey(context),
       park = key && this.searchParks?.get(key);
     if (!park) return false;

@@ -487,7 +487,7 @@ export interface SearchSplit {
   residual: boolean;
 }
 export type SectionFilters = RTListFilterControls;
-export type SettingsRead = () => Promise<Record<string, RTSettings | undefined>>;
+export type SettingsRead = () => Promise<Record<string, RTSettings | null | undefined>>;
 export interface SourceFrontier {
   more?: boolean;
   floor: number;

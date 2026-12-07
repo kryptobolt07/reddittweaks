@@ -1,6 +1,6 @@
 import { watchDocumentChildren } from '../../core/document-observer';
 import type { Discovery } from './controller';
-import type { DiscoveryRoute } from './types';
+import type { DiscoveryRoute, ProfileRoute } from './types';
 import { env } from './env';
 import { make, pageMain } from './dom-helpers';
 import { ownHistoryKey, pageRoute, signedOutReads } from './route-identity';
@@ -86,7 +86,7 @@ export const settingsArrivalMethods: SettingsArrivalMethods = {
         const scroll = this.removedCheckOn('removalCheckOnScroll');
         if (beforeScroll && !scroll) this.stopRemovedRechecks();
         if (!beforeScroll && scroll && state.opened && !state.checking)
-          this.startRemovedRechecks(state, this.context);
+          this.startRemovedRechecks(state, this.context as ProfileRoute);
       }
       if (!signedOut) return;
       // A view kept for Back was loaded under the old choice. The open one reloads only if its own tab is affected.
