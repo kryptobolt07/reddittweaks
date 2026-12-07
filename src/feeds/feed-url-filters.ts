@@ -4,7 +4,7 @@ import { route, scopePath, type FeedScope } from './feed-routes';
 
 export const nsfwParam = 'rt_nsfw';
 
-export function flairName(value: unknown) {
+export function flairName(value: string | null | undefined) {
   const label = String(value || '').trim();
   return label.length <= 100 && !/[\u0000-\u001f]/.test(label) ? label : '';
 }
@@ -58,7 +58,7 @@ export function withNsfw(url: URL, enabled: boolean) {
   return next;
 }
 
-export function withFlair(url: URL, label: unknown) {
+export function withFlair(url: URL, label: string | null | undefined) {
   const next = new URL(url);
   const value = flairName(label);
   const scope = route(next);

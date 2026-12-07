@@ -1,5 +1,5 @@
 import { historyEntry, loadFlairs, navigate, postId, returnInputs } from './helpers';
-import { route, scopeKey } from '../feed-routes';
+import { route, scopeKey, type FeedScope } from '../feed-routes';
 import { installMethods } from '../../core/install-methods';
 import { lifecycleMethods } from './lifecycle';
 import { departureMethods } from './departure';
@@ -10,6 +10,29 @@ import { resultsFilteringMethods } from './results-filtering';
 import { archiveContinuationMethods } from './archive-continuation';
 import { toolbarMethods } from './toolbar';
 import { menusMethods } from './menus';
+import type {
+  ArchiveContinuation,
+  CommunityCount,
+  CommunityState,
+  Departure,
+  ElementSet,
+  FeedCounts,
+  FeedPagination,
+  FeedReloadState,
+  FeedSorts,
+  FeedTally,
+  FeedView,
+  FlairMap,
+  LinkEntry,
+  Leaving,
+  Panel,
+  ParkedMap,
+  Paging,
+  SavedPosition,
+  ScrollReturn,
+  SearchButton,
+  Timer
+} from './types';
 
 type LifecycleMethods = typeof lifecycleMethods;
 type DepartureMethods = typeof departureMethods;
@@ -32,80 +55,80 @@ export interface Controller
     ToolbarMethods,
     MenusMethods {}
 export class Controller {
-  declare navigate: any;
-  declare enabled: any;
-  declare waitingForSettings: any;
-  declare archiveEnabled: any;
-  declare hidden: any;
-  declare detachedHidden: any;
-  declare feedTally: any;
-  declare parked: any;
-  declare parkedCount: any;
-  declare parkMarkers: any;
-  declare releasedCount: any;
-  declare releasedCommunities: any;
-  declare feedReload: any;
-  declare feedOwners: any;
-  declare flairs: any;
-  declare links: any;
-  declare positions: any;
-  declare onRoute: any;
-  declare onHistory: any;
-  declare returnEntry: any;
-  declare returnDeadline: any;
-  declare entryPath: any;
-  declare onEntry: any;
-  declare onNavigate: any;
-  declare onLeaving: any;
-  declare onPostClick: any;
-  declare onReturnInput: any;
-  declare onKeys: any;
-  declare onFocus: any;
-  declare onScroll: any;
-  declare factObserver: any;
-  declare onPageMutations: any;
-  declare phoneLayout: any;
-  declare factFeed: any;
-  declare stopPageObservation: any;
-  declare rootObserver: any;
-  declare queued: any;
-  declare queuedFrame: any;
-  declare revealQueue: any;
-  declare revealFrame: any;
-  declare note: any;
-  declare endNote: any;
-  declare feedPagination: any;
-  declare parkKey: any;
-  declare pagerPacer: any;
-  declare seenPages: any;
-  declare departure: any;
-  declare scrollReturn: any;
-  declare leaving: any;
-  declare awaitingFor: any;
-  declare feedCounts: any;
-  declare toolbar: any;
-  declare options: any;
-  declare chips: any;
-  declare feed: any;
-  declare main: any;
-  declare scope: any;
-  declare feedSorts: any;
-  declare arrivalAgain: any;
-  declare url: any;
-  declare searchButtons: any;
-  declare replacedSorts: any;
-  declare nativeSorts: any;
-  declare feedView: any;
-  declare awaitingOff: any;
-  declare awaitingState: any;
-  declare communityMode: any;
-  declare loadingTimer: any;
-  declare paging: any;
-  declare pausedAt: any;
-  declare archiveCont: any;
-  declare more: any;
-  declare panel: any;
-  declare dead: any;
+  declare navigate: (url: URL) => void;
+  declare enabled: boolean;
+  declare waitingForSettings: boolean;
+  declare archiveEnabled: boolean;
+  declare hidden: ElementSet;
+  declare detachedHidden: ElementSet;
+  declare feedTally: WeakMap<Element, FeedTally>;
+  declare parked: ParkedMap;
+  declare parkedCount: number;
+  declare parkMarkers: WeakSet<Node>;
+  declare releasedCount: number;
+  declare releasedCommunities: Map<string, CommunityCount>;
+  declare feedReload: FeedReloadState | null;
+  declare feedOwners: WeakMap<Element, string>;
+  declare flairs: FlairMap;
+  declare links: Map<Element, LinkEntry>;
+  declare positions: Map<string, SavedPosition>;
+  declare onRoute: () => void;
+  declare onHistory: () => void;
+  declare returnEntry: string | null | undefined;
+  declare returnDeadline: number;
+  declare entryPath: string;
+  declare onEntry: (event: Event) => void;
+  declare onNavigate: (event: Event) => void;
+  declare onLeaving: (event: CustomEvent<{ href?: string }>) => void;
+  declare onPostClick: (event: MouseEvent) => void;
+  declare onReturnInput: () => void;
+  declare onKeys: (event: KeyboardEvent) => void;
+  declare onFocus: (event: Event) => void;
+  declare onScroll: () => void;
+  declare factObserver: MutationObserver;
+  declare onPageMutations: (records: MutationRecord[]) => void;
+  declare phoneLayout: MediaQueryList | undefined;
+  declare factFeed: Element | null | undefined;
+  declare stopPageObservation: (() => void) | undefined;
+  declare rootObserver: MutationObserver | undefined;
+  declare queued: boolean | undefined;
+  declare queuedFrame: boolean | undefined;
+  declare revealQueue: Element[] | null | undefined;
+  declare revealFrame: Timer;
+  declare note: HTMLElement | null;
+  declare endNote: HTMLElement | null;
+  declare feedPagination: FeedPagination | null;
+  declare parkKey: string | undefined;
+  declare pagerPacer: RTFeedPagerPacer | undefined;
+  declare seenPages: WeakSet<Node> | undefined;
+  declare departure: Departure | null | undefined;
+  declare scrollReturn: ScrollReturn | null | undefined;
+  declare leaving: Leaving | null | undefined;
+  declare awaitingFor: string | undefined;
+  declare feedCounts: FeedCounts | null | undefined;
+  declare toolbar: HTMLElement | null;
+  declare options: HTMLButtonElement | null;
+  declare chips: HTMLElement | null;
+  declare feed: Element | null;
+  declare main: HTMLElement | null;
+  declare scope: FeedScope | null;
+  declare feedSorts: FeedSorts | null | undefined;
+  declare arrivalAgain: (() => void) | undefined;
+  declare url: URL | null | undefined;
+  declare searchButtons: Map<string, SearchButton> | undefined;
+  declare replacedSorts: Set<Element> | undefined;
+  declare nativeSorts: Set<Element> | undefined;
+  declare feedView: FeedView | null | undefined;
+  declare awaitingOff: (() => void) | undefined;
+  declare awaitingState: RTUnapprovedState | undefined;
+  declare communityMode: CommunityState['mode'] | undefined;
+  declare loadingTimer: Timer;
+  declare paging: Paging | null | undefined;
+  declare pausedAt: number;
+  declare archiveCont: ArchiveContinuation | null | undefined;
+  declare more: HTMLElement | undefined;
+  declare panel: Panel | null | undefined;
+  declare dead: boolean | undefined;
   constructor({
     navigate: go = navigate,
     enabled = true,
@@ -159,20 +182,20 @@ export class Controller {
     this.onEntry = (event) => {
       const same = location.pathname === this.entryPath;
       this.entryPath = location.pathname;
-      if (event.navigationType === 'traverse') {
+      if ((event as RTNavigationEvent).navigationType === 'traverse') {
         this.onHistory();
         return;
       }
       // Choosing a filter replaces the address on the same page: the open menu stays, the feed just refreshes.
-      if (event.navigationType === 'replace' && same) {
+      if ((event as RTNavigationEvent).navigationType === 'replace' && same) {
         this.schedule();
         return;
       }
       this.onRoute();
     };
     this.onNavigate = (event) => {
-      if (event.navigationType !== 'push') return;
-      const url = new URL(event.destination.url);
+      if ((event as RTNavigationEvent).navigationType !== 'push') return;
+      const url = new URL((event as RTNavigationEvent).destination!.url);
       if (postId(url.pathname)) this.rememberPost(url);
       else this.rememberView(url);
     };
@@ -193,8 +216,9 @@ export class Controller {
         event.shiftKey
       )
         return;
-      const path = event.composedPath();
-      const link = path.find((node) => node.matches?.('a[href]'));
+      // The composed path holds elements, plus the document and window, which lack matches().
+      const path = event.composedPath() as Element[];
+      const link = path.find((node) => node.matches?.('a[href]')) as HTMLAnchorElement | undefined;
       const card = path.find((node) => node.matches?.('shreddit-post'));
       if (!card || !link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
       this.rememberPost(new URL(link.href), card);

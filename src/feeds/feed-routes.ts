@@ -17,7 +17,7 @@ interface SortLink {
 type FeedVerdict = 'match' | 'mismatch' | 'unknown';
 
 export const globalSorts = ['best', 'hot', 'new', 'top', 'rising', 'controversial'];
-export const fold = (value: unknown) => String(value || '').toLowerCase();
+export const fold = (value: string | null | undefined) => String(value || '').toLowerCase();
 
 export function route(url: Pick<URL, 'pathname'> = location): FeedScope | null {
   const home = /^\/(?:(best|hot|new|top|rising|controversial)\/?)?$/i.exec(url.pathname);

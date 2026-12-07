@@ -35,7 +35,7 @@ export const cardCommunity = (card: Element) =>
 
 export const nsfwCard = (card: Element) =>
   ['nsfw', 'is-nsfw', 'over-18'].some(
-    (name) => card.hasAttribute(name) && !/^(?:false|0)$/i.test(card.getAttribute(name))
+    (name) => card.hasAttribute(name) && !/^(?:false|0)$/i.test(card.getAttribute(name)!)
   ) || Boolean(card.querySelector('[slot="ssr-post-content-header"] [icon-name="nsfw-fill-12"]'));
 
 export function externalVideo(unit: Element) {
@@ -47,14 +47,14 @@ export function externalVideo(unit: Element) {
   if (domain && videoHosts.test(domain)) return true;
   for (const link of unit.querySelectorAll('a[href]')) {
     try {
-      if (videoHosts.test(new URL(link.getAttribute('href'), location.href).hostname)) return true;
+      if (videoHosts.test(new URL(link.getAttribute('href')!, location.href).hostname)) return true;
     } catch {}
   }
   return false;
 }
 
 export function mediaType(unit: Element) {
-  const explicit = globalThis.RTFeedFilters.inferType(unit.querySelector('[post-type]') || unit);
+  const explicit = globalThis.RTFeedFilters!.inferType(unit.querySelector('[post-type]') || unit);
   if (explicit === 'video' || explicit === 'gif' || explicit === 'gallery') return explicit;
   if (unit.querySelector('shreddit-gallery-carousel,[data-testid="galleryIcon"],a[href^="/gallery/"]'))
     return 'gallery';
@@ -120,7 +120,7 @@ export function matchesArchivePost(
   if (nsfw && !(post.over18 || post.nsfw)) return false;
   if (flair && fold(post.flair ?? post.link_flair_text ?? '') !== flair) return false;
   if (wanted.size) {
-    const type = globalThis.RTFeedFilters.inferType(post);
+    const type = globalThis.RTFeedFilters!.inferType(post);
     if (
       !wanted.has(type) &&
       !(wanted.has('video') && (type === 'embed' || type === 'link') && isExternalVideoPost(post))

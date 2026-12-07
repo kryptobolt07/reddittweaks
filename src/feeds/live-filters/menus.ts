@@ -1,25 +1,26 @@
 import type { Controller } from './controller';
+import type { OptionsHost, PanelHandle, PanelParts, SearchRow } from './types';
 import { isPhone, make, mediaTypes, menuLabel, searchDates, searchSorts, sortGlyph } from './helpers';
 import { setSearchOption } from '../feed-url-filters';
 import { env } from './env';
 
 export const menusMethods = {
-  openFeedMenu(this: any, anchor: any = this.options): any {
+  openFeedMenu(this: Controller, anchor: HTMLElement = (this as OptionsHost).options!): void {
     const root = make('div', 'rt-inline-menu rt-community-feed-menu');
     root.dataset.rtUi = 'community-filter-menu';
     root.dataset.rtFeedOptions = '';
     root.setAttribute('role', 'menu');
     root.setAttribute('aria-label', menuLabel);
-    const ctx = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), { role: 'menuitem' });
-    const choices = env.filters.plainContext((name) => env.filters.svgIcon(name, 16));
+    const ctx = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, { role: 'menuitem' });
+    const choices = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!);
     let section = '';
-    let menu;
+    let menu: PanelHandle | undefined;
     const back = () => {
       if (!section) return false;
       const previous = section;
       render(previous === 'Time range' ? 'Sort' : '');
       root
-        .querySelector('[aria-label="' + (previous === 'Time range' ? 'Top' : previous) + '"]')
+        .querySelector<HTMLElement>('[aria-label="' + (previous === 'Time range' ? 'Top' : previous) + '"]')
         ?.focus({ preventScroll: true });
       return true;
     };
@@ -27,13 +28,18 @@ export const menusMethods = {
       section = view;
       root.replaceChildren();
       root.toggleAttribute('data-rt-drill', Boolean(view));
-      const entry = (list, label, icon, value) => {
+      const entry = (
+        list: HTMLElement,
+        label: string,
+        icon: Node | string | null,
+        value: string | HTMLElement
+      ) => {
         const row = ctx.row(label, icon);
         row.setAttribute('aria-haspopup', 'menu');
         const trailing = make('span', 'rt-menu-value text-12 text-neutral-content-weak');
         trailing.append(value);
         trailing.dataset.rtMenuValue = '';
-        row.firstElementChild.append(trailing, env.filters.svgIcon('chevron-right', 16));
+        row.firstElementChild!.append(trailing, env.filters.svgIcon('chevron-right', 16)!);
         ctx.activate(row, () => render(label));
         list.append(row);
       };
@@ -42,7 +48,7 @@ export const menusMethods = {
         const list = make('div', 'rt-community-menu-body');
         root.append(header.head, list);
         const { sorting, range } = this.feedSorts || {};
-        const radios = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+        const radios = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
           role: 'menuitemradio'
         });
         for (const choice of (view === 'Sort' ? sorting : range)?.choices || []) {
@@ -56,13 +62,13 @@ export const menusMethods = {
               if (timed) render('Time range');
               else {
                 this.chooseFeedSort(choice);
-                menu.close();
+                menu!.close();
               }
             }
           });
           if (timed) {
             row.setAttribute('aria-haspopup', 'menu');
-            row.firstElementChild.append(env.filters.svgIcon('chevron-right', 16));
+            row.firstElementChild!.append(env.filters.svgIcon('chevron-right', 16)!);
           }
           list.append(row);
         }
@@ -74,7 +80,7 @@ export const menusMethods = {
         const header = env.filters.submenuHeader(view, back);
         const list = make('div', 'rt-community-menu-body');
         root.append(header.head, list);
-        const radios = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+        const radios = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
           role: 'menuitemradio'
         });
         for (const choice of this.feedView?.choices || [])
@@ -85,7 +91,7 @@ export const menusMethods = {
               checked: choice.selected,
               slot: true,
               onSelect: () => {
-                menu.close(false);
+                menu!.close(false);
                 this.chooseView(choice);
               }
             })
@@ -123,7 +129,7 @@ export const menusMethods = {
         const awaiting = this.awaitingOption();
         if (awaiting) {
           list.append(env.filters.sectionLabel('Moderation'));
-          const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+          const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
             role: 'menuitemcheckbox'
           });
           const row = env.filters.menuOption(toggle, {
@@ -135,7 +141,7 @@ export const menusMethods = {
             value: 'awaiting',
             onSelect: () => {
               if (awaiting.disabled) return;
-              menu.close(false);
+              menu!.close(false);
               awaiting.toggle();
             }
           });
@@ -143,7 +149,7 @@ export const menusMethods = {
           // The source goes in the tooltip; only an unavailable option says why, in two words.
           row.title = awaiting.note;
           if (awaiting.disabled)
-            row.firstElementChild.firstElementChild?.append(
+            row.firstElementChild!.firstElementChild?.append(
               make('span', 'rt-awaiting-note text-12 text-neutral-content-weak', 'Needs archive')
             );
           if (awaiting.disabled) {
@@ -162,7 +168,7 @@ export const menusMethods = {
           onBack: back,
           onChoose: (label) => {
             this.applyFlair(label);
-            menu.close();
+            menu!.close();
           }
         });
         root.append(panel.panel);
@@ -187,15 +193,15 @@ export const menusMethods = {
         );
       entry(list, 'Post type', 'text-post', this.typeLabel() || 'All');
       if (this.hasCommunities()) entry(list, 'Community', 'community', this.communitySummary() || 'All');
-      if (!this.scope.global) entry(list, 'Flair', 'tag', this.flairSummary() || 'All');
+      if (!this.scope!.global) entry(list, 'Flair', 'tag', this.flairSummary() || 'All');
       menu?.place();
     };
     render();
     menu = this.openPanel(anchor, root, { back });
-    root.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+    root.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
   },
 
-  openSearchMenu(this: Controller, button, key, title): any {
+  openSearchMenu(this: Controller, button: HTMLButtonElement, key: string, title: string): void {
     if (this.panel?.root.dataset.rtSearchMenu === key) {
       this.panel.close();
       return;
@@ -211,21 +217,21 @@ export const menusMethods = {
     root.dataset.rtSearchMenu = key;
     root.setAttribute('role', phone ? 'dialog' : 'menu');
     root.setAttribute('aria-label', title);
-    let closeButton;
+    let closeButton: HTMLButtonElement | undefined;
     if (phone) {
       root.setAttribute('aria-modal', 'true');
       closeButton = make('button', 'rt-inline-sheet-close');
       closeButton.type = 'button';
       closeButton.setAttribute('aria-label', 'Close');
-      closeButton.append(env.filters.svgIcon('close', 16));
+      closeButton.append(env.filters.svgIcon('close', 16)!);
       const header = make('div', 'rt-inline-sheet-head');
       const heading = make('span');
       heading.append(make('span', '', title));
       header.append(heading);
       root.append(closeButton, header);
     }
-    let flair;
-    let list;
+    let flair: PanelParts | undefined;
+    let list: HTMLElement | undefined;
     if (key === 'flair') {
       flair = this.flairPanel({
         active: this.activeFlair(),
@@ -241,7 +247,7 @@ export const menusMethods = {
       list.setAttribute('aria-label', title);
       root.append(list);
     }
-    const row = ({ label, selected, onSelect, check = false, value, icon = '' }: any) => {
+    const row = ({ label, selected, onSelect, check = false, value, icon = '' }: SearchRow) => {
       const item = make('li', 'relative list-none mt-0');
       item.setAttribute('role', 'presentation');
       const choice = make('div', 'rt-inline-menu-item');
@@ -253,14 +259,14 @@ export const menusMethods = {
       mark.append(
         check
           ? make('span', 'rt-inline-check')
-          : env.filters.svgIcon(selected ? 'radio-button-fill' : 'radio-button', phone ? 20 : 16)
+          : env.filters.svgIcon(selected ? 'radio-button-fill' : 'radio-button', phone ? 20 : 16)!
       );
       const lead = make('span', 'rt-community-search-lead');
       lead.append(mark);
-      if (icon) lead.append(env.filters.svgIcon(icon, 16));
+      if (icon) lead.append(env.filters.svgIcon(icon, 16)!);
       lead.append(make('span', 'rt-inline-menu-label', label));
       choice.append(lead);
-      const choose = (event) => {
+      const choose = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
         onSelect();
@@ -269,7 +275,9 @@ export const menusMethods = {
           button.focus({ preventScroll: true });
         } else {
           renderMedia();
-          list.querySelector('[data-rt-media-type="' + value + '"]')?.focus({ preventScroll: true });
+          list!
+            .querySelector<HTMLElement>('[data-rt-media-type="' + value + '"]')
+            ?.focus({ preventScroll: true });
         }
       };
       choice.addEventListener('click', choose);
@@ -278,7 +286,7 @@ export const menusMethods = {
       });
       if (check) choice.dataset.rtMediaType = value;
       item.append(choice);
-      list.append(item);
+      list!.append(item);
     };
     const renderMedia = () => {
       if (!list) return;
@@ -307,35 +315,35 @@ export const menusMethods = {
     else if (key !== 'flair') {
       const sort = key === 'sort';
       const param = sort ? 'sort' : 't';
-      const selected = this.url.searchParams.get(param) || (sort ? 'relevance' : 'all');
+      const selected = this.url!.searchParams.get(param) || (sort ? 'relevance' : 'all');
       for (const [value, label] of sort ? searchSorts : searchDates) {
         row({
           label,
           selected: selected === value,
-          onSelect: () => this.go(setSearchOption(this.url, param, value))
+          onSelect: () => this.go(setSearchOption(this.url!, param, value))
         });
       }
       if (!sort && this.isMedia())
         root.append(env.filters.sectionLabel('Media dates are handled by Reddit.'));
     }
     const menu = this.openPanel(button, root, { phone });
-    closeButton?.addEventListener('click', () => menu.close());
+    closeButton?.addEventListener('click', () => menu!.close());
     (
-      list?.querySelector('[aria-checked="true"]') ||
-      list?.querySelector('.rt-inline-menu-item') ||
+      list?.querySelector<HTMLElement>('[aria-checked="true"]') ||
+      list?.querySelector<HTMLElement>('.rt-inline-menu-item') ||
       flair?.search ||
       closeButton
     )?.focus({ preventScroll: true });
   },
 
-  buildPhoneFeed(this: Controller, ui): any {
+  buildPhoneFeed(this: Controller, ui: RTFeedSheetUi): void {
     const { sorting, range } = this.feedSorts || {};
     env.filters.appliedRow?.(ui, this.chips);
     const top = sorting?.choices.find((choice) => choice.key === 'top');
     const ranges = () => ({
       title: 'Time range',
-      build: (_body, page) => {
-        for (const choice of range.choices)
+      build: (_body: HTMLElement, page: RTFeedSheetUi) => {
+        for (const choice of range!.choices)
           page.row({
             label: choice.label,
             selected: choice.selected,
@@ -345,8 +353,8 @@ export const menusMethods = {
     });
     const sorts = () => ({
       title: 'Sort by',
-      build: (_body, page) => {
-        for (const choice of sorting.choices) {
+      build: (_body: HTMLElement, page: RTFeedSheetUi) => {
+        for (const choice of sorting!.choices) {
           const timed = choice === top && range;
           page.row({
             label: choice.label,
@@ -368,7 +376,7 @@ export const menusMethods = {
       const current = sorting.choices.find((choice) => choice.selected);
       ui.row({
         label: 'Sort by',
-        icon: current ? sortGlyph(current, 20) : env.filters.svgIcon('sort', 20),
+        icon: current ? sortGlyph(current, 20) : env.filters.svgIcon('sort', 20)!,
         subtitle: [sorting.current, current === top && range?.current].filter(Boolean).join(' · '),
         chevron: true,
         keepOpen: true,
@@ -414,7 +422,7 @@ export const menusMethods = {
               : env.filters.typeIcons[one]
             : 'text-post',
           20
-        );
+        )!;
       })(),
       subtitle: this.typeLabel() || 'All types',
       chevron: true,
@@ -434,7 +442,7 @@ export const menusMethods = {
               page.row({
                 label: 'Awaiting approval',
                 subtitle: awaiting.disabled ? 'Needs archive' : '',
-                icon: env.filters.svgIcon('activity', 20),
+                icon: env.filters.svgIcon('activity', 20)!,
                 selected: awaiting.active,
                 toggle: true,
                 keepOpen: false,
@@ -451,7 +459,7 @@ export const menusMethods = {
     if (this.hasCommunities())
       ui.row({
         label: 'Community',
-        icon: env.filters.svgIcon('community', 20),
+        icon: env.filters.svgIcon('community', 20)!,
         subtitle: this.communitySummary() || 'All communities',
         chevron: true,
         keepOpen: true,
@@ -466,10 +474,10 @@ export const menusMethods = {
           return { stay: true };
         }
       });
-    if (!this.scope.global)
+    if (!this.scope!.global)
       ui.row({
         label: 'Flair',
-        icon: env.filters.svgIcon('tag', 20),
+        icon: env.filters.svgIcon('tag', 20)!,
         subtitle: this.flairSummary() || 'All flairs',
         chevron: true,
         keepOpen: true,
