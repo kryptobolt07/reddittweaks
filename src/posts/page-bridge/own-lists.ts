@@ -6,12 +6,13 @@ import { boundedText } from './listings';
 import { pageKey, parseHtml } from './page-reads';
 import { nativePostRaw, redditAccountScope, redditRateLimited } from './post-reads';
 import { nativeRemovedList } from './removal-reads';
+import type { NativeRawComment, PostRequest } from './types';
 
 // Own-profile list search (S07): read /user/<me>/{saved,upvoted,downvoted,hidden}/ and Reddit's
 // /svc/shreddit/profiles/profile_<list>-more-posts/new/ continuations without legacy .json endpoints.
-export const ownListCursors = new Map();
+export const ownListCursors = new Map<string, string>();
 
-export function ownListScope(username) {
+export function ownListScope(username: string) {
   const key = redditAccountScope() + ':' + username.toLowerCase();
   if (env.ownListOwner !== key) {
     ownListCursors.clear();
@@ -20,25 +21,25 @@ export function ownListScope(username) {
   return key;
 }
 
-export function profilePostTitle(card, postId) {
+export function profilePostTitle(card: Element, postId: string) {
   const pattern = new RegExp('^/(?:r|user)/[\\w-]+/comments/' + postId + '/[^/]*/?$', 'i');
   for (const anchor of card.querySelectorAll('a[href]')) {
-    let pathname;
+    let pathname: string;
     try {
-      pathname = new URL(anchor.getAttribute('href'), location.origin).pathname;
+      pathname = new URL(anchor.getAttribute('href')!, location.origin).pathname;
     } catch {
       continue;
     }
     if (pattern.test(pathname)) {
-      const text = anchor.textContent.trim();
+      const text = anchor.textContent!.trim();
       if (text) return text.slice(0, 300);
     }
   }
   return '';
 }
 
-export function nativeProfileCommentRaw(card) {
-  const own = (selector) =>
+export function nativeProfileCommentRaw(card: Element): NativeRawComment | null {
+  const own = (selector: string) =>
     [...card.querySelectorAll(selector)].find(
       (node) => node.closest('shreddit-profile-comment,shreddit-post') === card
     );
@@ -64,7 +65,7 @@ export function nativeProfileCommentRaw(card) {
     action?.getAttribute('permalink') ||
     overflow?.getAttribute('permalink') ||
     '';
-  let url;
+  let url: URL;
   try {
     url = new URL(href, location.origin);
   } catch {
@@ -83,14 +84,14 @@ export function nativeProfileCommentRaw(card) {
       card.getAttribute('created-timestamp') ||
         overflow?.getAttribute('comment-created-timestamp') ||
         own('faceplate-timeago[ts]')?.getAttribute('ts') ||
-        own('time[datetime]')?.getAttribute('datetime')
+        own('time[datetime]')?.getAttribute('datetime')!
     ) / 1000;
   const content = own(
     '.md,[slot="comment"],[id$="-comment-rtjson-content"],[id$="-post-rtjson-content"],[id$="-rtjson-content"]'
   );
   const paragraphs = [...(content?.querySelectorAll('p') || [])],
     body = paragraphs.length
-      ? paragraphs.map((p) => p.textContent.trim()).join('\n\n')
+      ? paragraphs.map((p) => p.textContent!.trim()).join('\n\n')
       : content?.textContent?.trim() || '';
   const score = Number(card.getAttribute('score') ?? action?.getAttribute('score'));
   return {
@@ -107,7 +108,12 @@ export function nativeProfileCommentRaw(card) {
   };
 }
 
-export function parseOwnListPage(root, list, username, { continuation = false, rawText = '' } = {}) {
+export function parseOwnListPage(
+  root: ParentNode,
+  list: string,
+  username: string,
+  { continuation = false, rawText = '' } = {}
+) {
   if (root.querySelector('form[action*="challenge"],#challenge-form'))
     throw Error('Reddit returned a challenge.');
   const feed = root.querySelector('shreddit-feed') || root;
@@ -139,11 +145,11 @@ export function parseOwnListPage(root, list, username, { continuation = false, r
   // A malformed item is an explicit partial load, never silent exhaustion.
   if (posts.some((post) => !post))
     throw Error('Some ' + list + ' items could not be read. The list search is incomplete.');
-  let after = null;
+  let after: string | null = null;
   for (const partial of feed.querySelectorAll('faceplate-partial[src*="/svc/shreddit/profiles/"]')) {
-    let url;
+    let url: URL;
     try {
-      url = new URL(partial.getAttribute('src'), location.origin);
+      url = new URL(partial.getAttribute('src')!, location.origin);
     } catch {
       throw Error('Reddit’s native profile continuation changed.');
     }
@@ -169,7 +175,7 @@ export function parseOwnListPage(root, list, username, { continuation = false, r
   };
 }
 
-export async function readOwnList(input, signal) {
+export async function readOwnList(input: PostRequest, signal: AbortSignal) {
   ownListContext(input);
   if (
     input.list === 'removed' ||
@@ -234,7 +240,7 @@ export async function readOwnList(input, signal) {
   ) {
     const value = parseOwnListPage(document, input.list, username, { continuation: false });
     if (value.after) {
-      if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value);
+      if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value!);
       ownListCursors.set(value.after, cursorKey);
     }
     return value;
@@ -267,7 +273,7 @@ export async function readOwnList(input, signal) {
   });
   if (value.after && value.after === input.after) throw Error('Reddit repeated the own-list continuation.');
   if (value.after) {
-    if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value);
+    if (ownListCursors.size >= 1000) ownListCursors.delete(ownListCursors.keys().next().value!);
     ownListCursors.set(value.after, cursorKey);
   }
   return value;

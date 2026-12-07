@@ -26,7 +26,7 @@ export function bridgeRead(
       document.removeEventListener('rt-post-response', receive);
       signal?.removeEventListener('abort', cancel);
       if (error) reject(error);
-      else resolve(result);
+      else resolve(result!);
     }
     function cancel() {
       send({ channel, id, action: 'cancel' });

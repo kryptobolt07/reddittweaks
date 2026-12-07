@@ -85,7 +85,7 @@ import { env } from './page-bridge/env';
           (entries) => {
             const on = smoothFeed();
             for (const entry of entries) {
-              const node: any = entry.target,
+              const node = entry.target as HTMLElement,
                 height = Math.round(entry.boundingClientRect?.height || 0);
               if (!skipObserved.has(node) || node.parentElement !== env.observedFeed) continue;
               if (!on || entry.isIntersecting) {

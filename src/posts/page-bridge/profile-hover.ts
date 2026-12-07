@@ -5,11 +5,12 @@ import { boundedText } from './listings';
 import { publicBrowserSupported } from './native-reads';
 import { pageKey, parseHtml, publicBrowserRead, route } from './page-reads';
 import { hoverChatId } from './raffle-chat';
+import type { AvatarReadEntry, BlockedHoverResult, BridgeError, PostRequest } from './types';
 
 // Comment headshot of an archived comment's original author, from native
 // markup or the signed-out-safe user hover card. Only an HTTPS
 // URL on Reddit's image hosts leaves the page world; cache it per username.
-export const avatarReads = new Map();
+export const avatarReads = new Map<string, AvatarReadEntry>();
 
 export const avatarHosts = new Set([
   'styles.redditmedia.com',
@@ -21,9 +22,9 @@ export const avatarHosts = new Set([
 
 // The hover card offers a custom avatar as the full-body Snoovatar; Reddit's
 // comments use its headshot, published next to it as <id>-headshot.png.
-export const headshotOf = (value) => {
+export const headshotOf = (value: string | null | undefined) => {
   try {
-    const url = new URL(value);
+    const url = new URL(value as string);
     if (
       url.hostname === 'i.redd.it' &&
       /^\/snoovatar\/avatars\/[0-9a-z-]+\.png$/i.test(url.pathname) &&
@@ -37,9 +38,9 @@ export const headshotOf = (value) => {
   return value;
 };
 
-export const safeAvatar = (value) => {
+export const safeAvatar = (value: string | null | undefined) => {
   try {
-    const url = new URL(value);
+    const url = new URL(value as string);
     return url.protocol === 'https:' &&
       !url.username &&
       !url.password &&
@@ -52,7 +53,7 @@ export const safeAvatar = (value) => {
   }
 };
 
-export const safeBanner = (value) => {
+export const safeBanner = (value: string | null | undefined) => {
   try {
     const url = new URL(String(value || '').replace(/&amp;/gi, '&'));
     return url.protocol === 'https:' &&
@@ -68,7 +69,7 @@ export const safeBanner = (value) => {
   }
 };
 
-export function extractHoverAvatar(root) {
+export function extractHoverAvatar(root: ParentNode | null | undefined) {
   if (!root) return '';
   const headshot = [...root.querySelectorAll('[avatar] image[href],[avatar] img[src]')];
   const pool = headshot.length
@@ -87,7 +88,7 @@ export function extractHoverAvatar(root) {
   return '';
 }
 
-export async function userAvatar(input, signal) {
+export async function userAvatar(input: PostRequest, signal?: AbortSignal) {
   if (!env.M.validateUsername(input.username)) throw Error('Invalid username.');
   const anonymous = input.anonymous === true,
     name = input.username.toLowerCase(),
@@ -108,7 +109,7 @@ export async function userAvatar(input, signal) {
         if (url) return { avatar: url };
       }
     }
-  if (cached?.expires > now) return { avatar: cached.url };
+  if (cached?.expires! > now) return { avatar: cached!.url };
   if (anonymous && !publicBrowserSupported()) return { avatar: '' };
   if (!anonymous && now < env.cooldown) return { deferred: true, retryAfterMs: env.cooldown - now };
   if (env.active >= 2) return { deferred: true, retryAfterMs: 250 };
@@ -173,7 +174,7 @@ export async function userAvatar(input, signal) {
         }
       }
     }
-    if (avatarReads.size >= 200) avatarReads.delete(avatarReads.keys().next().value);
+    if (avatarReads.size >= 200) avatarReads.delete(avatarReads.keys().next().value!);
     avatarReads.set(cacheKey, { url, expires: Date.now() + (ok ? 1800000 : 60000) });
     return { avatar: url };
   } finally {
@@ -184,14 +185,14 @@ export async function userAvatar(input, signal) {
 }
 
 // Blocked-by-user signed-out probe and profile reader (all reads strictly through RTPublicBrowser).
-export function visibleText(root) {
+export function visibleText(root: ParentNode | null | undefined) {
   if (!root) return '';
-  const clone = root.cloneNode(true);
+  const clone = root.cloneNode(true) as Element;
   for (const el of clone.querySelectorAll('script,style,noscript,template')) el.remove();
   return (clone.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
-export function parseCompactCount(value) {
+export function parseCompactCount(value: string | number | null | undefined) {
   if (typeof value === 'number') return Number.isFinite(value) ? Math.round(value) : null;
   const raw = String(value ?? '')
     .replace(/,/g, '')
@@ -199,16 +200,16 @@ export function parseCompactCount(value) {
   const m = raw.match(/^(-?\d+(?:\.\d+)?)\s*([kmb])?$/i);
   if (!m) return null;
   const base = Number(m[1]),
-    mult = { k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1;
+    mult = ({ k: 1e3, m: 1e6, b: 1e9 } as Record<string, number>)[(m[2] || '').toLowerCase()] || 1;
   return Number.isFinite(base) ? Math.round(base * mult) : null;
 }
 
-export function extractKarmaStats(root) {
-  let postKarma = null,
-    commentKarma = null,
-    karma = null;
+export function extractKarmaStats(root: ParentNode | null | undefined) {
+  let postKarma: number | null = null,
+    commentKarma: number | null = null,
+    karma: number | null = null;
   if (!root) return { postKarma, commentKarma, karma };
-  const readCount = (el) => {
+  const readCount = (el: Element | null | undefined) => {
     if (!el) return null;
     const num =
       el.getAttribute?.('number') ?? el.querySelector?.('faceplate-number[number]')?.getAttribute('number');
@@ -251,7 +252,7 @@ export function extractKarmaStats(root) {
   return { postKarma, commentKarma, karma };
 }
 
-export function extractCakeDay(root) {
+export function extractCakeDay(root: ParentNode | null | undefined) {
   if (!root) return '';
   const dateRe =
     /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},\s+\d{4}\b/i;
@@ -260,7 +261,7 @@ export function extractCakeDay(root) {
   );
   if (time) {
     const text = (time.textContent || '').replace(/\s+/g, ' ').trim();
-    if (dateRe.test(text)) return text.match(dateRe)[0];
+    if (dateRe.test(text)) return text.match(dateRe)![0];
     const parsed = Date.parse(time.getAttribute('datetime') || '');
     if (Number.isFinite(parsed))
       return new Date(parsed).toLocaleDateString('en-US', {
@@ -275,7 +276,11 @@ export function extractCakeDay(root) {
   return match ? match[0] : '';
 }
 
-export function parseBlockedHoverCard(html, expectedUsername, { raffle = false } = {}) {
+export function parseBlockedHoverCard(
+  html: string,
+  expectedUsername: string,
+  { raffle = false } = {}
+): BlockedHoverResult {
   const doc = parseHtml(html);
   const card = doc.querySelector('[data-testid="user-hover-card"]');
   if (!card) {
@@ -290,7 +295,7 @@ export function parseBlockedHoverCard(html, expectedUsername, { raffle = false }
     return { blocked: false, reason: 'not-found' };
   }
   // Status wording only: a display name such as "[deleted]" or "Deleted User" must not decide it.
-  const statusCard: any = card.cloneNode(true);
+  const statusCard = card.cloneNode(true) as Element;
   for (const node of statusCard.querySelectorAll(
     'a[href*="/user/"],h1,h2,h3,[data-testid*="name" i],[slot*="name" i],faceplate-tracker[noun*="name" i]'
   ))
@@ -346,7 +351,7 @@ export function parseBlockedHoverCard(html, expectedUsername, { raffle = false }
   };
 }
 
-export function blockedContext(input) {
+export function blockedContext(input: PostRequest) {
   const context = route();
   if (
     location.protocol !== 'https:' ||
@@ -356,12 +361,12 @@ export function blockedContext(input) {
     context.username.toLowerCase() !== input.username.toLowerCase()
   )
     throw Error('Open the matching Reddit profile.');
-  if (['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined))
+  if (['url', 'origin', 'method', 'headers'].some((key) => input[key as keyof PostRequest] !== undefined))
     throw Error('Invalid blocked profile request.');
   return context;
 }
 
-export async function blockedProbe(input, signal) {
+export async function blockedProbe(input: PostRequest, signal?: AbortSignal) {
   blockedContext(input);
   const path = pageKey();
   if (!publicBrowserSupported()) return { blocked: false, reason: 'unsupported' };
@@ -369,7 +374,7 @@ export async function blockedProbe(input, signal) {
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const url = new URL(
       '/svc/shreddit/user-hover-card/' + encodeURIComponent(input.username),
@@ -377,7 +382,7 @@ export async function blockedProbe(input, signal) {
     );
     const html = await Promise.race([
       publicBrowserRead(url.href, controller.signal, input.refresh === true),
-      new Promise((_, reject) => {
+      new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(Error('Blocked profile probe timed out.'));
@@ -390,8 +395,8 @@ export async function blockedProbe(input, signal) {
   } catch (error) {
     if (signal?.aborted) throw Error('Post request cancelled.');
     if (pageKey() !== path) throw Error('Page changed. Try again.');
-    if (error?.unsupported) return { blocked: false, reason: 'unsupported' };
-    if (error?.status === 404) return { blocked: false, reason: 'not-found' };
+    if ((error as BridgeError)?.unsupported) return { blocked: false, reason: 'unsupported' };
+    if ((error as BridgeError)?.status === 404) return { blocked: false, reason: 'not-found' };
     return { blocked: false, reason: 'unavailable' };
   } finally {
     clearTimeout(timer);
@@ -399,7 +404,7 @@ export async function blockedProbe(input, signal) {
   }
 }
 
-export function parseBlockedProfileMetadata(doc, username) {
+export function parseBlockedProfileMetadata(doc: Document, username: string) {
   const main = doc.querySelector('main'),
     sidebar = doc.querySelector('aside#right-sidebar-container,aside[aria-label*="profile" i]') || null;
   const gated =

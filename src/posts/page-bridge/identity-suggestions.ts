@@ -4,10 +4,11 @@ import { env } from './env';
 import { boundedText } from './listings';
 import { parseHtml, route } from './page-reads';
 import { nativePostRaw, redditRateLimited } from './post-reads';
+import type { CommunitySuggestion, CommunitySuggestionResult, PostRequest } from './types';
 
 export const ownLists = new Set(['saved', 'history', 'hidden', 'upvoted', 'downvoted', 'removed']);
 
-export function ownListContext(input) {
+export function ownListContext(input: PostRequest) {
   const context = route();
   if (
     location.protocol !== 'https:' ||
@@ -18,7 +19,7 @@ export function ownListContext(input) {
   )
     throw Error('Open your own Reddit profile to search your lists.');
   // Callers supply structured names/cursors, never a URL, method or headers.
-  if (['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined))
+  if ((['url', 'origin', 'method', 'headers'] as const).some((key) => input[key] !== undefined))
     throw Error('Invalid own-list request.');
   return context;
 }
@@ -27,9 +28,9 @@ export function ownListContext(input) {
 // the page's own markup, else where Reddit redirects /user/me/. Shreddit's Identity operation returns the account ID and
 // a display name but not the username (measured 2026-12-06), so it cannot name the account. A redirect answer is kept
 // per logged-in account ID for this page (at most 4 IDs).
-export const identityNames = new Map();
+export const identityNames = new Map<string, string>();
 
-export async function shredditIdentity(signal) {
+export async function shredditIdentity(signal: AbortSignal) {
   const ownerNow = () => {
       const app = document.querySelector('shreddit-app');
       if (!app) return '';
@@ -41,7 +42,7 @@ export async function shredditIdentity(signal) {
   if (owner === null || (owner && !/^t2_[a-z0-9]{1,13}$/.test(owner))) return null;
   const native = globalThis.RTNativeRemoval?.identity(document);
   if (native) return { username: native.username, owner: native.owner };
-  if (owner && identityNames.has(owner)) return { username: identityNames.get(owner), owner };
+  if (owner && identityNames.has(owner)) return { username: identityNames.get(owner)!, owner };
   if (Date.now() < env.cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
   // One HTML request: Reddit redirects /user/me/ to the signed-in profile. The body is never read.
   const me = await fetch(new URL('/user/me/', location.origin).href, {
@@ -56,34 +57,34 @@ export async function shredditIdentity(signal) {
   } catch {}
   if (redditRateLimited(me)) throw Error('Reddit rate limit reached. Try again later.');
   if (signal.aborted) throw Error('Post request cancelled.');
-  let url;
+  let url: URL;
   try {
     url = new URL(me.url);
   } catch {
     return null;
   }
   const name = /^\/user\/([\w-]{1,20})\/?$/.exec(url.pathname)?.[1];
-  if (!me.ok || url.origin !== location.origin || !env.M.validateUsername(name) || /^me$/i.test(name))
+  if (!me.ok || url.origin !== location.origin || !env.M.validateUsername(name) || /^me$/i.test(name!))
     return null;
   // The account must not have changed while Reddit answered.
   if (ownerNow() !== owner) return null;
   if (owner) {
     identityNames.delete(owner);
-    identityNames.set(owner, name);
-    if (identityNames.size > 4) identityNames.delete(identityNames.keys().next().value);
+    identityNames.set(owner, name!);
+    if (identityNames.size > 4) identityNames.delete(identityNames.keys().next().value!);
   }
-  return { username: name, owner };
+  return { username: name!, owner };
 }
 
-export async function signedInUsername(signal) {
+export async function signedInUsername(signal: AbortSignal) {
   const identity = await shredditIdentity(signal);
   if (!identity) throw Error('Sign in to Reddit to search your lists.');
   return identity.username;
 }
 
-export const communitySuggestions = new Map();
+export const communitySuggestions = new Map<string, { expires: number; value: CommunitySuggestionResult }>();
 
-export function safeSuggestionIcon(raw) {
+export function safeSuggestionIcon(raw: unknown) {
   if (typeof raw !== 'string' || !raw) return '';
   try {
     const u = new URL(raw, location.origin);
@@ -96,12 +97,12 @@ export function safeSuggestionIcon(raw) {
   return '';
 }
 
-export async function readCommunitySuggestions(input, signal) {
+export async function readCommunitySuggestions(input: PostRequest, signal: AbortSignal) {
   if (
     typeof input.query !== 'string' ||
     input.query.length > 50 ||
     /[\u0000-\u001f\u007f]/.test(input.query) ||
-    ['url', 'origin', 'headers', 'method'].some((k) => input[k] !== undefined)
+    (['url', 'origin', 'headers', 'method'] as const).some((k) => input[k] !== undefined)
   )
     throw Error('Invalid community search.');
   const query = input.query.trim().replace(/^\/?r\//i, '');
@@ -110,7 +111,7 @@ export async function readCommunitySuggestions(input, signal) {
     : await signedInUsername(signal);
   const key = (username || 'anon').toLowerCase() + '|' + query.toLowerCase();
   const cached = communitySuggestions.get(key);
-  if (cached?.expires > Date.now()) return cached.value;
+  if ((cached?.expires as number) > Date.now()) return cached!.value;
   let doc = document;
   const own =
     Boolean(username) &&
@@ -146,20 +147,20 @@ export async function readCommunitySuggestions(input, signal) {
       return { username, entries: [], source: 'native-profile', unavailable: true };
     }
   }
-  const counts = new Map(),
-    add = (name, icon = '') => {
+  const counts = new Map<string, CommunitySuggestion>(),
+    add = (name: string | undefined, icon = '') => {
       if (!/^[A-Za-z0-9_]{2,21}$/.test(name || '') && !/^u_[A-Za-z0-9_-]{3,20}$/.test(name || '')) return;
-      const k = name.toLowerCase(),
+      const k = name!.toLowerCase(),
         old = counts.get(k);
       if (old) {
         old.count++;
         if (icon && !old.icon) old.icon = icon;
-      } else counts.set(k, { key: name, count: query ? 0 : 1, ...(icon ? { icon } : {}) });
+      } else counts.set(k, { key: name!, count: query ? 0 : 1, ...(icon ? { icon } : {}) });
     };
   if (query) {
     for (const anchor of doc.querySelectorAll('a[href]')) {
       try {
-        const url = new URL(anchor.getAttribute('href'), location.origin),
+        const url = new URL(anchor.getAttribute('href')!, location.origin),
           name = url.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/$/)?.[1];
         if (url.origin === location.origin && name && !counts.has(name.toLowerCase())) {
           const img =
@@ -195,12 +196,12 @@ export async function readCommunitySuggestions(input, signal) {
     entries: [...counts.values()].slice(0, 100),
     source: query ? 'reddit-search' : 'native-profile'
   };
-  if (communitySuggestions.size >= 50) communitySuggestions.delete(communitySuggestions.keys().next().value);
+  if (communitySuggestions.size >= 50) communitySuggestions.delete(communitySuggestions.keys().next().value!);
   communitySuggestions.set(key, { expires: Date.now() + 300000, value });
   return value;
 }
 
-export function historyListing(text) {
+export function historyListing(text: string) {
   const doc = parseHtml(text),
     cards = [...doc.querySelectorAll('main shreddit-post[id]')];
   if (
@@ -208,8 +209,8 @@ export function historyListing(text) {
     (!cards.length && !doc.querySelector('main #empty-feed-content,main [data-testid="empty-state"]'))
   )
     throw Error('Reddit’s History format changed or History could not be loaded.');
-  const posts = [],
-    seen = new Set();
+  const posts: Array<RTNormalizedPost | RTNormalizedComment> = [],
+    seen = new Set<string>();
   for (const card of cards) {
     const post = env.M.normalizePost(nativePostRaw(card));
     if (!post) throw Error('Reddit’s History format changed. Some recently viewed posts could not be read.');

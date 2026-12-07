@@ -10,7 +10,7 @@ export function searchCursor(
 ) {
   for (const part of doc.querySelectorAll('faceplate-partial[loading="lazy"][src]'))
     try {
-      const url = new URL(part.getAttribute('src'), location.origin),
+      const url = new URL(part.getAttribute('src')!, location.origin),
         cursor = url.searchParams.get('cursor');
       if (
         url.origin === location.origin &&
@@ -43,13 +43,22 @@ export function postPageCursor(
         JSON.stringify({ cursor, transport, username: username.toLowerCase(), sort, range, q })
     : null;
 }
+export interface PostPageCursorData {
+  cursor: string;
+  transport: 'shreddit';
+  username: string;
+  sort: string;
+  range: string;
+  q?: string;
+}
+
 export function readPostCursor(
   value: unknown,
   username: string,
   sort: string,
   range: string,
   q = authorQuery(username)
-) {
+): PostPageCursorData | null {
   if (value == null) return null;
   try {
     if (typeof value !== 'string' || value.length > 8192 || !value.startsWith('rt-post-search:'))
@@ -92,7 +101,7 @@ export function readCommentCursor(
   sort: string,
   range: string,
   q = authorQuery(username)
-) {
+): string | null {
   if (value == null) return null;
   try {
     if (typeof value !== 'string' || value.length > 8192 || !value.startsWith('rt-comment-search:'))

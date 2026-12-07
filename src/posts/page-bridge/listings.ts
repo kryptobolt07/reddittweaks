@@ -3,8 +3,9 @@
 import { authorQuery, commentPageCursor, postPageCursor, searchCursor } from '../search-cursor';
 import { env } from './env';
 import { parseHtml } from './page-reads';
+import type { ListingOptions } from './types';
 
-export async function boundedText(response, max = 2500000) {
+export async function boundedText(response: Response, max = 2500000) {
   if (Number(response.headers.get('content-length')) > max) throw Error('Reddit response is too large.');
   let text = '';
   if (response.body?.getReader) {
@@ -32,13 +33,13 @@ export async function boundedText(response, max = 2500000) {
 }
 
 export function postListing(
-  text,
-  username,
-  { sort = 'new', range = 'all', q = authorQuery(username), search = false }: any = {}
+  text: string,
+  username: string,
+  { sort = 'new', range = 'all', q = authorQuery(username), search = false }: ListingOptions = {}
 ) {
   const doc = parseHtml(text),
-    posts = [],
-    seen = new Set();
+    posts: Array<RTNormalizedPost | RTNormalizedComment> = [],
+    seen = new Set<string>();
   // Crossposts have no search-sdui-post test ID. Their outer view tracker is
   // the result; embedded original-post trackers must not become extra hits.
   const cards = doc.querySelectorAll('search-telemetry-tracker[view-events="search/view/post"]');
@@ -46,7 +47,7 @@ export function postListing(
   if (cards.length > 100) throw Error('Reddit returned an unexpected post listing.');
   for (const tracker of cards) {
     try {
-      const context = JSON.parse(tracker.getAttribute('data-faceplate-tracking-context')),
+      const context = JSON.parse(tracker.getAttribute('data-faceplate-tracking-context')!),
         id = context.post?.id;
       // Reddit's newer search cards: search-post-with-content-preview > sdui-post-unit (title, counters).
       const card = tracker.querySelector(
@@ -58,7 +59,7 @@ export function postListing(
       if (!env.M.validateId(id) || detail?.profile?.name?.toLowerCase() !== username.toLowerCase() || !card)
         throw Error();
       const title = card.querySelector('a[data-testid="post-title"],a[data-testid="post-title-text"]'),
-        permalink = new URL(title?.getAttribute('href'), location.origin);
+        permalink = new URL(title?.getAttribute('href')!, location.origin);
       if (
         permalink.origin !== location.origin ||
         permalink.pathname.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1] !== id.slice(3)
@@ -68,7 +69,7 @@ export function postListing(
       const counter = card.querySelector(
           crosspost ? ':scope > [data-testid="search-counter-row"]' : '[data-testid="search-counter-row"]'
         ),
-        numbers = [...counter.querySelectorAll('faceplate-number[number]')].map((node) =>
+        numbers = [...counter!.querySelectorAll('faceplate-number[number]')].map((node) =>
           Number(node.getAttribute('number'))
         );
       if (numbers.length < 2 || !numbers.every(Number.isFinite)) throw Error();
@@ -81,7 +82,7 @@ export function postListing(
           Date.parse(
             (
               card.querySelector('faceplate-timeago[ts]') || tracker.querySelector('faceplate-timeago[ts]')
-            )?.getAttribute('ts')
+            )?.getAttribute('ts')!
           ) / 1000,
         score: numbers[0],
         num_comments: numbers[1],
@@ -117,9 +118,9 @@ export function postListing(
   const cursor = searchCursor(doc, username, 'posts', sort, range, { q, search });
   if (!cards.length && !cursor) {
     const empty = doc.querySelector('search-telemetry-tracker[view-events="search/view/no_results"]');
-    let reason;
+    let reason: string | undefined;
     try {
-      reason = JSON.parse(empty?.getAttribute('data-faceplate-tracking-context')).action_info?.reason;
+      reason = JSON.parse(empty?.getAttribute('data-faceplate-tracking-context')!).action_info?.reason;
     } catch {}
     if (reason !== 'empty') throw Error('Reddit returned an unrecognized post search response.');
   }
@@ -133,25 +134,25 @@ export function postListing(
 }
 
 export function commentListing(
-  text,
-  username,
+  text: string,
+  username: string,
   {
     sort = 'new',
     range = 'all',
     stream = 'authenticated',
     q = authorQuery(username),
     search = false
-  }: any = {}
+  }: ListingOptions = {}
 ) {
   const doc = parseHtml(text),
-    posts = [],
-    seen = new Set();
+    posts: Array<RTNormalizedPost | RTNormalizedComment> = [],
+    seen = new Set<string>();
   let unread = 0,
     foreign = 0;
   const cards = doc.querySelectorAll('[data-testid="search-sdui-comment-unit"]');
   // The comment's author: a profile link outside the comment text, relative or absolute (Reddit moved to absolute
   // https://www.reddit.com/user/<name>/ links), or the older href="#" link; "u/" prefixes are ignored.
-  const authorOf = (card) => {
+  const authorOf = (card: Element) => {
     for (const a of card.querySelectorAll('a[href="#"],a[href*="/user/"]')) {
       if (a.closest('[id$="-post-rtjson-content"],[data-testid="search-comment-content"] p')) continue;
       const fromHref = (a.getAttribute('href') || '').match(
@@ -169,7 +170,7 @@ export function commentListing(
       const context = JSON.parse(
         card.closest('search-telemetry-tracker')?.getAttribute('data-faceplate-tracking-context') || '{}'
       );
-      const content = card.querySelector('[data-testid="search-comment-content"]');
+      const content = card.querySelector('[data-testid="search-comment-content"]')!;
       const author = authorOf(card);
       // Another person's comment is skipped, not a sign that the format changed.
       if (author && author.toLowerCase() !== username.toLowerCase()) {
@@ -195,7 +196,7 @@ export function commentListing(
         subreddit: context.subreddit?.name,
         over_18: context.post?.nsfw === true || context.subreddit?.nsfw === true,
         spoiler: context.post?.spoiler,
-        created_utc: Date.parse(content.querySelector('faceplate-timeago')?.getAttribute('ts')) / 1000,
+        created_utc: Date.parse(content.querySelector('faceplate-timeago')?.getAttribute('ts')!) / 1000,
         score: Number(content.querySelector('faceplate-number')?.getAttribute('number')) || 0,
         ...((counts) =>
           counts.length >= 2 && counts.every(Number.isFinite)
@@ -234,12 +235,12 @@ export function commentListing(
     throw Error('Reddit’s comment search returned other people’s comments instead of this profile’s.');
   const cursor = searchCursor(doc, username, 'comments', sort, range, { q, search });
   if (!cards.length && !cursor) {
-    let reason;
+    let reason: string | undefined;
     try {
       reason = JSON.parse(
         doc
           .querySelector('search-telemetry-tracker[view-events="search/view/no_results"]')
-          ?.getAttribute('data-faceplate-tracking-context')
+          ?.getAttribute('data-faceplate-tracking-context')!
       ).action_info?.reason;
     } catch {}
     if (reason !== 'empty') throw Error('Reddit returned an unrecognized comment search response.');

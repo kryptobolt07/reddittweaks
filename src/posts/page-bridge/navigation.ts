@@ -3,13 +3,14 @@
 import { env } from './env';
 import { boundedText } from './listings';
 import { navigationReads, parseHtml, route } from './page-reads';
+import type { ArchiveCommentElement, FaceplatePartial, NativeModuleSpec, PostRequest } from './types';
 
 // A profile that may be mounted by the extension (blocked-profile check) reads
 // the navigation alongside that check, so the page shows Reddit's navigation
 // as soon as it mounts instead of waiting for a second read.
 export const earlyNavigation = 'early-navigation';
 
-export function prefetchNavigation(input) {
+export function prefetchNavigation(input: PostRequest) {
   const context = route();
   if (
     location.protocol !== 'https:' ||
@@ -17,7 +18,7 @@ export function prefetchNavigation(input) {
     !context?.username ||
     !env.M.validateUsername(input.username) ||
     context.username.toLowerCase() !== input.username.toLowerCase() ||
-    ['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined)
+    ['url', 'origin', 'method', 'headers'].some((key) => input[key as keyof PostRequest] !== undefined)
   )
     throw Error('Open the matching Reddit profile.');
   if (Date.now() < env.cooldown || document.querySelector('flex-left-nav-container#left-sidebar-container'))
@@ -26,7 +27,7 @@ export function prefetchNavigation(input) {
   return { started: true };
 }
 
-export function navigationText(lease) {
+export function navigationText(lease: string) {
   const now = Date.now(),
     app = document.querySelector('shreddit-app');
   for (const [key, value] of navigationReads)
@@ -63,10 +64,10 @@ export function navigationText(lease) {
     const bootstrap = navigation.closest('.grid-container')?.previousElementSibling;
     for (const script of navigation.querySelectorAll('script')) script.remove();
     const boot =
-      bootstrap?.tagName === 'FACEPLATE-LOADER' ? (bootstrap.cloneNode(false) as any).outerHTML : '';
+      bootstrap?.tagName === 'FACEPLATE-LOADER' ? (bootstrap.cloneNode(false) as Element).outerHTML : '';
     return boot + '<div class="grid-container">' + navigation.outerHTML + '</div>';
   })().finally(() => clearTimeout(timer));
-  if (navigationReads.size >= 2) navigationReads.delete(navigationReads.keys().next().value);
+  if (navigationReads.size >= 2) navigationReads.delete(navigationReads.keys().next().value!);
   const entry = { app, promise, expires: now + 30000 };
   navigationReads.set(lease, entry);
   promise.catch(() => {
@@ -75,7 +76,7 @@ export function navigationText(lease) {
   return promise;
 }
 
-export function nativeModuleSpec(loader) {
+export function nativeModuleSpec(loader: Element | null | undefined): NativeModuleSpec | null {
   const src = loader?.getAttribute('src') || '',
     prefix = loader?.getAttribute('data-prefix') || '',
     chunks = src.startsWith('concat:') ? src.slice(7).split(',') : [];
@@ -88,14 +89,14 @@ export function nativeModuleSpec(loader) {
     : null;
 }
 
-export async function renderNavigation(input, signal) {
+export async function renderNavigation(input: PostRequest, signal?: AbortSignal) {
   const context = route(),
     target =
       typeof input.target === 'string' && /^rt-nav-[a-z0-9-]{1,60}$/i.test(input.target)
         ? document.getElementById(input.target)
         : null;
-  const profileShell = target?.closest('[data-rt-ui="archive-profile"]'),
-    communityShell = target?.closest('[data-rt-ui="archive-subreddit"]'),
+  const profileShell = target?.closest<HTMLElement>('[data-rt-ui="archive-profile"]'),
+    communityShell = target?.closest<HTMLElement>('[data-rt-ui="archive-subreddit"]'),
     shell = profileShell || communityShell;
   const communityName = () =>
     location.pathname
@@ -106,7 +107,7 @@ export async function renderNavigation(input, signal) {
       target?.dataset.rtUi === 'community-navigation' &&
       /^[A-Za-z0-9_]{2,21}$/.test(input.subreddit || '') &&
       communityName() === input.subreddit.toLowerCase() &&
-      (communityShell as any).dataset.rtSubreddit?.toLowerCase() === input.subreddit.toLowerCase()
+      communityShell.dataset.rtSubreddit?.toLowerCase() === input.subreddit.toLowerCase()
   );
   const profileAllowed = Boolean(
     profileShell &&
@@ -125,13 +126,15 @@ export async function renderNavigation(input, signal) {
   const now = Date.now();
   if (now < env.cooldown || env.active >= 2)
     return { deferred: true, retryAfterMs: Math.max(100, now < env.cooldown ? env.cooldown - now : 250) };
-  const Renderer = customElements.get('faceplate-partial');
+  const Renderer = customElements.get('faceplate-partial') as
+    | (CustomElementConstructor & { prototype?: { _renderContent?: unknown } })
+    | undefined;
   if (typeof Renderer?.prototype?._renderContent !== 'function') return { deferred: true, retryAfterMs: 250 };
   const controller = new AbortController(),
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   env.active++;
   try {
     return await Promise.race([
@@ -146,27 +149,27 @@ export async function renderNavigation(input, signal) {
           navigation = doc.querySelector('flex-left-nav-container#left-sidebar-container');
         if (!navigation) throw Error('Reddit returned no native navigation.');
         const bootstrap = navigation.closest('.grid-container')?.previousElementSibling,
-          specs = [];
+          specs: NativeModuleSpec[] = [];
         if (!customElements.get('flex-left-nav-container')) {
           const spec = nativeModuleSpec(bootstrap);
-          if (!spec || typeof (window as any).SML?.load !== 'function')
+          if (!spec || typeof window.SML?.load !== 'function')
             throw Error('Reddit’s navigation controller is unavailable.');
           specs.push(spec);
         }
         // Parsed SSR scripts do not initialize eager sidebar modules. Ask the
         // native loader to prepare those modules before revealing the fragment.
-        if (typeof (window as any).SML?.load === 'function')
+        if (typeof window.SML?.load === 'function')
           for (const loader of navigation.querySelectorAll('faceplate-loader[loading="eager"]')) {
             const spec = nativeModuleSpec(loader);
             if (spec) specs.push(spec);
           }
-        const groups = new Map();
+        const groups = new Map<string, Set<string>>();
         for (const spec of specs) {
           if (!groups.has(spec.prefix)) groups.set(spec.prefix, new Set());
-          for (const id of spec.chunks) groups.get(spec.prefix).add(id);
+          for (const id of spec.chunks) groups.get(spec.prefix)!.add(id);
         }
         await Promise.all(
-          [...groups].map(([prefix, chunks]) => (window as any).SML.load([...chunks], prefix, 'auto'))
+          [...groups].map(([prefix, chunks]) => window.SML!.load!([...chunks], prefix, 'auto'))
         );
         if (!customElements.get('flex-left-nav-container'))
           throw Error('Reddit’s navigation controller could not be initialized.');
@@ -186,9 +189,9 @@ export async function renderNavigation(input, signal) {
         const current = route();
         if (
           controller.signal.aborted ||
-          !target.isConnected ||
+          !target!.isConnected ||
           document.getElementById(input.target) !== target ||
-          target.closest(
+          target!.closest(
             profileAllowed ? '[data-rt-ui="archive-profile"]' : '[data-rt-ui="archive-subreddit"]'
           ) !== shell ||
           (profileAllowed
@@ -206,15 +209,15 @@ export async function renderNavigation(input, signal) {
           communityAllowed ? '[data-rt-ui="archive-subreddit"]' : '[data-rt-ui="archive-profile"]'
         );
         navigation.setAttribute('no-animate', '');
-        const partial: any = document.createElement('faceplate-partial');
+        const partial = document.createElement('faceplate-partial') as FaceplatePartial;
         partial.loading = 'programmatic';
         partial.renderMode = 'contents';
         partial.style.display = 'contents';
-        target.replaceChildren(partial);
+        target!.replaceChildren(partial);
         partial._renderContent(navigation.outerHTML);
         return { rendered: true };
       })(),
-      new Promise((_, reject) => {
+      new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(Error('Reddit navigation loading timed out.'));
@@ -228,13 +231,13 @@ export async function renderNavigation(input, signal) {
   }
 }
 
-export async function loadArchiveCommentModules(input, signal) {
+export async function loadArchiveCommentModules(input: PostRequest, signal?: AbortSignal) {
   const match = location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/comments\/([a-z0-9]{1,10})(?:\/|$)/i),
-    shell = document.querySelector('[data-rt-ui="archive-subreddit"]');
+    shell = document.querySelector<HTMLElement>('[data-rt-ui="archive-subreddit"]');
   if (
     !match ||
     !shell ||
-    (shell as any).dataset.rtSubreddit?.toLowerCase() !== match[1].toLowerCase() ||
+    shell.dataset.rtSubreddit?.toLowerCase() !== match[1].toLowerCase() ||
     input.postId !== match[2].toLowerCase()
   )
     throw Error('Open the matching archived thread.');
@@ -260,22 +263,16 @@ export async function loadArchiveCommentModules(input, signal) {
       )
     )
     .map(nativeModuleSpec)
-    .filter(Boolean);
+    .filter(Boolean) as NativeModuleSpec[];
   const controller = new AbortController();
-  let timer, abort;
+  let timer: ReturnType<typeof setTimeout> | undefined, abort: (() => void) | undefined;
   try {
     await Promise.race([
       (async () => {
-        if (
-          required.some((name) => !customElements.get(name)) &&
-          typeof (window as any).SML?.load === 'function'
-        )
-          await Promise.all(specs.map((spec) => (window as any).SML.load(spec.chunks, spec.prefix, 'auto')));
+        if (required.some((name) => !customElements.get(name)) && typeof window.SML?.load === 'function')
+          await Promise.all(specs.map((spec) => window.SML!.load!(spec.chunks, spec.prefix, 'auto')));
         if (!current()) throw Error('Page changed. Try again.');
-        if (
-          required.some((name) => !customElements.get(name)) &&
-          typeof (window as any).SML?.load === 'function'
-        ) {
+        if (required.some((name) => !customElements.get(name)) && typeof window.SML?.load === 'function') {
           const comment = [
             ...shell.querySelectorAll('shreddit-comment[data-rt-ui="archive-thread-comment"]')
           ].find(
@@ -302,10 +299,10 @@ export async function loadArchiveCommentModules(input, signal) {
             const loaders = [...doc.querySelectorAll('faceplate-loader')]
               .filter((node) => /^Comment\$1_[A-Za-z0-9_-]+$/.test(node.getAttribute('name') || ''))
               .map(nativeModuleSpec)
-              .filter(Boolean);
+              .filter(Boolean) as NativeModuleSpec[];
             if (!loaders.length) throw Error('Reddit comment components are unavailable on this page.');
             await Promise.all(
-              loaders.map((spec) => (window as any).SML.load(spec.chunks, spec.prefix, 'auto'))
+              loaders.map((spec: NativeModuleSpec) => window.SML!.load!(spec.chunks, spec.prefix, 'auto'))
             );
           }
         }
@@ -313,7 +310,7 @@ export async function loadArchiveCommentModules(input, signal) {
         if (required.some((name) => !customElements.get(name)))
           throw Error('Reddit comment components are unavailable on this page.');
       })(),
-      new Promise((_, reject) => {
+      new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(Error('Reddit comment components timed out.'));
@@ -329,23 +326,23 @@ export async function loadArchiveCommentModules(input, signal) {
     return { loaded: true };
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
+    signal?.removeEventListener('abort', abort!);
   }
 }
 
-export function refreshArchiveThread(input) {
+export function refreshArchiveThread(input: PostRequest) {
   const match = location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/comments\/([a-z0-9]{1,10})(?:\/|$)/i),
-    shell = document.querySelector('[data-rt-ui="archive-subreddit"]');
+    shell = document.querySelector<HTMLElement>('[data-rt-ui="archive-subreddit"]');
   if (
     !match ||
     !shell ||
-    (shell as any).dataset.rtSubreddit?.toLowerCase() !== match[1].toLowerCase() ||
+    shell.dataset.rtSubreddit?.toLowerCase() !== match[1].toLowerCase() ||
     input.postId !== match[2].toLowerCase()
   )
     throw Error('Open the matching archived thread.');
   const selector = 'shreddit-comment[data-rt-ui="archive-thread-comment"]';
-  let nodes;
-  if (input.ids === undefined) nodes = shell.querySelectorAll(selector);
+  let nodes: Iterable<ArchiveCommentElement>;
+  if (input.ids === undefined) nodes = shell.querySelectorAll<ArchiveCommentElement>(selector);
   else {
     if (
       !Array.isArray(input.ids) ||
@@ -355,7 +352,7 @@ export function refreshArchiveThread(input) {
       throw Error('Invalid comment IDs.');
     nodes = input.ids
       .map((id) => document.getElementById(id))
-      .filter((node) => node?.matches(selector) && shell.contains(node));
+      .filter((node) => node?.matches(selector) && shell.contains(node)) as ArchiveCommentElement[];
   }
   for (const node of nodes)
     if (node.getAttribute('postid') === 't3_' + input.postId && typeof node.updateChildren === 'function')

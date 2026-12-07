@@ -11,6 +11,7 @@ import {
   preserveEmbedPlayback,
   videoPlayers
 } from './video-hold';
+import type { MiniMedia, RedditEmbed, RedditPlayer } from './types';
 import { liteOf, youTubeCall } from './youtube-control';
 
 export function exitMini(dismissed = false) {
@@ -35,14 +36,14 @@ export function exitMini(dismissed = false) {
   } = current;
   if (dismissed) {
     if (player) {
-      const v = player.shadowRoot?.querySelector('video');
+      const v = player.shadowRoot?.querySelector<HTMLVideoElement>('video');
       if (v && !v.paused) v.pause();
     } else if (lite) youTubeCall(node, (p) => p.pauseVideo?.());
   }
   restorePause?.();
   if (player) {
     restoreStyle(player, style);
-    if (slot?.isConnected) movePlayer(slot.parentNode, player, slot);
+    if (slot?.isConnected) movePlayer(slot.parentNode!, player, slot);
     slot?.remove();
     controller?.endDomReparent?.();
   } else if (ifr) {
@@ -55,7 +56,7 @@ export function exitMini(dismissed = false) {
   if (dismissed) node?.dispatchEvent(new Event('rt-mini-dismissed', { bubbles: true }));
 }
 
-export function createMiniDock(node, anchor) {
+export function createMiniDock(node: HTMLElement, anchor: HTMLElement) {
   const narrow = (window.innerWidth || 800) < 500;
   const dock = document.createElement('div');
   dock.dataset.rtMiniDock = '';
@@ -133,7 +134,7 @@ export function createMiniDock(node, anchor) {
 
 export function installMiniPlayer() {
   document.addEventListener('rt-mini-enter', (event) => {
-    const node: any = event.target,
+    const node = event.target as RedditPlayer & RedditEmbed,
       id = route()?.id;
     if (!id || env.miniMedia || env.heldVideo || env.heldEmbed || !document.body || coveredMedia(node))
       return;
@@ -143,7 +144,7 @@ export function installMiniPlayer() {
       node.getAttribute('post-id') === 't3_' + id &&
       !node.closest('shreddit-comment')
     ) {
-      const video = node.shadowRoot?.querySelector('video');
+      const video = node.shadowRoot?.querySelector<HTMLVideoElement>('video');
       if (!video || video.paused || video.ended) return;
       const box = node.getBoundingClientRect(),
         height = box.height || 300;
@@ -165,7 +166,7 @@ export function installMiniPlayer() {
     if (detailEmbed(node) && typeof document.body.moveBefore === 'function') {
       const lite = liteOf(node),
         vimeo = lite ? null : vimeoLite(node),
-        ifr = lite ? lite.querySelector('iframe') : playerFrame(node);
+        ifr = lite ? lite.querySelector<HTMLIFrameElement>('iframe') : playerFrame(node);
       if (!ifr) return;
       const style = ifr.getAttribute('style'),
         liteStyle = lite?.getAttribute('style') ?? null,

@@ -23,8 +23,9 @@ import { chatGroup, chatSend, chatStatus, raffleUser } from './raffle-chat';
 import { redactIdentity, redactItem, redactList } from './redaction';
 import { nativeRemovedList, readRemovalPublic, readRemovalPublicProfile } from './removal-reads';
 import { renderControls, renderSearchEmpty } from './search-controls';
+import type { PostRequest } from './types';
 
-export async function read(input, signal) {
+export async function read(input: PostRequest, signal: AbortSignal) {
   if (input.action === 'removal-public') return readRemovalPublic(input, signal);
   if (input.action === 'removal-public-profile') return readRemovalPublicProfile(input, signal);
   // Your own profile, signed in, from any Reddit page (incremental checks, spec §35): identity comes from the page.
@@ -88,8 +89,8 @@ export async function read(input, signal) {
   )
     throw Error('Invalid comment discovery stream.');
   const url = new URL('/svc/shreddit/search/', location.origin);
-  let postPage = null,
-    commentCursor = null,
+  let postPage: ReturnType<typeof readPostCursor> = null,
+    commentCursor: string | null = null,
     anonymous = false,
     q = '';
   if (input.action === 'profile') {
@@ -118,7 +119,7 @@ export async function read(input, signal) {
     url.searchParams.set('sort', sort);
     if (sort === 'top' || (search && range !== 'all')) url.searchParams.set('t', range);
     url.searchParams.set('limit', '25');
-    if (input.after) url.searchParams.set('cursor', comments ? commentCursor : postPage.cursor);
+    if (input.after) url.searchParams.set('cursor', comments ? commentCursor! : postPage!.cursor);
     // Only credential-free extension searches opt into the browser's Google Referer rule.
     if (anonymous) url.searchParams.set('rt_public_search', '1');
   } else throw Error('Unknown public post operation.');
@@ -133,7 +134,7 @@ export async function read(input, signal) {
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const operation = (async () => {
       const useBrowser = anonymous && globalThis.RTPublicBrowser?.hasSession?.();
@@ -150,14 +151,14 @@ export async function read(input, signal) {
             signal: controller.signal
           }).catch((error) => {
             // Reddit redirects some cookie-free requests, which fails as a network error: refused, like 403 (S16).
-            if (anonymous && error?.name === 'TypeError' && !controller.signal.aborted)
+            if (anonymous && (error as Error)?.name === 'TypeError' && !controller.signal.aborted)
               return { status: 403, ok: false, headers: new Headers() };
             throw error;
           });
       if (response?.status === 429) {
         const hint = response.headers.get('retry-after'),
           seconds = Number(hint),
-          retry = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now();
+          retry = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint!) - Date.now();
         env.cooldown = Date.now() + Math.max(1000, Math.min(3600000, retry > 0 ? retry : 60000));
         throw Error('Reddit rate limit reached. Try again later.');
       }
@@ -185,7 +186,7 @@ export async function read(input, signal) {
             : `Reddit couldn’t load ${what} (HTTP ${response.status}).`
         );
       }
-      const text = publicText === undefined ? await boundedText(response) : publicText;
+      const text = publicText === undefined ? await boundedText(response as Response) : publicText;
       if (pageKey() !== path || controller.signal.aborted) throw Error('Page changed. Try again.');
       return (comments ? commentListing : postListing)(text, input.username, {
         sort,
@@ -195,7 +196,7 @@ export async function read(input, signal) {
         search
       });
     })();
-    const timeout = new Promise((_, reject) => {
+    const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => {
           controller.abort();
@@ -213,10 +214,10 @@ export async function read(input, signal) {
 }
 
 export function installRequestDispatch() {
-  document.addEventListener('rt-post-request', async (event: any) => {
-    let input;
+  document.addEventListener('rt-post-request', async (event) => {
+    let input: PostRequest;
     try {
-      input = JSON.parse(event.detail);
+      input = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
@@ -298,7 +299,7 @@ export function installRequestDispatch() {
             channel: input.channel,
             id: input.id,
             ok: false,
-            error: controller.signal.aborted ? 'Post request cancelled.' : error.message
+            error: controller.signal.aborted ? 'Post request cancelled.' : (error as Error).message
           })
         })
       );

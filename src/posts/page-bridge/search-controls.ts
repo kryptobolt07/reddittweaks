@@ -3,10 +3,11 @@
 import { env } from './env';
 import { boundedText } from './listings';
 import { controlReads, emptySearchReads, pageKey, parseHtml, route } from './page-reads';
+import type { FaceplatePartial, PostRequest } from './types';
 
 export const emptySearchSelector = '[data-testid="search-error-message"]';
 
-export async function renderSearchEmpty(input, signal) {
+export async function renderSearchEmpty(input: PostRequest, signal: AbortSignal) {
   const context = route(),
     path = pageKey(),
     target =
@@ -31,11 +32,11 @@ export async function renderSearchEmpty(input, signal) {
     key = context.username.toLowerCase();
   for (const [k, v] of emptySearchReads) if (v.app !== app || v.expires <= now) emptySearchReads.delete(k);
   // Reddit's no-results view is [data-testid="search-error-message"] inside a telemetry wrapper; only the view itself is reused.
-  let root: any = [...document.querySelectorAll(emptySearchSelector)]
+  let root = [...document.querySelectorAll(emptySearchSelector)]
       .find((node) => !node.closest('[data-rt-ui]'))
-      ?.cloneNode(true),
+      ?.cloneNode(true) as HTMLElement | null | undefined,
     cached = emptySearchReads.get(key);
-  if (!root && cached) root = parseHtml(cached.html).body.firstElementChild;
+  if (!root && cached) root = parseHtml(cached.html).body.firstElementChild as HTMLElement | null;
   if (!root) {
     if (now < env.cooldown || env.active >= 2)
       return { deferred: true, retryAfterMs: Math.max(250, now < env.cooldown ? env.cooldown - now : 250) };
@@ -55,9 +56,9 @@ export async function renderSearchEmpty(input, signal) {
       if (!response.ok)
         throw Error('Reddit could not load its empty search view (HTTP ' + response.status + ').');
       const doc = parseHtml(await boundedText(response, 6000000));
-      root = doc.querySelector(emptySearchSelector);
+      root = doc.querySelector<HTMLElement>(emptySearchSelector);
       if (!root) throw Error('Reddit returned no native empty search view.');
-      if (emptySearchReads.size >= 4) emptySearchReads.delete(emptySearchReads.keys().next().value);
+      if (emptySearchReads.size >= 4) emptySearchReads.delete(emptySearchReads.keys().next().value!);
       emptySearchReads.set(key, { html: root.outerHTML, app, expires: now + 300000 });
     } finally {
       env.active--;
@@ -73,13 +74,13 @@ export async function renderSearchEmpty(input, signal) {
   const template = document.createElement('template');
   template.innerHTML =
     '<faceplate-partial loading="programmatic" render-mode="contents" style="display:contents"></faceplate-partial>';
-  const partial: any = template.content.firstElementChild;
+  const partial = template.content.firstElementChild as FaceplatePartial;
   target.replaceChildren(partial);
   partial._renderContent(root.outerHTML);
   return { rendered: true };
 }
 
-export async function renderControls(input, signal) {
+export async function renderControls(input: PostRequest, signal: AbortSignal) {
   const context = route(),
     path = pageKey(),
     target =
@@ -154,14 +155,14 @@ export async function renderControls(input, signal) {
       env.active--;
     });
     cached = { app, expires: now + 30000, promise };
-    if (controlReads.size >= 4) controlReads.delete(controlReads.keys().next().value);
+    if (controlReads.size >= 4) controlReads.delete(controlReads.keys().next().value!);
     controlReads.set(key, cached);
     promise.catch(() => {
       if (controlReads.get(key) === cached) controlReads.delete(key);
     });
   }
   const doc = parseHtml(await cached.promise),
-    root = doc.body.firstElementChild;
+    root = doc.body.firstElementChild!;
   if (
     signal?.aborted ||
     path !== pageKey() ||
@@ -170,13 +171,13 @@ export async function renderControls(input, signal) {
   )
     throw Error('Page changed. Try again.');
   for (const row of root.querySelectorAll('rpl-menu-item[href]')) {
-    const old = new URL(row.getAttribute('href'), location.origin);
+    const old = new URL(row.getAttribute('href')!, location.origin);
     if (old.origin !== location.origin || old.pathname !== '/user/reddit/submitted/')
       throw Error('Unexpected native control destination.');
     const next = new URL(path, location.origin);
     if (/\/search\/?$/.test(location.pathname)) next.search = location.search;
     for (const name of ['sort', 't', 'feedViewType'])
-      if (old.searchParams.has(name)) next.searchParams.set(name, old.searchParams.get(name));
+      if (old.searchParams.has(name)) next.searchParams.set(name, old.searchParams.get(name)!);
     if (old.searchParams.has('sort') && old.searchParams.get('sort') !== 'top') next.searchParams.delete('t');
     row.setAttribute('href', next.pathname + next.search);
   }
@@ -196,13 +197,13 @@ export async function renderControls(input, signal) {
       let drop = false;
       for (const node of [...menu.children]) {
         if (node.tagName === 'DIV') {
-          drop = node.textContent.trim().toLowerCase() === 'view';
+          drop = node.textContent!.trim().toLowerCase() === 'view';
           if (drop) node.remove();
         } else if (drop && node.matches('rpl-menu-item')) node.remove();
       }
     }
   }
-  const partial: any = document.createElement('faceplate-partial');
+  const partial = document.createElement('faceplate-partial') as FaceplatePartial;
   partial.loading = 'programmatic';
   partial.renderMode = 'contents';
   partial.style.display = 'contents';

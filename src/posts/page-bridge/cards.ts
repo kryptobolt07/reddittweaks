@@ -12,11 +12,12 @@ import {
   waitNative
 } from './native-reads';
 import { nativeCardReads, pageKey, parseHtml, rendererWaits, route, statusReads } from './page-reads';
+import type { FaceplatePartial, NativeStatus, PostRequest } from './types';
 
 // Cached evidence and rendered native cards already prove a status; they need no read.
-export function knownStatus(path, comments, fullname, username) {
+export function knownStatus(path: string, comments: boolean, fullname: string, username: string) {
   const cached = statusReads.get(path + '|' + fullname);
-  if (cached?.expires > Date.now()) return cached.status;
+  if ((cached?.expires as number) > Date.now()) return cached!.status;
   const native = [
     ...document.querySelectorAll(
       comments ? `shreddit-profile-comment[comment-id="${fullname}"]` : `shreddit-post[id="${fullname}"]`
@@ -25,7 +26,7 @@ export function knownStatus(path, comments, fullname, username) {
   return native ? nativeStatus({ querySelector: () => native }, comments, fullname, username) : null;
 }
 
-export async function readStatuses(input, signal) {
+export async function readStatuses(input: PostRequest, signal: AbortSignal) {
   const context = route(),
     path = pageKey(),
     comments = input.kind === 'comment',
@@ -40,7 +41,7 @@ export async function readStatuses(input, signal) {
   )
     throw Error('Open the matching public profile.');
   if (
-    !['post', 'comment'].includes(input.kind) ||
+    !['post', 'comment'].includes(input.kind!) ||
     !Array.isArray(input.ids) ||
     !input.ids.length ||
     input.ids.length > 25 ||
@@ -50,7 +51,7 @@ export async function readStatuses(input, signal) {
   const requestedIds = [
       ...new Set(input.ids.map((id) => (comments ? 't1_' : 't3_') + id.toLowerCase().replace(/^t[13]_/, '')))
     ],
-    statuses = [];
+    statuses: NativeStatus[] = [];
   const now = Date.now();
   if (!anonymous && now < env.cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
   if (env.active >= 2) return { deferred: true, retryAfterMs: 250 };
@@ -59,10 +60,10 @@ export async function readStatuses(input, signal) {
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
   env.active++;
-  let timer,
+  let timer: number | undefined,
     timedOut = false,
     fragmentReads = false;
-  const remember = (status) => {
+  const remember = (status: NativeStatus) => {
     if (!anonymous) rememberStatus(path, status.fullname, status);
     statuses.push(status);
   };
@@ -71,7 +72,7 @@ export async function readStatuses(input, signal) {
     // authenticated HTML leaves the page world. Known evidence costs no read; the
     // rest share one info read, and only IDs it cannot prove reach the card budget.
     const operation = (async () => {
-      let ids = [];
+      let ids: string[] = [];
       for (const fullname of requestedIds) {
         const status = anonymous ? null : knownStatus(path, comments, fullname, input.username);
         if (status) remember(status);
@@ -80,13 +81,13 @@ export async function readStatuses(input, signal) {
       await Promise.all(
         Array.from({ length: Math.min(2, ids.length) }, async () => {
           while (ids.length) {
-            const fullname = ids.shift();
+            const fullname = ids.shift()!;
             if (controller.signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
             let status = anonymous ? null : knownStatus(path, comments, fullname, input.username);
             if (!status) {
               fragmentReads = true;
               try {
-                const fragment: any = await nativeFragment(comments, fullname, path, controller.signal, {
+                const fragment = await nativeFragment(comments, fullname, path, controller.signal, {
                   anonymous,
                   input
                 });
@@ -99,7 +100,7 @@ export async function readStatuses(input, signal) {
                     spoiler: false
                   };
                 else if (!fragment.deferred)
-                  status = nativeStatus(parseHtml(fragment.text), comments, fullname, input.username);
+                  status = nativeStatus(parseHtml(fragment.text!), comments, fullname, input.username);
               } catch {
                 /* A failed or missing fragment establishes no current status. */
               }
@@ -148,7 +149,7 @@ export async function readStatuses(input, signal) {
   }
 }
 
-export async function renderCard(input, signal) {
+export async function renderCard(input: PostRequest, signal: AbortSignal) {
   const context = route(),
     path = pageKey(),
     comments = input.kind === 'comment',
@@ -165,7 +166,7 @@ export async function renderCard(input, signal) {
   )
     throw Error('Profile changed. Try again.');
   if (
-    !['post', 'comment'].includes(input.kind) ||
+    !['post', 'comment'].includes(input.kind!) ||
     !(comments ? env.M.validateCommentId(input.postId) : env.M.validateId(input.postId))
   )
     throw Error('Invalid native card identity.');
@@ -216,10 +217,10 @@ export async function renderCard(input, signal) {
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let timer;
+  let timer: number | undefined;
   try {
     const operation = (async () => {
-      const fragment: any = await nativeFragment(comments, fullname, path, controller.signal, {
+      const fragment = await nativeFragment(comments, fullname, path, controller.signal, {
         anonymous,
         input
       });
@@ -236,7 +237,7 @@ export async function renderCard(input, signal) {
         throw Error('Reddit no longer has this comment.');
       }
       const { text, url } = fragment,
-        doc = parseHtml(text);
+        doc = parseHtml(text!);
       const evidence = nativeStatus(doc, comments, fullname, input.username);
       if (!anonymous) rememberStatus(path, fullname, evidence);
       if (
@@ -249,16 +250,16 @@ export async function renderCard(input, signal) {
       if (alreadyPresent()) return { rendered: false, duplicate: true, fullname };
       // Card HTML stays in Reddit's page world. Use its own trusted fragment
       // renderer so component modules, media and native actions hydrate.
-      const partial: any = document.createElement('faceplate-partial');
+      const partial = document.createElement('faceplate-partial') as FaceplatePartial;
       partial.loading = 'programmatic';
-      partial.src = url.pathname + url.search;
+      partial.src = url!.pathname + url!.search;
       partial.renderMode = 'contents';
       target.replaceChildren(partial);
-      partial._renderContent(text);
+      partial._renderContent(text!);
       if (!target.querySelector(selector)) throw Error('Reddit could not attach its native card.');
       const tag = comments ? 'shreddit-profile-comment' : 'shreddit-post';
       await waitNative(customElements.whenDefined(tag), controller.signal);
-      const native: any = target.querySelector(selector);
+      const native = target.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(selector);
       if (native?.updateComplete) await waitNative(Promise.resolve(native.updateComplete), controller.signal);
       if (
         pageKey() !== path ||
@@ -279,7 +280,7 @@ export async function renderCard(input, signal) {
         ...(evidence ? { status: evidence.status } : {})
       };
     })();
-    const timeout = new Promise((_, reject) => {
+    const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => {
           controller.abort();

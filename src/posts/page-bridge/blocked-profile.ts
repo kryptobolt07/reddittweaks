@@ -6,41 +6,48 @@ import { commentListing, postListing } from './listings';
 import { publicBrowserSupported } from './native-reads';
 import { pageKey, parseHtml, publicBrowserRead, sharedBlockedRead } from './page-reads';
 import { blockedContext, extractHoverAvatar, parseBlockedProfileMetadata } from './profile-hover';
+import type { PostRequest, SignedOutCardEntry, ThreadMediaItem } from './types';
 
-export function parseBlockedProfileListing(doc, username, { continuation = false, previousUrl = null } = {}) {
+export function parseBlockedProfileListing(
+  doc: Document,
+  username: string,
+  { continuation = false, previousUrl = null }: { continuation?: boolean; previousUrl?: string | null } = {}
+) {
   const feed = doc.querySelector('main shreddit-feed,shreddit-feed') || doc,
-    posts = [],
-    seen = new Set(),
-    markup = new Map();
-  const closestCard = (node) => node?.closest?.('shreddit-post,shreddit-profile-comment,shreddit-comment');
-  const own = (card, selector) => [...card.querySelectorAll(selector)].find((n) => closestCard(n) === card);
-  const flag = (card, name) =>
+    posts: Array<RTNormalizedPost | RTNormalizedComment> = [],
+    seen = new Set<string>(),
+    markup = new Map<string, string>();
+  const closestCard = (node: Element | null | undefined) =>
+    node?.closest?.('shreddit-post,shreddit-profile-comment,shreddit-comment');
+  const own = (card: Element, selector: string) =>
+    [...card.querySelectorAll(selector)].find((n) => closestCard(n) === card);
+  const flag = (card: Element, name: string) =>
     card.hasAttribute(name) && !['false', '0'].includes(String(card.getAttribute(name)).toLowerCase());
-  const cardBody = (card) => {
+  const cardBody = (card: Element) => {
     const node = own(
       card,
       '[slot="text-body"],[slot="comment"],[id$="-comment-rtjson-content"],[id$="-post-rtjson-content"],[id$="-rtjson-content"],.md'
     );
     if (!node) return '';
-    const clone = node.cloneNode(true);
+    const clone = node.cloneNode(true) as Element;
     for (const bad of clone.querySelectorAll(
       'shreddit-comment,shreddit-profile-comment,shreddit-post,script,style'
     ))
       bad.remove();
-    const paras = [...clone.querySelectorAll('p')].map((p) => p.textContent.trim()).filter(Boolean);
-    return paras.length ? paras.join('\n\n') : clone.textContent.trim();
+    const paras = [...clone.querySelectorAll('p')].map((p) => p.textContent!.trim()).filter(Boolean);
+    return paras.length ? paras.join('\n\n') : clone.textContent!.trim();
   };
-  const commentPostTitle = (card, postId) => {
+  const commentPostTitle = (card: Element, postId: string) => {
     const pattern = new RegExp('^/(?:r|user)/[\\w-]+/comments/' + postId + '/[^/]*/?$', 'i');
     for (const a of card.querySelectorAll('a[href]')) {
-      let p;
+      let p: string;
       try {
-        p = new URL(a.getAttribute('href'), location.origin).pathname;
+        p = new URL(a.getAttribute('href')!, location.origin).pathname;
       } catch {
         continue;
       }
       if (pattern.test(p)) {
-        const text = a.textContent.trim();
+        const text = a.textContent!.trim();
         if (text) return text.slice(0, 300);
       }
     }
@@ -92,7 +99,7 @@ export function parseBlockedProfileListing(doc, username, { continuation = false
             permalink: linkUrl ? linkUrl.pathname + linkUrl.search : undefined,
             url: contentHref,
             postType: card.getAttribute('post-type') || undefined,
-            is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')),
+            is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')!),
             over_18: flag(card, 'nsfw') || flag(card, 'is-nsfw'),
             spoiler: flag(card, 'spoiler') || flag(card, 'is-spoiler'),
             score: Number(card.getAttribute('score')) || 0,
@@ -201,10 +208,10 @@ export function parseBlockedProfileListing(doc, username, { continuation = false
       /* Skip malformed cards cleanly. */
     }
   }
-  let nextUrl = null;
+  let nextUrl: string | null = null;
   for (const partial of feed.querySelectorAll('faceplate-partial[src*="/svc/shreddit/profiles/"]')) {
     try {
-      const u = new URL(partial.getAttribute('src'), location.origin);
+      const u = new URL(partial.getAttribute('src')!, location.origin);
       if (!u.pathname.includes('more-posts') || u.origin !== location.origin || u.href.length > 4096)
         continue;
       if (
@@ -231,13 +238,13 @@ export function parseBlockedProfileListing(doc, username, { continuation = false
 // Each entry carries the page's Profile module loader, as a single-card
 // fragment carries its own, so rarer components (galleries) still load.
 // Page-world memory only, bounded, and scoped to one visited profile.
-export const signedOutCards = new Map();
+export const signedOutCards = new Map<string, SignedOutCardEntry>();
 
 export const signedOutCardLimit = 200;
 
 export const signedOutCardMs = 600000;
 
-export function keepSignedOutCards(doc, username, cards) {
+export function keepSignedOutCards(doc: Document, username: string, cards: Map<string, string>) {
   const owner = String(username).toLowerCase();
   if (owner !== env.signedOutOwner) {
     signedOutCards.clear();
@@ -249,10 +256,15 @@ export function keepSignedOutCards(doc, username, cards) {
     signedOutCards.delete(fullname);
     signedOutCards.set(fullname, { text: loader + html, expires });
   }
-  while (signedOutCards.size > signedOutCardLimit) signedOutCards.delete(signedOutCards.keys().next().value);
+  while (signedOutCards.size > signedOutCardLimit) signedOutCards.delete(signedOutCards.keys().next().value!);
 }
 
-export function signedOutCard(username, fullname, comments, input) {
+export function signedOutCard(
+  username: string | null | undefined,
+  fullname: string,
+  comments: boolean,
+  input?: PostRequest | null
+) {
   // Listing pages are card view; a compact post card still comes from Reddit's compact fragment.
   if (
     !comments &&
@@ -269,7 +281,7 @@ export function signedOutCard(username, fullname, comments, input) {
   return entry.text;
 }
 
-export async function blockedProfilePage(input, signal) {
+export async function blockedProfilePage(input: PostRequest, signal?: AbortSignal) {
   blockedContext(input);
   const path = pageKey();
   if (!publicBrowserSupported()) throw Error('Signed-out profile browsing is unavailable in this browser.');
@@ -288,7 +300,7 @@ export async function blockedProfilePage(input, signal) {
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (mode === 'search') {
       const type =
@@ -321,7 +333,7 @@ export async function blockedProfilePage(input, signal) {
       if (input.cursor) url.searchParams.set('cursor', input.cursor);
       const html = await Promise.race([
         sharedBlockedRead(url.href, controller.signal, input.refresh === true),
-        new Promise((_, reject) => {
+        new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort();
             reject(Error('Signed-out search timed out. Try again.'));
@@ -358,7 +370,7 @@ export async function blockedProfilePage(input, signal) {
     }
     const isContinuation = input.moreUrl != null || input.after != null;
     const rawMoreUrl = input.moreUrl ?? input.after;
-    let url,
+    let url: URL,
       tab = 'overview',
       sort = 'new';
     if (isContinuation) {
@@ -393,7 +405,7 @@ export async function blockedProfilePage(input, signal) {
         url.hash ||
         url.searchParams.get('name')?.toLowerCase() !== input.username.toLowerCase() ||
         (url.searchParams.has('sort') && url.searchParams.get('sort') !== m[2]) ||
-        (url.searchParams.has('t') && !validRanges.includes(url.searchParams.get('t'))) ||
+        (url.searchParams.has('t') && !validRanges.includes(url.searchParams.get('t')!)) ||
         [...url.searchParams.keys()].some(
           (key) => !allowed.includes(key) || url.searchParams.getAll(key).length !== 1
         ) ||
@@ -417,7 +429,7 @@ export async function blockedProfilePage(input, signal) {
     }
     const html = await Promise.race([
       sharedBlockedRead(url.href, controller.signal, input.refresh === true),
-      new Promise((_, reject) => {
+      new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(Error('Signed-out profile load timed out. Try again.'));
@@ -455,7 +467,7 @@ export async function blockedProfilePage(input, signal) {
 // On a post page, an account that blocked the reader shows as [deleted]: its post loses its body and media,
 // and its comments read "Comment deleted by user". Reddit's signed-out view of the same items tells a block
 // from a real deletion. Only items of this thread that Reddit shows signed out with a live author return.
-export function threadContext(input) {
+export function threadContext(input: PostRequest) {
   const postId = location.pathname
     .match(/^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]
     ?.toLowerCase();
@@ -468,7 +480,7 @@ export function threadContext(input) {
     throw Error('Open the matching Reddit post.');
   if (document.querySelector('shreddit-app')?.getAttribute('user-logged-in') === 'false')
     throw Error('Sign in to Reddit to check blocked accounts.');
-  if (['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined))
+  if (['url', 'origin', 'method', 'headers'].some((key) => input[key as keyof PostRequest] !== undefined))
     throw Error('Invalid blocked thread request.');
   const ids = input.ids === undefined ? [] : input.ids;
   if (
@@ -480,27 +492,27 @@ export function threadContext(input) {
   return { postId, ids: [...new Set(ids)] };
 }
 
-export const liveAuthor = (name) => env.M.validateUsername(name) && !/^\[deleted\]$/i.test(name);
+export const liveAuthor = (name: string) => env.M.validateUsername(name) && !/^\[deleted\]$/i.test(name);
 
-export function threadBody(node) {
+export function threadBody(node: Element | null | undefined) {
   if (!node) return { body: '', bodyHtml: '' };
-  const clone = node.cloneNode(true);
+  const clone = node.cloneNode(true) as Element;
   for (const bad of clone.querySelectorAll(
     'script,style,template,shreddit-comment,shreddit-profile-comment,shreddit-post'
   ))
     bad.remove();
   const html = clone.innerHTML.trim(),
-    paras = [...clone.querySelectorAll('p')].map((p) => p.textContent.trim()).filter(Boolean);
+    paras = [...clone.querySelectorAll('p')].map((p) => p.textContent!.trim()).filter(Boolean);
   return {
-    body: (paras.length ? paras.join('\n\n') : clone.textContent.trim()).slice(0, 40000),
+    body: (paras.length ? paras.join('\n\n') : clone.textContent!.trim()).slice(0, 40000),
     bodyHtml: html.length <= 100000 ? html : ''
   };
 }
 
-export function signedOutThreadComment(doc, id, postId) {
+export function signedOutThreadComment(doc: Document, id: string, postId: string) {
   const card = doc.querySelector('shreddit-profile-comment[comment-id="' + id + '"]');
   if (!card) return null;
-  const own = (selector) =>
+  const own = (selector: string) =>
     [...card.querySelectorAll(selector)].find((node) => node.closest('shreddit-profile-comment') === card);
   const actionRow = own('shreddit-comment-action-row'),
     overflow = own('shreddit-overflow-menu[author-name]');
@@ -533,20 +545,20 @@ export function signedOutThreadComment(doc, id, postId) {
   return { id: id.slice(3), author, body, bodyHtml, avatar: extractHoverAvatar(card) };
 }
 
-export function signedOutThreadPost(doc, postId) {
+export function signedOutThreadPost(doc: Document, postId: string) {
   const card = doc.querySelector('shreddit-post[id="t3_' + postId + '"]');
   if (!card) return null;
   const author = card.getAttribute('author') || '';
   if (!liveAuthor(author)) return null;
-  const own = (selector) =>
+  const own = (selector: string) =>
     [...card.querySelectorAll(selector)].find((node) => node.closest('shreddit-post') === card);
   const { body, bodyHtml } = threadBody(
     own('[slot="text-body"] [id$="-rtjson-content"]') || own('[slot="text-body"]')
   );
   const type = card.getAttribute('post-type') || '',
     href = card.getAttribute('content-href') || '',
-    media = [];
-  const add = (kind, url, extra = {}) => {
+    media: ThreadMediaItem[] = [];
+  const add = (kind: string, url: string | null | undefined, extra: { poster?: string } = {}) => {
     const safe = env.M.mediaUrl(url);
     if (safe && media.length < 20 && !media.some((item) => item.url === safe))
       media.push({ kind, url: safe, ...extra });
@@ -578,7 +590,7 @@ export function signedOutThreadPost(doc, postId) {
   };
 }
 
-export async function blockedThreadItems(input, signal) {
+export async function blockedThreadItems(input: PostRequest, signal?: AbortSignal) {
   const { postId, ids } = threadContext(input),
     path = pageKey();
   if (!publicBrowserSupported()) return { unsupported: true, comments: [], post: null };
@@ -586,14 +598,14 @@ export async function blockedThreadItems(input, signal) {
     cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  const read = async (url) => {
+  const read = async (url: URL) => {
     const text = await publicBrowserRead(url.href, controller.signal, false);
     if (controller.signal.aborted || pageKey() !== path) throw Error('Page changed. Try again.');
     return parseHtml(text);
   };
-  const comments = [],
-    missing = [];
-  let post = null,
+  const comments: NonNullable<ReturnType<typeof signedOutThreadComment>>[] = [],
+    missing: string[] = [];
+  let post: ReturnType<typeof signedOutThreadPost> = null,
     failed = false;
   try {
     if (input.post === true) {

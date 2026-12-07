@@ -3,6 +3,7 @@
 import { env } from './env';
 import { stopObservingFeed } from './feed-sync';
 import { route } from './page-reads';
+import type { DialogElement, ScopedHeader, SearchHeader } from './types';
 
 export function installProfileSearchHeader() {
   env.profileNavObserver.observe(document, {
@@ -20,22 +21,21 @@ export function installProfileSearchHeader() {
   document.addEventListener(
     'focusin',
     (event) => {
-      if (event.composedPath().some((node: any) => node.matches?.(profileSearchHeaders)))
+      if (event.composedPath().some((node) => (node as Element).matches?.(profileSearchHeaders)))
         syncBlockedSearchHeader();
     },
     true
   );
 
   document.addEventListener('rt-blocked-profile-search-submitted', (event) => {
-    const header: any = event.composedPath()[0];
+    const header = event.composedPath()[0] as SearchHeader;
     if (!scopedHeaders.has(header)) return;
     header.handleBlur?.();
-    const dialog =
-      header.closest('faceplate-dialog,rpl-dialog') ||
+    const dialog = (header.closest('faceplate-dialog,rpl-dialog') ||
       header.assignedSlot?.closest('faceplate-dialog,rpl-dialog') ||
       (header.matches('reddit-search-small')
         ? document.querySelector('reddit-header-small rpl-dialog[slot="reddit-search-dialog"]')
-        : null);
+        : null)) as DialogElement | null;
     if (dialog?.open) {
       if (typeof dialog.hide === 'function') dialog.hide()?.catch?.(() => {});
       else dialog.close?.();
@@ -59,19 +59,19 @@ export const seededProfileNavs = new WeakSet();
 
 export const profileNavSelector = 'flex-left-nav-container#left-sidebar-container';
 
-export function seedProfileNavigation(records?) {
+export function seedProfileNavigation(records?: MutationRecord[]) {
   if (
     !globalThis.document?.documentElement?.hasAttribute('data-rt-profile-discovery') ||
     !window.location ||
     !route()?.username
   )
     return;
-  const nodes = new Set<any>();
+  const nodes = new Set<HTMLElement>();
   if (!records || records.some((record) => record.type === 'attributes'))
-    for (const nav of document.querySelectorAll(profileNavSelector)) nodes.add(nav);
+    for (const nav of document.querySelectorAll<HTMLElement>(profileNavSelector)) nodes.add(nav);
   else
     for (const record of records)
-      for (const node of record.addedNodes) {
+      for (const node of record.addedNodes as NodeListOf<HTMLElement>) {
         if (
           node.nodeType !== 1 ||
           node.closest('main,shreddit-feed') ||
@@ -79,7 +79,7 @@ export function seedProfileNavigation(records?) {
         )
           continue;
         if (node.matches(profileNavSelector)) nodes.add(node);
-        for (const nav of node.querySelectorAll(profileNavSelector)) nodes.add(nav);
+        for (const nav of node.querySelectorAll<HTMLElement>(profileNavSelector)) nodes.add(nav);
       }
   if (!nodes.size) return;
   const value = document.cookie
@@ -102,19 +102,19 @@ export function seedProfileNavigation(records?) {
 // Reddit starts these headers unscoped whenever the unavailable view exists.
 // Restore the native scope once public activity is ready, once per header/scope
 // so Reddit's own remove-pill action and unscoped searches still work.
-export const scopedHeaders = new Map();
+export const scopedHeaders = new Map<SearchHeader, ScopedHeader>();
 
-export const pendingHeaders = new WeakSet();
+export const pendingHeaders = new WeakSet<SearchHeader>();
 
 export const profileSearchHeaders = 'reddit-search-large,reddit-search-small';
 
-export const hiddenSearchScopes = new Set<any>();
+export const hiddenSearchScopes = new Set<SearchHeader>();
 
-export const scopeGateStyles = new WeakMap();
+export const scopeGateStyles = new WeakMap<SearchHeader, HTMLStyleElement>();
 
 export function syncBlockedSearchHeader() {
   const notice = document.getElementById('shreddit-forbidden');
-  const shell: any = notice?.previousElementSibling,
+  const shell = notice?.previousElementSibling as HTMLElement | null | undefined,
     username = route()?.username?.toLowerCase();
   const pending = Boolean(
     username && document.documentElement?.hasAttribute('data-rt-profile-scope-pending')
@@ -144,12 +144,12 @@ export function syncBlockedSearchHeader() {
   for (const header of [
     ...document.querySelectorAll(profileSearchHeaders),
     ...(mobile?.querySelectorAll(profileSearchHeaders) || [])
-  ] as any[]) {
+  ] as SearchHeader[]) {
     if (scopedHeaders.has(header)) continue;
-    let scope;
+    let scope: { type?: string; name?: unknown; path?: unknown } | undefined;
     const attr = header.getAttribute('scope');
     try {
-      scope = JSON.parse(attr);
+      scope = JSON.parse(attr!);
     } catch {}
     if (
       scope?.type !== 'profile' ||
