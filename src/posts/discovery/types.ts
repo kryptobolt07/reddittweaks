@@ -65,6 +65,13 @@ export interface DiscoveryPost extends RTNormalizedPost, RemovalFields {
   viewedAt?: number;
   linkId?: string;
   parentId?: string;
+  archivedMedia?: RTMediaItem[];
+  rtThread?: boolean;
+  rtViewType?: 'cardView' | 'compactView';
+  edited?: boolean | number;
+  authorFlair?: string;
+  authorFlairBg?: string;
+  authorFlairTextColor?: 'light' | 'dark' | '';
 }
 
 // Tells a running load whether its view is still the one on screen.
@@ -333,9 +340,7 @@ export interface NativeBatch {
   resumeAt?: number;
   serverRetryAt?: number;
 }
-export interface NativeDecoration {
-  [key: string]: any;
-}
+export type NativeDecoration = boolean;
 export interface NativeLoadingRoot {
   feed: HTMLElement;
   roots: (HTMLElement | ShadowRoot)[];

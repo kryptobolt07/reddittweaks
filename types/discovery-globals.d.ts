@@ -557,3 +557,42 @@ declare var RTRemovalModel:
 declare var RTOwnRemovalInstance:
   | { checker: import('../src/posts/discovery/removal-types').RemovalChecker }
   | undefined;
+
+interface RTScrollWindow {
+  observe(node: Element): void;
+  unobserve(node: Element): void;
+  forget(node: Element): void;
+  clear(): void;
+}
+
+declare var RTArchiveView:
+  | Readonly<{
+      media(
+        items: RTMediaItem[],
+        options?: {
+          alt?: string;
+          compact?: boolean;
+          postId?: string;
+          href?: string;
+          thread?: boolean;
+        }
+      ): HTMLElement | null;
+      videoUnavailable(reason?: string, options?: object): HTMLElement;
+      skeleton(options?: { lines?: number }): HTMLElement;
+      createScrollWindow(list: Element, cards: unknown): RTScrollWindow;
+      mediaSources?(post: unknown): { url?: string }[];
+    }>
+  | undefined;
+
+declare var RTDownloadUI:
+  | Readonly<{
+      sync?(): void;
+    }>
+  | undefined;
+
+interface Window {
+  navigation?: {
+    entries(): { url?: string }[];
+    currentEntry?: { index: number } | null;
+  };
+}

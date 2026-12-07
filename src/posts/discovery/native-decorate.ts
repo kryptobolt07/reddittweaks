@@ -2,17 +2,18 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { itemKey, make, sensitive } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type { DiscoveryPost } from './types';
 
 export const nativeDecorateMethods = {
-  decorateNative(this: Discovery, post?, node?) {
+  decorateNative(this: Discovery, post: DiscoveryPost, node: HTMLElement) {
     node.querySelector('[data-rt-archive]')?.remove();
     this.ensureCardRule(node);
     const native = node.matches('shreddit-post,shreddit-profile-comment')
       ? node
-      : node.querySelector('shreddit-post,shreddit-profile-comment');
+      : node.querySelector<HTMLElement>('shreddit-post,shreddit-profile-comment');
     if (!native) return;
     post = { ...post, status: this.verifiedStatus(post, native) };
-    if (this.context.section) {
+    if (this.context!.section) {
       this.repairReplyInfo(post, native);
       node.querySelector('[data-rt-source]')?.remove();
       for (const pill of node.querySelectorAll('.rt-removal-pill')) pill.remove();
@@ -42,25 +43,25 @@ export const nativeDecorateMethods = {
     // its text even though the search record itself still has unknown status.
     const archive = this.archived.get(itemKey(post));
     const owned =
-      this.context.kind === 'profile' &&
+      this.context!.kind === 'profile' &&
       ['deleted', 'removed'].includes(post.status) &&
       archive?.source === 'arctic-shift' &&
       archive.fullname === post.fullname &&
-      archive.author.toLowerCase() === this.context.username.toLowerCase();
+      archive.author.toLowerCase() === this.context!.username.toLowerCase();
     if (owned)
       post = {
         ...post,
-        archivedBody: post.archivedBody || archive.body,
-        archivedBodyHtml: post.archivedBodyHtml || archive.bodyHtml,
-        archivedMedia: archive.media,
-        over18: post.over18 || archive.over18,
-        spoiler: post.spoiler || archive.spoiler
+        archivedBody: post.archivedBody || archive!.body,
+        archivedBodyHtml: post.archivedBodyHtml || archive!.bodyHtml,
+        archivedMedia: archive!.media,
+        over18: post.over18 || archive!.over18,
+        spoiler: post.spoiler || archive!.spoiler
       };
     const fallback = node.dataset?.rtArchiveFallback === 'true',
       fallbackMedia =
         fallback &&
         archive?.fullname === post.fullname &&
-        archive.author?.toLowerCase() === this.context.username?.toLowerCase()
+        archive.author?.toLowerCase() === this.context!.username?.toLowerCase()
           ? archive
           : post;
     this.repairReplyInfo(post, native);
@@ -70,15 +71,15 @@ export const nativeDecorateMethods = {
         post.kind !== 'comment' &&
         !post.over18 &&
         !post.spoiler &&
-        this.recoverTitle(archive.title, native),
+        this.recoverTitle(archive!.title, native),
       pictured =
         (owned || fallback) &&
         post.kind !== 'comment' &&
         !post.over18 &&
         !post.spoiler &&
-        this.recoverImage(owned ? archive : fallbackMedia, native),
+        this.recoverImage(owned ? archive! : fallbackMedia, native),
       label = this.indicator(post);
-    const titleShown = titled || Boolean(this.recoveredTitles?.has(native.querySelector('[slot="title"]')));
+    const titleShown = titled || Boolean(this.recoveredTitles?.has(native.querySelector('[slot="title"]')!));
     if (recovered) label.title += ' · Text recovered from Arctic Shift';
     else if (titleShown) label.title += ' · Title recovered from Arctic Shift';
     else if (fallback && post.source !== 'arctic-shift')
@@ -93,7 +94,7 @@ export const nativeDecorateMethods = {
           day: 'numeric'
         });
     label.setAttribute('aria-label', label.title);
-    let badge = node.querySelector('[data-rt-source]');
+    let badge = node.querySelector<HTMLElement>('[data-rt-source]');
     if (!badge || badge.title !== label.title) {
       if (badge) badge.replaceWith(label);
       badge = label;
@@ -141,7 +142,7 @@ export const nativeDecorateMethods = {
     )
       return;
     const context = this.context,
-      native = document.querySelector('main shreddit-post[id="t3_' + context.id + '"]');
+      native = document.querySelector<HTMLElement>('main shreddit-post[id="t3_' + context.id + '"]');
     if (
       !['deleted', 'removed'].includes(
         this.verifiedStatus({ fullname: 't3_' + context.id, status: 'unknown' }, native)
@@ -159,20 +160,20 @@ export const nativeDecorateMethods = {
   loadDetail(this: Discovery) {
     if (!this.settings.archiveDiscovery) return;
     return this.run(async (current) => {
-      const id = this.context.id,
+      const id = this.context!.id!,
         result = await this.archive({ action: 'archive-ids', ids: [id] });
       if (!current()) return;
       const archived = (result.posts || [])
         .map((p) => env.M.normalizePost(p, { source: 'arctic-shift' }))
-        .find((p) => p?.id === id);
+        .find((p) => p?.id === id) as DiscoveryPost | undefined;
       if (!archived) {
         this.setStatus('No archived snapshot is available for this post.');
         return;
       }
-      const native = document.querySelector('shreddit-post[id="t3_' + id + '"]'),
+      const native = document.querySelector<HTMLElement>('shreddit-post[id="t3_' + id + '"]'),
         status = this.verifiedStatus({ fullname: 't3_' + id, status: 'unknown' }, native);
       const restrictions = this.nativeRestrictions(native);
-      let live = ['deleted', 'removed'].includes(status)
+      let live: DiscoveryPost | null | undefined = ['deleted', 'removed'].includes(status)
         ? {
             ...archived,
             status,
@@ -186,13 +187,13 @@ export const nativeDecorateMethods = {
           const response = await this.request({ action: 'info', ids: [id] });
           live = response.posts
             ?.map((p) => env.M.normalizePost(p, { source: 'reddit' }))
-            .find((p) => p?.id === id);
+            .find((p) => p?.id === id) as DiscoveryPost | undefined;
         }
       } catch {
         /* An archive is never proof of current removal. */
       }
       if (!current()) return;
-      this.results.replaceChildren();
+      this.results!.replaceChildren();
       if (live?.status === 'available') {
         this.setStatus('This post is available on Reddit. Its live content is unchanged.');
         return;
@@ -238,7 +239,7 @@ export const nativeDecorateMethods = {
         );
       else if (hasText) note.append(this.snapshot(archived.body));
       else note.append(make('p', 'rt-post-source', 'The archive has no original text for this post.'));
-      this.results.append(note);
+      this.results!.append(note);
       this.setStatus(
         live
           ? `${live.status === 'deleted' ? 'Deleted' : 'Removed'} on Reddit · Separate archived snapshot`
@@ -272,7 +273,7 @@ export const nativeDecorateMethods = {
     document.removeEventListener('focusin', this.onOwnFocus, true);
     this.discardAllParked();
     this.avatarUnsubscribe?.();
-    clearTimeout(this.timer);
+    clearTimeout(this.timer!);
     this.stopDiscoveryObservation?.();
     this.stopDiscoveryObservation = undefined;
     // An orphaned script can no longer reach its extension's APIs.
@@ -286,7 +287,7 @@ export const nativeDecorateMethods = {
     window.removeEventListener('popstate', this.onRoute);
     if (this.onUserScroll) window.removeEventListener('scroll', this.onUserScroll);
     if (this.onFeedClick) document.removeEventListener('click', this.onFeedClick, true);
-    clearTimeout(this.scrollDeferTimer);
+    clearTimeout(this.scrollDeferTimer!);
     document.removeEventListener('reddit:route', this.onRoute);
     document.removeEventListener('keydown', this.onEmptyProfileSearch, true);
     this.reset({ retainNavigation: false });

@@ -348,7 +348,7 @@ export class Discovery {
   declare virtualSlots: WeakMap<Element, Element>;
   declare mergePendingNodes: RTWeakElementSet<Element>;
   declare collapsedNativeRules: RTWeakElementSet<Element>;
-  declare filteredNative: RTWeakElementMap<Element, boolean>;
+  declare filteredNative: RTWeakElementMap<Element, HTMLElement['hidden']>;
   declare entryFacts: WeakMap<Element, EntryFacts>;
   declare releasedNative: number;
   declare scrollDeferTimer: Timer | null;
@@ -358,7 +358,7 @@ export class Discovery {
   declare pagerPacer: PagerPacer | null;
   declare seenPages: WeakSet<Element>;
   declare fullChipWidths: WeakMap<Element, number>;
-  declare archiveRenderSignatures: WeakMap<Element, string>;
+  declare archiveRenderSignatures: WeakMap<Element, unknown[]>;
   declare historyObserver: IntersectionObserver | null;
 
   // Profile chrome the view mounted on Reddit's page.

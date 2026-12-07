@@ -3,15 +3,18 @@ import { env } from './env';
 import { button, link, make, navClass, navSkeleton } from './dom-helpers';
 import { accountStateLine, defaultAvatar, redditIcon, unavailableAvatar } from './icons';
 import { styleProfileTab } from './profile-tabs';
+import type { BlockedProfileMeta, ProfileRoute } from './types';
+
+type H = HTMLElement;
 
 export const archiveProfileMethods = {
   mountArchiveProfile(
     this: Discovery,
-    context?,
-    notice?,
-    anchor: any = notice,
+    context: ProfileRoute,
+    notice: HTMLElement,
+    anchor: HTMLElement = notice,
     state = 'deleted',
-    profileMeta = null
+    profileMeta: BlockedProfileMeta | null = null
   ) {
     this.accountState = state === 'unverified' ? '' : state;
     this.blockedProfile = state === 'blocked';
@@ -128,7 +131,7 @@ export const archiveProfileMethods = {
           const focused = document.activeElement === tab;
           if (!selected && !this.navigateBlockedProfile(tab.href)) return;
           event.preventDefault();
-          if (focused) this.archiveMain?.querySelector('#' + tab.id)?.focus({ preventScroll: true });
+          if (focused) this.archiveMain?.querySelector<H>('#' + tab.id)?.focus({ preventScroll: true });
         });
       tab.className =
         'button-medium px-[calc(var(--rem12)-var(--button-border-width,0px))] button-plain items-center justify-center button inline-flex';
@@ -211,7 +214,12 @@ export const archiveProfileMethods = {
     return shell;
   },
 
-  buildMobileAbout(this: Discovery, context?, state = 'deleted', profileMeta = null) {
+  buildMobileAbout(
+    this: Discovery,
+    context: ProfileRoute,
+    state = 'deleted',
+    profileMeta: BlockedProfileMeta | null = null
+  ) {
     // Reddit's own phone About row (measured on a native profile): a 16px-rounded weak box holding a details whose
     // summary is an rpl list row, "About" in the weak text colour and a 20px caret at the far end.
     const wrap = make('div', 'rt-mobile-about my-xs'),
@@ -302,7 +310,7 @@ export const archiveProfileMethods = {
     return target;
   },
 
-  navigationFallback(this: Discovery, target?) {
+  navigationFallback(this: Discovery, target: HTMLElement) {
     const left = make(
       'flex-left-nav-container',
       'left-sidebar theme-rpl isolate order-first hidden m:block border-0 border-solid s:border-e-sm border-e-neutral-border'
@@ -345,12 +353,12 @@ export const archiveProfileMethods = {
 
   loadNavigation(this: Discovery) {
     const target = this.profileNavigation;
-    if (!target || ['ready', 'loading', 'failed'].includes(target.dataset.state)) return;
+    if (!target || ['ready', 'loading', 'failed'].includes(target.dataset.state!)) return;
     const generation = this.generation;
     target.dataset.state = 'loading';
     this.request({
       action: 'render-navigation',
-      username: this.context.username,
+      username: this.context!.username,
       target: target.id,
       navigationLease: this.navigationLease
     })
@@ -369,11 +377,16 @@ export const archiveProfileMethods = {
           this.loadNavigation();
         });
         retry.className = 'button button-small button-plain px-md';
-        target.querySelector('nav').append(retry);
+        target.querySelector('nav')!.append(retry);
       });
   },
 
-  archiveSidebar(this: Discovery, context?, state = 'deleted', profileMeta = null) {
+  archiveSidebar(
+    this: Discovery,
+    context: ProfileRoute,
+    state = 'deleted',
+    profileMeta: BlockedProfileMeta | null = null
+  ) {
     const sidebar = make(
       'aside',
       'right-sidebar mt-md min-w-0 w-[316px] max-w-[316px] hidden xs:block styled-scrollbars xs:sticky xs:top-[56px] xs:max-h-screen-without-header xs:overflow-y-auto xs:overflow-x-hidden'

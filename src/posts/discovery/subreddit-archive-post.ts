@@ -2,6 +2,20 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { compactCount, deletionNotice, link, make, sensitive } from './dom-helpers';
 import { defaultAvatar, redditIcon } from './icons';
+import type { DiscoveryPost, Timer } from './types';
+
+interface View {
+  date: HTMLElement;
+  media: RTMediaItem[];
+  body: string;
+  snapshotText: boolean;
+  thread?: boolean;
+  viewType?: string;
+}
+
+type XPost = RTCrosspost & { comments?: number };
+type Oembed = RTOembed & { providerName?: string };
+type H = HTMLElement;
 
 export const subredditArchivePostMethods = {
   // Subreddit archive posts follow Reddit's own subreddit feed card (and post page when thread):
@@ -9,9 +23,9 @@ export const subredditArchivePostMethods = {
   // then media by real post type. Read-only: no action may mutate a snapshot.
   renderSubredditArchivePost(
     this: Discovery,
-    post: any,
-    native: any,
-    { date, media, body, snapshotText, thread = false, viewType = 'cardView' }
+    post: DiscoveryPost,
+    native: HTMLElement,
+    { date, media, body, snapshotText, thread = false, viewType = 'cardView' }: View
   ) {
     const type = post.postType || 'text',
       visual = ['image', 'gif', 'gallery', 'video'].includes(type),
@@ -27,7 +41,7 @@ export const subredditArchivePostMethods = {
       !/^https:\/\/(?:www\.|old\.|new\.)?reddit\.com\/(?:r\/[^/]+\/)?comments\//i.test(post.url)
         ? post.url
         : '';
-    const primaryHref = media.find((m) => m?.url)?.url || linkUrl;
+    const primaryHref = (media as RTMediaImageItem[]).find((m) => m?.url)?.url || linkUrl;
     native.className = thread
       ? 'block relative xs:mt-xs xs:-mx-xs xs:px-xs xs:rounded-[16px] pt-xs nd:visible'
       : 'block relative cursor-pointer group bg-neutral-background focus-within:bg-neutral-background-hover hover:bg-neutral-background-hover xs:rounded-4 px-md py-2xs my-2xs nd:visible' +
@@ -51,7 +65,7 @@ export const subredditArchivePostMethods = {
       native.setAttribute(key, String(value));
     if (post.author === '[deleted]') native.setAttribute('is-author-deleted', '');
     const validAuthor = env.M.validateUsername(post.author),
-      authorLink = (cls?) => {
+      authorLink = (cls?: string) => {
         if (!validAuthor)
           return make('span', 'text-12 text-neutral-content-weak', post.author || '[deleted]');
         const a = link('u/' + post.author, '/user/' + encodeURIComponent(post.author) + '/', cls);
@@ -83,7 +97,7 @@ export const subredditArchivePostMethods = {
         event.stopPropagation();
         const navigation = window.navigation;
         const previous = navigation
-          ? navigation.entries()[navigation.currentEntry?.index - 1]?.url
+          ? navigation.entries()[navigation.currentEntry?.index! - 1]?.url
           : document.referrer;
         if (history.length > 1 && previous && new URL(previous).origin === location.origin) history.back();
         else location.assign(archiveRoute);
@@ -155,7 +169,7 @@ export const subredditArchivePostMethods = {
       head.slot = 'ssr-post-content-header';
       const wrap = make('div', 'inline-flex items-center'),
         tags = make('div', 'flex content-tags flex-wrap gap-xs whitespace-nowrap rt-archive-tags');
-      const tag = (cls?, label?, icon?) => {
+      const tag = (cls: string, label: string, icon?: string) => {
         const outer = make('span', 'h-lg inline-block'),
           inner = make(
             'span',
@@ -196,7 +210,7 @@ export const subredditArchivePostMethods = {
         figure.classList.add('rt-archive-inline-media');
         if (post.over18 || post.spoiler)
           figure.replaceWith(
-            sensitive(figure.cloneNode(true), post.over18 ? 'View NSFW content' : 'View spoiler')
+            sensitive(figure.cloneNode(true) as H, post.over18 ? 'View NSFW content' : 'View spoiler')
           );
       }
     } else if (snapshotText || sensitiveText) {
@@ -222,7 +236,10 @@ export const subredditArchivePostMethods = {
       const xpMeta = make(
         'div',
         'rt-archive-crosspost-meta',
-        compactCount(post.crosspost.score) + ' votes • ' + compactCount(post.crosspost.comments) + ' comments'
+        compactCount(post.crosspost.score) +
+          ' votes • ' +
+          compactCount((post.crosspost as XPost).comments) +
+          ' comments'
       );
       xp.append(head, xpTitle, xpMeta);
       content.append(xp);
@@ -245,13 +262,13 @@ export const subredditArchivePostMethods = {
         make('div', 'rt-archive-poll-meta', total.toLocaleString('en-US') + ' votes • Poll closed')
       );
       content.append(poll);
-    } else if (post.oembed && (post.oembed.title || post.oembed.providerName) && linkUrl) {
+    } else if (post.oembed && (post.oembed.title || (post.oembed as Oembed).providerName) && linkUrl) {
       const embed = link('', linkUrl, 'rt-archive-embed-card'),
         meta = make('div', 'rt-archive-embed-meta');
       embed.target = '_blank';
       embed.rel = 'noopener noreferrer nofollow ugc';
       meta.append(
-        make('span', 'rt-archive-embed-domain', post.oembed.providerName || post.domain || host),
+        make('span', 'rt-archive-embed-domain', (post.oembed as Oembed).providerName || post.domain || host),
         make('span', 'rt-archive-embed-title', post.oembed.title || linkUrl)
       );
       embed.append(meta);
@@ -311,12 +328,12 @@ export const subredditArchivePostMethods = {
   },
 
   // Read-only action row for archived posts when Reddit's post component isn't loaded on the page.
-  archiveActionRow(this: Discovery, post?, native?) {
+  archiveActionRow(this: Discovery, post: DiscoveryPost, native?: HTMLElement | null) {
     const row = make('div', 'flex items-center gap-sm mt-xs rt-sra-action-row');
     row.dataset.rtUi = 'archive-action-row';
     const votes = make('span', 'rt-sra-pill rt-sra-vote-pill');
     votes.title = 'Archived score · Voting is unavailable';
-    const vote = (name?, label?) => {
+    const vote = (name: string, label: string) => {
       const b = make('button', 'rt-sra-vote');
       b.type = 'button';
       b.disabled = true;
@@ -338,10 +355,10 @@ export const subredditArchivePostMethods = {
     const share = make('button', 'rt-sra-pill rt-sra-share');
     share.type = 'button';
     share.append(redditIcon('share', 16), make('span', '', 'Share'));
-    const label = share.lastElementChild;
+    const label = share.lastElementChild!;
     label.className = 'rt-sra-share-label';
     label.setAttribute('aria-live', 'polite');
-    let feedback;
+    let feedback: Timer | undefined;
     share.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -380,12 +397,12 @@ export const subredditArchivePostMethods = {
   },
 
   // Reddit renders vote buttons inside the post's shadow root once it upgrades; mark them unavailable.
-  disableArchiveVotes(this: Discovery, native?) {
+  disableArchiveVotes(this: Discovery, native: HTMLElement) {
     let tries = 0;
     const apply = () => {
       const buttons = native.shadowRoot
         ? [
-            ...native.shadowRoot.querySelectorAll(
+            ...native.shadowRoot.querySelectorAll<HTMLButtonElement>(
               '.rpl-vote-button-group button,button[upvote],button[downvote]'
             )
           ]
