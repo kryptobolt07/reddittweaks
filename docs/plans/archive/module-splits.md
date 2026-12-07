@@ -1,7 +1,7 @@
 # Cohesive Module Splits (post-migration)
 
-- **Status:** `in-progress`
-- **Progress:** `16 / 17` items complete
+- **Status:** `complete`
+- **Progress:** `17 / 17` items complete
 - **Branch:** `codex/complete-typescript-migration`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/plans/archive/repo-overhaul-and-agent-workflow-plan.md` (O22)
@@ -89,9 +89,10 @@ state), and left alone when it is one cohesive unit.
   - *Decision — `removal-store`:* keep. One account-scoped store facade: sharded item writes, the dirty/rewrite bookkeeping, migration and retention limits are one persistence invariant.
   - *Decision — `embed-player`:* keep. One player state machine (hosts, poster, controls and fullscreen state move together).
   - *Decision — `popup-mutes`:* keep. One mute-rules settings screen; its "Thread Visit History" heading is stale wording, not a second concern.
-- [ ] **M17** Integration verification for all splits.
-  - *Files:* `docs/FEATURE-MAP.md`, `docs/plans/active/strict-typescript-migration.md`, `.gitignore`, `biome.json`.
+- [x] **M17** Integration verification for all splits.
+  - *Files:* `docs/FEATURE-MAP.md`, `docs/plans/archive/strict-typescript-migration.md`, `.gitignore`, `biome.json`.
   - *Verify:* `npm run check`, `npm run typecheck`, `npm run build:check`, `npm run test:quiet`, `npm run package`, `npm run verify:package`.
+  - *Result:* all 21 split configs and both browser packages verified; `format:check` and Biome lint clean.
 
 ## Open Decisions / Risks
 

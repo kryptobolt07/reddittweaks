@@ -1,7 +1,7 @@
 # Strict TypeScript Source Migration
 
-- **Status:** `in-progress`
-- **Progress:** `12 / 13` items complete
+- **Status:** `complete`
+- **Progress:** `13 / 13` items complete
 - **Branch:** `codex/complete-typescript-migration`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/FEATURE-MAP.md`
@@ -85,5 +85,6 @@ TS05f runs after these merge, because it edits the `src/entries/` files every wo
 
 ## Integration
 
-- [ ] **TS06** Verify the completed migration in both browser builds.
+- [x] **TS06** Verify the completed migration in both browser builds.
   - *Verify:* `npm run check`, `npm run typecheck`, `npm run build:check`, full unit tests, `npm run sync`, browser package verification, Firefox lint, and byte-for-byte offline AMO rebuild.
+  - *Result:* 2026-12-08 — check, typecheck, build:check, full suite, Chrome and Firefox `sync`/verify and `web-ext lint` all pass; no authored `extension/*.js` inputs remain.
