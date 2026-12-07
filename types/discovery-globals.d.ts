@@ -122,6 +122,23 @@ declare var RTOwnRemovalInstance:
   | { checker: import('../src/posts/discovery/removal-types').RemovalChecker }
   | undefined;
 
+declare var RTOwnRemoval:
+  | Readonly<{
+      Monitor: abstract new (...args: never[]) => object;
+      Checker: abstract new (...args: never[]) => object;
+      checkedAgo: (at: number, now?: number) => string;
+      authorVerdict: (p: never) => unknown;
+    }>
+  | undefined;
+
+// The post discovery controller's debug handle (src/posts/post-discovery.ts), read by the redaction dialog.
+declare var RTDiscoveryDebug:
+  | {
+      context?: { username?: string };
+      subredditCounts?: () => { entries?: RTSubredditCount[] };
+    }
+  | undefined;
+
 declare var RTMarkdown:
   | Readonly<{
       render(text: string): Node | null;

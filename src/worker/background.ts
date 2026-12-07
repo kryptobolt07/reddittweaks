@@ -13,7 +13,7 @@ import '../posts/removal-model';
 import '../posts/removal-store';
 import '../posts/removal-broker';
 import '../posts/archive-memo';
-import '../../extension/post-broker.js';
+import '../posts/post-broker';
 import '../posts/viewed-store';
 import '../posts/viewed-broker';
 import '../posts/raffler-broker';

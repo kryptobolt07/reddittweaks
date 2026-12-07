@@ -297,9 +297,11 @@ interface RCSDatePickerInstance {
   applied: RCSDatePickerSelection;
   open: boolean;
   element: HTMLElement;
+  host?: HTMLElement;
   show(mode?: string): void;
   close(restore?: boolean): void;
   reset(): void;
+  summary(): string;
   compactSummary(): string;
 }
 
