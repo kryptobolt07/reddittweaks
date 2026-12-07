@@ -1,3 +1,4 @@
+import { adoptCss } from '../core/adopt-css';
 import { watchDocumentChildren } from '../core/document-observer';
 import type { SUPPORTED_POST_TYPES } from './controller/constants';
 import type { VisualSearchController } from './controller/controller';
@@ -67,21 +68,6 @@ declare global {
 
   const { PROVIDERS, publicImage, siteUrl } = globalThis.RTReverseSites as ReverseSiteTools;
   const STYLE_ID = 'rt-reverse-search';
-  function adoptCss(doc: Document, id: string, cssText: string) {
-    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
-    if (!cssText) {
-      el?.remove();
-      return null;
-    }
-    if (!el && doc?.createElement) {
-      el = doc.createElement('style');
-      el.setAttribute('data-rt-sheet', id);
-      (doc.head || doc.documentElement)?.append(el);
-    }
-    if (el) el.textContent = cssText;
-    return el || null;
-  }
   const MENU_ROW_CLS =
     'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
 

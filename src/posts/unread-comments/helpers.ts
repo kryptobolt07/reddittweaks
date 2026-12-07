@@ -63,22 +63,6 @@ export function normalizeSettings(raw: UnreadSettingsInput): UnreadSettings {
   } as UnreadSettings;
 }
 
-export function adoptCss(doc: Document, id: string, cssText: string | null | undefined) {
-  if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-  let el: Element | null = doc.querySelector(`style[data-rt-sheet="${id}"]`);
-  if (!cssText) {
-    el?.remove();
-    return null;
-  }
-  if (!el) {
-    el = doc.createElement('style');
-    el.setAttribute('data-rt-sheet', id);
-    (doc.head || doc.documentElement).append(el);
-  }
-  el.textContent = cssText;
-  return el;
-}
-
 export function detectOwner(doc: Document) {
   const app = doc.querySelector('shreddit-app');
   if (app?.getAttribute('user-logged-in') === 'true') {

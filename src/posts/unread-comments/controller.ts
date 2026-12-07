@@ -1,9 +1,10 @@
+import { adoptCss } from '../../core/adopt-css';
 import { installMethods } from '../../core/install-methods';
 import { barMenuMethods } from './bar-menu';
 import { CARDS, MAX_ENTRY_CACHE } from './constants';
 import { env } from './env';
 import { feedBadgeMethods } from './feed-badges';
-import { adoptCss, defaultSend, detectOwner, normalizeSettings } from './helpers';
+import { defaultSend, detectOwner, normalizeSettings } from './helpers';
 import { highlightingMethods } from './highlighting';
 import { sessionMethods } from './session';
 import type {

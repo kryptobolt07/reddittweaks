@@ -1,9 +1,9 @@
+import { adoptCss } from '../../core/adopt-css';
 import { watchDocumentChildren } from '../../core/document-observer';
 import type { ArchiveGlobal } from '../subreddit-archive-types';
 import { holdAttr, STYLE_ID } from './constants';
 import type { SubredditArchive } from './controller';
 import { communityCache } from './data';
-import { adoptCss } from './dom';
 import { hold, release, unavailable } from './notice';
 import { searchCommunity, searchRoute, threadRoute, viewRequested } from './routes';
 

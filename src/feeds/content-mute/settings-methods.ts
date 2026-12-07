@@ -1,6 +1,7 @@
+import { adoptCss } from '../../core/adopt-css';
 import type { Controller } from './controller';
 import { env } from './env';
-import { STYLE_ID, adoptCss, normalizeSettings } from './settings';
+import { STYLE_ID, normalizeSettings } from './settings';
 
 export const settingsMethods = {
   // The rules are read once, when muting is on or the manager opens; a page with muting off never asks for them.

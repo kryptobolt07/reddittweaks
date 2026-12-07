@@ -1,20 +1,5 @@
 import type { ElementFor } from '../subreddit-archive-types';
 
-export function adoptCss(doc: Document, id: string, cssText: string) {
-  if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-  let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
-  if (!cssText) {
-    el?.remove();
-    return null;
-  }
-  if (!el && doc?.createElement) {
-    el = doc.createElement('style');
-    el.setAttribute('data-rt-sheet', id);
-    (doc.head || doc.documentElement)?.append(el);
-  }
-  if (el) el.textContent = cssText;
-  return el || null;
-}
 // Reddit's custom elements set attributes in their constructors, which createElement rejects once they are
 // defined; clone an inert, attribute-free prototype so the destination document upgrades it on insertion.
 export const customPrototypes = new Map<string, Element>();

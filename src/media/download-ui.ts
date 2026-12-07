@@ -1,3 +1,4 @@
+import { adoptCss } from '../core/adopt-css';
 import { watchDocumentChildren } from '../core/document-observer';
 
 interface DownloadItem {
@@ -159,21 +160,6 @@ declare global {
     });
   }
   const STYLE_ID = 'rt-download-media';
-  function adoptCss(doc: Document, id: string, cssText: string) {
-    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-    let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
-    if (!cssText) {
-      el?.remove();
-      return null;
-    }
-    if (!el && doc?.createElement) {
-      el = doc.createElement('style');
-      el.setAttribute('data-rt-sheet', id);
-      (doc.head || doc.documentElement)?.append(el);
-    }
-    if (el) el.textContent = cssText;
-    return el || null;
-  }
   async function defaultSettings(): Promise<Partial<RTSettings> | null> {
     const response = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));

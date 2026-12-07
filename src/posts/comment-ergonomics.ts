@@ -1,3 +1,4 @@
+import { adoptCss } from '../core/adopt-css';
 /* Phase 1 Comment Reading Ergonomics runtime:
    color/CVD threadlines, viewport-clamped Comment Jump (Easy/Pro) & Back-to-Top,
    AutoMod/pinned bot collapse with inline summary, collapse child comments,
@@ -63,22 +64,6 @@
         '[data-rt-modal-open], dialog[open], rpl-dialog[open], rpl-bottom-sheet[open], shreddit-sheet[open]'
       )
     );
-  }
-
-  function adoptCss(doc: Document, id: string, cssText: string | null | undefined) {
-    if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-    let el: Element | null = doc.querySelector(`style[data-rt-sheet="${id}"]`);
-    if (!cssText) {
-      el?.remove();
-      return null;
-    }
-    if (!el) {
-      el = doc.createElement('style');
-      el.setAttribute('data-rt-sheet', id);
-      (doc.head || doc.documentElement).append(el);
-    }
-    el.textContent = cssText;
-    return el;
   }
 
   function findComposerField(composer: HTMLElement): RTCommentComposerField | null {

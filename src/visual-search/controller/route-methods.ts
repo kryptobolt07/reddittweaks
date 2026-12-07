@@ -1,3 +1,4 @@
+import { adoptCss } from '../../core/adopt-css';
 import type { VisualSearchController } from './controller';
 import type { Outgoing, RouteEvent } from './types';
 import { watchDocumentChildren } from '../../core/document-observer';
@@ -13,7 +14,7 @@ import {
   STYLE_ID
 } from './constants';
 import { env } from './env';
-import { adoptCss, urlKey } from './helpers';
+import { urlKey } from './helpers';
 import { sameReturnUrl, savedPlayer } from './player-state';
 
 export const routeMethods = {

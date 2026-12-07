@@ -2,22 +2,6 @@ import { NSFW_PATH, PATHS, POST_SEED_PREFIX, SEND_TIMEOUT_MS, SVG } from './cons
 import type { PostSeedRef, VisualRequest, VisualResponse } from './types';
 import { env } from './env';
 
-export function adoptCss(doc: Document, id: string, cssText?: string) {
-  if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-  let el = doc?.querySelector?.<HTMLStyleElement>(`style[data-rt-sheet="${id}"]`);
-  if (!cssText) {
-    el?.remove();
-    return null;
-  }
-  if (!el && doc?.createElement) {
-    el = doc.createElement('style');
-    el.setAttribute('data-rt-sheet', id);
-    (doc.head || doc.documentElement)?.append(el);
-  }
-  if (el) el.textContent = cssText;
-  return el || null;
-}
-
 export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;

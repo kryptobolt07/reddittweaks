@@ -1,7 +1,7 @@
 # Repo Quality — Code Health Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `1 / 6` items complete
+- **Progress:** `2 / 6` items complete
 - **Branch:** `chore/repo-quality-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/guides/development.md`
@@ -31,12 +31,13 @@ Address the structural and tooling weaknesses a senior outside contributor would
 
 ## Phase 1 — Duplicate utilities
 
-- [ ] **Q01** Consolidate the seven copies of `adoptCss` into a single shared helper.
+- [x] **Q01** Consolidate the seven copies of `adoptCss` into a single shared helper.
   - *Context:* Identical 12-line fallback for `RTCore.adoptStyles` exists independently in `src/media/download-ui.ts`, `src/posts/comment-ergonomics.ts`, `src/posts/unread-comments/helpers.ts`, `src/feeds/content-mute/settings.ts`, `src/feeds/subreddit-archive/dom.ts`, `src/visual-search/reverse-search.ts`, and `src/visual-search/controller/helpers.ts`. Every copy first delegates to `globalThis.RTCore?.adoptStyles` and falls back to a manual `<style>` injection.
   - *Suggested approach:* Promote `src/posts/unread-comments/helpers.ts`'s export (already the cleanest signature) to `src/core/adopt-css.ts`, update all callers to import from there, and delete the inline copies. Modules that live in IIFE bundles and cannot use ES imports should keep their local copy with a note explaining why.
   - *Agent note:* Verify which files are compiled as IIFE bundles vs. ES modules before removing local copies — an IIFE bundle cannot import from another module at runtime.
   - *Files:* `src/core/adopt-css.ts` (new), `src/media/download-ui.ts`, `src/posts/comment-ergonomics.ts`, `src/posts/unread-comments/helpers.ts`, `src/feeds/content-mute/settings.ts`, `src/feeds/subreddit-archive/dom.ts`, `src/visual-search/reverse-search.ts`, `src/visual-search/controller/helpers.ts`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check && npm run test:quiet`
+  - *Outcome:* All seven copies behaved identically (only input typing differed), so all were replaced by `src/core/adopt-css.ts`, the lenient signature (`doc` may be null; empty `cssText` removes the sheet). The IIFE caveat does not apply: esbuild bundles every `src/` module, so files wrapped in an internal IIFE can still import. Four importers of the old helper exports now import from core.
 
 - [ ] **Q02** Consolidate the four independent `serial` promise-queue implementations.
   - *Context:* `src/accounts/account-broker.ts`, `src/posts/archive-memo.ts`, `src/posts/recent-searches.ts`, and `src/posts/removal-store.ts` each implement the same "chain onto a tail promise, suppress rejection on the tail" pattern with minor signature variations.
