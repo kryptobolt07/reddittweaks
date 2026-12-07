@@ -19,7 +19,7 @@ import '../../extension/viewed-broker.js';
 import '../../extension/raffler-broker.js';
 import '../../extension/download-model.js';
 import '../media/download-broker';
-import '../../extension/account-broker.js';
+import '../accounts/account-broker';
 import '../media/embed-player-hosts';
 import '../media/embed-poster-broker';
 import '../../extension/visual-search-model.js';

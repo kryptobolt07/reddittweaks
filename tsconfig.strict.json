@@ -34,6 +34,7 @@
     "src/chat/content/types.ts",
     "src/chat/page-bridge.ts",
     "src/chat/page-bridge/types.ts",
+    "src/accounts/account-broker.ts",
     "src/chat/data-client.ts",
     "src/chat/search-core.ts",
     "src/chat/date-picker.ts",

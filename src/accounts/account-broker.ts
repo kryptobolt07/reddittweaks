@@ -3,6 +3,103 @@
    choice this stores Reddit sessions on this device (recorded as an exception in AGENTS.md).
    Private (incognito) windows have their own cookie store: everything acts on the store of the tab or window that asked,
    and accounts first saved in a private window live in session storage only (gone when the browser closes). */
+interface AccountJar {
+  id?: string;
+  private: boolean;
+  windowId?: number;
+}
+interface AccountCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  sameSite: string;
+  hostOnly: boolean;
+  session: boolean;
+  expirationDate?: number;
+}
+interface SavedAccount {
+  owner: string;
+  username: string;
+  avatar: string;
+  savedAt: number;
+  expired: boolean;
+  cookies: AccountCookie[];
+}
+interface AddingState {
+  from: string;
+  at: number;
+  tab: number | null;
+}
+interface AccountsRecord {
+  accounts: SavedAccount[];
+  current: string;
+  pending: string;
+  pendingAt: number;
+  anonymous: boolean;
+  adding: AddingState | null;
+}
+interface AccountsState extends AccountsRecord {
+  jar: AccountJar;
+  shared: SavedAccount[];
+}
+interface BrokerSender {
+  id?: string;
+  url?: string;
+  frameId?: number;
+  tab?: {
+    id?: number;
+    url?: string;
+    incognito?: boolean;
+    cookieStoreId?: string;
+    openerTabId?: number;
+    windowId?: number;
+    [key: string]: unknown;
+  };
+}
+interface BrokerTab {
+  id?: number;
+  url?: string;
+  active?: boolean;
+  incognito?: boolean;
+  cookieStoreId?: string;
+  windowId?: number;
+  lastAccessed?: number;
+  discarded?: boolean;
+}
+interface BrokerMessage {
+  scope?: string;
+  action?: string;
+  owner?: string;
+  from?: string;
+  username?: string;
+  avatar?: string;
+}
+interface CookieStoreInfo {
+  id: string;
+  incognito?: boolean;
+  tabIds?: number[];
+}
+interface StoreDetails {
+  owner: string;
+  username?: string;
+  avatar?: string;
+}
+interface RawAccounts {
+  accounts?: unknown;
+  current?: unknown;
+  pending?: unknown;
+  pendingAt?: unknown;
+  anonymous?: unknown;
+  adding?: { from?: unknown; at?: unknown; tab?: unknown } | null;
+}
+type BrokerWindow = NonNullable<
+  Awaited<ReturnType<NonNullable<NonNullable<RTExtensionAPI['windows']>['getLastFocused']>>>
+>;
+type AccountsReply = { ok: boolean } & Record<string, unknown>;
+
 (() => {
   'use strict';
   if (globalThis.RTAccountBroker) return;
@@ -12,15 +109,15 @@
     MAX = 20;
   // Measured 2026-11-17: the signed-in session lives in these cookies; everything else is device or analytics state.
   const SESSION = ['reddit_session', 'token_v2', 'loid', 'csrf_token', 'session_tracker'];
-  const ownerOK = (value) => /^t2_[a-z0-9]{1,13}$/i.test(value || ''),
-    nameOK = (value) => /^[\w-]{1,20}$/.test(value || '');
-  const avatarOf = (value) => {
+  const ownerOK = (value: unknown): value is string => /^t2_[a-z0-9]{1,13}$/i.test((value as string) || ''),
+    nameOK = (value: unknown): value is string => /^[\w-]{1,20}$/.test((value as string) || '');
+  const avatarOf = (value: unknown): string => {
     const url = globalThis.RTPostModel?.avatarUrl?.(value) || '';
     return url.length <= 2048 ? url : '';
   };
-  const redditPage = (sender) => {
+  const redditPage = (sender: BrokerSender): boolean => {
     try {
-      const u = new URL(sender.url);
+      const u = new URL(sender.url!);
       return (
         (sender.frameId == null || sender.frameId === 0) &&
         Number.isInteger(sender.tab?.id) &&
@@ -33,9 +130,9 @@
     }
   };
   // The popup: a panel on desktop, a tab on phones (Firefox for Android, Kiwi). Its extension URL identifies it either way.
-  const popupPage = (sender) => {
+  const popupPage = (sender: BrokerSender): boolean => {
     try {
-      const u = new URL(sender.url),
+      const u = new URL(sender.url!),
         own = new URL(chrome.runtime.getURL('popup.html'));
       return u.origin === own.origin && u.pathname === own.pathname;
     } catch {
@@ -43,34 +140,36 @@
     }
   };
 
-  const privateId = (id) => id === '1' || id === 'firefox-private';
-  const normalId = (id) => id === '0' || id === 'firefox-default';
+  const privateId = (id: string | undefined): boolean => id === '1' || id === 'firefox-private';
+  const normalId = (id: string | undefined): boolean => id === '0' || id === 'firefox-default';
   // ---- Cookie store of the asking tab or window: {id (undefined = the normal default), private, windowId}. ----
-  async function activeTab(excludeId) {
+  async function activeTab(excludeId?: number): Promise<BrokerTab | null> {
     for (const query of [{ active: true, currentWindow: true }, { active: true }]) {
       try {
         const tabs = await chrome.tabs?.query?.(query);
-        const hit = (tabs || []).find((t) => t && t.id !== excludeId && !popupPage({ url: t.url }));
+        const hit = ((tabs || []) as BrokerTab[]).find(
+          (t) => t && t.id !== excludeId && !popupPage({ url: t.url })
+        );
         if (hit) return hit;
       } catch {}
     }
     if (!chrome.windows?.getLastFocused) {
       try {
-        const all = ((await chrome.tabs?.query?.({})) || []).filter(
+        const all = (((await chrome.tabs?.query?.({})) || []) as BrokerTab[]).filter(
           (t) => t && t.id !== excludeId && !popupPage({ url: t.url }) && Number.isFinite(t.lastAccessed)
         );
-        all.sort((a, b) => b.lastAccessed - a.lastAccessed);
+        all.sort((a, b) => b.lastAccessed! - a.lastAccessed!);
         if (all[0]) return all[0];
       } catch {}
     }
     return null;
   }
-  async function jarOf(sender) {
+  async function jarOf(sender?: BrokerSender): Promise<AccountJar> {
     // On phones the popup can be a tab of its own: act on the store of the tab it was opened from.
     if (sender?.tab && popupPage(sender)) {
       if (Number.isInteger(sender.tab.openerTabId)) {
         try {
-          const opener = await chrome.tabs.get(sender.tab.openerTabId);
+          const opener = await chrome.tabs!.get(sender.tab.openerTabId);
           if (opener) return jarOf({ tab: opener });
         } catch {}
       }
@@ -82,13 +181,15 @@
     }
     if (sender?.tab) return jarForTab(sender.tab);
     // Desktop popup: query only the single active tab in the last focused window instead of populating every tab.
-    let tab = null;
+    let tab: BrokerTab | null = null;
     try {
       const tabs = await chrome.tabs?.query?.({ active: true, lastFocusedWindow: true });
-      tab = (tabs || []).find((t) => t && t.active === true && !popupPage({ url: t.url })) || null;
+      tab =
+        ((tabs || []) as BrokerTab[]).find((t) => t && t.active === true && !popupPage({ url: t.url })) ||
+        null;
     } catch {}
     if (tab) return jarForTab(tab);
-    let win = null;
+    let win: BrokerWindow | null | undefined = null;
     try {
       win = await chrome.windows?.getLastFocused?.({ populate: false });
     } catch {}
@@ -108,22 +209,23 @@
       incognito: tab?.incognito ?? win?.incognito
     });
   }
-  async function cookieStores() {
+  async function cookieStores(): Promise<CookieStoreInfo[]> {
     try {
-      return (await chrome.cookies.getAllCookieStores?.()) || [];
+      return (await chrome.cookies!.getAllCookieStores?.()) || [];
     } catch {
       return [];
     }
   }
-  async function jarForTab(tab) {
+  async function jarForTab(tab: BrokerTab): Promise<AccountJar> {
     if (tab.incognito == null && !tab.cookieStoreId && Number.isInteger(tab.id)) {
       try {
-        tab = { ...tab, ...(await chrome.tabs.get?.(tab.id)) };
+        tab = { ...tab, ...(await chrome.tabs!.get?.(tab.id)) };
       } catch {}
     }
-    const stores = !tab.cookieStoreId && tab.incognito !== false ? await cookieStores() : [];
+    const stores: CookieStoreInfo[] =
+      !tab.cookieStoreId && tab.incognito !== false ? await cookieStores() : [];
     const store =
-      (Number.isInteger(tab.id) ? stores.find((entry) => entry.tabIds?.includes(tab.id)) : null) ||
+      (Number.isInteger(tab.id) ? stores.find((entry) => entry.tabIds?.includes(tab.id!)) : null) ||
       (tab.incognito === true
         ? stores.find((entry) => entry.incognito === true || privateId(entry.id))
         : null);
@@ -133,31 +235,35 @@
       throw Error('Reddit’s private cookie store is unavailable in this window.');
     return { id, private: priv, windowId: tab.windowId };
   }
-  const scoped = (jar, details) => (jar?.id == null ? details : { ...details, storeId: jar.id });
+  const scoped = <T extends object>(jar: AccountJar | undefined, details: T): T & { storeId?: string } =>
+    jar?.id == null ? details : { ...details, storeId: jar.id };
 
   // ---- Active sign-in tab index: prevents tabs.onRemoved from scanning session/local storage on unrelated tab closes. ----
-  let addingTabs = null;
-  let addingTabsLoading = null;
-  function persistAddingTabs() {
+  let addingTabs: Map<number, AccountJar> | null = null;
+  let addingTabsLoading: Promise<Map<number, AccountJar>> | null = null;
+  function persistAddingTabs(): Promise<unknown> | undefined {
     if (!chrome.storage?.session) return;
     if (!addingTabs || !addingTabs.size) {
       return Promise.resolve(chrome.storage.session.remove?.(ADDING_TABS_KEY)).catch(() => {});
     }
     const payload = Object.fromEntries(
-      [...addingTabs].map(([id, jar]) => [String(id), { id: jar.id ?? null, private: Boolean(jar.private) }])
+      [...addingTabs].map(([id, jar]: [number, AccountJar]) => [
+        String(id),
+        { id: jar.id ?? null, private: Boolean(jar.private) }
+      ])
     );
     return Promise.resolve(chrome.storage.session.set?.({ [ADDING_TABS_KEY]: payload })).catch(() => {});
   }
-  async function ensureAddingTabs() {
+  async function ensureAddingTabs(): Promise<Map<number, AccountJar>> {
     if (addingTabs) return addingTabs;
     if (!addingTabsLoading) {
       addingTabsLoading = (async () => {
-        const map = new Map();
+        const map = new Map<number, AccountJar>();
         if (chrome.storage?.session?.get) {
           try {
             const saved = (await chrome.storage.session.get(ADDING_TABS_KEY))?.[ADDING_TABS_KEY];
             if (saved && typeof saved === 'object') {
-              for (const [k, jar] of Object.entries(saved)) {
+              for (const [k, jar] of Object.entries(saved) as [string, Partial<AccountJar> | null][]) {
                 const tabId = Number(k);
                 if (Number.isInteger(tabId) && jar && typeof jar === 'object')
                   map.set(tabId, { id: jar.id ?? undefined, private: jar.private === true });
@@ -172,28 +278,28 @@
           } catch {}
         }
         if (!addingTabs) addingTabs = map;
-        return addingTabs;
+        return addingTabs!;
       })().finally(() => {
         addingTabsLoading = null;
       });
     }
-    return addingTabsLoading;
+    return addingTabsLoading!;
   }
-  async function trackAdding(jar, tabId) {
+  async function trackAdding(jar: AccountJar | undefined, tabId: number | null | undefined) {
     await ensureAddingTabs();
     let changed = false;
     const jarKey = jar?.private ? jar.id || '' : '';
-    for (const [id, entry] of addingTabs) {
+    for (const [id, entry] of addingTabs!) {
       const entryKey = entry.private ? entry.id || '' : '';
       if (entryKey === jarKey && id !== tabId) {
-        addingTabs.delete(id);
+        addingTabs!.delete(id);
         changed = true;
       }
     }
     if (Number.isInteger(tabId)) {
-      const cur = addingTabs.get(tabId);
+      const cur = addingTabs!.get(tabId!);
       if (!cur || cur.private !== Boolean(jar?.private) || cur.id !== jar?.id) {
-        addingTabs.set(tabId, { id: jar?.id, private: Boolean(jar?.private) });
+        addingTabs!.set(tabId!, { id: jar?.id, private: Boolean(jar?.private) });
         changed = true;
       }
     }
@@ -201,9 +307,9 @@
   }
 
   // ---- State: one record for normal windows (local storage), one per private cookie store (session storage). ----
-  const privateMemory = new Map();
-  const privateKey = (jar) => KEY + ':' + jar.id;
-  async function readPrivate(jar) {
+  const privateMemory = new Map<string, AccountsRecord>();
+  const privateKey = (jar: AccountJar) => KEY + ':' + jar.id;
+  async function readPrivate(jar: AccountJar): Promise<RawAccounts | undefined> {
     const key = privateKey(jar);
     if (privateMemory.has(key)) return structuredClone(privateMemory.get(key));
     try {
@@ -211,7 +317,7 @@
     } catch {}
   }
   const SWITCH_SETTLE_MS = 8000;
-  const clean = (value) => ({
+  const clean = (value: RawAccounts | null | undefined): AccountsRecord & Partial<AccountsState> => ({
     accounts: Array.isArray(value?.accounts) ? value.accounts.filter((a) => ownerOK(a?.owner)) : [],
     current: ownerOK(value?.current) ? value.current : '',
     pending: ownerOK(value?.pending) ? value.pending : '',
@@ -221,18 +327,18 @@
       ? {
           from: value.adding.from,
           at: Number(value.adding.at) || 0,
-          tab: Number.isInteger(value.adding.tab) ? value.adding.tab : null
+          tab: Number.isInteger(value.adding.tab) ? (value.adding.tab as number) : null
         }
       : null
   });
-  async function state(jar) {
+  async function state(jar: AccountJar | undefined): Promise<AccountsState> {
     const s = clean(jar?.private ? await readPrivate(jar) : (await chrome.storage.local.get(KEY))?.[KEY]);
     s.jar = jar;
     // A private window can also switch to accounts saved in normal windows (read-only there: never overwritten).
-    s.shared = jar?.private ? clean((await chrome.storage.local.get(KEY))?.[KEY]).accounts : [];
-    return s;
+    s.shared = jar?.private ? clean((await chrome.storage.local.get(KEY))?.[KEY]).accounts! : [];
+    return s as AccountsState;
   }
-  async function save(s) {
+  async function save(s: AccountsState) {
     const { jar, shared, ...value } = s;
     await trackAdding(jar, value.adding?.tab ?? null);
     if (!jar?.private) return chrome.storage.local.set({ [KEY]: value });
@@ -245,12 +351,12 @@
       } catch {}
     privateMemory.set(key, structuredClone(value));
   }
-  const known = (s, owner) =>
+  const known = (s: AccountsState, owner: string | undefined): SavedAccount | undefined =>
     s.accounts.find((a) => a.owner === owner) || s.shared.find((a) => a.owner === owner);
 
-  async function snapshot(jar) {
-    const all = await chrome.cookies.getAll(scoped(jar, { domain: 'reddit.com' }));
-    return all
+  async function snapshot(jar: AccountJar | undefined): Promise<AccountCookie[]> {
+    const all = await chrome.cookies!.getAll(scoped(jar, { domain: 'reddit.com' }));
+    return (all as AccountCookie[])
       .filter((c) => SESSION.includes(c.name))
       .map((c) => ({
         name: c.name,
@@ -265,9 +371,9 @@
         expirationDate: c.expirationDate
       }));
   }
-  function cookiesEqual(a, b) {
+  function cookiesEqual(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    const keyOf = (c) => c.name + '\0' + (c.domain || '') + '\0' + (c.path || '/');
+    const keyOf = (c: AccountCookie) => c.name + '\0' + (c.domain || '') + '\0' + (c.path || '/');
     const map = new Map(a.map((c) => [keyOf(c), c]));
     if (map.size !== b.length) return false;
     for (const c of b) {
@@ -286,18 +392,19 @@
     }
     return true;
   }
-  const cookieUrl = (c) => 'https://' + String(c.domain || 'reddit.com').replace(/^\./, '') + (c.path || '/');
+  const cookieUrl = (c: { domain?: string; path?: string }) =>
+    'https://' + String(c.domain || 'reddit.com').replace(/^\./, '') + (c.path || '/');
   // Signing out locally removes only the sign-in cookies: Reddit's sign-in form needs the device's csrf_token and loid.
   const AUTH = ['reddit_session', 'token_v2'];
-  async function clearSession(jar, names = SESSION) {
-    for (const c of await chrome.cookies.getAll(scoped(jar, { domain: 'reddit.com' })))
+  async function clearSession(jar: AccountJar | undefined, names: string[] = SESSION) {
+    for (const c of await chrome.cookies!.getAll(scoped(jar, { domain: 'reddit.com' })))
       if (names.includes(c.name))
-        await chrome.cookies.remove(scoped(jar, { url: cookieUrl(c), name: c.name }));
+        await chrome.cookies!.remove(scoped(jar, { url: cookieUrl(c), name: c.name }));
   }
-  async function apply(jar, cookies) {
+  async function apply(jar: AccountJar | undefined, cookies: AccountCookie[]) {
     await clearSession(jar);
     for (const c of cookies) {
-      const details = {
+      const details: Record<string, unknown> = {
         url: cookieUrl(c),
         name: c.name,
         value: c.value,
@@ -308,21 +415,24 @@
       if (['lax', 'strict', 'no_restriction'].includes(c.sameSite)) details.sameSite = c.sameSite;
       if (!c.hostOnly) details.domain = c.domain;
       if (!c.session && Number.isFinite(c.expirationDate)) details.expirationDate = c.expirationDate;
-      await chrome.cookies.set(scoped(jar, details));
+      await chrome.cookies!.set(scoped(jar, details));
     }
   }
-  async function signedIn(jar) {
+  async function signedIn(jar: AccountJar | undefined): Promise<boolean> {
     if (typeof chrome.cookies?.get === 'function') {
       try {
         return Boolean(
-          await chrome.cookies.get(scoped(jar, { url: 'https://www.reddit.com/', name: 'reddit_session' }))
+          await chrome.cookies!.get(scoped(jar, { url: 'https://www.reddit.com/', name: 'reddit_session' }))
         );
       } catch {}
     }
     return (await snapshot(jar)).some((c) => c.name === 'reddit_session');
   }
   // Saving (or refreshing) the account this cookie store is signed into now.
-  async function store(s, { owner, username, avatar }) {
+  async function store(
+    s: AccountsState,
+    { owner, username, avatar }: StoreDetails
+  ): Promise<{ saved: boolean; changed: boolean }> {
     const cookies = await snapshot(s.jar);
     if (!cookies.some((c) => c.name === 'reddit_session')) return { saved: false, changed: false };
     const now = Date.now(),
@@ -360,33 +470,33 @@
     return { saved: true, changed: true };
   }
   // A signed-in session the switcher has not saved would be lost by clearing or replacing cookies.
-  async function unsavedSession(s, owner) {
+  async function unsavedSession(s: AccountsState, owner: string | undefined): Promise<boolean> {
     return (await signedIn(s.jar)) && !(ownerOK(owner) && known(s, owner));
   }
   const UNSAVED =
     'Reddit hasn’t reported the account you’re signed in to yet. Reload a Reddit tab, then try again.';
   // Ask one Reddit tab first when detecting on popup open to avoid bursting every Reddit tab simultaneously.
-  async function askToReport(jar, { one = false } = {}) {
+  async function askToReport(jar: AccountJar | undefined, { one = false } = {}) {
     const tabs = await redditTabs(jar);
     if (!tabs.length) return;
     if (!one) {
       for (const tab of tabs)
-        chrome.tabs.sendMessage?.(tab.id, { scope: 'rt-accounts', action: 'report' })?.catch?.(() => {});
+        chrome.tabs!.sendMessage?.(tab.id, { scope: 'rt-accounts', action: 'report' })?.catch?.(() => {});
       return;
     }
     const ordered = [...tabs].sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
     for (const tab of ordered) {
       try {
-        await chrome.tabs.sendMessage?.(tab.id, { scope: 'rt-accounts', action: 'report' });
+        await chrome.tabs!.sendMessage?.(tab.id, { scope: 'rt-accounts', action: 'report' });
         return;
       } catch {}
     }
   }
-  const unsaved = (jar) => {
+  const unsaved = (jar: AccountJar | undefined) => {
     askToReport(jar).catch(() => {});
     return { ok: false, error: UNSAVED, unsaved: true };
   };
-  const view = (s, current) => {
+  const view = (s: AccountsState, current: string) => {
     const own = s.accounts.map((a) => ({
         ...a,
         private: Boolean(s.jar?.private) && !s.shared.some((b) => b.owner === a.owner)
@@ -405,33 +515,33 @@
     }));
   };
   // Reddit's sign-in and sign-up pages: a signed-out report from these means sign-in is still in progress.
-  const authPage = (url) => {
+  const authPage = (url: string | undefined): boolean => {
     try {
       return /^\/(login|register|account|password|verification|onboarding)(\/|$)/i.test(
-        new URL(url).pathname
+        new URL(url!).pathname
       );
     } catch {
       return false;
     }
   };
   // Reddit tabs that share the asking cookie store (a private window's tabs never reload for a normal window's switch).
-  async function redditTabs(jar) {
-    const tabs = (
-      await chrome.tabs.query({ url: ['https://*.reddit.com/*', 'https://reddit.com/*'] })
+  async function redditTabs(jar: AccountJar | undefined): Promise<BrokerTab[]> {
+    const tabs: BrokerTab[] = (
+      (await chrome.tabs!.query({ url: ['https://*.reddit.com/*', 'https://reddit.com/*'] })) as BrokerTab[]
     ).filter((t) => Number.isInteger(t.id));
     if (tabs.some((t) => typeof t.cookieStoreId === 'string'))
       return tabs.filter((t) => t.cookieStoreId === (jar?.id ?? 'firefox-default'));
     if (jar?.private) {
       const store = (await cookieStores()).find((entry) => entry.id === jar.id);
-      return tabs.filter((t) => store?.tabIds?.includes(t.id));
+      return tabs.filter((t) => store?.tabIds?.includes(t.id!));
     }
     return tabs.filter((t) => !t.incognito);
   }
-  const reloadAll = async (jar) => {
-    for (const tab of await redditTabs(jar)) chrome.tabs.reload(tab.id).catch?.(() => {});
+  const reloadAll = async (jar: AccountJar | undefined) => {
+    for (const tab of await redditTabs(jar)) chrome.tabs!.reload(tab.id).catch?.(() => {});
   };
   // Add account did not end in a sign-in: put the account you came from back, and show it in every Reddit tab.
-  async function restore(s) {
+  async function restore(s: AccountsState): Promise<boolean> {
     const from = known(s, s.adding?.from);
     s.adding = null;
     if (!from) {
@@ -446,7 +556,7 @@
     return true;
   }
 
-  async function handle(message, sender) {
+  async function handle(message: BrokerMessage, sender: BrokerSender): Promise<AccountsReply> {
     if (sender?.id !== chrome.runtime.id || !(redditPage(sender) || popupPage(sender)))
       throw Error('Accounts can only be managed from Reddit or this extension.');
     const jar = await jarOf(sender),
@@ -638,8 +748,8 @@
       s.pending = '';
       // Other tabs are not reloaded: simultaneous reloads raced the sign-in page for fresh cookies.
       const tab = redditPage(sender)
-        ? await chrome.tabs.update(sender.tab.id, { url: LOGIN })
-        : await chrome.tabs.create(
+        ? await chrome.tabs!.update(sender.tab!.id, { url: LOGIN })
+        : await chrome.tabs!.create(
             Number.isInteger(jar.windowId) ? { url: LOGIN, windowId: jar.windowId } : { url: LOGIN }
           );
       s.adding =
@@ -651,13 +761,17 @@
     }
     throw Error('Unknown account action.');
   }
-  let queue = Promise.resolve();
-  const serial = (work) => {
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => {
     const next = queue.then(work);
     queue = next.catch(() => {});
     return next;
   };
-  const onMessage = (message, sender, respond) => {
+  const onMessage = (
+    message: BrokerMessage | undefined,
+    sender: BrokerSender,
+    respond: (value: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-accounts') return;
     serial(() => handle(message, sender)).then(respond, (error) =>
       respond({ ok: false, error: error.message || 'Accounts are unavailable.' })
@@ -668,7 +782,11 @@
   else chrome.runtime.onMessage.addListener(onMessage);
   // Content scripts in an existing tab lose messaging when the extension is
   // replaced. Reconnect only the account menu, without navigating the document.
-  chrome.runtime.onInstalled?.addListener(async ({ reason }) => {
+  (
+    chrome.runtime as typeof chrome.runtime & {
+      onInstalled?: RTBrowserEvent<(details: { reason: string }) => unknown>;
+    }
+  ).onInstalled?.addListener(async ({ reason }) => {
     if (!['install', 'update'].includes(reason) || !chrome.scripting?.executeScript) return;
     const url = [
       'https://reddit.com/*',
@@ -676,13 +794,13 @@
       'https://new.reddit.com/*',
       'https://sh.reddit.com/*'
     ];
-    const tabs = await chrome.tabs.query({ url }).catch(() => []);
+    const tabs: BrokerTab[] = await chrome.tabs!.query({ url }).catch(() => []);
     await Promise.allSettled(
       tabs
         .filter((tab) => Number.isInteger(tab.id) && !tab.discarded)
         .map(async (tab) => {
           const target = { tabId: tab.id };
-          const [frame] = await chrome.scripting.executeScript({
+          const [frame] = await chrome.scripting!.executeScript({
             target,
             func: () => {
               if (globalThis.RTAccountSwitcher) return false;
@@ -691,7 +809,7 @@
             }
           });
           if (frame?.result)
-            await chrome.scripting.executeScript({
+            await chrome.scripting!.executeScript({
               target: frame.documentId ? { tabId: tab.id, documentIds: [frame.documentId] } : target,
               files: ['bundles/account-refresh.js']
             });
@@ -699,7 +817,7 @@
     );
   });
   // Closing the sign-in tab while still signed out also ends Add account (normal windows and each private store).
-  chrome.tabs?.onRemoved?.addListener((tabId) => {
+  chrome.tabs?.onRemoved?.addListener((tabId: number) => {
     if (addingTabs !== null && !addingTabs.has(tabId)) return;
     return (async () => {
       try {
@@ -709,7 +827,7 @@
         await serial(async () => {
           const currentJar = addingTabs?.get(tabId);
           if (!currentJar) return;
-          addingTabs.delete(tabId);
+          addingTabs!.delete(tabId);
           persistAddingTabs();
           const s = await state(currentJar);
           if (!s.adding || s.adding.tab !== tabId) return;

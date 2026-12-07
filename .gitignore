@@ -45,6 +45,7 @@ node_modules/
 /extension/chat-ownership.js
 /extension/native-identities.js
 /extension/adapter.js
+/extension/account-broker.js
 /extension/data-client.js
 /extension/search-core.js
 /extension/date-picker.js
