@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `4 / 10` items complete
+- **Progress:** `5 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -72,11 +72,12 @@ These files have clearly independent concerns sharing almost no private state.
 
 Read each file carefully before splitting; the boundary may need adjustment.
 
-- [ ] **S06** Split `src/chat/message-accounts.ts` (866 lines) along its labelled section boundaries.
+- [x] **S06** Split `src/chat/message-accounts.ts` (866 lines) along its labelled section boundaries.
   - *Suggested modules:* `src/chat/message-account-registry.ts` (registry + which-database routing), `src/chat/message-account-migration.ts` (shared-database legacy + migration-out), `src/chat/message-account-delete.ts` (delete + popup list). The multi-account dispatcher stays in `message-accounts.ts`.
   - *Agent note:* The sections are already commented `// --- Registry ---` etc. — follow those unless the shared state makes a boundary awkward.
   - *Files:* `src/chat/message-accounts.ts`, `tests/message-accounts.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/message-accounts.test.cjs`
+  - *Outcome:* Split into a `src/chat/message-accounts/` directory (matching `message-store/`): `shared.ts` (helpers, constants, `accountsEnv`), `registry.ts` (registry and which-database routing), `migration.ts` (shared-database legacy, move-out, `resume`) and `delete.ts` (delete, clear, popup list). The class moved to top level with its globals on `accountsEnv`; the entry keeps the dispatcher. Config `scripts/split-equivalence/message-accounts.json`.
 
 - [ ] **S07** Split `src/accounts/account-broker.ts` (841 lines) into cookie-jar resolution and state management.
   - *Suggested modules:* `src/accounts/account-jar.ts` (`jarOf`, `jarForTab`, `cookieStores`, `activeTab`), `src/accounts/account-state.ts` (state read/write/snapshot, sign-in tab tracking). Thin message router stays in `account-broker.ts`.

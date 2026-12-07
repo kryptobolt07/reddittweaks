@@ -1,0 +1,11 @@
+{
+  "base": "2f82c46",
+  "original": "src/chat/message-accounts.ts",
+  "entry": "src/chat/message-accounts.ts",
+  "files": [
+    "src/chat/message-accounts/*.ts"
+  ],
+  "aliases": [
+    "accountsEnv"
+  ]
+}
