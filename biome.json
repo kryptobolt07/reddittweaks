@@ -2,6 +2,8 @@
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
     "includes": [
+      "!!.claude",
+      "!!artifacts",
       "extension/**",
       "!extension/bundles",
       "!extension/post-model.js",
