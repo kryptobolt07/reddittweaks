@@ -1,5 +1,5 @@
-import '../../extension/chat-ownership.js';
+import '../chat/chat-ownership';
 import '../chat/chat-cache-read';
 import '../chat/history-store';
-import '../../extension/native-identities.js';
+import '../chat/native-identities';
 import '../../extension/page-bridge.js';

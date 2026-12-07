@@ -3,6 +3,24 @@
    rooms (measured 2026-11-30: 19 of 19). Two rules keep accounts apart:
    1. Chat starting under another account than last time empties that cache first. Reddit downloads the account's own.
    2. A room from the cache is saved only once it is known to be this account's (owns()). Until then it is held. */
+interface OwnershipStart {
+  owner: string;
+  clearing: Promise<void> | null;
+}
+interface OwnershipSync {
+  cache: Set<string>;
+  live: boolean;
+}
+interface OwnershipBook {
+  owner: string;
+  rooms: Set<string>;
+  held: Map<string, boolean>;
+  denied: Set<string>;
+  checkedAt: number;
+  seen: WeakMap<object, number>;
+  released: boolean;
+}
+
 (() => {
   'use strict';
   if (globalThis.RCSChatOwnership) return;
@@ -13,15 +31,16 @@
     CHECK_MS = 24 * 3600000,
     MAX_ROOMS = 5000,
     RELEASE_MS = 400;
-  const idOf = (userId) => /^@(t2_[a-z0-9]{1,13}):/i.exec(userId || '')?.[1].toLowerCase() || '';
-  const get = (key) => {
+  const idOf = (userId?: string | null) =>
+    /^@(t2_[a-z0-9]{1,13}):/i.exec(userId || '')?.[1].toLowerCase() || '';
+  const get = (key: string) => {
     try {
       return localStorage.getItem(key) || '';
     } catch {
       return '';
     }
   };
-  const set = (key, value) => {
+  const set = (key: string, value: string) => {
     try {
       localStorage.setItem(key, value);
       return true;
@@ -30,7 +49,7 @@
     }
   };
   // Room ids are kept as 53-bit hashes: a thousand rooms take about 11 KB.
-  function hash(text) {
+  function hash(text: string) {
     let a = 0xdeadbeef,
       b = 0x41c6ce57;
     for (let i = 0; i < text.length; i++) {
@@ -45,13 +64,13 @@
 
   // ---- 1. The cache ----
   // In place: deleting the database would wait for every other tab's connection, and Reddit's own open would wait behind it.
-  function emptyCache(idb = globalThis.indexedDB) {
-    return new Promise((resolve) => {
-      let db = null,
-        tx = null,
+  function emptyCache(idb: IDBFactory = globalThis.indexedDB) {
+    return new Promise<boolean>((resolve) => {
+      let db: IDBDatabase | null = null,
+        tx: IDBTransaction | null = null,
         created = false,
         settled = false;
-      const finish = (ok) => {
+      const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -61,7 +80,7 @@
         resolve(ok);
       };
       // A clear that finished later would wipe what Reddit has downloaded since.
-      const timer = setTimeout(() => {
+      const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
         try {
           tx?.abort();
         } catch {}
@@ -73,7 +92,7 @@
         open.onupgradeneeded = (event) => {
           if (event.oldVersion === 0) {
             created = true;
-            open.transaction.abort();
+            open.transaction!.abort();
           }
         };
         open.onerror = (event) => {
@@ -101,20 +120,20 @@
       }
     });
   }
-  const starts = new WeakMap();
+  const starts = new WeakMap<object, OwnershipStart>();
   // Called before Reddit starts chat sync: the account is known and the cache is not open yet. Null when there is nothing
   // to wait for, which is every start under the same account.
-  function beforeStart(client) {
+  function beforeStart(client?: RCSOwnershipClient | null) {
     const owner = idOf(client?.getUserId?.());
     if (!owner) return null;
     track(client);
-    const pending = starts.get(client);
+    const pending = starts.get(client!);
     if (pending) return pending.owner === owner ? pending.clearing : null;
-    const entry = { owner, clearing: null };
-    starts.set(client, entry);
+    const entry: OwnershipStart = { owner, clearing: null };
+    starts.set(client!, entry);
     const last = get(LAST);
     if (!last) set(LAST, owner);
-    else if (last !== owner && !client.store?.backend?.db)
+    else if (last !== owner && !client!.store?.backend?.db)
       entry.clearing = emptyCache().then((ok) => {
         if (ok) set(LAST, owner);
         entry.clearing = null;
@@ -123,11 +142,11 @@
   }
 
   // ---- 2. The rooms ----
-  const tracked = new WeakMap();
+  const tracked = new WeakMap<object, OwnershipSync>();
   // Rooms Reddit loaded from the cache, as against rooms its server sent: noted when its saved sync has been read.
-  function track(client) {
+  function track(client?: RCSOwnershipClient | null) {
     if (!client || tracked.has(client) || typeof client.on !== 'function') return;
-    const state = { cache: new Set(), live: false };
+    const state: OwnershipSync = { cache: new Set(), live: false };
     tracked.set(client, state);
     client.on('sync', (phase, before, data) => {
       try {
@@ -137,7 +156,7 @@
       } catch {}
     });
   }
-  const sentByServer = (client, roomId) => {
+  const sentByServer = (client: RCSOwnershipClient, roomId: string) => {
     const state = tracked.get(client);
     return Boolean(state?.live && !state.cache.has(roomId) && client.getRoom?.(roomId));
   };
@@ -145,7 +164,7 @@
   // is read here, in Reddit's own page, only to compare the account it names; it goes nowhere.
   let readToken = '',
     readOwner = '';
-  function tokenOwner(client) {
+  function tokenOwner(client?: RCSOwnershipClient | null) {
     const token = client?.http?.opts?.accessToken;
     if (typeof token !== 'string') return '';
     if (token !== readToken) {
@@ -159,15 +178,15 @@
     }
     return readOwner;
   }
-  const foreign = (client) => {
+  const foreign = (client?: RCSOwnershipClient | null) => {
     const token = tokenOwner(client);
     return Boolean(token && token !== idOf(client?.getUserId?.()));
   };
 
-  let book = null,
+  let book: OwnershipBook | null = null,
     saveTimer = 0,
     releaseTimer = 0;
-  function bookOf(client) {
+  function bookOf(client?: RCSOwnershipClient | null): OwnershipBook {
     const owner = idOf(client?.getUserId?.()) || String(client?.getUserId?.() || '');
     if (book?.owner === owner) return book;
     book = {
@@ -197,7 +216,7 @@
     } catch {}
     return book;
   }
-  function saveSoon(current) {
+  function saveSoon(current: OwnershipBook) {
     if (saveTimer) return;
     saveTimer = setTimeout(() => {
       saveTimer = 0;
@@ -213,7 +232,7 @@
         );
     }, 500);
   }
-  function confirm(client, roomId) {
+  function confirm(client: RCSOwnershipClient, roomId: unknown) {
     if (typeof roomId !== 'string' || !roomId || foreign(client)) return false;
     const current = bookOf(client),
       key = hash(roomId);
@@ -229,10 +248,16 @@
       }, RELEASE_MS);
     return true;
   }
-  const senderOf = (value) => value?.getSender?.() || value?.event?.sender || value?.sender;
+  const senderOf = (value?: RCSOwnershipEvent | null) =>
+    value?.getSender?.() || value?.event?.sender || value?.sender;
   // The room itself names the account: its membership event, or a message it sent. A membership Reddit only assumes
   // (getMyMembership) says nothing.
-  function namesOwner(client, native, owner, current) {
+  function namesOwner(
+    client: RCSOwnershipClient,
+    native: RCSOwnershipRoom | null | undefined,
+    owner: string,
+    current: OwnershipBook
+  ) {
     if (!native) return false;
     try {
       const member = native.getMember?.(owner);
@@ -250,10 +275,10 @@
       return false;
     }
   }
-  function owns(client, roomId, events = []) {
+  function owns(client: RCSOwnershipClient, roomId: unknown, events: RCSOwnershipEvent[] = []) {
     if (typeof roomId !== 'string' || !roomId || foreign(client)) return false;
     const current = bookOf(client),
-      owner = client.getUserId();
+      owner = client.getUserId!()!;
     if (current.rooms.has(hash(roomId))) return true;
     if (
       sentByServer(client, roomId) ||
@@ -264,9 +289,9 @@
     current.held.set(roomId, true);
     return false;
   }
-  const held = (client) => [...bookOf(client).held.keys()];
+  const held = (client: RCSOwnershipClient) => [...bookOf(client).held.keys()];
   // Ask the server about held rooms at most once a day, unless there are new ones.
-  function needsCheck(client) {
+  function needsCheck(client: RCSOwnershipClient) {
     const current = bookOf(client);
     if (foreign(client) || !current.held.size) return false;
     return (
@@ -274,7 +299,7 @@
       [...current.held.keys()].some((id) => !current.denied.has(hash(id)))
     );
   }
-  function checked(client) {
+  function checked(client: RCSOwnershipClient) {
     const current = bookOf(client);
     current.checkedAt = Date.now();
     for (const id of current.held.keys()) current.denied.add(hash(id));

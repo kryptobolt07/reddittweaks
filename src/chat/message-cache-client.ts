@@ -1,48 +1,167 @@
 /* Isolated-world client. Page event account claims are checked against native identity. */
+import type {
+  CoverageInput,
+  DimensionRecord,
+  HeadInput,
+  Identity,
+  IdentityInput,
+  IngestBatch,
+  MessageRecord,
+  RawEvent,
+  RoomResult,
+  SearchParams,
+  SpanInput
+} from './message-store/types';
+
+interface CachePort {
+  postMessage(message: unknown): void;
+  disconnect(): void;
+  onMessage: RTBrowserEvent<(packet: RoomPortPacket) => void>;
+  onDisconnect: RTBrowserEvent<() => void>;
+}
+interface RoomPortPacket {
+  records?: MessageRecord[];
+  ok?: boolean;
+  error?: string;
+  result?: RoomResult;
+}
+interface CacheProgress {
+  loaded: number;
+  scanned: number;
+}
+interface ImportResult {
+  available?: boolean;
+  retryable?: boolean;
+  held?: boolean;
+  cleared?: boolean;
+}
+interface PendingBatch extends IngestBatch {
+  events: RawEvent[];
+  identities: IdentityInput[];
+}
+interface PendingItem {
+  batch: PendingBatch;
+  bytes: number;
+  inFlight?: boolean;
+}
+interface DimensionPatch {
+  owner: string;
+  roomId: string;
+  eventId: string;
+  preview: string;
+  width: number;
+  height: number;
+  revision: number;
+  resolve: (value: { changed: boolean }) => void;
+}
+interface TaggedError extends Error {
+  code?: string;
+  account?: string;
+  id?: string;
+}
+interface CacheStatusEvent {
+  owner: string | null;
+  statusOnly?: boolean;
+  chatSearchEnabled?: boolean;
+  contextInvalidated?: boolean;
+  error?: string;
+  accountChanged?: boolean;
+  changed?: boolean;
+  cleared?: boolean;
+  roomIds?: string[];
+  coverageChanged?: boolean;
+  savingPending?: boolean;
+  importing?: boolean;
+  cacheProgress?: CacheProgress | null;
+  cacheError?: string;
+}
+interface CallParameters extends SearchParams {
+  owner?: string;
+  roomId?: string;
+  roomIds?: string[];
+  events?: RawEvent[];
+  identities?: IdentityInput[];
+  span?: SpanInput | null;
+  coverage?: CoverageInput;
+  source?: string;
+  records?: DimensionRecord[];
+  status?: number;
+  heads?: HeadInput[];
+  op?: string;
+  token?: string;
+  ids?: Array<[string, string]>;
+}
+interface ReadParameters extends CallParameters {
+  signal?: AbortSignal;
+  retryWrites?: boolean;
+  onRecords?: (records: MessageRecord[]) => void;
+}
+interface CacheCallReply {
+  ok?: boolean;
+  owner?: string;
+  error?: string;
+  changed?: boolean;
+  roomIds?: string[];
+  coverageChanged?: boolean;
+  selfIdentity?: Identity | null;
+  migrating?: boolean;
+  records?: MessageRecord[];
+  token?: string;
+  renewed?: boolean;
+  released?: boolean;
+  nativeImportComplete?: boolean;
+}
+interface IdentityContextResult {
+  owner?: string;
+  selfIdentity?: IdentityInput | null;
+}
+
 (() => {
   if (globalThis.window?.credentialless === true) return;
-  const subscribers = new Set(),
-    initializations = new Map(),
-    preparing = new Set(),
-    imports = new Map(),
-    importRequests = new Map(),
-    attachments = new Map(),
-    clearedAccounts = new Set(),
-    captureGaps = new Set(),
-    pending = [];
-  const dimensionPatches = new Map();
-  let dimensionTimer = null,
+  const subscribers = new Set<(value: CacheStatusEvent) => void>(),
+    initializations = new Map<string, Promise<{ owner: string }>>(),
+    preparing = new Set<string>(),
+    imports = new Map<string, ImportResult>(),
+    importRequests = new Map<string, { promise: Promise<ImportResult>; cancel?(): void }>(),
+    attachments = new Map<string, string>(),
+    clearedAccounts = new Set<string>(),
+    captureGaps = new Set<string>(),
+    pending: PendingItem[] = [];
+  const dimensionPatches = new Map<string, DimensionPatch>();
+  let dimensionTimer: ReturnType<typeof setTimeout> | null = null,
     dimensionsRunning = false;
-  const cacheErrors = new Map(),
-    cacheProgress = new Map(),
-    cacheActivity = new Map();
+  const cacheErrors = new Map<string, string>(),
+    cacheProgress = new Map<string, CacheProgress>(),
+    cacheActivity = new Map<string, () => void>();
   const MAX_BATCHES = 500,
     MAX_EVENTS = 10000,
     MAX_BYTES = 8 * 1024 * 1024;
-  let contextError = null,
-    healthProbe = null;
-  let owner = null,
-    selfIdentity = null,
-    nativeSelfIdentity = null,
+  let contextError: TaggedError | null = null,
+    healthProbe: Promise<boolean> | null = null;
+  let owner: string | null = null,
+    selfIdentity: Identity | null = null,
+    nativeSelfIdentity: { id: string; name: string; self: boolean; avatar: string } | null = null,
     readRevision = 0,
-    queue = Promise.resolve(),
+    queue: Promise<void> = Promise.resolve(),
     draining = false,
-    writeError = null,
-    overflowError = null,
+    writeError: Error | null = null,
+    overflowError: TaggedError | null = null,
     chatSearchEnabled = true;
-  const runtime = globalThis.chrome?.runtime,
+  const runtime = globalThis.chrome?.runtime as
+      | (RTExtensionAPI['runtime'] & { connect?(options: { name: string }): CachePort })
+      | undefined,
     memory = !runtime?.sendMessage
       ? globalThis.RCSMessageStore && new RCSMessageStore.Store({ indexedDB: null })
       : null;
   const { ownerOK } = globalThis.RCSMessageShared;
-  const notify = (value) => {
+  const notify = (value: CacheStatusEvent) => {
     if (owner && value.owner && value.owner !== owner) return;
     for (const listener of subscribers)
       try {
         listener(value);
       } catch {}
   };
-  function discard(account) {
+  function discard(account?: string) {
     for (let i = pending.length - 1; i >= 0; i--)
       if (!account || pending[i].batch.owner === account) pending.splice(i, 1);
     for (const [key, item] of dimensionPatches)
@@ -51,12 +170,12 @@
         item.resolve({ changed: false });
       }
   }
-  function setEnabled(next) {
+  function setEnabled(next: unknown) {
     const value = next !== false;
     if (chatSearchEnabled === value) return;
     chatSearchEnabled = value;
     if (!chatSearchEnabled) {
-      clearTimeout(dimensionTimer);
+      clearTimeout(dimensionTimer!);
       dimensionTimer = null;
       discard();
       for (const request of importRequests.values()) request.cancel?.();
@@ -70,9 +189,9 @@
     notify({ owner, statusOnly: true, chatSearchEnabled: true });
     document.dispatchEvent(new CustomEvent('rcs-message-cache-listening', { detail: 'resume' }));
   }
-  function transportError(error) {
+  function transportError(error: unknown) {
     if (contextError) return contextError;
-    if (!/extension context invalidated/i.test(error?.message || '')) return error;
+    if (!/extension context invalidated/i.test((error as TaggedError | null)?.message || '')) return error;
     contextError = Error('Extension updated. Refresh this Reddit tab to reconnect.');
     contextError.code = 'RCS_CONTEXT_INVALIDATED';
     discard();
@@ -84,7 +203,7 @@
   }
   async function context() {
     if (contextError) throw contextError;
-    const value = await RCSData.request('identity-context').promise;
+    const value = await (RCSData!.request('identity-context') as RCSDataTask<IdentityContextResult>).promise;
     if (!ownerOK(value?.owner)) throw Error('Authenticated Reddit account unavailable');
     if (owner !== value.owner) {
       if (owner) {
@@ -116,20 +235,20 @@
         ...selfIdentity,
         ...nativeSelfIdentity,
         avatar: nativeSelfIdentity.avatar || selfIdentity?.avatar || ''
-      };
+      } as Identity;
     return owner;
   }
   function workerResponsive() {
     if (!healthProbe) {
-      let timer;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       healthProbe = (async () => {
         try {
           return await Promise.race([
-            runtime.sendMessage({ scope: 'rcs-cache-health' }).then((value) => value?.ok === true),
-            new Promise((resolve) => (timer = setTimeout(() => resolve(false), 1000)))
+            runtime!.sendMessage({ scope: 'rcs-cache-health' }).then((value) => value?.ok === true),
+            new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), 1000)))
           ]);
         } catch (error) {
-          const failure = transportError(error);
+          const failure = transportError(error) as TaggedError | null;
           if (failure?.code === 'RCS_CONTEXT_INVALIDATED') throw failure;
           return false;
         } finally {
@@ -141,11 +260,15 @@
     }
     return healthProbe;
   }
-  function receiveRoom(port, { owner, roomId }, onRecords) {
+  function receiveRoom(
+    port: CachePort,
+    { owner, roomId }: { owner?: string; roomId?: string },
+    onRecords?: (records: MessageRecord[]) => void
+  ): Promise<CacheCallReply | undefined> {
     return new Promise((resolve, reject) => {
-      const records = [];
+      const records: MessageRecord[] = [];
       port.onDisconnect.addListener(() =>
-        reject(Error(runtime.lastError?.message || 'Saved room connection closed. Please retry.'))
+        reject(Error(runtime!.lastError?.message || 'Saved room connection closed. Please retry.'))
       );
       port.onMessage.addListener((packet) => {
         if (packet.records) {
@@ -164,21 +287,29 @@
         }
         // The legacy reader already delivers the exact result order. The
         // current database streams primary key batches from one snapshot.
-        if (!packet.result.migrating)
+        if (!packet.result!.migrating)
           records.sort(
             (a, b) =>
-              (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0) || a.id.localeCompare(b.id)
+              (Date.parse(b.timestamp as string) || 0) - (Date.parse(a.timestamp as string) || 0) ||
+              a.id.localeCompare(b.id)
           );
         resolve({ ok: true, ...packet.result, records });
       });
       port.postMessage({ owner, roomId });
     });
   }
-  async function call(action, parameters = {}, signal, onRecords) {
+  async function call(
+    action: string,
+    parameters: CallParameters = {},
+    signal?: AbortSignal,
+    onRecords?: (records: MessageRecord[]) => void
+  ): Promise<CacheCallReply | undefined> {
     if (contextError) throw contextError;
     if (signal?.aborted) throw signal.reason;
     if (runtime?.sendMessage) {
-      let timer, port, onAbort;
+      let timer: ReturnType<typeof setTimeout> | undefined,
+        port: CachePort | undefined,
+        onAbort: (() => void) | undefined;
       const reading = [
         'search',
         'search-count',
@@ -190,7 +321,7 @@
         'backfill-lease'
       ].includes(action);
       try {
-        const timeout = new Promise((_, reject) => {
+        const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(
             () =>
               reject(
@@ -208,7 +339,7 @@
         });
         const interrupted =
           signal &&
-          new Promise((_, reject) => {
+          new Promise<never>((_, reject) => {
             onAbort = () => reject(signal.reason);
             signal.addEventListener('abort', onAbort, { once: true });
           });
@@ -216,32 +347,39 @@
           action === 'room' && runtime.connect
             ? ((port = runtime.connect({ name: 'rcs-room-snapshot' })),
               receiveRoom(port, parameters, onRecords))
-            : runtime.sendMessage({ scope: 'rcs-messages', ...parameters, action });
+            : (runtime.sendMessage({
+                scope: 'rcs-messages',
+                ...parameters,
+                action
+              }) as Promise<CacheCallReply>);
         const value = await Promise.race(interrupted ? [reply, timeout, interrupted] : [reply, timeout]);
         if (!value?.ok) throw Error(value?.error || 'Unable to access saved messages');
         return value;
       } catch (error) {
-        if (error?.code === 'RCS_READ_TIMEOUT' && !(await workerResponsive()))
+        if ((error as TaggedError | null)?.code === 'RCS_READ_TIMEOUT' && !(await workerResponsive()))
           throw Error(
             'Reddit Tweaks’ background worker is not responding. Reload Reddit Tweaks, then refresh this Reddit tab. Saved data is kept.'
           );
         throw transportError(error);
       } finally {
         clearTimeout(timer);
-        if (onAbort) signal.removeEventListener('abort', onAbort);
+        if (onAbort) signal!.removeEventListener('abort', onAbort);
         try {
           port?.disconnect();
         } catch {}
       }
     }
-    if (action === 'ingest') return memory.ingest(parameters);
-    if (action === 'image-dimensions') return memory.rememberDimensions(parameters);
-    if (action === 'summaries') return memory.summaries(parameters.owner, { committed: true });
-    if (action === 'stats') return memory.stats(parameters.owner, { committed: true });
-    if (action === 'coverage') return memory.coverage(parameters.owner, parameters.roomIds);
+    if (action === 'ingest') return memory!.ingest(parameters as IngestBatch);
+    if (action === 'image-dimensions')
+      return memory!.rememberDimensions(parameters as { owner: string; records: DimensionRecord[] });
+    if (action === 'summaries')
+      return memory!.summaries(parameters.owner!, { committed: true }) as unknown as CacheCallReply;
+    if (action === 'stats')
+      return memory!.stats(parameters.owner, { committed: true }) as unknown as CacheCallReply;
+    if (action === 'coverage') return memory!.coverage(parameters.owner!, parameters.roomIds);
     if (action === 'mark-inaccessible')
-      return memory.markInaccessible(parameters.owner, parameters.roomId, parameters.status);
-    if (action === 'update-heads') return memory.updateHeads(parameters.owner, parameters.heads);
+      return memory!.markInaccessible(parameters.owner!, parameters.roomId!, parameters.status);
+    if (action === 'update-heads') return memory!.updateHeads(parameters.owner!, parameters.heads!);
     if (action === 'backfill-lease')
       return {
         token: parameters.op === 'acquire' ? 'memory-lease' : undefined,
@@ -249,16 +387,19 @@
         released: parameters.op === 'release'
       };
     if (action === 'mark-native-import-complete')
-      return { nativeImportComplete: await memory.importState(parameters.owner, true) };
-    if (action === 'search') return memory.search(parameters.owner, { ...parameters, committed: true });
+      return { nativeImportComplete: await memory!.importState(parameters.owner!, true) };
+    if (action === 'search') return memory!.search(parameters.owner!, { ...parameters, committed: true });
     if (action === 'search-count')
-      return memory.searchCount(parameters.owner, { ...parameters, committed: true });
+      return memory!.searchCount(parameters.owner!, {
+        ...parameters,
+        committed: true
+      }) as unknown as CacheCallReply;
     if (action === 'room')
-      return memory.room(parameters.owner, parameters.roomId, undefined, {
+      return memory!.room(parameters.owner!, parameters.roomId!, undefined, {
         committed: true,
         send: onRecords
       });
-    if (action === 'message-bodies') return memory.messageBodies(parameters.owner, parameters.ids);
+    if (action === 'message-bodies') return memory!.messageBodies(parameters.owner!, parameters.ids!);
   }
   async function drain() {
     while (pending.length) {
@@ -277,7 +418,7 @@
         pending.splice(pending.indexOf(item), 1);
         continue;
       }
-      let result;
+      let result: CacheCallReply | undefined;
       item.inFlight = true;
       try {
         result = await call('ingest', item.batch);
@@ -288,12 +429,12 @@
       if (index >= 0) pending.splice(index, 1);
       writeError = null;
       cacheActivity.get(active)?.();
-      if (result.changed !== false || result.coverageChanged)
+      if (result!.changed !== false || result!.coverageChanged)
         notify({
           owner: active,
           changed: true,
-          roomIds: result.roomIds,
-          ...(result.coverageChanged ? { coverageChanged: true } : {})
+          roomIds: result!.roomIds,
+          ...(result!.coverageChanged ? { coverageChanged: true } : {})
         });
     }
   }
@@ -306,8 +447,8 @@
     queue = queue
       .then(drain)
       .catch((error) => {
-        writeError = error;
-        notify({ owner, error: error.message });
+        writeError = error as Error;
+        notify({ owner, error: (error as Error).message });
       })
       .finally(() => {
         draining = false;
@@ -315,12 +456,12 @@
       });
     return queue;
   }
-  function enqueue(batch, detailBytes) {
+  function enqueue(batch: IngestBatch, detailBytes?: number) {
     if (!chatSearchEnabled) return Promise.resolve();
     if (contextError) return Promise.reject(contextError);
     const events = Array.isArray(batch.events) ? batch.events : [],
       identities = Array.isArray(batch.identities) ? batch.identities.slice(0, 1000) : [],
-      additions = [];
+      additions: PendingItem[] = [];
     const singleChunk = events.length <= 500;
     for (let offset = 0; offset < Math.max(1, events.length); offset += 500) {
       const isLast = offset + 500 >= events.length;
@@ -328,7 +469,7 @@
       const normalized = slice.every((event) => event.room_id)
         ? slice
         : slice.map((event) => (event.room_id ? event : { ...event, room_id: batch.roomId }));
-      const chunk = {
+      const chunk: PendingBatch = {
         owner: batch.owner,
         roomId: batch.roomId,
         events: normalized,
@@ -339,7 +480,7 @@
       };
       additions.push({
         batch: chunk,
-        bytes: singleChunk && Number.isFinite(detailBytes) ? detailBytes : JSON.stringify(chunk).length * 2
+        bytes: singleChunk && Number.isFinite(detailBytes) ? detailBytes! : JSON.stringify(chunk).length * 2
       });
     }
     let pendingEvents = 0,
@@ -395,18 +536,18 @@
       if (
         tail &&
         !tail.inFlight &&
-        a.owner === b.owner &&
-        !a.coverage &&
+        a!.owner === b.owner &&
+        !a!.coverage &&
         !b.coverage &&
-        !a.span &&
+        !a!.span &&
         !b.span &&
-        a.events.length + b.events.length <= 200 &&
-        a.identities.length + b.identities.length <= 1000 &&
+        a!.events.length + b.events.length <= 200 &&
+        a!.identities.length + b.identities.length <= 1000 &&
         tail.bytes + item.bytes <= 512 * 1024
       ) {
-        a.events.push(...b.events);
-        a.identities.push(...b.identities);
-        a.roomId = undefined;
+        a!.events.push(...b.events);
+        a!.identities.push(...b.identities);
+        a!.roomId = undefined;
         tail.bytes += item.bytes;
       } else pending.push(item);
     }
@@ -414,29 +555,47 @@
   }
   document.addEventListener('rcs-message-cache-batch', (event) => {
     if (!chatSearchEnabled) return;
-    let batch;
+    let batch: IngestBatch;
     try {
-      batch = JSON.parse(event.detail);
+      batch = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
     if (batch && ownerOK(batch.owner))
-      enqueue(batch, typeof event.detail === 'string' ? event.detail.length * 2 : undefined).catch(() => {});
+      enqueue(
+        batch,
+        typeof (event as CustomEvent<string>).detail === 'string'
+          ? (event as CustomEvent<string>).detail.length * 2
+          : undefined
+      ).catch(() => {});
   });
+  type RuntimeIncoming =
+    | {
+        scope?: string;
+        action?: string;
+        settings?: { chatSearch?: boolean };
+        owner?: string;
+        cleared?: boolean;
+        roomIds?: string[];
+        coverageChanged?: boolean;
+      }
+    | null
+    | undefined;
   runtime?.onMessage?.addListener((message, sender) => {
     if (
-      message?.scope === 'rt-posts' &&
-      message.action === 'settings-changed' &&
+      (message as RuntimeIncoming)?.scope === 'rt-posts' &&
+      (message as RuntimeIncoming)!.action === 'settings-changed' &&
       (!sender?.id || !runtime?.id || sender.id === runtime.id)
     ) {
-      setEnabled(message.settings?.chatSearch !== false);
+      setEnabled((message as RuntimeIncoming)!.settings?.chatSearch !== false);
       return;
     }
-    if (message?.scope !== 'rcs-messages-changed') return;
-    const affectsActive = !message.owner || message.owner === owner;
-    if (message.cleared) {
-      const accounts = message.owner
-        ? [message.owner]
+    if ((message as RuntimeIncoming)?.scope !== 'rcs-messages-changed') return;
+    const affectsActive =
+      !(message as RuntimeIncoming)!.owner || (message as RuntimeIncoming)!.owner === owner;
+    if ((message as RuntimeIncoming)!.cleared) {
+      const accounts = (message as RuntimeIncoming)!.owner
+        ? [(message as RuntimeIncoming)!.owner]
         : new Set([
             owner,
             ...initializations.keys(),
@@ -445,7 +604,7 @@
             ...clearedAccounts,
             ...pending.map((item) => item.batch.owner)
           ]);
-      discard(message.owner);
+      discard((message as RuntimeIncoming)!.owner);
       for (const account of accounts)
         if (account) {
           initializations.delete(account);
@@ -465,7 +624,7 @@
         overflowError = null;
         document.dispatchEvent(
           new CustomEvent('rcs-message-cache-reset', {
-            detail: JSON.stringify({ owner: message.owner || owner })
+            detail: JSON.stringify({ owner: (message as RuntimeIncoming)!.owner || owner })
           })
         );
       }
@@ -474,34 +633,34 @@
       notify({
         owner,
         changed: true,
-        cleared: message.cleared,
-        roomIds: message.roomIds,
-        ...(message.coverageChanged ? { coverageChanged: true } : {})
+        cleared: (message as RuntimeIncoming)!.cleared,
+        roomIds: (message as RuntimeIncoming)!.roomIds,
+        ...((message as RuntimeIncoming)!.coverageChanged ? { coverageChanged: true } : {})
       });
   });
   // Narrow page-world bridge for coverage reads, head updates, inaccessible flags, and backfill lease coordination.
   document.addEventListener('rcs-store-control-request', async (event) => {
-    let value;
+    let value: CallParameters & { id?: string; action?: string };
     try {
-      value = JSON.parse(event.detail);
+      value = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
     if (!ownerOK(value?.owner) || typeof value.id !== 'string' || !value.id || value.id.length > 100) return;
     if (
       !['coverage', 'mark-inaccessible', 'update-heads', 'backfill-lease', 'search-count'].includes(
-        value.action
+        value.action!
       )
     )
       return;
-    let reply;
+    let reply: Record<string, unknown>;
     try {
       if (!chatSearchEnabled) throw Error('Chat search is turned off.');
       if ((await context()) !== value.owner) throw Error('Reddit account changed. Please retry.');
-      const res = await call(value.action, value);
+      const res = await call(value.action!, value);
       reply = { ok: true, ...res };
     } catch (error) {
-      reply = { ok: false, error: error.message };
+      reply = { ok: false, error: (error as Error).message };
     }
     document.dispatchEvent(
       new CustomEvent('rcs-store-control-response', {
@@ -517,21 +676,21 @@
     if (overflowError && (!owner || overflowError.account === owner) && !barrier) throw overflowError;
   }
   document.addEventListener('rcs-message-cache-flush', async (event) => {
-    let value;
+    let value: { owner?: string; id?: string };
     try {
-      value = JSON.parse(event.detail);
+      value = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
     if (!ownerOK(value?.owner) || typeof value.id !== 'string' || !value.id || value.id.length > 100) return;
-    let reply;
+    let reply: { ok: boolean; error?: string };
     try {
       if ((await context()) !== value.owner) throw Error('Reddit account changed. Please retry.');
       await flush({ barrier: true });
       if ((await context()) !== value.owner) throw Error('Reddit account changed. Please retry.');
       reply = { ok: true };
     } catch (error) {
-      reply = { ok: false, error: error.message };
+      reply = { ok: false, error: (error as Error).message };
     }
     document.dispatchEvent(
       new CustomEvent('rcs-message-cache-flushed', {
@@ -540,28 +699,28 @@
     );
   });
   document.addEventListener('rcs-message-cache-recovered', (event) => {
-    let value;
+    let value: { owner?: string; id?: string; complete?: boolean };
     try {
-      value = JSON.parse(event.detail);
+      value = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
     if (!overflowError || value?.owner !== overflowError.account || value.id !== overflowError.id) return;
-    if (value.complete === true) captureGaps.delete(value.owner);
+    if (value.complete === true) captureGaps.delete(value.owner!);
     overflowError = null;
-    notify({ owner: value.owner, changed: true });
+    notify({ owner: value.owner!, changed: true });
   });
-  async function ensureReady(active) {
+  async function ensureReady(active: string) {
     if (!initializations.has(active)) {
       preparing.add(active);
       cacheErrors.delete(active);
       cacheProgress.delete(active);
-      let timer,
+      let timer: ReturnType<typeof setTimeout> | undefined,
         expired = false;
       const current = () =>
         !expired && initializations.get(active) === task && owner === active && !clearedAccounts.has(active);
-      let rejectStalled;
-      const stalled = new Promise((_, reject) => {
+      let rejectStalled!: (reason?: unknown) => void;
+      const stalled = new Promise<never>((_, reject) => {
         rejectStalled = reject;
       });
       const touch = () => {
@@ -583,22 +742,22 @@
         // Reconcile local cached events once for each new page attachment.
         if (!memory && current()) {
           if (!imports.has(active)) {
-            let request;
+            let request: { promise: Promise<ImportResult>; cancel?(): void } | undefined;
             try {
-              request = RCSData.request(
+              request = RCSData!.request(
                 'cache-native-history',
                 { owner: active, awaitCache: true },
                 (progress) => {
                   if (!current()) return;
                   touch();
                   const value = {
-                    loaded: Number(progress.loaded) || 0,
-                    scanned: Number(progress.scanned) || 0
+                    loaded: Number((progress as { loaded?: unknown }).loaded) || 0,
+                    scanned: Number((progress as { scanned?: unknown }).scanned) || 0
                   };
                   cacheProgress.set(active, value);
                   notify({ owner: active, statusOnly: true, importing: true, cacheProgress: value });
                 }
-              );
+              ) as { promise: Promise<ImportResult>; cancel?(): void };
               importRequests.set(active, request);
               const result = await request.promise;
               if (current()) {
@@ -614,7 +773,7 @@
             } catch (error) {
               if (current()) {
                 imports.set(active, { available: false });
-                cacheErrors.set(active, error.message);
+                cacheErrors.set(active, (error as Error).message);
               }
             } finally {
               if (importRequests.get(active) === request) importRequests.delete(active);
@@ -625,7 +784,7 @@
             current() &&
             !captureGaps.has(active) &&
             imports.get(active)?.available === true &&
-            !imports.get(active).held
+            !imports.get(active)!.held
           ) {
             if ((await context()) !== active) throw Error('Reddit account changed. Please retry.');
             if (current()) await call('mark-native-import-complete', { owner: active });
@@ -656,26 +815,26 @@
         (error) => {
           if (initializations.get(active) === task) {
             preparing.delete(active);
-            cacheErrors.set(active, error.message);
+            cacheErrors.set(active, (error as Error).message);
             notify({
               owner: active,
               statusOnly: true,
               importing: false,
               cacheProgress: null,
-              cacheError: error.message
+              cacheError: (error as Error).message
             });
           }
         }
       );
     }
-    return initializations.get(active);
+    return initializations.get(active)!;
   }
   document.addEventListener('rcs-message-cache-connected', async (event) => {
     if (!chatSearchEnabled) return;
     document.dispatchEvent(new CustomEvent('rcs-message-cache-listening'));
-    let value;
+    let value: { owner?: string; attachment?: string; sourceReady?: boolean };
     try {
-      value = JSON.parse(event.detail);
+      value = JSON.parse((event as CustomEvent<string>).detail);
     } catch {
       return;
     }
@@ -706,10 +865,10 @@
         await ensureReady(active);
       }
     } catch (error) {
-      notify({ owner: value.owner, error: error.message });
+      notify({ owner: value.owner, error: (error as Error).message });
     }
   });
-  async function read(action, parameters = {}, waitForImport = false) {
+  async function read(action: string, parameters: ReadParameters = {}, waitForImport = false) {
     const { signal, retryWrites, onRecords, ...options } = parameters;
     if (signal?.aborted) throw signal.reason;
     const active = await context(),
@@ -732,14 +891,14 @@
     const result = await call(action, { ...options, owner: active }, signal, onRecords);
     if ((await context()) !== active) throw Error('Reddit account changed. Please retry.');
     if (revision !== readRevision) throw Error('Saved messages changed. Please retry.');
-    if (result.selfIdentity?.id === active)
+    if (result!.selfIdentity?.id === active)
       selfIdentity = {
-        ...result.selfIdentity,
+        ...result!.selfIdentity,
         ...nativeSelfIdentity,
-        avatar: nativeSelfIdentity?.avatar || result.selfIdentity.avatar || selfIdentity?.avatar || ''
+        avatar: nativeSelfIdentity?.avatar || result!.selfIdentity.avatar || selfIdentity?.avatar || ''
       };
     return {
-      ...result,
+      ...result!,
       importing: preparing.has(active),
       cacheProgress: preparing.has(active) ? cacheProgress.get(active) : null,
       cacheError: cacheErrors.get(active) || '',
@@ -771,7 +930,8 @@
             }))
           })
         : { changed: false };
-      for (const item of items) item.resolve(valid.includes(item) ? result : { changed: false });
+      for (const item of items)
+        item.resolve(valid.includes(item) ? (result as { changed: boolean }) : { changed: false });
     } catch {
       for (const item of items) item.resolve({ changed: false });
     } finally {
@@ -779,16 +939,16 @@
       if (dimensionPatches.size) dimensionTimer = setTimeout(saveDimensionPatches, 100);
     }
   }
-  function rememberImageDimensions(patch) {
+  function rememberImageDimensions(patch: Omit<DimensionPatch, 'revision' | 'resolve'>) {
     if (!chatSearchEnabled || !ownerOK(patch?.owner)) return Promise.resolve({ changed: false });
-    return new Promise((resolve) => {
+    return new Promise<{ changed: boolean }>((resolve) => {
       const key = JSON.stringify([patch.owner, patch.roomId, patch.eventId]),
         old = dimensionPatches.get(key);
       old?.resolve({ changed: false });
       dimensionPatches.delete(key);
       if (dimensionPatches.size >= 100) {
-        const first = dimensionPatches.keys().next().value;
-        dimensionPatches.get(first).resolve({ changed: false });
+        const first = dimensionPatches.keys().next().value!;
+        dimensionPatches.get(first)!.resolve({ changed: false });
         dimensionPatches.delete(first);
       }
       dimensionPatches.set(key, { ...patch, revision: readRevision, resolve });
@@ -797,7 +957,7 @@
   }
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted) {
-      clearTimeout(dimensionTimer);
+      clearTimeout(dimensionTimer!);
       for (const item of dimensionPatches.values()) item.resolve({ changed: false });
       dimensionPatches.clear();
     }
@@ -805,20 +965,25 @@
   globalThis.RCSMessages = Object.freeze({
     getSelfIdentity: () => (selfIdentity?.id === owner ? { ...selfIdentity } : null),
     ready: () => read('stats', {}, true),
-    search: (parameters) => read('search', parameters),
-    room: (roomId, { signal, onRecords } = {}) => read('room', { roomId, signal, onRecords }),
-    messageBodies: (ids, { signal } = {}) => read('message-bodies', { ids, signal }),
+    search: (parameters?: ReadParameters) => read('search', parameters),
+    room: (
+      roomId: string,
+      { signal, onRecords }: { signal?: AbortSignal; onRecords?: (records: MessageRecord[]) => void } = {}
+    ) => read('room', { roomId, signal, onRecords }),
+    messageBodies: (ids: Array<[string, string]>, { signal }: { signal?: AbortSignal } = {}) =>
+      read('message-bodies', { ids, signal }),
     stats: () => read('stats'),
     summaries: () => read('summaries'),
-    coverage: (roomIds) => read('coverage', { ...(roomIds ? { roomIds } : {}) }),
-    markInaccessible: (roomId, status) => read('mark-inaccessible', { roomId, status }),
-    updateHeads: (heads) => read('update-heads', { heads }),
-    backfillLease: (op, token) => read('backfill-lease', { op, ...(token ? { token } : {}) }),
+    coverage: (roomIds?: string[]) => read('coverage', { ...(roomIds ? { roomIds } : {}) }),
+    markInaccessible: (roomId: string, status?: number) => read('mark-inaccessible', { roomId, status }),
+    updateHeads: (heads: HeadInput[]) => read('update-heads', { heads }),
+    backfillLease: (op: string, token?: string) =>
+      read('backfill-lease', { op, ...(token ? { token } : {}) }),
     rememberImageDimensions,
     flush,
     setEnabled,
     isEnabled: () => chatSearchEnabled,
-    subscribe(listener) {
+    subscribe(listener: (value: CacheStatusEvent) => void) {
       subscribers.add(listener);
       return () => subscribers.delete(listener);
     }
@@ -829,7 +994,11 @@
       Promise.resolve().then(() => runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }))
     ).then(
       (response) => {
-        if (response?.ok && response.settings?.chatSearch === false) setEnabled(false);
+        if (
+          (response as { ok?: boolean; settings?: { chatSearch?: boolean } } | undefined)?.ok &&
+          (response as { settings?: { chatSearch?: boolean } }).settings?.chatSearch === false
+        )
+          setEnabled(false);
       },
       () => {}
     );

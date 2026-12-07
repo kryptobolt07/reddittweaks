@@ -1,9 +1,132 @@
 /* Extension-owned message storage (v2). O(batch) writes, verified coverage spans, and in-memory column search projection. */
+import type {
+  AccountRow,
+  AccountStats,
+  CompactEvent,
+  RawInfo,
+  CoverageInput,
+  CoverageSpan,
+  DimensionBatch,
+  DirectoryLike,
+  HeadInput,
+  Identity,
+  IdentityInput,
+  IngestBatch,
+  LatestRow,
+  MediaCounts,
+  MediaType,
+  MemoryMirror,
+  MetaRow,
+  Migration,
+  MigrationBatch,
+  MigrationResult,
+  MessageRecord,
+  MsgBase,
+  MsgRow,
+  PersonRow,
+  QueryDates,
+  RawEvent,
+  RelRow,
+  RoomCoverage,
+  RoomCoverageReport,
+  RoomResult,
+  RoomRow,
+  SearchCoverage,
+  SearchFrom,
+  SearchGroup,
+  SearchParams,
+  SearchResult,
+  SearchSort,
+  SearchStats,
+  SpanInput,
+  SpanRow,
+  StatsDelta,
+  StatsReport,
+  StoredSearchParams,
+  StoreName,
+  SummariesResult,
+  SummaryRecord,
+  CountResult,
+  V1Identities,
+  V1Coverage,
+  V1Record,
+  V1Row
+} from './message-store/types';
+
+/** The parts of Reddit Tweaks' search core this store reads. */
+interface MessageCore {
+  foldedValue?(text: string): string;
+  parseQuery(query: string): unknown;
+  prepareQuery(parsed: unknown, options: object): (message: MessageRecord) => boolean;
+  mediaKinds: Record<string, number>;
+  mediaFlags(message: MessageRecord): number;
+  relevanceScore(text: string, parsed: unknown, options?: { wholeWord?: boolean }): number;
+  matches(text: string, wanted: string): boolean;
+  wordAt(folded: string, needle: string, bounded: boolean): boolean;
+  compilePlan(
+    query: string,
+    options: { from: SearchFrom; wholeWord: boolean; dates: QueryDates }
+  ): SearchPlan;
+}
+interface SenderInfo {
+  self: boolean;
+  sender: string;
+  author: string;
+  aliases: string[];
+}
+interface SearchPlan {
+  invalid?: boolean;
+  impossible?: boolean;
+  needsSenderInfo: boolean;
+  needsSenderIdentity: boolean;
+  fromMode: SearchFrom;
+  anySenders?: string[] | null;
+  timeRange: { start: number; end: number; active: boolean };
+  requiredNeedles: Array<{ needle: string; bounded: boolean }>;
+  structured: boolean;
+  requiredMediaMask: number;
+  parsed: unknown;
+  matchIgnoreMedia(folded: string, time: number, flags: number, sender: SenderInfo | null): boolean;
+  matchFinal(folded: string, time: number, flags: number, sender: SenderInfo | null): boolean;
+}
+/** A change applied to the cached column projection once a save has committed. */
+type ProjectionUpdate =
+  | { kind: 'person'; person: PersonRow }
+  | { kind: 'room'; room: RoomRow }
+  | { kind: 'msg'; msg: MsgRow }
+  | { kind: 'delete'; n: number; e: string };
+interface RankEntry {
+  ordinal: number;
+  id: string;
+  roomId: string;
+  time: number;
+  score: number;
+}
+type StoreTx = IDBTransaction | null | undefined;
+declare var RCSCore: unknown;
+
 (() => {
   'use strict';
+  type ProjectionPatch = (projection: AccountProjection) => void;
+  interface ProjectionLog extends Array<ProjectionPatch> {
+    dropped?: boolean;
+  }
+  interface StoreOptions {
+    indexedDB?: IDBFactory | null;
+    name?: string;
+    legacyName?: string | null;
+    legacy?: RCSLegacyV1BridgeInstance | null;
+    onStatsDelta?: ((delta: StatsDelta) => void) | null;
+    owner?: string;
+    migrateLegacy?: boolean;
+    trackChanges?: boolean;
+    keepProjection?: (owner: string) => boolean;
+    projectionBudget?: number;
+  }
   const { ownerOK, previewURL } = globalThis.RCSMessageShared;
-  const str = (value, max = 1000) => (typeof value === 'string' ? value.slice(0, max) : '');
-  const serverRecord = (record) => !record.id.startsWith('~') && !record.bodyEvent?.startsWith('~');
+  const str = (value: unknown, max = 1000) => (typeof value === 'string' ? value.slice(0, max) : '');
+  const serverRecord = (record: { id: string; bodyEvent?: string }) =>
+    !record.id.startsWith('~') && !record.bodyEvent?.startsWith('~');
   const HANDLED_TYPES = new Set(['m.room.message', 'm.sticker', 'm.room.redaction']);
   const KNOWN_IGNORED_TYPES = new Set([
     'm.room.create',
@@ -36,15 +159,15 @@
     'com.reddit.room.settings'
   ]);
   const LINK_RE = /\b(?:https?:\/\/|www\.)\S+/i;
-  const MEDIA_TYPES = ['image', 'gif', 'video', 'audio', 'file', 'link'];
-  const MEDIA_BITS = { image: 1, gif: 2, link: 4, video: 8, audio: 16, file: 32 };
-  const emptyMediaCounts = () => ({ image: 0, gif: 0, video: 0, audio: 0, file: 0, link: 0 });
+  const MEDIA_TYPES: MediaType[] = ['image', 'gif', 'video', 'audio', 'file', 'link'];
+  const MEDIA_BITS: Record<MediaType, number> = { image: 1, gif: 2, link: 4, video: 8, audio: 16, file: 32 };
+  const emptyMediaCounts = (): MediaCounts => ({ image: 0, gif: 0, video: 0, audio: 0, file: 0, link: 0 });
   const projectionTooLarge = Symbol('stored message scan');
   const storedBatchSize = 256;
 
   // Keep only the best ranks through the last position on the requested page.
   // The worst retained rank stays at the root of the heap.
-  function keepRank(heap, rank, capacity, compare) {
+  function keepRank<T>(heap: T[], rank: T, capacity: number, compare: (a: T, b: T) => number) {
     if (heap.length < capacity) {
       let i = heap.length;
       heap.push(rank);
@@ -69,7 +192,7 @@
     heap[i] = rank;
   }
 
-  function parseSeq(seqId) {
+  function parseSeq(seqId: unknown): { p: string; s: number } | null {
     if (typeof seqId === 'number')
       return Number.isSafeInteger(seqId) && seqId >= 0 ? { p: '', s: seqId } : null;
     if (typeof seqId !== 'string' || !seqId || seqId.length > 200) return null;
@@ -80,7 +203,7 @@
     const p = parts.length >= 3 ? parts.slice(1, -1).join('.') : '';
     return { p, s: num };
   }
-  function stripFormattedBody(html) {
+  function stripFormattedBody(html: unknown) {
     if (typeof html !== 'string' || !html) return '';
     return html
       .slice(0, 65536)
@@ -93,7 +216,11 @@
       .replace(/\s+/g, ' ')
       .trim();
   }
-  function computeMediaFlags(body, attachmentType, attachmentMime) {
+  function computeMediaFlags(
+    body: string | undefined,
+    attachmentType: string | undefined,
+    attachmentMime: string | undefined
+  ) {
     let f = 0;
     if (
       attachmentType === 'image' ||
@@ -101,12 +228,12 @@
       attachmentType === 'audio' ||
       attachmentType === 'file'
     )
-      f |= MEDIA_BITS[attachmentType];
+      f |= MEDIA_BITS[attachmentType as MediaType];
     if (attachmentType === 'image' && attachmentMime === 'image/gif') f |= MEDIA_BITS.gif;
     if (body && LINK_RE.test(body)) f |= MEDIA_BITS.link;
     return f;
   }
-  function isUnknownEvent(raw) {
+  function isUnknownEvent(raw?: RawEvent | null) {
     return Boolean(
       raw &&
         typeof raw.event_id === 'string' &&
@@ -119,8 +246,8 @@
         !KNOWN_IGNORED_TYPES.has(raw.type)
     );
   }
-  function compact(raw, roomId) {
-    if (!raw || !HANDLED_TYPES.has(raw.type)) return null;
+  function compact(raw: RawEvent | null | undefined, roomId?: string): CompactEvent | null {
+    if (!raw || !HANDLED_TYPES.has(raw.type!)) return null;
     const id = str(raw.event_id),
       room = str(raw.room_id || roomId);
     if (!id || id.startsWith('~') || !room) return null;
@@ -130,9 +257,12 @@
     const attachmentType =
       raw.type === 'm.sticker'
         ? 'image'
-        : { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.file': 'file' }[
-            bodyContent.msgtype
-          ] || '';
+        : (
+            { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.file': 'file' } as Record<
+              string,
+              string
+            >
+          )[bodyContent.msgtype!] || '';
     // Only native type/MIME metadata classifies attachments; never guess from
     // filenames. Retain one credential-free image preview reference, not bytes.
     const attachmentMime = attachmentType
@@ -145,13 +275,13 @@
             [bodyContent.url, bodyContent.info],
             [bodyContent.info?.thumbnail_url, bodyContent.info?.thumbnail_info]
           ]
-            .map(([url, info]) => ({ url: previewURL(url), info }))
+            .map(([url, info]) => ({ url: previewURL(url), info: info as RawInfo | undefined }))
             .find((item) => item.url)
         : null;
     const attachmentPreview = candidate?.url || '',
       info = candidate ? candidate.info : bodyContent.info;
-    const w = info?.w ?? info?.width,
-      h = info?.h ?? info?.height;
+    const w = (info?.w ?? info?.width) as number,
+      h = (info?.h ?? info?.height) as number;
     const dimensions =
       attachmentType === 'image' &&
       Number.isFinite(w) &&
@@ -167,14 +297,16 @@
       rawBody ||
       (raw.type === 'm.sticker'
         ? 'Sticker'
-        : { image: 'Image', video: 'Video', audio: 'Audio', file: 'File' }[attachmentType] || '');
+        : ({ image: 'Image', video: 'Video', audio: 'Audio', file: 'File' } as Record<string, string>)[
+            attachmentType
+          ] || '');
     const parsedSeq = parseSeq(raw.seq_id);
     const threadMeta = raw.unsigned?.['m.relations']?.['m.thread'];
     const threadCount = threadMeta?.count;
     const threadLatestTs =
       Number.isFinite(threadMeta?.latest_event?.origin_server_ts) &&
-      threadMeta.latest_event.origin_server_ts > 0
-        ? threadMeta.latest_event.origin_server_ts
+      threadMeta!.latest_event!.origin_server_ts! > 0
+        ? threadMeta!.latest_event!.origin_server_ts!
         : 0;
     const seqRaw =
       typeof raw.seq_id === 'string'
@@ -185,9 +317,9 @@
     return {
       id,
       room,
-      type: raw.type,
+      type: raw.type!,
       sender: str(raw.sender),
-      time: Number.isFinite(raw.origin_server_ts) ? raw.origin_server_ts : 0,
+      time: Number.isFinite(raw.origin_server_ts) ? raw.origin_server_ts! : 0,
       body,
       attachmentType,
       attachmentMime,
@@ -200,33 +332,37 @@
       redacted: Boolean(raw.unsigned?.redacted_because),
       ...(parsedSeq ? { seq: parsedSeq.s, seqScope: parsedSeq.p } : {}),
       ...(seqRaw ? { seqRaw } : {}),
-      ...(Number.isInteger(threadCount) && threadCount > 0
-        ? { threadCount, ...(threadLatestTs ? { threadLatestTs } : {}) }
+      ...(Number.isInteger(threadCount) && threadCount! > 0
+        ? { threadCount: threadCount!, ...(threadLatestTs ? { threadLatestTs } : {}) }
         : {})
     };
   }
-  let encoder;
-  const bytes = (value) => {
+  let encoder: TextEncoder | undefined;
+  const bytes = (value: unknown) => {
     const text = JSON.stringify(value);
     if (!/[^\x00-\x7f]/.test(text)) return text.length;
     if (typeof TextEncoder === 'function') return (encoder ||= new TextEncoder()).encode(text).length;
     return text.length;
   };
-  const EMPTY_REL_MAP = new Map();
-  const order = (a, b) => a.time - b.time || a.id.localeCompare(b.id);
-  const relOrder = (a, b) => a.t - b.t || a.e.localeCompare(b.e);
-  const foldFast = (value) => {
+  const EMPTY_REL_MAP = new Map<string, RelRow>();
+  const order = (a: { time: number; id: string }, b: { time: number; id: string }) =>
+    a.time - b.time || a.id.localeCompare(b.id);
+  const relOrder = (a: { t: number; e: string }, b: { t: number; e: string }) =>
+    a.t - b.t || a.e.localeCompare(b.e);
+  const foldFast = (value: unknown) => {
     const text = String(value ?? '');
     return /[^\x00-\x7f]/.test(text)
-      ? globalThis.RCSCore?.foldedValue
-        ? RCSCore.foldedValue(text)
+      ? (globalThis.RCSCore as unknown as MessageCore | undefined)?.foldedValue
+        ? (RCSCore as MessageCore).foldedValue!(text)
         : text.normalize('NFKC').toLocaleLowerCase()
       : text.toLowerCase();
   };
 
   // Kept for backward compatibility and v1 differential verification.
-  function reduce(row, events, coverage) {
-    const ledger = new Map((row.events || []).map((event) => [event.id, event]));
+  function reduce(row: V1Row, events: CompactEvent[], coverage?: CoverageInput | V1Coverage) {
+    const ledger = new Map<string, CompactEvent>(
+      (row.events || []).map((event): [string, CompactEvent] => [event.id, event])
+    );
     for (const event of events) {
       const before = ledger.get(event.id);
       if (!before) {
@@ -236,7 +372,7 @@
       const sourceChanged = Boolean(
         event.attachmentPreview && before.attachmentPreview !== event.attachmentPreview
       );
-      const merged = {
+      const merged: CompactEvent = {
         ...before,
         body: before.body || event.body,
         attachmentType: before.attachmentType || event.attachmentType || '',
@@ -276,7 +412,7 @@
         delete event.attachmentDimensionsSource;
         event.redacted = true;
       }
-    const edits = new Map();
+    const edits = new Map<string, CompactEvent>();
     for (const event of ledger.values())
       if (event.replaces && !removed.has(event.id)) {
         const original = ledger.get(event.replaces);
@@ -315,7 +451,7 @@
     return row;
   }
 
-  function meaningfulName(value) {
+  function meaningfulName(value: unknown) {
     const name = str(value).trim(),
       normalized = name.normalize('NFKC').toLocaleLowerCase();
     return !name ||
@@ -332,15 +468,15 @@
       ? ''
       : name;
   }
-  function identity(person) {
+  function identity(person?: IdentityInput | null): Identity | null {
     if (!ownerOK(person?.id)) return null;
     const aliases = Array.isArray(person.aliases)
       ? [...new Set(person.aliases.map(meaningfulName).filter(Boolean))].slice(0, 20)
       : [];
     return {
-      id: person.id,
+      id: person!.id as string,
       name: meaningfulName(person.name),
-      avatar: /^https:\/\//.test(person.avatar || '') ? str(person.avatar, 2000) : '',
+      avatar: /^https:\/\//.test((person.avatar as string) || '') ? str(person.avatar, 2000) : '',
       self: Boolean(person.self),
       historical: Boolean(person.historical ?? person.historicalName),
       unavailable: Boolean(person.unavailable ?? person.accountUnavailable),
@@ -348,8 +484,8 @@
       ...(aliases.length ? { aliases } : {})
     };
   }
-  function mergeIdentity(before, after) {
-    const previous = identity(before) || {},
+  function mergeIdentity(before?: IdentityInput | null, after?: IdentityInput | null): Partial<Identity> {
+    const previous: Partial<Identity> = identity(before) || {},
       incoming = identity(after);
     if (!incoming) return previous;
     const name = incoming.name || previous.name || '',
@@ -373,27 +509,30 @@
     };
   }
 
-  const request = (task) =>
-    new Promise((resolve, reject) => {
+  const request = <T>(task: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
       task.onsuccess = () => resolve(task.result);
       task.onerror = () => reject(task.error || Error('Message storage failed'));
     });
-  const done = (tx) =>
-    new Promise((resolve, reject) => {
+  const done = (tx: IDBTransaction) =>
+    new Promise<Event>((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onabort = tx.onerror = () => reject(tx.error || Error('Message storage failed'));
     });
 
-  function mergeSpanList(existing, incoming) {
-    const overlapping = [],
-      kept = [];
+  function mergeSpanList(
+    existing: SpanRow[],
+    incoming: Partial<SpanRow> & { a: number; n: number; lo: number; hi: number }
+  ) {
+    const overlapping: SpanRow[] = [],
+      kept: SpanRow[] = [];
     for (const sp of existing) {
       if (sp.lo <= incoming.hi + 1 && incoming.lo <= sp.hi + 1) overlapping.push(sp);
       else kept.push(sp);
     }
     let lo = incoming.lo,
       hi = incoming.hi,
-      tLo = incoming.tLo > 0 ? incoming.tLo : Infinity,
+      tLo = incoming.tLo! > 0 ? incoming.tLo! : Infinity,
       tHi = incoming.tHi || 0,
       bottom = Boolean(incoming.bottom),
       at = incoming.at || Date.now();
@@ -405,10 +544,10 @@
       if (sp.bottom) bottom = true;
       if (sp.at > at) at = sp.at;
     }
-    const merged = {
+    const merged: SpanRow = {
       a: incoming.a,
       n: incoming.n,
-      p: incoming.p,
+      p: incoming.p!,
       hi,
       lo,
       tHi,
@@ -420,23 +559,25 @@
     return { merged, removed: overlapping, all: [...kept, merged].sort((x, y) => x.hi - y.hi) };
   }
 
-  function roomCompleteFromSpans(room, spansByScope) {
+  function roomCompleteFromSpans(room: RoomRow, spansByScope: Map<string, SpanRow[]>) {
     if (room.unknownCount > 0 || room.inaccessible) return false;
     const main = spansByScope.get('') || [];
-    const top = main.length ? main.reduce((best, sp) => (!best || sp.hi > best.hi ? sp : best), null) : null;
+    const top = main.length
+      ? main.reduce<SpanRow | null>((best, sp) => (!best || sp.hi > best.hi ? sp : best), null)
+      : null;
     if (!top || !top.bottom) return false;
     if (room.headSeen?.s != null && top.hi < room.headSeen.s) return false;
     for (const [p, info] of Object.entries(room.threads || {})) {
       const tspans = spansByScope.get(p) || [];
       const ttop = tspans.length
-        ? tspans.reduce((best, sp) => (!best || sp.hi > best.hi ? sp : best), null)
+        ? tspans.reduce<SpanRow | null>((best, sp) => (!best || sp.hi > best.hi ? sp : best), null)
         : null;
       if (!ttop || !ttop.bottom || info.dirty) return false;
     }
     return true;
   }
 
-  function makeLatestFromMsg(msg) {
+  function makeLatestFromMsg(msg?: MsgRow | null): LatestRow | null {
     if (!msg || !msg.b) return null;
     return {
       e: msg.e,
@@ -450,22 +591,43 @@
       ...(msg.w && msg.h ? { w: msg.w, h: msg.h } : {})
     };
   }
-  function isNewerLatest(candidate, current) {
+  function isNewerLatest(candidate?: LatestRow | null, current?: LatestRow | null) {
     if (!candidate) return false;
     if (!current) return true;
     return candidate.t - current.t || candidate.e.localeCompare(current.e) > 0;
   }
-  function attachTypeFromFlags(f) {
-    if (f & MEDIA_BITS.image) return 'image';
-    if (f & MEDIA_BITS.video) return 'video';
-    if (f & MEDIA_BITS.audio) return 'audio';
-    if (f & MEDIA_BITS.file) return 'file';
+  function attachTypeFromFlags(f?: number) {
+    if (f! & MEDIA_BITS.image) return 'image';
+    if (f! & MEDIA_BITS.video) return 'video';
+    if (f! & MEDIA_BITS.audio) return 'audio';
+    if (f! & MEDIA_BITS.file) return 'file';
     return '';
   }
 
   // Column projection held in worker memory per active account for O(N) tight-loop scans.
   class AccountProjection {
-    constructor(a) {
+    declare a: number;
+    declare count: number;
+    declare liveCount: number;
+    declare capacity: number;
+    declare t: Float64Array;
+    declare room: Uint32Array;
+    declare senderIdx: Uint32Array;
+    declare flags: Uint8Array;
+    declare folded: string[];
+    declare ids: string[];
+    declare keyToPos: Map<string, number>;
+    declare roomIdByOrd: Map<number, string>;
+    declare roomOrdById: Map<string, number>;
+    declare roomMeta: Map<number, RoomRow>;
+    declare people: Map<string, PersonRow>;
+    declare senderIdByIdx: string[];
+    declare senderIdxById: Map<string, number>;
+    declare sortedDesc: boolean;
+    declare sortedCount: number;
+    declare lastT: number;
+    declare account: AccountRow;
+    constructor(a: number) {
       this.a = a;
       this.count = 0;
       this.liveCount = 0;
@@ -488,7 +650,7 @@
       this.sortedCount = 0;
       this.lastT = Infinity;
     }
-    ensureCapacity(needed) {
+    ensureCapacity(needed: number) {
       if (needed <= this.capacity) return;
       let next = this.capacity;
       while (next < needed) next *= 2;
@@ -506,7 +668,7 @@
       this.flags = flags;
       this.capacity = next;
     }
-    internSender(senderId) {
+    internSender(senderId: string) {
       let idx = this.senderIdxById.get(senderId);
       if (idx === undefined) {
         idx = this.senderIdByIdx.length;
@@ -515,12 +677,12 @@
       }
       return idx;
     }
-    registerRoom(room) {
+    registerRoom(room: RoomRow) {
       this.roomIdByOrd.set(room.n, room.roomId);
       this.roomOrdById.set(room.roomId, room.n);
       this.roomMeta.set(room.n, room);
     }
-    upsert(msg) {
+    upsert(msg: MsgRow) {
       const key = msg.n + '\0' + msg.e;
       const pos = this.keyToPos.get(key);
       if (!msg.b) {
@@ -567,8 +729,8 @@
           nr = new Uint32Array(this.capacity),
           ns = new Uint32Array(this.capacity),
           nf = new Uint8Array(this.capacity);
-        const nFolded = new Array(this.liveCount),
-          nIds = new Array(this.liveCount);
+        const nFolded: string[] = new Array(this.liveCount),
+          nIds: string[] = new Array(this.liveCount);
         this.keyToPos.clear();
         for (let i = 0; i < this.liveCount; i++) {
           const old = orderIdx[i];
@@ -594,7 +756,7 @@
     }
     // Index ranges a date-bounded scan needs: the matching slice of the sorted prefix, then the unsorted tail.
     // compactTail() folds a long tail back in; call it before reading the column arrays.
-    compactTail({ onlyDeleted = false } = {}) {
+    compactTail({ onlyDeleted = false }: { onlyDeleted?: boolean } = {}) {
       const deletedThreshold = Math.max(2048, this.count >> 3);
       const tailThreshold = Math.max(8192, this.count >> 2);
       if (
@@ -603,7 +765,7 @@
       )
         this.sortDescending();
     }
-    timeRanges(start, end) {
+    timeRanges(start: number, end: number): Array<[number, number]> {
       const [lo, hi] = descendingTimeBounds(this.t, this.sortedCount, start, end);
       return this.sortedCount < this.count
         ? [
@@ -612,7 +774,7 @@
           ]
         : [[lo, hi]];
     }
-    remove(n, e) {
+    remove(n: number, e: string) {
       const key = n + '\0' + e;
       const pos = this.keyToPos.get(key);
       if (pos === undefined) return;
@@ -625,7 +787,7 @@
   }
 
   // Binary search bounds on descending Float64Array t[0..count): returns [lo, hi) where t[i] in [start, end).
-  function descendingTimeBounds(t, count, start, end) {
+  function descendingTimeBounds(t: Float64Array, count: number, start: number, end: number) {
     let lo = 0,
       hi = count;
     // First index where t[i] < end (since t is descending, larger values are earlier).
@@ -650,12 +812,18 @@
       }
       hi = l;
     }
-    return [lo, hi];
+    return [lo, hi] as [number, number];
   }
 
   // Lightweight read-only + dual-write helper for legacy rcs-messages-v1 during migration.
   class LegacyV1Bridge {
-    constructor(idb, name) {
+    declare idb: IDBFactory | null;
+    declare name: string | null;
+    declare dbPromise: Promise<IDBDatabase> | null;
+    declare checked: boolean;
+    declare exists: boolean;
+    declare probing: Promise<boolean> | null | undefined;
+    constructor(idb: IDBFactory | null, name: string | null) {
       this.idb = idb;
       this.name = name;
       this.dbPromise = null;
@@ -674,14 +842,14 @@
     async _probe() {
       if (!this.idb || !this.name) return false;
       try {
-        const db = await new Promise((resolve, reject) => {
-          const open = this.idb.open(this.name, 1);
+        const db = await new Promise<IDBDatabase | null>((resolve, reject) => {
+          const open = this.idb!.open(this.name!, 1);
           let created = false;
           open.onupgradeneeded = (e) => {
             if (e.oldVersion === 0) {
               created = true;
               try {
-                open.transaction.abort();
+                open.transaction!.abort();
               } catch {}
             }
           };
@@ -707,8 +875,8 @@
     async db() {
       if (!(await this.probe())) return null;
       if (!this.dbPromise) {
-        this.dbPromise = new Promise((resolve, reject) => {
-          const open = this.idb.open(this.name, 1);
+        this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+          const open = this.idb!.open(this.name!, 1);
           open.onsuccess = () => resolve(open.result);
           open.onerror = () => reject(open.error);
           open.onblocked = () => reject(Error('Legacy database blocked'));
@@ -725,8 +893,8 @@
       this.exists = false;
       this.checked = true;
       if (this.idb?.deleteDatabase && this.name) {
-        await new Promise((resolve) => {
-          const req = this.idb.deleteDatabase(this.name);
+        await new Promise<void>((resolve) => {
+          const req = this.idb!.deleteDatabase(this.name!);
           req.onsuccess = req.onerror = req.onblocked = () => resolve();
         });
       }
@@ -739,12 +907,12 @@
         request(tx.objectStore('rooms').getAllKeys()),
         request(tx.objectStore('identities').getAllKeys())
       ]);
-      const set = new Set();
+      const set = new Set<string>();
       for (const k of roomKeys) if (Array.isArray(k) && ownerOK(k[0])) set.add(k[0]);
       for (const k of idKeys) if (ownerOK(k)) set.add(k);
       return [...set];
     }
-    async hasOwner(owner) {
+    async hasOwner(owner: string) {
       const db = await this.db();
       if (!db) return false;
       const tx = db.transaction(['rooms', 'identities'], 'readonly');
@@ -754,15 +922,19 @@
       ]);
       return rooms > 0 || id > 0;
     }
-    async readRoomBatch(owner, afterRoomId, limit = 25) {
+    async readRoomBatch(
+      owner: string,
+      afterRoomId?: string,
+      limit = 25
+    ): Promise<{ rows: V1Row[]; done: boolean }> {
       const db = await this.db();
       if (!db) return { rows: [], done: true };
       const tx = db.transaction('rooms', 'readonly');
       const range = afterRoomId
         ? IDBKeyRange.bound([owner, afterRoomId], [owner, '\uffff'], true, false)
         : IDBKeyRange.bound([owner, ''], [owner, '\uffff']);
-      const rows = [];
-      await new Promise((resolve, reject) => {
+      const rows: V1Row[] = [];
+      await new Promise<void>((resolve, reject) => {
         const req = tx.objectStore('rooms').openCursor(range);
         req.onsuccess = () => {
           const cursor = req.result;
@@ -777,13 +949,13 @@
       });
       return { rows, done: rows.length < limit };
     }
-    async readIdentities(owner) {
+    async readIdentities(owner: string): Promise<V1Identities | null | undefined> {
       const db = await this.db();
       if (!db) return null;
       const tx = db.transaction('identities', 'readonly');
       return request(tx.objectStore('identities').get(owner));
     }
-    async clearOwner(owner) {
+    async clearOwner(owner?: string) {
       const db = await this.db();
       if (!db) return;
       const tx = db.transaction(['rooms', 'identities'], 'readwrite');
@@ -800,15 +972,15 @@
       }
       await completion;
     }
-    async dualWriteIngest(batch) {
+    async dualWriteIngest(batch: IngestBatch) {
       const db = await this.db();
       if (!db) return;
-      const grouped = new Map();
+      const grouped = new Map<string, CompactEvent[]>();
       for (const raw of batch.events || []) {
         const ev = compact(raw, batch.roomId);
         if (ev) {
           if (!grouped.has(ev.room)) grouped.set(ev.room, []);
-          grouped.get(ev.room).push(ev);
+          grouped.get(ev.room)!.push(ev);
         }
       }
       if (batch.roomId && !grouped.has(batch.roomId)) grouped.set(str(batch.roomId), []);
@@ -816,20 +988,20 @@
         completion = done(tx);
       try {
         const prevId = await request(tx.objectStore('identities').get(batch.owner));
-        const people = { ...prevId?.people };
+        const people: Record<string, Identity> = { ...prevId?.people };
         let idChanged = false;
         for (const raw of batch.identities || []) {
           const p = identity(raw);
           if (p) {
             const merged = mergeIdentity(people[p.id], p);
             if (JSON.stringify(people[p.id]) !== JSON.stringify(merged)) {
-              people[p.id] = merged;
+              people[p.id] = merged as Identity;
               idChanged = true;
             }
           }
         }
         if (idChanged) {
-          const saved = { ...prevId, owner: batch.owner, people };
+          const saved: V1Identities = { ...prevId, owner: batch.owner, people };
           delete saved.approxBytes;
           saved.approxBytes = bytes(saved);
           tx.objectStore('identities').put(saved);
@@ -847,7 +1019,11 @@
         } catch {}
       }
     }
-    async searchV1(owner, params, directory) {
+    async searchV1(
+      owner: string,
+      params: SearchParams,
+      directory?: DirectoryLike
+    ): Promise<SearchResult | null> {
       const db = await this.db();
       if (!db) return null;
       const tx = db.transaction(['rooms', 'identities'], 'readonly');
@@ -859,33 +1035,33 @@
         ),
         request(tx.objectStore('identities').get(owner))
       ]);
-      const rows = (params.roomId ? (found ? [found] : []) : found).map((row) =>
-        row.records.some((r) => !serverRecord(r))
+      const rows = (params.roomId ? (found ? [found] : []) : (found as V1Row[])).map((row: V1Row) =>
+        row.records.some((r: V1Record) => !serverRecord(r))
           ? { ...row, records: row.records.filter(serverRecord) }
           : row
       );
       const people = identities?.people || {};
-      const parsed = RCSCore.parseQuery(params.query || ''),
-        match = RCSCore.prepareQuery(parsed, {
+      const parsed = (RCSCore as MessageCore).parseQuery(params.query || ''),
+        match = (RCSCore as MessageCore).prepareQuery(parsed, {
           from: params.from || 'all',
           wholeWord: Boolean(params.wholeWord),
           dates: params.dates || {},
           ignoreMedia: true
         }),
-        finalMatch = RCSCore.prepareQuery(parsed, {
+        finalMatch = (RCSCore as MessageCore).prepareQuery(parsed, {
           from: params.from || 'all',
           wholeWord: Boolean(params.wholeWord),
           dates: params.dates || {}
         });
-      const mediaEntries = Object.entries(RCSCore.mediaKinds),
-        mediaCounts = Object.fromEntries(mediaEntries.map(([t]) => [t, 0])),
-        records = [],
-        times = new Map(),
-        idCache = new Map(),
+      const mediaEntries = Object.entries((RCSCore as MessageCore).mediaKinds) as Array<[MediaType, number]>,
+        mediaCounts = Object.fromEntries(mediaEntries.map(([t]) => [t, 0])) as unknown as MediaCounts,
+        records: MessageRecord[] = [],
+        times = new Map<MessageRecord, number>(),
+        idCache = new Map<string, Partial<Identity>>(),
         allowed = params.roomIds ? new Set(params.roomIds) : null,
-        mediaTypes = new Set();
+        mediaTypes = new Set<string>();
       for (const row of rows) {
-        const ledger = new Map(row.events.map((e) => [e.id, e])),
+        const ledger = new Map(row.events.map((e): [string, CompactEvent] => [e.id, e])),
           included =
             (!params.roomId || row.roomId === params.roomId) && (!allowed || allowed.has(row.roomId));
         for (const rec of row.records) {
@@ -927,7 +1103,7 @@
             ...(person.aliases?.length ? { authorAliases: person.aliases } : {})
           };
           if (msg.text && match(msg)) {
-            const fl = RCSCore.mediaFlags(msg);
+            const fl = (RCSCore as MessageCore).mediaFlags(msg);
             for (const [type, flag] of mediaEntries) if (fl & flag) mediaCounts[type]++;
             if (finalMatch(msg)) {
               times.set(msg, rec.time || 0);
@@ -944,14 +1120,16 @@
           ? new Map(
               records.map((r) => [
                 r,
-                RCSCore.relevanceScore(r.text, parsed, { wholeWord: Boolean(params.wholeWord) })
+                (RCSCore as MessageCore).relevanceScore(r.text, parsed, {
+                  wholeWord: Boolean(params.wholeWord)
+                })
               ])
             )
           : null;
       records.sort(
         (a, b) =>
-          (scores ? scores.get(b) - scores.get(a) : 0) ||
-          (sort === 'oldest' ? 1 : -1) * (times.get(a) - times.get(b)) ||
+          (scores ? scores.get(b)! - scores.get(a)! : 0) ||
+          (sort === 'oldest' ? 1 : -1) * (times.get(a)! - times.get(b)!) ||
           a.roomId.localeCompare(b.roomId) ||
           a.id.localeCompare(b.id)
       );
@@ -982,9 +1160,9 @@
     }
   }
 
-  const changedKey = (a, n) => 'changed:' + a + ':' + n;
+  const changedKey = (a: number, n: number) => 'changed:' + a + ':' + n;
   // A v1 room's compacted events as the raw events ingest() reads.
-  function legacyEvents(row) {
+  function legacyEvents(row: V1Row) {
     return (row.events || [])
       .filter((e) => e?.id && !e.id.startsWith('~'))
       .map((e) => ({
@@ -1034,6 +1212,33 @@
   }
 
   class Store {
+    declare idb: IDBFactory | null;
+    declare name: string;
+    declare persistent: boolean;
+    declare onStatsDelta: ((delta: StatsDelta) => void) | null;
+    declare owner: string;
+    declare keepProjection: (owner: string) => boolean;
+    declare projectionBudget: number;
+    declare migrateLegacy: boolean;
+    declare trackChanges: boolean;
+    declare changedRooms: WeakMap<IDBTransaction, Set<number>>;
+    declare closed: boolean;
+    declare legacyName: string | null;
+    declare legacyShared: boolean;
+    declare legacy: LegacyV1Bridge | null;
+    declare writeEpoch: number;
+    declare activeWrites: number;
+    declare database: Promise<IDBDatabase> | null;
+    declare connection: IDBDatabase | null;
+    declare queue: Promise<unknown>;
+    declare projections: Map<string, AccountProjection>;
+    declare projectionReads: Map<
+      string,
+      { promise: Promise<AccountProjection | typeof projectionTooLarge | null> }
+    >;
+    declare projectionLogs: Map<string, ProjectionLog>;
+    declare migrationTasks: Map<string, Promise<MigrationResult>>;
+    declare mem: MemoryMirror;
     // owner binds the store to one account's own database; anything for another account is refused.
     // legacy shares one v1 bridge between stores (a second open connection would block deleting v1). migrateLegacy=false
     // keeps v1 readable and dual-written without moving it: the account's own database takes it over instead.
@@ -1049,7 +1254,7 @@
       trackChanges = false,
       keepProjection = () => true,
       projectionBudget = 24 * 1024 * 1024
-    } = {}) {
+    }: StoreOptions = {}) {
       this.idb = indexedDB;
       this.name = name;
       this.persistent = Boolean(indexedDB);
@@ -1065,7 +1270,7 @@
         legacyName !== undefined ? legacyName : name === 'rcs-chat-v2' ? 'rcs-messages-v1' : null;
       this.legacyShared = Boolean(legacy);
       this.legacy =
-        legacy ||
+        (legacy as LegacyV1Bridge | null | undefined) ||
         (this.persistent && this.legacyName ? new LegacyV1Bridge(indexedDB, this.legacyName) : null);
       this.writeEpoch = 0;
       this.activeWrites = 0;
@@ -1089,7 +1294,7 @@
         meta: new Map()
       };
     }
-    forgetConnection(db) {
+    forgetConnection(db: IDBDatabase) {
       if (this.connection === db) {
         this.connection = null;
         this.database = null;
@@ -1099,8 +1304,8 @@
       if (this.closed) throw Error('Saved messages were cleared. Please retry.');
       if (!this.persistent) return null;
       if (!this.database)
-        this.database = new Promise((resolve, reject) => {
-          const open = this.idb.open(this.name, 1);
+        this.database = new Promise<IDBDatabase>((resolve, reject) => {
+          const open = this.idb!.open(this.name, 1);
           let blocked = false;
           open.onupgradeneeded = () => {
             const db = open.result;
@@ -1181,7 +1386,7 @@
     // also kept and replayed onto it before it is published: every patch is keyed (upsert, remove, registerRoom,
     // people, account), so one already in the built snapshot is harmless, and the build is kept instead of thrown
     // away whenever a save overlapped it (during backfill, that was every search).
-    patchProjection(owner, patch) {
+    patchProjection(owner: string, patch: ProjectionPatch) {
       const proj = this.projections.get(owner);
       if (proj) {
         patch(proj);
@@ -1190,7 +1395,7 @@
       const log = this.projectionLogs.get(owner);
       if (log && !log.dropped) log.push(patch);
     }
-    dropProjection(owner) {
+    dropProjection(owner: string | null) {
       // A build already under way answers only its own callers; later ones start afresh.
       if (owner) {
         this.projections.delete(owner);
@@ -1203,7 +1408,7 @@
         for (const log of this.projectionLogs.values()) log.dropped = true;
       }
     }
-    enqueueWrite(task) {
+    enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
       const result = this.queue.then(async () => {
         const end = this.beginWrite();
         try {
@@ -1215,7 +1420,10 @@
       this.queue = result.catch(() => {});
       return result;
     }
-    async transaction(names, mode = 'readonly') {
+    async transaction(
+      names: StoreName | StoreName[],
+      mode: IDBTransactionMode = 'readonly'
+    ): Promise<StoreTx> {
       if (mode === 'readwrite') this.writeEpoch++;
       for (let attempt = 0; attempt < 2; attempt++) {
         const db = await this.db();
@@ -1229,7 +1437,7 @@
           }
           return tx;
         } catch (error) {
-          if (error?.name !== 'InvalidStateError') throw error;
+          if ((error as { name?: string } | null)?.name !== 'InvalidStateError') throw error;
           this.forgetConnection(db);
           try {
             db.close();
@@ -1240,21 +1448,21 @@
     }
 
     // --- Low-level store adapters (uniform across IDB and memory fallback) ---
-    _assertOwner(owner) {
+    _assertOwner(owner: string) {
       if (this.owner && owner !== this.owner) throw Error('Saved messages belong to another account');
     }
-    async _getAccount(tx, owner) {
+    async _getAccount(tx: StoreTx, owner: string): Promise<AccountRow | undefined> {
       this._assertOwner(owner);
       return tx ? request(tx.objectStore('accounts').get(owner)) : this.mem.accounts.get(owner);
     }
     // A brand-new account whose messages are still in v1 must not start out as migrated: they would never be copied.
-    async _initialMigration(owner) {
+    async _initialMigration(owner: string) {
       if (!this.legacy || !(await this.legacy.probe()) || (await this._readAccountQuick(owner)))
         return undefined;
       return (await this.legacy.hasOwner(owner)) ? { state: 'pending', cursor: '' } : undefined;
     }
     // Same transaction as the row itself, so a change can never be missed by the copy out of the shared database.
-    _markChanged(tx, a, n) {
+    _markChanged(tx: StoreTx, a: number, n: number) {
       if (!this.trackChanges || !tx) return;
       let rooms = this.changedRooms.get(tx);
       if (!rooms) {
@@ -1265,11 +1473,11 @@
       rooms.add(n);
       tx.objectStore('meta').put({ key: changedKey(a, n), a, n, stamp: Date.now() + ':' + Math.random() });
     }
-    async _ensureAccount(tx, owner, migration) {
+    async _ensureAccount(tx: StoreTx, owner: string, migration?: Migration) {
       let acc = await this._getAccount(tx, owner);
       if (acc) return acc;
       const meta = tx
-        ? await request(tx.objectStore('meta').get('nextAccount'))
+        ? await request<MetaRow | undefined>(tx.objectStore('meta').get('nextAccount'))
         : this.mem.meta.get('nextAccount');
       const a = (meta?.value || 0) + 1;
       const nextMeta = { key: 'nextAccount', value: a };
@@ -1289,65 +1497,67 @@
       else this.mem.accounts.set(owner, acc);
       return acc;
     }
-    _putAccount(tx, acc) {
+    _putAccount(tx: StoreTx, acc: AccountRow) {
       if (tx) tx.objectStore('accounts').put(acc);
       else this.mem.accounts.set(acc.owner, acc);
     }
-    async _getRoomById(tx, a, roomId) {
+    async _getRoomById(tx: StoreTx, a: number, roomId: string): Promise<RoomRow | undefined> {
       if (tx) return request(tx.objectStore('rooms').index('id').get([a, roomId]));
       const n = this.mem.roomsById.get(a + '\0' + roomId);
       return n !== undefined ? this.mem.rooms.get(a + '\0' + n) : undefined;
     }
-    async _getAllRooms(tx, a) {
+    async _getAllRooms(tx: StoreTx, a: number): Promise<RoomRow[]> {
       if (tx)
         return request(
           tx.objectStore('rooms').getAll(IDBKeyRange.bound([a, 0], [a, Number.MAX_SAFE_INTEGER]))
         );
-      const out = [];
+      const out: RoomRow[] = [];
       for (const r of this.mem.rooms.values()) if (r.a === a) out.push(r);
       return out;
     }
-    _putRoom(tx, room) {
+    _putRoom(tx: StoreTx, room: RoomRow) {
       if (tx) tx.objectStore('rooms').put(room);
       else {
         this.mem.rooms.set(room.a + '\0' + room.n, room);
         this.mem.roomsById.set(room.a + '\0' + room.roomId, room.n);
       }
     }
-    async _getMsg(tx, a, n, e) {
+    async _getMsg(tx: StoreTx, a: number, n: number, e: string): Promise<MsgRow | undefined> {
       return tx ? request(tx.objectStore('msgs').get([a, n, e])) : this.mem.msgs.get(a + '\0' + n + '\0' + e);
     }
-    _putMsg(tx, msg) {
+    _putMsg(tx: StoreTx, msg: MsgRow) {
       this._markChanged(tx, msg.a, msg.n);
       if (tx) tx.objectStore('msgs').put(msg);
       else this.mem.msgs.set(msg.a + '\0' + msg.n + '\0' + msg.e, msg);
     }
-    _deleteMsg(tx, a, n, e) {
+    _deleteMsg(tx: StoreTx, a: number, n: number, e: string) {
       this._markChanged(tx, a, n);
       if (tx) tx.objectStore('msgs').delete([a, n, e]);
       else this.mem.msgs.delete(a + '\0' + n + '\0' + e);
     }
-    async _getRoomMsgs(tx, a, n) {
+    async _getRoomMsgs(tx: StoreTx, a: number, n: number): Promise<MsgRow[]> {
       if (tx) return request(tx.objectStore('msgs').getAll(IDBKeyRange.bound([a, n, ''], [a, n, '\uffff'])));
-      const out = [];
+      const out: MsgRow[] = [];
       for (const m of this.mem.msgs.values()) if (m.a === a && m.n === n) out.push(m);
       return out;
     }
-    async _getRel(tx, a, n, e) {
+    async _getRel(tx: StoreTx, a: number, n: number, e: string): Promise<RelRow | undefined> {
       return tx ? request(tx.objectStore('rels').get([a, n, e])) : this.mem.rels.get(a + '\0' + n + '\0' + e);
     }
-    async _getRelsByTarget(tx, a, n, target) {
+    async _getRelsByTarget(tx: StoreTx, a: number, n: number, target: string): Promise<RelRow[]> {
       if (tx) return request(tx.objectStore('rels').index('target').getAll([a, n, target]));
       const set = this.mem.relsByTarget.get(a + '\0' + n + '\0' + target);
-      return set ? [...set].map((e) => this.mem.rels.get(a + '\0' + n + '\0' + e)).filter(Boolean) : [];
+      return (
+        set ? [...set].map((e) => this.mem.rels.get(a + '\0' + n + '\0' + e)).filter(Boolean) : []
+      ) as RelRow[];
     }
-    async _getRoomRels(tx, a, n) {
+    async _getRoomRels(tx: StoreTx, a: number, n: number): Promise<RelRow[]> {
       if (tx) return request(tx.objectStore('rels').getAll(IDBKeyRange.bound([a, n, ''], [a, n, '\uffff'])));
-      const out = [];
+      const out: RelRow[] = [];
       for (const r of this.mem.rels.values()) if (r.a === a && r.n === n) out.push(r);
       return out;
     }
-    _putRel(tx, rel) {
+    _putRel(tx: StoreTx, rel: RelRow) {
       this._markChanged(tx, rel.a, rel.n);
       if (tx) tx.objectStore('rels').put(rel);
       else {
@@ -1361,7 +1571,7 @@
         set.add(rel.e);
       }
     }
-    async _getSpans(tx, a, n, p) {
+    async _getSpans(tx: StoreTx, a: number, n: number, p?: string): Promise<SpanRow[]> {
       if (tx) {
         const range =
           p !== undefined
@@ -1369,34 +1579,34 @@
             : IDBKeyRange.bound([a, n, '', 0], [a, n, '\uffff', Number.MAX_SAFE_INTEGER]);
         return request(tx.objectStore('spans').getAll(range));
       }
-      const out = [];
+      const out: SpanRow[] = [];
       for (const sp of this.mem.spans.values())
         if (sp.a === a && sp.n === n && (p === undefined || sp.p === p)) out.push(sp);
       return out;
     }
-    _putSpan(tx, sp) {
+    _putSpan(tx: StoreTx, sp: SpanRow) {
       if (tx) tx.objectStore('spans').put(sp);
       else this.mem.spans.set(sp.a + '\0' + sp.n + '\0' + sp.p + '\0' + sp.hi, sp);
     }
-    _deleteSpan(tx, a, n, p, hi) {
+    _deleteSpan(tx: StoreTx, a: number, n: number, p: string, hi: number) {
       if (tx) tx.objectStore('spans').delete([a, n, p, hi]);
       else this.mem.spans.delete(a + '\0' + n + '\0' + p + '\0' + hi);
     }
-    async _getPerson(tx, a, id) {
+    async _getPerson(tx: StoreTx, a: number, id: string): Promise<PersonRow | undefined> {
       return tx ? request(tx.objectStore('people').get([a, id])) : this.mem.people.get(a + '\0' + id);
     }
-    async _getAllPeople(tx, a) {
+    async _getAllPeople(tx: StoreTx, a: number): Promise<PersonRow[]> {
       if (tx) return request(tx.objectStore('people').getAll(IDBKeyRange.bound([a, ''], [a, '\uffff'])));
-      const out = [];
+      const out: PersonRow[] = [];
       for (const p of this.mem.people.values()) if (p.a === a) out.push(p);
       return out;
     }
-    _putPerson(tx, person) {
+    _putPerson(tx: StoreTx, person: PersonRow) {
       if (tx) tx.objectStore('people').put(person);
       else this.mem.people.set(person.a + '\0' + person.id, person);
     }
 
-    _adjustMediaTypeCounts(acc, flags, delta) {
+    _adjustMediaTypeCounts(acc: AccountRow, flags: number, delta: number) {
       if (!flags) return;
       acc.mediaTypeCounts ||= emptyMediaCounts();
       if (flags & MEDIA_BITS.image)
@@ -1414,10 +1624,10 @@
     }
 
     // --- Public Write Path: O(batch) per transaction ---
-    ingest(batch) {
+    ingest(batch: IngestBatch) {
       return this.enqueueWrite(() => this.write(batch));
     }
-    async write(batch) {
+    async write(batch: IngestBatch) {
       if (!ownerOK(batch?.owner)) throw Error('Invalid account');
       if (
         !Array.isArray(batch.events) ||
@@ -1432,13 +1642,13 @@
         const accCheck = await this._readAccountQuick(batch.owner);
         if (!accCheck || accCheck.migration?.state !== 'done') await this.legacy.dualWriteIngest(batch);
       }
-      const grouped = new Map(),
-        unknownByRoom = new Map();
+      const grouped = new Map<string, CompactEvent[]>(),
+        unknownByRoom = new Map<string, number>();
       for (const raw of batch.events) {
         const ev = compact(raw, batch.roomId);
         if (ev) {
           if (!grouped.has(ev.room)) grouped.set(ev.room, []);
-          grouped.get(ev.room).push(ev);
+          grouped.get(ev.room)!.push(ev);
         } else if (isUnknownEvent(raw)) {
           const rid = str(raw.room_id || batch.roomId);
           if (rid) unknownByRoom.set(rid, (unknownByRoom.get(rid) || 0) + 1);
@@ -1452,7 +1662,7 @@
           'readwrite'
         ),
         completion = tx ? done(tx) : null;
-      const projUpdates = [];
+      const projUpdates: ProjectionUpdate[] = [];
       try {
         const acc = await this._ensureAccount(tx, batch.owner, initial);
         const a = acc.a;
@@ -1464,9 +1674,9 @@
           identitiesChanged = false;
 
         // 1. Prefetch people and rooms in parallel (Wave 1).
-        const incomingPeople = [];
-        const uniquePersonIds = [];
-        const personIdSeen = new Set();
+        const incomingPeople: Identity[] = [];
+        const uniquePersonIds: string[] = [];
+        const personIdSeen = new Set<string>();
         for (const raw of batch.identities || []) {
           const person = identity(raw);
           if (!person) continue;
@@ -1481,15 +1691,15 @@
           Promise.all(uniquePersonIds.map((id) => this._getPerson(tx, a, id))),
           Promise.all(roomEntries.map(([roomId]) => this._getRoomById(tx, a, roomId)))
         ]);
-        const seenPeople = new Map();
+        const seenPeople = new Map<string, PersonRow>();
         for (let i = 0; i < uniquePersonIds.length; i++)
-          if (prefetchedPeople[i]) seenPeople.set(uniquePersonIds[i], prefetchedPeople[i]);
+          if (prefetchedPeople[i]) seenPeople.set(uniquePersonIds[i], prefetchedPeople[i]!);
 
         for (const person of incomingPeople) {
           const prev = seenPeople.get(person.id);
           const merged = mergeIdentity(prev, person);
-          const nextRec = { a, ...merged };
-          const prevClean = prev ? { ...prev } : null;
+          const nextRec: PersonRow = { a, ...(merged as Identity) };
+          const prevClean: Partial<PersonRow> | null = prev ? { ...prev } : null;
           if (prevClean) delete prevClean.approxBytes;
           if (JSON.stringify(prevClean) !== JSON.stringify(nextRec)) {
             const prevB = prev ? (prev.approxBytes ?? bytes(prev)) : 0;
@@ -1511,9 +1721,9 @@
             const existingRoom = prefetchedRooms[idx];
             if (!existingRoom || !events.length) return null;
             const n = existingRoom.n;
-            const msgIds = new Set(),
-              relIds = new Set(),
-              targetIds = new Set();
+            const msgIds = new Set<string>(),
+              relIds = new Set<string>(),
+              targetIds = new Set<string>();
             for (const ev of events) {
               if (ev.type === 'm.room.redaction') {
                 relIds.add(ev.id);
@@ -1547,9 +1757,9 @@
                 ? Promise.all(tArr.map((id) => this._getRelsByTarget(tx, a, n, id)))
                 : Promise.resolve([])
             ]);
-            const msgCache = new Map(),
-              relCache = new Map(),
-              relsByTargetCache = new Map();
+            const msgCache = new Map<string, MsgRow | null>(),
+              relCache = new Map<string, RelRow | null>(),
+              relsByTargetCache = new Map<string, Map<string, RelRow> | null>();
             for (let i = 0; i < mArr.length; i++) msgCache.set(mArr[i], mRes[i] ?? null);
             for (let i = 0; i < rArr.length; i++) relCache.set(rArr[i], rRes[i] ?? null);
             for (let i = 0; i < tArr.length; i++) {
@@ -1558,7 +1768,7 @@
                 relsByTargetCache.set(tArr[i], null);
                 continue;
               }
-              const map = new Map();
+              const map = new Map<string, RelRow>();
               for (const r of list) {
                 map.set(r.e, r);
                 if (!relCache.has(r.e)) relCache.set(r.e, r);
@@ -1569,7 +1779,7 @@
           })
         );
 
-        const changedRoomIds = [];
+        const changedRoomIds: string[] = [];
         for (let roomIdx = 0; roomIdx < roomEntries.length; roomIdx++) {
           const [roomId, events] = roomEntries[roomIdx];
           let room = prefetchedRooms[roomIdx];
@@ -1618,10 +1828,10 @@
 
           // Local per-batch caches pre-populated from Wave 2 (brand-new rooms never touch IDB for reads).
           const pre = roomPrefetch[roomIdx];
-          const msgCache = pre ? pre.msgCache : new Map(),
-            relCache = pre ? pre.relCache : new Map(),
-            relsByTargetCache = pre ? pre.relsByTargetCache : new Map();
-          const getMsg = async (e) => {
+          const msgCache = pre ? pre.msgCache : new Map<string, MsgRow | null>(),
+            relCache = pre ? pre.relCache : new Map<string, RelRow | null>(),
+            relsByTargetCache = pre ? pre.relsByTargetCache : new Map<string, Map<string, RelRow> | null>();
+          const getMsg = async (e: string) => {
             if (msgCache.has(e)) return msgCache.get(e);
             if (isNewRoom) {
               msgCache.set(e, null);
@@ -1631,15 +1841,15 @@
             msgCache.set(e, v ?? null);
             return v ?? null;
           };
-          const setMsg = (m) => {
+          const setMsg = (m: MsgRow) => {
             msgCache.set(m.e, m);
             this._putMsg(tx, m);
           };
-          const delMsg = (e) => {
+          const delMsg = (e: string) => {
             msgCache.set(e, null);
             this._deleteMsg(tx, a, n, e);
           };
-          const getRel = async (e) => {
+          const getRel = async (e: string) => {
             if (relCache.has(e)) return relCache.get(e);
             if (isNewRoom || room.hasRels === false) {
               relCache.set(e, null);
@@ -1649,14 +1859,14 @@
             relCache.set(e, v ?? null);
             return v ?? null;
           };
-          const getTargetRels = async (target) => {
+          const getTargetRels = async (target: string) => {
             if (!relsByTargetCache.has(target)) {
               const list =
                 isNewRoom || room.hasRels === false ? [] : await this._getRelsByTarget(tx, a, n, target);
               if (!list?.length) {
                 relsByTargetCache.set(target, null);
               } else {
-                const map = new Map();
+                const map = new Map<string, RelRow>();
                 for (const r of list) {
                   map.set(r.e, r);
                   if (!relCache.has(r.e)) relCache.set(r.e, r);
@@ -1666,7 +1876,7 @@
             }
             return relsByTargetCache.get(target) || EMPTY_REL_MAP;
           };
-          const putRel = (rel) => {
+          const putRel = (rel: RelRow) => {
             const hadNone = isNewRoom || room.hasRels === false;
             if (room.hasRels === false) {
               room.hasRels = true;
@@ -1680,17 +1890,17 @@
             this._putRel(tx, rel);
           };
 
-          const recomputeOriginal = async (targetId) => {
+          const recomputeOriginal = async (targetId: string) => {
             const orig = await getMsg(targetId);
             if (!orig) return;
             const targetRels = await getTargetRels(targetId);
-            let bestEdit = null;
+            let bestEdit: RelRow | null = null;
             for (const r of targetRels.values()) {
               if (r.k === 'edit' && !r.x && r.u === orig.u) {
                 if (!bestEdit || relOrder(bestEdit, r) < 0) bestEdit = r;
               }
             }
-            const base = orig.orig || {
+            const base: MsgBase = orig.orig || {
               b: orig.b,
               f: orig.f,
               m: orig.m,
@@ -1703,7 +1913,7 @@
             const oldFlags = hadVisible ? orig.f || 0 : 0;
             const oldBytes = orig.approxBytes ?? bytes(orig);
 
-            const next = {
+            const next: MsgRow = {
               a,
               n,
               e: orig.e,
@@ -1770,13 +1980,18 @@
             roomDirty = true;
           };
 
-          const redactTarget = async (targetId, redactorId, redactorTime, redactorSender) => {
+          const redactTarget = async (
+            targetId: string,
+            redactorId: string,
+            redactorTime: number,
+            redactorSender: string
+          ) => {
             // Record permanent body-free redact tombstone.
             const targetRels = await getTargetRels(targetId);
             const existingSelf = await getRel(redactorId);
             if (!existingSelf || existingSelf.k !== 'redact' || existingSelf.target !== targetId) {
               const prevB = existingSelf ? (existingSelf.approxBytes ?? bytes(existingSelf)) : 0;
-              const tomb = {
+              const tomb: RelRow = {
                 a,
                 n,
                 e: redactorId,
@@ -1811,7 +2026,7 @@
             for (const r of targetRels.values()) {
               if (r.k === 'edit' && !r.x) {
                 const prevB = r.approxBytes ?? bytes(r);
-                const stripped = { a, n, e: r.e, k: 'edit', target: r.target, t: r.t, u: r.u, x: 1 };
+                const stripped: RelRow = { a, n, e: r.e, k: 'edit', target: r.target, t: r.t, u: r.u, x: 1 };
                 stripped.approxBytes = bytes(stripped);
                 deltaBytes += stripped.approxBytes - prevB;
                 putRel(stripped);
@@ -1822,7 +2037,7 @@
             const existingEdit = await getRel(targetId);
             if (existingEdit && existingEdit.k === 'edit' && !existingEdit.x) {
               const prevB = existingEdit.approxBytes ?? bytes(existingEdit);
-              const stripped = {
+              const stripped: RelRow = {
                 a,
                 n,
                 e: existingEdit.e,
@@ -1849,7 +2064,7 @@
                 roomDirty = true;
               }
             }
-            if (ev.threadCount > 0 && ev.seqRaw) {
+            if (ev.threadCount! > 0 && ev.seqRaw) {
               const prevThread = room.threads[ev.seqRaw];
               const latestTs = Math.max(ev.threadLatestTs || 0, prevThread?.latestTs || 0);
               const rootTs = ev.time || prevThread?.rootTs || 0;
@@ -1861,7 +2076,7 @@
               ) {
                 room.threads[ev.seqRaw] = {
                   root: ev.id,
-                  count: ev.threadCount,
+                  count: ev.threadCount!,
                   dirty:
                     !prevThread || prevThread.count !== ev.threadCount ? true : Boolean(prevThread.dirty),
                   ...(latestTs ? { latestTs } : {}),
@@ -1892,7 +2107,7 @@
               if (isRedacted || existingRel?.x) {
                 if (!existingRel || !existingRel.x) {
                   const prevB = existingRel ? (existingRel.approxBytes ?? bytes(existingRel)) : 0;
-                  const stripped = {
+                  const stripped: RelRow = {
                     a,
                     n,
                     e: ev.id,
@@ -1910,7 +2125,7 @@
                 continue;
               }
               const f = computeMediaFlags(ev.body, ev.attachmentType, ev.attachmentMime);
-              let mergedRel;
+              let mergedRel: RelRow;
               if (!existingRel) {
                 mergedRel = {
                   a,
@@ -1992,7 +2207,7 @@
 
             const existing = await getMsg(ev.id);
             const f = computeMediaFlags(ev.body, ev.attachmentType, ev.attachmentMime);
-            let base;
+            let base: MsgBase;
             if (!existing) {
               base = {
                 b: ev.body,
@@ -2053,18 +2268,18 @@
             }
 
             // Apply newest valid same-sender edit if any already arrived out-of-order.
-            let bestEdit = null;
+            let bestEdit: RelRow | null = null;
             for (const r of targetRels.values()) {
               if (r.k === 'edit' && !r.x && r.u === ev.sender) {
                 if (!bestEdit || relOrder(bestEdit, r) < 0) bestEdit = r;
               }
             }
-            const next = {
+            const next: MsgRow = {
               a,
               n,
               e: ev.id,
               p: ev.seqScope || '',
-              ...(ev.seq != null || existing?.s != null ? { s: ev.seq ?? existing.s } : {}),
+              ...(ev.seq != null || existing?.s != null ? { s: ev.seq ?? existing!.s } : {}),
               t: existing ? existing.t : ev.time,
               u: existing ? existing.u : ev.sender,
               ...(ev.thread && ev.threadRoot
@@ -2100,7 +2315,7 @@
 
             const prevVisible = Boolean(existing?.b);
             const nowVisible = Boolean(next.b);
-            const prevFlags = prevVisible ? existing.f || 0 : 0;
+            const prevFlags = prevVisible ? existing!.f || 0 : 0;
             const nowFlags = nowVisible ? next.f || 0 : 0;
             const prevB = existing ? (existing.approxBytes ?? bytes(existing)) : 0;
             next.approxBytes = bytes(next);
@@ -2127,7 +2342,7 @@
           // Recompute room.latest if the previous latest message was redacted.
           if (latestDirty) {
             const allMsgs = await this._getRoomMsgs(tx, a, n);
-            let best = null;
+            let best: LatestRow | null = null;
             for (const m of allMsgs) {
               const cand = makeLatestFromMsg(m);
               if (isNewerLatest(cand, best)) best = cand;
@@ -2146,9 +2361,9 @@
             spanInput.lo >= 0 &&
             spanInput.hi >= spanInput.lo
           ) {
-            if (Number.isInteger(spanInput.unknownDelta) && spanInput.unknownDelta > 0) {
-              room.unknownCount = (room.unknownCount || 0) + spanInput.unknownDelta;
-              acc.unknownEvents = (acc.unknownEvents || 0) + spanInput.unknownDelta;
+            if (Number.isInteger(spanInput.unknownDelta) && spanInput.unknownDelta! > 0) {
+              room.unknownCount = (room.unknownCount || 0) + spanInput.unknownDelta!;
+              acc.unknownEvents = (acc.unknownEvents || 0) + spanInput.unknownDelta!;
               roomDirty = true;
             }
             const scope = str(spanInput.p || '', 200);
@@ -2181,10 +2396,10 @@
             if (scope && room.threads[scope] && merged.bottom)
               room.threads[scope] = { ...room.threads[scope], dirty: false };
             const allSpans = await this._getSpans(tx, a, n);
-            const byScope = new Map();
+            const byScope = new Map<string, SpanRow[]>();
             for (const sp of allSpans) {
               if (!byScope.has(sp.p)) byScope.set(sp.p, []);
-              byScope.get(sp.p).push(sp);
+              byScope.get(sp.p)!.push(sp);
             }
             const complete = roomCompleteFromSpans(room, byScope);
             room.coverage = {
@@ -2269,10 +2484,10 @@
       }
     }
 
-    rememberDimensions(batch) {
+    rememberDimensions(batch: DimensionBatch) {
       return this.enqueueWrite(() => this.writeDimensions(batch));
     }
-    async writeDimensions({ owner, records } = {}) {
+    async writeDimensions({ owner, records }: Partial<DimensionBatch> = {}) {
       if (!ownerOK(owner) || !Array.isArray(records) || records.length > 100)
         throw Error('Invalid image dimensions');
       for (const r of records)
@@ -2293,26 +2508,26 @@
         )
           throw Error('Invalid image dimensions');
       const tx = await this.transaction(
-          ['accounts', 'rooms', 'msgs', 'rels', ...(this.trackChanges ? ['meta'] : [])],
+          ['accounts', 'rooms', 'msgs', 'rels', ...(this.trackChanges ? (['meta'] as const) : [])],
           'readwrite'
         ),
         completion = tx ? done(tx) : null;
       try {
-        const acc = await this._getAccount(tx, owner);
+        const acc = await this._getAccount(tx, owner!);
         if (!acc) {
           if (completion) await completion;
           return { owner, changed: false, roomIds: [] };
         }
         const a = acc.a,
-          changed = new Set();
+          changed = new Set<string>();
         let deltaBytes = 0;
-        const roomsUpdated = [];
+        const roomsUpdated: RoomRow[] = [];
         for (const r of records) {
           const room = await this._getRoomById(tx, a, r.roomId);
           if (!room) continue;
           const msg = await this._getMsg(tx, a, room.n, r.eventId);
           const cleanUrl = previewURL(r.preview);
-          if (!msg || !msg.b || !(msg.f & MEDIA_BITS.image) || msg.v !== cleanUrl) continue;
+          if (!msg || !msg.b || !(msg.f! & MEDIA_BITS.image) || msg.v !== cleanUrl) continue;
           const w = Math.round(r.width),
             h = Math.round(r.height);
           if (msg.w === w && msg.h === h && msg.ds === 'decoded') continue;
@@ -2351,13 +2566,19 @@
         }
         if (completion) await completion;
         if (changed.size > 0)
-          this.patchProjection(owner, (proj) => {
+          this.patchProjection(owner!, (proj) => {
             proj.account = acc;
             for (const rm of roomsUpdated) proj.registerRoom(rm);
           });
         if (changed.size > 0 && this.onStatsDelta)
-          this.onStatsDelta({ owner, messages: 0, rooms: 0, completeRooms: 0, approxBytes: deltaBytes });
-        return { owner, changed: changed.size > 0, roomIds: [...changed] };
+          this.onStatsDelta({
+            owner: owner!,
+            messages: 0,
+            rooms: 0,
+            completeRooms: 0,
+            approxBytes: deltaBytes
+          });
+        return { owner: owner!, changed: changed.size > 0, roomIds: [...changed] };
       } catch (error) {
         try {
           tx?.abort();
@@ -2368,30 +2589,32 @@
     }
 
     // --- Coverage, Inaccessible, HeadSeen APIs (Phases B & C) ---
-    async coverage(owner, roomIds) {
+    async coverage(owner: string, roomIds?: string[]) {
       if (!ownerOK(owner)) throw Error('Invalid account');
       const tx = await this.transaction(['accounts', 'rooms', 'spans'], 'readonly');
       const acc = await this._getAccount(tx, owner);
-      if (!acc) return { owner, rooms: {} };
+      if (!acc) return { owner, rooms: {} as Record<string, RoomCoverageReport> };
       const a = acc.a;
       const roomList = Array.isArray(roomIds)
-        ? (await Promise.all(roomIds.map((id) => this._getRoomById(tx, a, id)))).filter(Boolean)
+        ? ((await Promise.all(roomIds.map((id) => this._getRoomById(tx, a, id)))).filter(
+            Boolean
+          ) as RoomRow[])
         : await this._getAllRooms(tx, a);
-      const spansByRoom = new Map();
+      const spansByRoom = new Map<number, SpanRow[]>();
       if (tx && !Array.isArray(roomIds)) {
-        const spans = await request(
+        const spans = await request<SpanRow[]>(
           tx.objectStore('spans').getAll(IDBKeyRange.bound([a, 0], [a, Number.MAX_SAFE_INTEGER, []]))
         );
         for (const span of spans) {
           if (!spansByRoom.has(span.n)) spansByRoom.set(span.n, []);
-          spansByRoom.get(span.n).push(span);
+          spansByRoom.get(span.n)!.push(span);
         }
       }
       const bulk = tx && !Array.isArray(roomIds),
-        out = {};
+        out: Record<string, RoomCoverageReport> = {};
       for (const rm of roomList) {
         const spanList = bulk ? spansByRoom.get(rm.n) || [] : await this._getSpans(tx, a, rm.n);
-        const byScope = {};
+        const byScope: Record<string, CoverageSpan[]> = {};
         for (const sp of spanList) {
           if (!byScope[sp.p]) byScope[sp.p] = [];
           byScope[sp.p].push({
@@ -2420,10 +2643,10 @@
       return { owner, rooms: out };
     }
 
-    markInaccessible(owner, roomId, status) {
+    markInaccessible(owner: string, roomId: string, status?: number) {
       return this.enqueueWrite(() => this._writeInaccessible(owner, roomId, status));
     }
-    async _writeInaccessible(owner, roomId, status) {
+    async _writeInaccessible(owner: string, roomId: string, status?: number) {
       if (!ownerOK(owner) || typeof roomId !== 'string' || !roomId || roomId.length > 1000)
         throw Error('Invalid room');
       const initial = await this._initialMigration(owner);
@@ -2451,7 +2674,7 @@
             unknownCount: 0,
             approxBytes: 0
           };
-        } else rm = { ...rm, coverage: { ...(rm.coverage || {}), complete: false } };
+        } else rm = { ...rm, coverage: { ...(rm.coverage || {}), complete: false } as RoomCoverage };
         rm.inaccessible = { status: Number(status) || 403, at: Date.now() };
         delete rm.approxBytes;
         rm.approxBytes = bytes(rm);
@@ -2487,10 +2710,10 @@
       }
     }
 
-    updateHeads(owner, heads) {
+    updateHeads(owner: string, heads: HeadInput[]) {
       return this.enqueueWrite(() => this._writeHeads(owner, heads));
     }
-    async _writeHeads(owner, heads) {
+    async _writeHeads(owner: string, heads: HeadInput[]) {
       if (!ownerOK(owner) || !Array.isArray(heads)) throw Error('Invalid head update');
       const initial = await this._initialMigration(owner);
       const tx = await this.transaction(['accounts', 'rooms', 'spans', 'meta'], 'readwrite'),
@@ -2501,7 +2724,7 @@
         let deltaRooms = 0,
           deltaComplete = 0,
           deltaBytes = 0;
-        const updatedRooms = [];
+        const updatedRooms: RoomRow[] = [];
         for (const item of heads) {
           const roomId = str(item?.roomId);
           if (!roomId) continue;
@@ -2531,13 +2754,16 @@
             if (rm.headSeen && rm.headSeen.s >= parsed.s) continue;
             rm = { ...rm, headSeen: { s: parsed.s, at: now } };
             const allSpans = await this._getSpans(tx, acc.a, rm.n);
-            const byScope = new Map();
+            const byScope = new Map<string, SpanRow[]>();
             for (const sp of allSpans) {
               if (!byScope.has(sp.p)) byScope.set(sp.p, []);
-              byScope.get(sp.p).push(sp);
+              byScope.get(sp.p)!.push(sp);
             }
             if (byScope.size)
-              rm.coverage = { ...(rm.coverage || {}), complete: roomCompleteFromSpans(rm, byScope) };
+              rm.coverage = {
+                ...(rm.coverage || {}),
+                complete: roomCompleteFromSpans(rm, byScope)
+              } as RoomCoverage;
           }
           delete rm.approxBytes;
           rm.approxBytes = bytes(rm);
@@ -2581,12 +2807,12 @@
     }
 
     // --- Projection Builder & Search Engine ---
-    async _readAccountQuick(owner) {
+    async _readAccountQuick(owner: string) {
       const tx = await this.transaction('accounts', 'readonly');
       return this._getAccount(tx, owner);
     }
 
-    fitsProjection(account) {
+    fitsProjection(account: AccountRow | null | undefined) {
       // Include estimated column/map overhead for very short messages. The
       // memory-only fallback already owns all records and cannot read from disk.
       return (
@@ -2595,13 +2821,13 @@
       );
     }
 
-    async _ensureProjection(owner) {
+    async _ensureProjection(owner: string): Promise<AccountProjection | typeof projectionTooLarge | null> {
       const cached = this.projections.get(owner);
       if (cached) return cached;
       // One build per account at a time; every caller shares it.
       const pending = this.projectionReads.get(owner);
       if (pending) return pending.promise;
-      const log = [];
+      const log: ProjectionLog = [];
       this.projectionLogs.set(owner, log);
       const promise = this._buildProjection(owner).then(
         (projection) => {
@@ -2631,7 +2857,7 @@
       }
     }
 
-    async _buildProjection(owner) {
+    async _buildProjection(owner: string): Promise<AccountProjection | typeof projectionTooLarge | null> {
       const tx = await this.transaction(['accounts', 'rooms', 'msgs', 'people'], 'readonly');
       const acc = await this._getAccount(tx, owner);
       if (!acc) return null;
@@ -2648,10 +2874,10 @@
         // instead of O(N) cursor steps, with strictly unique cursor keys and ~1 MB peak batch memory.
         const store = tx.objectStore('msgs'),
           upper = [a, Number.MAX_SAFE_INTEGER, '\uffff'];
-        let lower = [a, 0, ''],
+        let lower: [number, number, string] = [a, 0, ''],
           lowerOpen = false;
         while (true) {
-          const batch = await request(
+          const batch = await request<MsgRow[]>(
             store.getAll(IDBKeyRange.bound(lower, upper, lowerOpen, false), storedBatchSize)
           );
           for (let i = 0; i < batch.length; i++) {
@@ -2673,7 +2899,14 @@
       return proj;
     }
 
-    _materializeRecord(owner, roomId, msg, peopleMap, directory, identityCache) {
+    _materializeRecord(
+      owner: string,
+      roomId: string,
+      msg: MsgRow,
+      peopleMap: Map<string, PersonRow | null | undefined>,
+      directory?: DirectoryLike,
+      identityCache?: Map<string, Partial<Identity>>
+    ): MessageRecord {
       let person = identityCache?.get(msg.u);
       if (!person) {
         const cached = peopleMap.get(msg.u) || {},
@@ -2694,18 +2927,22 @@
         ...(msg.w && msg.h ? { attachmentWidth: msg.w, attachmentHeight: msg.h } : {}),
         author: self ? 'You' : person.name || msg.u,
         authorSelf: self,
-        authorHistorical: Boolean(person.historical ?? person.historicalName),
-        authorUnavailable: Boolean(person.unavailable ?? person.accountUnavailable),
+        authorHistorical: Boolean(
+          (person as IdentityInput).historical ?? (person as IdentityInput).historicalName
+        ),
+        authorUnavailable: Boolean(
+          (person as IdentityInput).unavailable ?? (person as IdentityInput).accountUnavailable
+        ),
         avatar: person.avatar || '',
         thread: Boolean(msg.th),
         threadRoot: msg.th || ''
       };
     }
 
-    _senderFilter(proj, owner, plan, directory) {
+    _senderFilter(proj: AccountProjection, owner: string, plan: SearchPlan, directory?: DirectoryLike) {
       if (!plan.needsSenderInfo) return { senderInfos: null, senderMask: null };
       const senderCount = proj.senderIdByIdx.length;
-      const senderInfos = new Array(senderCount);
+      const senderInfos: SenderInfo[] = new Array(senderCount);
       const senderMask = plan.fromMode !== 'all' || plan.anySenders ? new Uint8Array(senderCount) : null;
       if (!plan.needsSenderIdentity) {
         const selfInfo = { self: true, sender: owner, author: 'You', aliases: [] };
@@ -2739,8 +2976,8 @@
               if (wanted === 'them') return !self;
               if (self) return false;
               return (
-                RCSCore.matches(info.author || info.sender, wanted) ||
-                info.aliases.some((alias) => RCSCore.matches(alias, wanted))
+                (RCSCore as MessageCore).matches(info.author || info.sender, wanted) ||
+                info.aliases.some((alias) => (RCSCore as MessageCore).matches(alias, wanted))
               );
             });
           }
@@ -2751,7 +2988,7 @@
     }
 
     async searchCount(
-      owner,
+      owner: string,
       {
         query = '',
         roomId,
@@ -2762,9 +2999,9 @@
         minTimeExclusive = -Infinity,
         stopAt = 0,
         committed = true
-      } = {},
-      directory
-    ) {
+      }: SearchParams = {},
+      directory?: DirectoryLike
+    ): Promise<CountResult> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (
         typeof query !== 'string' ||
@@ -2818,9 +3055,9 @@
           { query, roomId, roomIds, dates, from, wholeWord, minTimeExclusive, stopAt, countOnly: true },
           directory
         );
-      const plan = RCSCore.compilePlan(query, { from, wholeWord, dates });
+      const plan = (RCSCore as MessageCore).compilePlan(query, { from, wholeWord, dates });
       if (plan.invalid || plan.impossible) return { certified: 0 };
-      let roomSet = null;
+      let roomSet: Set<number> | null = null;
       if (roomId) {
         const ord = proj.roomOrdById.get(roomId);
         if (ord === undefined || (roomIds && !roomIds.includes(roomId))) return { certified: 0 };
@@ -2843,7 +3080,7 @@
         needleCount = plan.structured ? needles.length : 0;
       const reqMask = plan.requiredMediaMask;
       const { matchFinal } = plan;
-      const wordAt = RCSCore.wordAt;
+      const wordAt = (RCSCore as MessageCore).wordAt;
       const ranges = timeActive || hasMin ? proj.timeRanges(effStart, tEnd) : [[0, count]],
         sortedEnd = timeActive || hasMin ? proj.sortedCount : 0;
       let certified = 0;
@@ -2883,7 +3120,7 @@
     }
 
     async search(
-      owner,
+      owner: string,
       {
         query = '',
         roomId,
@@ -2896,9 +3133,9 @@
         limit = 200,
         offset = 0,
         committed = false
-      } = {},
-      directory
-    ) {
+      }: SearchParams = {},
+      directory?: DirectoryLike
+    ): Promise<SearchResult> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (
         typeof query !== 'string' ||
@@ -2978,10 +3215,10 @@
         ...(acc.stats?.unknownEvents ? { unknownEvents: acc.stats.unknownEvents } : {})
       };
 
-      const plan = RCSCore.compilePlan(query, { from, wholeWord, dates });
+      const plan = (RCSCore as MessageCore).compilePlan(query, { from, wholeWord, dates });
       if (plan.invalid || plan.impossible) {
         const cov = roomId
-          ? proj.roomMeta.get(proj.roomOrdById.get(roomId))?.coverage || {
+          ? proj.roomMeta.get(proj.roomOrdById.get(roomId)!)?.coverage || {
               complete: false,
               dateComplete: false
             }
@@ -3003,7 +3240,7 @@
       }
 
       // Room filter set (integer ordinals).
-      let roomSet = null;
+      let roomSet: Set<number> | null = null;
       if (roomId) {
         const ord = proj.roomOrdById.get(roomId);
         if (ord === undefined) {
@@ -3057,14 +3294,14 @@
         needleCount = plan.structured ? needles.length : 0;
       const reqMask = plan.requiredMediaMask;
       const { matchIgnoreMedia, matchFinal } = plan;
-      const wordAt = RCSCore.wordAt;
+      const wordAt = (RCSCore as MessageCore).wordAt;
 
       const ranges = timeActive ? proj.timeRanges(tStart, tEnd) : [[0, count]];
       const dir = sort === 'oldest' ? 1 : -1;
       const rId = proj.roomIdByOrd;
       const topLimit = offset + limit;
       const streamTopK = !grouped && sort !== 'relevant' && topLimit <= 2000;
-      const cmpTime = (aIdx, bIdx) => {
+      const cmpTime = (aIdx: number, bIdx: number) => {
         const dt = dir * (t[aIdx] - t[bIdx]);
         if (dt) return dt;
         const ra = rId.get(room[aIdx]) || '',
@@ -3074,8 +3311,8 @@
         return ids[aIdx].localeCompare(ids[bIdx]);
       };
 
-      const matchedIdx = [];
-      const roomOrdCounts = streamTopK ? new Map() : null;
+      const matchedIdx: number[] = [];
+      const roomOrdCounts = streamTopK ? new Map<number, number>() : null;
       let totalMatched = 0;
       for (const [lo, hi] of ranges)
         for (let i = lo; i < hi; i++) {
@@ -3113,7 +3350,7 @@
           totalMatched++;
           if (streamTopK) {
             const ord = room[i];
-            roomOrdCounts.set(ord, (roomOrdCounts.get(ord) || 0) + 1);
+            roomOrdCounts!.set(ord, (roomOrdCounts!.get(ord) || 0) + 1);
             if (matchedIdx.length < topLimit) {
               let cur = matchedIdx.length;
               matchedIdx.push(i);
@@ -3151,14 +3388,14 @@
         }
 
       // Compute exact relevance scores when sort === 'relevant'.
-      let scores = null;
+      let scores: Map<number, number> | null = null;
       if (sort === 'relevant' && matchedIdx.length) {
         scores = new Map();
-        const nonAscii = [];
+        const nonAscii: number[] = [];
         for (const idx of matchedIdx) {
           const fText = folded[idx];
           if (/[^\x00-\x7f]/.test(fText)) nonAscii.push(idx);
-          else scores.set(idx, RCSCore.relevanceScore(fText, plan.parsed, { wholeWord }));
+          else scores.set(idx, (RCSCore as MessageCore).relevanceScore(fText, plan.parsed, { wholeWord }));
         }
         if (nonAscii.length) {
           const tx = await this.transaction('msgs', 'readonly');
@@ -3170,7 +3407,9 @@
             for (const [position, idx] of batch.entries()) {
               scores.set(
                 idx,
-                RCSCore.relevanceScore(rawMsgs[position]?.b || folded[idx], plan.parsed, { wholeWord })
+                (RCSCore as MessageCore).relevanceScore(rawMsgs[position]?.b || folded[idx], plan.parsed, {
+                  wholeWord
+                })
               );
             }
           }
@@ -3180,7 +3419,7 @@
       // Deterministic sort matching v1 tie-breakers: (score desc) -> (time desc/asc) -> roomId asc -> id asc.
       if (scores) {
         matchedIdx.sort((aIdx, bIdx) => {
-          const ds = scores.get(bIdx) - scores.get(aIdx);
+          const ds = scores!.get(bIdx)! - scores!.get(aIdx)!;
           if (ds) return ds;
           return cmpTime(aIdx, bIdx);
         });
@@ -3188,15 +3427,15 @@
         matchedIdx.sort(cmpTime);
       }
 
-      let counts = null;
+      let counts: Map<string, number> | null = null;
       if (!streamTopK) {
         counts = new Map();
         for (const idx of matchedIdx) {
-          const rid = rId.get(room[idx]);
+          const rid = rId.get(room[idx])!;
           counts.set(rid, (counts.get(rid) || 0) + 1);
         }
       }
-      const matchedRoomsCount = streamTopK ? roomOrdCounts.size : counts.size;
+      const matchedRoomsCount = streamTopK ? roomOrdCounts!.size : counts!.size;
 
       // Fetch ONLY the final page (<=500) of full message records by primary key!
       const pageIdx = matchedIdx.slice(offset, offset + limit);
@@ -3204,34 +3443,34 @@
       const pageRaw = pageIdx.length
         ? await Promise.all(pageIdx.map((idx) => this._getMsg(txRead, proj.a, room[idx], ids[idx])))
         : [];
-      const idCache = new Map();
-      const page = [];
+      const idCache = new Map<string, Partial<Identity>>();
+      const page: MessageRecord[] = [];
       for (let k = 0; k < pageIdx.length; k++) {
         const msg = pageRaw[k];
         if (!msg) continue;
-        page.push(this._materializeRecord(owner, rId.get(msg.n), msg, proj.people, directory, idCache));
+        page.push(this._materializeRecord(owner, rId.get(msg.n)!, msg, proj.people, directory, idCache));
       }
 
-      const groups = [];
+      const groups: SearchGroup[] = [];
       if (grouped) {
-        const byRoom = new Map();
-        for (const [id, total] of counts) {
-          const g = { roomId: id, total, records: [] };
+        const byRoom = new Map<string, SearchGroup>();
+        for (const [id, total] of counts!) {
+          const g: SearchGroup = { roomId: id, total, records: [] };
           byRoom.set(id, g);
           groups.push(g);
         }
         for (const rec of page) byRoom.get(rec.roomId)?.records.push(rec);
       }
 
-      let coverage;
+      let coverage: SearchCoverage;
       if (roomId) {
-        const rm = proj.roomMeta.get(proj.roomOrdById.get(roomId));
+        const rm = proj.roomMeta.get(proj.roomOrdById.get(roomId)!);
         coverage = rm?.coverage || { complete: false, dateComplete: false };
       } else {
         let allComplete = matchedRoomsCount > 0;
         if (allComplete) {
           if (streamTopK) {
-            for (const ord of roomOrdCounts.keys()) {
+            for (const ord of roomOrdCounts!.keys()) {
               const rm = proj.roomMeta.get(ord);
               if (!rm?.coverage?.complete) {
                 allComplete = false;
@@ -3239,8 +3478,8 @@
               }
             }
           } else {
-            for (const rid of counts.keys()) {
-              const rm = proj.roomMeta.get(proj.roomOrdById.get(rid));
+            for (const rid of counts!.keys()) {
+              const rm = proj.roomMeta.get(proj.roomOrdById.get(rid)!);
               if (!rm?.coverage?.complete) {
                 allComplete = false;
                 break;
@@ -3267,8 +3506,18 @@
       };
     }
 
+    _searchStored(
+      owner: string,
+      params: StoredSearchParams & { countOnly: true },
+      directory?: DirectoryLike
+    ): Promise<CountResult>;
+    _searchStored(
+      owner: string,
+      params: StoredSearchParams & { countOnly?: false },
+      directory?: DirectoryLike
+    ): Promise<SearchResult>;
     async _searchStored(
-      owner,
+      owner: string,
       {
         query,
         roomId,
@@ -3283,19 +3532,23 @@
         minTimeExclusive = -Infinity,
         stopAt = 0,
         countOnly = false
-      },
-      directory
-    ) {
+      }: StoredSearchParams,
+      directory?: DirectoryLike
+    ): Promise<CountResult | SearchResult> {
       const tx = await this.transaction(['accounts', 'rooms', 'msgs', 'people'], 'readonly');
       const acc = await this._getAccount(tx, owner);
-      const plan = RCSCore.compilePlan(query, { from, wholeWord, dates });
+      const plan = (RCSCore as MessageCore).compilePlan(query!, {
+        from: from!,
+        wholeWord: wholeWord!,
+        dates: dates!
+      });
       const mediaCounts = emptyMediaCounts(),
-        mediaFlags = Object.entries(MEDIA_BITS);
+        mediaFlags = Object.entries(MEDIA_BITS) as Array<[MediaType, number]>;
       const minimum = Number.isFinite(minTimeExclusive) ? minTimeExclusive : -Infinity;
       // For room searches only read the requested primary-key range. Large
       // global searches keep room metadata and a bounded identity lookup cache.
       const [roomList, selfPerson] = !acc
-        ? [[], null]
+        ? [[] as RoomRow[], null]
         : await Promise.all([
             roomId
               ? this._getRoomById(tx, acc.a, roomId).then((room) => (room ? [room] : []))
@@ -3307,26 +3560,26 @@
         roomList.filter((room) => !wanted || wanted.has(room.roomId)).map((room) => [room.n, room])
       );
       const singleCoverage = roomList[0]?.coverage || { complete: false, dateComplete: false };
-      const people = new Map(),
-        heap = [],
-        matchedRooms = new Map();
+      const people = new Map<string, PersonRow | undefined>(),
+        heap: RankEntry[] = [],
+        matchedRooms = new Map<string, { room: RoomRow; total: number; best: RankEntry }>();
       if (selfPerson) people.set(owner, selfPerson);
       const dir = sort === 'oldest' ? 1 : -1;
-      const compare = (a, b) =>
+      const compare = (a: RankEntry, b: RankEntry) =>
         b.score - a.score ||
         dir * (a.time - b.time) ||
         a.roomId.localeCompare(b.roomId) ||
         a.id.localeCompare(b.id);
       let total = 0;
-      const scan = async (batch) => {
+      const scan = async (batch: MsgRow[]) => {
         if (plan.needsSenderIdentity) {
-          const missing = new Set();
+          const missing = new Set<string>();
           for (const msg of batch) if (roomByOrdinal.has(msg.n) && !people.has(msg.u)) missing.add(msg.u);
           await Promise.all(
-            [...missing].map(async (id) => people.set(id, await this._getPerson(tx, acc.a, id)))
+            [...missing].map(async (id) => people.set(id, await this._getPerson(tx, acc!.a, id)))
           );
         }
-        const senders = new Map();
+        const senders = new Map<string, SenderInfo>();
         for (const msg of batch) {
           const rm = roomByOrdinal.get(msg.n),
             time = msg.t || 0;
@@ -3340,11 +3593,11 @@
             time >= plan.timeRange.end
           )
             continue;
-          let senderInfo = null;
+          let senderInfo: SenderInfo | null = null;
           if (plan.needsSenderInfo) {
             if (!senders.has(msg.u)) {
               const self = msg.u === owner;
-              const person = plan.needsSenderIdentity
+              const person: Partial<Identity> = plan.needsSenderIdentity
                 ? mergeIdentity(people.get(msg.u) || {}, {
                     ...(directory?.identities?.[msg.u] || {}),
                     id: msg.u
@@ -3357,18 +3610,18 @@
                 aliases: person.aliases || []
               });
             }
-            senderInfo = senders.get(msg.u);
+            senderInfo = senders.get(msg.u)!;
             if ((from === 'me' && !senderInfo.self) || (from === 'them' && senderInfo.self)) continue;
             if (
               plan.anySenders &&
               !plan.anySenders.some((name) =>
                 name === 'me'
-                  ? senderInfo.self
+                  ? senderInfo!.self
                   : name === 'them'
-                    ? !senderInfo.self
-                    : !senderInfo.self &&
-                      (RCSCore.matches(senderInfo.author, name) ||
-                        senderInfo.aliases.some((alias) => RCSCore.matches(alias, name)))
+                    ? !senderInfo!.self
+                    : !senderInfo!.self &&
+                      ((RCSCore as MessageCore).matches(senderInfo!.author, name) ||
+                        senderInfo!.aliases.some((alias) => (RCSCore as MessageCore).matches(alias, name)))
               )
             )
               continue;
@@ -3377,7 +3630,9 @@
             flags = msg.f || 0;
           if (
             plan.structured &&
-            plan.requiredNeedles.some(({ needle, bounded }) => !RCSCore.wordAt(folded, needle, bounded))
+            plan.requiredNeedles.some(
+              ({ needle, bounded }) => !(RCSCore as MessageCore).wordAt(folded, needle, bounded)
+            )
           )
             continue;
           if (!countOnly) {
@@ -3394,20 +3649,23 @@
             if (stopAt > 0 && total >= stopAt) return false;
             continue;
           }
-          const rank = {
+          const rank: RankEntry = {
             ordinal: msg.n,
             id: msg.e,
             roomId: rm.roomId,
             time,
-            score: sort === 'relevant' ? RCSCore.relevanceScore(msg.b, plan.parsed, { wholeWord }) : 0
+            score:
+              sort === 'relevant'
+                ? (RCSCore as MessageCore).relevanceScore(msg.b, plan.parsed, { wholeWord })
+                : 0
           };
           let group = matchedRooms.get(rm.roomId);
           if (!group) matchedRooms.set(rm.roomId, (group = { room: rm, total: 0, best: rank }));
           group.total++;
           if (grouped && compare(rank, group.best) < 0) group.best = rank;
-          keepRank(heap, rank, offset + limit, compare);
+          keepRank(heap, rank, offset! + limit!, compare);
         }
-        while (people.size > 1024) people.delete(people.keys().next().value);
+        while (people.size > 1024) people.delete(people.keys().next().value!);
         return true;
       };
       if (acc && roomByOrdinal.size && !plan.invalid && !plan.impossible) {
@@ -3415,12 +3673,14 @@
           const ordinal = roomId ? roomList[0].n : 0,
             upper = [acc.a, roomId ? ordinal : Number.MAX_SAFE_INTEGER, '\uffff'];
           const store = tx.objectStore('msgs');
-          let lower = [acc.a, ordinal, ''],
+          let lower: [number, number, string] = [acc.a, ordinal, ''],
             open = false;
           while (true) {
-            const batch = await request(store.getAll(IDBKeyRange.bound(lower, upper, open), storedBatchSize));
+            const batch = await request<MsgRow[]>(
+              store.getAll(IDBKeyRange.bound(lower, upper, open), storedBatchSize)
+            );
             if (!(await scan(batch)) || batch.length < storedBatchSize) break;
-            const last = batch.at(-1);
+            const last = batch.at(-1)!;
             lower = [acc.a, last.n, last.e];
             open = true;
           }
@@ -3431,11 +3691,13 @@
       }
       if (countOnly) return { certified: total };
 
-      const page = heap.sort(compare).slice(offset, offset + limit);
-      const raw = await Promise.all(page.map((rank) => this._getMsg(tx, acc.a, rank.ordinal, rank.id)));
-      const missing = new Set(raw.filter((msg) => msg && !people.has(msg.u)).map((msg) => msg.u));
-      await Promise.all([...missing].map(async (id) => people.set(id, await this._getPerson(tx, acc.a, id))));
-      const identityCache = new Map();
+      const page = heap.sort(compare).slice(offset, offset! + limit!);
+      const raw = await Promise.all(page.map((rank) => this._getMsg(tx, acc!.a, rank.ordinal, rank.id)));
+      const missing = new Set(raw.filter((msg) => msg && !people.has(msg.u)).map((msg) => msg!.u));
+      await Promise.all(
+        [...missing].map(async (id) => people.set(id, await this._getPerson(tx, acc!.a, id)))
+      );
+      const identityCache = new Map<string, Partial<Identity>>();
       const records = raw.flatMap((msg, i) =>
         msg ? [this._materializeRecord(owner, page[i].roomId, msg, people, directory, identityCache)] : []
       );
@@ -3456,13 +3718,13 @@
             unknownRooms: false,
             threadsVerified: false
           };
-      const groups = [];
+      const groups: SearchGroup[] = [];
       if (grouped) {
         const byRoom = new Map(
           [...matchedRooms.values()]
             .sort((a, b) => compare(a.best, b.best))
             .map((group) => {
-              const result = { roomId: group.room.roomId, total: group.total, records: [] };
+              const result: SearchGroup = { roomId: group.room.roomId, total: group.total, records: [] };
               groups.push(result);
               return [result.roomId, result];
             })
@@ -3475,7 +3737,7 @@
         persistent: this.persistent,
         records,
         total,
-        hasMore: offset + limit < total,
+        hasMore: offset! + limit! < total,
         matchedRooms: matchedRooms.size,
         mediaCounts,
         availableMediaTypes,
@@ -3485,15 +3747,20 @@
       };
     }
 
-    async _streamRoom(owner, roomId, directory, send) {
+    async _streamRoom(
+      owner: string,
+      roomId: string,
+      directory: DirectoryLike | undefined,
+      send: (records: MessageRecord[]) => void
+    ): Promise<RoomResult> {
       const tx = await this.transaction(['accounts', 'rooms', 'msgs', 'people'], 'readonly');
       const acc = await this._getAccount(tx, owner);
       const room = acc ? await this._getRoomById(tx, acc.a, roomId) : null;
       const self = acc ? await this._getPerson(tx, acc.a, owner) : null;
-      const people = new Map(),
-        identities = new Map(),
+      const people = new Map<string, PersonRow | null | undefined>(),
+        identities = new Map<string, Partial<Identity>>(),
         mediaCounts = emptyMediaCounts(),
-        mediaFlags = Object.entries(MEDIA_BITS);
+        mediaFlags = Object.entries(MEDIA_BITS) as Array<[MediaType, number]>;
       const stats = {
         messages: acc?.stats?.messages || 0,
         rooms: acc?.stats?.rooms || 0,
@@ -3502,21 +3769,21 @@
         ...(acc?.stats?.unknownEvents ? { unknownEvents: acc.stats.unknownEvents } : {})
       };
       let total = 0,
-        records = [],
+        records: MessageRecord[] = [],
         packetSize = 0;
       const flush = () => {
         if (records.length) send(records);
         records = [];
         packetSize = 0;
       };
-      const visible = (msg) => msg.b && !msg.e?.startsWith('~') && !msg.eb?.startsWith('~');
-      const emit = async (messages) => {
+      const visible = (msg: MsgRow) => msg.b && !msg.e?.startsWith('~') && !msg.eb?.startsWith('~');
+      const emit = async (messages: MsgRow[]) => {
         const senders = new Set(
           messages.filter((msg) => visible(msg) && !people.has(msg.u)).map((msg) => msg.u)
         );
         await Promise.all(
           [...senders].map(async (sender) =>
-            people.set(sender, sender === owner ? self : await this._getPerson(tx, acc.a, sender))
+            people.set(sender, sender === owner ? self : await this._getPerson(tx, acc!.a, sender))
           )
         );
         for (const msg of messages) {
@@ -3528,32 +3795,34 @@
           records.push(record);
           packetSize += size;
           total++;
-          for (const [type, flag] of mediaFlags) if (msg.f & flag) mediaCounts[type]++;
+          for (const [type, flag] of mediaFlags) if (msg.f! & flag) mediaCounts[type]++;
         }
         flush();
         // One batch needs at most 256 slots. Repeated speakers stay warm while
         // a long room with many old participants leaves bounded lookup state.
-        while (people.size > 1024) people.delete(people.keys().next().value);
-        while (identities.size > 1024) identities.delete(identities.keys().next().value);
+        while (people.size > 1024) people.delete(people.keys().next().value!);
+        while (identities.size > 1024) identities.delete(identities.keys().next().value!);
       };
       if (room && tx) {
         // One read transaction supplies a consistent snapshot while bounded key
         // ranges avoid cloning the whole conversation into the worker at once.
         const store = tx.objectStore('msgs'),
-          upper = [acc.a, room.n, '\uffff'];
-        let lower = [acc.a, room.n, ''],
+          upper = [acc!.a, room.n, '\uffff'];
+        let lower: [number, number, string] = [acc!.a, room.n, ''],
           lowerOpen = false;
         while (true) {
-          const batch = await request(store.getAll(IDBKeyRange.bound(lower, upper, lowerOpen), 256));
+          const batch = await request<MsgRow[]>(
+            store.getAll(IDBKeyRange.bound(lower, upper, lowerOpen), 256)
+          );
           await emit(batch);
           if (batch.length < 256) break;
-          lower = [acc.a, room.n, batch.at(-1).e];
+          lower = [acc!.a, room.n, batch.at(-1)!.e];
           lowerOpen = true;
         }
       } else if (room) {
-        let batch = [];
+        let batch: MsgRow[] = [];
         for (const msg of this.mem.msgs.values())
-          if (msg.a === acc.a && msg.n === room.n) {
+          if (msg.a === acc!.a && msg.n === room.n) {
             batch.push(msg);
             if (batch.length === 256) {
               await emit(batch);
@@ -3576,7 +3845,7 @@
       };
     }
 
-    async messageBodies(owner, ids) {
+    async messageBodies(owner: string, ids: Array<[string, string]>) {
       if (
         !ownerOK(owner) ||
         !Array.isArray(ids) ||
@@ -3591,8 +3860,8 @@
         throw Error('Invalid message lookup');
       const tx = await this.transaction(['accounts', 'rooms', 'msgs'], 'readonly');
       const account = await this._getAccount(tx, owner);
-      if (!account) return { owner, bodies: [] };
-      const rooms = new Map();
+      if (!account) return { owner, bodies: [] as Array<{ roomId: string; id: string; text: string }> };
+      const rooms = new Map<string, Promise<RoomRow | undefined>>();
       for (const [roomId] of ids)
         if (!rooms.has(roomId)) rooms.set(roomId, this._getRoomById(tx, account.a, roomId));
       const records = await Promise.all(
@@ -3604,9 +3873,17 @@
           return { roomId, id, text: message.b };
         })
       );
-      return { owner, bodies: records.filter(Boolean) };
+      return {
+        owner,
+        bodies: records.filter(Boolean) as Array<{ roomId: string; id: string; text: string }>
+      };
     }
-    async room(owner, roomId, directory, { committed = false, send } = {}) {
+    async room(
+      owner: string,
+      roomId: string,
+      directory?: DirectoryLike,
+      { committed = false, send }: { committed?: boolean; send?: (records: MessageRecord[]) => void } = {}
+    ): Promise<RoomResult> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (typeof roomId !== 'string' || !roomId || roomId.length > 1000) throw Error('Invalid room');
       if (!committed) await this.queue;
@@ -3628,15 +3905,20 @@
         }
       }
       if (send) return this._streamRoom(owner, roomId, directory, send);
-      const records = [];
+      const records: MessageRecord[] = [];
       const metadata = await this._streamRoom(owner, roomId, directory, (batch) => records.push(...batch));
       records.sort(
-        (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0) || a.id.localeCompare(b.id)
+        (a, b) =>
+          (Date.parse(b.timestamp as string) || 0) - (Date.parse(a.timestamp as string) || 0) ||
+          a.id.localeCompare(b.id)
       );
       return { ...metadata, records };
     }
 
-    async summaries(owner, { committed = false } = {}) {
+    async summaries(
+      owner: string,
+      { committed = false }: { committed?: boolean } = {}
+    ): Promise<SummariesResult> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (!committed) await this.queue;
       const tx = await this.transaction(['accounts', 'rooms', 'people'], 'readonly');
@@ -3647,7 +3929,7 @@
         this._getAllPeople(tx, acc.a)
       ]);
       const peopleMap = new Map(peopleList.map((p) => [p.id, p]));
-      const summaries = [];
+      const summaries: SummaryRecord[] = [];
       for (const rm of roomList) {
         const latest = rm.latest;
         if (!latest || !latest.b) continue;
@@ -3673,31 +3955,37 @@
     }
 
     // Backward-compatible inspection helper (never used in hot search/stats paths).
-    async snapshot(owner, roomId, { committed = false } = {}) {
+    async snapshot(owner: string, roomId?: string, { committed = false }: { committed?: boolean } = {}) {
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (!committed) await this.queue;
       const tx = await this.transaction(['accounts', 'rooms', 'msgs', 'rels', 'people'], 'readonly');
       const acc = await this._getAccount(tx, owner);
       if (!acc)
-        return { rows: [], people: {}, identityBytes: 0, nativeReconciledAt: 0, nativeImportComplete: false };
+        return {
+          rows: [] as V1Row[],
+          people: {} as Record<string, PersonRow>,
+          identityBytes: 0,
+          nativeReconciledAt: 0,
+          nativeImportComplete: false
+        };
       const a = acc.a;
       const roomList = roomId
-        ? [await this._getRoomById(tx, a, roomId)].filter(Boolean)
+        ? ([await this._getRoomById(tx, a, roomId)].filter(Boolean) as RoomRow[])
         : await this._getAllRooms(tx, a);
       const peopleList = await this._getAllPeople(tx, a);
-      const people = {};
+      const people: Record<string, PersonRow> = {};
       let identityBytes = 0;
       for (const p of peopleList) {
         people[p.id] = p;
         identityBytes += p.approxBytes ?? bytes(p);
       }
-      const rows = [];
+      const rows: V1Row[] = [];
       for (const rm of roomList) {
         const [msgs, rels] = await Promise.all([
           this._getRoomMsgs(tx, a, rm.n),
           this._getRoomRels(tx, a, rm.n)
         ]);
-        const events = [];
+        const events: CompactEvent[] = [];
         for (const m of msgs) {
           const orig = m.orig || { b: m.b, f: m.f, m: m.m, v: m.v, w: m.w, h: m.h, ds: m.ds };
           events.push({
@@ -3764,7 +4052,7 @@
       };
     }
 
-    async importState(owner, mark = false) {
+    async importState(owner: string, mark = false) {
       if (!ownerOK(owner)) throw Error('Invalid account');
       await this.queue;
       const initial = mark ? await this._initialMigration(owner) : undefined;
@@ -3780,7 +4068,7 @@
         if (completion) await completion;
         if (acc)
           this.patchProjection(owner, (proj) => {
-            proj.account = acc;
+            proj.account = acc!;
           });
         return mark || Boolean(acc?.nativeImportComplete);
       } catch (error) {
@@ -3792,13 +4080,16 @@
       }
     }
 
-    async stats(owner, { committed = false, includeOwners = false } = {}) {
+    async stats(
+      owner?: string,
+      { committed = false, includeOwners = false }: { committed?: boolean; includeOwners?: boolean } = {}
+    ): Promise<StatsReport> {
       if (owner && !ownerOK(owner)) throw Error('Invalid account');
       if (!committed) await this.queue;
       const tx = await this.transaction('accounts', 'readonly');
       if (owner) {
         const acc = await this._getAccount(tx, owner);
-        const s = acc?.stats || { messages: 0, rooms: 0, completeRooms: 0, bytes: 0 };
+        const s: AccountStats = acc?.stats || { messages: 0, rooms: 0, completeRooms: 0, bytes: 0 };
         return {
           owner,
           persistent: this.persistent,
@@ -3813,7 +4104,9 @@
           }
         };
       }
-      const all = tx ? await request(tx.objectStore('accounts').getAll()) : [...this.mem.accounts.values()];
+      const all = tx
+        ? await request<AccountRow[]>(tx.objectStore('accounts').getAll())
+        : [...this.mem.accounts.values()];
       const active = all.filter(
         (acc) =>
           (acc.stats?.messages || 0) > 0 ||
@@ -3837,12 +4130,12 @@
     }
 
     // One account's rows only. The caller's transaction covers every store these touch.
-    _deleteRows(tx, acc) {
+    _deleteRows(tx: StoreTx, acc: AccountRow | undefined) {
       if (!acc) return;
       const a = acc.a,
         owner = acc.owner;
       if (tx) {
-        const delRange = (storeName, upper) =>
+        const delRange = (storeName: StoreName, upper: unknown[]) =>
           tx.objectStore(storeName).delete(IDBKeyRange.bound([a], upper));
         delRange('rooms', [a, Number.MAX_SAFE_INTEGER]);
         delRange('msgs', [a, Number.MAX_SAFE_INTEGER, '\uffff']);
@@ -3863,12 +4156,12 @@
       }
     }
 
-    async accountsList() {
+    async accountsList(): Promise<AccountRow[]> {
       const tx = await this.transaction('accounts', 'readonly');
       return tx ? request(tx.objectStore('accounts').getAll()) : [...this.mem.accounts.values()];
     }
     // The account's own saved profile: only used to label it in the popup.
-    async person(owner) {
+    async person(owner: string) {
       const tx = await this.transaction(['accounts', 'people'], 'readonly'),
         acc = await this._getAccount(tx, owner);
       const person = acc && (await this._getPerson(tx, acc.a, owner));
@@ -3878,7 +4171,7 @@
       };
     }
 
-    async clear(owner) {
+    async clear(owner?: string) {
       if (owner && !ownerOK(owner)) throw Error('Invalid account');
       await this.queue;
       this.dropProjection(owner || null);
@@ -3924,7 +4217,10 @@
     }
 
     // --- Resumable v1 -> v2 Migration with Differential Verification (3.8) ---
-    ensureMigration(owner, { batchEvents = 500, onBatch } = {}) {
+    ensureMigration(
+      owner?: string,
+      { batchEvents = 500, onBatch }: { batchEvents?: number; onBatch?: (batch: MigrationBatch) => void } = {}
+    ): Promise<MigrationResult> {
       if (!this.legacy || !this.migrateLegacy) return Promise.resolve({ migrated: false });
       const key = owner || '*';
       if (!this.migrationTasks.has(key)) {
@@ -3933,14 +4229,17 @@
         });
         this.migrationTasks.set(key, task);
       }
-      return this.migrationTasks.get(key);
+      return this.migrationTasks.get(key)!;
     }
 
-    async _runMigration(targetOwner, { batchEvents = 500, onBatch } = {}) {
-      if (!(await this.legacy.probe())) return { migrated: false };
-      const owners = targetOwner ? [targetOwner] : await this.legacy.owners();
+    async _runMigration(
+      targetOwner?: string,
+      { batchEvents = 500, onBatch }: { batchEvents?: number; onBatch?: (batch: MigrationBatch) => void } = {}
+    ): Promise<MigrationResult> {
+      if (!(await this.legacy!.probe())) return { migrated: false };
+      const owners = targetOwner ? [targetOwner] : await this.legacy!.owners();
       if (!owners.length) {
-        await this.legacy.closeAndDelete();
+        await this.legacy!.closeAndDelete();
         return { migrated: true, deletedV1: true };
       }
 
@@ -3948,15 +4247,15 @@
         const res = await this._migrateSingleOwner(owner, { batchEvents, onBatch });
         if (!res.ok) return { migrated: false, error: res.error };
         // With one database per account, each account's v1 rows go as soon as that account is verified.
-        if (this.legacyShared) await this.legacy.clearOwner(owner);
+        if (this.legacyShared) await this.legacy!.clearOwner(owner);
       }
       if (this.legacyShared) {
-        if ((await this.legacy.owners()).length) return { migrated: true, deletedV1: false };
-        await this.legacy.closeAndDelete();
+        if ((await this.legacy!.owners()).length) return { migrated: true, deletedV1: false };
+        await this.legacy!.closeAndDelete();
         return { migrated: true, deletedV1: true };
       }
       // Delete v1 ONLY once every owner in v1 has passed differential verification.
-      const allLegacyOwners = await this.legacy.owners();
+      const allLegacyOwners = await this.legacy!.owners();
       let allDone = true;
       for (const o of allLegacyOwners) {
         const acc = await this._readAccountQuick(o);
@@ -3966,14 +4265,14 @@
         }
       }
       if (allDone) {
-        await this.legacy.closeAndDelete();
+        await this.legacy!.closeAndDelete();
         return { migrated: true, deletedV1: true };
       }
       return { migrated: true, deletedV1: false };
     }
 
-    async _absorbLegacy(owner, batchEvents = 500) {
-      const saved = await this.legacy.readIdentities(owner),
+    async _absorbLegacy(owner: string, batchEvents = 500) {
+      const saved = await this.legacy!.readIdentities(owner),
         people = Object.values(saved?.people || {});
       for (let at = 0; at < people.length; at += 500)
         await this.ingest({
@@ -3984,7 +4283,7 @@
         });
       let cursor = '';
       while (true) {
-        const { rows, done: eof } = await this.legacy.readRoomBatch(owner, cursor, 20);
+        const { rows, done: eof } = await this.legacy!.readRoomBatch(owner, cursor, 20);
         for (const row of rows) {
           const events = legacyEvents(row);
           for (let at = 0; at < events.length; at += batchEvents)
@@ -4000,7 +4299,10 @@
       }
     }
 
-    async _migrateSingleOwner(owner, { batchEvents = 500, onBatch } = {}) {
+    async _migrateSingleOwner(
+      owner: string,
+      { batchEvents = 500, onBatch }: { batchEvents?: number; onBatch?: (batch: MigrationBatch) => void } = {}
+    ) {
       try {
         let acc = await this._readAccountQuick(owner);
         if (acc?.migration?.state === 'done') {
@@ -4011,11 +4313,11 @@
         }
 
         // Step 1: Initialize account migration state and copy identities.
-        const v1Id = await this.legacy.readIdentities(owner);
+        const v1Id = await this.legacy!.readIdentities(owner);
         let cursor = acc?.migration?.cursor || '';
         const initBatch = async () => {
           const tx = await this.transaction(['accounts', 'people', 'meta'], 'readwrite'),
-            completion = done(tx);
+            completion = done(tx!);
           acc = await this._ensureAccount(tx, owner);
           if (!acc.migration || acc.migration.state === 'done') {
             acc.migration = { state: 'running', cursor: '' };
@@ -4032,7 +4334,7 @@
             if (!p) continue;
             const prev = await this._getPerson(tx, acc.a, p.id);
             const merged = mergeIdentity(prev, p);
-            const nextRec = { a: acc.a, ...merged };
+            const nextRec: PersonRow = { a: acc.a, ...(merged as Identity) };
             const prevB = prev ? (prev.approxBytes ?? bytes(prev)) : 0;
             nextRec.approxBytes = bytes(nextRec);
             if (!prev || prevB !== nextRec.approxBytes) {
@@ -4049,7 +4351,7 @@
 
         // Step 2: Walk v1 rooms resumable by cursor, exploding events in <=batchEvents chunks.
         while (true) {
-          const { rows, done: eof } = await this.legacy.readRoomBatch(owner, cursor, 20);
+          const { rows, done: eof } = await this.legacy!.readRoomBatch(owner, cursor, 20);
           if (!rows.length) break;
           for (const row of rows) {
             const rawEvents = legacyEvents(row);
@@ -4061,8 +4363,8 @@
             // Mark legacyComplete (never a verified span!) and advance durable cursor atomically.
             await this.queue.then(async () => {
               const tx = await this.transaction(['accounts', 'rooms'], 'readwrite'),
-                completion = done(tx);
-              const latestAcc = await this._getAccount(tx, owner);
+                completion = done(tx!);
+              const latestAcc = (await this._getAccount(tx, owner))!;
               if (row.coverage?.complete === true) {
                 const rm = await this._getRoomById(tx, latestAcc.a, row.roomId);
                 if (rm) {
@@ -4085,7 +4387,7 @@
         }
 
         // Step 3: Differential check (20 fixed queries comparing v1 vs v2 totals and ids).
-        const checks = [
+        const checks: SearchParams[] = [
           { query: '' },
           { query: '', sort: 'oldest' },
           { query: '', from: 'me' },
@@ -4110,8 +4412,8 @@
         // Temporarily query v2 directly bypassing legacy fallback.
         await this.queue.then(async () => {
           const tx = await this.transaction('accounts', 'readwrite'),
-            completion = done(tx);
-          const aRec = await this._getAccount(tx, owner);
+            completion = done(tx!);
+          const aRec = (await this._getAccount(tx, owner))!;
           aRec.migration = { state: 'verifying', cursor };
           this._putAccount(tx, aRec);
           await completion;
@@ -4125,7 +4427,7 @@
           try {
             for (const q of checks) {
               const [r1, r2] = await Promise.all([
-                savedLegacy.searchV1(owner, { ...q, limit: 500, offset: 0 }),
+                savedLegacy!.searchV1(owner, { ...q, limit: 500, offset: 0 }),
                 this.search(owner, { ...q, limit: 500, offset: 0, committed: true })
               ]);
               if (!r1) continue;
@@ -4148,8 +4450,8 @@
         if (!verified) throw Error('Differential migration check mismatch');
         await this.queue.then(async () => {
           const tx = await this.transaction('accounts', 'readwrite'),
-            completion = done(tx);
-          const aRec = await this._getAccount(tx, owner);
+            completion = done(tx!);
+          const aRec = (await this._getAccount(tx, owner))!;
           aRec.migration = { state: 'done', cursor: '' };
           this._putAccount(tx, aRec);
           await completion;
@@ -4162,16 +4464,20 @@
         try {
           await this.queue.then(async () => {
             const tx = await this.transaction('accounts', 'readwrite'),
-              completion = done(tx);
+              completion = done(tx!);
             const aRec = await this._getAccount(tx, owner);
             if (aRec) {
-              aRec.migration = { ...(aRec.migration || {}), state: 'failed', error: error.message };
+              aRec.migration = {
+                ...(aRec.migration || {}),
+                state: 'failed',
+                error: (error as Error).message
+              } as Migration;
               this._putAccount(tx, aRec);
             }
             await completion;
           });
         } catch {}
-        return { ok: false, error: error.message };
+        return { ok: false, error: (error as Error).message };
       }
     }
   }

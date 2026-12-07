@@ -98,13 +98,6 @@ declare var RCSCore:
     }
   | undefined;
 
-declare var RCSDirectory:
-  | {
-      getOwner(): string;
-      onChange(listener: (value?: { owner?: string }) => void): () => void;
-    }
-  | undefined;
-
 declare var RTPostMenuDOM:
   | Readonly<{
       inline: string;

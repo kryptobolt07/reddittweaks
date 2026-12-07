@@ -1,28 +1,77 @@
 /* One message database per Reddit account (docs/chat-history-search-spec.md). The registry lists them and holds the only
    switch that decides where an account lives: 'copying' (still the shared database), 'ready' (its own), 'deleting'. */
+import type {
+  AccountRow,
+  DimensionBatch,
+  DirectoryLike,
+  HeadInput,
+  IngestBatch,
+  MessageRecord,
+  MetaRow,
+  SearchParams,
+  StatsDelta,
+  StoreName
+} from './message-store/types';
+
+interface AccountsOptions {
+  indexedDB?: IDBFactory | null;
+  registryName?: string;
+  prefix?: string;
+  sharedName?: string;
+  legacyName?: string | null;
+  onStatsDelta?: ((delta: StatsDelta) => void) | null;
+  onWorking?: ((info: { owner: string }) => void) | null;
+  copyDelay?: number;
+  batchRows?: number;
+}
+interface RegistryEntry {
+  owner: string;
+  state: 'copying' | 'ready' | 'deleting';
+  attempts?: number;
+  error?: string;
+  retryAt?: number;
+}
+interface RegistryMeta {
+  key: string;
+  gone?: boolean;
+}
+interface CopyTask {
+  cancelled: boolean;
+  started: boolean;
+  promise: Promise<void> | null;
+}
+interface SharedReads {
+  count: number;
+  waiters: Array<() => void>;
+}
+interface CopyRow {
+  n: number;
+  e: string;
+}
+
 (() => {
   const { Store, LegacyV1Bridge, ownerOK } = RCSMessageStore;
-  const request = (task) =>
-    new Promise((resolve, reject) => {
+  const request = <T>(task: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
       task.onsuccess = () => resolve(task.result);
       task.onerror = () => reject(task.error || Error('Message storage failed'));
     });
-  const done = (tx) =>
-    new Promise((resolve, reject) => {
+  const done = (tx: IDBTransaction) =>
+    new Promise<Event>((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error || Error('Message storage failed'));
     });
-  const pause = (ms) =>
+  const pause = (ms: number) =>
     ms > 0 && typeof setTimeout === 'function'
-      ? new Promise((resolve) => setTimeout(resolve, ms))
+      ? new Promise<void>((resolve) => setTimeout(resolve, ms))
       : Promise.resolve();
   const TOP = Number.MAX_SAFE_INTEGER,
     LAST = '￿';
   const RETRY_MS = 30 * 60000,
     MAX_RETRY_MS = 24 * 3600000;
-  const ROOM_TABLES = ['msgs', 'rels'],
-    SMALL_TABLES = ['rooms', 'spans', 'people'];
-  const tableRange = (name, a) =>
+  const ROOM_TABLES = ['msgs', 'rels'] as const,
+    SMALL_TABLES = ['rooms', 'spans', 'people'] as const;
+  const tableRange = (name: StoreName, a: number) =>
     name === 'rooms'
       ? IDBKeyRange.bound([a, 0], [a, TOP])
       : name === 'spans'
@@ -30,9 +79,35 @@
         : name === 'people'
           ? IDBKeyRange.bound([a, ''], [a, LAST])
           : IDBKeyRange.bound([a], [a, TOP, LAST]);
-  const roomRange = (a, n) => IDBKeyRange.bound([a, n, ''], [a, n, LAST]);
+  const roomRange = (a: number, n: number) => IDBKeyRange.bound([a, n, ''], [a, n, LAST]);
 
   class Accounts {
+    declare idb: IDBFactory | null;
+    declare persistent: boolean;
+    declare registryName: string;
+    declare prefix: string;
+    declare sharedName: string;
+    declare onStatsDelta: ((delta: StatsDelta) => void) | null;
+    declare onWorking: ((info: { owner: string }) => void) | null;
+    declare copyDelay: number;
+    declare batchRows: number;
+    declare legacy: RCSLegacyV1BridgeInstance | null;
+    declare writeEpoch: number;
+    declare searchOwner: string | undefined;
+    declare keepProjection: (owner: string) => boolean;
+    declare routes: Map<string, Promise<RCSMessageStoreInstance>>;
+    declare stores: Map<string, RCSMessageStoreInstance>;
+    declare locks: Map<string, Promise<unknown>>;
+    declare copies: Map<string, CopyTask>;
+    declare copyQueue: Promise<void>;
+    declare sharedReads: Map<string, SharedReads>;
+    declare shared: RCSMessageStoreInstance | null;
+    declare sharedOpening: Promise<RCSMessageStoreInstance | null> | null;
+    declare barrier: Promise<void>;
+    declare resuming: Promise<void> | null;
+    declare dropping: Promise<void>;
+    declare cleared: number;
+    declare registry: Promise<IDBDatabase> | null | undefined;
     constructor({
       indexedDB = globalThis.indexedDB,
       registryName = 'rcs-chat-accounts',
@@ -43,7 +118,7 @@
       onWorking = null,
       copyDelay = 0,
       batchRows = 1000
-    } = {}) {
+    }: AccountsOptions = {}) {
       this.idb = indexedDB;
       this.persistent = Boolean(indexedDB);
       this.registryName = registryName;
@@ -69,14 +144,14 @@
       this.dropping = Promise.resolve();
       this.cleared = 0; // counts Clear-all runs, so background work started before one stops
     }
-    databaseName(owner) {
+    databaseName(owner: string) {
       return this.prefix + owner;
     }
 
     // --- Registry ---
     _registry() {
-      return (this.registry ||= new Promise((resolve, reject) => {
-        const open = this.idb.open(this.registryName, 1);
+      return (this.registry ||= new Promise<IDBDatabase>((resolve, reject) => {
+        const open = this.idb!.open(this.registryName, 1);
         open.onupgradeneeded = () => {
           open.result.createObjectStore('accounts', { keyPath: 'owner' });
           open.result.createObjectStore('meta', { keyPath: 'key' });
@@ -97,32 +172,34 @@
         throw error;
       }));
     }
-    async _registryGet(table, key) {
+    _registryGet(table: 'accounts', key: string): Promise<RegistryEntry | undefined>;
+    _registryGet(table: 'meta', key: string): Promise<RegistryMeta | undefined>;
+    async _registryGet(table: string, key: string) {
       const db = await this._registry();
       return request(db.transaction(table, 'readonly').objectStore(table).get(key));
     }
-    async _entries() {
+    async _entries(): Promise<RegistryEntry[]> {
       const db = await this._registry();
       return request(db.transaction('accounts', 'readonly').objectStore('accounts').getAll());
     }
     // Strict durability: this record decides which database is read, and allows the other copy to be deleted.
-    async _registryPut(table, value) {
+    async _registryPut(table: 'accounts' | 'meta', value: RegistryEntry | RegistryMeta) {
       const db = await this._registry(),
         tx = db.transaction(table, 'readwrite', { durability: 'strict' }),
         complete = done(tx);
       tx.objectStore(table).put(value);
       await complete;
     }
-    async _registryDelete(table, key) {
+    async _registryDelete(table: 'accounts' | 'meta', key: string) {
       const db = await this._registry(),
         tx = db.transaction(table, 'readwrite', { durability: 'strict' }),
         complete = done(tx);
       tx.objectStore(table).delete(key);
       await complete;
     }
-    _deleteDatabase(name) {
-      return new Promise((resolve, reject) => {
-        const task = this.idb.deleteDatabase(name);
+    _deleteDatabase(name: string) {
+      return new Promise<void>((resolve, reject) => {
+        const task = this.idb!.deleteDatabase(name);
         task.onsuccess = () => resolve();
         task.onerror = () => reject(task.error || Error('Message storage could not be deleted'));
       });
@@ -154,14 +231,14 @@
       return this.shared;
     }
     // Opening a missing database would create it, so a creation is rolled back.
-    _databaseExists(name) {
-      return new Promise((resolve, reject) => {
-        const open = this.idb.open(name);
+    _databaseExists(name: string) {
+      return new Promise<boolean>((resolve, reject) => {
+        const open = this.idb!.open(name);
         let created = false;
         open.onupgradeneeded = (event) => {
           if (event.oldVersion === 0) {
             created = true;
-            open.transaction.abort();
+            open.transaction!.abort();
           }
         };
         open.onsuccess = () => {
@@ -199,19 +276,19 @@
       try {
         return shared ? await shared.accountsList() : [];
       } catch (error) {
-        if (shared.closed) return [];
+        if (shared!.closed) return [];
         throw error;
       }
     }
-    async _removeSharedRows(owner) {
+    async _removeSharedRows(owner: string) {
       const shared = this.shared;
       if (!shared || shared.closed) return;
       const acc = await shared._readAccountQuick(owner);
       if (acc) {
-        const tx = await shared.transaction(
+        const tx = (await shared.transaction(
             ['accounts', ...ROOM_TABLES, ...SMALL_TABLES, 'meta'],
             'readwrite'
-          ),
+          ))!,
           complete = done(tx);
         shared._deleteRows(tx, acc);
         tx.objectStore('meta').delete(this._changedRange(acc.a));
@@ -220,12 +297,12 @@
       }
       await this._dropSharedIfEmpty();
     }
-    _changedRange(a) {
+    _changedRange(a: number) {
       return IDBKeyRange.bound('changed:' + a + ':', 'changed:' + a + ':' + LAST);
     }
 
     // --- Which database answers for an account ---
-    _own(owner) {
+    _own(owner: string) {
       let store = this.stores.get(owner);
       if (!store) {
         store = new Store({
@@ -241,7 +318,7 @@
       }
       return store;
     }
-    _route(owner) {
+    _route(owner: string) {
       let route = this.routes.get(owner);
       if (!route) {
         route = this._resolve(owner);
@@ -252,7 +329,7 @@
       }
       return route;
     }
-    async _resolve(owner) {
+    async _resolve(owner: string) {
       if (!this.persistent) return this._own(owner);
       let entry = await this._registryGet('accounts', owner);
       if (entry?.state === 'deleting') {
@@ -264,7 +341,7 @@
         if ((await this._sharedAccounts()).some((acc) => acc.owner === owner)) {
           if (!entry) await this._registryPut('accounts', (entry = { owner, state: 'copying' }));
           this._scheduleCopy(owner);
-          return shared;
+          return shared!;
         }
         // A half-made copy whose source is gone was cleared elsewhere (an older version of the extension): drop it too.
         if (entry) await this._deleteOwn(owner);
@@ -272,7 +349,7 @@
       }
       return this._own(owner);
     }
-    _lock(owner, work) {
+    _lock<T>(owner: string, work: () => Promise<T>): Promise<T> {
       const barrier = this.barrier,
         run = (this.locks.get(owner) || Promise.resolve()).then(() => barrier).then(work),
         tail = run.catch(() => {});
@@ -282,7 +359,7 @@
       });
       return run;
     }
-    async _read(owner, work) {
+    async _read<T>(owner: string, work: (store: RCSMessageStoreInstance) => Promise<T>): Promise<T> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       await this.barrier;
       this._resumeSoon();
@@ -306,11 +383,11 @@
         }
       }
     }
-    _sharedReadsDone(owner) {
+    _sharedReadsDone(owner: string) {
       const reads = this.sharedReads.get(owner);
-      return reads ? new Promise((resolve) => reads.waiters.push(resolve)) : Promise.resolve();
+      return reads ? new Promise<void>((resolve) => reads.waiters.push(resolve)) : Promise.resolve();
     }
-    async _write(owner, work) {
+    async _write<T>(owner: string, work: (store: RCSMessageStoreInstance) => Promise<T>): Promise<T> {
       if (!ownerOK(owner)) throw Error('Invalid account');
       this._resumeSoon();
       return this._lock(owner, async () => {
@@ -325,9 +402,9 @@
     }
 
     // --- Moving an account out of the shared database ---
-    _scheduleCopy(owner) {
-      if (this.copies.has(owner)) return this.copies.get(owner).promise;
-      const task = { cancelled: false, started: false, promise: null };
+    _scheduleCopy(owner: string) {
+      if (this.copies.has(owner)) return this.copies.get(owner)!.promise;
+      const task: CopyTask = { cancelled: false, started: false, promise: null };
       this.copies.set(owner, task);
       task.promise = this.copyQueue = this.copyQueue
         .then(() => pause(this.copyDelay))
@@ -342,10 +419,10 @@
         });
       return task.promise;
     }
-    async _copy(owner, task) {
+    async _copy(owner: string, task: CopyTask) {
       const entry = await this._registryGet('accounts', owner);
-      if (entry?.state !== 'copying' || entry.retryAt > Date.now()) return;
-      const shared = this.shared,
+      if (entry?.state !== 'copying' || entry.retryAt! > Date.now()) return;
+      const shared = this.shared!,
         target = this._own(owner);
       try {
         const acc = await shared._readAccountQuick(owner);
@@ -370,24 +447,36 @@
         await this._registryPut('accounts', {
           ...current,
           attempts,
-          error: String(error?.message || error).slice(0, 200),
+          error: String((error as { message?: string } | null)?.message || error).slice(0, 200),
           retryAt: Date.now() + Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (attempts - 1))
         }).catch(() => {});
         // Out of space, or a copy that does not match: give the space back and start over next time.
-        if (error?.mismatch || error?.name === 'QuotaExceededError')
+        if (
+          (error as { mismatch?: boolean; name?: string } | null)?.mismatch ||
+          (error as { mismatch?: boolean; name?: string } | null)?.name === 'QuotaExceededError'
+        )
           await this._deleteOwn(owner).catch(() => {});
       }
     }
-    async _copyTables(shared, target, a, task) {
-      const saved = await request(
-        (await target.transaction('meta', 'readonly')).objectStore('meta').get('copy')
+    async _copyTables(
+      shared: RCSMessageStoreInstance,
+      target: RCSMessageStoreInstance,
+      a: number,
+      task: CopyTask
+    ) {
+      const saved = await request<MetaRow | undefined>(
+        (await target.transaction('meta', 'readonly'))!.objectStore('meta').get('copy')
       );
       for (const name of ROOM_TABLES) {
-        if (saved && ROOM_TABLES.indexOf(saved.table) > ROOM_TABLES.indexOf(name)) continue;
-        let after = saved?.table === name ? saved.after : null;
+        if (
+          saved &&
+          ROOM_TABLES.indexOf(saved.table as (typeof ROOM_TABLES)[number]) > ROOM_TABLES.indexOf(name)
+        )
+          continue;
+        let after: unknown[] | null | undefined = saved?.table === name ? saved.after : null;
         while (!task.cancelled) {
-          const read = await shared.transaction(name, 'readonly');
-          const rows = await request(
+          const read = (await shared.transaction(name, 'readonly'))!;
+          const rows: CopyRow[] = await request<CopyRow[]>(
             read
               .objectStore(name)
               .getAll(
@@ -399,7 +488,7 @@
           const last = rows[rows.length - 1];
           after = [a, last.n, last.e];
           // The position is saved with the rows, so an interrupted copy continues exactly here.
-          const tx = await target.transaction([name, 'meta'], 'readwrite'),
+          const tx = (await target.transaction([name, 'meta'], 'readwrite'))!,
             complete = done(tx),
             store = tx.objectStore(name);
           for (const row of rows) store.put(row);
@@ -411,17 +500,17 @@
         if (task.cancelled) return;
       }
     }
-    async _copyRoom(shared, target, a, n) {
+    async _copyRoom(shared: RCSMessageStoreInstance, target: RCSMessageStoreInstance, a: number, n: number) {
       for (const name of ROOM_TABLES) {
         const range = roomRange(a, n);
-        const wipe = await target.transaction(name, 'readwrite'),
+        const wipe = (await target.transaction(name, 'readwrite'))!,
           wiped = done(wipe);
         wipe.objectStore(name).delete(range);
         await wiped;
-        let after = null;
+        let after: string | null = null;
         while (true) {
-          const read = await shared.transaction(name, 'readonly');
-          const rows = await request(
+          const read = (await shared.transaction(name, 'readonly'))!;
+          const rows: CopyRow[] = await request<CopyRow[]>(
             read
               .objectStore(name)
               .getAll(
@@ -430,7 +519,7 @@
               )
           );
           if (!rows.length) break;
-          const tx = await target.transaction(name, 'readwrite'),
+          const tx = (await target.transaction(name, 'readwrite'))!,
             complete = done(tx),
             store = tx.objectStore(name);
           for (const row of rows) store.put(row);
@@ -442,38 +531,50 @@
       }
     }
     // Copies rooms marked changed; returns false once at most `limit` were left to do.
-    async _copyChanged(shared, target, a, task, limit) {
-      const marks = await request(
-        (await shared.transaction('meta', 'readonly')).objectStore('meta').getAll(this._changedRange(a))
+    async _copyChanged(
+      shared: RCSMessageStoreInstance,
+      target: RCSMessageStoreInstance,
+      a: number,
+      task: CopyTask,
+      limit: number
+    ) {
+      const marks = await request<MetaRow[]>(
+        (await shared.transaction('meta', 'readonly'))!.objectStore('meta').getAll(this._changedRange(a))
       );
       if (marks.length <= limit) return false;
       for (const mark of marks) {
         if (task.cancelled) return false;
-        await this._copyRoom(shared, target, a, mark.n);
+        await this._copyRoom(shared, target, a, mark.n!);
         // A newer change keeps its mark.
-        const tx = await shared.transaction('meta', 'readwrite'),
+        const tx = (await shared.transaction('meta', 'readwrite'))!,
           complete = done(tx),
           store = tx.objectStore('meta');
-        const now = await request(store.get(mark.key));
+        const now = await request<MetaRow | undefined>(store.get(mark.key));
         if (now?.stamp === mark.stamp) store.delete(mark.key);
         await complete;
       }
       return true;
     }
     // Under the account's write lock, so the source cannot change: the last rooms, the small tables, the check, the switch.
-    async _finishCopy(owner, task, shared, target, a) {
+    async _finishCopy(
+      owner: string,
+      task: CopyTask,
+      shared: RCSMessageStoreInstance,
+      target: RCSMessageStoreInstance,
+      a: number
+    ) {
       if (task.cancelled) return;
-      const marks = await request(
-        (await shared.transaction('meta', 'readonly')).objectStore('meta').getAll(this._changedRange(a))
+      const marks = await request<MetaRow[]>(
+        (await shared.transaction('meta', 'readonly'))!.objectStore('meta').getAll(this._changedRange(a))
       );
-      for (const mark of marks) await this._copyRoom(shared, target, a, mark.n);
+      for (const mark of marks) await this._copyRoom(shared, target, a, mark.n!);
       if (task.cancelled) return;
-      const read = await shared.transaction(['accounts', ...SMALL_TABLES], 'readonly');
+      const read = (await shared.transaction(['accounts', ...SMALL_TABLES], 'readonly'))!;
       const [acc, ...small] = await Promise.all([
-        request(read.objectStore('accounts').get(owner)),
-        ...SMALL_TABLES.map((name) => request(read.objectStore(name).getAll(tableRange(name, a))))
+        request<AccountRow>(read.objectStore('accounts').get(owner)),
+        ...SMALL_TABLES.map((name) => request<unknown[]>(read.objectStore(name).getAll(tableRange(name, a))))
       ]);
-      const tx = await target.transaction(['accounts', ...SMALL_TABLES, 'meta'], 'readwrite'),
+      const tx = (await target.transaction(['accounts', ...SMALL_TABLES, 'meta'], 'readwrite'))!,
         complete = done(tx);
       tx.objectStore('accounts').clear();
       tx.objectStore('accounts').put(acc);
@@ -484,9 +585,9 @@
       });
       tx.objectStore('meta').put({ key: 'nextAccount', value: a });
       await complete;
-      const names = [...ROOM_TABLES, ...SMALL_TABLES];
-      const from = await shared.transaction(names, 'readonly'),
-        to = await target.transaction(names, 'readonly');
+      const names: StoreName[] = [...ROOM_TABLES, ...SMALL_TABLES];
+      const from = (await shared.transaction(names, 'readonly'))!,
+        to = (await target.transaction(names, 'readonly'))!;
       const [before, after] = await Promise.all([
         Promise.all(names.map((name) => request(from.objectStore(name).count(tableRange(name, a))))),
         Promise.all(names.map((name) => request(to.objectStore(name).count())))
@@ -500,7 +601,7 @@
       target.dropProjection(owner);
       if (warm) target.projections.set(owner, warm);
       this.routes.set(owner, Promise.resolve(target));
-      const clean = await target.transaction('meta', 'readwrite'),
+      const clean = (await target.transaction('meta', 'readwrite'))!,
         cleaned = done(clean);
       clean.objectStore('meta').delete('copy');
       await cleaned;
@@ -510,7 +611,7 @@
     _resumeSoon() {
       if (this.persistent && !this.resuming) this.resume().catch(() => {});
     }
-    resume({ recheck = false } = {}) {
+    resume({ recheck = false }: { recheck?: boolean } = {}) {
       if (!this.persistent) return Promise.resolve();
       if (!this.resuming || recheck)
         this.resuming = (this.resuming || Promise.resolve())
@@ -518,7 +619,7 @@
           .then(() => this._resume(recheck));
       return this.resuming;
     }
-    async _resume(recheck) {
+    async _resume(recheck: boolean) {
       await this.barrier;
       const run = this.cleared,
         stale = () => this.cleared !== run;
@@ -564,20 +665,20 @@
     }
 
     // --- Delete ---
-    async _deleteOwn(owner) {
+    async _deleteOwn(owner: string) {
       const store = this.stores.get(owner);
       this.stores.delete(owner);
       if (store) await store.close();
       await this._deleteDatabase(this.databaseName(owner));
     }
-    async _erase(owner) {
+    async _erase(owner: string) {
       const shared = await this._sharedStore();
       if (shared) await this._removeSharedRows(owner);
       if (this.legacy && (await this.legacy.probe())) await this.legacy.clearOwner(owner);
       await this._deleteOwn(owner);
       await this._registryDelete('accounts', owner);
     }
-    async clear(owner) {
+    async clear(owner?: string) {
       if (!owner) return this._clearAll();
       if (!ownerOK(owner)) throw Error('Invalid account');
       if (!this.persistent) {
@@ -602,7 +703,7 @@
       });
       this.onStatsDelta?.({ owner, removed: true });
     }
-    async _stopCopy(owner) {
+    async _stopCopy(owner: string) {
       const task = this.copies.get(owner);
       if (!task) return;
       task.cancelled = true;
@@ -610,9 +711,9 @@
       else this.copies.delete(owner);
     }
     async _clearAll() {
-      let release;
+      let release!: () => void;
       const before = this.barrier;
-      this.barrier = new Promise((resolve) => {
+      this.barrier = new Promise<void>((resolve) => {
         release = resolve;
       });
       // Taken in one step with the barrier: work that joins a queue from here on waits for this clear, so waiting for it
@@ -639,7 +740,7 @@
         await this._dropShared();
         await this.legacy?.closeAndDelete();
         // A database the registry does not know (a registry the browser lost) is found by its name.
-        for (const item of (await (async () => this.idb.databases?.())().catch(() => [])) || [])
+        for (const item of (await (async () => this.idb!.databases?.())().catch(() => [])) || [])
           if (item.name?.startsWith(this.prefix)) owners.add(item.name.slice(this.prefix.length));
         for (const owner of owners) {
           await this._deleteOwn(owner);
@@ -657,7 +758,7 @@
     async accounts() {
       await this.barrier;
       this._resumeSoon();
-      let owners;
+      let owners: Set<string>;
       if (!this.persistent) owners = new Set(this.stores.keys());
       else {
         owners = new Set(
@@ -693,53 +794,58 @@
     }
 
     // --- Same calls as one Store, for the account named in each ---
-    ingest(batch) {
+    ingest(batch: IngestBatch) {
       return this._write(batch?.owner, (store) => store.ingest(batch));
     }
-    rememberDimensions(batch) {
+    rememberDimensions(batch: DimensionBatch) {
       return this._write(batch?.owner, (store) => store.rememberDimensions(batch));
     }
-    markInaccessible(owner, roomId, status) {
+    markInaccessible(owner: string, roomId: string, status?: number) {
       return this._write(owner, (store) => store.markInaccessible(owner, roomId, status));
     }
-    updateHeads(owner, heads) {
+    updateHeads(owner: string, heads: HeadInput[]) {
       return this._write(owner, (store) => store.updateHeads(owner, heads));
     }
-    importState(owner, mark = false) {
+    importState(owner: string, mark = false) {
       return mark
         ? this._write(owner, (store) => store.importState(owner, true))
         : this._read(owner, (store) => store.importState(owner));
     }
-    coverage(owner, roomIds) {
+    coverage(owner: string, roomIds?: string[]) {
       return this._read(owner, (store) => store.coverage(owner, roomIds));
     }
-    rememberSearchOwner(owner) {
+    rememberSearchOwner(owner: string) {
       const previous = this.searchOwner;
       if (previous === owner || !ownerOK(owner)) return;
       this.searchOwner = owner;
       // In-flight readers can finish with their snapshots. A late cold build
       // checks keepProjection before retaining itself.
-      this.stores.get(previous)?.projections.delete(previous);
-      this.shared?.projections.delete(previous);
+      this.stores.get(previous!)?.projections.delete(previous!);
+      this.shared?.projections.delete(previous!);
     }
-    search(owner, params, directory) {
+    search(owner: string, params?: SearchParams, directory?: DirectoryLike) {
       this.rememberSearchOwner(owner);
       return this._read(owner, (store) => store.search(owner, params, directory));
     }
-    searchCount(owner, params, directory) {
+    searchCount(owner: string, params?: SearchParams, directory?: DirectoryLike) {
       this.rememberSearchOwner(owner);
       return this._read(owner, (store) => store.searchCount(owner, params, directory));
     }
-    messageBodies(owner, ids) {
+    messageBodies(owner: string, ids: Array<[string, string]>) {
       return this._read(owner, (store) => store.messageBodies(owner, ids));
     }
-    room(owner, roomId, directory, options) {
+    room(
+      owner: string,
+      roomId: string,
+      directory?: DirectoryLike,
+      options?: { committed?: boolean; send?: (records: MessageRecord[]) => void }
+    ) {
       return this._read(owner, (store) => store.room(owner, roomId, directory, options));
     }
-    summaries(owner, options) {
+    summaries(owner: string, options?: { committed?: boolean }) {
       return this._read(owner, (store) => store.summaries(owner, options));
     }
-    stats(owner, options = { committed: true }) {
+    stats(owner: string, options: { committed?: boolean; includeOwners?: boolean } = { committed: true }) {
       return this._read(owner, (store) => store.stats(owner, options));
     }
     // Closes every connection (tests and shutdown); nothing is deleted.

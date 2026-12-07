@@ -1,10 +1,10 @@
 import '../core/rt-runtime';
 import '../../extension/rt-core.js';
-import '../../extension/adapter.js';
+import '../chat/adapter';
 import '../chat/chat-startup';
 import '../chat/directory-model';
 import '../../extension/search-core.js';
 import '../chat/data-client';
-import '../../extension/directory-store.js';
+import '../chat/directory-store';
 import '../chat/message-store-shared';
-import '../../extension/message-cache-client.js';
+import '../chat/message-cache-client';
