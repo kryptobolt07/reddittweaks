@@ -690,7 +690,7 @@ export function checkLegacyEndpoints(rootDir = DEFAULT_ROOT, { allowlist = LEGAC
   ];
 
   // Files whose relative `/api/*` paths target a non-Reddit base URL (RedditRaffler).
-  const NON_REDDIT_API_FILES = new Set(['raffler-broker.js']);
+  const NON_REDDIT_API_FILES = new Set(['raffler-broker.js', 'raffler-broker.ts']);
 
   for (const file of files) {
     const raw = readText(path.join(rootDir, file));

@@ -53,13 +53,6 @@ interface AccountFacts {
   postKarma?: number | null;
 }
 
-interface DrawOptions {
-  lookup(name: string): Promise<AccountFacts>;
-  random?: () => number;
-  signal: AbortSignal;
-  onProgress(progress: { checked: number; winners: number }): void;
-}
-
 export interface DrawResult {
   winners: Winner[];
   skipped: Record<string, number>;
@@ -69,24 +62,6 @@ export interface DrawResult {
 
 interface Pool {
   candidates: Entry[];
-}
-
-interface MarkdownOptions {
-  winners: Winner[];
-  rules: RaffleRuleSet;
-  poolSize: number;
-  drawnAt: number;
-  postUrl?: string;
-}
-
-export interface RaffleModel {
-  MAX_WINNERS: number;
-  normalizeRules(raw: Record<string, unknown>): RaffleRuleSet;
-  entry(raw: unknown, options: { postId: string }): Entry | null;
-  candidates(entries: Entry[], rawRules: RaffleRuleSet, options: { postAuthor: string }): Pool;
-  needsAccount(rules: RaffleRuleSet): boolean;
-  draw(pool: Entry[], rules: RaffleRuleSet, options: DrawOptions): Promise<DrawResult>;
-  resultsMarkdown(options: MarkdownOptions): string;
 }
 
 export interface ThreadLoader {
@@ -341,4 +316,11 @@ export interface RaffleDialog {
   saved?: boolean;
   winnerRead?: PublicRaffle;
   winnerEntries?: Map<string, Entry>;
+}
+
+// What `RTRaffle` exposes (the class itself is local to raffle-ui.ts, so its instances stay opaque here).
+export interface RaffleExports {
+  Raffle: new (options?: RaffleOptions) => object;
+  bridgeRead: typeof bridgeRead;
+  defaultAvatar(name: unknown): string;
 }

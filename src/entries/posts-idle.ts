@@ -1,8 +1,8 @@
 import './post-model';
 import '../../extension/download-model.js';
 import '../../extension/markdown-lite.js';
-import '../../extension/archive-view.js';
-import '../../extension/archive-query.js';
+import '../posts/archive-view';
+import '../posts/archive-query';
 import '../posts/recent-searches';
 import '../../extension/community-icons.js';
 import '../../extension/removal-model.js';

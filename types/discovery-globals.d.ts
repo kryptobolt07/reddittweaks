@@ -276,51 +276,6 @@ declare var RTListFilters:
     }>
   | undefined;
 
-interface RTArchiveSearchPage {
-  items: RTNormalizedPost[];
-  searchedBackTo: number | null | undefined;
-  hasMore: boolean;
-  serverFiltered: boolean;
-  cursor: string | null;
-  stalled: boolean;
-  scanned: number;
-  mode: string;
-  textLocal: boolean;
-}
-
-declare var RTArchiveQuery:
-  | Readonly<{
-      search(options: {
-        kind?: string;
-        author?: string;
-        subreddit?: string;
-        parsed?: RCSParsedQuery | null;
-        text?: string;
-        after?: number | null;
-        before?: number | null;
-        sort?: string;
-        cursor?: string | number | null;
-        postTypes?: string[];
-        flair?: string;
-        over18?: boolean;
-        maxPages?: number;
-        signal?: AbortSignal;
-        send?: (message: Record<string, unknown>) => Promise<unknown>;
-        titles?: boolean;
-        textLocal?: boolean;
-      }): AsyncGenerator<RTArchiveSearchPage, void, undefined>;
-      aggregate(options: {
-        kind?: string;
-        author?: string;
-        subreddit?: string;
-        by?: string;
-        after?: number | null;
-        before?: number | null;
-        signal?: AbortSignal;
-      }): Promise<{ ok?: boolean; buckets?: { key: string; count?: number | string }[] } | null>;
-    }>
-  | undefined;
-
 // Removal verdicts (extension/removal-model.js) and the page's own-removal monitor (extension/own-removal.js).
 interface RTRemovalEvidenceInput {
   kind?: string;
@@ -377,38 +332,6 @@ declare var RTRemovalModel:
 
 declare var RTOwnRemovalInstance:
   | { checker: import('../src/posts/discovery/removal-types').RemovalChecker }
-  | undefined;
-
-interface RTScrollWindow {
-  track(
-    node: HTMLElement,
-    key: string,
-    build: () => HTMLElement,
-    options?: { release?: (node: HTMLElement) => void; keep?: () => boolean }
-  ): void;
-  observe?(node: Element): void;
-  unobserve?(node: Element): void;
-  forget(node: Element): void;
-  clear(): void;
-}
-
-declare var RTArchiveView:
-  | Readonly<{
-      media(
-        items: RTMediaItem[],
-        options?: {
-          alt?: string;
-          compact?: boolean;
-          postId?: string;
-          href?: string;
-          thread?: boolean;
-        }
-      ): HTMLElement | null;
-      videoUnavailable(reason?: string, options?: object): HTMLElement;
-      skeleton(options?: { lines?: number }): HTMLElement;
-      createScrollWindow(list: Element, cards: unknown): RTScrollWindow;
-      mediaSources?(post: unknown): { url?: string }[];
-    }>
   | undefined;
 
 declare var RTMarkdown:

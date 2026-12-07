@@ -692,7 +692,6 @@ declare var RTDownloadModel: {
   mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
   hasMediaSource?(post: Element, type: string): boolean;
 } | undefined;
-declare var RTRaffle: object | undefined;
 declare var RTRedaction: {
   Redaction: new (options: {
     observe: boolean;

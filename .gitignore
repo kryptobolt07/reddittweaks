@@ -58,6 +58,10 @@ node_modules/
 /extension/media-preview.js
 /extension/content.js
 /extension/page-bridge.js
+/extension/archive-query.js
+/extension/archive-view.js
+/extension/raffle-model.js
+/extension/raffler-broker.js
 /extension/history-store.js
 /extension/directory-model.js
 /extension/global-search-model.js

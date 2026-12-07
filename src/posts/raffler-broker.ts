@@ -7,6 +7,55 @@
    Requests carry the browser's redditraffler.com cookies, so a signed-in Raffler session is used; otherwise the
    raffle is a guest raffle. Raffler's CSRF check needs a same-site Referer, set by raffler-referer-rules.json for the
    create request only. Nothing else leaves the browser: the post ID, the rules and the ignored usernames. */
+interface RafflerFailure {
+  ok: false;
+  error: string;
+  code: string;
+  [extra: string]: unknown;
+}
+export interface RafflerRequest {
+  scope?: string;
+  action?: string;
+  postId?: string;
+  params?: {
+    winnerCount?: number;
+    minAge?: number;
+    minCombined?: number | null;
+    minComment?: number | null;
+    minLink?: number | null;
+    ignoredUsers?: unknown;
+  };
+}
+interface RafflerWinner {
+  username: string;
+  commentUrl: string;
+  commentId: string;
+  accountAgeDays: number;
+  commentKarma: number | null;
+  linkKarma: number | null;
+}
+export interface RafflerResults {
+  postId: string;
+  url: string;
+  verified: boolean;
+  creator: string;
+  created: string;
+  criteria: Partial<Record<'minAge' | 'minComment' | 'minLink' | 'minCombined' | 'ignoredCount', number>>;
+  ignored: string[];
+  winners: RafflerWinner[];
+}
+export interface RafflerBrokerApi {
+  parseResults(html: string, postId: string): RafflerResults;
+  signedInName(html: string): string;
+  handle(message: RafflerRequest, sender?: RTMessageSender): Promise<Record<string, unknown>>;
+}
+type RafflerInit = RequestInit & { method?: string };
+interface RafflerFetch {
+  response: Response;
+  text: string;
+}
+type FormSession = { ok: true; signedIn: string; loginUrl: string; csrf: string } | RafflerFailure;
+
 (() => {
   'use strict';
   if (globalThis.RTRafflerBroker) return;
@@ -15,11 +64,16 @@
     MAX_BYTES = 2000000;
   const postIdOK = /^[a-z0-9]{1,10}$/,
     nameOK = /^[A-Za-z0-9_-]{3,20}$/;
-  const fail = (error, code = 'failed', extra = {}) => ({ ok: false, error, code, ...extra });
-  function senderOK(sender) {
-    if (sender?.id !== chrome.runtime.id || (sender.frameId != null && sender.frameId !== 0)) return false;
+  const fail = (error: string, code = 'failed', extra: Record<string, unknown> = {}): RafflerFailure => ({
+    ok: false,
+    error,
+    code,
+    ...extra
+  });
+  function senderOK(sender: RTMessageSender | undefined) {
+    if (sender?.id !== chrome.runtime.id || (sender!.frameId != null && sender!.frameId !== 0)) return false;
     try {
-      const url = new URL(sender.url);
+      const url = new URL(sender!.url!);
       return (
         url.protocol === 'https:' &&
         ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'].includes(url.hostname) &&
@@ -29,20 +83,20 @@
       return false;
     }
   }
-  const pendingReads = new Map();
-  function request(path, init = {}) {
+  const pendingReads = new Map<string, Promise<RafflerFetch>>();
+  function request(path: string, init: RafflerInit = {}): Promise<RafflerFetch> {
     if (init.method !== 'GET') return requestOnce(path, init);
-    if (pendingReads.has(path)) return pendingReads.get(path);
+    if (pendingReads.has(path)) return pendingReads.get(path)!;
     const pending = requestOnce(path, init).finally(() => pendingReads.delete(path));
     pendingReads.set(path, pending);
     return pending;
   }
-  async function requestOnce(path, init = {}) {
+  async function requestOnce(path: string, init: RafflerInit = {}): Promise<RafflerFetch> {
     const controller = new AbortController(),
       timer = setTimeout(() => controller.abort(), TIMEOUT);
     try {
       // Retry a transient read once, inside the original deadline. Never replay a public draw.
-      let response;
+      let response: Response | undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           response = await fetch(BASE + path, {
@@ -60,11 +114,11 @@
         await new Promise((resolve) => setTimeout(resolve, 250));
         if (controller.signal.aborted) throw Error('Timed out.');
       }
-      if (Number(response.headers?.get?.('content-length')) > MAX_BYTES)
+      if (Number(response!.headers?.get?.('content-length')) > MAX_BYTES)
         throw Error('Reddit Raffler sent too much data.');
-      const text = response.type === 'opaqueredirect' ? '' : await response.text();
+      const text = response!.type === 'opaqueredirect' ? '' : await response!.text();
       if (text.length > MAX_BYTES) throw Error('Reddit Raffler sent too much data.');
-      return { response, text };
+      return { response: response!, text };
     } catch (error) {
       throw Error(
         controller.signal.aborted
@@ -75,7 +129,7 @@
       clearTimeout(timer);
     }
   }
-  const decode = (text) =>
+  const decode = (text: unknown) =>
     String(text)
       .replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(Number(n)))
       .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
@@ -85,11 +139,11 @@
       .replace(/&gt;/g, '>')
       .replace(/&amp;/g, '&');
   // The signed-in Raffler name, from the header every page renders when you're signed in there.
-  const signedInName = (html) =>
+  const signedInName = (html: string) =>
     /id="logout"/.test(html)
       ? html.match(/<a class="navbar-link">\s*([A-Za-z0-9_-]{3,20})\s*<\/a>/)?.[1] || ''
       : '';
-  function loginUrl(html) {
+  function loginUrl(html: string) {
     for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1/gi)) {
       try {
         const url = new URL(decode(match[2]));
@@ -111,8 +165,8 @@
   }
 
   // Results page → plain data. Parsed with patterns (service workers have no DOMParser); unreadable → error.
-  function parseResults(html, postId) {
-    const winners = [];
+  function parseResults(html: string, postId: string): RafflerResults {
+    const winners: RafflerWinner[] = [];
     for (const card of html.split('<div class="card">').slice(1)) {
       const username = card.match(/\/u\/([A-Za-z0-9_-]{3,20})\s*<\/p>/)?.[1];
       const comment = card.match(
@@ -132,7 +186,7 @@
     const titlePost = html.match(/Raffle results for "<a href="https:\/\/redd\.it\/([a-z0-9]{1,10})">/i)?.[1];
     if (!winners.length || (titlePost && titlePost.toLowerCase() !== postId))
       throw Error('Reddit Raffler’s results page changed and couldn’t be read.');
-    const criteria = {};
+    const criteria: RafflerResults['criteria'] = {};
     for (const m of html.matchAll(
       /<p class="is-size-3">\s*(\d+)[\s\S]{0,80}?<p class="is-size-6">\s*([^<]{3,40}?)\s*<\/p>/g
     )) {
@@ -158,7 +212,7 @@
       winners
     };
   }
-  async function status(postId) {
+  async function status(postId: string) {
     const { response, text } = await request('/raffles/' + postId, {
       method: 'GET',
       redirect: 'follow',
@@ -169,7 +223,7 @@
       return fail('Reddit Raffler couldn’t be checked (HTTP ' + response.status + ').', 'http-error');
     return { ok: true, exists: true, raffle: parseResults(text, postId) };
   }
-  async function session() {
+  async function session(): Promise<FormSession> {
     const { response, text } = await request('/raffles/new', {
       method: 'GET',
       headers: { Accept: 'text/html' }
@@ -179,7 +233,7 @@
     const csrf = text.match(/name="csrf_token" value="([^"]{10,300})"/)?.[1] || '';
     return { ok: true, signedIn: signedInName(text), loginUrl: loginUrl(text), csrf };
   }
-  async function create(message) {
+  async function create(message: RafflerRequest) {
     const p = message.params || {};
     const ignored = Array.isArray(p.ignoredUsers)
       ? [...new Set(p.ignoredUsers.filter((name) => typeof name === 'string' && nameOK.test(name)))].slice(
@@ -187,7 +241,8 @@
           100
         )
       : null;
-    const int = (value, max) => Number.isInteger(value) && value >= 0 && value <= max;
+    const int = (value: unknown, max: number): value is number =>
+      Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
     if (
       !ignored ||
       !int(p.winnerCount, 100) ||
@@ -241,7 +296,7 @@
       return fail('Reddit Raffler refused the request (its security check failed).', 'csrf');
     return fail('Reddit Raffler couldn’t create the raffle (HTTP ' + response.status + ').', 'http-error');
   }
-  async function job(postId) {
+  async function job(postId: string) {
     const { response, text } = await request('/api/job_status?job_id=' + postId, {
       method: 'GET',
       headers: { Accept: 'application/json' }
@@ -257,7 +312,7 @@
     }
     return { ok: true, status: String(data?.status || '').slice(0, 200), error: data?.error === true };
   }
-  async function handle(message, sender) {
+  async function handle(message: RafflerRequest, sender?: RTMessageSender): Promise<Record<string, unknown>> {
     if (!senderOK(sender)) return fail('Raffles must start from a Reddit page.', 'forbidden');
     const settings = await (globalThis.RTWorkerSettings?.get() ||
       chrome.storage.local
@@ -269,21 +324,25 @@
     if (message.action !== 'session' && !postIdOK.test(message.postId || ''))
       return fail('Invalid post.', 'invalid-request');
     try {
-      if (message.action === 'status') return await status(message.postId);
+      if (message.action === 'status') return await status(message.postId!);
       if (message.action === 'session')
         return await session().then((r) =>
           r.ok ? { ok: true, signedIn: r.signedIn, loginUrl: r.loginUrl } : r
         );
       if (message.action === 'create') return await create(message);
-      if (message.action === 'job') return await job(message.postId);
+      if (message.action === 'job') return await job(message.postId!);
       return fail('Unknown Raffler action.', 'invalid-request');
     } catch (error) {
-      return fail(error.message || 'Reddit Raffler request failed.', 'network-error');
+      return fail((error as Error).message || 'Reddit Raffler request failed.', 'network-error');
     }
   }
-  const onMessage = (message, sender, sendResponse) => {
+  const onMessage = (
+    message: RafflerRequest | undefined,
+    sender: RTMessageSender,
+    sendResponse: (value?: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-raffler') return;
-    handle(message, sender).then(sendResponse, () => sendResponse(fail('Reddit Raffler request failed.')));
+    handle(message!, sender).then(sendResponse, () => sendResponse(fail('Reddit Raffler request failed.')));
     return true;
   };
   if (globalThis.RTBackground) globalThis.RTBackground.register('rt-raffler', onMessage);

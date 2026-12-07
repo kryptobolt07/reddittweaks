@@ -1,18 +1,79 @@
 /* Reddit-native presentation for archived content: built with the same
    structure and classes Reddit uses, so restored items look like ordinary
    posts. Only Reddit-hosted image URLs are accepted. */
+export interface ArchiveSource {
+  kind: string;
+  url: string;
+  width?: number;
+  height?: number;
+}
+export interface ArchiveMediaOptions {
+  alt?: string;
+  compact?: boolean;
+  postId?: string;
+  href?: string;
+  thread?: boolean;
+  sensitive?: boolean;
+  doc?: Document;
+}
+export interface ArchiveImageOptions {
+  alt?: string;
+  width?: number | string;
+  height?: number | string;
+  sensitive?: boolean;
+  deferBackdrop?: boolean;
+  doc?: Document;
+}
+export interface ArchiveUnavailableOptions {
+  alt?: string;
+  width?: number | string;
+  height?: number | string;
+  sensitive?: boolean;
+  doc?: Document;
+}
+export interface ArchiveLightboxOptions {
+  alt?: string;
+  items?: ({ url: string; alt?: string } | string)[] | null;
+  index?: number;
+  trigger?: HTMLElement | null;
+  doc?: Document;
+}
+export interface ArchiveViewApi {
+  image(url: unknown, options?: ArchiveImageOptions): HTMLElement | null;
+  imageUrl(value: unknown): string;
+  media(items: RTMediaItem[] | null | undefined, options?: ArchiveMediaOptions): HTMLElement | null;
+  mediaSources(node: unknown): ArchiveSource[];
+  openLightbox(url: unknown, options?: ArchiveLightboxOptions): HTMLElement | null;
+  skeleton(options?: { lines?: number; doc?: Document }): HTMLElement;
+  videoUnavailable(poster?: unknown, options?: ArchiveUnavailableOptions): HTMLElement;
+  hydrateBackdrops(root: ParentNode | null | undefined, doc?: Document): void;
+  createScrollWindow(
+    root: Element,
+    nodes: Map<string, HTMLElement>,
+    onChange?: (changed: HTMLElement[]) => void
+  ): RTScrollWindow | null;
+}
+interface WindowEntry {
+  key: string;
+  build(node: HTMLElement): HTMLElement | null;
+  release?: (node: HTMLElement) => void;
+  keep?: (node: HTMLElement) => boolean;
+}
+type IconName = 'prev' | 'next' | 'close';
+type MediaItem = RTMediaItem & { url?: string; hls?: string; poster?: string; fallback?: string };
+
 (() => {
   'use strict';
   if (globalThis.RTArchiveView) return;
-  const imageUrl = (value) => globalThis.RTPostModel?.mediaUrl(value) || '';
-  const videoMp4Url = (value) => globalThis.RTPostModel?.videoUrl?.(value, 'mp4') || '';
+  const imageUrl = (value?: unknown) => globalThis.RTPostModel?.mediaUrl(value) || '';
+  const videoMp4Url = (value?: unknown) => globalThis.RTPostModel?.videoUrl?.(value, 'mp4') || '';
   const mediaMaxHeight =
     'var(--rt-archive-media-max-height, max(300px, calc(100vh - (var(--shreddit-header-height, 56px) + 250px))))';
   // Keep downloadable archive media sources (especially MP4 fallbacks and gallery URLs) in memory
   // without putting silent MP4 URLs into shreddit-player markup.
-  const mediaSourcesMap = new WeakMap(),
-    gallerySetters = new WeakMap();
-  function registerSources(node, entries) {
+  const mediaSourcesMap = new WeakMap<object, ArchiveSource[]>(),
+    gallerySetters = new WeakMap<object, (index: number) => void>();
+  function registerSources(node: object | null | undefined, entries: ArchiveSource[] | undefined) {
     if (!node || !entries?.length) return;
     const prev = mediaSourcesMap.get(node) || [],
       seen = new Set(prev.map((item) => item.url)),
@@ -25,11 +86,11 @@
     }
     if (merged.length) mediaSourcesMap.set(node, merged);
   }
-  function mediaSources(node) {
+  function mediaSources(node: unknown): ArchiveSource[] {
     if (!node || typeof node !== 'object') return [];
-    const seen = new Set(),
-      out = [];
-    const collect = (target) => {
+    const seen = new Set<string>(),
+      out: ArchiveSource[] = [];
+    const collect = (target: object) => {
       for (const item of mediaSourcesMap.get(target) || []) {
         if (item?.url && !seen.has(item.url)) {
           seen.add(item.url);
@@ -38,20 +99,22 @@
       }
     };
     collect(node);
-    if (typeof node.querySelectorAll === 'function') {
-      for (const el of node.querySelectorAll('.rt-archive-media-group,shreddit-player,shreddit-player-2'))
+    if (typeof (node as ParentNode).querySelectorAll === 'function') {
+      for (const el of (node as ParentNode).querySelectorAll(
+        '.rt-archive-media-group,shreddit-player,shreddit-player-2'
+      ))
         collect(el);
     }
     return out;
   }
   const SVG = 'http://www.w3.org/2000/svg';
-  const ICON_PATHS = {
+  const ICON_PATHS: Record<IconName, string> = {
     prev: 'M12.5 16.4a.9.9 0 0 1-.64-.26l-5.5-5.5a.9.9 0 0 1 0-1.28l5.5-5.5a.9.9 0 1 1 1.28 1.28L8.27 10l4.87 4.86a.9.9 0 0 1-.64 1.54Z',
     next: 'M7.5 16.4a.9.9 0 0 1-.64-1.54L11.73 10 6.86 5.14a.9.9 0 1 1 1.28-1.28l5.5 5.5a.9.9 0 0 1 0 1.28l-5.5 5.5a.9.9 0 0 1-.64.26Z',
     close:
       'm11.273 10 5.363-5.363a.9.9 0 10-1.273-1.273L10 8.727 4.637 3.364a.9.9 0 10-1.273 1.273L8.727 10l-5.363 5.363a.9.9 0 101.274 1.273L10 11.273l5.363 5.363a.897.897 0 001.274 0 .9.9 0 000-1.273L11.275 10h-.002Z'
   };
-  function icon(name, doc = globalThis.document, size = 16) {
+  function icon(name: IconName, doc: Document = globalThis.document, size = 16) {
     const svg = doc.createElementNS(SVG, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -66,13 +129,22 @@
     svg.append(p);
     return svg;
   }
-  const activeLightboxes = new WeakMap();
+  const activeLightboxes = new WeakMap<Document, (options?: { restoreFocus?: boolean }) => void>();
   function openLightbox(
-    url,
-    { alt = '', items = null, index = 0, trigger = null, doc = globalThis.document } = {}
-  ) {
+    url: unknown,
+    {
+      alt = '',
+      items = null,
+      index = 0,
+      trigger = null,
+      doc = globalThis.document
+    }: ArchiveLightboxOptions = {}
+  ): HTMLElement | null {
     const list = (Array.isArray(items) && items.length ? items : [{ url, alt }])
-      .map((item) => ({ url: imageUrl(item?.url || item), alt: String(item?.alt ?? alt) }))
+      .map((item) => ({
+        url: imageUrl((item as { url: string })?.url || item),
+        alt: String((item as { alt?: string })?.alt ?? alt)
+      }))
       .filter((item) => item.url);
     if (!list.length) return null;
     activeLightboxes.get(doc)?.({ restoreFocus: false });
@@ -96,9 +168,9 @@
     img.referrerPolicy = 'no-referrer';
     img.decoding = 'async';
     stage.append(img);
-    let prevBtn = null,
-      nextBtn = null,
-      counter = null,
+    let prevBtn: HTMLButtonElement | null = null,
+      nextBtn: HTMLButtonElement | null = null,
+      counter: HTMLSpanElement | null = null,
       closed = false;
     const sync = () => {
       const item = list[current];
@@ -114,7 +186,7 @@
         nextBtn.hidden = current >= list.length - 1;
       }
     };
-    const cleanup = ({ restoreFocus = true } = {}) => {
+    const cleanup = ({ restoreFocus = true }: { restoreFocus?: boolean } = {}) => {
       if (closed) return;
       closed = true;
       if (activeLightboxes.get(doc) === cleanup) activeLightboxes.delete(doc);
@@ -123,7 +195,7 @@
       if (restoreFocus && trigger?.isConnected) trigger.focus?.({ preventScroll: true });
     };
     activeLightboxes.set(doc, cleanup);
-    const onKey = (event) => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -193,8 +265,9 @@
   }
   // Deleted i.redd.it images 404 or come back as Reddit's 130x60 "image was probably deleted"
   // placeholder. Replace either with an honest, fixed-size notice instead of stretching it.
-  const isRemovedPlaceholder = (img) => img.naturalWidth === 130 && img.naturalHeight === 60;
-  function watchUnavailable(img, frame, doc, compact) {
+  const isRemovedPlaceholder = (img: HTMLImageElement) =>
+    img.naturalWidth === 130 && img.naturalHeight === 60;
+  function watchUnavailable(img: HTMLImageElement, frame: HTMLElement, doc: Document, compact: boolean) {
     const replace = () => {
       const note = doc.createElement('div');
       note.className = 'rt-media-unavailable' + (compact ? ' rt-media-unavailable-compact' : '');
@@ -214,10 +287,10 @@
       { once: true }
     );
   }
-  const backdropUrls = new WeakMap(),
-    hlsCheckMap = new WeakMap(),
-    hlsObservers = new WeakMap();
-  function hydrateBackdrop(stage, doc) {
+  const backdropUrls = new WeakMap<Element, string>(),
+    hlsCheckMap = new WeakMap<Element, () => void>(),
+    hlsObservers = new WeakMap<Document, IntersectionObserver>();
+  function hydrateBackdrop(stage: Element, doc: Document) {
     const url = backdropUrls.get(stage);
     if (!url) return;
     backdropUrls.delete(stage);
@@ -232,16 +305,19 @@
     backdrop.referrerPolicy = 'no-referrer';
     stage.prepend(backdrop);
   }
-  function hydrateBackdrops(root, doc = root?.ownerDocument || globalThis.document) {
+  function hydrateBackdrops(
+    root: ParentNode | null | undefined,
+    doc: Document = (root as Node | null | undefined)?.ownerDocument || globalThis.document
+  ) {
     if (!root?.querySelectorAll) return;
     for (const stage of root.querySelectorAll('.media-lightbox-img')) {
       if (!backdropUrls.has(stage)) continue;
-      const slide = stage.closest?.('.rt-gallery-slide');
+      const slide = stage.closest?.('.rt-gallery-slide') as HTMLElement | null | undefined;
       if (slide && slide.hidden) continue;
       hydrateBackdrop(stage, doc);
     }
   }
-  function observeHls(loader, doc, check) {
+  function observeHls(loader: Element, doc: Document, check: () => void) {
     const view = doc.defaultView || globalThis;
     if (typeof view.IntersectionObserver !== 'function') {
       Promise.resolve().then(check);
@@ -254,7 +330,7 @@
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
             const run = hlsCheckMap.get(entry.target);
-            io.unobserve(entry.target);
+            io!.unobserve(entry.target);
             hlsCheckMap.delete(entry.target);
             run?.();
           }
@@ -270,7 +346,7 @@
   // border, an aspect-ratio box (at least 220px, capped to the viewport), a
   // blurred dimmed copy behind, and the contained image on black.
   function image(
-    url,
+    url: string,
     {
       alt = '',
       width = 0,
@@ -278,11 +354,11 @@
       sensitive = false,
       deferBackdrop = false,
       doc = globalThis.document
-    } = {}
+    }: ArchiveImageOptions = {}
   ) {
     url = imageUrl(url);
     if (!url) return null;
-    const make = (tag, cls) => {
+    const make = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, cls?: string) => {
       const el = doc.createElement(tag);
       if (cls) el.className = cls;
       return el;
@@ -302,7 +378,7 @@
     ratio.dataset.aspectRatioContainer = '';
     // Dimensions come from archive metadata: only positive integers up to 20000 are used.
     // Unknown proportions reserve 16:9 so the frame does not jump from a square.
-    const valid = (value) => Number.isInteger(value) && value > 0 && value <= 20000,
+    const valid = (value: number) => Number.isInteger(value) && value > 0 && value <= 20000,
       w = Number(width),
       h = Number(height);
     ratio.style.aspectRatio = valid(w) && valid(h) ? w + ' / ' + h : '16 / 9';
@@ -364,7 +440,7 @@
       event.stopPropagation();
       const gallery = main.closest?.('.rt-archive-gallery');
       if (gallery) {
-        const imgs = [...gallery.querySelectorAll('.preview-img')];
+        const imgs = [...gallery.querySelectorAll<HTMLImageElement>('.preview-img')];
         const idx = Math.max(0, imgs.indexOf(main));
         openLightbox(url, {
           alt,
@@ -384,11 +460,17 @@
   // A video the archive can't play: its preview in the image frame (no play button) with a clear label,
   // or a plain note when there's no preview either.
   function videoUnavailable(
-    poster,
-    { alt = '', width = 0, height = 0, sensitive = false, doc = globalThis.document } = {}
+    poster?: unknown,
+    {
+      alt = '',
+      width = 0,
+      height = 0,
+      sensitive = false,
+      doc = globalThis.document
+    }: ArchiveUnavailableOptions = {}
   ) {
     const label = 'Original video isn’t available';
-    const view = poster ? image(poster, { alt, width, height, sensitive, doc }) : null;
+    const view = poster ? image(poster as string, { alt, width, height, sensitive, doc }) : null;
     if (view) {
       const badge = doc.createElement('span');
       badge.className = 'rt-media-badge';
@@ -409,7 +491,7 @@
   // An archive can provide full gallery images, a link preview, or only a
   // small thumbnail. Link previews use the compact thumbnail treatment.
   function media(
-    items,
+    items: RTMediaItem[] | null | undefined,
     {
       alt = '',
       compact = false,
@@ -418,10 +500,10 @@
       thread = false,
       sensitive = false,
       doc = globalThis.document
-    } = {}
+    }: ArchiveMediaOptions = {}
   ) {
     if (!Array.isArray(items)) return null;
-    const valid = items
+    const valid = (items as MediaItem[])
       .slice(0, 20)
       .filter((item) =>
         item?.kind === 'video'
@@ -429,7 +511,7 @@
           : ['image', 'preview', 'thumbnail'].includes(item?.kind) && imageUrl(item.url)
       );
     if (!valid.length) return null;
-    const thumbnail = (url) => {
+    const thumbnail = (url: unknown) => {
       if (!imageUrl(url)) return null;
       const box = doc.createElement('div');
       box.className =
@@ -461,7 +543,7 @@
       watchUnavailable(img, box, doc, true);
       return box;
     };
-    const collectedSources = [];
+    const collectedSources: ArchiveSource[] = [];
     for (const item of valid) {
       if (item.kind === 'video') {
         const mp4 = videoMp4Url(item.fallback);
@@ -509,9 +591,9 @@
       track.className = 'rt-gallery-track';
       track.setAttribute('role', 'region');
       track.setAttribute('aria-label', 'Image gallery');
-      const slides = [];
+      const slides: HTMLLIElement[] = [];
       for (const [index, item] of valid.entries()) {
-        const view = image(item.url, {
+        const view = image(item.url!, {
           alt: alt + ' (' + (index + 1) + '/' + valid.length + ')',
           width: item.width,
           height: item.height,
@@ -549,9 +631,9 @@
       dots.className = 'rt-gallery-dots';
       dots.setAttribute('role', 'group');
       dots.setAttribute('aria-label', 'Gallery slides');
-      const dotButtons = [];
+      const dotButtons: HTMLButtonElement[] = [];
       let current = 0;
-      const setSlide = (idx) => {
+      const setSlide = (idx: number) => {
         current = Math.max(0, Math.min(slides.length - 1, idx));
         root.dataset.rtGalleryIndex = String(current);
         counter.textContent = current + 1 + ' / ' + slides.length;
@@ -708,7 +790,7 @@
         loader.append(player);
         root.append(loader);
       } else if (item.kind === 'image') {
-        const view = image(item.url, {
+        const view = image(item.url!, {
           alt: valid.length > 1 ? alt + ' (' + (index + 1) + '/' + valid.length + ')' : alt,
           width: item.width,
           height: item.height,
@@ -746,9 +828,9 @@
     }
     return box;
   }
-  function archiveMediaState(node) {
+  function archiveMediaState(node: HTMLElement) {
     const slides = Array.from(
-      node.querySelectorAll('[data-rt-gallery-index]'),
+      node.querySelectorAll<HTMLElement>('[data-rt-gallery-index]'),
       (gallery) => Number(gallery.dataset.rtGalleryIndex) || 0
     );
     const reveals = Array.from(node.querySelectorAll('.rt-sensitive'), (box) =>
@@ -756,9 +838,9 @@
     );
     return slides.some(Boolean) || reveals.some(Boolean) ? { slides, reveals } : null;
   }
-  function restoreArchiveMediaState(node, value) {
+  function restoreArchiveMediaState(node: HTMLElement, value: string | undefined) {
     if (!value || value.length > 4096) return;
-    let saved;
+    let saved: { reveals: boolean[]; slides: number[] };
     try {
       saved = JSON.parse(value);
     } catch {
@@ -777,26 +859,30 @@
   }
   // Only the nearby archive rows need their native elements, markdown, and
   // media. Each distant row takes up just its measured space until it returns.
-  function createScrollWindow(root, nodes, onChange) {
+  function createScrollWindow(
+    root: Element,
+    nodes: Map<string, HTMLElement>,
+    onChange?: (changed: HTMLElement[]) => void
+  ): RTScrollWindow | null {
     const doc = root.ownerDocument,
-      win = doc.defaultView,
+      win = doc.defaultView!,
       Observer = win.IntersectionObserver;
     if (!Observer) return null;
-    let entries = new WeakMap();
+    let entries = new WeakMap<Element, WindowEntry>();
     const gapAttr = 'data-rt-archive-gap';
-    const watch = (node, entry) => {
+    const watch = (node: HTMLElement, entry: WindowEntry) => {
       if (entries.has(node)) return;
       entries.set(node, entry);
       observer.observe(node);
     };
-    const forget = (node) => {
+    const forget = (node: Element) => {
       if (!entries.delete(node)) return;
       observer.unobserve(node);
     };
-    const hasLivePlayer = (node) => {
-      for (const player of node.querySelectorAll('video, shreddit-player, shreddit-player-2')) {
+    const hasLivePlayer = (node: HTMLElement) => {
+      for (const player of node.querySelectorAll<HTMLElement>('video, shreddit-player, shreddit-player-2')) {
         const video = player.matches('video')
-          ? player
+          ? (player as HTMLVideoElement)
           : player.shadowRoot?.querySelector('video') || player.querySelector('video');
         if (video && !video.paused && !video.ended) return true;
       }
@@ -805,11 +891,17 @@
     const observer = new Observer(
       (changes) => {
         if (!root.isConnected) return;
-        const swaps = [],
-          changed = [];
+        const swaps: {
+            node: HTMLElement;
+            entry: WindowEntry;
+            height?: number;
+            margin?: string;
+            media?: ReturnType<typeof archiveMediaState>;
+          }[] = [],
+          changed: HTMLElement[] = [];
         const lightbox = doc.querySelector('[data-rt-ui="archive-lightbox"]');
         for (const change of changes) {
-          const node = change.target;
+          const node = change.target as HTMLElement;
           const entry = entries.get(node);
           if (!entry || !root.contains(node) || nodes.get(entry.key) !== node) {
             forget(node);
@@ -843,7 +935,7 @@
             next = doc.createElement('div');
             next.className = node.className;
             for (const name of ['data-fullname', 'data-rt-ui', 'slot']) {
-              if (node.hasAttribute(name)) next.setAttribute(name, node.getAttribute(name));
+              if (node.hasAttribute(name)) next.setAttribute(name, node.getAttribute(name)!);
             }
             next.setAttribute(gapAttr, '');
             if (media) next.dataset.rtArchiveMediaState = JSON.stringify(media);
@@ -869,7 +961,12 @@
       { rootMargin: '1600px 0px' }
     );
     return {
-      track(node, key, build, { release, keep } = {}) {
+      track(
+        node: HTMLElement,
+        key: string,
+        build: WindowEntry['build'],
+        { release, keep }: { release?: WindowEntry['release']; keep?: WindowEntry['keep'] } = {}
+      ) {
         watch(node, { key, build, release, keep });
       },
       forget,

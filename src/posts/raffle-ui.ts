@@ -13,15 +13,14 @@ import type {
   FormControls,
   PublicRaffle,
   RaffleDialog,
-  RaffleModel,
   RaffleOptions,
   RafflePost,
   RaffleRead,
   RaffleRuleSet,
-  RaffleView,
   RafflerRead,
   RafflerReplies,
   RafflerRequest,
+  RaffleView,
   SendOutcome,
   SuggestedPerson,
   ThreadCacheEntry,
@@ -30,10 +29,6 @@ import type {
   UsersPopup,
   Winner
 } from './raffle-ui-types';
-
-declare global {
-  var RTRaffleModel: RaffleModel | undefined;
-}
 
 (() => {
   'use strict';

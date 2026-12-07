@@ -16,7 +16,7 @@ import '../posts/archive-memo';
 import '../../extension/post-broker.js';
 import '../../extension/viewed-store.js';
 import '../../extension/viewed-broker.js';
-import '../../extension/raffler-broker.js';
+import '../posts/raffler-broker';
 import '../../extension/download-model.js';
 import '../media/download-broker';
 import '../accounts/account-broker';
