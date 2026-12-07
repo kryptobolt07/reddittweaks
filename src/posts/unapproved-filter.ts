@@ -6,6 +6,115 @@
 import { watchDocumentChildren } from '../core/document-observer';
 import { moderationCommunity } from './page-tool-policy';
 
+type Source = 'modqueue' | 'archive';
+type Settings = Partial<RTSettings>;
+type FilterState = Omit<RTUnapprovedState, 'subreddit'> & {
+  subreddit: string | null;
+  pending?: boolean;
+};
+type StatusListener = (state: FilterState) => void;
+
+interface ApprovalStatus {
+  id: string;
+  category?: string | null;
+  post?: unknown;
+}
+
+interface RedditResult {
+  ok?: boolean;
+  error?: string;
+  deferred?: boolean;
+  retryAfterMs?: number;
+  moderator?: boolean;
+  signedIn?: boolean;
+  posts?: unknown[];
+  hasMore?: boolean;
+  after?: string | null;
+  refused?: boolean;
+  statuses?: ApprovalStatus[];
+}
+
+type RedditRequest =
+  | { action: 'mod-status'; subreddit: string }
+  | { action: 'unapproved'; subreddit: string; after: string | null }
+  | { action: 'awaiting-status'; subreddit: string; ids: string[] };
+
+type RedditRead = (request: RedditRequest) => Promise<RedditResult | undefined>;
+
+interface ArchiveRequest {
+  action: 'archive-search';
+  kind: 'post';
+  subreddit: string;
+  sort: 'desc';
+  after: number;
+  before?: number;
+}
+
+interface ArchiveResult {
+  ok?: boolean;
+  code?: string;
+  error?: string;
+  posts?: unknown[];
+  cursor?: number | string | null;
+  cursorStalled?: boolean;
+  hasMore?: boolean;
+}
+
+type ArchiveRead = (request: ArchiveRequest) => Promise<ArchiveResult | undefined>;
+
+interface StatusEntry {
+  pending: boolean;
+  at: number;
+  moderator: boolean;
+  signedIn: boolean | null;
+  failed: boolean;
+  done?: Promise<void>;
+}
+
+interface ApprovalView {
+  name: string;
+  source: Source;
+  feed: Element;
+  root: HTMLElement;
+  summary: HTMLParagraphElement;
+  note: HTMLParagraphElement;
+  list: HTMLDivElement;
+  more: HTMLButtonElement;
+  retry: HTMLButtonElement;
+  items: Map<string, RTNormalizedPost>;
+  renderedIds: Set<string>;
+  after: string | null;
+  cursors: Set<string>;
+  loading: boolean;
+  done: boolean;
+  error: string;
+  generation: number;
+  cutoff: number;
+  cursor: number | null;
+  pages: number;
+  pending: RTNormalizedPost[];
+  seen: Set<string>;
+  last: boolean;
+  partial: '' | 'stalled' | 'cap';
+  unchecked: number;
+  recorded?: boolean;
+}
+
+interface SettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: Settings;
+}
+
+interface FilterOptions {
+  reddit?: RedditRead;
+  archive?: ArchiveRead;
+  readSettings?: () => Promise<Settings | null>;
+  observe?: boolean;
+  menu?: boolean;
+  now?: () => number;
+}
+
 (() => {
   'use strict';
   if (globalThis.RTUnapprovedFilter) return;
@@ -22,7 +131,7 @@ import { moderationCommunity } from './page-tool-policy';
     STATUS_BATCH = 100;
   // Reddit's removed_by_category for a post held by AutoModerator or Reddit's filters and not yet approved.
   const AWAITING = new Set(['automod_filtered', 'reddit']);
-  const awaitingCategory = (category) => typeof category === 'string' && AWAITING.has(category);
+  const awaitingCategory = (category: unknown) => typeof category === 'string' && AWAITING.has(category);
   const hiddenAttr = 'data-rt-unapproved-hidden',
     MENU_ATTR = 'data-rt-unapproved-menu';
   const NOTES = Object.freeze({
@@ -32,34 +141,34 @@ import { moderationCommunity } from './page-tool-policy';
   const feedRoute = (path = location.pathname) => moderationCommunity(path);
   const requested = () => new URLSearchParams(location.search).get(PARAM) === VALUE;
   // Reddit's custom elements reject createElement once defined; parse once and clone an inert prototype (contract F7).
-  const customPrototypes = new Map();
-  const make = (tag, cls, text) => {
+  const customPrototypes = new Map<string, Element>();
+  const make = <Tag extends string>(tag: Tag, cls?: string, text?: string) => {
     let el;
     if (tag.includes('-')) {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
       let proto = customPrototypes.get(tag);
       if (!proto) {
-        proto = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>');
+        proto = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>')!;
         customPrototypes.set(tag, proto);
       }
-      el = document.adoptNode(proto.cloneNode(false));
+      el = document.adoptNode(proto.cloneNode(false)) as HTMLElement;
     } else el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null && text !== '') el.textContent = text;
-    return el;
+    return el as Tag extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[Tag] : HTMLElement;
   };
-  const link = (text, href, cls) => {
+  const link = (text: string, href: string, cls: string) => {
     const a = make('a', cls, text);
     a.href = href;
     return a;
   };
-  const glyph = (kind) =>
+  const glyph = (kind: string) =>
     globalThis.RTFeedFilters?.svgIcon?.(kind, 16) ||
     globalThis.RTPostDiscovery?.glyph?.(kind) ||
     document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-  const number = (n) => compactNumber.format(Number(n) || 0);
-  function setParam(on) {
+  const number = (n: unknown) => compactNumber.format(Number(n) || 0);
+  function setParam(on: boolean) {
     const url = new URL(location.href);
     if (on) url.searchParams.set(PARAM, VALUE);
     else url.searchParams.delete(PARAM);
@@ -70,15 +179,15 @@ import { moderationCommunity } from './page-tool-policy';
       history.replaceState(history.state, '', next);
     } catch {}
   }
-  async function defaultSettings() {
+  async function defaultSettings(): Promise<Settings | null> {
     const response = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     if (!response?.ok) throw Error('Settings unavailable.');
     return response.settings;
   }
   // The worker's archive path (post-broker.js archive-search): its slot, cooldown, backoff and opt-in check apply.
-  async function defaultArchive(message) {
-    let timer;
+  async function defaultArchive(message: ArchiveRequest): Promise<ArchiveResult | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         chrome.runtime.sendMessage({ scope: 'rt-posts', ...message, pageUrl: location.href }),
@@ -90,15 +199,44 @@ import { moderationCommunity } from './page-tool-policy';
       clearTimeout(timer);
     }
   }
-  const defaultReddit = (...args) => {
+  const defaultReddit: RedditRead = (...args) => {
     const read = globalThis.RTPostDiscovery?.redditRead;
     if (!read) return Promise.reject(Error('Reddit Tweaks is still starting. Try again.'));
-    return read(...args);
+    // These moderation actions return queue entries rather than discovery status evidence.
+    return read(...args) as unknown as Promise<RedditResult>;
   };
   // The feed menu talks to the page's one live filter (the content-script instance, or the one a test constructs).
-  let primary = null;
+  let primary: UnapprovedFilter | null = null;
 
   class UnapprovedFilter {
+    declare reddit: RedditRead;
+    declare readSettings: NonNullable<FilterOptions['readSettings']>;
+    declare archive: ArchiveRead;
+    declare now: () => number;
+    declare status: Map<string, StatusEntry>;
+    declare enabled: boolean;
+    declare archiveOn: boolean;
+    declare menu: boolean;
+    declare listeners: Set<StatusListener>;
+    declare snapshot: string;
+    declare dead: boolean;
+    declare view: ApprovalView | null;
+    declare button: HTMLButtonElement | null;
+    declare generation: number;
+    declare observeEnabled: boolean;
+    declare onRoute: () => void;
+    declare onRecords?: (records: MutationRecord[]) => void;
+    declare queued?: boolean;
+    declare stopWatching?: () => void;
+    declare identityObserver?: MutationObserver;
+    declare observedApp?: Element | null;
+    declare settingsRetry?: ReturnType<typeof setTimeout>;
+    declare owner?: string;
+    declare onSettings?: (changes: Record<string, RTStorageChange>, area: string) => void;
+    declare onSettingsMessage?: (message: SettingsMessage) => void;
+    declare ready: Promise<void>;
+    declare unsubSettings?: () => void;
+
     constructor({
       reddit = defaultReddit,
       archive = defaultArchive,
@@ -106,7 +244,7 @@ import { moderationCommunity } from './page-tool-policy';
       observe = true,
       menu = false,
       now = () => Date.now()
-    } = {}) {
+    }: FilterOptions = {}) {
       // The page bridge answers "deferred" while it is busy; wait and ask again (bounded).
       this.reddit = async (args) => {
         for (let attempt = 0; ; attempt++) {
@@ -166,8 +304,8 @@ import { moderationCommunity } from './page-tool-policy';
         }
       }
       if (useCoreSettings) {
-        let resolveReady;
-        this.ready = new Promise((resolve) => {
+        let resolveReady: (() => void) | undefined;
+        this.ready = new Promise<void>((resolve) => {
           resolveReady = resolve;
         });
         this.unsubSettings = globalThis.RTCore.settings.subscribe((raw, meta) => {
@@ -180,14 +318,14 @@ import { moderationCommunity } from './page-tool-policy';
         });
       } else this.ready = this.loadSettings();
     }
-    applySettings(raw) {
+    applySettings(raw: Settings | null) {
       if (this.dead) return;
       const settings = M.normalizeSettings(raw);
       this.enabled = Boolean(settings.modUnapprovedFilter);
       this.archiveOn = settings.archiveDiscovery === true;
       this.sync();
     }
-    updateObserver(active, app = null) {
+    updateObserver(active: boolean, app: Element | null = null) {
       if (!this.onRecords) return;
       if (!active) {
         this.stopWatching?.();
@@ -212,7 +350,7 @@ import { moderationCommunity } from './page-tool-policy';
     // A failed settings read keeps the default and retries with backoff, instead of disabling the filter for the page.
     async loadSettings(attempt = 0) {
       clearTimeout(this.settingsRetry);
-      let settings = null;
+      let settings: RTSettings | null = null;
       try {
         settings = M.normalizeSettings(await this.readSettings());
       } catch {}
@@ -241,10 +379,10 @@ import { moderationCommunity } from './page-tool-policy';
       document.removeEventListener('reddit:route', this.onRoute);
       window.navigation?.removeEventListener?.('currententrychange', this.onRoute);
       try {
-        chrome.storage?.onChanged?.removeListener(this.onSettings);
+        chrome.storage?.onChanged?.removeListener!(this.onSettings!);
       } catch {}
       try {
-        chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);
+        chrome.runtime?.onMessage?.removeListener!(this.onSettingsMessage!);
       } catch {}
       this.unmount();
       this.removeButton();
@@ -263,7 +401,7 @@ import { moderationCommunity } from './page-tool-policy';
     }
     // Moderator answer per community for the current account (B1), at most 10 minutes; a failed check is asked
     // again after 30 s. Returns the entry; entry.done settles once the answer is in.
-    check(name) {
+    check(name: string) {
       const key = name.toLowerCase(),
         saved = this.status.get(key);
       if (saved && (saved.pending || Date.now() - saved.at < STATUS_TTL)) {
@@ -273,9 +411,15 @@ import { moderationCommunity } from './page-tool-policy';
       }
       for (const [sub, entry] of this.status)
         if (!entry.pending && Date.now() - entry.at >= STATUS_TTL) this.status.delete(sub);
-      const entry = { pending: true, at: Date.now(), moderator: false, signedIn: null, failed: false };
+      const entry: StatusEntry = {
+        pending: true,
+        at: Date.now(),
+        moderator: false,
+        signedIn: null,
+        failed: false
+      };
       this.status.set(key, entry);
-      while (this.status.size > MAX_STATUS) this.status.delete(this.status.keys().next().value);
+      while (this.status.size > MAX_STATUS) this.status.delete(this.status.keys().next().value!);
       entry.done = this.reddit({ action: 'mod-status', subreddit: name })
         .then((result) => {
           if (result?.ok === false || result?.deferred)
@@ -294,18 +438,18 @@ import { moderationCommunity } from './page-tool-policy';
         });
       return entry;
     }
-    moderator(name) {
+    moderator(name: string) {
       const entry = this.check(name);
       return entry.pending ? null : entry.moderator;
     }
     // Which list this community gets now: 'modqueue', 'archive', or null (pending, unavailable or failed check).
-    source(name) {
+    source(name: string) {
       const entry = this.check(name);
       if (entry.pending || entry.failed) return null;
       if (entry.moderator) return 'modqueue';
       return entry.signedIn !== false && this.archiveOn ? 'archive' : null;
     }
-    describe(entry) {
+    describe(entry: StatusEntry): RTUnapprovedState {
       if (entry.failed) return { available: false, source: null, reason: 'error' };
       if (entry.moderator) return { available: true, source: 'modqueue' };
       if (entry.signedIn === false) return { available: false, source: null, reason: 'signed-out' };
@@ -314,7 +458,7 @@ import { moderationCommunity } from './page-tool-policy';
         : { available: false, source: 'archive', reason: 'archive-off' };
     }
     // Public (B7): what the feed menu can offer in the current community.
-    async availability(subreddit) {
+    async availability(subreddit?: string): Promise<RTUnapprovedState> {
       await this.ready;
       this.syncOwner();
       const name = feedRoute();
@@ -333,7 +477,7 @@ import { moderationCommunity } from './page-tool-policy';
       return requested();
     }
     // Public: turn the filtered view on or off in the current community. One replaceState (F3); resolves to the new state.
-    async setActive(on) {
+    async setActive(on: boolean) {
       if (this.dead) return false;
       if (on) {
         const state = await this.availability();
@@ -351,7 +495,7 @@ import { moderationCommunity } from './page-tool-policy';
     menuActive() {
       return this.menu || document.documentElement.hasAttribute(MENU_ATTR);
     }
-    onChange(fn) {
+    onChange(fn: StatusListener) {
       if (typeof fn !== 'function') return () => {};
       this.listeners.add(fn);
       return () => {
@@ -359,8 +503,8 @@ import { moderationCommunity } from './page-tool-policy';
       };
     }
     // Tells subscribers once per real change of {subreddit, active, available, source, reason, pending}.
-    emit(name) {
-      let state = {
+    emit(name: string | null) {
+      let state: FilterState = {
         subreddit: name || null,
         active: Boolean(name) && requested(),
         available: false,
@@ -412,7 +556,7 @@ import { moderationCommunity } from './page-tool-policy';
       else this.unmount();
       this.emit(name);
     }
-    ensureButton(name) {
+    ensureButton(name: string) {
       const sort = this.sortControl();
       if (!sort) return;
       let button = this.button;
@@ -437,7 +581,7 @@ import { moderationCommunity } from './page-tool-policy';
       button.title = on
         ? 'Show the whole feed'
         : 'Show only posts no moderator has approved yet in r/' + name;
-      const label = button.firstElementChild;
+      const label = button.firstElementChild!;
       if (on && !label.querySelector('svg')) label.prepend(glyph('checkmark'));
       if (!on) label.querySelector('svg')?.remove();
       if (sort.nextElementSibling !== button) sort.after(button);
@@ -445,7 +589,7 @@ import { moderationCommunity } from './page-tool-policy';
     removeButton() {
       this.button?.remove();
     }
-    mount(name, source = 'modqueue') {
+    mount(name: string, source: Source = 'modqueue') {
       const feed = document.querySelector('shreddit-feed');
       if (!feed) return;
       if (this.view?.feed === feed && this.view.source === source && this.view.root.isConnected) return;
@@ -546,14 +690,14 @@ import { moderationCommunity } from './page-tool-policy';
           const post = M.normalizePost(raw);
           if (post && !view.items.has(post.id) && view.items.size < MAX_ITEMS) view.items.set(post.id, post);
         }
-        const after = result.hasMore ? result.after : null;
+        const after = result.hasMore ? result.after! : null;
         if (after && view.cursors.has(after))
           throw Error('Reddit repeated a queue cursor; the list may be incomplete.');
         if (after) view.cursors.add(after);
         view.after = after;
         view.done = !after || view.items.size >= MAX_ITEMS;
       } catch (error) {
-        if (current()) view.error = error.message || 'Reddit could not load the moderation queue.';
+        if (current()) view.error = (error as Error).message || 'Reddit could not load the moderation queue.';
       } finally {
         if (current()) {
           view.loading = false;
@@ -563,7 +707,7 @@ import { moderationCommunity } from './page-tool-policy';
     }
     // Archive source (B8): up to three Arctic Shift pages of the last 7 days, newest first. Each page's IDs are checked
     // with Reddit before the next page is read, so a failure keeps what was verified and Retry resumes where it stopped.
-    async loadArchive(view, current) {
+    async loadArchive(view: ApprovalView, current: () => boolean) {
       try {
         while (!view.done) {
           if (!view.pending.length && !view.last) {
@@ -643,7 +787,7 @@ import { moderationCommunity } from './page-tool-policy';
               throw Error(result.error || 'Reddit is busy. Try again');
             if (!Array.isArray(result?.statuses) || result.statuses.length > batch.length)
               throw Error('Reddit returned an unexpected status answer');
-            const answered = new Map();
+            const answered = new Map<string, ApprovalStatus>();
             for (const status of result.statuses)
               if (status && typeof status.id === 'string') answered.set(status.id, status);
             for (const archived of batch) {
@@ -668,7 +812,9 @@ import { moderationCommunity } from './page-tool-policy';
         }
       } catch (error) {
         if (current())
-          view.error = String(error?.message || 'Reddit could not check these posts').replace(/\.$/, '');
+          view.error = String(
+            (error as Error | null)?.message || 'Reddit could not check these posts'
+          ).replace(/\.$/, '');
       } finally {
         if (current()) {
           view.loading = false;
@@ -677,7 +823,7 @@ import { moderationCommunity } from './page-tool-policy';
       }
     }
     // Never "complete": the archive can lag or miss posts (spec L5-L7). A short check says why.
-    archiveSummary(view, count, label) {
+    archiveSummary(view: ApprovalView, count: number, label: string) {
       const where = ' in r/' + view.name;
       if (view.error)
         return (
@@ -719,7 +865,7 @@ import { moderationCommunity } from './page-tool-policy';
       if (!view) return;
       const count = view.items.size,
         label = count.toLocaleString('en-US') + ' ' + (count === 1 ? 'post' : 'posts');
-      let frag = null;
+      let frag: DocumentFragment | null = null;
       for (const post of view.items.values()) {
         if (view.renderedIds.has(post.id)) continue;
         view.renderedIds.add(post.id);
@@ -760,7 +906,7 @@ import { moderationCommunity } from './page-tool-policy';
       view.root.setAttribute('aria-busy', String(view.loading));
     }
     // Reddit's search post row (the same markup as our list searches), without any action that writes.
-    row(post) {
+    row(post: RTNormalizedPost) {
       const wrap = make('div', 'rt-search-unit');
       wrap.dataset.rtSearchUnit = 'post';
       wrap.dataset.rtUnapprovedId = post.id;
@@ -852,10 +998,11 @@ import { moderationCommunity } from './page-tool-policy';
     NOTES,
     ARCHIVE_PAGES,
     ARCHIVE_DAYS,
-    availability: (subreddit) => (primary ? primary.availability(subreddit) : Promise.resolve(unavailable)),
+    availability: (subreddit: string) =>
+      primary ? primary.availability(subreddit) : Promise.resolve(unavailable),
     active: () => requested(),
-    setActive: (on) => (primary ? primary.setActive(on) : Promise.resolve(false)),
-    onChange: (fn) => (primary ? primary.onChange(fn) : () => {}),
+    setActive: (on: boolean) => (primary ? primary.setActive(on) : Promise.resolve(false)),
+    onChange: (fn: StatusListener) => (primary ? primary.onChange(fn) : () => {}),
     // The feed menu calls this once it has taken over (the attribute also works before this script loads).
     useMenu: (on = true) => {
       if (on) document.documentElement.setAttribute(MENU_ATTR, '');

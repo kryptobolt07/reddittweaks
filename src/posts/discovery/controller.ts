@@ -390,7 +390,7 @@ export class Discovery {
   declare blockedProbeInFlight: BlockedProbeInFlight | null;
   declare accountState: string;
   declare archiveNotice: HTMLElement | null;
-  declare archiveNoticeAnchor: HTMLElement | null;
+  declare archiveNoticeAnchor: HTMLElement | Comment | null;
   declare archiveShell: HTMLElement | null;
   declare archiveMain: HTMLElement | null;
   declare archiveEmpty: HTMLElement | undefined;

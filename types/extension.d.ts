@@ -905,9 +905,10 @@ declare var RTFeedFilters: RTFeedFiltersApi | undefined;
 // Content-script globals that the live feed filters read.
 declare var RTPageArrival: { note(force?: boolean): void; leaving(again?: () => void): boolean } | undefined;
 interface RTUnapprovedState {
-  subreddit?: string;
+  subreddit?: string | null;
   available?: boolean;
   active?: boolean;
+  pending?: boolean;
   source?: string | null;
   reason?: string;
 }

@@ -4,6 +4,127 @@
    Requires the separate Arctic Shift and automatic-restoration preferences. */
 import { watchDocumentChildren } from '../core/document-observer';
 
+type RestoreStatus = 'deleted' | 'removed' | 'blocked';
+type RestoredSource = 'archive' | 'signed-out';
+type Timer = ReturnType<typeof setTimeout>;
+type Settings = Partial<RTSettings>;
+
+type ArchiveRequest =
+  | { action: 'get-settings' }
+  | { action: 'archive-comments'; postId: string; ids: string[] }
+  | { action: 'archive-ids'; ids: string[] }
+  | { action: 'archive-feed-authors'; subreddit: string; ids: string[] };
+
+interface ArchiveReply {
+  ok?: boolean;
+  settings?: Settings | null;
+  error?: string;
+  code?: string;
+  retryAt?: number;
+  posts?: { id?: string; subreddit?: string; author?: string }[];
+}
+
+interface ArchiveError extends Error {
+  code?: string;
+  retryAt?: number;
+}
+
+interface AuthorRecord {
+  id: string;
+  author: string;
+  body?: string;
+  bodyHtml?: string;
+  source: 'reddit' | 'arctic-shift' | 'signed-out';
+  media?: RTMediaItem[];
+  avatar?: string;
+  over18?: boolean;
+  spoiler?: boolean;
+  retrieved?: number;
+}
+
+type RedditRequest =
+  | { action: 'blocked-thread-items'; postId: string; post?: boolean; ids: string[] }
+  | { action: 'user-avatar'; username: string };
+
+interface RedditReply {
+  comments?: (AuthorRecord & { body: string })[];
+  post?: RTNormalizedPost;
+  deferred?: boolean;
+  avatar?: string;
+  retryAfterMs?: number;
+}
+
+type RedditRead = (request: RedditRequest, signal?: AbortSignal) => Promise<RedditReply> | undefined;
+type ArchiveRead = (request: ArchiveRequest) => Promise<ArchiveReply>;
+
+interface RestoreOptions {
+  archive?: ArchiveRead;
+  reddit?: RedditRead;
+  settings?: () => Promise<Settings | null | undefined>;
+  observe?: boolean;
+  retryMs?: number;
+  pendingMs?: number;
+}
+
+interface AuthorPatch {
+  label: Element;
+  link: HTMLAnchorElement;
+  trigger?: HTMLElement;
+  attribute?: { comment: Element; value: string };
+}
+
+interface CommentPatch {
+  original: ChildNode[];
+  comment: Element;
+  body: Element;
+  authorOnly: boolean;
+  author?: AuthorPatch;
+  avatar?: { slot: Element; original: ChildNode[] };
+  opened?: HTMLDetailsElement;
+  badge?: HTMLElement;
+}
+
+interface PostPatch {
+  native: Element;
+  added: HTMLElement[];
+  title: { node: Element; original: ChildNode[] } | null;
+  author: AuthorPatch | null;
+}
+
+interface PostState {
+  native: Element;
+  status: 'removed' | 'deleted' | null;
+  signedOut?: 'pending' | 'found' | 'none';
+  started?: boolean;
+  archivedAuthor?: string | null;
+  authorLabel?: Element | null;
+  authorShown?: boolean;
+  skeleton?: HTMLElement;
+  reserved?: HTMLElement | null;
+  patch?: PostPatch;
+}
+
+interface FeedAuthors {
+  subreddit: string;
+  patches: RTWeakElementMap<Element, AuthorPatch>;
+  watching: Set<Element>;
+  wanted: Map<string, Element>;
+  timer: Timer | null;
+  busy: boolean;
+  pausedUntil: number;
+  observer?: IntersectionObserver;
+}
+
+interface SettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: Settings;
+}
+
+declare global {
+  var RTThreadRestoreDisabled: boolean | undefined;
+}
+
 (() => {
   'use strict';
   const M = globalThis.RTPostModel;
@@ -18,7 +139,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     'cf.preview.redd.it',
     'www.redditstatic.com'
   ]);
-  const safeAvatar = (value) => {
+  const safeAvatar = (value: unknown) => {
     if (typeof value !== 'string' || value.length > 2048) return '';
     try {
       const url = new URL(value);
@@ -35,27 +156,27 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
   };
   // Only wording that names the author's own deletion may say so; a bare [deleted] does not.
-  const cueOf = (status, text) =>
+  const cueOf = (status: RestoreStatus, text: string | null) =>
     status === 'removed'
       ? 'Removed on Reddit'
-      : /\bdeleted by (?:user|the person|the author|its author)\b/i.test(text)
+      : /\bdeleted by (?:user|the person|the author|its author)\b/i.test(text!)
         ? 'Deleted by its author on Reddit'
         : 'Deleted on Reddit';
-  const retryable = (code) =>
-    ['rate-limited', 'timeout', 'network-error', 'busy', 'http-error'].includes(code);
+  const retryable = (code?: string) =>
+    ['rate-limited', 'timeout', 'network-error', 'busy', 'http-error'].includes(code!);
   const postIdOf = (path = location.pathname) =>
     path.match(/^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]?.toLowerCase() ||
     '';
-  const make = (tag, cls, text) => {
+  const make = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, cls?: string, text?: string) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text) el.textContent = text;
     return el;
   };
-  async function send(message) {
-    let timer;
+  async function send(message: ArchiveRequest): Promise<ArchiveReply> {
+    let timer: Timer | undefined;
     try {
-      const response = await Promise.race([
+      const response: ArchiveReply = await Promise.race([
         chrome.runtime.sendMessage({ scope: 'rt-posts', ...message, pageUrl: location.href }),
         new Promise((_, reject) => {
           timer = setTimeout(
@@ -74,36 +195,36 @@ import { watchDocumentChildren } from '../core/document-observer';
       clearTimeout(timer);
     }
   }
-  const authorGone = (node) =>
+  const authorGone = (node: Element) =>
     node.getAttribute('author') === '[deleted]' || node.hasAttribute('is-author-deleted');
   const deletedLabel = /^(?:u\/)?\[deleted\]$/i;
   // A post its author deleted keeps only its title: Reddit drops its type, body and media and shows [deleted]
   // with no notice. A deleted account's surviving post keeps its type and content.
-  const contentGone = (post) =>
+  const contentGone = (post: Element) =>
     authorGone(post) &&
     !post.hasAttribute('post-type') &&
     !post.querySelector('[slot="text-body"],[slot="post-media-container"],[slot="thumbnail"]');
-  const postAuthorLabel = (post) => {
+  const postAuthorLabel = (post: Element) => {
     const credit = post.querySelector('[slot="credit-bar"]');
     return [
       ...(credit ? credit.querySelectorAll('a,span') : post.querySelectorAll('[slot="authorName"],.author'))
     ].find(
       (el) =>
         el.childElementCount === 0 &&
-        deletedLabel.test(el.textContent.trim()) &&
+        deletedLabel.test(el.textContent!.trim()) &&
         !el.closest('[data-rt-source],[data-rt-archived-author]')
     );
   };
-  const commentAuthorLabel = (comment) => {
+  const commentAuthorLabel = (comment: Element) => {
     const label = comment.querySelector('.author-name-meta span[dir],[slot="commentMeta"] span[dir]');
-    return label && label.closest('shreddit-comment') === comment && label.textContent.trim() === '[deleted]'
+    return label && label.closest('shreddit-comment') === comment && label.textContent!.trim() === '[deleted]'
       ? label
       : null;
   };
   // A [deleted] author being looked up: CSS draws a skeleton pill inside the label's own box, so nothing
   // moves when it resolves. Only ever removed to show the restored author or Reddit's plain [deleted].
   const pendingAuthor = 'data-rt-author-pending';
-  const unmarkAuthor = (label) => label?.removeAttribute(pendingAuthor);
+  const unmarkAuthor = (label?: Element | null) => label?.removeAttribute(pendingAuthor);
   async function readSettings() {
     return (await (globalThis.RTCore?.settings.getResponse() || send({ action: 'get-settings' }))).settings;
   }
@@ -116,16 +237,57 @@ import { watchDocumentChildren } from '../core/document-observer';
     );
   };
   // An account that blocked the reader looks deleted on a post page; Reddit's signed-out view shows it.
-  const blockedLabel = (author) => 'u/' + author + ' has blocked you · Shown from Reddit’s signed-out view';
+  const blockedLabel = (author: string) =>
+    'u/' + author + ' has blocked you · Shown from Reddit’s signed-out view';
   class ThreadRestore {
+    declare reddit: RedditRead;
+    declare avatars: Map<string, string | Promise<string>>;
+    declare sharePatches: RTWeakElementMap<Element, [string, string | null][]>;
+    declare shareComments: WeakSet<Element>;
+    declare retryAt: number;
+    declare archive: ArchiveRead;
+    declare retryMs: number;
+    declare settings: RTSettings | null;
+    declare postId: string;
+    declare patches: RTWeakElementMap<Element, CommentPatch>;
+    declare requested: Set<string>;
+    declare queue: Set<string>;
+    declare attempts: Map<string, number>;
+    declare timer: Timer | null;
+    declare pendingMs: number;
+    declare records: Map<string, AuthorRecord>;
+    declare done: Set<string>;
+    declare shown: Set<string>;
+    declare holdTimers: Set<Timer>;
+    declare timed: WeakSet<Element>;
+    declare checked: WeakSet<Element>;
+    declare postAuthors: Map<string, string | null>;
+    declare signedOutQueue: Set<string>;
+    declare signedOutAsked: Set<string>;
+    declare signedOutPending: Set<string>;
+    declare observe: boolean;
+    declare onRecords?: (records: MutationRecord[]) => void;
+    declare onRoute?: () => void;
+    declare unsubscribeRoute?: () => void;
+    declare onMessage?: (message: SettingsMessage, sender: RTMessageSender) => void;
+    declare ready: Promise<void>;
+    declare postState?: PostState | null;
+    declare observing?: boolean;
+    declare stopDocumentObservation?: () => void;
+    declare retryTimer?: Timer;
+    declare signedOutFlushing?: boolean;
+    declare flushing?: boolean;
+    declare feedAuthors?: FeedAuthors | null;
+
     constructor({
       archive = send,
-      reddit = (...args) => globalThis.RTPostDiscovery?.redditRead?.(...args),
+      reddit = (...args) =>
+        globalThis.RTPostDiscovery?.redditRead?.(...args) as Promise<RedditReply> | undefined,
       settings = readSettings,
       observe = true,
       retryMs = 15000,
       pendingMs = 5000
-    } = {}) {
+    }: RestoreOptions = {}) {
       this.reddit = reddit;
       this.avatars = new Map();
       this.sharePatches = new M.WeakElementMap();
@@ -155,14 +317,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (observe) {
         // Only added elements can bring new comments or a new post.
         this.onRecords = (records) => {
-          const shares = new Set();
+          const shares = new Set<Element>();
           for (const record of records) {
-            const comment = record.target.closest?.('shreddit-comment');
-            if (this.shareComments.has(comment)) shares.add(comment);
+            const comment = (record.target as Element).closest?.('shreddit-comment');
+            if (this.shareComments.has(comment!)) shares.add(comment!);
           }
           if (postIdOf() === this.postId)
             for (const comment of shares)
-              this.restoreShare(comment, comment.getAttribute('thingid').toLowerCase());
+              this.restoreShare(comment, comment.getAttribute('thingid')!.toLowerCase());
           if (
             records.some(
               (r) =>
@@ -202,7 +364,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           () => this.setSettings(null)
         );
     }
-    setSettings(value) {
+    setSettings(value: Settings | null | undefined) {
       const signedOut = this.signedOutEnabled();
       this.settings = value ? M.normalizeSettings(value) : null;
       // Off while the archive stays on: what the signed-out view showed goes back, and the archive is asked afresh.
@@ -235,7 +397,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (active === this.observing) return;
       this.observing = active;
       if (active)
-        this.stopDocumentObservation = watchDocumentChildren(this.onRecords, [
+        this.stopDocumentObservation = watchDocumentChildren(this.onRecords!, [
           'author',
           'is-author-deleted',
           'user-logged-in',
@@ -247,14 +409,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       else {
         this.stopDocumentObservation?.();
         this.stopDocumentObservation = undefined;
-        clearTimeout(this.timer);
+        clearTimeout(this.timer!);
         this.timer = null;
       }
     }
     // Lets CSS show a skeleton (instead of Reddit's removal title) before scripts finish.
     syncRootFlag() {
       if (globalThis.RTProfileNoticeGuard?.setRestoreEnabled)
-        RTProfileNoticeGuard.setRestoreEnabled(this.active());
+        RTProfileNoticeGuard!.setRestoreEnabled!(this.active());
       else document.documentElement.toggleAttribute('data-rt-restore', this.active() && Boolean(postIdOf()));
     }
     enabled() {
@@ -270,7 +432,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       return this.enabled() || this.signedOutEnabled();
     }
     // Where a [deleted]-looking comment is asked first: Reddit's signed-out view, then the archive.
-    want(id, status) {
+    want(id: string, status?: string) {
       if (status !== 'removed' && this.signedOutEnabled() && !this.signedOutAsked.has(id)) {
         this.signedOutQueue.add(id);
         return true;
@@ -281,12 +443,12 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return false;
     }
-    ownsMutation(record) {
+    ownsMutation(record: MutationRecord) {
       return (
         [...record.addedNodes, ...record.removedNodes].every(
           (node) =>
             node.nodeType === 1 &&
-            node.matches(
+            (node as Element).matches(
               '[data-rt-recovered-text],[data-rt-source],[data-rt-skeleton],[data-rt-archived-author]'
             )
         ) && record.addedNodes.length + record.removedNodes.length > 0
@@ -323,7 +485,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         // Archived reader text is a snapshot, not current Reddit deletion evidence.
         if (comment.closest('[data-rt-ui="archive-thread-comment"],[data-rt-ui="archive-subreddit"]'))
           continue;
-        const id = comment.getAttribute('thingid').toLowerCase(),
+        const id = comment.getAttribute('thingid')!.toLowerCase(),
           post = comment.getAttribute('postid')?.toLowerCase();
         // Comments already examined (no notice) are not re-read on every change.
         if (!/^t1_[a-z0-9]{1,32}$/.test(id)) continue;
@@ -420,7 +582,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             this.signedOutAsked.add(id);
             this.signedOutPending.add(id);
           }
-          let result = null;
+          let result: RedditReply | null | undefined = null;
           try {
             result = await this.reddit({ action: 'blocked-thread-items', postId, ids });
           } catch {}
@@ -438,7 +600,7 @@ import { watchDocumentChildren } from '../core/document-observer';
               !raw.body.trim()
             )
               continue;
-            const record = {
+            const record: AuthorRecord = {
               id: raw.id.toLowerCase(),
               author: raw.author,
               body: raw.body,
@@ -473,37 +635,37 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (postId === this.postId) this.flush();
     }
     // Visible pending states last at most pendingMs; CSS has its own longer fail-safe.
-    later(fn) {
+    later(fn: () => void) {
       const timer = setTimeout(() => {
         this.holdTimers.delete(timer);
         fn();
       }, this.pendingMs);
       this.holdTimers.add(timer);
     }
-    commentNode(id) {
+    commentNode(id: string) {
       return [...document.querySelectorAll('main shreddit-comment[thingid]')].find(
-        (node) => node.getAttribute('thingid').toLowerCase() === id
+        (node) => node.getAttribute('thingid')!.toLowerCase() === id
       );
     }
-    commentNodes(ids) {
+    commentNodes(ids: string[]) {
       const wanted = new Set(ids),
-        found = new Map();
+        found = new Map<string, Element[]>();
       for (const node of document.querySelectorAll('main shreddit-comment[thingid]')) {
-        const id = node.getAttribute('thingid').toLowerCase();
+        const id = node.getAttribute('thingid')!.toLowerCase();
         if (wanted.has(id)) {
           if (!found.has(id)) found.set(id, []);
-          found.get(id).push(node);
+          found.get(id)!.push(node);
         }
       }
       return found;
     }
     // The comment's own body paragraph showing Reddit's deletion notice.
-    noticeParagraph(comment) {
-      return M.noticeParagraph(comment);
+    noticeParagraph(comment: Element) {
+      return M.noticeParagraph(comment) as HTMLParagraphElement | null;
     }
     // Skeleton in a deleted account's author slot while it is asked, for at most pendingMs: after that
     // Reddit's plain [deleted] shows (a later answer still restores the author).
-    holdAuthor(comment, id) {
+    holdAuthor(comment: Element, id: string) {
       const label = commentAuthorLabel(comment);
       if (!label || this.shown.has(id) || label.hasAttribute(pendingAuthor)) return;
       label.setAttribute(pendingAuthor, '');
@@ -515,7 +677,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       });
     }
     // End a comment's pending look: skeleton, held notice and masks go; Reddit's content shows.
-    settleNode(node) {
+    settleNode(node: Element) {
       for (const label of M.ownElements(node, '[' + pendingAuthor + ']')) unmarkAuthor(label);
       for (const skeleton of M.ownElements(node, '[data-rt-skeleton]')) skeleton.remove();
       for (const held of M.ownElements(node, '[data-rt-hold]')) held.removeAttribute('data-rt-hold');
@@ -523,7 +685,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       node.setAttribute('data-rt-settled', '');
       this.checked.add(node);
     }
-    reapply(id, node) {
+    reapply(id: string, node: Element) {
       const record = this.records.get(id);
       if (record)
         try {
@@ -531,15 +693,15 @@ import { watchDocumentChildren } from '../core/document-observer';
         } catch {}
     }
     // Keep what the archive answered (bounded) so a re-created element is restored synchronously.
-    remember(archived) {
+    remember(archived: AuthorRecord) {
       if (
         !(
-          (Boolean(archived.body?.trim()) && !M.noticeStatus(archived.body.trim())) ||
+          (Boolean(archived.body?.trim()) && !M.noticeStatus(archived.body!.trim())) ||
           M.validateUsername(archived.author)
         )
       )
         return;
-      if (this.records.size >= 500) this.records.delete(this.records.keys().next().value);
+      if (this.records.size >= 500) this.records.delete(this.records.keys().next().value!);
       this.records.set('t1_' + archived.id, archived);
     }
     async flush() {
@@ -563,7 +725,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             }
             // Nothing restored for the permalinked comment: Reddit's own toast plays (a no-op once resolved).
             const linked = 't1_' + (globalThis.RTProfileNoticeGuard?.permalinkComment?.() || '');
-            if (ids.includes(linked)) globalThis.RTProfileNoticeGuard.resolveCommentAlert(linked, '');
+            if (ids.includes(linked)) globalThis.RTProfileNoticeGuard!.resolveCommentAlert!(linked, '');
           };
           let result;
           try {
@@ -571,7 +733,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           } catch (error) {
             // Rate limits and timeouts retry later; anything else leaves Reddit's notice in place.
             const attempts = (this.attempts.get(postId) || 0) + 1;
-            if (retryable(error?.code) && attempts <= 3) {
+            if (retryable((error as ArchiveError | null)?.code) && attempts <= 3) {
               this.attempts.set(postId, attempts);
               for (const id of ids) {
                 this.requested.delete(id);
@@ -579,7 +741,9 @@ import { watchDocumentChildren } from '../core/document-observer';
               }
               const wait = Math.max(
                 this.retryMs * attempts,
-                Number.isFinite(error.retryAt) ? error.retryAt - Date.now() + 500 : 0
+                Number.isFinite((error as ArchiveError).retryAt)
+                  ? (error as ArchiveError).retryAt! - Date.now() + 500
+                  : 0
               );
               this.retryAt = Date.now() + wait;
               clearTimeout(this.retryTimer);
@@ -616,7 +780,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.flushing = false;
       }
     }
-    apply(archived, comment = this.commentNode('t1_' + archived.id)) {
+    apply(archived: AuthorRecord, comment = this.commentNode('t1_' + archived.id)) {
       // A snapshot taken after deletion has no text (or only Reddit's own notice), but still names the author.
       const text = archived.body?.trim(),
         hasText = Boolean(text) && !M.noticeStatus(text),
@@ -627,7 +791,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       // Author only: the text is intact (a deleted account), so only the name changes.
       if (!p) {
         if (!author || !authorGone(comment) || this.patches.has(comment)) return;
-        const patch = { original: [], comment, body: comment, authorOnly: true };
+        const patch: CommentPatch = { original: [], comment, body: comment, authorOnly: true };
         this.patches.set(comment, patch);
         this.restoreAuthor(
           comment,
@@ -644,7 +808,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         cue = cueOf(status, p.textContent);
       this.patches.set(body, {
         original: hasText
-          ? [...body.childNodes].filter((node) => !node.hasAttribute?.('data-rt-skeleton'))
+          ? [...body.childNodes].filter(
+              (node) => !(node as ChildNode & Partial<Element>).hasAttribute?.('data-rt-skeleton')
+            )
           : [],
         comment,
         body,
@@ -667,12 +833,12 @@ import { watchDocumentChildren } from '../core/document-observer';
             comment.querySelector('shreddit-content-gate,[slot="nsfw-blocker"]') ||
               post?.querySelector('shreddit-content-gate,[slot="nsfw-blocker"]')
           );
-        const rendered = globalThis.RTMarkdown?.renderComment(text, archived.bodyHtml, archived.media, {
+        const rendered = globalThis.RTMarkdown?.renderComment(text!, archived.bodyHtml, archived.media, {
           restricted
         });
         if (rendered) recovered.append(rendered);
         else
-          for (const part of text.split(/\n{2,}/)) {
+          for (const part of text!.split(/\n{2,}/)) {
             const para = make('p', '', part);
             para.style.whiteSpace = 'pre-wrap';
             recovered.append(para);
@@ -681,10 +847,10 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (pClass) for (const para of recovered.querySelectorAll(':scope > p')) para.className = pClass;
         body.replaceChildren(recovered);
         // Reddit collapses deleted comments; open restored ones so the text is visible.
-        const details = comment.querySelector(':scope > details');
+        const details = comment.querySelector<HTMLDetailsElement>(':scope > details');
         if (details && !details.open) {
           details.open = true;
-          this.patches.get(body).opened = details;
+          this.patches.get(body)!.opened = details;
         }
       }
       const meta = comment.querySelector('[slot="commentMeta"]');
@@ -708,16 +874,16 @@ import { watchDocumentChildren } from '../core/document-observer';
             by;
         const badge = this.labelBadge(this.makeBadge(status, 'rt-post-indicator rt-thread-indicator'), label);
         (meta.querySelector('shreddit-comment-badges')?.parentElement || meta).append(badge);
-        this.patches.get(body).badge = badge;
+        this.patches.get(body)!.badge = badge;
       }
       if (author)
-        this.restoreAuthor(comment, author, this.patches.get(body), blocked ? 'signed-out' : 'archive');
+        this.restoreAuthor(comment, author, this.patches.get(body)!, blocked ? 'signed-out' : 'archive');
       // On this comment's own permalink, Reddit's "no longer exists" toast now says where the text came from.
       if (hasText) globalThis.RTProfileNoticeGuard?.resolveCommentAlert?.(archived.id, status);
     }
     // Status cue: keyboard focusable, named for assistive tech, glyph or (if the glyph
     // is unavailable) a short text mark instead of an empty box.
-    makeBadge(status, cls) {
+    makeBadge(status: RestoreStatus, cls: string) {
       const badge = make('span', cls);
       badge.dataset.rtSource = 'true';
       badge.dataset.state = status;
@@ -732,7 +898,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return badge;
     }
-    labelBadge(badge, label) {
+    labelBadge(badge: HTMLElement, label: string) {
       badge.removeAttribute('data-rt-reserved');
       badge.removeAttribute('aria-hidden');
       badge.setAttribute('role', 'img');
@@ -745,10 +911,10 @@ import { watchDocumentChildren } from '../core/document-observer';
     // native comment author: a nameplate profile link and Reddit's avatar
     // markup (snoovatar headshot on the avatar gradient, or a plain rounded
     // image). A dotted underline and tooltip mark the identity as archived.
-    restoreAuthor(comment, author, patch, source = 'archive') {
+    restoreAuthor(comment: Element, author: string, patch: CommentPatch, source: RestoredSource = 'archive') {
       const where = source === 'signed-out' ? 'Reddit’s signed-out view' : 'an Arctic Shift snapshot';
       const label = comment.querySelector('.author-name-meta span[dir],[slot="commentMeta"] span[dir]');
-      if (label && label.textContent.trim() === '[deleted]' && !patch.author) {
+      if (label && label.textContent!.trim() === '[deleted]' && !patch.author) {
         const link = make(
           'a',
           'truncate font-bold text-neutral-content-strong text-12 focus-visible:-outline-offset-1 hover:underline rt-archived-author'
@@ -784,7 +950,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       const slot = comment.querySelector('[slot="commentAvatar"]');
       if (!slot || patch.avatar) return;
-      const show = (url) => {
+      const show = (url?: string) => {
         url = safeAvatar(url);
         if (!url || !slot.isConnected || patch.avatar || this.patches.get(patch.body) !== patch) return;
         const anchor = make('a', 'flex items-center mt-2xs');
@@ -854,7 +1020,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       };
       slot.setAttribute('data-rt-avatar-pending', '');
       this.later(() => slot.removeAttribute('data-rt-avatar-pending'));
-      const finish = (url) => {
+      const finish = (url?: string) => {
         show(url);
         if (slot.isConnected && this.patches.get(patch.body) === patch)
           slot.removeAttribute('data-rt-avatar-pending');
@@ -879,20 +1045,20 @@ import { watchDocumentChildren } from '../core/document-observer';
           else if (this.avatars.get(key) === shared) this.avatars.delete(key);
           return answer.url;
         });
-        if (this.avatars.size >= 200) this.avatars.delete(this.avatars.keys().next().value);
+        if (this.avatars.size >= 200) this.avatars.delete(this.avatars.keys().next().value!);
         this.avatars.set(key, shared);
       }
       return Promise.resolve(this.avatars.get(key)).then(finish);
     }
     // Keep Reddit's native share menu; restore only its missing identity and
     // disabled trigger. The action row stays disabled for votes and replies.
-    restoreShare(comment, id) {
+    restoreShare(comment: Element, id: string) {
       const prefix = location.pathname.match(
         /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/[a-z0-9]{1,10}/i
       )?.[0];
       if (!prefix) return;
       for (const share of M.ownElements(comment, 'shreddit-comment-share-button')) {
-        const save = (node, names) => {
+        const save = (node: Element, names: string[]) => {
           if (!this.sharePatches.has(node))
             this.sharePatches.set(
               node,
@@ -924,7 +1090,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           (node) => !node.closest('[data-rt-ui],shreddit-feed')
         );
       if (!native || document.documentElement.hasAttribute('data-rt-subreddit-archive')) return;
-      const state =
+      const state: PostState =
         this.postState?.native === native
           ? this.postState
           : (this.postState = {
@@ -1010,7 +1176,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             const found = (result?.posts || [])
               .map((raw) => M.normalizePost(raw, { source: 'arctic-shift' }))
               .find((post) => post?.id === postId);
-            state.archivedAuthor = M.validateUsername(found?.author) ? found.author : null;
+            state.archivedAuthor = M.validateUsername(found?.author) ? found!.author : null;
             this.cachePostAuthor(postId, state.archivedAuthor);
             this.applyPostAuthor(state);
           })
@@ -1081,7 +1247,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             archived?.spoiler ||
             native.matches('[nsfw],[spoiler],[is-nsfw],[over-18]') ||
             Boolean(native.querySelector('shreddit-content-gate,[slot="nsfw-blocker"]'));
-          const patch = (state.patch = { native, added: [], title: null, author: null });
+          const patch: PostPatch = (state.patch = { native, added: [], title: null, author: null });
           const title = native.querySelector('[slot="title"]');
           if (
             archived &&
@@ -1095,7 +1261,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             text.dataset.rtRecoveredText = 'true';
             title.replaceChildren(text);
           }
-          const place = (node, slots) => {
+          const place = (node: HTMLElement, slots: string[]) => {
             native.append(node);
             patch.added.push(node);
             for (const slot of slots) {
@@ -1114,7 +1280,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             const body = make('div', 'md text-14 pb-xs rt-recovered-md');
             body.dataset.rtRecoveredText = 'true';
             const rendered =
-              globalThis.RTMarkdown?.fromHtml(archived.bodyHtml) || globalThis.RTMarkdown?.render(text);
+              globalThis.RTMarkdown?.fromHtml(archived!.bodyHtml!) || globalThis.RTMarkdown?.render(text);
             if (rendered) body.append(rendered);
             else body.append(make('p', '', text));
             place(body, ['text-body', 'post-recovery-section', 'post-removed-banner']);
@@ -1129,13 +1295,15 @@ import { watchDocumentChildren } from '../core/document-observer';
             let figure = globalThis.RTArchiveView?.media(archived.media, { alt, postId: archived.id });
             // Minimal fallback for environments where the shared view is unavailable.
             if (!figure) {
-              const safe = archived.media.filter((item) => M.mediaUrl(item.url));
+              const safe = archived.media.filter((item) =>
+                M.mediaUrl((item as RTMediaItem & { url?: string }).url)
+              );
               if (safe.length) {
                 figure = make('div', 'rt-archive-media-group rt-archived-media');
                 figure.dataset.rtRecoveredText = 'true';
                 for (const item of safe) {
                   const img = make('img');
-                  img.src = M.mediaUrl(item.url);
+                  img.src = M.mediaUrl((item as RTMediaItem & { url?: string }).url);
                   img.alt = alt;
                   img.loading = 'lazy';
                   img.referrerPolicy = 'no-referrer';
@@ -1191,10 +1359,10 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Fill a blocked account's post from Reddit's signed-out view: its author, its text and its media, inside
     // Reddit's own post element, with a cue saying where they came from.
-    applySignedOutPost(state, post) {
+    applySignedOutPost(state: PostState, post: RTNormalizedPost) {
       const { native } = state,
         patch = (state.patch ||= { native, added: [], title: null, author: null });
-      const place = (node, slots) => {
+      const place = (node: HTMLElement, slots: string[]) => {
         native.append(node);
         patch.added.push(node);
         for (const slot of slots) {
@@ -1217,7 +1385,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         const body = make('div', 'md text-14 pb-xs rt-recovered-md');
         body.dataset.rtRecoveredText = 'true';
         const rendered =
-          globalThis.RTMarkdown?.fromHtml(post.bodyHtml) || globalThis.RTMarkdown?.render(text);
+          globalThis.RTMarkdown?.fromHtml(post.bodyHtml!) || globalThis.RTMarkdown?.render(text);
         if (rendered) body.append(rendered);
         else body.append(make('p', '', text));
         place(body, ['text-body', 'post-recovery-section', 'post-removed-banner']);
@@ -1273,7 +1441,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // The post header's [deleted] author while the signed-out view, then the archive, is asked: one skeleton
     // for both, shown at most pendingMs in all.
-    holdPostAuthor(state) {
+    holdPostAuthor(state: PostState) {
       if (state.authorShown) return;
       const label = postAuthorLabel(state.native);
       if (!label) return;
@@ -1288,23 +1456,30 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       });
     }
-    releasePostAuthor(state) {
+    releasePostAuthor(state: PostState) {
       unmarkAuthor(state.authorLabel);
       state.authorLabel = null;
     }
     // The post's archive lookup retries transient failures, bounded like the comments'.
-    async lookupPost(postId, state) {
+    async lookupPost(postId: string, state: PostState) {
       for (let attempt = 1; ; attempt++) {
         try {
           return await this.archive({ action: 'archive-ids', ids: [postId] });
         } catch (error) {
-          if (!retryable(error?.code) || attempt > 3 || this.postState !== state || !this.enabled())
+          if (
+            !retryable((error as ArchiveError | null)?.code) ||
+            attempt > 3 ||
+            this.postState !== state ||
+            !this.enabled()
+          )
             throw error;
           const wait = Math.min(
             120000,
             Math.max(
               this.retryMs * attempt,
-              Number.isFinite(error.retryAt) ? error.retryAt - Date.now() + 500 : 0
+              Number.isFinite((error as ArchiveError).retryAt)
+                ? (error as ArchiveError).retryAt! - Date.now() + 500
+                : 0
             )
           );
           await new Promise((resolve) => setTimeout(resolve, wait));
@@ -1312,23 +1487,27 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       }
     }
-    cachePostAuthor(id, author) {
+    cachePostAuthor(id: string, author: string | null) {
       if (this.postAuthors.size >= 200 && !this.postAuthors.has(id))
-        this.postAuthors.delete(this.postAuthors.keys().next().value);
+        this.postAuthors.delete(this.postAuthors.keys().next().value!);
       this.postAuthors.set(id, author);
     }
-    applyPostAuthor(state) {
+    applyPostAuthor(state: PostState) {
       if (!state.archivedAuthor || state.patch?.author?.link.isConnected) return;
       const patch = (state.patch ||= { native: state.native, added: [], title: null, author: null });
       patch.author = this.restorePostAuthor(state.native, state.archivedAuthor);
     }
     // Replace the post header's [deleted] author with the archived username,
     // keeping Reddit's element classes; the dotted underline marks it archived.
-    restorePostAuthor(native, author, source = 'archive') {
+    restorePostAuthor(
+      native: Element,
+      author: string,
+      source: RestoredSource = 'archive'
+    ): AuthorPatch | null {
       const label = postAuthorLabel(native);
       if (!label) return null;
       unmarkAuthor(label);
-      const original = label.textContent,
+      const original = label.textContent!,
         name = (original.trim().startsWith('u/') ? 'u/' : '') + author;
       const accessible = 'u/' + author + (source === 'signed-out' ? ' (signed-out view)' : ' (from archive)'),
         link = make('a', (label.className || '') + ' rt-archived-author', name);
@@ -1368,7 +1547,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (name && name.toLowerCase() !== subreddit) return;
       }
       if (!this.feedAuthors) {
-        const state = (this.feedAuthors = {
+        const state: FeedAuthors = (this.feedAuthors = {
           subreddit,
           patches: new M.WeakElementMap(),
           watching: new Set(),
@@ -1382,7 +1561,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             (entries) => {
               for (const { target, isIntersecting } of entries)
                 if (isIntersecting && this.feedPostVisible(target)) {
-                  state.observer.unobserve(target);
+                  state.observer!.unobserve(target);
                   state.watching.delete(target);
                   state.wanted.set(target.id.slice(3).toLowerCase(), target);
                 }
@@ -1394,7 +1573,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       const state = this.feedAuthors;
       for (const post of state.watching)
         if (!post.isConnected) {
-          state.observer.unobserve(post);
+          state.observer!.unobserve(post);
           state.watching.delete(post);
         }
       for (const [post, patch] of state.patches)
@@ -1426,10 +1605,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (!state.observer) return this.flushFeedAuthors(state);
     }
-    feedPostVisible(post) {
+    feedPostVisible(post: Element) {
       return post.isConnected && !post.closest('[hidden],[inert],[data-rt-community-filtered],[data-rt-ui]');
     }
-    scheduleFeedAuthors(state) {
+    scheduleFeedAuthors(state: FeedAuthors) {
       if (this.feedAuthors !== state || !state.wanted.size || state.timer || state.busy) return;
       state.timer = setTimeout(
         () => {
@@ -1439,7 +1618,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         Math.max(120, state.pausedUntil - Date.now())
       );
     }
-    async flushFeedAuthors(state) {
+    async flushFeedAuthors(state: FeedAuthors) {
       if (
         this.feedAuthors !== state ||
         !this.enabled() ||
@@ -1448,8 +1627,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         M.filteredCommunity(new URL(location.href)) !== state.subreddit
       )
         return;
-      const ids = [],
-        posts = new Map();
+      const ids: string[] = [],
+        posts = new Map<string, Element>();
       for (const [id, post] of state.wanted) {
         state.wanted.delete(id);
         if (this.feedPostVisible(post) && postAuthorLabel(post) && !this.postAuthors.has(id)) {
@@ -1461,7 +1640,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!ids.length) return;
       state.busy = true;
       // Skeletons in the asked cards' author slots until the answer (or pendingMs).
-      const labels = ids.map((id) => postAuthorLabel(posts.get(id))).filter(Boolean);
+      const labels = ids.map((id) => postAuthorLabel(posts.get(id)!)).filter(Boolean) as Element[];
       for (const label of labels) label.setAttribute(pendingAuthor, '');
       const release = () => {
         for (const label of labels) unmarkAuthor(label);
@@ -1491,7 +1670,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         this.scanFeedAuthors();
       } catch (error) {
-        state.pausedUntil = error?.retryAt || Date.now() + this.retryMs;
+        state.pausedUntil = (error as ArchiveError | null)?.retryAt || Date.now() + this.retryMs;
       } finally {
         release();
         state.busy = false;
@@ -1503,7 +1682,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!state) return;
       this.feedAuthors = null;
       state.observer?.disconnect();
-      clearTimeout(state.timer);
+      clearTimeout(state.timer!);
       for (const [, { link, label }] of state.patches) if (link.parentNode) link.replaceWith(label);
     }
     restoreAll() {
@@ -1556,7 +1735,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       for (const node of document.querySelectorAll('[data-rt-avatar-pending]'))
         node.removeAttribute('data-rt-avatar-pending');
-      for (const node of document.querySelectorAll('[data-rt-notice]')) {
+      for (const node of document.querySelectorAll<HTMLElement>('[data-rt-notice]')) {
         delete node.dataset.rtNotice;
         node.removeAttribute('data-rt-hold');
       }
@@ -1567,11 +1746,11 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.stopDocumentObservation?.();
       this.stopDocumentObservation = undefined;
       this.unsubscribeRoute?.();
-      clearTimeout(this.timer);
+      clearTimeout(this.timer!);
       clearTimeout(this.retryTimer);
-      window.removeEventListener('popstate', this.onRoute);
-      document.removeEventListener('reddit:route', this.onRoute);
-      chrome.runtime.onMessage?.removeListener?.(this.onMessage);
+      window.removeEventListener('popstate', this.onRoute!);
+      document.removeEventListener('reddit:route', this.onRoute!);
+      chrome.runtime.onMessage?.removeListener?.(this.onMessage!);
       this.restoreAll();
     }
   }

@@ -4,30 +4,90 @@
    them out). */
 import { watchDocumentChildren } from '../core/document-observer';
 
+type HistorySettings = Partial<RTSettings> | null;
+
+interface RecordViewedPost {
+  action: 'record';
+  owner: string;
+  item: {
+    fullname: string;
+    id: string;
+    title: string;
+    subreddit: string;
+    author: string;
+    permalink: string;
+    created: number;
+    postType: string;
+    score?: number;
+    comments?: number;
+    over18: boolean;
+    spoiler: boolean;
+  };
+}
+
+interface RecorderOptions {
+  readSettings?: () => Promise<HistorySettings>;
+  send?: (request: RecordViewedPost) => Promise<{ ok?: boolean; recorded?: boolean } | undefined>;
+  observe?: boolean;
+  doc?: Document;
+  retryMs?: number;
+}
+
+interface HistorySettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: HistorySettings;
+}
+
 (() => {
   'use strict';
-  if (globalThis.RTViewedHistory) return;
+  if ((globalThis as ViewedHistoryGlobal).RTViewedHistory) return;
   const M = globalThis.RTPostModel;
   const postId = (path = location.pathname) =>
     path.match(/^\/(?:r|user)\/[\w-]+\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]?.toLowerCase() || null;
   // Content scripts can't read extension storage; normalized settings come from the worker, which also pushes changes.
-  const settingsRead = async () => {
-    const response = await (globalThis.RTCore?.settings.getResponse() ||
+  const settingsRead = async (): Promise<HistorySettings> => {
+    const response: RTSettingsResponse | undefined = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     return response?.ok ? response.settings : {};
   };
-  const number = (value) => {
+  const number = (value: string | null) => {
     const n = Number(value);
     return value != null && value !== '' && Number.isFinite(n) ? n : undefined;
   };
   class Recorder {
+    declare doc: Document;
+    declare send: NonNullable<RecorderOptions['send']>;
+    declare limit: RTHistoryLimit;
+    declare path: string | null;
+    declare done: boolean;
+    declare timer: ReturnType<typeof setTimeout> | null;
+    declare active: boolean;
+    declare settingsRevision: number;
+    declare retryMs: number;
+    declare schedule: () => void;
+    declare observePost?: boolean;
+    declare identityObserver?: MutationObserver;
+    declare beforeNavigate?: (event: MouseEvent) => void;
+    declare unsubscribeRoute?: () => void;
+    declare onSettings?: (message: HistorySettingsMessage, sender: RTMessageSender) => void;
+    declare ready: Promise<void>;
+    declare nsfw?: boolean;
+    declare recent?: boolean;
+    declare visit?: string | null;
+    declare pending?: { visit: string } | null;
+    declare identityApp?: Element | null;
+    declare observing?: boolean;
+    declare stopWatching?: () => void;
+    declare attempts: number;
+
     constructor({
       readSettings = settingsRead,
       send = (message) => chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message }),
       observe = true,
       doc = document,
       retryMs = 5000
-    } = {}) {
+    }: RecorderOptions = {}) {
       this.doc = doc;
       this.send = send;
       this.limit = 20;
@@ -48,7 +108,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.observePost = true;
         this.identityObserver = new MutationObserver(this.schedule);
         this.beforeNavigate = (event) => {
-          if (event.composedPath().some((node) => node?.matches?.('a[href]'))) this.scan();
+          if (event.composedPath().some((node) => (node as Element | null)?.matches?.('a[href]')))
+            this.scan();
         };
         doc.addEventListener('click', this.beforeNavigate, true);
         for (const name of ['popstate', 'pageshow']) window.addEventListener(name, this.schedule);
@@ -74,7 +135,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       );
     }
-    configure(settings) {
+    configure(settings?: HistorySettings) {
       const normalized = M.normalizeSettings(settings),
         active = normalized.postDiscovery && (normalized.historyLimit !== 20 || normalized.historyNsfw);
       this.settingsRevision++;
@@ -85,14 +146,14 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.visit = null;
         this.done = false;
         this.pending = null;
-        clearTimeout(this.timer);
+        clearTimeout(this.timer!);
         this.timer = null;
       }
       this.active = active;
       if (active) this.schedule();
       else this.watch(false);
     }
-    watch(active, app = null) {
+    watch(active: boolean, app: Element | null = null) {
       if (this.identityApp !== app) {
         this.identityObserver?.disconnect();
         this.identityApp = app;
@@ -160,7 +221,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         score: number(card.getAttribute('score')),
         comments: number(card.getAttribute('comment-count')),
         over18: ['nsfw', 'is-nsfw', 'over-18'].some(
-          (name) => card.hasAttribute(name) && !['false', '0'].includes(card.getAttribute(name))
+          (name) => card.hasAttribute(name) && !['false', '0'].includes(card.getAttribute(name)!)
         ),
         spoiler: card.hasAttribute('spoiler')
       };
@@ -181,7 +242,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           this.pending = null;
           if (this.done || this.attempts >= 3) this.watch(false, app);
           if (!this.done && this.active && this.attempts < 3) {
-            clearTimeout(this.timer);
+            clearTimeout(this.timer!);
             this.timer = setTimeout(() => {
               this.timer = null;
               this.scan();
@@ -193,15 +254,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     destroy() {
       this.active = false;
       this.pending = null;
-      clearTimeout(this.timer);
+      clearTimeout(this.timer!);
       this.watch(false);
       this.unsubscribeRoute?.();
       for (const name of ['popstate', 'pageshow']) window.removeEventListener(name, this.schedule);
       this.doc.removeEventListener('reddit:route', this.schedule);
       if (this.beforeNavigate) this.doc.removeEventListener('click', this.beforeNavigate, true);
-      if (this.onSettings) chrome.runtime.onMessage?.removeListener(this.onSettings);
+      if (this.onSettings) chrome.runtime.onMessage?.removeListener!(this.onSettings);
     }
   }
-  globalThis.RTViewedHistory = Object.freeze({ Recorder, postId });
+  type ViewedHistoryGlobal = typeof globalThis & {
+    RTViewedHistory?: Readonly<{ Recorder: typeof Recorder; postId: typeof postId }>;
+  };
+  (globalThis as ViewedHistoryGlobal).RTViewedHistory = Object.freeze({ Recorder, postId });
   if (window.top === window && globalThis.chrome?.runtime?.id) new Recorder();
 })();

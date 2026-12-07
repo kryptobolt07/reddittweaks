@@ -86,7 +86,10 @@ declare var RTProfileNoticeGuard:
       refresh(records?: MutationRecord[]): void;
       setEnabled(value?: boolean | string, showBlocked?: boolean): void;
       syncEnabled?(value?: boolean | string, showBlocked?: boolean): void;
-      unavailableNotice?(): { notice: HTMLElement; anchor: HTMLElement; state: 'deleted' | 'banned' } | null;
+      setRestoreEnabled?(value?: boolean): void;
+      unavailableNotice?(): { notice: HTMLElement; anchor: Comment; state: 'deleted' | 'banned' } | null;
+      resolveCommentAlert?(id: string, status: 'deleted' | 'removed' | 'blocked' | ''): boolean;
+      permalinkComment?(): string;
       notFoundNotice(doc?: Document): HTMLElement | null;
       resolveBlockedNotice(username: string, confirmed: boolean): void;
       completeBlockedProfile(username: string): void;

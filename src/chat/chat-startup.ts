@@ -1,14 +1,66 @@
 /* One bounded presentation hold; Reddit still owns the list, focus, scroll and sync. */
 import { watchDocumentChildren } from '../core/document-observer';
 
+type ChatRoot = HTMLElement | ShadowRoot | Document;
+
+interface ChatStartupAdapter {
+  readonly selectors: { list: string; row: string; name: string };
+  chatNode?(node: Node): boolean | undefined;
+  chatRoots(): ChatRoot[];
+  structuralChatRoots?(roots: ChatRoot[]): ChatRoot[];
+  chatListMetrics(container: Element): Record<string, string> | null;
+  query(selector: string, root: ChatRoot): HTMLElement | null;
+  queryAll<E extends HTMLElement = HTMLElement>(selector: string, root: ChatRoot): E[];
+  text(element: Node | null): string;
+  visible(element: Element): boolean;
+}
+
+interface ChatStartupState {
+  nav: HTMLElement;
+  scroller: HTMLElement;
+  host: HTMLDivElement;
+  visibility: string;
+  position: string;
+  busy: string | null;
+  stable: number;
+  order: string | null;
+  timer?: ReturnType<typeof setTimeout>;
+  deadline?: ReturnType<typeof setTimeout>;
+  frame?: number;
+}
+
+interface ChatStartupSettings {
+  ok: boolean;
+  settings?: Partial<RTSettings> | null;
+}
+
+interface ChatStartupSettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: Partial<RTSettings> | null;
+}
+
+interface ChatStartupApi {
+  check(roots: ChatRoot[]): void;
+  stop(): void;
+  getSettings(): Promise<ChatStartupSettings | undefined> | null;
+  finishSettings(): void;
+}
+
+type ChatStartupGlobal = typeof globalThis & {
+  RCSAdapter?: ChatStartupAdapter;
+  RCSChatStartup?: Readonly<ChatStartupApi>;
+};
+
 (() => {
-  if (globalThis.window?.credentialless === true) return;
-  const A = globalThis.RCSAdapter;
+  if ((globalThis.window as (Window & { credentialless?: boolean }) | undefined)?.credentialless === true)
+    return;
+  const A = (globalThis as ChatStartupGlobal).RCSAdapter!;
   if (!A) return;
-  globalThis.RCSChatStartup?.stop();
+  (globalThis as ChatStartupGlobal).RCSChatStartup?.stop();
   let used = false,
-    active = null;
-  const restore = (element, name, value) =>
+    active: ChatStartupState | null = null;
+  const restore = (element: Element, name: string, value: string | null) =>
     value !== null ? element.setAttribute(name, value) : element.removeAttribute(name);
   function release() {
     const state = active;
@@ -16,7 +68,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     active = null;
     clearTimeout(state.timer);
     clearTimeout(state.deadline);
-    cancelAnimationFrame(state.frame);
+    cancelAnimationFrame(state.frame!);
     state.scroller.style.visibility = state.visibility;
     restore(state.scroller, 'aria-busy', state.busy);
     state.nav.style.position = state.position;
@@ -28,7 +80,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (document.hidden) release();
   }
   // Search tabs and applied filters can move the native list while it is held.
-  function follow(state) {
+  function follow(state: ChatStartupState) {
     if (active !== state) return;
     const parent = state.host.offsetParent || state.nav;
     const bounds = state.scroller.getBoundingClientRect(),
@@ -41,11 +93,14 @@ import { watchDocumentChildren } from '../core/document-observer';
     });
     state.frame = requestAnimationFrame(() => follow(state));
   }
-  function ready(row) {
+  function ready(row: HTMLElement) {
     const named = Boolean(A.text(A.query(A.selectors.name, row)));
     const icon = A.query('rs-room-icon', row),
       avatar = icon && A.query('[avatar]', icon);
-    return { named, avatar: Boolean(avatar) && A.queryAll('img', avatar).every((img) => img.complete) };
+    return {
+      named,
+      avatar: Boolean(avatar) && A.queryAll<HTMLImageElement>('img', avatar!).every((img) => img.complete)
+    };
   }
   function sample() {
     const state = active;
@@ -90,12 +145,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     // This timer ends with the first startup; there is no ongoing observer or sync loop.
     state.timer = setTimeout(sample, 50);
   }
-  function check(roots) {
+  function check(roots: ChatRoot[]) {
     if (used || document.hidden) return;
     const nav = roots
       .flatMap((root) => [
-        ...(root.matches?.(A.selectors.list) ? [root] : []),
-        ...root.querySelectorAll(A.selectors.list)
+        ...((root as HTMLElement).matches?.(A.selectors.list) ? [root as HTMLElement] : []),
+        ...root.querySelectorAll<HTMLElement>(A.selectors.list)
       ])
       .find(A.visible);
     if (!nav) return;
@@ -117,16 +172,16 @@ import { watchDocumentChildren } from '../core/document-observer';
     shadow.append(style);
     const metrics = A.chatListMetrics(nav);
     for (const [key, value] of Object.entries(metrics || {})) host.style.setProperty(key, value);
-    const height = parseFloat(metrics?.['--rcs-row-min-height']) || 60;
+    const height = parseFloat(metrics?.['--rcs-row-min-height']!) || 60;
     const nativeShimmer =
       Boolean(globalThis.customElements?.get('faceplate-shimmer')) &&
       !globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches;
-    function shimmer(cls) {
+    function shimmer(cls: string) {
       let element;
       if (nativeShimmer) {
         const template = document.createElement('template');
         template.innerHTML = '<faceplate-shimmer shape="pill" aria-hidden="true"></faceplate-shimmer>';
-        element = template.content.firstElementChild;
+        element = template.content.firstElementChild!;
       } else element = document.createElement('span');
       element.className = cls + ' shimmer';
       return element;
@@ -169,14 +224,15 @@ import { watchDocumentChildren } from '../core/document-observer';
   let discoveryTimer = 0,
     queued = false,
     hydrationUntil = 0;
-  const watched = new Map();
+  const watched = new Map<ChatRoot, MutationObserver>();
   // Only chat elements or a floating-chat shell position: Reddit's posts and players also have shadow roots, and treating
   // every one as a candidate re-ran discovery on each batch of posts while scrolling (measured 2026-11-19).
-  const candidate = (node) =>
+  const candidate = (node: Node) =>
     A.chatNode
       ? A.chatNode(node)
       : node.nodeType === 1 &&
-        (node.localName?.startsWith('rs-') || node.matches?.('[data-testid="chat-room-list"]'));
+        ((node as Element).localName?.startsWith('rs-') ||
+          (node as Element).matches?.('[data-testid="chat-room-list"]'));
   function endDiscovery() {
     clearTimeout(discoveryTimer);
     stopDocumentObservation();
@@ -224,11 +280,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     queued = true;
     queueMicrotask(discover);
   }
-  let onSettingsMessage = null,
-    settingsRequest = null,
-    settingsResponse = null,
+  let onSettingsMessage: ((message: ChatStartupSettingsMessage, sender: RTMessageSender) => void) | null =
+      null,
+    settingsRequest: Promise<ChatStartupSettings | undefined> | null = null,
+    settingsResponse: ChatStartupSettings | null = null,
     fasterChatSync = false;
-  const publishSyncSetting = (value) => {
+  const publishSyncSetting = (value: unknown) => {
     fasterChatSync = value === true;
     document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings', { detail: fasterChatSync }));
   };
@@ -238,17 +295,20 @@ import { watchDocumentChildren } from '../core/document-observer';
   function getSettings() {
     if (globalThis.RTCore) return RTCore.settings.getResponse();
     if (settingsResponse) return Promise.resolve(settingsResponse);
-    if (!settingsRequest && globalThis.chrome?.runtime?.sendMessage) {
+    if (
+      !settingsRequest &&
+      (globalThis.chrome?.runtime?.sendMessage as typeof chrome.runtime.sendMessage | undefined)
+    ) {
       settingsRequest = Promise.resolve()
         .then(() => chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }))
-        .then((response) => (settingsResponse ||= response));
+        .then((response: ChatStartupSettings) => (settingsResponse ||= response));
     }
     return settingsRequest;
   }
   function finishSettings() {
     if (onSettingsMessage)
       try {
-        chrome.runtime.onMessage?.removeListener(onSettingsMessage);
+        chrome.runtime.onMessage?.removeListener!(onSettingsMessage);
       } catch {}
     onSettingsMessage = null;
     document.removeEventListener('rcs-chat-sync-ready', onSyncReady);
@@ -270,7 +330,10 @@ import { watchDocumentChildren } from '../core/document-observer';
     release();
     endDiscovery();
   };
-  if (globalThis.chrome?.runtime?.id && chrome.runtime.sendMessage) {
+  if (
+    globalThis.chrome?.runtime?.id &&
+    (chrome.runtime.sendMessage as typeof chrome.runtime.sendMessage | undefined)
+  ) {
     onSettingsMessage = (message, sender) => {
       if (
         sender?.id !== chrome.runtime.id ||
@@ -286,7 +349,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     try {
       chrome.runtime.onMessage?.addListener(onSettingsMessage);
     } catch {}
-    getSettings().then(
+    getSettings()!.then(
       (response) => {
         if (response?.ok) {
           publishSyncSetting(response.settings?.fasterChatSync);
@@ -303,6 +366,11 @@ import { watchDocumentChildren } from '../core/document-observer';
       { once: true }
     );
   }
-  globalThis.RCSChatStartup = Object.freeze({ check, stop, getSettings, finishSettings });
+  (globalThis as ChatStartupGlobal).RCSChatStartup = Object.freeze({
+    check,
+    stop,
+    getSettings,
+    finishSettings
+  });
   queueMicrotask(wake);
 })();

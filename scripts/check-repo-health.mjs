@@ -51,20 +51,8 @@ export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
 
 // Shrinking allowlist of JavaScript sources under src/. New source files are TypeScript; convert these over time.
 export const LEGACY_JS_SOURCES = Object.freeze([
-  'src/accounts/account-switcher.js',
-  'src/chat/chat-startup.js',
-  'src/feeds/android-app-prompt.js',
   'src/feeds/subreddit-archive.js',
-  'src/media/download-ui.js',
-  'src/posts/post-model.js',
-  'src/posts/post-settings.js',
-  'src/posts/profile-notice.js',
   'src/posts/raffle-ui.js',
-  'src/posts/thread-restore.js',
-  'src/posts/unapproved-filter.js',
-  'src/posts/viewed-history.js',
-  'src/visual-search/reverse-search.js',
-  'src/visual-search/visual-search-boot.js',
 ]);
 
 // Shrinking allowlist of TypeScript sources outside tsconfig.strict.json. New .ts files belong to the strict project.

@@ -2,6 +2,24 @@
    sets data-rt-visual-active before first paint when Visual Search is known active on this tab
    so Reddit's native search results / empty state never flash during initial load or Back traversal. */
 import { watchDocumentChildren } from '../core/document-observer';
+import type { VisualLensApi } from './controller/types';
+
+interface BootLens extends VisualLensApi {
+  on: boolean;
+  attach(hosts?: Iterable<Element>): void;
+  detach(): void;
+  icon(size?: number): SVGSVGElement;
+}
+
+interface VisualUploadController {
+  enabled: boolean;
+  openUploadUi(anchor: HTMLElement): void;
+}
+
+type SearchHostNode = Omit<Node, 'getRootNode'> & {
+  getRootNode(options?: GetRootNodeOptions): Node & { host?: Element };
+} & Partial<Pick<Element, 'matches' | 'closest'>> &
+  Pick<Element, 'firstElementChild' | 'querySelector'>;
 
 (() => {
   'use strict';
@@ -22,7 +40,7 @@ html[data-rt-visual-active] aside[data-testid="search-results-sidebar"]{display:
 html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-background:not([data-rt-ui]){animation:rt-visual-failsafe 0s 6s forwards}`;
   let bootStylesAdopted = false;
 
-  function adoptBootStyles(active) {
+  function adoptBootStyles(active: boolean) {
     const on = Boolean(active);
     if (bootStylesAdopted === on) return;
     bootStylesAdopted = on;
@@ -97,7 +115,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
     svg.append(corners, lens);
     return svg;
   }
-  function trigger(size) {
+  function trigger(size: number) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'rt-vs-header-btn';
@@ -124,14 +142,14 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const controller = globalThis.RTVisualSearchInstance;
+      const controller = globalThis.RTVisualSearchInstance as VisualUploadController | undefined;
       if (controller?.enabled) controller.openUploadUi(btn);
       else lens.pending = btn; // visual-search.js opens it once it is ready
     });
     return btn;
   }
   const HOSTS = 'reddit-search-large, reddit-search-small, prominent-search';
-  function attach(hosts = document.querySelectorAll(HOSTS)) {
+  function attach(hosts: Iterable<Element> = document.querySelectorAll(HOSTS)) {
     for (const host of hosts) {
       const root = host.shadowRoot || host;
       const field = root.querySelector?.('faceplate-search-input[name="q"]');
@@ -170,9 +188,9 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
   }
   let frame = 0,
     timer = 0,
-    stopDocumentObservation = null,
-    shadowObserver = null;
-  let watched = [];
+    stopDocumentObservation: (() => void) | null = null,
+    shadowObserver: MutationObserver | null = null;
+  let watched: (ShadowRoot | null)[] = [];
   const check = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -183,7 +201,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
     const roots = [...hosts].map((host) => host.shadowRoot).filter(Boolean);
     if (roots.length !== watched.length || roots.some((root, i) => watched[i] !== root)) {
       shadowObserver?.disconnect();
-      for (const root of roots) shadowObserver?.observe(root, { childList: true, subtree: true });
+      for (const root of roots) shadowObserver?.observe(root!, { childList: true, subtree: true });
       watched = roots;
     }
     attach(hosts);
@@ -193,23 +211,26 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
     if (document.hidden) timer = setTimeout(check, 0);
     else frame = requestAnimationFrame(check);
   };
-  const isTrigger = (node) => node.matches?.('[data-rt-ui="visual-search-trigger"]');
-  const concern = (record) => {
-    const target = record.target;
+  const isTrigger = (node: Node) =>
+    (node as SearchHostNode).matches?.('[data-rt-ui="visual-search-trigger"]');
+  const concern = (record: MutationRecord) => {
+    const target = record.target as SearchHostNode;
     if (target.getRootNode?.().host?.matches(HOSTS) || target.closest?.(HOSTS)) {
       return record.removedNodes.length > 0 || [...record.addedNodes].some((node) => !isTrigger(node));
     }
     return [...record.addedNodes].some(
-      (node) => node.matches?.(HOSTS) || (node.firstElementChild && node.querySelector(HOSTS))
+      (node) =>
+        (node as SearchHostNode).matches?.(HOSTS) ||
+        ((node as SearchHostNode).firstElementChild && (node as SearchHostNode).querySelector(HOSTS))
     );
   };
-  const lens = (globalThis.RTVisualLens = {
+  const lens: BootLens = (globalThis.RTVisualLens = {
     on: false,
     pending: null,
     attach,
     detach,
     icon: lensIcon,
-    set(enabled) {
+    set(enabled: boolean) {
       enabled = Boolean(enabled);
       if (lens.on === enabled) return;
       lens.on = enabled;
@@ -224,7 +245,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
         detach();
         return;
       }
-      const onMutations = (records) => {
+      const onMutations = (records: MutationRecord[]) => {
         if (records.some(concern)) schedule();
       };
       stopDocumentObservation = watchDocumentChildren(onMutations);
@@ -232,7 +253,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
       check();
       schedule(); // Native shadow roots may hydrate after their host connects.
     }
-  });
+  } as BootLens);
   if (enabledInSession()) lens.set(true);
   // A tab's first page has no session flag yet: ask for the setting now rather than wait for visual-search.js.
   else {
@@ -242,7 +263,7 @@ html[data-rt-visual-active]:not([data-rt-visual-ready]) main > div.bg-neutral-ba
         globalThis.RTCore?.settings.getResponse() ||
           runtime?.sendMessage?.({ scope: 'rt-posts', action: 'get-settings' })
       ).then(
-        (res) => {
+        (res: RTSettingsResponse | undefined) => {
           if (res?.ok && res.settings?.visualSearch === true && !globalThis.RTVisualSearchInstance)
             lens.set(true);
         },

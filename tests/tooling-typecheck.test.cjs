@@ -21,7 +21,6 @@ test('tsconfig.json checks TypeScript modules and opts existing JavaScript contr
     'types/**/*.d.ts',
     'src/**/*.ts',
     'extension/rt-core.js',
-    'src/posts/*.js',
     'scripts/build.mjs',
     'scripts/check-repo-health.mjs',
     'scripts/prepare-release.mjs'
@@ -30,8 +29,6 @@ test('tsconfig.json checks TypeScript modules and opts existing JavaScript contr
   }
   for (const file of [
     'extension/rt-core.js',
-    'src/posts/post-model.js',
-    'src/posts/post-settings.js',
     'scripts/build.mjs'
   ]) {
     assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /^\/\/ @ts-check$/m);

@@ -15,7 +15,6 @@
     "types/**/*.d.ts",
     "src/**/*.ts",
     "extension/rt-core.js",
-    "src/posts/*.js",
     "scripts/build.mjs",
     "scripts/check-repo-health.mjs",
     "scripts/prepare-release.mjs"

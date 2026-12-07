@@ -1,9 +1,82 @@
 import { watchDocumentChildren } from '../core/document-observer';
 
+interface DownloadItem {
+  kind: 'image' | 'video';
+  url: string;
+  width?: number;
+  height?: number;
+  bitrate?: number;
+}
+
+interface DownloadMedia {
+  type: 'image' | 'gallery' | 'video' | 'gif';
+  items: DownloadItem[];
+}
+
+interface DownloadFile {
+  url: string;
+  filename: string;
+}
+
+interface DownloadModel {
+  hasMediaSource(post: Element, type: string): boolean;
+  mediaFor(post: Element): DownloadMedia | null;
+  labelFor(item: DownloadItem, index: number, total: number): string;
+  captionFor(item: DownloadItem): string;
+  filesFor(post: Element, items: DownloadItem[]): { files: DownloadFile[] };
+}
+
+interface DownloadRequest {
+  action: 'download';
+  files: DownloadFile[];
+}
+
+interface DownloadReply {
+  ok?: boolean;
+  error?: string;
+}
+
+type DownloadCallback = (response?: DownloadReply) => void;
+type DownloadReader = (message: DownloadRequest) => Promise<DownloadReply>;
+type DownloadSettingsReader = () => Promise<Partial<RTSettings> | null>;
+
+interface DownloadOptions {
+  observe?: boolean;
+  read?: DownloadReader;
+  mobile?: boolean | MediaQueryList;
+  readSettings?: DownloadSettingsReader;
+  enabled?: boolean;
+}
+
+interface DownloadPost extends HTMLElement {
+  updateComplete?: PromiseLike<unknown>;
+}
+
+interface DownloadRow {
+  label: string;
+  caption?: string;
+  icon: 'arrow-back' | 'image' | 'video';
+  onSelect(): void | Promise<void>;
+  disabled?: boolean;
+}
+
+interface MobileQuery {
+  matches: boolean;
+  addEventListener?: MediaQueryList['addEventListener'];
+  removeEventListener?: MediaQueryList['removeEventListener'];
+  addListener?: MediaQueryList['addListener'];
+  removeListener?: MediaQueryList['removeListener'];
+}
+
+declare global {
+  var RTDownloadMediaStyles: string | undefined;
+  var RTDownloadUI: object | undefined;
+}
+
 (() => {
   'use strict';
   if (globalThis.RTDownloadUI) return;
-  const M = globalThis.RTDownloadModel;
+  const M = globalThis.RTDownloadModel as DownloadModel;
   if (!M) return;
   const ROW =
     'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
@@ -27,7 +100,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       'M8.8 14a1.8 1.8 0 0 1-.87-.22A1.82 1.82 0 0 1 7 12.19V7.81c0-.66.36-1.27.93-1.59a1.79 1.79 0 0 1 1.83.06l3.41 2.19c.52.33.83.9.83 1.53 0 .62-.31 1.19-.83 1.53l-3.41 2.19a1.79 1.79 0 0 1-.96.28Zm0-6.19v4.38L12.2 10 8.8 7.81ZM10 18.9c-1.52 0-2.95-.19-4.37-.57a5.63 5.63 0 0 1-3.96-3.96 16.6 16.6 0 0 1-.57-4.37c0-1.51.19-2.94.57-4.37a5.63 5.63 0 0 1 3.96-3.96 16.9 16.9 0 0 1 8.74 0 5.63 5.63 0 0 1 3.96 3.96c.38 1.43.57 2.86.57 4.37 0 1.51-.19 2.94-.57 4.37a5.63 5.63 0 0 1-3.96 3.96c-1.43.38-2.86.57-4.37.57Zm-6.59-4.99a3.82 3.82 0 0 0 2.69 2.69 15.1 15.1 0 0 0 7.81 0 3.81 3.81 0 0 0 2.69-2.69c.34-1.27.51-2.55.51-3.9 0-1.35-.17-2.63-.51-3.9a3.82 3.82 0 0 0-2.69-2.69 15.1 15.1 0 0 0-7.81 0A3.82 3.82 0 0 0 3.41 6.1a14.8 14.8 0 0 0-.51 3.9c0 1.35.17 2.63.51 3.9Z'
     ]
   };
-  function glyph(name, size = 20) {
+  function glyph(name: keyof typeof PATHS, size = 20) {
     const svg = document.createElementNS(SVG, 'svg');
     for (const [key, value] of Object.entries({
       fill: 'currentColor',
@@ -44,17 +117,23 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     return svg;
   }
-  function make(tag, className, text) {
+  function make<Tag extends keyof HTMLElementTagNameMap>(
+    tag: Tag,
+    className?: string,
+    text?: string
+  ): HTMLElementTagNameMap[Tag];
+  function make(tag: string, className?: string, text?: string): HTMLElement;
+  function make(tag: string, className?: string, text?: string) {
     const element = document.createElement(tag);
     if (className) element.className = className;
     if (text != null) element.textContent = text;
     return element;
   }
-  function defaultRead(message) {
-    return new Promise((resolve, reject) => {
+  function defaultRead(message: DownloadRequest) {
+    return new Promise<DownloadReply>((resolve, reject) => {
       if (!globalThis.chrome?.runtime?.sendMessage) return reject(Error('Downloads are unavailable.'));
       let settled = false;
-      const finish = (response) => {
+      const finish: DownloadCallback = (response) => {
         if (settled) return;
         settled = true;
         void chrome.runtime.lastError;
@@ -62,7 +141,12 @@ import { watchDocumentChildren } from '../core/document-observer';
         else resolve(response);
       };
       try {
-        const result = chrome.runtime.sendMessage({ scope: 'rt-download', ...message }, finish);
+        const result = (
+          chrome.runtime.sendMessage as (
+            request: DownloadRequest & { scope: 'rt-download' },
+            callback: DownloadCallback
+          ) => void | Promise<DownloadReply>
+        )({ scope: 'rt-download', ...message }, finish);
         if (result && typeof result.then === 'function')
           result.then(finish, (error) => {
             if (!settled) {
@@ -76,7 +160,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     });
   }
   const STYLE_ID = 'rt-download-media';
-  function adoptCss(doc, id, cssText) {
+  function adoptCss(doc: Document, id: string, cssText: string) {
     if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
     let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
     if (!cssText) {
@@ -91,14 +175,50 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (el) el.textContent = cssText;
     return el || null;
   }
-  async function defaultSettings() {
+  async function defaultSettings(): Promise<Partial<RTSettings> | null> {
     const response = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     if (!response?.ok) throw Error('Settings unavailable.');
     return response.settings;
   }
   class Download {
-    constructor({ observe = true, read = defaultRead, mobile, readSettings, enabled } = {}) {
+    declare read: DownloadReader;
+    declare readSettings: DownloadSettingsReader | null;
+    declare enabled: boolean;
+    declare stylesAdopted: boolean;
+    declare dead: boolean;
+    declare settingsRetry: number;
+    declare dropdown: HTMLElement | null;
+    declare button: HTMLButtonElement | null;
+    declare panel: HTMLElement | null;
+    declare post: DownloadPost | null;
+    declare sheetItem: HTMLElement | null;
+    declare sheet: Element | null;
+    declare hidden: { node: HTMLElement; display: string }[];
+    declare busy: boolean;
+    declare mobile: MobileQuery;
+    declare onClick: (event: MouseEvent) => void;
+    declare onKeydown: (event: KeyboardEvent) => void;
+    declare onViewport: () => void;
+    declare dirtyPosts: Set<DownloadPost>;
+    declare onRecords: ((records: MutationRecord[]) => void) | undefined;
+    declare onSettings: ((changes: Record<string, RTStorageChange>, area: string) => void) | undefined;
+    declare onSettingsMessage:
+      | ((
+          message: { scope?: string; action?: string; settings?: Partial<RTSettings> } | null | undefined,
+          sender?: RTMessageSender
+        ) => void)
+      | undefined;
+    declare ready: Promise<void>;
+    declare stopWatching: (() => void) | undefined;
+    declare scanTimer: number | undefined;
+    declare handledPosts: WeakSet<DownloadPost> | undefined;
+    declare awaitedPosts: WeakSet<DownloadPost> | undefined;
+    declare pressedOpen: boolean | null | undefined;
+    declare cancelOptions: (() => void) | null | undefined;
+    declare downloadJob: object | null | undefined;
+
+    constructor({ observe = true, read = defaultRead, mobile, readSettings, enabled }: DownloadOptions = {}) {
       this.read = read;
       this.readSettings = readSettings || null;
       this.enabled = typeof enabled === 'boolean' ? enabled : !this.readSettings;
@@ -125,7 +245,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.onClick = (event) => {
         if (!this.dropdown && !this.sheetItem) return;
         const path = event.composedPath?.() || [];
-        if (path.includes(this.panel) || path.includes(this.dropdown) || path.includes(this.sheetItem))
+        if (path.includes(this.panel!) || path.includes(this.dropdown!) || path.includes(this.sheetItem!))
           return;
         this.close();
       };
@@ -172,7 +292,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (this.enabled && observe) this.sync();
       this.ready = this.readSettings ? this.loadSettings() : Promise.resolve();
     }
-    applySettings(settings) {
+    applySettings(settings: Partial<RTSettings>) {
       if (this.dead) return;
       const normalized = globalThis.RTPostModel?.normalizeSettings
         ? globalThis.RTPostModel.normalizeSettings(settings)
@@ -200,7 +320,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           );
       }
     }
-    syncStyles(active) {
+    syncStyles(active: boolean) {
       const on = Boolean(active);
       const css = globalThis.RTDownloadMediaStyles || '';
       if (on && !css) return;
@@ -208,7 +328,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.stylesAdopted = on;
       adoptCss(document, STYLE_ID, on ? css : '');
     }
-    setEnabled(next) {
+    setEnabled(next: boolean) {
       if (this.dead || this.enabled === Boolean(next)) return;
       this.enabled = Boolean(next);
       if (!this.enabled) {
@@ -231,22 +351,23 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.scanTimer = 0;
       this.dirtyPosts.clear();
     }
-    postsChanged(records) {
+    postsChanged(records: MutationRecord[]) {
       if (!this.enabled) return;
       const dom = globalThis.RTPostMenuDOM;
       if ((this.sheetItem && !this.sheetItem.isConnected) || (this.dropdown && !this.dropdown.isConnected))
         this.close();
       for (const record of records) {
         if (dom?.isMenuMutation(record)) {
-          if (this.mobile.matches && record.target.closest?.(dom.sheet)) this.dedupe();
+          if (this.mobile.matches && (record.target as Element).closest?.(dom.sheet)) this.dedupe();
           continue;
         }
-        const post = record.target.closest?.('shreddit-post');
+        const post = (record.target as Element).closest?.<DownloadPost>('shreddit-post');
         if (post) this.dirtyPosts.add(post);
         for (const node of record.addedNodes) {
-          if (node.matches?.('shreddit-post')) this.dirtyPosts.add(node);
-          else if (node.firstElementChild)
-            for (const post of node.querySelectorAll('shreddit-post')) this.dirtyPosts.add(post);
+          if ((node as Element).matches?.('shreddit-post')) this.dirtyPosts.add(node as DownloadPost);
+          else if ((node as Element).firstElementChild)
+            for (const post of (node as Element).querySelectorAll<DownloadPost>('shreddit-post'))
+              this.dirtyPosts.add(post);
         }
       }
       if (this.dirtyPosts.size && !this.scanTimer) {
@@ -260,7 +381,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     teardownUI() {
       this.close();
-      const slots = new Set();
+      const slots = new Set<Element>();
       for (const item of document.querySelectorAll('[data-rt-download="item"]')) {
         const slot = item.closest?.('[slot="devvit-context-actions"]');
         if (slot) slots.add(slot);
@@ -286,16 +407,16 @@ import { watchDocumentChildren } from '../core/document-observer';
       else this.mobile.removeListener?.(this.onViewport);
       if (this.onSettings)
         try {
-          chrome.storage?.onChanged?.removeListener(this.onSettings);
+          chrome.storage?.onChanged?.removeListener!(this.onSettings);
         } catch {}
       if (this.onSettingsMessage)
         try {
-          chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);
+          chrome.runtime?.onMessage?.removeListener!(this.onSettingsMessage);
         } catch {}
       this.teardownUI();
       this.syncStyles(false);
     }
-    sync(posts = null) {
+    sync(posts: Iterable<DownloadPost> | null = null) {
       if (this.dead) return;
       if (!this.enabled) {
         this.teardownUI();
@@ -304,7 +425,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (this.dropdown && !this.dropdown.isConnected) this.close();
       if (this.sheetItem && !this.sheetItem.isConnected) this.close();
       if (!posts && !this.mobile.matches) {
-        const slots = new Set();
+        const slots = new Set<Element>();
         for (const item of document.querySelectorAll('[data-rt-download="item"]')) {
           const slot = item.closest?.('[slot="devvit-context-actions"]');
           if (slot) slots.add(slot);
@@ -312,7 +433,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         for (const slot of slots) globalThis.RTPostMenuDOM?.reconcile?.(slot);
       }
-      for (const post of posts || document.querySelectorAll('shreddit-post')) {
+      for (const post of posts || document.querySelectorAll<DownloadPost>('shreddit-post')) {
         if (!post.isConnected) continue;
         const type = String(post.getAttribute('post-type') || '').toLowerCase();
         if (!SUPPORTED.has(type) && !this.handledPosts?.has(post)) continue;
@@ -361,7 +482,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (this.mobile.matches) this.dedupe();
     }
-    syncMenu(menu, post) {
+    syncMenu(menu: Element, post: DownloadPost) {
       if (!this.enabled) return;
       const type = String(post.getAttribute('post-type') || '').toLowerCase();
       if (!SUPPORTED.has(type)) return;
@@ -387,7 +508,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       const portal = document.getElementById('post-overflow-menu-bottom-sheet');
       if (!portal) return;
       if (!this.enabled) {
-        const slots = new Set();
+        const slots = new Set<Element>();
         for (const item of portal.querySelectorAll('[data-rt-download="item"]')) {
           const slot = item.closest?.('[slot="devvit-context-actions"]');
           if (slot) slots.add(slot);
@@ -398,7 +519,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (!this.sheetItem) globalThis.RTPostMenuDOM?.retainAction(portal, '[data-rt-download="item"]');
     }
-    action(post) {
+    action(post: DownloadPost) {
       const wrapper = make('rpl-dropdown', 'relative rt-download-action');
       for (const [key, value] of Object.entries({
         placement: 'bottom-start',
@@ -457,7 +578,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       menu.addEventListener('keydown', (event) => this.onPanelKey(event), true);
       return wrapper;
     }
-    menuItem(menu, post) {
+    menuItem(menu: Element, post: DownloadPost) {
       const li = make('li', 'relative list-none mt-0');
       li.setAttribute('role', 'presentation');
       li.dataset.rtDownload = 'item';
@@ -479,7 +600,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       lead.append(box, text);
       row.append(lead, tail);
       li.append(row);
-      const choose = (event) => {
+      const choose = (event: Event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
         this.openSheet(menu, post, li);
@@ -498,7 +619,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       );
       return li;
     }
-    toggle(post, dropdown, button, menu, wasOpen) {
+    toggle(
+      post: DownloadPost,
+      dropdown: HTMLElement,
+      button: HTMLButtonElement,
+      menu: HTMLElement,
+      wasOpen?: boolean | null
+    ) {
       if (this.dropdown === dropdown && (wasOpen ?? dropdown.hasAttribute('open'))) {
         this.close(true);
         return;
@@ -514,7 +641,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       menu.focus({ preventScroll: true });
       this.loadOptions(menu, post);
     }
-    openSheet(menu, post, item) {
+    openSheet(menu: Element, post: DownloadPost, item: HTMLElement) {
       if (this.sheetItem === item && this.panel) {
         this.close(true);
         return;
@@ -524,9 +651,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         container =
           item.closest?.('.rt-menu-sheet-panel') || item.closest?.('[slot="devvit-context-actions"]');
       if (!sheet || !container) return;
-      const host = container.parentElement,
+      const host = container.parentElement!,
         hidden = [];
-      for (const node of [...host.children]) {
+      for (const node of [...host.children] as HTMLElement[]) {
         hidden.push({ node, display: node.style.display });
         node.style.display = 'none';
       }
@@ -553,7 +680,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       back.focus({ preventScroll: true });
       this.loadOptions(panel, post);
     }
-    loadOptions(panel, post) {
+    loadOptions(panel: HTMLElement, post: DownloadPost) {
       const loading = make('div', 'rt-download-loading');
       loading.dataset.rtDownload = 'loading';
       loading.setAttribute('role', 'status');
@@ -582,9 +709,9 @@ import { watchDocumentChildren } from '../core/document-observer';
           return;
         }
         this.renderOptions(panel, post, media);
-        const active = panel.getRootNode().activeElement;
+        const active = (panel.getRootNode() as Document | ShadowRoot).activeElement;
         if (this.dropdown && (active === panel || active === this.button))
-          panel.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+          panel.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
       };
       // Let the menu and its skeleton paint before parsing media or building quality rows.
       if (!document.hidden && typeof requestAnimationFrame === 'function') {
@@ -597,7 +724,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.cancelOptions = () => clearTimeout(timer);
       }
     }
-    renderOptions(panel, post, media) {
+    renderOptions(panel: HTMLElement, post: DownloadPost, media: DownloadMedia) {
       if (media.type === 'gallery' && media.items.length > 1) {
         panel.append(
           this.row({
@@ -619,7 +746,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         )
       );
     }
-    row({ label, caption, icon, onSelect, disabled = false }) {
+    row({ label, caption, icon, onSelect, disabled = false }: DownloadRow) {
       const row = make('div', ROW);
       row.setAttribute('role', 'menuitem');
       row.tabIndex = -1;
@@ -637,7 +764,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       lead.append(box, text);
       row.append(lead, tail);
       if (!disabled) {
-        const choose = (event) => {
+        const choose = (event: Event) => {
           event.preventDefault();
           event.stopImmediatePropagation();
           onSelect();
@@ -657,7 +784,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return row;
     }
-    onPanelKey(event) {
+    onPanelKey(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -667,9 +794,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const rows = [...this.panel.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])')];
+      const rows = [
+        ...this.panel!.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+      ];
       if (!rows.length) return;
-      const current = rows.indexOf(this.panel.getRootNode().activeElement),
+      const current = rows.indexOf(
+          (this.panel!.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement
+        ),
         next =
           event.key === 'Home'
             ? 0
@@ -682,7 +813,7 @@ import { watchDocumentChildren } from '../core/document-observer';
                 : (current + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length;
       rows[next].focus({ preventScroll: true });
     }
-    async download(post, items) {
+    async download(post: DownloadPost, items: DownloadItem[]) {
       if (this.busy) return;
       const plan = M.filesFor(post, items);
       if (!plan.files.length) {
@@ -696,11 +827,12 @@ import { watchDocumentChildren } from '../core/document-observer';
         const response = await this.read({ action: 'download', files: plan.files });
         if (this.downloadJob !== request) return;
         if (!response?.ok) throw Error(response?.error || 'Some downloads could not start.');
-        const focus = this.button || this.sheetItem?.querySelector('[role="menuitem"]');
+        const focus = this.button || this.sheetItem?.querySelector<HTMLElement>('[role="menuitem"]');
         this.close();
         focus?.focus({ preventScroll: true });
       } catch (error) {
-        if (this.downloadJob === request) this.showError(error?.message || 'Unable to download this media.');
+        if (this.downloadJob === request)
+          this.showError((error as Error | undefined)?.message || 'Unable to download this media.');
       } finally {
         if (this.downloadJob === request) {
           this.downloadJob = null;
@@ -709,7 +841,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       }
     }
-    showError(message) {
+    showError(message: string) {
       if (!this.panel) return;
       this.panel.querySelector('[data-rt-download="error"]')?.remove();
       const error = make('div', 'rt-download-error');
@@ -729,7 +861,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.panel?.removeAttribute('aria-busy');
       if (this.dropdown) this.dropdown.removeAttribute('open');
       button?.setAttribute('aria-expanded', 'false');
-      item?.querySelector('[role="menuitem"]')?.setAttribute('aria-expanded', 'false');
+      item?.querySelector<HTMLElement>('[role="menuitem"]')?.setAttribute('aria-expanded', 'false');
       for (const entry of this.hidden) if (entry.node.isConnected) entry.node.style.display = entry.display;
       if (this.sheet) this.panel?.remove();
       else this.panel?.replaceChildren();
@@ -742,14 +874,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.hidden = [];
       this.busy = false;
       if (focus) {
-        const target = button || item?.querySelector('[role="menuitem"]');
+        const target = button || item?.querySelector<HTMLElement>('[role="menuitem"]');
         if (target?.isConnected) target.focus({ preventScroll: true });
       }
     }
   }
   globalThis.RTDownloadUI = Object.freeze({ Download, defaultRead, defaultSettings });
   if (
-    globalThis.top === globalThis &&
+    globalThis.top === (globalThis as typeof window) &&
     globalThis.chrome?.runtime?.id &&
     globalThis.location?.hostname !== 'old.reddit.com'
   )

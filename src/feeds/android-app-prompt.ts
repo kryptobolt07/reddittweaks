@@ -1,12 +1,27 @@
 /* Keep mobile visitors on the web when Reddit presents an app promotion. */
 import { watchDocumentChildren } from '../core/document-observer';
 
+type MobileNavigator = Navigator & { userAgentData?: { platform?: string } };
+type PromotionRoot = Document | ShadowRoot | Element;
+type PromotionAction = HTMLElement &
+  Partial<Pick<HTMLInputElement, 'disabled' | 'form'>> &
+  Partial<Pick<HTMLAnchorElement, 'href' | 'target'>>;
+type PromotionPreferences = Partial<Pick<RTSettings, 'hideMatureOverlay' | 'revealNsfwPostMedia'>> | null;
+
+interface PromotionSettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: PromotionPreferences;
+}
+
 (() => {
   'use strict';
   const mobile = /\b(?:Android|iOS|iPhone|iPad|iPod)\b/i;
   if (
     window.top !== window ||
-    !(mobile.test(navigator.userAgentData?.platform) || mobile.test(navigator.userAgent))
+    !(
+      mobile.test((navigator as MobileNavigator).userAgentData?.platform!) || mobile.test(navigator.userAgent)
+    )
   )
     return;
 
@@ -52,40 +67,47 @@ import { watchDocumentChildren } from '../core/document-observer';
   let observed = new WeakSet();
   const clearedDialogs = new WeakSet();
   const pendingPromotions = new WeakSet();
-  let hideMatureOverlay;
+  let hideMatureOverlay: boolean | undefined;
   let revealNsfwPostMedia = false;
   let observingDoc = false;
-  const pendingDialogs = new Set();
-  const pendingScans = new Set();
+  const pendingDialogs = new Set<Element>();
+  const pendingScans = new Set<Element>();
   let flushQueued = false;
   let flushFrame = 0;
 
   const anyEnabled = () => hideMatureOverlay === true || revealNsfwPostMedia === true;
-  const isExtensionUi = (node) =>
-    Boolean(node?.closest?.('[data-rt-ui]') || node?.getRootNode?.()?.host?.closest?.('[data-rt-ui]'));
+  const isExtensionUi = (node: Node) =>
+    Boolean(
+      (node as Element)?.closest?.('[data-rt-ui]') ||
+        (node?.getRootNode?.() as ShadowRoot | undefined)?.host?.closest?.('[data-rt-ui]')
+    );
 
-  function normalized(value) {
+  function normalized(value: string | null) {
     return (value || '')
       .replace(/[\s\u00a0]+/g, ' ')
       .trim()
       .replace(/[.!?]+$/, '');
   }
 
-  function label(node) {
+  function label(node: Element) {
     return normalized(node.getAttribute('aria-label') || node.textContent);
   }
 
-  function visible(node) {
+  function visible(node: Element) {
     if (node.checkVisibility?.({ checkVisibilityCSS: true }) === false) return false;
-    for (let element = node; element; element = element.parentElement || element.getRootNode().host) {
+    for (
+      let element = node as HTMLElement;
+      element;
+      element = element.parentElement || ((element.getRootNode() as ShadowRoot).host as HTMLElement)
+    ) {
       if (element.hidden || element.getAttribute('aria-hidden') === 'true' || element.inert) return false;
-      if (element.localName === 'dialog' && !element.open) return false;
+      if (element.localName === 'dialog' && !(element as HTMLDialogElement).open) return false;
     }
     const style = getComputedStyle(node);
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
-  function browserRow(action) {
+  function browserRow(action: Element) {
     const row = action.closest('li, [role="listitem"]') || action.parentElement;
     return [...(row?.querySelectorAll('[aria-label], span, p, strong, img[alt]') || [])].some(
       (node) =>
@@ -93,7 +115,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     );
   }
 
-  function safeAction(action) {
+  function safeAction(action: PromotionAction) {
     if (action.disabled || action.getAttribute('aria-disabled') === 'true' || !visible(action)) return false;
     if (!action.matches('a[href]')) return true;
     return (
@@ -103,12 +125,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     );
   }
 
-  function isOpenedPost(node) {
+  function isOpenedPost(node: Element) {
     const id = /^\/(?:(?:r|user|u)\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/|$)/i.exec(location.pathname)?.[1];
     return Boolean(id && node.closest('main shreddit-post')?.id === 't3_' + id);
   }
 
-  function updatePostPromotion(promo) {
+  function updatePostPromotion(promo: Element) {
     const hide =
       hideMatureOverlay === true &&
       isOpenedPost(promo) &&
@@ -154,13 +176,13 @@ import { watchDocumentChildren } from '../core/document-observer';
     });
   }
 
-  function removePromo(node) {
+  function removePromo(node: Element) {
     node.remove();
     if (document.body.classList.contains('rpl-scroll-lock') && !visibleSheet())
       document.body.classList.remove('rpl-scroll-lock');
   }
 
-  function revealPostMedia(gate) {
+  function revealPostMedia(gate: Element) {
     const promo = gate.parentElement;
     if (promo?.matches(POST_PROMO)) updatePostPromotion(promo);
     if (!revealNsfwPostMedia || !isOpenedPost(gate) || !gate.closest(POST_MEDIA + ', [slot="text-body"]'))
@@ -168,18 +190,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (gate.shadowRoot) observe(gate.shadowRoot);
     const button = gate.matches('shreddit-blurred-container')
       ? gate.shadowRoot?.querySelector('button')
-      : gate.querySelector('.rt-sensitive-reveal');
+      : gate.querySelector<PromotionAction>('.rt-sensitive-reveal');
     if (!button || handled.has(button) || button.form || !safeAction(button)) return;
     // Reddit can reapply the blur during hydration and render a fresh control.
     handled.add(button);
     button.click();
   }
 
-  function inspect(dialog) {
+  function inspect(dialog: Element) {
     if (!anyEnabled() || handled.has(dialog) || !dialog.isConnected || isExtensionUi(dialog)) return;
     if (dialog.matches(APP_ONLY)) {
       // Disconnect the promotion owner before its asynchronous showModal can mount the blocking dialog.
-      if (hideMatureOverlay === true) removePromo(dialog.parentElement);
+      if (hideMatureOverlay === true) removePromo(dialog.parentElement!);
       return;
     }
     if (dialog.matches(PAGE_FADE)) {
@@ -197,13 +219,13 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (hideMatureOverlay !== true || clearedDialogs.has(dialog)) return;
     if (dialog.shadowRoot) observe(dialog.shadowRoot);
     const roots = dialog.shadowRoot ? [dialog, dialog.shadowRoot] : [dialog];
-    const allRoots = [...roots];
+    const allRoots: ParentNode[] = [...roots];
     for (const root of roots) {
       for (const tpl of root.querySelectorAll('template')) if (tpl.content) allRoots.push(tpl.content);
     }
     const title = normalized(dialog.getAttribute('aria-label'));
     const allHeadings = allRoots.flatMap((root) => [...root.querySelectorAll(HEADING)]);
-    const allButtons = allRoots.flatMap((root) => [...root.querySelectorAll(BUTTON)]);
+    const allButtons = allRoots.flatMap((root) => [...root.querySelectorAll<PromotionAction>(BUTTON)]);
     const isUnreviewed =
       UNREVIEWED_TITLE.test(title) || allHeadings.some((node) => UNREVIEWED_TITLE.test(label(node)));
     if (
@@ -238,7 +260,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return;
     }
-    const buttons = roots.flatMap((root) => [...root.querySelectorAll(BUTTON)]);
+    const buttons = roots.flatMap((root) => [...root.querySelectorAll<PromotionAction>(BUTTON)]);
     if (!buttons.some((button) => APP.test(label(button)) && !WEB.test(label(button)))) return;
     const browser = buttons.find(
       (button) =>
@@ -251,9 +273,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     browser.click();
   }
 
-  function scan(root) {
+  function scan(root: PromotionRoot) {
     if (!anyEnabled() || !root || isExtensionUi(root)) return;
-    if (root.matches?.(CANDIDATE)) inspect(root);
+    if ((root as Element).matches?.(CANDIDATE)) inspect(root as Element);
     for (const dialog of root.querySelectorAll?.(CANDIDATE) || []) inspect(dialog);
   }
 
@@ -291,14 +313,16 @@ import { watchDocumentChildren } from '../core/document-observer';
     pendingScans.clear();
   }
 
-  const onRecords = (records) => {
+  const onRecords = (records: MutationRecord[]) => {
     if (!anyEnabled()) return;
     let queued = false;
     for (const record of records) {
       const target =
-        record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+        record.target.nodeType === Node.ELEMENT_NODE
+          ? (record.target as Element)
+          : record.target.parentElement;
       if (target && isExtensionUi(target)) continue;
-      const root = record.target.getRootNode();
+      const root = record.target.getRootNode() as ShadowRoot;
       const dialog = target?.closest(CANDIDATE) || root.host?.closest?.(CANDIDATE);
       if (dialog && !handled.has(dialog)) {
         if (record.type === 'attributes' && target === dialog) clearedDialogs.delete(dialog);
@@ -309,7 +333,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       for (const node of record.addedNodes) {
         if (node.nodeType === Node.ELEMENT_NODE && !isExtensionUi(node)) {
-          pendingScans.add(node);
+          pendingScans.add(node as Element);
           queued = true;
         }
       }
@@ -317,9 +341,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (queued) queueFlush();
   };
   const shadowObserver = new MutationObserver(onRecords);
-  let stopDocumentObservation;
+  let stopDocumentObservation: (() => void) | undefined;
 
-  function observe(root) {
+  function observe(root: PromotionRoot) {
     if (!anyEnabled() || observed.has(root)) return;
     observed.add(root);
     if (root === document) {
@@ -366,7 +390,7 @@ import { watchDocumentChildren } from '../core/document-observer';
   document.addEventListener('reddit:route', refreshPost);
   window.addEventListener('popstate', refreshPost);
 
-  function applyPreferences(settings) {
+  function applyPreferences(settings?: PromotionPreferences) {
     const enabled = settings?.hideMatureOverlay !== false;
     const changed = hideMatureOverlay !== enabled;
     hideMatureOverlay = enabled;
@@ -392,7 +416,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     return;
   }
   if (!runtime?.id) return;
-  runtime.onMessage.addListener((message, sender) => {
+  runtime.onMessage.addListener((message: PromotionSettingsMessage, sender) => {
     if (sender?.id === runtime.id && message?.scope === 'rt-posts' && message.action === 'settings-changed') {
       applyPreferences(message.settings);
     }
@@ -406,7 +430,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' })
     )
     .then(
-      (response) => {
+      (response: RTSettingsResponse | undefined) => {
         if (hideMatureOverlay === undefined && response?.ok) applyPreferences(response.settings);
       },
       () => {}

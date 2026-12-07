@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-07
-- **Files:** `src/visual-search/visual-search-boot.js`, `src/visual-search/visual-search.ts`, `src/visual-search/controller/`, `src/visual-search/masonry-grid.ts`, `src/visual-search/frame-capture.ts`, `extension/visual-search-model.js`, `extension/visual-search-broker.js`, `extension/visual-search-styles.js`, `extension/visual-player.html`, `extension/visual-player.js`, `src/visual-search/reverse-search.js`, `extension/reverse-sites.js`, `extension/search-icons.js`, `extension/community-icons.js`
+- **Files:** `src/visual-search/visual-search-boot.ts`, `src/visual-search/visual-search.ts`, `src/visual-search/controller/`, `src/visual-search/masonry-grid.ts`, `src/visual-search/frame-capture.ts`, `extension/visual-search-model.js`, `extension/visual-search-broker.js`, `extension/visual-search-styles.js`, `extension/visual-player.html`, `extension/visual-player.js`, `src/visual-search/reverse-search.ts`, `extension/reverse-sites.js`, `extension/search-icons.js`, `extension/community-icons.js`
 - **Tests:** `tests/visual-search-model.test.cjs`, `tests/visual-search-broker.test.cjs`, `tests/visual-search-ui.test.cjs`, `tests/reverse-search.test.cjs`, `tests/community-icons.test.cjs`
 - **History Archive:** `docs/archive/visual-search-history.md`
 

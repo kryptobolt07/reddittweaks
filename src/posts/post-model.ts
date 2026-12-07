@@ -1,17 +1,89 @@
-// @ts-check
 /* Public post data only. Archive snapshots never establish current deletion status. */
-/** @param {unknown} value @returns {value is string} */
-const validateUsername = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(value);
-/** @param {unknown} value @returns {value is string} */
-const validateId = (value) => typeof value === 'string' && /^(?:t3_)?[a-z0-9]{1,10}$/i.test(value);
-/** @param {unknown} value @returns {value is string} */
-const validateCommentId = (value) => typeof value === 'string' && /^(?:t1_)?[a-z0-9]{1,32}$/i.test(value);
-const idOf = (value) => (validateId(value) ? value.toLowerCase().replace(/^t3_/, '') : '');
-const str = (value, max) => (typeof value === 'string' ? value.slice(0, max).replace(/\u0000/g, '') : '');
-const hexColor = (value) =>
+
+interface ImageDimensions {
+  width?: unknown;
+  height?: unknown;
+  x?: unknown;
+  y?: unknown;
+}
+
+interface MediaSource extends ImageDimensions {
+  url?: unknown;
+  u?: unknown;
+}
+
+interface RedditVideo extends ImageDimensions {
+  hls?: unknown;
+  hls_url?: unknown;
+  dash?: unknown;
+  dash_url?: unknown;
+  fallback?: unknown;
+  fallback_url?: unknown;
+  poster?: unknown;
+  hasAudio?: unknown;
+  has_audio?: unknown;
+  duration?: unknown;
+  is_gif?: unknown;
+}
+
+interface RedditMedia {
+  reddit_video?: RedditVideo;
+  oembed?: Record<string, unknown>;
+}
+
+interface PostInput extends Record<string, unknown> {
+  data?: PostInput;
+  media?: RedditMedia | RTMediaItem[];
+  secure_media?: RedditMedia;
+  preview?: {
+    images?: Array<{ source?: MediaSource; variants?: { gif?: unknown } }>;
+    reddit_video_preview?: { is_gif?: unknown };
+  };
+  gallery_data?: { items?: Array<{ media_id?: unknown }> };
+  media_metadata?: Record<string, { e?: string; m?: string; s?: MediaSource }>;
+  _meta?: { edited_title?: unknown; was_deleted_later?: unknown; removal_type?: unknown };
+}
+
+interface PostOptions {
+  source?: RTNormalizedPost['source'];
+}
+
+interface SearchItem {
+  nodeType?: number;
+  kind?: string;
+  postType?: string;
+  url?: string;
+  domain?: string;
+  title?: string;
+  body?: string;
+  selftext?: string;
+  author?: string;
+  subreddit?: string;
+  flair?: string;
+  link_flair_text?: string;
+  isSelf?: boolean;
+  is_self?: boolean;
+  nsfw?: boolean;
+  over_18?: boolean;
+  over18?: boolean;
+  spoiler?: boolean;
+  created?: string | number;
+  created_utc?: string | number;
+}
+
+const validateUsername = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(value);
+const validateId = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:t3_)?[a-z0-9]{1,10}$/i.test(value);
+const validateCommentId = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:t1_)?[a-z0-9]{1,32}$/i.test(value);
+const idOf = (value: unknown) => (validateId(value) ? value.toLowerCase().replace(/^t3_/, '') : '');
+const str = (value: unknown, max: number) =>
+  typeof value === 'string' ? value.slice(0, max).replace(/\u0000/g, '') : '';
+const hexColor = (value: unknown) =>
   typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim() : '';
 const redditAssetHosts = /(?:^|\.)(?:redd\.it|redditmedia\.com|reddituploads\.com|redditstatic\.com)$/i;
-function redditAssetUrl(value) {
+function redditAssetUrl(value: unknown) {
   if (typeof value !== 'string' || value.length > 4096) return '';
   try {
     const url = new URL(value.replace(/&amp;/gi, '&'));
@@ -26,17 +98,13 @@ function redditAssetUrl(value) {
     return '';
   }
 }
-/**
- * @param {unknown} value
- * @returns {'light' | 'dark' | ''}
- */
-const flairTone = (value) => {
+const flairTone = (value: unknown) => {
   const tone = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return tone === 'light' || tone === 'dark' ? tone : '';
 };
-function normalizeFlairRichtext(list) {
+function normalizeFlairRichtext(list: unknown): RTFlairRichtextItem[] | null {
   if (!Array.isArray(list)) return null;
-  const out = [];
+  const out: RTFlairRichtextItem[] = [];
   for (const entry of list.slice(0, 20)) {
     if (entry?.e === 'text') {
       const t = str(entry.t, 200);
@@ -48,7 +116,7 @@ function normalizeFlairRichtext(list) {
   }
   return out.length ? out : null;
 }
-function normalizeCrosspost(raw) {
+function normalizeCrosspost(raw: PostInput | null | undefined): RTCrosspost | null {
   raw = raw?.data || raw;
   if (!raw || typeof raw !== 'object') return null;
   const id = idOf(raw.id || raw.name || raw.fullname),
@@ -76,7 +144,7 @@ function normalizeCrosspost(raw) {
     media: normalizeMedia(raw)
   };
 }
-function normalizePoll(raw) {
+function normalizePoll(raw: Record<string, unknown> | null | undefined): RTPoll | null {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.options)) return null;
   const options = [];
   for (const opt of raw.options.slice(0, 20)) {
@@ -105,7 +173,7 @@ function normalizePoll(raw) {
   }
   return { options, totalVotes, closed };
 }
-function normalizeOembed(raw) {
+function normalizeOembed(raw: Record<string, unknown> | null | undefined): RTOembed | null {
   if (!raw || typeof raw !== 'object') return null;
   const provider = str(raw.provider_name ?? raw.provider, 100).trim();
   const title = str(raw.title, 300).trim();
@@ -113,7 +181,7 @@ function normalizeOembed(raw) {
   return provider || title || thumbnail ? { provider, title, thumbnail } : null;
 }
 // Archive retrieval time arrives as epoch seconds, sometimes as a numeric string. Anything else is omitted.
-const retrievedAt = (value) => {
+const retrievedAt = (value: unknown) => {
   const number =
     typeof value === 'number'
       ? value
@@ -122,7 +190,7 @@ const retrievedAt = (value) => {
         : NaN;
   return Number.isFinite(number) && number > 0 && number <= 32503680000 ? Math.floor(number) : 0;
 };
-function safeUrl(value, redditOnly = false) {
+function safeUrl(value: unknown, redditOnly = false) {
   if (
     typeof value !== 'string' ||
     value.length > 4096 ||
@@ -154,13 +222,13 @@ function signedOutReads() {
     globalThis.HTMLIFrameElement?.prototype && 'credentialless' in globalThis.HTMLIFrameElement.prototype
   );
 }
-function avatarUrl(value) {
+function avatarUrl(value: unknown) {
   const url = safeUrl(value);
   return url.startsWith('https://') ? url : '';
 }
 // Only Reddit's image hosts are loaded automatically. Archive URLs may contain
 // HTML-escaped query separators; decoding those is not HTML execution.
-function mediaUrl(value) {
+function mediaUrl(value: unknown) {
   if (typeof value !== 'string' || value.length > 4096) return '';
   try {
     const url = new URL(value.replace(/&amp;/gi, '&'));
@@ -184,7 +252,7 @@ function mediaUrl(value) {
     return '';
   }
 }
-function videoUrl(value, extension) {
+function videoUrl(value: unknown, extension: string) {
   if (typeof value !== 'string' || value.length > 4096) return '';
   try {
     const url = new URL(value.replace(/&amp;/gi, '&'));
@@ -200,10 +268,10 @@ function videoUrl(value, extension) {
     return '';
   }
 }
-function normalizeMedia(raw) {
-  const result = [],
+function normalizeMedia(raw: PostInput): RTMediaItem[] {
+  const result: RTMediaItem[] = [],
     seen = new Set();
-  const dims = (item, source) => {
+  const dims = (item: RTMediaItem, source?: ImageDimensions | null) => {
     const width = Number(source?.width ?? source?.x),
       height = Number(source?.height ?? source?.y);
     if (
@@ -218,7 +286,7 @@ function normalizeMedia(raw) {
       item.height = height;
     }
   };
-  const add = (value, kind, dimensions) => {
+  const add = (value: unknown, kind: RTMediaImageItem['kind'], dimensions?: ImageDimensions | null) => {
     const url = mediaUrl(value);
     if (url && !seen.has(url) && result.length < 20) {
       seen.add(url);
@@ -227,7 +295,7 @@ function normalizeMedia(raw) {
       result.push(item);
     }
   };
-  const addVideo = (source, poster) => {
+  const addVideo = (source?: RedditVideo | null, poster?: unknown) => {
     if (!source || result.length) return;
     const hls = videoUrl(source.hls ?? source.hls_url, 'm3u8'),
       dash = videoUrl(source.dash ?? source.dash_url, 'mpd'),
@@ -235,8 +303,8 @@ function normalizeMedia(raw) {
     const first = hls || dash || fallback;
     if (!first) return;
     const id = new URL(first).pathname.split('/')[1],
-      same = (value) => (value && new URL(value).pathname.split('/')[1] === id ? value : '');
-    const item = {
+      same = (value: string) => (value && new URL(value).pathname.split('/')[1] === id ? value : '');
+    const item: RTMediaVideoItem = {
       kind: 'video',
       hls: same(hls),
       dash: same(dash),
@@ -262,7 +330,10 @@ function normalizeMedia(raw) {
     }
   const preview = Array.isArray(raw.preview?.images) ? raw.preview.images[0]?.source : null;
   if (!result.length && (raw.is_video === true || raw.post_hint === 'hosted:video'))
-    addVideo(raw.secure_media?.reddit_video || raw.media?.reddit_video, preview?.url);
+    addVideo(
+      raw.secure_media?.reddit_video || (raw.media as RedditMedia | undefined)?.reddit_video,
+      preview?.url
+    );
   const items = Array.isArray(raw.gallery_data?.items) ? raw.gallery_data.items.slice(0, 20) : [];
   if (!result.length)
     for (const item of items) {
@@ -282,7 +353,7 @@ function normalizeMedia(raw) {
 }
 // Settings schema, defaults, boot mirror allowlist, and normalization live in one declarative registry
 // in rt-runtime.js (loaded before rt-core.js at document_start in the isolated world, in popup.html,
-function cleanShareUrl(value, canonical = '') {
+function cleanShareUrl<T>(value: T, canonical = '') {
   if (typeof value !== 'string' || value !== value.trim()) return value;
   let url;
   try {
@@ -337,7 +408,7 @@ function cleanShareUrl(value, canonical = '') {
     if (/^(?:utm_.+|share_id|share_token|rdt|ref|ref_source)$/i.test(key)) url.searchParams.delete(key);
   return url.href;
 }
-function stripTranslationParam(value) {
+function stripTranslationParam(value: unknown) {
   if (typeof value !== 'string' || !value || value.length > 4096) return '';
   let url;
   try {
@@ -361,7 +432,7 @@ function stripTranslationParam(value) {
   url.searchParams.delete('tl');
   return url.href;
 }
-function snapshotStatus(raw, body) {
+function snapshotStatus(raw: PostInput, body: string): RTNormalizedPost['status'] {
   if (body === '[deleted]' || raw.removed_by_category === 'deleted' || raw.status === 'deleted')
     return 'deleted';
   if (body === '[removed]' || raw.removed_by_category || raw.status === 'removed') return 'removed';
@@ -384,8 +455,8 @@ const embedHosts =
   /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|streamable\.com|twitch\.tv|dailymotion\.com|dai\.ly|gfycat\.com|redgifs\.com|tiktok\.com|rumble\.com|soundcloud\.com|spotify\.com|twitter\.com|x\.com)$/i;
 const embedProviders =
   /youtube|vimeo|streamable|twitch|dailymotion|gfycat|redgifs|tiktok|rumble|soundcloud|spotify|twitter/i;
-function postTypeOf(raw) {
-  if (postTypes.includes(raw.postType)) return raw.postType;
+function postTypeOf(raw: PostInput): RTPostType {
+  if (postTypes.includes(raw.postType as string)) return raw.postType as RTPostType;
   if (raw.crosspost_parent || (Array.isArray(raw.crosspost_parent_list) && raw.crosspost_parent_list.length))
     return 'crosspost';
   if (raw.poll_data && typeof raw.poll_data === 'object') return 'poll';
@@ -411,12 +482,12 @@ function postTypeOf(raw) {
     (/\.gif$/i.test(path) ||
       /\.gif$/i.test(previewPath) ||
       images[0]?.variants?.gif ||
-      raw.media?.reddit_video?.is_gif === true ||
+      (raw.media as RedditMedia | undefined)?.reddit_video?.is_gif === true ||
       raw.preview?.reddit_video_preview?.is_gif === true)
   )
     return 'gif';
   if (raw.is_video === true || raw.post_hint === 'hosted:video' || host === 'v.redd.it') return 'video';
-  const oembed = raw.secure_media?.oembed ?? raw.media?.oembed;
+  const oembed = raw.secure_media?.oembed ?? (raw.media as RedditMedia | undefined)?.oembed;
   if (
     raw.post_hint === 'rich:video' ||
     (oembed && embedProviders.test(String(oembed.provider_name ?? oembed.provider_url ?? ''))) ||
@@ -443,13 +514,13 @@ function postTypeOf(raw) {
 }
 // Images embedded in a text body (Reddit's media_metadata). Only entries the
 // body references are accepted, each validated as a Reddit-hosted image.
-function bodyMedia(raw, text) {
-  const media = [];
+function bodyMedia(raw: PostInput, text: unknown): RTMediaImageItem[] {
+  const media: RTMediaImageItem[] = [];
   if (Array.isArray(raw.bodyMedia)) {
     for (const item of raw.bodyMedia.slice(0, 20)) {
       const url = mediaUrl(item?.url);
       if (!url || item.kind !== 'image') continue;
-      const entry = { url, kind: 'image' },
+      const entry: RTMediaImageItem = { url, kind: 'image' },
         width = Number(item.width),
         height = Number(item.height);
       if (
@@ -494,7 +565,7 @@ function bodyMedia(raw, text) {
     });
     const marker = new RegExp('!\\[[^\\]\\n]*\\]\\(' + key + '\\)', 'i').test(body);
     if (path !== key || (!references && !marker)) continue;
-    const item = { url: source, kind: 'image' },
+    const item: RTMediaImageItem = { url: source, kind: 'image' },
       width = Number(entry.s?.x),
       height = Number(entry.s?.y);
     if (
@@ -513,12 +584,10 @@ function bodyMedia(raw, text) {
   }
   return media;
 }
-/**
- * @param {any} raw
- * @param {{ source?: 'reddit' | 'arctic-shift' }} [options]
- * @returns {RTNormalizedPost | null}
- */
-function normalizePost(raw, { source = 'reddit' } = {}) {
+function normalizePost(
+  raw: PostInput | null | undefined,
+  { source = 'reddit' }: PostOptions = {}
+): RTNormalizedPost | null {
   raw = raw?.data || raw;
   if (!raw || typeof raw !== 'object' || !['reddit', 'arctic-shift'].includes(source)) return null;
   const id = idOf(raw.id || raw.name || raw.fullname),
@@ -534,8 +603,7 @@ function normalizePost(raw, { source = 'reddit' } = {}) {
     return null;
   const body = str(raw.selftext ?? raw.body, 40000),
     status = snapshotStatus(raw, body);
-  /** @type {RTNormalizedPost} */
-  const result = {
+  const result: RTNormalizedPost = {
     id,
     fullname: 't3_' + id,
     author,
@@ -571,12 +639,18 @@ function normalizePost(raw, { source = 'reddit' } = {}) {
   if (raw.distinguished === 'moderator' || raw.distinguished === 'admin')
     result.distinguished = raw.distinguished;
   const crosspost = normalizeCrosspost(
-    Array.isArray(raw.crosspost_parent_list) ? raw.crosspost_parent_list[0] : raw.crosspost
+    (Array.isArray(raw.crosspost_parent_list) ? raw.crosspost_parent_list[0] : raw.crosspost) as
+      | PostInput
+      | undefined
   );
   if (crosspost) result.crosspost = crosspost;
-  const poll = normalizePoll(raw.poll_data ?? raw.poll);
+  const poll = normalizePoll((raw.poll_data ?? raw.poll) as Record<string, unknown> | undefined);
   if (poll) result.poll = poll;
-  const oembed = normalizeOembed(raw.secure_media?.oembed ?? raw.media?.oembed ?? raw.oembed);
+  const oembed = normalizeOembed(
+    raw.secure_media?.oembed ??
+      (raw.media as RedditMedia | undefined)?.oembed ??
+      (raw.oembed as Record<string, unknown> | undefined)
+  );
   if (oembed) result.oembed = oembed;
   result.domain = str(raw.domain, 255);
   // Search-row facts: the community icon (Reddit's image hosts only) and, for comments, the parent post's counts.
@@ -585,20 +659,26 @@ function normalizePost(raw, { source = 'reddit' } = {}) {
     result.subredditIcon = icon;
   if (typeof raw.subredditColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.subredditColor))
     result.subredditColor = raw.subredditColor;
-  for (const key of ['postScore', 'postComments']) {
+  for (const key of ['postScore', 'postComments'] as const) {
     const n = Number(raw[key]);
     if (raw[key] != null && raw[key] !== '' && Number.isFinite(n))
       result[key] = Math.max(-1e9, Math.min(1e9, Math.floor(n)));
   }
   const inline = bodyMedia(raw, body);
   if (inline.length) result.bodyMedia = inline;
-  if (typeof (raw.is_self ?? raw.isSelf) === 'boolean') result.isSelf = raw.is_self ?? raw.isSelf;
+  if (typeof (raw.is_self ?? raw.isSelf) === 'boolean')
+    result.isSelf = (raw.is_self ?? raw.isSelf) as boolean;
   if (source === 'arctic-shift') {
-    result.archiveStatus = ['available', 'deleted', 'removed', 'unknown'].includes(raw.archiveStatus)
-      ? raw.archiveStatus
+    result.archiveStatus = ['available', 'deleted', 'removed', 'unknown'].includes(
+      raw.archiveStatus as string
+    )
+      ? (raw.archiveStatus as RTNormalizedPost['archiveStatus'])
       : status;
     // Who removed it, at Arctic Shift's first capture or its later re-check, and whether the author deleted it later.
-    const removedBy = (value) => (['moderator', 'reddit', 'automod_filtered'].includes(value) ? value : ''),
+    const removedBy = (value: unknown): RTNormalizedPost['archiveRemovedBy'] =>
+        ['moderator', 'reddit', 'automod_filtered'].includes(value as string)
+          ? (value as RTNormalizedPost['archiveRemovedBy'])
+          : '',
       meta = raw._meta && typeof raw._meta === 'object' ? raw._meta : {};
     // Reddit also retitles a removed post "[ Removed by moderator ]", which the archive's re-check can record.
     const retitled =
@@ -620,12 +700,10 @@ function normalizePost(raw, { source = 'reddit' } = {}) {
   }
   return result;
 }
-/**
- * @param {any} raw
- * @param {{ source?: 'reddit' | 'arctic-shift' }} [options]
- * @returns {RTNormalizedComment | null}
- */
-function normalizeComment(raw, { source = 'reddit' } = {}) {
+function normalizeComment(
+  raw: PostInput | null | undefined,
+  { source = 'reddit' }: PostOptions = {}
+): RTNormalizedComment | null {
   raw = raw?.data || raw;
   if (!raw || typeof raw !== 'object' || !['reddit', 'arctic-shift'].includes(source)) return null;
   const input = raw.id || raw.name || raw.fullname;
@@ -650,7 +728,7 @@ function normalizeComment(raw, { source = 'reddit' } = {}) {
   delete base.crosspost;
   delete base.poll;
   delete base.oembed;
-  const extra = {};
+  const extra: Partial<RTNormalizedComment> = {};
   if (raw.is_submitter === true || raw.isSubmitter === true) extra.isSubmitter = true;
   if (raw.edited === true) extra.edited = true;
   else if (
@@ -680,7 +758,7 @@ function normalizeComment(raw, { source = 'reddit' } = {}) {
   };
 }
 // Minimal parent-post facts for comment titles and restriction flags. Only the requested ID set is trusted by callers.
-function normalizeLinkInfo(raw) {
+function normalizeLinkInfo(raw: PostInput | null | undefined): RTLinkInfo | null {
   raw = raw?.data || raw;
   if (!raw || typeof raw !== 'object' || !validateId(raw.id)) return null;
   return {
@@ -696,7 +774,7 @@ function normalizeLinkInfo(raw) {
 // used [deleted]/[removed]. Notices of nested replies never count.
 const deletedNotice = /^(?:\[deleted\]|comment deleted by user|\[\s*deleted by user\s*\])$/i,
   removedNotice = /^(?:\[removed\]|comment removed by moderator|\[\s*removed by (?:moderator|reddit)\s*\])$/i;
-const noticeStatus = (text) => {
+const noticeStatus = (text: unknown) => {
   const value = String(text || '').trim();
   return deletedNotice.test(value) ? 'deleted' : removedNotice.test(value) ? 'removed' : '';
 };
@@ -704,8 +782,8 @@ const noticeStatus = (text) => {
 // body counts, so user text that is exactly "[removed]" in a later paragraph (or
 // in a nested reply) is never mistaken for Reddit's notice.
 const itemSelector = 'shreddit-comment,shreddit-profile-comment,shreddit-post';
-const isComment = (node) => node?.matches?.('shreddit-comment,shreddit-profile-comment');
-function* ownElements(node, selector, skip = '') {
+const isComment = (node?: Element | null) => node?.matches?.('shreddit-comment,shreddit-profile-comment');
+function* ownElements(node: Element | null | undefined, selector: string, skip = '') {
   const blocked = skip
     ? itemSelector + ',#comment-children,[slot="children"],' + skip
     : itemSelector + ',#comment-children,[slot="children"]';
@@ -719,20 +797,20 @@ function* ownElements(node, selector, skip = '') {
     if (element.firstElementChild) pending.push(element.firstElementChild);
   }
 }
-function noticeParagraph(node) {
+function noticeParagraph(node: Element | null | undefined) {
   for (const p of ownElements(
     node,
     'p',
     'summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]'
   )) {
-    const text = p.textContent.trim();
+    const text = p.textContent!.trim();
     if (text) return noticeStatus(text) ? p : null;
   }
   return null;
 }
-function domStatus(node, paragraph = noticeParagraph(node)) {
+function domStatus(node: Element | null | undefined, paragraph = noticeParagraph(node)) {
   if (!node?.querySelectorAll) return '';
-  const flag = (name) => node.hasAttribute(name) && node.getAttribute(name) !== 'false',
+  const flag = (name: string) => node.hasAttribute(name) && node.getAttribute(name) !== 'false',
     state = (node.getAttribute('item-state') || '').toLowerCase(),
     title = noticeStatus(node.getAttribute('post-title'));
   const notice = noticeStatus(paragraph?.textContent);
@@ -740,7 +818,7 @@ function domStatus(node, paragraph = noticeParagraph(node)) {
   const bannerText = isComment(node)
     ? ''
     : [...ownElements(node, '[slot="post-removed-banner"]')]
-        .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+        .map((el) => el.textContent!.replace(/\s+/g, ' ').trim())
         .join(' ');
   const banner = bannerText
     ? /\bdeleted\b/i.test(bannerText) && !/\bremoved\b/i.test(bannerText)
@@ -765,26 +843,32 @@ function domStatus(node, paragraph = noticeParagraph(node)) {
     return 'removed';
   return '';
 }
-const normalizeItem = (raw, options) =>
-  raw?.kind === 'comment' || /^t1_/i.test(raw?.name || raw?.fullname || raw?.id || '')
+const normalizeItem = (raw?: PostInput | null, options?: PostOptions) =>
+  raw?.kind === 'comment' || /^t1_/i.test((raw?.name || raw?.fullname || raw?.id || '') as string)
     ? normalizeComment(raw, options)
     : normalizePost(raw, options);
-/**
- * @param {any[]} livePosts
- * @param {any[]} archivePosts
- * @param {{ username?: string, visibleIds?: Iterable<string>, sort?: string, range?: string, now?: number }} [options]
- * @returns {Array<RTNormalizedPost | RTNormalizedComment>}
- */
 function mergePosts(
-  livePosts,
-  archivePosts,
-  { username, visibleIds = [], sort = 'new', range = 'all', now = Date.now() / 1000 } = {}
-) {
+  livePosts: readonly PostInput[],
+  archivePosts: readonly PostInput[],
+  {
+    username,
+    visibleIds = [],
+    sort = 'new',
+    range = 'all',
+    now = Date.now() / 1000
+  }: {
+    username?: string;
+    visibleIds?: Iterable<string>;
+    sort?: string;
+    range?: string;
+    now?: number;
+  } = {}
+): Array<RTNormalizedPost | RTNormalizedComment> {
   if (!validateUsername(username)) return [];
-  const same = (post) => post.author.toLowerCase() === username.toLowerCase();
+  const same = (post: RTNormalizedPost) => post.author.toLowerCase() === username.toLowerCase();
   const visible = new Set(Array.from(visibleIds, (value) => String(value).toLowerCase())),
-    posts = new Map(),
-    rank = new Map();
+    posts = new Map<string, RTNormalizedPost | RTNormalizedComment>(),
+    rank = new Map<string, number>();
   for (const raw of Array.isArray(archivePosts) ? archivePosts : []) {
     const post = normalizeItem(raw, { source: 'arctic-shift' });
     if (post && same(post)) posts.set(post.fullname, { ...post, archiveAvailable: true });
@@ -795,8 +879,7 @@ function mergePosts(
     if (!rank.has(post.fullname)) rank.set(post.fullname, rank.size);
     const archived = posts.get(post.fullname);
     if (!same(post) && !(post.author === '[deleted]' && archived)) continue;
-    /** @type {RTNormalizedPost | RTNormalizedComment} */
-    const merged = {
+    const merged: RTNormalizedPost | RTNormalizedComment = {
       ...post,
       over18: post.over18 || archived?.over18 === true,
       spoiler: post.spoiler || archived?.spoiler === true,
@@ -815,7 +898,9 @@ function mergePosts(
     }
     posts.set(post.fullname, merged);
   }
-  const duration = { hour: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 }[range],
+  const duration = (
+      { hour: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 } as Record<string, number>
+    )[range],
     cutoff = sort === 'top' && duration ? now - duration : -Infinity;
   return [...posts.values()]
     .filter((post) => post.created >= cutoff)
@@ -839,15 +924,15 @@ function mergePosts(
 }
 // One record shape for search predicates, whether backed by API/archive data
 // or a native card. Comment parent titles must never become comment body text.
-function searchNativeFacts(native) {
-  const attr = (...names) => {
+function searchNativeFacts(native: Element) {
+  const attr = (...names: string[]) => {
     for (const name of names) {
       const value = native.getAttribute(name);
       if (value != null) return value;
     }
     return undefined;
   };
-  const flag = (...names) => {
+  const flag = (...names: string[]) => {
     const value = attr(...names);
     return value == null ? undefined : !['false', 'no', '0'].includes(value.toLowerCase());
   };
@@ -866,9 +951,9 @@ function searchNativeFacts(native) {
     flair: native.querySelector('[slot="post-flair"],.linkflairlabel')?.textContent,
     isSelf:
       flag('is-self') ??
-      (['text', 'textmedia'].includes(type)
+      (['text', 'textmedia'].includes(type!)
         ? true
-        : ['link', 'image', 'gif', 'video', 'gallery', 'embed'].includes(type)
+        : ['link', 'image', 'gif', 'video', 'gallery', 'embed'].includes(type!)
           ? false
           : undefined),
     nsfw: flag('nsfw', 'is-nsfw'),
@@ -876,12 +961,15 @@ function searchNativeFacts(native) {
     created: attr('created-timestamp')
   };
 }
-function searchRecord(item = {}, native = null) {
+function searchRecord(item: SearchItem = {}, native: Element | RTSearchNativeFacts | null = null) {
   if (item?.nodeType === 1) {
-    native = item;
+    native = item as Element;
     item = {};
   }
-  const facts = native?.nodeType === 1 ? searchNativeFacts(native) : native,
+  const facts =
+      (native as Element | null)?.nodeType === 1
+        ? searchNativeFacts(native as Element)
+        : (native as RTSearchNativeFacts | null),
     comment = item.kind === 'comment' || facts?.comment;
   const url = item.url || facts?.url,
     type = facts?.type || globalThis.RTFeedFilters?.inferType(item) || item.postType;
@@ -905,7 +993,7 @@ function searchRecord(item = {}, native = null) {
     created: item.created ?? item.created_utc ?? facts?.created
   };
 }
-function filteredCommunity(url) {
+function filteredCommunity(url: URL) {
   const match = /^\/r\/([a-z0-9_]{2,21})(?:\/(?:best|hot|new|top|rising|controversial))?\/?$/i.exec(
     url.pathname
   );
@@ -919,26 +1007,21 @@ function filteredCommunity(url) {
     : '';
 }
 // Preserve insertion order for live DOM keys without keeping abandoned elements alive.
-/**
- * @template {object} [K=Element]
- * @template [V=any]
- * @template [Entry=[K, V]]
- */
-class WeakElementMap {
-  #entries = new WeakMap();
-  #ordered = new Set();
-  #registry = new FinalizationRegistry((ref) => this.#ordered.delete(ref));
+class WeakElementMap<K extends object = Element, V = unknown, Entry = [K, V]> {
+  #entries = new WeakMap<K, { ref: WeakRef<K>; value: V }>();
+  #ordered = new Set<WeakRef<K>>();
+  #registry = new FinalizationRegistry<WeakRef<K>>((ref) => this.#ordered.delete(ref));
 
   get size() {
     return this.#ordered.size;
   }
-  has(key) {
+  has(key: K) {
     return this.#entries.has(key);
   }
-  get(key) {
+  get(key: K) {
     return this.#entries.get(key)?.value;
   }
-  set(key, value) {
+  set(key: K, value: V) {
     const existing = this.#entries.get(key);
     if (existing) {
       existing.value = value;
@@ -950,7 +1033,7 @@ class WeakElementMap {
     this.#registry.register(key, ref, ref);
     return this;
   }
-  delete(key) {
+  delete(key: K) {
     const entry = this.#entries.get(key);
     if (!entry) return false;
     this.#registry.unregister(entry.ref);
@@ -962,38 +1045,31 @@ class WeakElementMap {
     this.#ordered.clear();
     this.#entries = new WeakMap();
   }
-  /** @returns {Generator<K, void, unknown>} */
-  *keys() {
-    for (const [key] of /** @type {Iterable<[K, V]>} */ (this)) yield key;
+  *keys(): Generator<K, void, unknown> {
+    for (const [key] of this as unknown as Iterable<[K, V]>) yield key;
   }
-  /** @returns {Generator<Entry, void, unknown>} */
-  *[Symbol.iterator]() {
+  *[Symbol.iterator](): Generator<Entry, void, unknown> {
     for (const ref of this.#ordered) {
       const key = ref.deref();
-      if (key) yield/** @type {any} */ ([key, this.#entries.get(key).value]);
+      if (key) yield [key, this.#entries.get(key)!.value] as unknown as Entry;
       else this.#ordered.delete(ref);
     }
   }
 }
-/**
- * @template {object} [K=Element]
- * @extends {WeakElementMap<K, boolean, K>}
- */
-class WeakElementSet extends WeakElementMap {
-  constructor(values = []) {
+class WeakElementSet<K extends object = Element> extends WeakElementMap<K, boolean, K> {
+  constructor(values: Iterable<K> = []) {
     super();
     for (const value of values) this.add(value);
   }
-  add(value) {
+  add(value: K) {
     this.set(value, true);
     return this;
   }
   keys() {
     return this.values();
   }
-  /** @returns {Generator<K, void, unknown>} */
-  *values() {
-    for (const [key] of /** @type {Generator<[K, boolean], void, unknown>} */ (super[Symbol.iterator]()))
+  *values(): Generator<K, void, unknown> {
+    for (const [key] of super[Symbol.iterator]() as unknown as Generator<[K, boolean], void, unknown>)
       yield key;
   }
   [Symbol.iterator]() {
@@ -1001,10 +1077,6 @@ class WeakElementSet extends WeakElementMap {
   }
 }
 // The surfaces every "Choose surfaces" list in the popup offers, and which one an address is.
-/**
- * @param {string} [path]
- * @returns {RTSurface}
- */
 function surfaceOf(path = globalThis.location?.pathname || '/') {
   // Post pages carry the post ID after /comments/; a profile's Comments tab (/user/x/comments/) does not.
   if (/\/comments\/[a-z0-9]+(\/|$)/i.test(path)) return 'comments';

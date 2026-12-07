@@ -12,7 +12,7 @@ export const archiveProfileMethods = {
     this: Discovery,
     context: ProfileRoute,
     notice: HTMLElement,
-    anchor: HTMLElement = notice,
+    anchor: HTMLElement | Comment = notice,
     state = 'deleted',
     profileMeta: BlockedProfileMeta | null = null
   ) {

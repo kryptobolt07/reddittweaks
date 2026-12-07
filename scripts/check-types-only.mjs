@@ -4,6 +4,7 @@
  * Proves that changes to TypeScript files since a git revision are type-only: every changed .ts file compiles
  * to exactly the same JavaScript as it did at that revision, once esbuild strips types and comments. New .ts
  * files must compile to nothing but imports and exports of types (for example a types.ts of interfaces).
+ * A JavaScript source replaced by a same-path TypeScript source may differ in formatting.
  *
  * Usage:
  *   node scripts/check-types-only.mjs <base-revision> [path ...]   (default paths: src types)
@@ -18,12 +19,13 @@ import * as esbuild from 'esbuild';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** @param {string} source @param {string} file */
-async function compiled(source, file) {
+async function compiled(source, file, renamed = false) {
   const result = await esbuild.transform(source, {
-    loader: 'ts',
+    loader: file.endsWith('.ts') ? 'ts' : 'js',
     format: 'esm',
     target: 'esnext',
     legalComments: 'none',
+    minifyWhitespace: renamed,
     sourcefile: file
   });
   return result.code;
@@ -36,28 +38,32 @@ export async function checkTypesOnly(base, paths = ['src', 'types'], root = ROOT
   const changed = git('diff', '--name-status', '--no-renames', base, '--', ...paths)
     .split('\n')
     .filter(Boolean)
-    .map((line) => line.split('\t'))
-    .filter(([, file]) => file.endsWith('.ts') && !file.endsWith('.d.ts'));
+    .map((line) => line.split('\t'));
+  const removedJs = new Set(changed.filter(([status, file]) => status === 'D' && file.endsWith('.js')).map(([, file]) => file));
+  const changedTs = changed.filter(([, file]) => file.endsWith('.ts') && !file.endsWith('.d.ts'));
   const untracked = git('ls-files', '--others', '--exclude-standard', '--', ...paths)
     .split('\n')
     .filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
     .map((file) => ['A', file]);
   /** @type {string[]} */
   const problems = [];
-  for (const [status, file] of [...changed, ...untracked]) {
+  for (const [status, file] of [...changedTs, ...untracked]) {
     if (status === 'D') {
       problems.push(`${file}: deleted`);
       continue;
     }
-    const now = await compiled(fs.readFileSync(path.join(root, file), 'utf8'), file);
-    if (status === 'A') {
+    const oldJs = file.replace(/\.ts$/, '.js');
+    const renamed = status === 'A' && removedJs.has(oldJs);
+    const now = await compiled(fs.readFileSync(path.join(root, file), 'utf8'), file, renamed);
+    if (status === 'A' && !renamed) {
       const runtime = now
         .split('\n')
         .filter((line) => line.trim() && !/^export\s*\{\s*\};?$/.test(line.trim()));
       if (runtime.length) problems.push(`${file}: new file has runtime code (${runtime[0].slice(0, 60)})`);
       continue;
     }
-    const before = await compiled(git('show', `${base}:${file}`), file);
+    const beforeFile = renamed ? oldJs : file;
+    const before = await compiled(git('show', `${base}:${beforeFile}`), beforeFile, renamed);
     if (before !== now) {
       const a = before.split('\n'),
         b = now.split('\n');
@@ -66,7 +72,7 @@ export async function checkTypesOnly(base, paths = ['src', 'types'], root = ROOT
       problems.push(`${file}: runtime code changed at output line ${i + 1}: «${(a[i] ?? '').trim()}» → «${(b[i] ?? '').trim()}»`);
     }
   }
-  return { checked: changed.length + untracked.length, problems };
+  return { checked: changedTs.length + untracked.length, problems };
 }
 
 async function main() {

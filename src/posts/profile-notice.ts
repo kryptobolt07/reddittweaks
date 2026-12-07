@@ -10,18 +10,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     enabledApplied = false,
     revision = 0,
     restoreRevision = 0;
-  const notices = new Map();
+  const notices = new Map<HTMLElement, Comment>();
   const unavailableSelector =
     'shreddit-app > div:has(> img[alt="Deleted user"]):has(> h3),shreddit-app > #shreddit-forbidden:has(svg[icon-name="ban-fill"]):has(#shreddit-forbidden-title)';
   const notFoundSelector =
     'shreddit-app[user-logged-in="true"] > #shreddit-forbidden:has(#shreddit-forbidden-not_found):has(svg[icon-name="meme-fill"]):not(:has(svg[icon-name="ban-fill"],img[alt="Deleted user"]))';
   let blockedOn = true,
     blockedScope = '',
-    blockedResult,
+    blockedResult: boolean | undefined,
     blockedReady = false,
     blockedTimer = 0,
-    blockedLoader = null;
-  function updateBlockedHold(doc, loc) {
+    blockedLoader: HTMLElement | null = null;
+  function updateBlockedHold(doc: Document, loc: Location) {
     const username =
       blockedOn &&
       loc?.pathname
@@ -83,27 +83,27 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     if (notice && blockedResult === undefined && !blockedTimer) {
       // If discovery never starts, let Reddit explain why the profile is unavailable.
-      blockedTimer = setTimeout(() => resolveBlockedNotice(username, false), 30000);
+      blockedTimer = setTimeout(() => resolveBlockedNotice(username as string, false), 30000);
     }
   }
-  function resolveBlockedNotice(username, confirmed) {
+  function resolveBlockedNotice(username: string, confirmed: boolean) {
     if (!blockedScope || !blockedScope.startsWith(username.toLowerCase() + ':')) return;
     clearTimeout(blockedTimer);
     blockedTimer = 0;
     blockedResult = confirmed;
     updateBlockedHold(document, window.location);
   }
-  function completeBlockedProfile(username) {
+  function completeBlockedProfile(username: string) {
     if (blockedResult !== true || blockedReady || !blockedScope.startsWith(username.toLowerCase() + ':'))
       return;
     blockedReady = true;
     updateBlockedHold(document, window.location);
   }
-  function unavailableState(notice) {
+  function unavailableState(notice: Element) {
     if (notice.matches('shreddit-app > div:has(> img[alt="Deleted user"]):has(> h3)')) return 'deleted';
     return notice.matches('shreddit-app > #shreddit-forbidden:has(svg[icon-name="ban-fill"])') &&
       /^This account (?:has been (?:banned|suspended)|is suspended)$/i.test(
-        notice.querySelector('#shreddit-forbidden-title')?.textContent.trim()
+        notice.querySelector('#shreddit-forbidden-title')?.textContent!.trim()!
       )
       ? 'banned'
       : '';
@@ -113,18 +113,18 @@ import { watchDocumentChildren } from '../core/document-observer';
   // has loaded into this same isolated world, its shared test is used instead.
   const noticePattern =
     /^(?:\[deleted\]|comment deleted by user|\[\s*deleted by user\s*\]|\[removed\]|comment removed by moderator|\[\s*removed by (?:moderator|reddit)\s*\])$/i;
-  const isNotice = (text) =>
+  const isNotice = (text: string) =>
     globalThis.RTPostModel?.noticeStatus
       ? Boolean(globalThis.RTPostModel.noticeStatus(text))
       : noticePattern.test(String(text || '').trim());
-  const isRemoval = (text) =>
+  const isRemoval = (text: string) =>
     globalThis.RTPostModel?.noticeStatus
       ? globalThis.RTPostModel.noticeStatus(text) === 'removed'
       : /^\[\s*removed(?: by (?:moderator|reddit))?\s*\]$|^comment removed by moderator$/i.test(text.trim());
   // A comment's own notice is its first non-empty own body paragraph; a later "[removed]"
   // paragraph is user text.
-  const ownNotice = (comment) => {
-    if (globalThis.RTPostModel) return RTPostModel.noticeParagraph(comment);
+  const ownNotice = (comment: Element): HTMLElement | null => {
+    if (globalThis.RTPostModel) return RTPostModel.noticeParagraph(comment) as HTMLElement | null;
     const skip =
       'shreddit-comment,#comment-children,[slot="children"],summary,[slot="actionRow"],[slot="commentMeta"],[data-rt-recovered-text]';
     const nodes = [comment.firstElementChild];
@@ -134,8 +134,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (node.nextElementSibling) nodes.push(node.nextElementSibling);
       if (node.matches(skip)) continue;
       if (node.tagName === 'P') {
-        const text = node.textContent.trim();
-        if (text) return isNotice(text) ? node : null;
+        const text = node.textContent!.trim();
+        if (text) return isNotice(text) ? (node as HTMLElement) : null;
       }
       if (node.firstElementChild) nodes.push(node.firstElementChild);
     }
@@ -143,32 +143,33 @@ import { watchDocumentChildren } from '../core/document-observer';
   };
   // Mark a comment's own removal notice in the mutation microtask, before
   // paint and before the slower document_idle restorer or its 200ms scan.
-  function prepareComments(doc, records) {
-    const candidates = new Set(),
+  function prepareComments(doc: Document, records?: MutationRecord[] | Event) {
+    const candidates = new Set<HTMLElement>(),
       selector = 'main shreddit-comment[thingid]';
     if (Array.isArray(records)) {
       for (const record of records) {
         if (record.target.nodeType === 1) {
-          const parent = record.target.closest(selector);
+          const parent = (record.target as Element).closest<HTMLElement>(selector);
           if (parent) candidates.add(parent);
         }
         for (const node of record.addedNodes)
           if (node.nodeType === 1) {
-            if (node.matches(selector)) candidates.add(node);
-            for (const comment of node.querySelectorAll(selector)) candidates.add(comment);
+            if ((node as HTMLElement).matches(selector)) candidates.add(node as HTMLElement);
+            for (const comment of (node as Element).querySelectorAll<HTMLElement>(selector))
+              candidates.add(comment);
           }
       }
-    } else for (const comment of doc.querySelectorAll(selector)) candidates.add(comment);
+    } else for (const comment of doc.querySelectorAll<HTMLElement>(selector)) candidates.add(comment);
     const post = window.location.pathname.match(/\/comments\/([a-z0-9]{1,10})(?:\/|$)/i)?.[1]?.toLowerCase();
     for (const comment of candidates) {
       if (
         comment.closest('[data-rt-ui="archive-subreddit"]') ||
         comment.hasAttribute('data-rt-settled') ||
-        (comment.getAttribute('postid') && comment.getAttribute('postid').toLowerCase() !== 't3_' + post)
+        (comment.getAttribute('postid') && comment.getAttribute('postid')!.toLowerCase() !== 't3_' + post)
       )
         continue;
       const notice = ownNotice(comment);
-      if (!notice || isRemoval(notice.textContent)) continue;
+      if (!notice || isRemoval(notice.textContent!)) continue;
       notice.dataset.rtNotice = 'true';
       notice.dataset.rtHold = '';
       comment.setAttribute('data-rt-pending', '');
@@ -197,8 +198,14 @@ import { watchDocumentChildren } from '../core/document-observer';
         /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/[a-z0-9]{1,10}\/(?:[^/]+\/)?comment\/([a-z0-9]{1,32})\/?$/i
       )?.[1]
       ?.toLowerCase() || '';
-  const heldAlert = { node: null, anchor: null, timer: 0, id: '', resolved: '' };
-  function releaseAlert(node) {
+  const heldAlert: {
+    node: HTMLElement | null;
+    anchor: Comment | null;
+    timer: number;
+    id: string;
+    resolved: string;
+  } = { node: null, anchor: null, timer: 0, id: '', resolved: '' };
+  function releaseAlert(node: Node) {
     const { anchor } = heldAlert;
     heldAlert.resolved = heldAlert.id;
     clearTimeout(heldAlert.timer);
@@ -208,12 +215,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (anchor?.isConnected) anchor.replaceWith(node);
     else anchor?.remove();
   }
-  function holdAlert(doc) {
+  function holdAlert(doc: Document) {
     if (heldAlert.node) return;
     const id = permalinkComment();
     if (!id || heldAlert.resolved === id) return;
-    const alert = [...doc.querySelectorAll('faceplate-alert[message]:not([data-rt-ui])')].find((node) =>
-      /no longer exists/i.test(node.getAttribute('message') || '')
+    const alert = [...doc.querySelectorAll<HTMLElement>('faceplate-alert[message]:not([data-rt-ui])')].find(
+      (node) => /no longer exists/i.test(node.getAttribute('message') || '')
     );
     if (!alert) return;
     const anchor = doc.createComment('rt-comment-alert');
@@ -225,7 +232,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     heldAlert.timer = setTimeout(() => resolveCommentAlert(id, ''), 10000);
   }
   // status: 'deleted' or 'removed' once the archive filled in this comment; '' to show Reddit's own toast.
-  function resolveCommentAlert(id, status) {
+  function resolveCommentAlert(id: string, status: 'deleted' | 'removed' | 'blocked' | '') {
     if (
       !heldAlert.node ||
       heldAlert.id !==
@@ -239,7 +246,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       releaseAlert(original);
       return true;
     }
-    const alert = original.cloneNode(false);
+    const alert = original.cloneNode(false) as HTMLElement;
     alert.dataset.rtUi = 'comment-alert';
     alert.setAttribute(
       'message',
@@ -248,7 +255,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     releaseAlert(alert);
     return true;
   }
-  function setRestoreEnabled(value) {
+  function setRestoreEnabled(value?: boolean) {
     restoreRevision++;
     restore = value === true;
     refresh();
@@ -263,18 +270,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     holdExpired = false,
     holdTimer = 0,
     holdRoute = '',
-    communityLoader = null;
+    communityLoader: HTMLElement | null = null;
   const holdAttr = 'data-rt-subreddit-hold',
     mountedAttr = 'data-rt-subreddit-mounted',
     modalWording = /\bis (?:banned|private)\.?$/i;
-  function releaseModal(modal) {
+  function releaseModal(modal: HTMLElement) {
     if (modal.hasAttribute(mountedAttr)) return;
     modal.removeAttribute(holdAttr);
     modal.style.removeProperty('display');
   }
-  const heldModals = new Set();
+  const heldModals = new Set<HTMLElement>();
   const modalSelector = 'guard-community-modal[subredditname]';
-  function holdModals(doc, loc, records) {
+  function holdModals(doc: Document, loc: Location, records?: MutationRecord[] | Event) {
     const path = loc?.pathname || '',
       match = path.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/comments\/[a-z0-9]{1,10}(?:\/.*)?)?\/?$/i);
     const requested =
@@ -299,23 +306,24 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (wanted) {
       const candidates = new Set(heldModals);
       if (!Array.isArray(records)) {
-        for (const modal of doc.querySelectorAll(modalSelector)) candidates.add(modal);
+        for (const modal of doc.querySelectorAll<HTMLElement>(modalSelector)) candidates.add(modal);
       } else
         for (const record of records) {
-          const parent = record.target.closest?.(modalSelector);
+          const parent = (record.target as HTMLElement).closest?.<HTMLElement>(modalSelector);
           if (parent) candidates.add(parent);
           for (const node of record.addedNodes) {
-            if (node.matches?.(modalSelector)) candidates.add(node);
-            else if (node.firstElementChild && !node.closest('[data-rt-ui]'))
-              for (const modal of node.querySelectorAll(modalSelector)) candidates.add(modal);
+            if ((node as HTMLElement).matches?.(modalSelector)) candidates.add(node as HTMLElement);
+            else if ((node as Element).firstElementChild && !(node as Element).closest('[data-rt-ui]'))
+              for (const modal of (node as Element).querySelectorAll<HTMLElement>(modalSelector))
+                candidates.add(modal);
           }
         }
       for (const modal of candidates) {
         if (!modal.isConnected || modal.hasAttribute(mountedAttr)) continue;
         // The title may not have been parsed yet: hold first, and let go once it names another state (e.g. quarantine).
-        const title = modal.querySelector('[slot="title"]')?.textContent.replace(/\s+/g, ' ').trim() || '';
+        const title = modal.querySelector('[slot="title"]')?.textContent!.replace(/\s+/g, ' ').trim() || '';
         if (
-          modal.getAttribute('subredditname')?.toLowerCase() !== match[1].toLowerCase() ||
+          modal.getAttribute('subredditname')?.toLowerCase() !== match![1].toLowerCase() ||
           (title && !modalWording.test(title))
         ) {
           if (modal.hasAttribute(holdAttr)) releaseModal(modal);
@@ -355,7 +363,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         refresh([]);
       }, 2000);
   }
-  function refresh(records) {
+  function refresh(records?: MutationRecord[] | Event) {
     const doc = globalThis.document || window.document;
     if (!doc) return;
     const loc = window.location || globalThis.location;
@@ -411,20 +419,21 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (!active) return;
     const selector =
         'main #empty-feed-content:has(img[src*="/shreddit/assets/snoo_wave."]),' + unavailableSelector,
-      candidates = new Set();
+      candidates = new Set<HTMLElement>();
     if (Array.isArray(records)) {
       for (const record of records) {
         if (record.target.nodeType === 1) {
-          const parent = record.target.closest(selector);
+          const parent = (record.target as Element).closest<HTMLElement>(selector);
           if (parent) candidates.add(parent);
         }
         for (const node of record.addedNodes)
           if (node.nodeType === 1) {
-            if (node.matches(selector)) candidates.add(node);
-            for (const notice of node.querySelectorAll(selector)) candidates.add(notice);
+            if ((node as HTMLElement).matches(selector)) candidates.add(node as HTMLElement);
+            for (const notice of (node as Element).querySelectorAll<HTMLElement>(selector))
+              candidates.add(notice);
           }
       }
-    } else for (const notice of doc.querySelectorAll(selector)) candidates.add(notice);
+    } else for (const notice of doc.querySelectorAll<HTMLElement>(selector)) candidates.add(notice);
     for (const notice of candidates) {
       if (!notice.isConnected || (notice.id === 'shreddit-forbidden' && !unavailableState(notice))) continue;
       const anchor = doc.createComment('rt-profile-notice');
@@ -436,29 +445,32 @@ import { watchDocumentChildren } from '../core/document-observer';
      account's as plain text (captured 2026-11-15). Give them the same links, with the live card's classes, so the
      profile (and its archived activity) is one click away. Only cards Reddit marks suspended are changed. */
   const cardSelector = '[data-testid="user-hover-card"]';
-  function linkSuspendedCards(doc, records) {
-    const cards = new Set();
+  function linkSuspendedCards(doc: Document, records?: MutationRecord[] | Event) {
+    const cards = new Set<HTMLElement>();
     if (Array.isArray(records)) {
       for (const record of records) {
         if (!record.addedNodes.length) continue;
         for (const node of record.addedNodes)
           if (node.nodeType === 1) {
-            if (node.matches(cardSelector)) cards.add(node);
-            else if (node.firstElementChild)
-              for (const card of node.querySelectorAll(cardSelector)) cards.add(card);
+            if ((node as HTMLElement).matches(cardSelector)) cards.add(node as HTMLElement);
+            else if ((node as Element).firstElementChild)
+              for (const card of (node as Element).querySelectorAll<HTMLElement>(cardSelector))
+                cards.add(card);
           }
       }
-    } else for (const card of doc.querySelectorAll(cardSelector)) cards.add(card);
+    } else for (const card of doc.querySelectorAll<HTMLElement>(cardSelector)) cards.add(card);
     if (!cards.size) return;
     for (const card of cards) {
       if (
         card.dataset.rtProfileLinked ||
-        !(card.querySelector('img[src*="suspended-snoo"]') || /\bAccount suspended\b/i.test(card.textContent))
+        !(
+          card.querySelector('img[src*="suspended-snoo"]') || /\bAccount suspended\b/i.test(card.textContent!)
+        )
       )
         continue;
       const label = card.querySelector('span.font-bold.text-18'),
-        handle = card.querySelector('span.truncate[dir]')?.textContent.trim().replace(/^u\//i, '');
-      const name = label?.textContent.trim() || handle || '';
+        handle = card.querySelector('span.truncate[dir]')?.textContent!.trim().replace(/^u\//i, '');
+      const name = label?.textContent!.trim() || handle || '';
       if (!label || label.closest('a') || !/^[A-Za-z0-9_-]{3,20}$/.test(name)) continue;
       card.dataset.rtProfileLinked = 'true';
       const href = '/user/' + name + '/';
@@ -491,7 +503,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
     }
   }
-  function unavailableNotice() {
+  function unavailableNotice(): { notice: HTMLElement; anchor: Comment; state: 'deleted' | 'banned' } | null {
     for (const [notice, anchor] of notices)
       if (anchor.isConnected) {
         const state = notice.querySelector('img[alt="Deleted user"]')
@@ -507,7 +519,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     const node = doc?.getElementById('shreddit-forbidden');
     return node?.matches(notFoundSelector) ? node : null;
   }
-  function setEnabled(value, showBlocked = value) {
+  function setEnabled(value?: boolean | string, showBlocked: boolean | string | undefined = value) {
     revision++;
     enabledApplied = true;
     const next = value === true,
@@ -516,7 +528,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     blockedOn = showBlocked === true;
     refresh(changed ? undefined : []);
   }
-  function syncEnabled(value, showBlocked) {
+  function syncEnabled(value?: boolean | string, showBlocked?: boolean) {
     // Known once our own settings read or discovery has applied a value.
     if (
       (settingsKnown || enabledApplied) &&
@@ -527,10 +539,10 @@ import { watchDocumentChildren } from '../core/document-observer';
     setEnabled(value, showBlocked);
   }
   const emptyTemplate = () =>
-    [...notices.keys()]
+    ([...notices.keys()]
       .find((n) => n.id === 'empty-feed-content' && n.querySelector('[data-testid="empty-state-creative"]'))
-      ?.cloneNode(true) || null;
-  let settings;
+      ?.cloneNode(true) as Element | undefined) || null;
+  let settings: Promise<RTSettingsResponse>;
   try {
     settings =
       globalThis.RTCore?.settings?.getResponse?.() ||
@@ -580,7 +592,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     !/^\/user\/[\w-]{1,20}\/search\/?$/i.test(window.location?.pathname || '') ||
     archiveOn ||
     new URLSearchParams(window.location?.search || '').has('rt_list');
-  function updateSettings(s) {
+  function updateSettings(s?: Partial<RTSettings> | null) {
     settingsKnown = true;
     archiveOn = s?.archiveDiscovery === true;
     communityOn = s?.subredditArchive === true;

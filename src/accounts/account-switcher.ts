@@ -6,12 +6,113 @@
    Session cookies stay in the worker; this script only sees names, avatars and states. */
 import { watchDocumentChildren } from '../core/document-observer';
 
+interface AccountIdentity {
+  username: string;
+  avatar: string;
+}
+
+interface AccountContext extends AccountIdentity {
+  owner: string;
+}
+
+interface SavedAccount extends AccountContext {
+  expired?: boolean;
+  private?: boolean;
+}
+
+type AccountRequest =
+  | { action: 'remember' | 'list'; owner: string }
+  | ({ action: 'save-current' | 'add' } & AccountContext)
+  | { action: 'update-avatar'; owner: string; avatar: string }
+  | { action: 'switch'; owner: string; from: string }
+  | ({ action: 'anonymous'; from: string } & AccountIdentity);
+
+interface AccountResult {
+  ok: boolean;
+  error?: string;
+  expired?: boolean;
+  transient?: boolean;
+  needsReload?: boolean;
+  stay?: boolean;
+  save?: boolean;
+}
+
+type AccountListResult =
+  | (AccountResult & { ok: false })
+  | (AccountResult & {
+      ok: true;
+      accounts: SavedAccount[];
+      signedOut?: boolean;
+      anonymous?: boolean;
+    });
+
+type AccountTransport = (request: AccountRequest) => Promise<AccountResult>;
+type AccountMessageListener = (response?: AccountResult) => void;
+type AccountRuntime = RTExtensionAPI['runtime'] & {
+  sendMessage(message: AccountRequest & { scope: 'rt-accounts' }, callback: AccountMessageListener): void;
+};
+
+interface SwitcherOptions {
+  send?: AccountTransport;
+  reconnected?: boolean;
+}
+
+interface PendingList {
+  owner: string;
+  at: number | null;
+  job?: Promise<AccountListResult>;
+  saving?: Promise<AccountListResult> | null;
+}
+
+interface PanelState {
+  checking?: boolean;
+  emptyUntil?: number;
+  source?: HTMLElement;
+  me?: AccountContext;
+  open?: boolean;
+  node?: HTMLUListElement | null;
+  hidden?: [HTMLElement, string][] | null;
+}
+
+type AccountIcon = 'checkmark' | 'add' | 'swap' | 'next' | 'back' | 'signedOut' | 'logout' | 'switchAccount';
+
+interface RowOptions {
+  label: string;
+  caption: string;
+  avatar?: string;
+  keepAvatar?: boolean;
+  check?: boolean;
+  lead?: AccountIcon | '';
+  tail?: AccountIcon | '';
+  disabled?: boolean;
+  owner?: string;
+  confirm?: boolean;
+  run?: (() => Promise<AccountResult>) | null;
+}
+
+interface ReportMessage {
+  scope?: string;
+  action?: string;
+}
+
+declare global {
+  var RTAccountSwitcher:
+    | Readonly<{
+        Switcher: new (options?: SwitcherOptions) => { destroy(): void; ready: Promise<void> };
+        profileRow(menu: ParentNode): HTMLElement | null;
+      }>
+    | undefined;
+  var __rtAccountSwitcherReconnect: boolean | undefined;
+  var __rtAccountSwitcherTest: boolean | undefined;
+  var content: Pick<Window, 'fetch'> | undefined;
+}
+
 (() => {
   'use strict';
   if (globalThis.RTAccountSwitcher || window.top !== window) return;
   const MENUS = '#user-drawer-content,#hui-user-drawer-bottom-sheet',
     SVG = 'http://www.w3.org/2000/svg';
-  const ICONS = {
+  const ICONS: Partial<Record<AccountIcon, string>> = {
     checkmark:
       'M7.09 15.84c-.23 0-.46-.09-.64-.26L1.3 10.42a.9.9 0 010-1.27.9.9 0 011.27 0l4.52 4.52L17.5 3.26a.9.9 0 011.27 0 .9.9 0 010 1.27L7.73 15.58c-.18.18-.41.26-.64.26Z',
     add: 'M19 9.1h-8.1V1H9.1v8.1H1v1.8h8.1V19h1.8v-8.1H19V9.1Z',
@@ -26,7 +127,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     'M13.701 1H6.298a3.299 3.299 0 00-3.299 3.299v8.402A3.299 3.299 0 006.298 16h.701v.858a2.26 2.26 0 002.255 2.259c.293 0 .594-.058.889-.184l5.487-2.347a2.257 2.257 0 001.369-2.075V4.299A3.298 3.298 0 0013.701 1ZM7 6.767V14.2h-.701A1.5 1.5 0 014.8 12.701V4.299A1.5 1.5 0 016.299 2.8h6.494L8.37 4.692A2.257 2.257 0 007 6.767Zm8.2 7.744a.457.457 0 01-.277.42l-5.487 2.347a.461.461 0 01-.181.039.46.46 0 01-.455-.459V6.767c0-.183.109-.348.277-.42L14.564 4a.461.461 0 01.181-.039.46.46 0 01.455.459v10.091ZM10.3 9.7h1.8v2.585h-1.8V9.7Z';
   // Switch accounts: a portrait card with a second card stacked behind it (Reddit's web has no such icon; drawn in its
   // 20 px outline style). Strokes, not fills.
-  const STROKES = {
+  const STROKES: Partial<Record<AccountIcon, string[]>> = {
     switchAccount: [
       'M2.8 13.2V4.6c0-1 .8-1.8 1.8-1.8h8.6',
       'M7.6 5.8h7.8c1 0 1.8.8 1.8 1.8v7.8c0 1-.8 1.8-1.8 1.8H7.6c-1 0-1.8-.8-1.8-1.8V7.6c0-1 .8-1.8 1.8-1.8Z',
@@ -35,7 +136,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     ]
   };
 
-  const icon = (name, size = 20) => {
+  const icon = (name: AccountIcon, size = 20) => {
     if (STROKES[name]) {
       const s = document.createElementNS(SVG, 'svg');
       s.setAttribute('viewBox', '0 0 20 20');
@@ -63,55 +164,55 @@ import { watchDocumentChildren } from '../core/document-observer';
     s.setAttribute('aria-hidden', 'true');
     s.dataset.rtIcon = name;
     const p = document.createElementNS(SVG, 'path');
-    p.setAttribute('d', ICONS[name]);
+    p.setAttribute('d', ICONS[name]!);
     s.append(p);
     return s;
   };
-  const transportFailure = (error) =>
+  const transportFailure = (error?: string): AccountResult =>
     /extension context invalidated/i.test(error || '') || !globalThis.chrome?.runtime?.id
       ? { ok: false, needsReload: true, error: 'Reload this tab to reconnect the account switcher.' }
       : { ok: false, transient: true, error: 'Couldn’t reach the account switcher.' };
-  const send = (message) =>
-    new Promise((resolve) => {
-      let timer;
-      const done = (value) => {
+  const send: AccountTransport = (message) =>
+    new Promise<AccountResult>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = (value: AccountResult) => {
         clearTimeout(timer);
         resolve(value);
       };
       if (message.action === 'list') timer = setTimeout(() => done(transportFailure()), 5000);
       try {
-        chrome.runtime.sendMessage({ scope: 'rt-accounts', ...message }, (response) => {
+        (chrome.runtime as AccountRuntime).sendMessage({ scope: 'rt-accounts', ...message }, (response) => {
           try {
             const error = chrome.runtime.lastError;
             done(error || !response ? transportFailure(error?.message) : response);
           } catch (error) {
-            done(transportFailure(error.message));
+            done(transportFailure((error as Error).message));
           }
         });
       } catch (error) {
-        done(transportFailure(error.message));
+        done(transportFailure((error as Error).message));
       }
     });
-  const profileName = (row) =>
+  const profileName = (row: Element | null | undefined) =>
     /^\/user\/([\w-]{3,20})\/?$/i.exec(row?.querySelector(':scope > a')?.getAttribute('href') || '')?.[1] ||
     '';
-  const profileRow = (menu) => {
+  const profileRow = (menu: ParentNode) => {
     for (const link of menu.querySelectorAll('li > a[href^="/user/"]')) {
-      if (!link.closest('[data-rt-ui]') && /^\/user\/[\w-]{3,20}\/?$/i.test(link.getAttribute('href')))
-        return link.parentElement;
+      if (!link.closest('[data-rt-ui]') && /^\/user\/[\w-]{3,20}\/?$/i.test(link.getAttribute('href')!))
+        return link.parentElement as HTMLLIElement | null;
     }
     return null;
   };
-  const loginRow = (menu) =>
-    [...menu.querySelectorAll('ul li')].find((li) => {
+  const loginRow = (menu: ParentNode) =>
+    [...menu.querySelectorAll<HTMLLIElement>('ul li')].find((li) => {
       if (li.closest('[data-rt-ui]')) return false;
-      const action = li.querySelector(':scope > a, :scope > button');
+      const action = li.querySelector<HTMLElement>(':scope > a, :scope > button');
       return (
         /^\/(?:login|register)(?:[/?#]|$)/i.test(action?.getAttribute('href') || '') ||
         Boolean(
           action?.matches('button') &&
             /^(?:log in|sign in|log in \/ sign up)$/i.test(
-              (action.getAttribute('aria-label') || action.textContent).trim()
+              (action.getAttribute('aria-label') || action.textContent!).trim()
             )
         )
       );
@@ -124,12 +225,15 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (status === 'false' || (app && [...document.querySelectorAll(MENUS)].some(loginRow))) return '';
     return null;
   };
-  const avatarOf = (root) => {
+  const avatarOf = (root: Element | null | undefined) => {
     const portrait = root?.querySelector('[avatar]') || root;
     const image = portrait?.querySelector('img[src],svg image[href]');
     try {
       const url = new URL(
-        image?.currentSrc || image?.getAttribute('src') || image?.getAttribute('href') || ''
+        (image as HTMLImageElement | null | undefined)?.currentSrc ||
+          image?.getAttribute('src') ||
+          image?.getAttribute('href') ||
+          ''
       );
       return url.protocol === 'https:' &&
         !url.username &&
@@ -143,7 +247,26 @@ import { watchDocumentChildren } from '../core/document-observer';
   };
 
   class Switcher {
-    constructor({ send: transport = send, reconnected = false } = {}) {
+    declare send: AccountTransport;
+    declare lists: WeakMap<Element, PendingList>;
+    declare panels: WeakMap<Element, PanelState>;
+    declare queued: boolean;
+    declare dead: boolean;
+    declare reconnected: boolean;
+    declare stopWatching: () => void;
+    declare openMenu?: Element | null;
+    declare onPress: (event: PointerEvent) => void;
+    declare onKey: (event: KeyboardEvent) => void;
+    declare remembered?: boolean;
+    declare reported?: string | null;
+    declare ready: Promise<void>;
+    declare remembering?: Promise<boolean> | null;
+    declare awaitingIdentity?: string;
+    declare captureAttempted?: { owner: string; username: string; at: number };
+    declare reportedAvatar?: { owner: string; avatar: string };
+    declare accountSheet?: RTFeedSheetHandle;
+
+    constructor({ send: transport = send, reconnected = false }: SwitcherOptions = {}) {
       this.send = transport;
       this.lists = new WeakMap();
       this.panels = new WeakMap();
@@ -156,22 +279,26 @@ import { watchDocumentChildren } from '../core/document-observer';
           const header = MENUS + ',#expand-user-drawer-button';
           const selector = header + ',shreddit-app';
           for (const record of records) {
-            if (record.type === 'attributes' && record.target.localName === 'shreddit-app') {
+            if (record.type === 'attributes' && (record.target as Element).localName === 'shreddit-app') {
               this.schedule();
               return;
             }
             if (
-              record.target.closest?.(header) &&
-              !record.target.closest('[data-rt-ui]') &&
-              [...record.addedNodes, ...record.removedNodes].some((node) => !node.matches?.('[data-rt-ui]'))
+              (record.target as Element).closest?.(header) &&
+              !(record.target as Element).closest('[data-rt-ui]') &&
+              [...record.addedNodes, ...record.removedNodes].some(
+                (node) => !(node as Element).matches?.('[data-rt-ui]')
+              )
             ) {
               this.schedule();
               return;
             }
-            if (record.target.closest?.('main,shreddit-feed,shreddit-comment-tree')) continue;
+            if ((record.target as Element).closest?.('main,shreddit-feed,shreddit-comment-tree')) continue;
             if (
               [...record.addedNodes].some(
-                (node) => node.matches?.(selector) || (node.firstElementChild && node.querySelector(selector))
+                (node) =>
+                  (node as Element).matches?.(selector) ||
+                  ((node as Element).firstElementChild && (node as Element).querySelector(selector))
               )
             ) {
               this.schedule();
@@ -183,7 +310,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       );
       // Opening Reddit's menu again always starts from its own view.
       this.onPress = (event) => {
-        if (this.openMenu && event.target?.closest?.('#expand-user-drawer-button'))
+        if (this.openMenu && (event.target as Element | null)?.closest?.('#expand-user-drawer-button'))
           this.closePanel(this.openMenu);
       };
       this.onKey = (event) => {
@@ -234,7 +361,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         });
       return this.remembering;
     }
-    nativeAccount(owner) {
+    nativeAccount(owner: string) {
       if (!owner || signedIn() !== owner) return null;
       for (const menu of document.querySelectorAll(MENUS)) {
         const row = profileRow(menu),
@@ -244,13 +371,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       const native = globalThis.RTNativeRemoval?.identity(document);
       return native?.owner === owner ? { username: native.username, avatar: '' } : null;
     }
-    async readAccount(owner) {
+    async readAccount(owner: string): Promise<AccountIdentity | undefined> {
       const fetchers = [globalThis.content?.fetch?.bind(globalThis.content), globalThis.fetch].filter(
-        (fn, i, a) => typeof fn === 'function' && a.indexOf(fn) === i
+        (fn, i, a): fn is typeof fetch => typeof fn === 'function' && a.indexOf(fn) === i
       );
       if (!fetchers.length) return;
-      const options = { credentials: 'include', cache: 'no-store', redirect: 'error' };
-      const get = async (url, headers) => {
+      const options: RequestInit = { credentials: 'include', cache: 'no-store', redirect: 'error' };
+      const get = async (url: string, headers: HeadersInit) => {
         for (const fn of fetchers) {
           try {
             const r = await fn(url, { ...options, headers });
@@ -270,7 +397,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
       if (partial)
         try {
-          const url = new URL(partial.getAttribute('src'), location.origin);
+          const url = new URL(partial.getAttribute('src')!, location.origin);
           if (
             url.origin === location.origin &&
             /^\/svc\/shreddit\/partial\/[\w-]+\/user-drawer-menu\/?$/.test(url.pathname)
@@ -303,7 +430,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           return { username: name, avatar: '' };
         } catch {}
     }
-    async saveNew(owner, account = this.nativeAccount(owner)) {
+    async saveNew(owner: string, account: AccountIdentity | null | undefined = this.nativeAccount(owner)) {
       account ||= await this.readAccount(owner);
       if (!account || this.dead || signedIn() !== owner) return;
       this.captureAttempted = { owner, username: account.username, at: Date.now() };
@@ -352,7 +479,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       for (const menu of menus) {
         const row = owner ? profileRow(menu) : owner === '' ? loginRow(menu) : null,
-          entry = menu.querySelector('[data-rt-ui="accounts"]');
+          entry = menu.querySelector<HTMLElement>('[data-rt-ui="accounts"]');
         if (!row) {
           entry?.remove();
           this.closePanel(menu);
@@ -360,41 +487,43 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         const anchor = row.parentElement?.matches('faceplate-tracker') ? row.parentElement : row;
         const panel = this.panels.get(menu);
-        if (panel?.open && !panel.node.isConnected) this.openPanel(menu);
+        if (panel?.open && !panel.node!.isConnected) this.openPanel(menu);
         if (entry && entry.previousElementSibling === anchor && entry.dataset.owner === owner) continue;
         entry?.remove();
         // Signed out, the row appears only when something is saved: decide first, so it is never added and removed again.
         if (!owner) {
           const state = this.panels.get(menu) || {};
-          if (state.checking || state.emptyUntil > Date.now()) continue;
+          if (state.checking || state.emptyUntil! > Date.now()) continue;
           state.checking = true;
           this.panels.set(menu, state);
-          this.load(menu, this.context(row, owner)).then((result) => {
+          this.load(menu, this.context(row, owner!)).then((result) => {
             state.checking = false;
             if (this.dead || !row.isConnected || signedIn() !== owner) return;
             if (!(result?.ok && result.accounts.length)) {
               state.emptyUntil = Date.now() + 5000;
               return;
             }
-            if (!menu.querySelector('[data-rt-ui="accounts"]')) this.render(menu, anchor, row, owner);
+            if (!menu.querySelector<HTMLElement>('[data-rt-ui="accounts"]'))
+              this.render(menu, anchor, row, owner!);
           });
           continue;
         }
-        this.render(menu, anchor, row, owner);
+        this.render(menu, anchor, row, owner!);
       }
     }
-    context(row, owner) {
+    context(row: HTMLElement, owner: string): AccountContext {
       return { owner, username: owner ? profileName(row) : '', avatar: owner ? avatarOf(row) : '' };
     }
-    async load(menu, { owner, username, avatar }, { saveMissing = false } = {}) {
+    async load(menu: Element, { owner, username, avatar }: AccountContext, { saveMissing = false } = {}) {
       let pending = this.lists.get(menu);
       if (!pending || pending.owner !== owner || (pending.at !== null && Date.now() - pending.at > 5000)) {
         pending = { owner, at: null };
         pending.job = (async () => {
-          let result = await this.send({ action: 'list', owner });
+          let result = (await this.send({ action: 'list', owner })) as AccountListResult;
           if (result?.transient && !this.dead && signedIn() === owner) {
             await new Promise((resolve) => setTimeout(resolve, 200));
-            if (!this.dead && signedIn() === owner) result = await this.send({ action: 'list', owner });
+            if (!this.dead && signedIn() === owner)
+              result = (await this.send({ action: 'list', owner })) as AccountListResult;
           }
           if (this.lists.get(menu) === pending) {
             if (result?.ok) pending.at = Date.now();
@@ -405,7 +534,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         })();
         this.lists.set(menu, pending);
       }
-      const result = await pending.job;
+      const result = await pending.job!;
       // In a reattached document only an explicit open can save a missing account.
       if (
         !saveMissing ||
@@ -434,10 +563,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       });
       return pending.saving;
     }
-    updateCaption(menu, owner, result) {
-      const entry = menu.querySelector('[data-rt-ui="accounts"]'),
-        caption = entry?.querySelector('.text-caption-1');
-      if (!caption || entry.dataset.owner !== owner) return;
+    updateCaption(menu: Element, owner: string, result: AccountListResult) {
+      const entry = menu.querySelector<HTMLElement>('[data-rt-ui="accounts"]'),
+        caption = entry?.querySelector<HTMLElement>('.text-caption-1');
+      if (!caption || entry!.dataset.owner !== owner) return;
       const others = result?.ok ? result.accounts.filter((a) => a.owner !== owner).length : 0;
       const text = result?.ok
         ? result.anonymous
@@ -451,7 +580,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (caption.textContent !== text) caption.textContent = text;
       if (caption.hidden === Boolean(text)) caption.hidden = !text;
     }
-    retryAction(result, retry) {
+    retryAction(result: AccountResult, retry: () => void | Promise<void>): RowOptions {
       if (result?.needsReload)
         return {
           label: 'Reload this tab',
@@ -471,8 +600,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       };
     }
     // The single entry row in Reddit's menu.
-    render(menu, anchor, row, owner) {
-      const me = this.context(row, owner);
+    render(menu: Element, anchor: Element, row: HTMLElement, owner: string) {
+      const me = this.context(row, owner!);
       const entry = this.row(row, {
         label: 'Switch accounts',
         caption: '',
@@ -515,7 +644,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       });
     }
     // The panel replaces the menu's sections in place; Reddit's nodes are hidden, never removed.
-    openPanel(menu) {
+    openPanel(menu: Element) {
       const state = this.panels.get(menu);
       if (!state?.source) return;
       const list = state.source.closest('ul'),
@@ -527,8 +656,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       panel.dataset.rtUi = 'accounts-panel';
       panel.setAttribute('role', 'menu');
       panel.setAttribute('aria-label', 'Switch accounts');
-      const hidden = [];
-      for (const child of container.children) {
+      const hidden: [HTMLElement, string][] = [];
+      for (const child of container.children as HTMLCollectionOf<HTMLElement>) {
         if (child === panel || child.dataset?.rtUi === 'accounts-panel') continue;
         hidden.push([child, child.style.display]);
         child.style.display = 'none';
@@ -539,7 +668,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.openMenu = menu;
       container.append(panel);
       // A compact header: round Back (Reddit's arrow) and the panel's title, rather than repeating the row we came from.
-      const me = state.me,
+      const me = state.me!,
         back = document.createElement('li');
       back.className = 'rt-accounts-head list-none';
       back.setAttribute('role', 'presentation');
@@ -577,7 +706,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (!result?.ok) {
           panel.append(
             this.row(
-              state.source,
+              state.source!,
               this.retryAction(result, () => this.openPanel(menu))
             )
           );
@@ -587,7 +716,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         for (const account of result.accounts) {
           const current = !signedOut && account.owner === me.owner;
           rows.push(
-            this.row(state.source, {
+            this.row(state.source!, {
               label: 'u/' + account.username,
               caption: current
                 ? 'Signed in'
@@ -611,7 +740,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         rows.push(rule());
         rows.push(
-          this.row(state.source, {
+          this.row(state.source!, {
             label: 'Anonymous browsing',
             caption: signedOut ? 'Signed out here' : 'Use Reddit without an account',
             lead: 'signedOut',
@@ -621,7 +750,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           })
         );
         rows.push(
-          this.row(state.source, {
+          this.row(state.source!, {
             label: 'Add account',
             caption: signedOut ? 'Sign in to Reddit' : 'Sign in to another account',
             lead: 'add',
@@ -631,7 +760,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
         panel.append(...rows);
         panel
-          .querySelector('[data-owner] a[tabindex="0"],[data-rt-ui="account-row"] a[tabindex="0"]')
+          .querySelector<HTMLElement>(
+            '[data-owner] a[tabindex="0"],[data-rt-ui="account-row"] a[tabindex="0"]'
+          )
           ?.focus?.({ preventScroll: true });
       });
       backButton.focus?.({ preventScroll: true });
@@ -641,10 +772,10 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Phones: an Accounts sheet shaped like Reddit's app (accounts, Anonymous browsing, Add account) over Reddit's own
     // menu sheet, instead of swapping that sheet's content in place.
-    async openSheet(menu, entry) {
+    async openSheet(menu: Element, entry: HTMLElement) {
       const state = this.panels.get(menu);
       if (!state?.source) return;
-      const me = state.me,
+      const me = state.me!,
         drawer = menu.closest('rpl-bottom-sheet'),
         result = await this.load(menu, me, { saveMissing: true });
       if (
@@ -655,16 +786,16 @@ import { watchDocumentChildren } from '../core/document-observer';
       )
         return;
       const ownAvatar = () => {
-        const node = state.source.querySelector('[avatar]');
+        const node = state.source!.querySelector('[avatar]');
         return node ? node.cloneNode(true) : null;
       };
-      const circle = (name, plain = false) => {
+      const circle = (name: AccountIcon, plain = false) => {
         const wrap = document.createElement('span');
         wrap.className = 'rt-account-glyph' + (plain ? ' rt-plain' : '');
         wrap.append(icon(name));
         return wrap;
       };
-      this.accountSheet = globalThis.RTFeedSheet.open({
+      this.accountSheet = globalThis.RTFeedSheet!.open({
         title: 'Accounts',
         modal: true,
         returnFocus: entry.querySelector(':scope > a') || entry,
@@ -731,7 +862,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       });
     }
-    closePanel(menu, focus = false) {
+    closePanel(menu: Element, focus = false) {
       const state = this.panels.get(menu);
       if (!state?.open) return;
       for (const [child, display] of state.hidden || []) child.style.display = display;
@@ -742,11 +873,11 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (this.openMenu === menu) this.openMenu = null;
       if (focus)
         menu
-          .querySelector('[data-rt-ui="accounts"] a,[data-rt-ui="accounts"]')
+          .querySelector<HTMLElement>('[data-rt-ui="accounts"] a,[data-rt-ui="accounts"]')
           ?.focus?.({ preventScroll: true });
     }
     row(
-      source,
+      source: HTMLElement,
       {
         label,
         caption,
@@ -759,7 +890,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         owner = '',
         confirm = false,
         run = null
-      }
+      }: RowOptions
     ) {
       // The leading icon replaces the native portrait. Skip cloning that subtree,
       // including any native avatar elements, during the first drawer paint.
@@ -769,15 +900,15 @@ import { watchDocumentChildren } from '../core/document-observer';
         !keepAvatar &&
         (action?.querySelector('span.shrink-0.items-center.justify-center') ||
           action?.firstElementChild?.firstElementChild);
-      const clone = (node) => {
+      const clone = (node: Node): Node => {
         if (!portrait || !node.contains(portrait)) return node.cloneNode(true);
         const copy = node.cloneNode(false);
-        if (node !== portrait) for (const child of node.childNodes) copy.append(clone(child));
+        if (node !== portrait) for (const child of node.childNodes) (copy as Element).append(clone(child));
         return copy;
       };
-      const li = clone(source);
+      const li = clone(source) as HTMLElement & { rtDisarm?: ReturnType<typeof setTimeout> };
       li.classList.add('rt-account-row');
-      let a = li.querySelector(':scope > a, :scope > button');
+      let a = li.querySelector<HTMLElement>(':scope > a, :scope > button');
       if (a?.tagName === 'BUTTON') {
         const link = document.createElement('a');
         link.className = a.className;
@@ -801,7 +932,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       a.tabIndex = disabled ? -1 : 0;
       if (disabled) a.setAttribute('aria-disabled', 'true');
       // Reddit's row: [lead slot][title, caption] … [tail]. Build that shape when the cloned row lacks it (signed-out rows).
-      let texts = a.querySelectorAll('.text-body-2,.text-caption-1');
+      let texts = a.querySelectorAll<HTMLElement>('.text-body-2,.text-caption-1');
       if (texts.length < 2) {
         const body = document.createElement('span');
         body.className = 'flex items-center gap-xs min-w-0 shrink';
@@ -821,7 +952,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         endSlot.className = 'flex items-center justify-center h-lg';
         end.append(endSlot);
         a.replaceChildren(body, end);
-        texts = a.querySelectorAll('.text-body-2,.text-caption-1');
+        texts = a.querySelectorAll<HTMLElement>('.text-body-2,.text-caption-1');
       }
       texts[0].textContent = label;
       texts[1].textContent = caption;
@@ -850,8 +981,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         } else if (tail) end.append(icon(tail, 16));
       }
       // Only a real click, tap or key press by the person acts: Reddit's own scripts must never switch or sign out.
-      const activate = (event) => {
-        if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+      const activate = (event: MouseEvent | KeyboardEvent) => {
+        if (event.type === 'keydown' && !['Enter', ' '].includes((event as KeyboardEvent).key)) return;
         if (!event.isTrusted && !globalThis.__rtAccountSwitcherTest) return;
         // Keep Reddit's menu (and its phone sheet) from treating our row as one of its own items and closing.
         event.preventDefault();
@@ -900,16 +1031,16 @@ import { watchDocumentChildren } from '../core/document-observer';
       };
       // Phones: Reddit's bottom sheet handles touches for dragging and may never deliver the tap's click, so a touch tap
       // (lifted within 10 px of where it started) acts on pointerup; the click that may follow is then ignored.
-      let down = null,
+      let down: { x: number; y: number; id: number } | null = null,
         tappedAt = 0;
-      const press = (event) => {
+      const press = (event: PointerEvent) => {
         event.stopPropagation();
         if (event.type === 'pointerdown')
           down = ['touch', 'pen'].includes(event.pointerType)
             ? { x: event.clientX, y: event.clientY, id: event.pointerId }
             : null;
       };
-      const lift = (event) => {
+      const lift = (event: PointerEvent) => {
         event.stopPropagation();
         const start = down;
         down = null;
@@ -936,13 +1067,13 @@ import { watchDocumentChildren } from '../core/document-observer';
         a.addEventListener(type, (event) => event.stopPropagation());
       return li;
     }
-    switchTo(target, from) {
+    switchTo(target: string, from: string) {
       return this.send({ action: 'switch', owner: target, from });
     }
-    add(me) {
+    add(me: AccountContext) {
       return this.send({ action: 'add', owner: me.owner, username: me.username, avatar: me.avatar });
     }
-    anonymousMode(me) {
+    anonymousMode(me: AccountContext) {
       return this.send({ action: 'anonymous', from: me.owner, username: me.username, avatar: me.avatar });
     }
     destroy() {
@@ -959,21 +1090,25 @@ import { watchDocumentChildren } from '../core/document-observer';
   globalThis.RTAccountSwitcher = Object.freeze({ Switcher, profileRow });
   if (globalThis.chrome?.runtime?.id && !globalThis.__rtAccountSwitcherTest) {
     const reconnected = globalThis.__rtAccountSwitcherReconnect === true;
-    delete globalThis.__rtAccountSwitcherReconnect;
+    delete (globalThis as { __rtAccountSwitcherReconnect?: boolean }).__rtAccountSwitcherReconnect;
     if (reconnected) {
       document.dispatchEvent(new Event('rt-account-switcher-detach'));
       // Restore native sections when taking over from an older version that
       // did not listen for detachment.
       for (const panel of document.querySelectorAll('[data-rt-ui="accounts-panel"]'))
-        panel.querySelector('[aria-label="Back to menu"]')?.click();
+        panel.querySelector<HTMLElement>('[aria-label="Back to menu"]')?.click();
       for (const sheet of document.querySelectorAll('[data-rt-ui="feed-sheet"]'))
         if (sheet.querySelector('.rt-fsheet-title')?.textContent === 'Accounts')
-          sheet.querySelector('.rt-fsheet-close')?.click();
+          sheet.querySelector<HTMLElement>('.rt-fsheet-close')?.click();
       for (const row of document.querySelectorAll('[data-rt-ui="accounts"]')) row.remove();
     }
     const switcher = new Switcher({ reconnected });
     // The worker asks open Reddit tabs to report who is signed in when the popup finds a session it has not saved.
-    const report = (message, sender, respond) => {
+    const report = (
+      message: ReportMessage,
+      sender: RTMessageSender,
+      respond: (response: AccountResult) => void
+    ) => {
       if (message?.scope !== 'rt-accounts' || message.action !== 'report' || sender?.id !== chrome.runtime.id)
         return;
       switcher.remembered = false;
@@ -989,7 +1124,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       () => {
         switcher.destroy();
         try {
-          chrome.runtime.onMessage.removeListener(report);
+          chrome.runtime.onMessage.removeListener!(report);
         } catch {}
       },
       { once: true }

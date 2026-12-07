@@ -21,6 +21,7 @@ test('check-types-only accepts type syntax and rejects runtime changes', async (
     fs.mkdirSync(path.join(root, 'src'));
     write('src/a.ts', 'export function f(a, b) {\n  return a.x + b;\n}\n');
     write('src/b.ts', 'export const g = (el) => el.dataset.v;\n');
+    write('src/renamed.js', 'export function read(value) { return value.count; }\n');
     git('add', '.');
     git('commit', '-qm', 'base');
 
@@ -29,13 +30,17 @@ test('check-types-only accepts type syntax and rejects runtime changes', async (
       'interface X {\n  x: number;\n}\nexport function f(a: X, b: number): number {\n  // why\n  return (a as X).x + b!;\n}\n'
     );
     write('src/types.ts', 'export interface T {\n  a: string;\n}\nexport type U = T[];\n');
+    fs.unlinkSync(path.join(root, 'src/renamed.js'));
+    write('src/renamed.ts', 'export function read(value: { count: number }) {\n  return value.count;\n}\n');
     assert.deepEqual((await checkTypesOnly('HEAD', ['src'], root)).problems, []);
 
     write('src/b.ts', 'export const g = (el: HTMLElement) => el.dataset.w;\n');
     write('src/extra.ts', 'export const extra = 1;\n');
+    write('src/renamed.ts', 'export function read(value: { count: number }) { return value.count + 1; }\n');
     const { problems } = await checkTypesOnly('HEAD', ['src'], root);
     assert.ok(problems.some((problem) => /src\/b\.ts: runtime code changed/.test(problem)));
     assert.ok(problems.some((problem) => /src\/extra\.ts: new file has runtime code/.test(problem)));
+    assert.ok(problems.some((problem) => /src\/renamed\.ts: runtime code changed/.test(problem)));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
