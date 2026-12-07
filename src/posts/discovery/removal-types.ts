@@ -272,7 +272,7 @@ export interface RemovedListState {
   historyComplete?: boolean;
   historyStartedAt?: number;
   archiveHistoryError?: boolean;
-  window?: { after: number; before: number | null };
+  window?: { after: number; before: number | null } | null;
   fullWalk?: boolean;
   walkPaused?: WalkPause | null;
   pausedReads?: number;

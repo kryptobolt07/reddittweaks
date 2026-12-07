@@ -3,9 +3,42 @@ import { env } from './env';
 import { profileBatchSize } from './constants';
 import { itemKey, make } from './dom-helpers';
 import { historyNsfw, pageRoute } from './route-identity';
+import type {
+  CardNode,
+  Current,
+  DiscoveryPost,
+  ListState,
+  ProfileRoute,
+  ViewedHistoryResponse
+} from './types';
 
-export const viewedHistoryMethods = {
-  appendRemovedPage(this: Discovery, state?, items?) {
+type E = Element;
+type H = HTMLElement;
+
+interface ViewedHistoryMethods {
+  appendRemovedPage(this: Discovery, state: ListState, items: DiscoveryPost[]): void;
+  revealRemovedPrefix(this: Discovery): void;
+  syncRemovedTopLoader(this: Discovery, posts?: DiscoveryPost[]): boolean;
+  mergeViewedHistory(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    current: Current
+  ): Promise<void>;
+  loadViewedPage(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    options?: { replace?: boolean }
+  ): Promise<void>;
+  addViewedRows(this: Discovery, state: ListState, result: ViewedHistoryResponse, limit: number): void;
+  revealMoreHistory(this: Discovery): Promise<void> | void;
+  observeHistoryTail(this: Discovery): void;
+  updateSearchEmpty(this: Discovery, show: boolean, slot?: 'listEmpty' | 'searchEmpty'): void;
+}
+
+export const viewedHistoryMethods: ViewedHistoryMethods = {
+  appendRemovedPage(this: Discovery, state: ListState, items: DiscoveryPost[]): void {
     const tail = this.renderedPosts.at(-1);
     if (
       !tail ||
@@ -16,7 +49,7 @@ export const viewedHistoryMethods = {
       return;
     }
     const fragment = document.createDocumentFragment(),
-      queued = [];
+      queued: CardNode[] = [];
     for (const post of items) {
       if (!this.ownListMatch(post)) continue;
       const node = this.ownListCard(post, state);
@@ -26,12 +59,12 @@ export const viewedHistoryMethods = {
       if (node.dataset.rtNativeState === 'idle') queued.push(node);
       else {
         node.rtShown = true;
-        state.localPage.hasDrawn = true;
+        state.localPage!.hasDrawn = true;
       }
     }
-    this.feed.insertBefore(fragment, this.loading);
+    this.feed!.insertBefore(fragment, this.loading);
     for (const node of queued) this.queueNative(node);
-    if (!state.localPage.next) {
+    if (!state.localPage!.next) {
       this.historyObserver?.disconnect();
       this.historyObserver = null;
     }
@@ -42,17 +75,17 @@ export const viewedHistoryMethods = {
        older items never stand at the top only to be pushed down. A card once shown is never held again, so a new item
        inserted above (under the top loader) never blanks the cards below it. Cards that land above ones already shown get the
        entrance animation. A blocked renderer releases everything (its notice says why). */
-  revealRemovedPrefix(this: Discovery) {
+  revealRemovedPrefix(this: Discovery): void {
     if (!this.context?.section || !this.feed) return;
     const page = this.listState?.localPage,
       release = Boolean(this.nativeBatch?.blocked || page),
-      entering = [],
-      shown = new Set();
+      entering: CardNode[] = [],
+      shown = new Set<Element>();
     let blocked = false;
     for (const post of this.renderedPosts || []) {
       const node = this.nodes.get(itemKey(post));
       if (!node || node.hidden) continue;
-      const drawn = ['ready', 'failed'].includes(node.dataset.rtNativeState),
+      const drawn = ['ready', 'failed'].includes(node.dataset.rtNativeState!),
         hold = blocked && drawn && !release && !node.rtShown;
       if (node.hasAttribute('data-rt-order-pending') !== hold)
         node.toggleAttribute('data-rt-order-pending', hold);
@@ -76,7 +109,7 @@ export const viewedHistoryMethods = {
   // signed-out checks, and a loader that long sat over finished results. Later arrivals slide in with the entrance
   // animation (revealRemovedPrefix). It is re-checked whenever loading changes (updateProfileLoading), not only on
   // render, so it never outlives the load. While it shows, the bottom loader does not: one loader at a time.
-  syncRemovedTopLoader(this: Discovery, posts: any = (this as any).renderedPosts || []) {
+  syncRemovedTopLoader(this: Discovery, posts: DiscoveryPost[] = this.renderedPosts || []): boolean {
     const feed = this.feed;
     if (!this.context?.section || this.context.list !== 'removed' || !feed) return false;
     const state = this.listState,
@@ -91,7 +124,7 @@ export const viewedHistoryMethods = {
           this.topLoaderTimer = null;
           if (!this.dead && this.listState === state) this.updateProfileLoading();
         },
-        limit - (now - state.topLoaderSince) + 20
+        limit - (now - state.topLoaderSince!) + 20
       );
     const pending =
       fresh &&
@@ -127,7 +160,12 @@ export const viewedHistoryMethods = {
        Reddit's title is kept and names the actual query; Removed replaces the hint only while items remain unverified. */
   /* Viewed-posts History (docs/viewed-history-spec.md): Reddit's own recent views first, then the older posts this device
        recorded, newest first, without repeats, up to the History limit. Reddit's 20 reads nothing. */
-  async mergeViewedHistory(this: Discovery, state?, context?, current?) {
+  async mergeViewedHistory(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    current: Current
+  ): Promise<void> {
     const limit = this.settings.historyLimit ?? 20,
       nsfw = historyNsfw(this.settings);
     if ((limit === 20 && !nsfw) || !this.viewedHistory) return;
@@ -155,7 +193,12 @@ export const viewedHistoryMethods = {
     this.renderOwnList();
   },
 
-  async loadViewedPage(this: Discovery, state?, context?, { replace = false }: any = {}) {
+  async loadViewedPage(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    { replace = false }: { replace?: boolean } = {}
+  ): Promise<void> {
     const me = globalThis.RTNativeRemoval?.identity(document);
     if (!state.nativeHistory || !me || me.username.toLowerCase() !== context.username.toLowerCase()) return;
     if (replace) state.localPage = { next: null, ready: false };
@@ -174,9 +217,9 @@ export const viewedHistoryMethods = {
     state.error = '';
     this.updateProfileLoading();
     try {
-      const params = (globalThis as any).RTFeedFilters.applyToSearch(
+      const params = globalThis.RTFeedFilters!.applyToSearch(
         '',
-        this.rtFilters || (globalThis as any).RTFeedFilters.empty()
+        this.rtFilters || globalThis.RTFeedFilters!.empty()
       );
       const result = await this.viewedHistory({
         action: 'page',
@@ -195,14 +238,14 @@ export const viewedHistoryMethods = {
           state.revealed = profileBatchSize;
           state.viewedOpened = result.opened || {};
           for (const key of this.nodes.keys()) if (!state.items.has(key)) this.dropCard(key);
-        } else state.revealed += profileBatchSize;
+        } else state.revealed! += profileBatchSize;
         this.addViewedRows(state, result, this.settings.historyLimit ?? 20);
-        page.next = result.next;
+        page.next = result.next!;
         page.ready = true;
         this.renderOwnList();
       });
     } catch (error) {
-      if (current()) state.error = page.error = error.message;
+      if (current()) state.error = page.error = (error as Error).message;
     } finally {
       page.pending = false;
       if (current()) {
@@ -212,13 +255,13 @@ export const viewedHistoryMethods = {
     }
   },
 
-  addViewedRows(this: Discovery, state?, result?, limit?) {
+  addViewedRows(this: Discovery, state: ListState, result: ViewedHistoryResponse, limit: number): void {
     // Reddit leaves NSFW posts out of its History, so those belong among its rows, not after them: below every row
     // known to have been opened later (seeded rows carry no real time).
-    const opened = new Map(Object.entries(state.viewedOpened || {})),
-      between = [];
-    for (const raw of result.items) if (!raw.seeded) opened.set(raw.fullname, raw.viewedAt);
-    for (const raw of result.items) {
+    const opened = new Map<string, number | undefined>(Object.entries(state.viewedOpened || {})),
+      between: DiscoveryPost[] = [];
+    for (const raw of result.items!) if (!raw.seeded) opened.set(raw.fullname, raw.viewedAt);
+    for (const raw of result.items!) {
       if (limit > 0 && limit !== 20 && state.items.size + between.length >= limit) break;
       const post = env.M.normalizePost({
         id: raw.id,
@@ -233,7 +276,7 @@ export const viewedHistoryMethods = {
         num_comments: raw.comments,
         thumbnail: raw.thumbnail,
         is_self: raw.postType === 'text'
-      });
+      }) as DiscoveryPost | null;
       if (!post || state.items.has(itemKey(post))) continue;
       if (raw.postType) post.postType = raw.postType;
       if (!Number.isFinite(raw.score)) post.factsUnknown = true;
@@ -243,33 +286,33 @@ export const viewedHistoryMethods = {
     }
     if (between.length) {
       const rows = [...state.items.values()],
-        at = (row?) => row.viewedAt ?? opened.get(row.fullname);
+        at = (row: DiscoveryPost) => row.viewedAt ?? opened.get(row.fullname);
       const later = new Array(rows.length + 1).fill(-Infinity);
       for (let i = rows.length - 1; i >= 0; i--) later[i] = Math.max(later[i + 1], at(rows[i]) ?? -Infinity);
       state.items.clear();
       let next = 0;
-      const add = (row?) => state.items.set(itemKey(row), row);
+      const add = (row: DiscoveryPost) => state.items.set(itemKey(row), row);
       rows.forEach((row, i) => {
-        while (next < between.length && between[next].viewedAt > later[i]) add(between[next++]);
+        while (next < between.length && between[next].viewedAt! > later[i]) add(between[next++]);
         add(row);
       });
       while (next < between.length) add(between[next++]);
     }
   },
 
-  revealMoreHistory(this: Discovery) {
+  revealMoreHistory(this: Discovery): Promise<void> | void {
     const state = this.listState;
     if (state?.hiddenHistory && (state.hiddenHistory >= profileBatchSize || !state.localPage?.next)) {
-      state.revealed += profileBatchSize;
+      state.revealed! += profileBatchSize;
       this.renderOwnList();
       return;
     }
     if (!state?.localPage?.next) return;
-    if (this.context.list === 'history') return this.loadViewedPage(state, this.context);
-    return this.loadRemovedPage(state, this.context);
+    if (this.context!.list === 'history') return this.loadViewedPage(state, this.context as ProfileRoute);
+    return this.loadRemovedPage(state, this.context as ProfileRoute);
   },
 
-  observeHistoryTail(this: Discovery) {
+  observeHistoryTail(this: Discovery): void {
     if (this.historyObserver || typeof IntersectionObserver !== 'function' || !this.loading) return;
     this.historyObserver = new IntersectionObserver(
       (entries) => {
@@ -281,7 +324,7 @@ export const viewedHistoryMethods = {
     this.historyObserver.observe(this.loading);
   },
 
-  updateSearchEmpty(this: Discovery, show?, slot = 'listEmpty') {
+  updateSearchEmpty(this: Discovery, show: boolean, slot: 'listEmpty' | 'searchEmpty' = 'listEmpty'): void {
     let empty = this[slot];
     if (!show) {
       if (empty) empty.hidden = true;
@@ -294,33 +337,33 @@ export const viewedHistoryMethods = {
       empty.dataset.rtUi = 'search-empty';
       empty.setAttribute('role', 'status');
       empty.addEventListener('click', (event) => {
-        if (event.composedPath().some((node) => node?.matches?.('button,[role="button"]')))
+        if (event.composedPath().some((node) => (node as E)?.matches?.('button,[role="button"]')))
           this.fillHeaderSearch(this.context?.q || '');
       });
     }
-    if (empty.parentElement !== this.feed) this.feed.append(empty);
+    if (empty.parentElement !== this.feed) this.feed!.append(empty);
     empty.hidden = false;
     const text = () => {
-      const view = empty.querySelector('[data-testid="search-error-message"]'),
-        leaves = [...empty.querySelectorAll('*')].filter((node) => !node.children.length);
+      const view = empty!.querySelector('[data-testid="search-error-message"]'),
+        leaves = [...empty!.querySelectorAll<H>('*')].filter((node) => !node.children.length);
       const title =
-        view?.querySelector(':scope > div') ||
-        empty.querySelector('h1,h2,[role="heading"]') ||
-        leaves.find((node) => /couldn.t find any results/i.test(node.textContent));
+        view?.querySelector<H>(':scope > div') ||
+        empty!.querySelector<H>('h1,h2,[role="heading"]') ||
+        leaves.find((node) => /couldn.t find any results/i.test(node.textContent!));
       const description =
-        (view ? view.querySelectorAll(':scope > div')[1] : null) ||
-        empty.querySelector('p') ||
-        leaves.find((node) => /double.check your spelling/i.test(node.textContent));
+        (view ? view.querySelectorAll<H>(':scope > div')[1] : null) ||
+        empty!.querySelector<H>('p') ||
+        leaves.find((node) => /double.check your spelling/i.test(node.textContent!));
       if (title) {
         const base = (title.dataset.rtBase ||= (
-            title.textContent.match(/^\s*(.*?couldn.t find any results)/i)?.[1] || title.textContent
+            title.textContent!.match(/^\s*(.*?couldn.t find any results)/i)?.[1] || title.textContent!
           ).trim()),
           q = (this.context?.q || '').trim(),
           want = q ? base + ' for "' + q + '"' : base;
         if (title.textContent !== want) title.textContent = want;
       }
       if (description) {
-        const base = (description.dataset.rtBase ??= description.textContent.trim()),
+        const base = (description.dataset.rtBase ??= description.textContent!.trim()),
           counts = this.context?.list === 'removed' ? this.removedCounts() : null,
           unknown = counts ? counts.unknownPosts + counts.unknownComments : 0,
           want = unknown
@@ -346,7 +389,7 @@ export const viewedHistoryMethods = {
     }
     if (empty.rtNativeEmptyTask) return;
     const generation = this.generation,
-      context = this.context;
+      context = this.context!;
     empty.append(this.feedLoader());
     empty.rtNativeEmptyTask = this.request({
       action: 'render-search-empty',
@@ -354,19 +397,19 @@ export const viewedHistoryMethods = {
       target: empty.id
     })
       .then((result) => {
-        if (this.generation !== generation || this[slot] !== empty || !empty.isConnected) return;
+        if (this.generation !== generation || this[slot] !== empty || !empty!.isConnected) return;
         if (!result?.rendered) throw Error('Reddit’s native empty view was unavailable.');
-        empty.rtNativeEmptyReady = true;
+        empty!.rtNativeEmptyReady = true;
         text();
       })
       .catch(() => {
         if (this.generation !== generation || this[slot] !== empty) return;
-        empty.replaceChildren();
-        empty.rtNativeEmptyFailed = true;
+        empty!.replaceChildren();
+        empty!.rtNativeEmptyFailed = true;
         failed();
       })
       .finally(() => {
-        empty.rtNativeEmptyTask = null;
+        empty!.rtNativeEmptyTask = null;
       });
   }
 };

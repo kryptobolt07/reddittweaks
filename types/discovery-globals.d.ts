@@ -296,7 +296,7 @@ interface RTFeedFiltersApi {
     options?: { location?: Pick<Location, 'search' | 'pathname' | 'hash'>; history?: History }
   ): boolean;
   read(loc?: Pick<Location, 'search'>): RTFeedFilterState;
-  dateRange(state: RTFeedFilterState, now?: number): { after: number; before: number | null } | null;
+  dateRange(state: Pick<RTFeedFilterState, 'date'>, now?: number): { after: number; before: number | null } | null;
   predicate(state: RTFeedFilterState, now?: number): (item: RTFeedFilterItem) => boolean;
   normalizeType(value: unknown): string;
   inferType(post: unknown): string;

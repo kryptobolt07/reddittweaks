@@ -11,6 +11,16 @@ export interface CardNode extends HTMLElement {
   rtShown?: boolean;
 }
 
+export interface FeedNode extends HTMLElement {
+  rtTopLoading?: HTMLElement;
+}
+
+export interface SearchEmptyNode extends HTMLElement {
+  rtNativeEmptyReady?: boolean;
+  rtNativeEmptyFailed?: boolean;
+  rtNativeEmptyTask?: Promise<void> | null;
+}
+
 // One parsed address of a profile or post page (see discovery-route.ts). The members a kind does not have are
 // declared `undefined` so a shared check such as `context?.view` reads on every kind without narrowing first.
 export interface ProfileRoute {
@@ -467,7 +477,10 @@ export interface SubredditAggregate {
 }
 export type SubredditBucket = RTSubredditCount;
 export interface TabState {
-  [key: string]: any;
+  href: string | null;
+  selected: boolean;
+  current: string | null;
+  click: (event: MouseEvent) => void;
 }
 export interface ViewedHistoryMessage {
   action: string;

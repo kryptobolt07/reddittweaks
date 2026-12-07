@@ -1,19 +1,52 @@
 import type { Discovery } from './controller';
 import type { NativeIdentity } from '../native-removal';
-import type { DiscoveryPost, ListState, ProfileRoute } from './types';
+import type { Current, DiscoveryPost, ListState, ProfileRoute } from './types';
 import type { RemovalRun, SavedRemoved, StoredRemoval } from './removal-types';
 import { env } from './env';
 import { button, itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
-export const removedStoreMethods = {
+interface RemovedStoreMethods {
+  openRemovedFromStore(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    live: Current,
+    options?: { resume?: boolean }
+  ): Promise<void>;
+  refreshLoadedRemoved(
+    this: Discovery,
+    state: ListState,
+    me: NativeIdentity,
+    current: Current
+  ): Promise<void>;
+  loadNextOwnPage(this: Discovery): Promise<void> | void;
+  loadRemovedPage(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    options?: { replace?: boolean }
+  ): Promise<void>;
+  storedRemovalPost(
+    this: Discovery,
+    known: StoredRemoval | undefined,
+    context: ProfileRoute
+  ): DiscoveryPost | null;
+  applyStoredRemoval(this: Discovery, post: DiscoveryPost, known: StoredRemoval): void;
+  applyRemovalRecords(this: Discovery, records: StoredRemoval[], context?: ProfileRoute): void;
+  refreshRemovalPill(this: Discovery, post: DiscoveryPost): void;
+  syncCheckAll(this: Discovery, state?: ListState | null): void;
+  checkEverything(this: Discovery): Promise<void> | void;
+}
+
+export const removedStoreMethods: RemovedStoreMethods = {
   /* Removed opens from a saved page without starting a profile walk. A recent check can run on open, and stale
        results are rechecked as their cards approach the viewport. */
   async openRemovedFromStore(
     this: Discovery,
     state: ListState,
     context: ProfileRoute,
-    live: () => boolean,
+    live: Current,
     { resume = false }: { resume?: boolean } = {}
   ): Promise<void> {
     // Leaving mid-open (Back, another tab) parks the view; returning resumes it from the store without a new run.
@@ -90,7 +123,12 @@ export const removedStoreMethods = {
     this.startRemovedRechecks(state, context);
   },
 
-  async refreshLoadedRemoved(this: Discovery, state: ListState, me: NativeIdentity, current: () => boolean) {
+  async refreshLoadedRemoved(
+    this: Discovery,
+    state: ListState,
+    me: NativeIdentity,
+    current: Current
+  ): Promise<void> {
     const posts = [...state.items.values()].filter((post) => post.source !== 'arctic-shift');
     let changed = false;
     for (let i = 0; i < posts.length; i += 200) {
@@ -213,7 +251,11 @@ export const removedStoreMethods = {
     }
   },
 
-  storedRemovalPost(this: Discovery, known: StoredRemoval | undefined, context: ProfileRoute) {
+  storedRemovalPost(
+    this: Discovery,
+    known: StoredRemoval | undefined,
+    context: ProfileRoute
+  ): DiscoveryPost | null {
     const R = globalThis.RTRemovalModel;
     if (!known?.fullname || !String(known.state).startsWith('removed-') || !R?.STATES[known.state])
       return null;
@@ -241,7 +283,7 @@ export const removedStoreMethods = {
     return post;
   },
 
-  applyStoredRemoval(this: Discovery, post: DiscoveryPost, known: StoredRemoval) {
+  applyStoredRemoval(this: Discovery, post: DiscoveryPost, known: StoredRemoval): void {
     const R = globalThis.RTRemovalModel!;
     if (!String(known.state).startsWith('removed-')) return;
     post.removal = {
@@ -263,7 +305,7 @@ export const removedStoreMethods = {
     this: Discovery,
     records: StoredRemoval[],
     context: ProfileRoute = this.context as ProfileRoute
-  ) {
+  ): void {
     const state = this.listState,
       R = globalThis.RTRemovalModel;
     if (!state || !R) return;
@@ -312,13 +354,13 @@ export const removedStoreMethods = {
     else this.summarizeOwnList();
   },
 
-  refreshRemovalPill(this: Discovery, post: DiscoveryPost) {
+  refreshRemovalPill(this: Discovery, post: DiscoveryPost): void {
     const node = this.nodes.get(itemKey(post));
     for (const pill of node?.querySelectorAll('.rt-removal-pill') || [])
-      pill.replaceWith(this.removalPill(post.removal, post));
+      pill.replaceWith(this.removalPill(post.removal!, post));
   },
 
-  syncCheckAll(this: Discovery, state?: ListState | null) {
+  syncCheckAll(this: Discovery, state?: ListState | null): void {
     if (!this.context?.section || this.context.list !== 'removed' || !this.toolbar) return;
     if (!this.checkAll) {
       this.checkAll = button('Check everything', () => this.checkEverything());
@@ -332,7 +374,7 @@ export const removedStoreMethods = {
   },
 
   // Check everything: today's full paced walk, on request only (spec §26-§33).
-  checkEverything(this: Discovery) {
+  checkEverything(this: Discovery): Promise<void> | void {
     const state = this.listState;
     if (!state || state.loading || !this.context?.section) return;
     this.stopRemovedRechecks();

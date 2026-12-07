@@ -12,6 +12,7 @@ import type {
   DropdownHost,
   EntryFacts,
   FeedFilterState,
+  FeedNode,
   FeedPredicate,
   FeedViewport,
   FilterMenu,
@@ -45,6 +46,7 @@ import type {
   ReplyContext,
   ReplyPatch,
   RouteEvent,
+  SearchEmptyNode,
   SearchPark,
   SearchSplit,
   SectionFilters,
@@ -247,7 +249,7 @@ export class Discovery {
 
   // The mounted profile (or search) view; reset() clears all of it.
   declare context: Context | null;
-  declare feed: HTMLElement | null;
+  declare feed: FeedNode | null;
   declare loading: HTMLElement | null;
   declare results: HTMLElement;
   declare status: HTMLElement;
@@ -392,8 +394,8 @@ export class Discovery {
   declare emptyWasHidden: boolean | 'until-found' | undefined;
   declare emptyTitle: HTMLElement | null;
   declare activityEmpty: HTMLElement | null;
-  declare listEmpty: HTMLElement | null;
-  declare searchEmpty: HTMLElement | null;
+  declare listEmpty: SearchEmptyNode | null;
+  declare searchEmpty: SearchEmptyNode | null;
   declare commentSort: { node: HTMLElement; hidden: HTMLElement['hidden'] } | null;
   declare controlsTarget: HTMLElement | null;
   declare activityFilter: string;
@@ -445,12 +447,12 @@ export class Discovery {
   declare sectionFilters: SectionFilters | null;
   declare ownHeader: OwnHeader | null;
   declare ownHeaderObserver: MutationObserver | null;
-  declare ownHeaderWaitRoot: HTMLElement | null;
+  declare ownHeaderWaitRoot: HTMLElement | ShadowRoot | null;
   declare ownHeaderDismissed: string;
   declare ownIdentityController: AbortController | null;
   declare ownIdentityError: HTMLElement;
   declare ownIdentityTask: Promise<void> | null;
-  declare onOwnListLink: (event: MouseEvent) => void;
+  declare onOwnListLink: ((event: MouseEvent) => void) | undefined;
   declare onHeaderResize: () => void;
   declare noteAction: (() => unknown) | null;
   declare tabPages: TabPages | null;
