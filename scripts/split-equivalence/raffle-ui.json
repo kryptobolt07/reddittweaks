@@ -1,0 +1,12 @@
+{
+  "base": "8ebb661",
+  "original": "src/posts/raffle-ui.ts",
+  "entry": "src/posts/raffle-ui.ts",
+  "files": [
+    "src/posts/raffle-ui/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "allow": []
+}

@@ -80,6 +80,7 @@
     "src/feeds/subreddit-archive/*.ts",
     "src/feeds/subreddit-archive-types.ts",
     "src/posts/raffle-ui.ts",
+    "src/posts/raffle-ui/*.ts",
     "src/posts/raffle-ui-types.ts",
     "src/accounts/account-switcher.ts",
     "src/chat/chat-startup.ts",
