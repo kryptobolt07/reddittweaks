@@ -1,7 +1,5 @@
 /* Type-only shapes shared by the page bridge modules (Reddit's MAIN world elements, held media, records). */
 
-import type { NativeIdentity } from '../native-removal';
-
 // --- Geometry ---
 
 export interface Box {
@@ -322,7 +320,7 @@ export interface RemovalProofEntry {
   expires: number;
 }
 
-export type { NativeIdentity };
+export type NativeIdentity = RTNativeIdentity;
 
 // --- Cards and statuses ---
 

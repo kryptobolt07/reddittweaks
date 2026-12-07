@@ -335,31 +335,7 @@ export interface VisualSearchModelApi {
   setNsfwDefault?(value: boolean): void;
 }
 
-export interface FeedSheetRowOptions {
-  label: string;
-  subtitle?: string;
-  icon?: Node | null;
-  selected?: boolean;
-  keepOpen?: boolean;
-  onSelect?: () => unknown;
-}
-
-export interface FeedSheetUi {
-  row(options: FeedSheetRowOptions): void;
-}
-
-export interface FeedSheetApi {
-  open(options: {
-    title: string;
-    build: (body: HTMLElement, ui: FeedSheetUi) => void;
-    returnFocus?: HTMLElement | null;
-  }): unknown;
-  close(): void;
-  postTypeRows(
-    ui: FeedSheetUi,
-    options: { selected: string[]; onClear: () => void; onToggle: (type: string) => void }
-  ): void;
-}
+export type FeedSheetApi = NonNullable<typeof RTFeedSheet>;
 
 export interface PostMenuDomApi {
   inline: string;
@@ -392,14 +368,6 @@ export interface ReverseSitesApi {
   publicImage(url: string): string;
 }
 
-// Reddit Tweaks' own video control, when it is loaded.
-export interface VideoControlApi {
-  snapshotPostMedia?(post: Element): PlaybackSnapshot | null | undefined;
-  holdPostMedia?(post: Element, options: { keepMenuOpen: boolean }): PlaybackSnapshot | null | undefined;
-  releasePostMediaHold?(post: Element): void;
-  restorePostMedia?(post: Element, saved: SavedPlayer): boolean;
-}
-
 export interface VisualLensApi {
   pending: HTMLElement | null;
   set(enabled: boolean): void;
@@ -413,7 +381,6 @@ export interface ReverseSearchApi {
 
 declare global {
   var RTVisualSearchModel: VisualSearchModelApi | undefined;
-  var RTFeedSheet: FeedSheetApi | undefined;
   var RTPostMenuDOM: PostMenuDomApi | undefined;
   var RTCommunityIcons: CommunityIconsApi | undefined;
   var RTReverseSites: ReverseSitesApi | undefined;
@@ -424,7 +391,6 @@ declare global {
   var RTVisualSearch: object | undefined;
   var RTVisualSearchInstance: object | undefined;
   var __rtVisualSearchTest: boolean | undefined;
-  var RTVideoControlInstance: VideoControlApi | null | undefined;
 }
 
 export interface NativeTabBackup {

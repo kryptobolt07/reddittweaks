@@ -655,16 +655,12 @@ declare var RTVideoOverlay: {
   setKind(control: Element, isGif: boolean): void;
   loading(control: Element | null | undefined, active: boolean): void;
   show(control: HTMLElement, visible: boolean): void;
+  styleNative(root: ShadowRoot | null | undefined): void;
   bindPlayer(player: Element | false | null | undefined): void;
   redditVideo(url: unknown): string;
   gifUrl(url: unknown): boolean;
   isGif(node?: Element | null): boolean;
   playingTime(video?: HTMLVideoElement | null): number | null;
-  loading(control: Element | null | undefined, active: boolean): void;
-  styleNative(root: ShadowRoot | null | undefined): void;
-  bindPlayer(player: Element | null | undefined): void;
-  center(element: HTMLElement): HTMLElement;
-  mark(doc: Document): HTMLElement;
 };
 interface RTPostMediaSnapshot {
   kind: 'native' | 'youtube' | 'embed';
@@ -712,7 +708,76 @@ declare var RTPublicBrowser: Readonly<{
   hasSession(): boolean;
   isSupported(): boolean;
 }>;
-declare var RTNativeRemoval: typeof import('../src/posts/native-removal');
+interface RTNativeIdentity {
+  owner: string;
+  username: string;
+}
+interface RTNativeRemovalModeration {
+  category: string | null;
+  removalReason: boolean;
+  locked: boolean;
+  subredditType: string;
+  quarantined: boolean;
+  authorBody: string;
+  nativeRemoved: boolean;
+  visibilityKnown: boolean;
+  native: boolean;
+}
+type RTNativeRemovalItem = RTNormalizedPost & {
+  kind: 'comment' | 'post';
+  moderation: RTNativeRemovalModeration;
+};
+interface RTNativeRemovalListing {
+  posts: RTNativeRemovalItem[];
+  scanned: number;
+  unreadable: number;
+  after: string | null;
+  hasMore: boolean;
+  incomplete: boolean;
+  source: string;
+  transport: string;
+}
+interface RTNativePublicListingItem {
+  fullname: string;
+  created: number;
+  subreddit: string;
+}
+interface RTNativePublicListing {
+  items: RTNativePublicListingItem[];
+  after: string | null;
+  hasMore: boolean;
+}
+interface RTExpectedPublicItem {
+  fullname: string;
+  username: string;
+  originalNotice?: string;
+  expectsBody?: boolean;
+}
+interface RTNativePublicItemProof {
+  fullname: string;
+  status: string;
+  verified: boolean;
+  source: string;
+  moderation?: string;
+  why: string;
+}
+declare var RTNativeRemoval: Readonly<{
+  identity(doc?: Document): RTNativeIdentity | null;
+  item(card: Element | null, me: RTNativeIdentity | null): RTNativeRemovalItem | null;
+  listing(
+    doc: Document,
+    me: RTNativeIdentity,
+    source?: string,
+    options?: { continuation?: boolean }
+  ): RTNativeRemovalListing;
+  ownerOK(value: string | null | undefined): value is string;
+  publicItem(doc: Document, expected: RTExpectedPublicItem): RTNativePublicItemProof;
+  publicListing(
+    doc: Document,
+    me: RTNativeIdentity,
+    options?: { continuation?: boolean; source?: string }
+  ): RTNativePublicListing;
+}>;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
 interface RTFeedMenuContext {
@@ -924,12 +989,14 @@ declare module 'node:fs' {
 }
 
 declare module 'node:path' {
+  export const sep: string;
   export function resolve(...paths: string[]): string;
   export function join(...paths: string[]): string;
   export function dirname(p: string): string;
   export function basename(p: string, ext?: string): string;
   export function relative(from: string, to: string): string;
   const path: {
+    sep: typeof sep;
     resolve: typeof resolve;
     join: typeof join;
     dirname: typeof dirname;
@@ -937,6 +1004,23 @@ declare module 'node:path' {
     relative: typeof relative;
   };
   export default path;
+}
+
+declare module 'node:child_process' {
+  export function execFileSync(
+    file: string,
+    args?: readonly string[],
+    options?: {
+      cwd?: string;
+      encoding?: 'utf8' | 'utf-8';
+      maxBuffer?: number;
+      stdio?: string | readonly (string | number | null | undefined)[];
+    }
+  ): string;
+  const childProcess: {
+    execFileSync: typeof execFileSync;
+  };
+  export default childProcess;
 }
 
 declare module 'node:vm' {
