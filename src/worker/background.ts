@@ -3,7 +3,7 @@ import '../core/rt-runtime';
 import '../chat/directory-model';
 import '../entries/post-model';
 import './worker-settings';
-import '../../extension/search-core.js';
+import '../chat/search-core';
 import '../chat/message-store-shared';
 import '../chat/message-store';
 import '../chat/message-accounts';

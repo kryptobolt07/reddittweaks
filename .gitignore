@@ -46,6 +46,9 @@ node_modules/
 /extension/native-identities.js
 /extension/adapter.js
 /extension/data-client.js
+/extension/search-core.js
+/extension/date-picker.js
+/extension/unified-search.js
 /extension/history-store.js
 /extension/directory-model.js
 /extension/global-search-model.js

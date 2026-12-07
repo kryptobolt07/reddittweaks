@@ -3,45 +3,6 @@
 declare var __rtCardClickFallback: boolean | undefined;
 declare var __rtSearchTipsKey: boolean | undefined;
 
-// A node of a parsed search expression (extension/search-core.js).
-interface RCSQueryNode {
-  type: string;
-  text?: string;
-  field?: string;
-  value?: string;
-  child?: RCSQueryNode;
-  children?: RCSQueryNode[];
-}
-
-interface RCSParsedQuery {
-  terms: string[];
-  phrases: string[];
-  excluded: string[];
-  from: string[];
-  after: string[];
-  before: string[];
-  hasLink: boolean;
-  hasImage: boolean;
-  hasFile: boolean;
-  hasVideo: boolean;
-  hasAudio: boolean;
-  hasGif: boolean;
-  invalid: boolean;
-  errors: string[];
-  expr: RCSQueryNode;
-  hasOperators: boolean;
-  explicitBoolean?: boolean;
-  authors?: string[];
-  subreddits?: string[];
-}
-
-interface RCSSearchTip {
-  field?: string;
-  syntax: string;
-  meaning: string;
-  example: string;
-}
-
 // Chat-directory records read by the global search model (src/chat/global-search-model.ts).
 interface RCSGlobalSearchRecord {
   name?: string;
@@ -70,32 +31,6 @@ type RCSRecordSource<T> =
   | Map<string, T>
   | { values(): IterableIterator<T> }
   | null
-  | undefined;
-
-declare var RCSCore:
-  | {
-      parseQuery(query?: string, options?: { scopes?: string[]; fields?: readonly string[] }): RCSParsedQuery;
-      normalize(value?: unknown): string;
-      dateBounds(options?: { from?: string; to?: string }): {
-        start: number;
-        end: number;
-        active: boolean;
-        invalid: boolean;
-      };
-      dayLabel(timestamp: number | string, now?: number): string;
-      prepareQuery(
-        parsed: RCSParsedQuery | string | null,
-        options?: { wholeWord?: boolean; shortTermsWholeWord?: boolean },
-        conversation?: object
-      ): (record: { text?: string }) => boolean;
-      matchRecord(parsed: RCSParsedQuery | string | null, record?: RTSearchRecord, options?: object): boolean;
-      splitQuery(
-        parsed: RCSParsedQuery | string | null,
-        supported?: readonly string[]
-      ): { server: RCSParsedQuery; residual: boolean };
-      toRedditQuery(parsed: RCSParsedQuery | string | null): string;
-      searchTips(options?: { fields?: readonly string[] }): { tips: RCSSearchTip[]; note: string } | null;
-    }
   | undefined;
 
 declare var RTPostMenuDOM:
@@ -339,34 +274,6 @@ declare var RTListFilters:
       carryParams(root: Element | null | undefined, state: RTFeedFilterState | null | undefined): void;
       readState(loc?: Pick<Location, 'search'>): RTFeedFilterState;
     }>
-  | undefined;
-
-interface RCSDatePickerSelection {
-  mode: string;
-  start: string;
-  end: string;
-}
-
-interface RCSDatePickerInstance {
-  applied: RCSDatePickerSelection;
-  open: boolean;
-  show(mode?: string): void;
-  close(restore?: boolean): void;
-}
-
-declare var RCSDatePicker:
-  | {
-      hosted(options: {
-        anchor?: () => Element | null | undefined;
-        toggles?: boolean;
-        parent?: () => Element;
-        label?: string;
-        onChange?: (bounds?: { from?: string; to?: string }, summary?: string) => void;
-        onClose?: (restore?: boolean) => void;
-      }): RCSDatePickerInstance;
-      toRange(bounds?: { from?: string; to?: string }): { from: string; to: string } | null;
-      fromRange(range: RTFeedFilterDate | { from?: string; to?: string } | null | undefined): RCSDatePickerSelection;
-    }
   | undefined;
 
 interface RTArchiveSearchPage {

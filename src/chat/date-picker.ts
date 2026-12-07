@@ -1,14 +1,18 @@
 /* A single local calendar. Selecting dates never sends a Reddit request. */
 (() => {
-  const make = (tag, cls, text) => {
+  const make = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls?: string,
+    text?: string
+  ): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const iso = (value) =>
+  const iso = (value: Date) =>
     `${String(value.getFullYear()).padStart(4, '0')}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
-  function validDate(year, month, day) {
+  function validDate(year: number, month: number, day: number) {
     if (
       !Number.isInteger(year) ||
       year < 1 ||
@@ -28,22 +32,22 @@
       ? value
       : null;
   }
-  const parse = (value) => {
+  const parse = (value: string | null | undefined) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
-    const [y, m, d] = value.split('-').map(Number);
+    const [y, m, d] = value!.split('-').map(Number);
     return validDate(y, m, d);
   };
-  const shift = (value, days) => {
+  const shift = (value: string, days: number) => {
     const result = parse(value);
     if (!result) return '';
     result.setDate(result.getDate() + days);
     return result.getFullYear() >= 1 && result.getFullYear() <= 9999 ? iso(result) : '';
   };
-  const frame = (callback) =>
+  const frame = (callback: () => void) =>
     typeof requestAnimationFrame === 'function' ? requestAnimationFrame(callback) : setTimeout(callback, 0);
-  const cancelFrame = (id) =>
+  const cancelFrame = (id: number) =>
     typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id);
-  const glyph = (name) => {
+  const glyph = (name: string) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [key, value] of Object.entries({
       viewBox: '0 0 24 24',
@@ -56,7 +60,7 @@
       focusable: 'false'
     }))
       node.setAttribute(key, value);
-    const paths = {
+    const paths: Record<string, string> = {
         prev: 'm15 6-6 6 6 6',
         next: 'm9 6 6 6-6 6',
         caret: 'm6 9 6 6 6-6',
@@ -73,8 +77,64 @@
   const modes = ['On', 'Before', 'After', 'Between'];
   const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
   let pickerCount = 0;
+  type Bounds = { from: string; to: string };
+  type Edges = { left: number; top: number; right: number; bottom: number };
+  type Availability = { verified?: boolean; min?: string; max?: string; days?: Iterable<string> };
+  type Range = { label: string; short?: string; start: string; end: string };
+  interface DatePickerOptions {
+    onChange?: (bounds: Bounds, summary: string, applied?: RCSDatePickerSelection) => void;
+    onClose?: (restoreFocus: boolean) => void;
+    getBounds?: () => Partial<Edges> | null | undefined;
+    getAnchor?: () => Edges | null | undefined;
+    chatMode?: boolean;
+    getAvailability?: () => Availability | null | undefined;
+  }
+  interface HostedOptions extends Omit<DatePickerOptions, 'onClose' | 'getAnchor'> {
+    anchor?: () => Element | null | undefined;
+    toggles?: boolean;
+    parent?: () => Element;
+    label?: string;
+    onClose?: DatePickerOptions['onClose'];
+  }
   class DatePicker {
-    constructor({ onChange, onClose, getBounds, getAnchor, chatMode = false, getAvailability } = {}) {
+    declare onChange?: DatePickerOptions['onChange'];
+    declare onClose?: DatePickerOptions['onClose'];
+    declare getBounds?: DatePickerOptions['getBounds'];
+    declare getAnchor?: DatePickerOptions['getAnchor'];
+    declare getAvailability?: DatePickerOptions['getAvailability'];
+    declare chatMode: boolean;
+    declare applied: RCSDatePickerSelection;
+    declare draft: RCSDatePickerSelection;
+    declare uid: string;
+    declare notice: string;
+    declare status: HTMLElement | null;
+    declare view: Date;
+    declare chooser: string;
+    declare element: HTMLElement;
+    declare sheet?: boolean;
+    declare sheetFirst: Date;
+    declare sheetLast: Date;
+    declare sheetJump?: boolean;
+    declare sheetShift?: boolean;
+    declare scrim?: HTMLElement | null;
+    declare positionFrame?: number;
+    declare positionListener: ((event?: Event) => void) | null;
+    declare visual: VisualViewport | null;
+    declare host?: HTMLElement;
+    declare static toRange: (bounds?: { from?: string; to?: string }) => Bounds | null;
+    declare static fromRange: (
+      range: { from?: string; to?: string } | null | undefined
+    ) => RCSDatePickerSelection;
+    declare static hosted: (options: HostedOptions) => DatePicker;
+    declare static styles: string;
+    constructor({
+      onChange,
+      onClose,
+      getBounds,
+      getAnchor,
+      chatMode = false,
+      getAvailability
+    }: DatePickerOptions = {}) {
       this.onChange = onChange;
       this.onClose = onClose;
       this.getBounds = getBounds;
@@ -102,19 +162,19 @@
             const selector = `.calendar-${this.chooser}`;
             this.chooser = '';
             this.render();
-            this.element.querySelector(selector)?.focus({ preventScroll: true });
+            this.element.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
           } else this.close();
           return;
         }
         const target = event.target instanceof Element ? event.target : null;
         if (!target) return;
-        const radio = target.closest('.date-mode');
+        const radio = target.closest<HTMLElement>('.date-mode');
         if (radio) {
-          const keys = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+          const keys: Record<string, number> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
           if (Object.hasOwn(keys, event.key) || event.key === 'Home' || event.key === 'End') {
             event.preventDefault();
             event.stopPropagation();
-            const position = modes.indexOf(radio.dataset.mode),
+            const position = modes.indexOf(radio.dataset.mode!),
               next =
                 event.key === 'Home'
                   ? 0
@@ -125,11 +185,11 @@
           }
           return;
         }
-        const preset = target.closest('.calendar-preset');
+        const preset = target.closest<HTMLElement>('.calendar-preset');
         if (preset && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          const chips = [...this.element.querySelectorAll('.calendar-preset:not(:disabled)')],
+          const chips = [...this.element.querySelectorAll<HTMLElement>('.calendar-preset:not(:disabled)')],
             at = chips.indexOf(preset);
           if (!chips.length) return;
           const next =
@@ -141,12 +201,12 @@
                   : (at + (event.key === 'ArrowLeft' ? -1 : 1) + chips.length) % chips.length
             ];
           next.focus({ preventScroll: true });
-          this.revealPreset(next.parentElement, next);
+          this.revealPreset(next.parentElement!, next);
           return;
         }
-        const option = target.closest('.calendar-option');
+        const option = target.closest<HTMLElement>('.calendar-option');
         if (option) {
-          const offsets = {
+          const offsets: Record<string, number> = {
             ArrowLeft: -1,
             ArrowRight: 1,
             ArrowUp: this.chooser === 'month' ? -3 : -4,
@@ -155,7 +215,9 @@
           if (Object.hasOwn(offsets, event.key) || ['Home', 'End'].includes(event.key)) {
             event.preventDefault();
             event.stopPropagation();
-            const options = [...this.element.querySelectorAll('.calendar-option:not(:disabled)')],
+            const options = [
+                ...this.element.querySelectorAll<HTMLElement>('.calendar-option:not(:disabled)')
+              ],
               position = options.indexOf(option),
               next =
                 event.key === 'Home'
@@ -167,7 +229,7 @@
           }
           return;
         }
-        const button = target.closest('button[data-date]');
+        const button = target.closest<HTMLElement>('button[data-date]');
         if (button) this.dayKey(event, button);
       });
       // The page behind the sheet stays where it is: only its own lists move.
@@ -180,9 +242,9 @@
               .composedPath()
               .some(
                 (node) =>
-                  node?.classList &&
+                  (node as Element | null)?.classList &&
                   ['calendar-months', 'calendar-presets', 'date-sheet-choices'].some((name) =>
-                    node.classList.contains(name)
+                    (node as Element).classList.contains(name)
                   )
               )
           )
@@ -207,14 +269,14 @@
         days: new Set(Array.from(supplied.days || []).filter((value) => parse(value)))
       };
     }
-    selectable(value, availability = this.availability()) {
+    selectable(value: string, availability = this.availability()) {
       return Boolean(
         parse(value) &&
           (!availability.min || value >= availability.min) &&
           (!availability.max || value <= availability.max)
       );
     }
-    short(value, year = false) {
+    short(value: string, year = false) {
       return (
         parse(value)?.toLocaleDateString(undefined, {
           month: 'short',
@@ -223,7 +285,7 @@
         }) || ''
       );
     }
-    unavailable(value) {
+    unavailable(value: string) {
       const { min, max } = this.availability();
       return max && value > max
         ? `Dates after ${this.short(max)} are not available`
@@ -234,7 +296,7 @@
     // One status line explains the next step, or why Apply is disabled.
     instruction() {
       const { mode, start, end } = this.draft,
-        short = (value) => this.short(value);
+        short = (value: string) => this.short(value);
       if (mode === 'Between')
         return !start
           ? 'Choose a start date'
@@ -255,11 +317,11 @@
             : this.unavailable(start) || `${mode} ${short(start)}`;
       return `${mode} ${short(start)}`;
     }
-    announce(text) {
+    announce(text: string) {
       this.notice = text;
       if (this.status) this.status.textContent = text;
     }
-    visibleRanges() {
+    visibleRanges(): Range[] {
       const today = this.today();
       return [
         { label: 'Today', start: today, end: today },
@@ -269,29 +331,29 @@
       ];
     }
     // The same ranges in every place (C2); calendar periods are clamped to today.
-    quickRanges() {
+    quickRanges(): Range[] {
       const ranges = this.visibleRanges();
       const today = this.today(),
-        now = parse(today),
+        now = parse(today)!,
         year = now.getFullYear(),
         month = now.getMonth() + 1,
-        lastDay = (year, month) => {
-          const value = validDate(year, month, 1);
+        lastDay = (year: number, month: number) => {
+          const value = validDate(year, month, 1)!;
           value.setMonth(value.getMonth() + 1, 0);
           return iso(value);
         },
-        limit = (value) => (value > today ? today : value),
+        limit = (value: string) => (value > today ? today : value),
         previous = new Date(now);
       previous.setMonth(previous.getMonth(), 0);
       return [
         ...ranges,
-        { label: 'This month', start: iso(validDate(year, month, 1)), end: limit(lastDay(year, month)) },
+        { label: 'This month', start: iso(validDate(year, month, 1)!), end: limit(lastDay(year, month)) },
         {
           label: 'Last month',
-          start: iso(validDate(previous.getFullYear(), previous.getMonth() + 1, 1)),
+          start: iso(validDate(previous.getFullYear(), previous.getMonth() + 1, 1)!),
           end: iso(previous)
         },
-        { label: 'This year', start: iso(validDate(year, 1, 1)), end: limit(iso(validDate(year, 12, 31))) }
+        { label: 'This year', start: iso(validDate(year, 1, 1)!), end: limit(iso(validDate(year, 12, 31)!)) }
       ];
     }
     presets() {
@@ -341,17 +403,17 @@
       choices.addEventListener('scroll', () => this.syncPresetFade(choices), { passive: true });
       return choices;
     }
-    previewTo(grid, value) {
+    previewTo(grid: HTMLElement, value: string) {
       const { mode, start, end } = this.draft,
         active = mode === 'Between' && start && !end && value && value !== start && this.selectable(value);
       const [low, high] = active ? [start, value].sort() : ['', ''];
-      for (const day of grid.querySelectorAll('.calendar-day[data-date]')) {
-        const date = day.dataset.date;
+      for (const day of grid.querySelectorAll<HTMLElement>('.calendar-day[data-date]')) {
+        const date = day.dataset.date!;
         day.classList.toggle('preview', Boolean(active) && date !== start && date >= low && date <= high);
       }
     }
     // Keep a chip fully inside the strip (with the strip's 6 px inset), scrolling only as far as needed.
-    revealPreset(strip, chip) {
+    revealPreset(strip: HTMLElement, chip: HTMLElement) {
       const left = chip.offsetLeft,
         right = left + chip.offsetWidth,
         view = strip.clientWidth;
@@ -359,27 +421,29 @@
       else if (left < strip.scrollLeft + 6) strip.scrollLeft = Math.max(0, left - 6);
       this.syncPresetFade(strip);
     }
-    syncPresetFade(strip) {
+    syncPresetFade(strip: HTMLElement) {
       const room = strip.scrollWidth - strip.clientWidth,
         left = strip.scrollLeft;
       strip.dataset.fade = room <= 1 ? 'none' : left <= 1 ? 'end' : left >= room - 1 ? 'start' : 'both';
     }
-    chooseRange(range) {
+    chooseRange(range: Range) {
       if (!this.selectable(range.start) || !this.selectable(range.end) || range.end < range.start) return;
       this.sheetJump = true;
       const single = range.start === range.end;
       this.draft = { mode: single ? 'On' : 'Between', start: range.start, end: single ? '' : range.end };
-      const start = parse(range.start);
-      this.view = validDate(start.getFullYear(), start.getMonth() + 1, 1);
+      const start = parse(range.start)!;
+      this.view = validDate(start.getFullYear(), start.getMonth() + 1, 1)!;
       this.chooser = '';
       this.render();
-      this.element.querySelector(`[data-preset="${range.label}"]`)?.focus({ preventScroll: true });
+      this.element
+        .querySelector<HTMLElement>(`[data-preset="${range.label}"]`)
+        ?.focus({ preventScroll: true });
     }
-    setMode(mode) {
+    setMode(mode: string) {
       this.chooser = '';
       this.draft = { ...this.draft, mode, end: '' };
       this.render();
-      this.element.querySelector(`[data-mode="${mode}"]`)?.focus({ preventScroll: true });
+      this.element.querySelector<HTMLElement>(`[data-mode="${mode}"]`)?.focus({ preventScroll: true });
     }
     get open() {
       return !this.element.hidden;
@@ -392,7 +456,7 @@
       );
     }
     // Phones: above everything on the page, whatever its transforms, stacking and dialogs (C7).
-    raise(node) {
+    raise(node: HTMLElement) {
       try {
         if (typeof node.showPopover === 'function') {
           node.setAttribute('popover', 'manual');
@@ -402,7 +466,7 @@
         node.removeAttribute('popover');
       }
     }
-    lower(node) {
+    lower(node: HTMLElement | null | undefined) {
       if (!node?.hasAttribute('popover')) return;
       try {
         node.hidePopover();
@@ -412,8 +476,8 @@
     show(mode = '') {
       this.sheet = this.sheetLayout();
       this.element.classList.toggle('date-sheet', this.sheet);
-      this.sheetFirst = null;
-      this.sheetLast = null;
+      this.sheetFirst = null!;
+      this.sheetLast = null!;
       this.sheetJump = true;
       if (this.sheet && !this.scrim?.isConnected) {
         this.scrim = make('div', 'date-sheet-scrim');
@@ -430,26 +494,26 @@
       this.chooser = '';
       this.draft = mode ? { mode, start: '', end: '' } : { ...this.applied };
       const day = parse(this.draft.start) || parse(this.today()) || new Date();
-      this.view = validDate(day.getFullYear(), day.getMonth() + 1, 1);
+      this.view = validDate(day.getFullYear(), day.getMonth() + 1, 1)!;
       this.element.hidden = false;
       if (this.sheet) {
-        this.raise(this.scrim);
+        this.raise(this.scrim!);
         this.raise(this.element);
       }
       this.detectScheme();
       this.render();
       {
-        const strip = this.element.querySelector('.calendar-presets'),
-          pressed = strip?.querySelector('[aria-pressed=true]');
-        if (pressed) this.revealPreset(strip, pressed);
+        const strip = this.element.querySelector<HTMLElement>('.calendar-presets'),
+          pressed = strip?.querySelector<HTMLElement>('[aria-pressed=true]');
+        if (pressed) this.revealPreset(strip!, pressed);
       }
       this.element.scrollTop = 0;
       this.startPosition();
       const focus =
-        this.element.querySelector('[data-date].selected') ||
-        this.element.querySelector('[data-date].today') ||
-        this.element.querySelector('[data-date]');
-      if (focus) this.focusDay(focus.dataset.date);
+        this.element.querySelector<HTMLElement>('[data-date].selected') ||
+        this.element.querySelector<HTMLElement>('[data-date].today') ||
+        this.element.querySelector<HTMLElement>('[data-date]');
+      if (focus) this.focusDay(focus.dataset.date!);
     }
     // Reddit's theme is not always the OS scheme: sample the resolved surface colour to pick border and shadow strength.
     detectScheme() {
@@ -458,7 +522,13 @@
       );
       if (match)
         this.element.dataset.scheme =
-          (0.2126 * match[1] + 0.7152 * match[2] + 0.0722 * match[3]) / 255 < 0.45 ? 'dark' : 'light';
+          (0.2126 * (match[1] as unknown as number) +
+            0.7152 * (match[2] as unknown as number) +
+            0.0722 * (match[3] as unknown as number)) /
+            255 <
+          0.45
+            ? 'dark'
+            : 'light';
     }
     close(restoreFocus = true) {
       this.stopPosition();
@@ -476,14 +546,14 @@
       this.onChange?.({ from: '', to: '' }, '');
       this.render();
     }
-    focusDay(value) {
-      const next = this.element.querySelector(`[data-date="${value}"]`);
+    focusDay(value: string) {
+      const next = this.element.querySelector<HTMLElement>(`[data-date="${value}"]`);
       if (!next) return;
-      for (const day of this.element.querySelectorAll('[data-date]')) day.tabIndex = -1;
+      for (const day of this.element.querySelectorAll<HTMLElement>('[data-date]')) day.tabIndex = -1;
       next.tabIndex = 0;
       next.focus({ preventScroll: true });
     }
-    focusOption(option) {
+    focusOption(option: HTMLElement | null | undefined) {
       if (!option) return;
       option.focus({ preventScroll: true });
       const list = option.parentElement;
@@ -497,7 +567,7 @@
       this.onChange?.(bounds, this.summary(), { ...this.applied });
       this.close();
     }
-    choose(value) {
+    choose(value: string) {
       if (!this.selectable(value)) {
         if (parse(value)) this.announce(this.unavailable(value) || 'That date is not available');
         return;
@@ -511,7 +581,7 @@
       this.render();
       this.focusDay(value);
     }
-    addMonths(value, count) {
+    addMonths(value: string, count: number) {
       const day = parse(value);
       if (!day) return '';
       const number = day.getDate();
@@ -523,11 +593,11 @@
       return day.getFullYear() >= 1 && day.getFullYear() <= 9999 ? iso(day) : '';
     }
     // WAI-ARIA date-picker grid keys. Movement clamps to the available range and says so instead of silently stopping.
-    dayKey(event, button) {
-      const value = button.dataset.date,
+    dayKey(event: KeyboardEvent, button: HTMLElement) {
+      const value = button.dataset.date!,
         day = parse(value),
         key = event.key,
-        steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+        steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
       let target = '';
       if (!day) return;
       if (Object.hasOwn(steps, key)) target = shift(value, steps[key]);
@@ -549,9 +619,9 @@
         note = `Earliest available date is ${this.short(min, true)}`;
       }
       if (target !== value) {
-        const next = parse(target);
+        const next = parse(target)!;
         if (next.getFullYear() !== this.view.getFullYear() || next.getMonth() !== this.view.getMonth()) {
-          this.view = validDate(next.getFullYear(), next.getMonth() + 1, 1);
+          this.view = validDate(next.getFullYear(), next.getMonth() + 1, 1)!;
           this.render();
         }
         this.focusDay(target);
@@ -578,7 +648,7 @@
       return { from: start, to: mode === 'On' ? start : end };
     }
     summary() {
-      const short = (value) =>
+      const short = (value: string) =>
         parse(value)?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) ||
         '';
       const { mode, start, end } = this.draft;
@@ -595,7 +665,7 @@
     compactSummary() {
       const { mode, start, end } = this.applied;
       if (!parse(start)) return '';
-      const short = (value) =>
+      const short = (value: string) =>
         parse(value)?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) ||
         '';
       if (mode !== 'Between') return `${mode} ${short(start)}`;
@@ -606,12 +676,12 @@
         year: 'numeric'
       });
       return formatter.formatRange
-        ? formatter.formatRange(parse(start), parse(end))
+        ? formatter.formatRange(parse(start)!, parse(end)!)
         : `${short(start)} – ${short(end)}`;
     }
     clip() {
       const viewport = window.visualViewport,
-        bounds = {
+        bounds: Edges = {
           left: viewport?.offsetLeft || 0,
           top: viewport?.offsetTop || 0,
           right: (viewport?.offsetLeft || 0) + (viewport?.width || window.innerWidth),
@@ -619,23 +689,24 @@
         };
       const supplied = this.getBounds?.();
       if (supplied)
-        for (const key of ['left', 'top', 'right', 'bottom'])
+        for (const key of ['left', 'top', 'right', 'bottom'] as const)
           if (Number.isFinite(supplied[key]))
             bounds[key] =
               key === 'left' || key === 'top'
-                ? Math.max(bounds[key], supplied[key])
-                : Math.min(bounds[key], supplied[key]);
+                ? Math.max(bounds[key], supplied[key]!)
+                : Math.min(bounds[key], supplied[key]!);
       return bounds;
     }
     // offsetWidth/Height round to integers; computed sizes also preserve native zoom.
     place() {
       if (!this.open || !this.element.isConnected) return;
       if (this.sheet) {
-        for (const key of ['top', 'left', 'right', 'maxWidth', 'maxHeight']) this.element.style[key] = '';
+        for (const key of ['top', 'left', 'right', 'maxWidth', 'maxHeight'] as const)
+          this.element.style[key] = '';
         return;
       }
       const root = this.element;
-      for (const key of ['top', 'left', 'right', 'maxWidth', 'maxHeight']) root.style[key] = '';
+      for (const key of ['top', 'left', 'right', 'maxWidth', 'maxHeight'] as const) root.style[key] = '';
       const bounds = this.clip(),
         initial = root.getBoundingClientRect(),
         style = getComputedStyle(root),
@@ -643,22 +714,22 @@
         sy = initial.height / (parseFloat(style.height) || root.offsetHeight) || 1;
       root.style.maxWidth = Math.max(0, (bounds.right - bounds.left - 12) / sx) + 'px';
       const anchor = this.getAnchor?.(),
-        down = Math.max(Number.isFinite(anchor?.bottom) ? anchor.bottom + 4 : initial.top, bounds.top + 4),
-        body = root.querySelector('.calendar-body'),
+        down = Math.max(Number.isFinite(anchor?.bottom) ? anchor!.bottom + 4 : initial.top, bounds.top + 4),
+        body = root.querySelector<HTMLElement>('.calendar-body'),
         whole = initial.height + Math.max(0, (body?.scrollHeight || 0) - (body?.clientHeight || 0)) * sy,
         below = bounds.bottom - down - 6,
-        above = Number.isFinite(anchor?.top) ? anchor.top - 4 - bounds.top - 4 : -1,
+        above = Number.isFinite(anchor?.top) ? anchor!.top - 4 - bounds.top - 4 : -1,
         up = below < whole && above > below,
         room = up ? above : below,
-        top = up ? anchor.top - 4 - Math.min(whole, above) : down,
+        top = up ? anchor!.top - 4 - Math.min(whole, above) : down,
         base = parseFloat(getComputedStyle(root).top) || root.offsetTop;
       root.style.top = base + (top - initial.top) / sy + 'px';
       root.style.maxHeight = Math.max(0, room / sy) + 'px';
       const rect = root.getBoundingClientRect(),
         anchorRight = Number.isFinite(anchor?.right)
-          ? anchor.right
+          ? anchor!.right
           : Number.isFinite(anchor?.left)
-            ? anchor.left + rect.width
+            ? anchor!.left + rect.width
             : rect.right,
         left = Math.max(bounds.left + 6, Math.min(anchorRight - rect.width, bounds.right - rect.width - 6));
       if (left !== rect.left) {
@@ -717,21 +788,21 @@
     heading() {
       const nav = make('div', 'calendar-nav'),
         availability = this.availability(),
-        first = iso(validDate(this.view.getFullYear(), this.view.getMonth() + 1, 1)),
+        first = iso(validDate(this.view.getFullYear(), this.view.getMonth() + 1, 1)!),
         next = new Date(this.view);
       next.setDate(1);
       next.setMonth(next.getMonth() + 1);
       const edges = {
-        '-1': Boolean(availability.min) && shift(first, -1) < availability.min,
+        '-1': Boolean(availability.min) && shift(first, -1) < availability.min!,
         1: Boolean(availability.max) && next.getFullYear() <= 9999 && iso(next) > availability.max
       };
-      const step = (label, delta) => {
+      const step = (label: string, delta: number) => {
         const button = make('button', 'calendar-nav-button');
         button.type = 'button';
         button.append(glyph(delta < 0 ? 'prev' : 'next'));
         button.setAttribute('aria-label', label);
         button.disabled = Boolean(this.chooser);
-        if (edges[String(delta)]) {
+        if (edges[String(delta) as keyof typeof edges]) {
           button.setAttribute('aria-disabled', 'true');
           button.title = delta < 0 ? 'Earliest month' : 'Latest month';
         }
@@ -743,7 +814,7 @@
           if (target.getFullYear() < 1 || target.getFullYear() > 9999) return;
           this.view = target;
           this.render();
-          this.element.querySelector(`[aria-label="${label}"]`)?.focus({ preventScroll: true });
+          this.element.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus({ preventScroll: true });
         });
         return button;
       };
@@ -764,10 +835,10 @@
           this.render();
           if (this.chooser)
             this.focusOption(
-              this.element.querySelector('.calendar-option[aria-pressed=true]') ||
-                this.element.querySelector('.calendar-option')
+              this.element.querySelector<HTMLElement>('.calendar-option[aria-pressed=true]') ||
+                this.element.querySelector<HTMLElement>('.calendar-option')
             );
-          else this.element.querySelector(`.calendar-${kind}`)?.focus({ preventScroll: true });
+          else this.element.querySelector<HTMLElement>(`.calendar-${kind}`)?.focus({ preventScroll: true });
         });
         title.append(button);
       }
@@ -791,8 +862,8 @@
         kind === 'month'
           ? Array.from({ length: 12 }, (_, i) => i)
           : Array.from({ length: latest - earliest + 1 }, (_, i) => latest - i);
-      const monthUnavailable = (year, month) => {
-        const first = validDate(year, month + 1, 1),
+      const monthUnavailable = (year: number, month: number) => {
+        const first = validDate(year, month + 1, 1)!,
           last = new Date(first);
         last.setMonth(last.getMonth() + 1, 0);
         return (
@@ -830,20 +901,20 @@
             else if (minDate && targetYear === minDate.getFullYear() && targetMonth < minDate.getMonth())
               targetMonth = minDate.getMonth();
           }
-          this.view = validDate(targetYear, targetMonth + 1, 1);
+          this.view = validDate(targetYear, targetMonth + 1, 1)!;
           this.sheetJump = true;
           if (this.sheet && kind === 'year') {
             this.chooser = 'month';
             this.render();
             this.focusOption(
-              this.element.querySelector('.calendar-option[aria-pressed=true]:not(:disabled)') ||
-                this.element.querySelector('.calendar-option:not(:disabled)')
+              this.element.querySelector<HTMLElement>('.calendar-option[aria-pressed=true]:not(:disabled)') ||
+                this.element.querySelector<HTMLElement>('.calendar-option:not(:disabled)')
             );
             return;
           }
           this.chooser = '';
           this.render();
-          this.element.querySelector(`.calendar-${kind}`)?.focus({ preventScroll: true });
+          this.element.querySelector<HTMLElement>(`.calendar-${kind}`)?.focus({ preventScroll: true });
         });
         choices.append(option);
       }
@@ -851,14 +922,17 @@
     }
     calendar(view = this.view, { weekdays: showWeekdays = true } = {}) {
       const grid = make('div', 'calendar-grid'),
-        first = validDate(view.getFullYear(), view.getMonth() + 1, 1),
+        first = validDate(view.getFullYear(), view.getMonth() + 1, 1)!,
         today = this.today(),
         availability = this.availability(),
         draft = this.draft;
       // While choosing a range's end, the days up to the hovered one preview as the same faded boxes.
       grid.addEventListener('pointerover', (event) => {
-        const day = event.target instanceof Element ? event.target.closest('.calendar-day[data-date]') : null;
-        if (day) this.previewTo(grid, day.dataset.date);
+        const day =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>('.calendar-day[data-date]')
+            : null;
+        if (day) this.previewTo(grid, day.dataset.date!);
       });
       grid.addEventListener('pointerleave', () => this.previewTo(grid, ''));
       grid.setAttribute('role', 'grid');
@@ -870,7 +944,7 @@
         ranged = draft.mode === 'Between' && Boolean(draft.end) && draft.end > draft.start;
       let week = null;
       for (let day = 1; day <= count; day++) {
-        const date = validDate(view.getFullYear(), view.getMonth() + 1, day),
+        const date = validDate(view.getFullYear(), view.getMonth() + 1, day)!,
           value = iso(date),
           column = (first.getDay() + day - 1) % 7;
         if (!week || column === 0) {
@@ -916,10 +990,10 @@
         week.append(button);
       }
       (
-        grid.querySelector('.selected:not([aria-disabled=true])') ||
-        grid.querySelector('.today:not([aria-disabled=true])') ||
-        grid.querySelector('[data-date]:not([aria-disabled=true])') ||
-        grid.querySelector('[data-date]')
+        grid.querySelector<HTMLElement>('.selected:not([aria-disabled=true])') ||
+        grid.querySelector<HTMLElement>('.today:not([aria-disabled=true])') ||
+        grid.querySelector<HTMLElement>('[data-date]:not([aria-disabled=true])') ||
+        grid.querySelector<HTMLElement>('[data-date]')
       )?.setAttribute('tabindex', '0');
       return grid;
     }
@@ -959,10 +1033,10 @@
       footer.append(status, actions);
       return footer;
     }
-    monthStart(value) {
-      return validDate(value.getFullYear(), value.getMonth() + 1, 1);
+    monthStart(value: Date) {
+      return validDate(value.getFullYear(), value.getMonth() + 1, 1)!;
     }
-    addMonth(value, count) {
+    addMonth(value: Date, count: number) {
       const next = new Date(value);
       next.setDate(1);
       next.setMonth(next.getMonth() + count);
@@ -972,14 +1046,14 @@
     sheetBounds() {
       const { min, max } = this.availability(),
         latest = this.monthStart(parse(max) || new Date()),
-        earliestDay = parse(min) || validDate(2005, 6, 1),
+        earliestDay = parse(min) || validDate(2005, 6, 1)!,
         earliest = this.monthStart(earliestDay);
       return { earliest, latest };
     }
     ensureSheetMonths() {
       const { earliest, latest } = this.sheetBounds(),
         view = this.monthStart(this.view);
-      const clamp = (value) => (value < earliest ? earliest : value > latest ? latest : value);
+      const clamp = (value: Date) => (value < earliest ? earliest : value > latest ? latest : value);
       if (!this.sheetFirst || view < this.sheetFirst || view > this.sheetLast) {
         this.sheetFirst = clamp(this.addMonth(view, -3));
         this.sheetLast = clamp(this.addMonth(view, 3));
@@ -988,7 +1062,7 @@
       this.sheetFirst = clamp(this.sheetFirst);
       this.sheetLast = clamp(this.sheetLast);
     }
-    sheetTodayButton(monthKey) {
+    sheetTodayButton(monthKey: string) {
       const todayMonth = this.today().slice(0, 7);
       if (monthKey === todayMonth) return null;
       const button = make('button', 'date-sheet-today', 'Today');
@@ -1023,8 +1097,8 @@
           this.chooser = kind;
           this.render();
           this.focusOption(
-            this.element.querySelector('.calendar-option[aria-pressed=true]:not(:disabled)') ||
-              this.element.querySelector('.calendar-option:not(:disabled)')
+            this.element.querySelector<HTMLElement>('.calendar-option[aria-pressed=true]:not(:disabled)') ||
+              this.element.querySelector<HTMLElement>('.calendar-option:not(:disabled)')
           );
         });
         tabs.append(tab);
@@ -1036,9 +1110,9 @@
     }
     renderSheet() {
       const root = this.element,
-        old = root.querySelector('.calendar-months'),
+        old = root.querySelector<HTMLElement>('.calendar-months'),
         keep = old && !this.sheetJump ? { top: old.scrollTop, height: old.scrollHeight } : null,
-        scrolled = root.querySelector('.calendar-presets')?.scrollLeft || 0;
+        scrolled = root.querySelector<HTMLElement>('.calendar-presets')?.scrollLeft || 0;
       this.notice = '';
       root.replaceChildren();
       const head = make('div', 'date-sheet-head'),
@@ -1094,8 +1168,8 @@
             this.chooser = kind;
             this.render();
             this.focusOption(
-              this.element.querySelector('.calendar-option[aria-pressed=true]:not(:disabled)') ||
-                this.element.querySelector('.calendar-option:not(:disabled)')
+              this.element.querySelector<HTMLElement>('.calendar-option[aria-pressed=true]:not(:disabled)') ||
+                this.element.querySelector<HTMLElement>('.calendar-option:not(:disabled)')
             );
           });
           controls.append(button);
@@ -1114,7 +1188,9 @@
         list.scrollTop = keep.top + (this.sheetShift ? list.scrollHeight - keep.height : 0);
       } else
         frame(() => {
-          const target = list.querySelector(`[data-month="${iso(this.monthStart(this.view)).slice(0, 7)}"]`);
+          const target = list.querySelector<HTMLElement>(
+            `[data-month="${iso(this.monthStart(this.view)).slice(0, 7)}"]`
+          );
           if (target) list.scrollTop = Math.max(0, target.offsetTop - list.offsetTop);
         });
       this.sheetShift = false;
@@ -1147,7 +1223,7 @@
         return;
       }
       const root = this.element,
-        scrolled = root.querySelector('.calendar-presets')?.scrollLeft || 0;
+        scrolled = root.querySelector<HTMLElement>('.calendar-presets')?.scrollLeft || 0;
       this.notice = '';
       root.replaceChildren();
       const body = make('div', 'calendar-body');
@@ -1169,10 +1245,10 @@
   };
   DatePicker.fromRange = (range) => {
     if (!parse(range?.from) || !parse(range?.to)) return { mode: 'Between', start: '', end: '' };
-    if (range.from === range.to) return { mode: 'On', start: range.from, end: '' };
-    if (range.from === FIRST && shift(range.to, 1) <= iso(new Date()))
-      return { mode: 'Before', start: shift(range.to, 1), end: '' };
-    return { mode: 'Between', start: range.from, end: range.to };
+    if (range!.from === range!.to) return { mode: 'On', start: range!.from!, end: '' };
+    if (range!.from === FIRST && shift(range!.to!, 1) <= iso(new Date()))
+      return { mode: 'Before', start: shift(range!.to!, 1), end: '' };
+    return { mode: 'Between', start: range!.from!, end: range!.to! };
   };
   // A calendar of its own over the page, for places without a calendar slot: profiles, archived communities, redaction.
   // One look and one behaviour for all of them (C1–C4, C7, C10).
@@ -1189,9 +1265,9 @@
     host.dataset.rtUi = 'date-picker';
     let box = { left: 0, right: 0, top: 0, bottom: 0 };
     const button = () => anchor?.(),
-      away = (event) => {
+      away = (event: Event) => {
         const path = event.composedPath();
-        if (!path.includes(host) && !(toggles && path.includes(button()))) picker.close(false);
+        if (!path.includes(host) && !(toggles && path.includes(button()!))) picker.close(false);
       };
     const place = () => {
       const node = button();
@@ -1206,7 +1282,7 @@
         picker.lower(host);
         host.remove();
         onClose?.(restore);
-        if (restore) button()?.focus?.({ preventScroll: true });
+        if (restore) (button() as HTMLElement | null | undefined)?.focus?.({ preventScroll: true });
       }
     });
     const show = picker.show.bind(picker),

@@ -1,10 +1,12 @@
 /* Unified local search. Credentials and native history remain in Reddit's page world. */
 (() => {
   'use strict';
-  if (globalThis.window?.credentialless === true) return;
+  if ((globalThis.window as (Window & { credentialless?: boolean }) | undefined)?.credentialless === true)
+    return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
-  const safeSvgParts = new Map();
-  function appendSvgParts(target, markup) {
+  type SvgPart = [string, [string, string][]];
+  const safeSvgParts = new Map<string, SvgPart[]>();
+  function appendSvgParts(target: Element, markup: unknown) {
     if (typeof markup !== 'string' || markup.length > 20000) return;
     let parts = safeSvgParts.get(markup);
     if (!parts) {
@@ -34,7 +36,7 @@
       parts = [];
       for (const source of parsed.documentElement.children) {
         if (!shapes.has(source.localName)) continue;
-        const attrs = [];
+        const attrs: [string, string][] = [];
         for (const { name, value } of source.attributes) {
           const safe =
             name === 'd'
@@ -56,7 +58,7 @@
         }
         parts.push([source.localName, attrs]);
       }
-      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value);
+      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value!);
       safeSvgParts.set(markup, parts);
     }
     for (const [tag, attrs] of parts) {
@@ -65,18 +67,21 @@
       target.append(node);
     }
   }
-  const C = () => globalThis.RCSCore;
+  const C = () => globalThis.RCSCore!;
   const INITIAL_MESSAGE_PAGE = 50,
     NEXT_MESSAGE_PAGE = 100,
     SAVED_READ_LIMIT = 500;
-  const make = (tag, cls, text) => {
+  type MakeTag<K extends string> = K extends keyof HTMLElementTagNameMap
+    ? HTMLElementTagNameMap[K]
+    : HTMLElement;
+  const make = <K extends string>(tag: K, cls?: string, text?: string): MakeTag<K> => {
     const element = document.createElement(tag);
     if (cls) element.className = cls;
     if (text !== undefined) element.textContent = text;
-    return element;
+    return element as MakeTag<K>;
   };
   // Radius sqrt(8² + 4²) keeps the refresh arc centered at (12,12).
-  const paths = {
+  const paths: Record<string, string> = {
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     filter: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
@@ -90,12 +95,12 @@
     unavailable: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 12-7m1 3 5 5m0-5-5 5"/>',
     history: '<path d="M4 5v5h5M4 10a8 8 0 1 1 1 7M12 7v5l3 2"/>'
   };
-  const messageTypes = [
+  const messageTypes: [string, string, string][] = [
     ['image', 'Images', 'image'],
     ['gif', 'GIFs', 'image'],
     ['link', 'Links', 'link']
   ];
-  const searchOperators = [
+  const searchOperators: [string, string, string][] = [
     ['from', 'From a person', 'user'],
     ['has', 'Contains attachments or links', 'file'],
     ['before', 'Before a date', 'calendar'],
@@ -121,7 +126,7 @@
     audio:
       '<path d="M9 17V5l11-2v12M9 9l11-2"/><ellipse cx="6" cy="17" rx="3" ry="3"/><ellipse cx="17" cy="15" rx="3" ry="3"/>'
   });
-  function svg(name) {
+  function svg(name: string) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     el.setAttribute('viewBox', '0 0 24 24');
     el.setAttribute('width', '18');
@@ -136,7 +141,7 @@
     return el;
   }
   // Deleted, banned and merely unavailable accounts share one marker: icon, name and wording come from the directory model.
-  function accountMarker(state, historical = false) {
+  function accountMarker(state: unknown, historical = false): RCSDirectoryMarker {
     const model = globalThis.RCSDirectoryModel?.accountMarker?.(state, historical);
     return (
       model || {
@@ -150,13 +155,13 @@
       }
     );
   }
-  function markerIcon(marker) {
+  function markerIcon(marker: { path: string }) {
     const el = svg('unavailable');
     el.replaceChildren();
     appendSvgParts(el, marker.path);
     return el;
   }
-  function filterShape(kind, value) {
+  function filterShape(kind: string, value: string) {
     if (kind === 'has') return messageTypes.find(([type]) => type === value)?.[2] || 'file';
     if (['date', 'before', 'after'].includes(kind)) return 'calendar';
     if (kind === 'chatType') return value === 'groups' ? 'group' : 'user';
@@ -169,14 +174,18 @@
       );
     return kind === 'from' ? 'user' : 'filter';
   }
-  function appliedGlyph(shape) {
+  function appliedGlyph(shape: string) {
     const glyph = svg(shape);
     glyph.classList.add('sender-chip-icon', 'applied-filter-icon');
     return glyph;
   }
-  function blockOutsideMenuActivation(isOpen, isInside, onDismiss) {
-    let outsidePointer = null;
-    const pointer = (event) => {
+  function blockOutsideMenuActivation(
+    isOpen: () => boolean,
+    isInside: (path: EventTarget[]) => boolean,
+    onDismiss: () => void
+  ) {
+    let outsidePointer: { x: number; y: number; at: number } | null = null;
+    const pointer = (event: PointerEvent) => {
       outsidePointer = null;
       const path = event.composedPath();
       if (!isOpen() || isInside(path)) return;
@@ -185,7 +194,7 @@
       event.stopImmediatePropagation();
       onDismiss();
     };
-    const click = (event) => {
+    const click = (event: MouseEvent) => {
       const pending = outsidePointer;
       if (!pending) return;
       outsidePointer = null;
@@ -207,24 +216,24 @@
       outsidePointer = null;
     };
   }
-  function button(label, cls, action, name) {
+  function button(label: string, cls: string, action: (event: MouseEvent) => void, name?: string) {
     const el = make('button', cls, label);
     el.type = 'button';
     if (name) el.prepend(svg(name));
     el.addEventListener('click', action);
     return el;
   }
-  function icon(label, name, action) {
+  function icon(label: string, name: string, action: (event: MouseEvent) => void) {
     const el = button('', 'icon-button', action, name);
     el.title = label;
     el.setAttribute('aria-label', label);
     return el;
   }
-  function refreshButton(label, action) {
+  function refreshButton(label: string, action: (event: MouseEvent) => void) {
     const el = icon(label, 'refresh', action),
       motion = make('span', 'refresh-motion');
     el.classList.add('rcs-refresh');
-    motion.append(el.firstChild);
+    motion.append(el.firstChild!);
     el.append(motion);
     return el;
   }
@@ -235,7 +244,7 @@
     const native =
       Boolean(globalThis.customElements?.get('faceplate-shimmer')) &&
       !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const shimmer = (cls) => {
+    const shimmer = (cls: string) => {
       const el = make(
         native ? 'faceplate-shimmer' : 'span',
         cls + ' skeleton-shimmer' + (native ? '' : ' skeleton-fallback')
@@ -253,7 +262,7 @@
     }
     return list;
   }
-  function loadingMoreFooter(label) {
+  function loadingMoreFooter(label: string) {
     const box = make('div', 'loading-more-footer');
     box.setAttribute('role', 'status');
     box.setAttribute('aria-live', 'polite');
@@ -266,7 +275,7 @@
     const native =
       Boolean(globalThis.customElements?.get('faceplate-shimmer')) &&
       !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const shimmer = (cls) => {
+    const shimmer = (cls: string) => {
       const el = make(
         native ? 'faceplate-shimmer' : 'span',
         cls + ' skeleton-shimmer' + (native ? '' : ' skeleton-fallback')
@@ -288,17 +297,18 @@
   }
   const aborted = Symbol('superseded search'),
     changedSnapshot = Symbol('changed search snapshot');
-  const savedHitKey = (record) => record && record.roomId + '\0' + record.id;
-  const timestamp = (record) =>
+  const savedHitKey = (record: RCSMessageRecord | null | undefined) =>
+    record && record.roomId + '\0' + record.id;
+  const timestamp = (record: { timestamp?: number | string | null } | null | undefined) =>
     typeof record?.timestamp === 'number' ? record.timestamp : Date.parse(record?.timestamp || '') || 0;
-  const parseSeqNum = (value) => {
+  const parseSeqNum = (value: unknown) => {
     if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null;
     if (typeof value !== 'string' || !value) return null;
     const end = value.split('.').at(-1);
     const num = Number(end?.replace(/^[a-z]/i, ''));
     return end && Number.isSafeInteger(num) && num >= 0 ? num : null;
   };
-  const previewBodyText = (summary) => {
+  const previewBodyText = (summary: RCSMessageRecord) => {
     const text = (summary.text || '').replace(/\s+/g, ' ').trim();
     if (!text) return '';
     if (summary.attachmentType === 'video' && text === 'Video') return 'Sent a video';
@@ -309,16 +319,390 @@
       return summary.attachmentMime === 'image/gif' ? 'Sent a GIF' : 'Sent an image';
     return text;
   };
-  const direct = (record) => ['direct', 'reddit_titled_direct'].includes(record.type);
-  const request = (record) =>
+  interface MessagePreview {
+    text?: string | null;
+    timestamp?: number | string | null;
+    seq?: number;
+    stale?: boolean;
+    authorSelf?: boolean | null;
+    author?: string | null;
+    groupName?: string;
+    attachmentType?: string | null;
+    attachmentPreview?: unknown;
+    attachmentMime?: string | null;
+    attachmentWidth?: number;
+    attachmentHeight?: number;
+  }
+  interface ChatRecord {
+    id: string;
+    name: string;
+    type?: string;
+    avatar?: string;
+    href?: string;
+    element?: Element;
+    timestamp?: number | string;
+    membership?: string;
+    status?: string;
+    unread?: boolean;
+    isUnread?: boolean;
+    unreadCount?: unknown;
+    lastSeq?: string;
+    lastPreview?: MessagePreview;
+    participantIds?: string[];
+    participants?: string[];
+    aliases?: string[];
+    identities?: RCSDirectoryIdentity[];
+    identityPending?: boolean;
+    historicalName?: boolean;
+    accountUnavailable?: boolean;
+    accountState?: RCSAccountState;
+  }
+  interface TabState {
+    filter: string;
+    chatType: string;
+    sort: string;
+  }
+  interface SenderChoice {
+    name: string;
+    avatar: string;
+    token: string;
+    label: string;
+    help: string;
+    icon?: string;
+    chat?: ChatRecord;
+  }
+  interface SenderFilterItem {
+    key?: string;
+    value: string;
+    token?: string;
+    start?: number;
+    end?: number;
+  }
+  interface SearchParameters {
+    query: string;
+    from: string;
+    wholeWord: boolean;
+    sort?: string;
+    dates: { from?: string; to?: string };
+    roomIds?: string[];
+  }
+  interface BackfillPlan {
+    roomIds: string[] | null;
+    excludeRoomIds: string[] | null;
+    start: number;
+    end: number;
+    coverageKey: string;
+    queryKey: string;
+    earlyStop: boolean;
+    queryCriteria: SearchParameters;
+  }
+  interface BackfillState {
+    queryKey: string;
+    coverageKey: string;
+    state: string;
+    reason?: string;
+    label?: string;
+    watermark: number;
+    searchedRooms: number;
+    totalRooms: number;
+    inaccessibleCount: number;
+    unreadableCount: number;
+    requestsUsed: number;
+    rateLimited: boolean;
+    certifiedCount?: number;
+  }
+  interface VirtualItem {
+    kind: string;
+    key?: string;
+    text?: string;
+    query?: string;
+    record?: ChatRecord | RCSMessageRecord | SenderChoice;
+    chat?: ChatRecord;
+    preview?: MessagePreview | null;
+    height: number;
+    offset: number;
+    dayIndex: number;
+    lastMessageIndex: number;
+    messagePayload?: { text: string | null | undefined; preview: unknown; revision: number };
+    renderKey?: string;
+  }
+  interface ViewportSnapshot {
+    top: number;
+    key?: string;
+    kind?: string;
+    text?: string;
+    within: number;
+  }
+  interface RowCacheEntry {
+    signature: string;
+    node: HTMLElement;
+    wrapper: HTMLElement;
+  }
+  interface SuggestionOption {
+    token: string;
+    label: string;
+    icon?: string;
+    insert?: string;
+    example?: string;
+    dateMode?: string;
+  }
+  interface RoomControlTarget {
+    host: HTMLElement;
+    input: HTMLInputElement;
+    bar: HTMLElement;
+    room: string;
+    hits?: RCSMessageRecord[];
+    dates?: { from?: string; to?: string };
+    queryOptions?: { from?: string; wholeWord?: boolean; sort?: string };
+    datePicker?: RCSDatePickerInstance | null;
+    dateToggle?: HTMLButtonElement | null;
+    dateChip?: HTMLElement | null;
+    appliedFilters?: HTMLElement | null;
+    results?: HTMLElement | null;
+    status: HTMLElement;
+    count?: HTMLElement | null;
+    prev?: HTMLButtonElement | null;
+    next?: HTMLButtonElement | null;
+    active?: number;
+    resultsDismissed?: boolean;
+    inputPending?: boolean;
+    tools?: DecoratedRoomTools;
+    cancelInput?: () => void;
+    flushInput?: () => void;
+    ensureData: () => void;
+    render: () => void;
+    messageFilterCounts?: () => Record<string, number> | null;
+  }
+  interface DecoratedRoomTools extends UnifiedSearch {
+    overlay: HTMLDivElement;
+    senderChips: HTMLElement;
+    filterButton: HTMLButtonElement;
+    valueOptions: SenderChoice[];
+    valueIndex: number;
+    roomRecord: ChatRecord | undefined;
+    messageFilterCounts: () => Record<string, number> | null | undefined;
+    renderValueChoices: () => boolean;
+    onProgrammaticInput: () => void;
+    onCompStart: () => void;
+    onCompEnd: () => void;
+    onPaste: () => void;
+    onInput: (event: InputEvent) => void;
+    onKeyboard: (event: KeyboardEvent) => void;
+    onOutside: (event: PointerEvent) => void;
+    onDate: () => void;
+    destroy: () => void;
+  }
+  const direct = (record: ChatRecord) => ['direct', 'reddit_titled_direct'].includes(record.type!);
+  const request = (record: ChatRecord) =>
     record.membership === 'invite' ||
     /request|invite|pending/i.test(record.status || '') ||
     record.type === 'request';
-  const unread = (record) =>
+  const unread = (record: ChatRecord) =>
     record.unread === true || record.isUnread === true || Number(record.unreadCount) > 0;
-  const self = (record) => record.authorSelf === true || record.author === 'You';
+  const self = (record: RCSMessageRecord) => record.authorSelf === true || record.author === 'You';
+  interface UnifiedSearch {
+    chatRowHeight(chat?: ChatRecord): number;
+  }
   class UnifiedSearch {
-    constructor(container, { cache = new Map(), adapter = globalThis.RCSAdapter, version = '' } = {}) {
+    declare container: Element;
+    declare cache: Map<string, ChatRecord>;
+    declare adapter: RCSAdapterApi;
+    declare kind: string;
+    declare scope: string;
+    declare filter: string;
+    declare chatType: string;
+    declare tabStates: Record<string, TabState>;
+    declare from: string;
+    declare sort: string;
+    declare wholeWord: boolean;
+    declare dates: { from?: string; to?: string };
+    declare complete: boolean;
+    declare loading: boolean;
+    declare stoppedByUser: boolean;
+    declare focused: boolean;
+    declare searchDismissed: boolean;
+    declare notice: string;
+    declare query: string;
+    declare owner: string;
+    declare recent: string[];
+    declare savedHits: RCSMessageRecord[];
+    declare savedTotal: number;
+    declare savedRooms: number;
+    declare savedComplete: boolean;
+    declare hasMore: boolean;
+    declare searching: boolean;
+    declare dirty: boolean;
+    declare destroyed: boolean;
+    declare suspended?: boolean;
+    declare generation: number;
+    declare active: string;
+    declare navigating: boolean;
+    declare selectedKey: string;
+    declare selectedRoomId?: string;
+    declare railKey?: string;
+    declare dateLabel: string;
+    declare imageCache: Map<string, { source: string; element: HTMLImageElement }>;
+    declare summaries: Map<string, RCSMessageSummary>;
+    declare senderChoicesCache: SenderChoice[] | null;
+    declare senderSelfKey?: string;
+    declare items: VirtualItem[];
+    declare itemsByKey?: Map<string, VirtualItem>;
+    declare itemsStamp?: string;
+    declare itemsRevision?: number;
+    declare totalHeight: number;
+    declare renderedWindow?: string;
+    declare rowCache: Map<string, RowCacheEntry>;
+    declare dayRows?: Map<string, HTMLElement>;
+    declare messageHeights: Map<string, number>;
+    declare keyHeights?: Map<string, number>;
+    declare messagePayloadRevision?: number;
+    declare backfillTask: RCSDataTask<Partial<BackfillState>> | null;
+    declare backfillState: BackfillState | null;
+    declare backfillPlanKey: string;
+    declare backfillCoverageKey: string;
+    declare backfillStoppedKey: string;
+    declare backfillPausedKey: string;
+    declare backfillDoneKey: string;
+    declare backfillTarget: number;
+    declare backfillGeneration: number;
+    declare backfillRefreshHeads?: boolean;
+    declare mediaView: RCSMediaPreviewView | null;
+    declare queryState: RCSGlobalSearchQueryState;
+    declare availableMediaTypes: Set<string>;
+    declare host: HTMLDivElement;
+    declare shadow: ShadowRoot;
+    declare bar: HTMLDivElement;
+    declare field: HTMLDivElement;
+    declare input: HTMLInputElement;
+    declare clear: HTMLButtonElement;
+    declare shortcut: HTMLElement;
+    declare scopeBar: HTMLDivElement;
+    declare scopeButtons: Record<string, HTMLButtonElement>;
+    declare scopeCounts: Record<string, HTMLElement>;
+    declare controls: HTMLDivElement;
+    declare controlButtons: Record<string, HTMLButtonElement>;
+    declare chips: HTMLDivElement;
+    declare senderChips: HTMLElement;
+    declare popover: HTMLDivElement;
+    declare suggestions: HTMLDivElement;
+    declare suggestionIndex: number;
+    declare suggestionOptions?: SuggestionOption[];
+    declare suggestionsAtBoundary?: boolean;
+    declare suggestionPrefix?: string;
+    declare toolbar: HTMLDivElement;
+    declare datePicker?: RCSDatePickerInstance | null;
+    declare panel: HTMLElement;
+    declare status: HTMLElement;
+    declare refresh: HTMLButtonElement;
+    declare retryWrites?: boolean;
+    declare summaryDirty?: boolean;
+    declare summaryLoading?: boolean;
+    declare coverageNote: HTMLElement;
+    declare results: HTMLDivElement;
+    declare composing: boolean;
+    declare suppressNextSuggest: boolean;
+    declare suggestionDismissedPrefix: string | null;
+    declare pendingNavigation?: string;
+    declare senderPickerDismissed?: boolean;
+    declare queryPending?: boolean;
+    declare queryTimer?: ReturnType<typeof setTimeout>;
+    declare captureTimer?: ReturnType<typeof setTimeout> | null;
+    declare previewTimer?: ReturnType<typeof setTimeout> | null;
+    declare jumpRetry?: ReturnType<typeof setTimeout> | null;
+    declare keyHandler: (event: KeyboardEvent) => void;
+    declare shortcutHandler: (event: KeyboardEvent) => void;
+    declare outside: (event: PointerEvent) => void;
+    declare menuOutsideGuard: () => void;
+    declare focusOutside: (event: FocusEvent) => void;
+    declare lastScrollTop?: number;
+    declare lastScrollAt?: number;
+    declare scrollFrame?: number;
+    declare mediaFrame?: number;
+    declare ensureFrame?: number;
+    declare savedUnsubscribe?: () => void;
+    declare contextInvalidated?: boolean;
+    declare importing?: boolean;
+    declare savingPending?: boolean;
+    declare cacheProgress?: RCSCacheProgress | null;
+    declare cacheError?: string;
+    declare savingError?: string;
+    declare searchError?: string;
+    declare directoryStarted?: boolean;
+    declare resizeObserver?: ResizeObserver;
+    declare nativeStyleChange: () => void;
+    declare nativeStyleQueued?: boolean;
+    declare nativeThemeObserver: MutationObserver | null;
+    declare mountHeader?: Element | null;
+    declare cacheVersion?: number;
+    declare appearanceSignature?: string;
+    declare appearanceReadAt?: number;
+    declare nativeAppearance?: Record<string, string>;
+    declare nativeRowHeight?: number;
+    declare layoutViewport?: ViewportSnapshot | null;
+    declare layoutDirty?: boolean;
+    declare lastListHeight?: string;
+    declare lastCalendarHeight?: string;
+    declare messageWidth?: number;
+    declare snippetMax?: number;
+    declare visibleMessageCount?: number;
+    declare visiblePeopleCount?: number;
+    declare savedRefreshCost?: number;
+    declare positionKey?: string;
+    declare positionRevision?: number;
+    declare returnViewport?: ViewportSnapshot | null;
+    declare resumeViewport?: ViewportSnapshot | null;
+    declare pendingResumeViewport?: ViewportSnapshot | null;
+    declare anchoredTop?: number;
+    declare topSpacer?: HTMLDivElement | null;
+    declare bottomSpacer?: HTMLDivElement | null;
+    declare carriedDay?: HTMLElement | null;
+    declare loadingSkeleton?: HTMLDivElement | null;
+    declare peopleCountCache?: Map<string, number>;
+    declare countKey?: string;
+    declare appliedKey?: string;
+    declare inFlightKey?: string;
+    declare inFlightPositionRevision?: number;
+    declare inFlightRecords?: boolean;
+    declare failedKey?: string;
+    declare queued?: boolean;
+    declare loadingMore?: boolean;
+    declare backgroundSearch?: boolean;
+    declare searchRevision?: number;
+    declare savedMediaCounts?: Record<string, number> | null;
+    declare mediaCountKey?: string;
+    declare navigationNotice?: string;
+    declare navigationGeneration?: number;
+    declare jumpTask?: RCSDataTask | null;
+    declare stopJumpScroll?: (() => void) | null;
+    declare dataTask?: { promise: Promise<RCSDirectoryRenderedRecord[]>; cancel(): void } | null;
+    declare previewTried?: Set<string>;
+    declare previewResults?: Map<string, string>;
+    declare previewQueue?: Set<string>;
+    declare previewBusy?: boolean;
+    declare changedMedia?: Set<string>;
+    declare emptyShownFor?: string;
+    declare revealAfterMeasure?: boolean;
+    declare menuName?: string;
+    declare filterSection?: string;
+    declare pendingDateOperator?: { kind: string; prefix: string } | null;
+    declare roomOnly?: boolean;
+    declare room?: string;
+    declare onProgrammaticInput?: () => void;
+    declare messageFilterCounts?: () => Record<string, number> | null | undefined;
+    declare static decorateMessageControl: (
+      control: RoomControlTarget,
+      options?: { cache?: Map<string, ChatRecord>; adapter?: RCSAdapterApi }
+    ) => DecoratedRoomTools;
+    declare static createRefreshButton: typeof refreshButton;
+    declare static createLoadingSkeleton: typeof loadingSkeleton;
+    constructor(
+      container: Element,
+      {
+        cache = new Map(),
+        adapter = globalThis.RCSAdapter as unknown as RCSAdapterApi,
+        version = ''
+      }: { cache?: Map<string, ChatRecord>; adapter?: RCSAdapterApi; version?: string } = {}
+    ) {
       Object.assign(this, {
         container,
         cache,
@@ -370,7 +754,9 @@
         backfillGeneration: 0
       });
       this.mediaView = globalThis.RCSMediaPreview
-        ? new RCSMediaPreview.View({ onResize: (record) => this.mediaResized(record) })
+        ? new (RCSMediaPreview as RCSMediaPreviewApi).View({
+            onResize: (record) => this.mediaResized(record)
+          })
         : null;
       this.queryState = new RCSGlobalSearchModel.QueryState();
       this.availableMediaTypes = new Set(['image', 'gif', 'link']);
@@ -459,7 +845,7 @@
       this.toolbar.append(this.field);
       this.bar.append(this.toolbar, help, this.scopeBar, this.chips, this.popover, this.suggestions);
       if (globalThis.RCSDatePicker) {
-        this.datePicker = new RCSDatePicker({
+        this.datePicker = new RCSDatePicker!({
           getAnchor: () => this.controlButtons.date.getBoundingClientRect(),
           getBounds: () => {
             const rect = this.container.getBoundingClientRect();
@@ -563,21 +949,23 @@
         this.open(false);
       });
       this.keyHandler = (event) => this.onKey(event);
-      this.shadow.addEventListener('keydown', this.keyHandler, true);
+      this.shadow.addEventListener('keydown', this.keyHandler as EventListener, true);
       this.shortcutHandler = (event) => {
         if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
         const path = event.composedPath(),
           target = path[0];
         if (
           path.some((node) =>
-            node.matches?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')
+            (node as Element).matches?.(
+              'input,textarea,select,[contenteditable]:not([contenteditable="false"])'
+            )
           ) ||
           !this.adapter.visible?.(this.container)
         )
           return;
         if (
           !path.includes(this.container) &&
-          !this.adapter.chatRoots?.().some((root) => root.contains?.(target))
+          !this.adapter.chatRoots?.().some((root) => root.contains?.(target as Node))
         )
           return;
         event.preventDefault();
@@ -609,7 +997,7 @@
       document.addEventListener('pointerdown', this.outside);
       this.menuOutsideGuard = blockOutsideMenuActivation(
         () => !this.popover.hidden || Boolean(this.datePicker?.open),
-        (path) => path.includes(this.popover) || path.includes(this.datePicker?.element),
+        (path) => path.includes(this.popover) || path.includes(this.datePicker?.element!),
         () => {
           this.closeMenu();
           if (!this.suggestions.hidden) this.dismissSuggestions();
@@ -656,9 +1044,9 @@
         if (value?.contextInvalidated) {
           this.contextInvalidated = true;
           this.importing = this.savingPending = false;
-          this.notice = value.error;
+          this.notice = value.error!;
           this.pendingNavigation = '';
-          clearTimeout(this.captureTimer);
+          clearTimeout(this.captureTimer!);
           this.captureTimer = null;
           this.stopBackfill(false);
           this.updateControls();
@@ -786,7 +1174,7 @@
         within: item ? top - item.offset : 0
       };
     }
-    restoreViewport(viewport) {
+    restoreViewport(viewport: ViewportSnapshot | null | undefined) {
       if (!viewport) return;
       const item = this.items.find((item) =>
         viewport.key ? item.key === viewport.key : item.kind === viewport.kind && item.text === viewport.text
@@ -815,13 +1203,13 @@
         top: this.lastScrollTop ?? this.results.scrollTop
       };
       this.suspended = true;
-      clearTimeout(this.captureTimer);
+      clearTimeout(this.captureTimer!);
       this.captureTimer = null;
       clearTimeout(this.queryTimer);
       this.queryPending = false;
-      cancelAnimationFrame(this.scrollFrame);
+      cancelAnimationFrame(this.scrollFrame!);
       this.scrollFrame = 0;
-      cancelAnimationFrame(this.mediaFrame);
+      cancelAnimationFrame(this.mediaFrame!);
       this.mediaFrame = 0;
       this.changedMedia?.clear();
       this.closeSuggestions();
@@ -843,7 +1231,7 @@
       this.sync();
       if (this.summaryDirty && this.shouldLoadSummaries()) this.loadSummaries();
       if (this.dirty && this.shouldSearchMessages()) {
-        clearTimeout(this.captureTimer);
+        clearTimeout(this.captureTimer!);
         this.captureTimer = null;
         this.searchSaved();
       }
@@ -880,7 +1268,7 @@
       this.updateControls();
       this.chips.hidden = true;
       globalThis.RCSFilterRail?.release?.(this.chips);
-      this.shadow.activeElement?.blur();
+      (this.shadow.activeElement as HTMLElement | null)?.blur();
     }
     clearResultFocus() {
       if (!this.active) return;
@@ -891,7 +1279,7 @@
     }
     // Picking a conversation in the same chat list keeps an opened search bar open (its scope row stays); only a
     // click or focus elsewhere closes it.
-    inChatList(path) {
+    inChatList(path: EventTarget[]) {
       return Boolean(this.container) && path.includes(this.container);
     }
     dismissBrowse() {
@@ -919,7 +1307,7 @@
         changed = true;
       }
       if (
-        point.before !== this.host &&
+        (point.before as ChildNode | null) !== this.host &&
         (this.host.parentNode !== point.parent || this.host.nextSibling !== point.before)
       ) {
         const savedScroll = this.results.scrollTop || this.lastScrollTop || 0;
@@ -931,7 +1319,7 @@
       this.adapter.syncSearchLayer?.(this.container, this.host, 'rs-room-list-header, rs-rooms-nav-filter');
       if (point.ready === false) return;
       this.updateLayout();
-      if (!globalThis.RCSDirectory?.getStartup?.().pending) {
+      if (!(globalThis.RCSDirectory as RCSDirectorySearchApi | undefined)?.getStartup?.().pending) {
         let selected = '';
         for (const row of this.adapter.queryAll?.(this.adapter.selectors.row, this.container) || []) {
           const entry = this.adapter.conversation(row);
@@ -960,7 +1348,7 @@
               row.matches?.(
                 '[selected],[aria-selected="true"],[aria-current="page"],[data-selected="true"],[data-active="true"]'
               ) ||
-              row.selected === true
+              (row as { selected?: boolean }).selected === true
             )
               selected = entry.id;
           }
@@ -984,7 +1372,7 @@
         (changed || !this.panel.hidden || !this.directoryStarted)
       )
         this.render();
-      if (this.pendingResumeViewport && point.ready !== false) {
+      if (this.pendingResumeViewport && (point as RCSAdapterMountPoint).ready !== false) {
         const viewport = this.pendingResumeViewport;
         this.pendingResumeViewport = null;
         this.makeItems();
@@ -994,7 +1382,7 @@
     syncNativeAppearance(force = false) {
       if (!this.adapter.chatListMetrics) return;
       const now = Date.now();
-      if (!force && this.appearanceSignature && now - this.appearanceReadAt < 250) return;
+      if (!force && this.appearanceSignature && now - this.appearanceReadAt! < 250) return;
       this.appearanceReadAt = now;
       const metrics = this.adapter.chatListMetrics(this.container);
       if (!metrics) return;
@@ -1006,7 +1394,7 @@
       // Colours never change a row's height: only sizes, fonts and spacing discard the measured heights. Font loads and
       // theme changes (opening a room loads fonts) re-read these metrics; they used to blank the signature first, so
       // every one cleared all heights and the list jumped and kept correcting itself while scrolling.
-      const geometry = (values) =>
+      const geometry = (values: Record<string, string> | undefined) =>
         JSON.stringify(Object.entries(values || {}).filter(([key]) => !/-color$/.test(key)));
       const resized = geometry(metrics) !== geometry(this.nativeAppearance);
       this.nativeAppearance = metrics;
@@ -1047,9 +1435,9 @@
       }
       let compact = false;
       for (
-        let current = this.container;
+        let current: Element | null = this.container;
         current;
-        current = current.parentElement || current.getRootNode?.().host
+        current = current.parentElement || current.getRootNode?.().host!
       ) {
         if (
           current.id === 'resizable' ||
@@ -1147,7 +1535,7 @@
     invalidate() {
       clearTimeout(this.queryTimer);
       this.queryPending = false;
-      clearTimeout(this.captureTimer);
+      clearTimeout(this.captureTimer!);
       this.captureTimer = null;
       this.active = '';
       this.input.removeAttribute('aria-activedescendant');
@@ -1155,7 +1543,7 @@
       this.resetSearchPosition();
       this.render();
     }
-    setScope(value) {
+    setScope(value: string) {
       clearTimeout(this.queryTimer);
       this.queryPending = false;
       this.pendingNavigation = '';
@@ -1202,7 +1590,7 @@
         this.queryValue().trim() || this.scope === 'messages' || this.dates?.from || this.dates?.to
       );
     }
-    roomAllowed(record) {
+    roomAllowed(record: ChatRecord) {
       return RCSGlobalSearchModel.roomAllowed(record, {
         chatType: ['groups', 'direct'].includes(this.filter) ? this.filter : this.chatType || 'all',
         status: ['groups', 'direct'].includes(this.filter) ? 'all' : this.filter
@@ -1261,7 +1649,7 @@
         }));
     }
 
-    setQuery(value) {
+    setQuery(value: string) {
       this.queryPending = true;
       this.senderPickerDismissed = false;
       this.input.value = value;
@@ -1270,13 +1658,13 @@
       if (this.onProgrammaticInput) this.onProgrammaticInput();
       else this.invalidate();
     }
-    insertOperator(token) {
+    insertOperator(token: string) {
       this.closeMenu();
       this.closeSuggestions();
       const query = this.input.value.trimEnd();
       this.setQuery((query ? query + ' ' : '') + token + (token.endsWith(':') ? '' : ' '));
     }
-    setMessageType(token) {
+    setMessageType(token: string) {
       if (this.queryState) {
         const value = token.slice(4),
           key = 'has:' + value;
@@ -1292,7 +1680,7 @@
       this.closeMenu();
       this.setQuery(query + (active ? ' ' : (query ? ' ' : '') + token + ' '));
     }
-    selectValue(choice) {
+    selectValue(choice: SenderChoice) {
       const picker = this.valuePicker();
       if (!picker) return;
       this.closeSuggestions();
@@ -1303,34 +1691,34 @@
       ) {
         this.queryState.apply('from', choice.token.slice(5));
         this.setQuery(this.input.value.slice(0, picker.start).trimEnd());
-      } else this.setQuery(this.input.value.slice(0, picker.start) + picker.space + choice.token + ' ');
+      } else this.setQuery(this.input.value.slice(0, picker.start!) + picker.space + choice.token + ' ');
     }
-    senderFilters() {
+    senderFilters(): SenderFilterItem[] {
       if (this.queryState) return this.queryState.filters.filter((item) => item.kind === 'from');
       const pending = this.valuePicker(),
-        out = [];
+        out: SenderFilterItem[] = [];
       for (const match of this.input.value.matchAll(/(^|\s)from:("[^"]+"|[^\s]+)/gi)) {
         if (pending && pending.start === match.index) continue;
         out.push({
           value: match[2].replace(/^"|"$/g, ''),
           start: match.index,
-          end: match.index + match[0].length
+          end: match.index! + match[0].length
         });
       }
       return out;
     }
-    removeSender(item) {
+    removeSender(item: SenderFilterItem | undefined) {
       if (this.queryState) {
-        this.queryState.remove(item.key);
+        this.queryState.remove(item!.key!);
         this.invalidate();
         this.input.focus({ preventScroll: true });
         return;
       }
-      const before = this.input.value.slice(0, item.start).trimEnd(),
-        after = this.input.value.slice(item.end).trimStart();
+      const before = this.input.value.slice(0, item!.start).trimEnd(),
+        after = this.input.value.slice(item!.end).trimStart();
       this.setQuery(before + (before && after ? ' ' : '') + after + ' ');
     }
-    renderSenderChips(container) {
+    renderSenderChips(container: HTMLElement) {
       const senders = this.senderFilters(),
         choices = this.senderChoices(),
         signature = JSON.stringify([
@@ -1438,7 +1826,13 @@
       if (this.chips.dataset.filters === signature) return;
       this.chips.dataset.filters = signature;
       this.chips.replaceChildren();
-      const add = (label, remove, aria, identity, shape = 'filter') => {
+      const add = (
+        label: string,
+        remove: () => void,
+        aria: string,
+        identity: { name: string; token?: string; avatar?: string } | undefined,
+        shape = 'filter'
+      ) => {
         const el = make('span', identity ? 'sender-chip' : 'filter-chip');
         if (identity) {
           el.setAttribute('aria-label', 'Messages from ' + identity.name);
@@ -1494,9 +1888,12 @@
         );
       if (this.effectiveSort() !== 'newest')
         add(
-          { alphabetical: 'A–Z', unread: 'Unread first', relevant: 'Relevant', oldest: 'Oldest' }[
-            this.effectiveSort()
-          ],
+          (
+            { alphabetical: 'A–Z', unread: 'Unread first', relevant: 'Relevant', oldest: 'Oldest' } as Record<
+              string,
+              string
+            >
+          )[this.effectiveSort()],
           () => {
             this.sort = 'newest';
             this.invalidate();
@@ -1529,8 +1926,8 @@
         );
       if (this.messageScope() && (this.dates.from || this.dates.to))
         add(
-          this.datePicker.compactSummary(),
-          () => this.datePicker.reset(),
+          this.datePicker!.compactSummary(),
+          () => this.datePicker!.reset(),
           'Remove date filter',
           undefined,
           'calendar'
@@ -1560,7 +1957,7 @@
       this.results.setAttribute('aria-busy', 'true');
       if (!this.panel.hidden && !this.contextInvalidated) this.showLoadingResults();
     }
-    updateControls(peopleRecords) {
+    updateControls(peopleRecords?: ChatRecord[] | null) {
       if (this.queryPending && !this.contextInvalidated) {
         this.updateTypingControls();
         return;
@@ -1568,11 +1965,11 @@
       this.results.setAttribute('aria-busy', String(Boolean(this.searching)));
       const query = this.input.value,
         parsed = C().parseQuery(this.queryValue()),
-        people = peopleRecords ? peopleRecords.length : this.countPeople(query),
+        people = peopleRecords ? peopleRecords.length : this.countPeople(query)!,
         messages = this.messageScope(),
         showCounts = Boolean(query.trim() || this.filtersActive() || this.scope === 'messages'),
         known = this.countKey === JSON.stringify(this.parameters()),
-        count = (value) => (value > 999 ? '999+' : value.toLocaleString());
+        count = (value: number) => (value > 999 ? '999+' : value.toLocaleString());
       this.clear.hidden = !query;
       this.shortcut.hidden = true;
       const scopeHidden =
@@ -1586,20 +1983,21 @@
           this.scope === 'people'
             ? this
             : this.tabStates?.people || { filter: 'all', chatType: 'all', sort: 'newest' },
-        peopleCount =
+        peopleCount = (
           this.scope === 'people'
             ? people
             : this.countPeople(query, {
                 filter: peopleState.filter,
                 chatType: peopleState.chatType || 'all',
                 ignoreFields: true
-              });
+              })
+        )!;
       const messageState =
           this.scope === 'messages' ? this : this.tabStates?.messages || { filter: 'all', chatType: 'all' },
         messageContextMatches =
           (messageState.filter || 'all') === this.filter &&
           (messageState.chatType || 'all') === (this.chatType || 'all');
-      const countContext = (key) => {
+      const countContext = (key: string | SearchParameters | undefined) => {
           if (!key) return '';
           const { sort, ...criteria } = typeof key === 'string' ? JSON.parse(key) : key;
           return JSON.stringify(criteria);
@@ -1618,7 +2016,7 @@
             (value !== 'people'
               ? this.queryState.filters.filter((item) => !['before', 'after'].includes(item.kind)).length
               : 0);
-        el.dataset.filterCount = badge || '';
+        el.dataset.filterCount = (badge || '') as string;
         el.title = badge ? `${badge} applied ${badge === 1 ? 'filter' : 'filters'}` : '';
         if (this.scopeCounts[value])
           this.scopeCounts[value].textContent = showCounts
@@ -1687,7 +2085,7 @@
                     ? 'Reading saved previews…'
                     : 'Refresh saved results';
       this.refresh.setAttribute('aria-label', this.refresh.title);
-      const moreButton = this.rowCache.get('more')?.node;
+      const moreButton = this.rowCache.get('more')?.node as HTMLButtonElement | undefined;
       if (moreButton) {
         moreButton.textContent = this.loadingMore ? 'Loading more saved matches…' : 'Load more saved matches';
         moreButton.disabled = Boolean(this.loadingMore);
@@ -1732,7 +2130,7 @@
       if (bs && !this.valuePicker() && !parsed.invalid && !this.contextInvalidated) {
         const wm = bs.watermark > 0 ? C().dayLabel(bs.watermark) : '';
         const baseCount = known && (displayTotal > 0 || this.scope === 'all') ? this.status.textContent : '';
-        const join = (prefix, detail) => (prefix ? `${prefix} · ${detail}` : detail);
+        const join = (prefix: string, detail: string) => (prefix ? `${prefix} · ${detail}` : detail);
         const partialSuffix =
           (bs.inaccessibleCount > 0
             ? ` · ${bs.inaccessibleCount.toLocaleString()} ${bs.inaccessibleCount === 1 ? 'chat' : 'chats'} couldn’t be searched`
@@ -1810,7 +2208,10 @@
       this.resetSearchPosition();
       if (this.layoutDirty) this.updateLayout(true);
       if (this.changedMedia?.size) this.invalidateMediaMeasurements();
-      if (!this.directoryStarted && !globalThis.RCSDirectory?.getStartup?.().pending)
+      if (
+        !this.directoryStarted &&
+        !(globalThis.RCSDirectory as RCSDirectorySearchApi | undefined)?.getStartup?.().pending
+      )
         this.ensureData(false, true);
       this.query = this.queryValue();
       const people = this.scope === 'messages' ? null : this.people();
@@ -1839,10 +2240,10 @@
           : null;
       // Phase D: lossless `from:` room pruning — exclude resolved 1:1 direct rooms whose counterparty cannot match any required sender.
       // Group, modmail, unresolved, or uncached rooms are never excluded.
-      let excludeRoomIds = null;
+      let excludeRoomIds: string[] | null = null;
       if (compiled?.roomPruneSenders?.length && this.cache.size) {
         const wanted = compiled.roomPruneSenders;
-        const excluded = [];
+        const excluded: string[] = [];
         for (const [id, record] of this.cache) {
           if (!direct(record)) continue;
           if (record.identityPending || record.status === 'participants-unavailable') continue;
@@ -1870,7 +2271,7 @@
       ]);
       const earlyStop = Boolean(this.hasActiveMessageCriteria() && this.effectiveSort() === 'newest');
       const queryKey = JSON.stringify([coverageKey, query, this.from, this.wholeWord, earlyStop]);
-      const queryCriteria = {
+      const queryCriteria: SearchParameters = {
         query,
         from: this.from,
         wholeWord: this.wholeWord,
@@ -2024,7 +2425,15 @@
       if (this.hasMore || this.backfillTask) return;
       this.syncBackfill({ continueRun: true, maxRequests: active ? 300 : 12 });
     }
-    syncBackfill({ continueRun = false, refreshHeads = false, maxRequests = null } = {}) {
+    syncBackfill({
+      continueRun = false,
+      refreshHeads = false,
+      maxRequests = null
+    }: {
+      continueRun?: boolean;
+      refreshHeads?: boolean;
+      maxRequests?: number | null;
+    } = {}) {
       if (this.roomOnly || this.destroyed || this.contextInvalidated) return;
       if (
         typeof globalThis.RCSMessages?.coverage !== 'function' ||
@@ -2118,7 +2527,7 @@
         this.renderWindow();
       }
       let lastProgressPaint = -Infinity;
-      const task = RCSData.request(
+      const task = RCSData!.request<Partial<BackfillState>>(
         'backfill',
         {
           plan: {
@@ -2128,7 +2537,7 @@
             end: plan.end,
             targetMatches,
             queryCriteria,
-            ...(Number.isInteger(maxRequests) && maxRequests > 0 ? { maxRequests } : {}),
+            ...(Number.isInteger(maxRequests) && maxRequests! > 0 ? { maxRequests } : {}),
             ...(doRefreshHeads ? { refreshHeads: true } : {})
           }
         },
@@ -2142,30 +2551,31 @@
             return;
           const prevState = this.backfillState?.state || '',
             prevRate = Boolean(this.backfillState?.rateLimited);
-          if (progress?.state) {
+          if ((progress as Partial<BackfillState> | undefined)?.state) {
             this.backfillState = {
-              ...this.backfillState,
-              ...progress,
+              ...this.backfillState!,
+              ...(progress as Partial<BackfillState>),
               queryKey: this.backfillPlanKey,
               coverageKey: this.backfillCoverageKey,
               rateLimited: false
             };
-          } else if (progress?.label) {
+          } else if ((progress as Partial<BackfillState> | undefined)?.label) {
             this.backfillState = {
-              ...(this.backfillState || {
-                queryKey: this.backfillPlanKey,
-                coverageKey: this.backfillCoverageKey,
-                state: 'running'
-              }),
+              ...(this.backfillState ||
+                ({
+                  queryKey: this.backfillPlanKey,
+                  coverageKey: this.backfillCoverageKey,
+                  state: 'running'
+                } as BackfillState)),
               queryKey: this.backfillPlanKey,
               coverageKey: this.backfillCoverageKey,
-              label: progress.label,
-              rateLimited: /request limit/i.test(progress.label)
+              label: (progress as Partial<BackfillState>).label,
+              rateLimited: /request limit/i.test((progress as Partial<BackfillState>).label!)
             };
           }
-          const stateChanged = this.backfillState.state !== prevState,
+          const stateChanged = this.backfillState!.state !== prevState,
             now = performance.now();
-          if (!stateChanged && this.backfillState.rateLimited === prevRate && now - lastProgressPaint < 250)
+          if (!stateChanged && this.backfillState!.rateLimited === prevRate && now - lastProgressPaint < 250)
             return;
           lastProgressPaint = now;
           this.updateControls();
@@ -2178,7 +2588,7 @@
           const footer = this.itemsByKey?.get('loading-more');
           if (footer) {
             footer.text = this.backfillFooterLabel(this.backfillState);
-            const label = this.rowCache.get(footer.key)?.node.querySelector('.loading-more-text');
+            const label = this.rowCache.get(footer.key!)?.node.querySelector('.loading-more-text');
             if (label && label.textContent !== footer.text) label.textContent = footer.text;
           }
         }
@@ -2196,7 +2606,7 @@
           this.backfillTask = null;
           const finalState = result?.state || 'partial';
           this.backfillState = {
-            ...result,
+            ...(result as BackfillState),
             state: finalState,
             queryKey: this.backfillPlanKey,
             coverageKey: this.backfillCoverageKey,
@@ -2218,7 +2628,7 @@
           }
           if (!this.suspended && this.summaryDirty && this.shouldLoadSummaries()) this.loadSummaries();
           if (!this.suspended && this.shouldSearchMessages()) {
-            clearTimeout(this.captureTimer);
+            clearTimeout(this.captureTimer!);
             this.captureTimer = null;
             this.searchSaved();
           }
@@ -2234,7 +2644,7 @@
           this.backfillTask = null;
           this.backfillPausedKey = this.backfillPlanKey;
           this.backfillState = {
-            ...(this.backfillState || {}),
+            ...(this.backfillState || ({} as BackfillState)),
             queryKey: this.backfillPlanKey,
             coverageKey: this.backfillCoverageKey,
             state: 'paused',
@@ -2249,7 +2659,7 @@
           if (!this.suspended && this.summaryDirty && this.shouldLoadSummaries()) this.loadSummaries();
         });
     }
-    parameters() {
+    parameters(): SearchParameters {
       return {
         query: this.queryValue().trim(),
         from: this.from,
@@ -2265,11 +2675,19 @@
           : {})
       };
     }
-    async refreshSavedRooms(parameters, wanted, read) {
+    async refreshSavedRooms(
+      parameters: SearchParameters,
+      wanted: number,
+      read: (
+        options: SearchParameters & { limit?: number; offset?: number; searchSince?: number }
+      ) => Promise<RCSMessagesSearchResult>
+    ) {
       const outline = await read({ ...parameters, limit: 1, offset: 0, searchSince: this.searchRevision });
       if (!outline.searchRevision || !Array.isArray(outline.searchRooms)) return null;
       const changed = new Set(outline.searchRooms);
-      const readSnapshot = async (options) => {
+      const readSnapshot = async (
+        options: SearchParameters & { limit?: number; offset?: number; searchSince?: number }
+      ) => {
         const page = await read(options);
         if (page.searchRevision !== outline.searchRevision) throw changedSnapshot;
         return page;
@@ -2278,27 +2696,27 @@
       const boundary = this.savedHits.at(-1),
         sort = parameters.sort,
         parsed = C().parseQuery(parameters.query);
-      const scores = new WeakMap(),
-        score = (record) => {
+      const scores = new WeakMap<RCSMessageRecord, number>(),
+        score = (record: RCSMessageRecord) => {
           if (sort !== 'relevant') return 0;
           if (!scores.has(record))
             scores.set(
               record,
               record.searchScore ??
-                C().relevanceScore(record.text, parsed, { wholeWord: parameters.wholeWord })
+                C().relevanceScore(record.text!, parsed, { wholeWord: parameters.wholeWord })
             );
-          return scores.get(record);
+          return scores.get(record)!;
         };
-      const compare = (a, b) =>
+      const compare = (a: RCSMessageRecord, b: RCSMessageRecord) =>
         score(b) - score(a) ||
         (sort === 'oldest' ? 1 : -1) * (timestamp(a) - timestamp(b)) ||
-        a.roomId.localeCompare(b.roomId) ||
-        a.id.localeCompare(b.id);
+        a.roomId!.localeCompare(b.roomId!) ||
+        a.id!.localeCompare(b.id!);
       // The old last row is a rank boundary. Any unchanged row before it is
       // already known. Re-read changed rooms only up to that same boundary.
       const prefix = new Map(
         this.savedHits
-          .filter((record) => !changed.has(record.roomId))
+          .filter((record) => !changed.has(record.roomId!))
           .map((record) => [savedHitKey(record), record])
       );
       if (rooms.length && boundary) {
@@ -2315,7 +2733,7 @@
             if (compare(record, boundary) > 0) break;
             prefix.set(savedHitKey(record), record);
           }
-          if (!page.hasMore || !records.length || compare(records.at(-1), boundary) > 0) break;
+          if (!page.hasMore || !records.length || compare(records.at(-1)!, boundary) > 0) break;
           offset += records.length;
         }
       }
@@ -2407,8 +2825,15 @@
         const parsed = C().parseQuery(parameters.query);
         const stale = () =>
           this.destroyed || generation !== this.generation || JSON.stringify(this.parameters()) !== key;
-        const read = async (options) => {
-          const page = await RCSMessages.search(options);
+        const read = async (
+          options: SearchParameters & {
+            limit?: number;
+            offset?: number;
+            searchSince?: number;
+            retryWrites?: boolean;
+          }
+        ) => {
+          const page = await RCSMessages!.search(options);
           if (stale()) throw aborted;
           if (this.owner && page.owner && page.owner !== this.owner) {
             this.resetSaved();
@@ -2423,7 +2848,7 @@
               }
             : page;
         };
-        let result;
+        let result: RCSMessagesSearchResult | null | undefined;
         if (
           records &&
           !more &&
@@ -2446,7 +2871,7 @@
             ...(this.retryWrites ? { retryWrites: true } : {})
           });
           if (records && !more) {
-            const fetched = new Map();
+            const fetched = new Map<string | null | undefined, RCSMessageRecord>();
             let offset = 0,
               revision = result.searchRevision;
             for (;;) {
@@ -2522,9 +2947,10 @@
           JSON.stringify(this.parameters()) === key
         ) {
           this.pendingNavigation = '';
-          this.contextInvalidated ||= error.code === 'RCS_CONTEXT_INVALIDATED';
+          this.contextInvalidated ||= (error as { code?: string }).code === 'RCS_CONTEXT_INVALIDATED';
           this.failedKey = key;
-          this.searchError = this.notice = error.message || 'Saved messages unavailable';
+          this.searchError = this.notice =
+            (error as { message?: string }).message || 'Saved messages unavailable';
           this.updateControls();
         }
       } finally {
@@ -2570,7 +2996,7 @@
       this.summaryDirty = false;
       const generation = this.generation;
       try {
-        const result = await RCSMessages.summaries();
+        const result = await RCSMessages!.summaries!();
         if (generation !== this.generation || this.destroyed) return;
         if (result.owner) this.setOwner(result.owner);
         this.importing = Boolean(result.importing);
@@ -2583,9 +3009,9 @@
           this.renderWindow();
         }
       } catch (error) {
-        if (error.code === 'RCS_CONTEXT_INVALIDATED') {
+        if ((error as { code?: string }).code === 'RCS_CONTEXT_INVALIDATED') {
           this.contextInvalidated = true;
-          this.notice = error.message;
+          this.notice = (error as { message?: string }).message!;
         }
       } finally {
         this.summaryLoading = false;
@@ -2594,7 +3020,7 @@
           this.scheduleSavedRefresh();
       }
     }
-    async setOwner(owner) {
+    async setOwner(owner: string) {
       if (this.owner === owner) return;
       this.previewTried = new Set();
       this.previewResults = new Map();
@@ -2614,7 +3040,7 @@
           result = await globalThis.chrome?.storage?.local?.get(key);
         if (!this.destroyed && generation === this.generation && this.owner === owner) {
           this.recent = Array.isArray(result?.[key])
-            ? result[key].filter((value) => typeof value === 'string').slice(0, 5)
+            ? result[key].filter((value): value is string => typeof value === 'string').slice(0, 5)
             : [];
           if (!this.queryPending) {
             this.makeItems();
@@ -2635,30 +3061,30 @@
           ?.set({ ['rcs-unified-recent:' + this.owner]: this.recent })
           .catch?.(() => {});
     }
-    setItems(items) {
+    setItems(items: Omit<VirtualItem, 'offset' | 'dayIndex' | 'lastMessageIndex'>[]) {
       let offset = 0,
         dayIndex = -1,
         lastMessageIndex = -1;
       const context = JSON.stringify([this.queryValue(), this.sort, this.snippetMax || 60]);
-      const next = items.map((item, index) => {
+      const next: VirtualItem[] = items.map((item, index) => {
         if (item.kind === 'day') dayIndex = index;
         if (item.kind === 'message') lastMessageIndex++;
         const r = item.record,
-          value = { ...item, offset, dayIndex, lastMessageIndex };
-        let details;
+          value: VirtualItem = { ...item, offset, dayIndex, lastMessageIndex };
+        let details: unknown[];
         if (item.kind === 'chat') {
-          const preview = this.chatPreview(r);
+          const preview = this.chatPreview(r as ChatRecord);
           details = [
-            r.name,
-            r.avatar,
-            r.timestamp,
-            r.lastSeq,
-            r.accountUnavailable,
-            r.accountState,
-            r.historicalName,
-            r.membership,
-            r.type,
-            unread(r),
+            (r as ChatRecord).name,
+            (r as ChatRecord).avatar,
+            (r as ChatRecord).timestamp,
+            (r as ChatRecord).lastSeq,
+            (r as ChatRecord).accountUnavailable,
+            (r as ChatRecord).accountState,
+            (r as ChatRecord).historicalName,
+            (r as ChatRecord).membership,
+            (r as ChatRecord).type,
+            unread(r as ChatRecord),
             preview?.text,
             preview?.stale,
             preview?.authorSelf,
@@ -2668,53 +3094,57 @@
             preview?.attachmentMime,
             preview?.attachmentWidth,
             preview?.attachmentHeight,
-            this.summaries.get(r.id)?.timestamp,
-            this.previewResults?.get(r.id)
+            this.summaries.get((r as ChatRecord).id)?.timestamp,
+            this.previewResults?.get((r as ChatRecord).id)
           ];
         } else if (item.kind === 'message') {
           // Compare the payload directly so every row key stays small even for a long body or attachment URL.
-          const previous = this.itemsByKey?.get(item.key),
+          const previous = this.itemsByKey?.get(item.key!),
             payload = previous?.messagePayload;
-          if (payload && payload.text === r.text && payload.preview === r.attachmentPreview) {
-            payload.text = r.text;
-            payload.preview = r.attachmentPreview;
+          if (
+            payload &&
+            payload.text === (r as RCSMessageRecord).text &&
+            payload.preview === (r as RCSMessageRecord).attachmentPreview
+          ) {
+            payload.text = (r as RCSMessageRecord).text;
+            payload.preview = (r as RCSMessageRecord).attachmentPreview;
             value.messagePayload = payload;
           } else {
             this.messagePayloadRevision = (this.messagePayloadRevision || 0) + 1;
             value.messagePayload = {
-              text: r.text,
-              preview: r.attachmentPreview,
+              text: (r as RCSMessageRecord).text,
+              preview: (r as RCSMessageRecord).attachmentPreview,
               revision: this.messagePayloadRevision
             };
           }
           details = [
             value.messagePayload.revision,
-            r.searchPreview,
-            r.attachmentType,
-            r.attachmentMime,
-            r.attachmentWidth,
-            r.attachmentHeight,
-            r.timestamp,
-            r.authorSelf,
-            r.author,
-            r.avatar,
-            item.chat.name,
-            item.chat.avatar,
-            item.chat.type,
-            item.chat.participantIds?.length,
-            item.chat.participants?.length,
-            item.chat.accountUnavailable,
-            item.chat.accountState,
-            item.chat.historicalName,
-            r.authorUnavailable,
-            r.authorHistorical
+            (r as RCSMessageRecord).searchPreview,
+            (r as RCSMessageRecord).attachmentType,
+            (r as RCSMessageRecord).attachmentMime,
+            (r as RCSMessageRecord).attachmentWidth,
+            (r as RCSMessageRecord).attachmentHeight,
+            (r as RCSMessageRecord).timestamp,
+            (r as RCSMessageRecord).authorSelf,
+            (r as RCSMessageRecord).author,
+            (r as RCSMessageRecord).avatar,
+            item.chat!.name,
+            item.chat!.avatar,
+            item.chat!.type,
+            item.chat!.participantIds?.length,
+            item.chat!.participants?.length,
+            item.chat!.accountUnavailable,
+            item.chat!.accountState,
+            item.chat!.historicalName,
+            (r as RCSMessageRecord).authorUnavailable,
+            (r as RCSMessageRecord).authorHistorical
           ];
         } else if (item.kind === 'value') {
-          const c = r.chat,
+          const c = (r as SenderChoice).chat,
             preview = c ? this.chatPreview(c) : item.preview;
           details = [
-            r.name,
-            r.avatar,
+            (r as SenderChoice).name,
+            (r as SenderChoice).avatar,
             c?.timestamp,
             c?.membership,
             c?.accountUnavailable,
@@ -2732,11 +3162,17 @@
             preview?.attachmentHeight
           ];
         } else if (item.kind === 'loading-more') details = ['loading-more'];
-        else details = [item.text, item.query, r?.name, r?.avatar];
+        else
+          details = [
+            item.text,
+            item.query,
+            (r as ChatRecord | undefined)?.name,
+            (r as ChatRecord | undefined)?.avatar
+          ];
         value.renderKey = context + JSON.stringify([item.key, item.kind, details]);
         if (item.kind === 'message')
           value.height =
-            this.messageHeights.get(value.renderKey) || this.keyHeights?.get(item.key) || value.height;
+            this.messageHeights.get(value.renderKey) || this.keyHeights?.get(item.key!) || value.height;
         offset += value.height;
         return value;
       });
@@ -2761,38 +3197,38 @@
       // anything added, removed or re-sized above the viewport moved the whole list (only the saved-search refresh
       // used to restore its place). The new offset is applied by the next renderWindow.
       const top = Number.isFinite(this.anchoredTop) ? this.anchoredTop : this.results?.scrollTop || 0;
-      let anchor = null;
-      if (top > 0)
+      let anchor: { key: string; kind: string; within: number } | null = null;
+      if (top! > 0)
         for (const item of this.items || [])
-          if (item.key && item.offset + item.height > top) {
-            anchor = { key: item.key, kind: item.kind, within: top - item.offset };
+          if (item.key && item.offset + item.height > top!) {
+            anchor = { key: item.key, kind: item.kind, within: top! - item.offset };
             break;
           }
       this.itemsStamp = 'valid';
       this.items = next;
-      this.itemsByKey = new Map(next.filter((item) => item.key).map((item) => [item.key, item]));
+      this.itemsByKey = new Map(next.filter((item) => item.key).map((item) => [item.key!, item]));
       this.totalHeight = offset;
       this.itemsRevision = (this.itemsRevision || 0) + 1;
       const found = anchor && this.itemsByKey.get(anchor.key);
-      if (found && found.kind === anchor.kind) {
-        const nextTop = Math.max(0, found.offset + anchor.within);
-        if (Math.abs(nextTop - top) > 0.5) this.anchoredTop = nextTop;
+      if (found && found.kind === anchor!.kind) {
+        const nextTop = Math.max(0, found.offset + anchor!.within);
+        if (Math.abs(nextTop - top!) > 0.5) this.anchoredTop = nextTop;
       }
     }
     // People previews: a chat on screen with no saved message gets its newest events read once (bridge method latest),
     // saved through the normal cache path, then the summaries reload (docs/chat-history-search-spec.md, People Previews).
-    wantPreview(id) {
+    wantPreview(id: string) {
       if (!id || this.contextInvalidated || !globalThis.RCSData?.request || this.previewTried?.has(id))
         return;
       (this.previewQueue ||= new Set()).add(id);
-      clearTimeout(this.previewTimer);
+      clearTimeout(this.previewTimer!);
       this.previewTimer = setTimeout(() => this.fetchPreviews(), 250);
     }
     async fetchPreviews() {
       if (this.previewBusy || this.destroyed || this.suspended || !this.previewQueue?.size) return;
       this.previewTried ||= new Set();
       this.previewResults ||= new Map();
-      const ids = [...this.previewQueue].filter((id) => !this.previewTried.has(id)).slice(0, 12);
+      const ids = [...this.previewQueue].filter((id) => !this.previewTried!.has(id)).slice(0, 12);
       for (const id of ids) {
         this.previewQueue.delete(id);
         this.previewTried.add(id);
@@ -2802,7 +3238,8 @@
       const owner = this.owner,
         generation = this.generation;
       try {
-        const result = await RCSData.request('latest', { roomIds: ids }).promise;
+        const result = await RCSData!.request<{ rooms?: Record<string, string> }>('latest', { roomIds: ids })
+          .promise;
         if (this.destroyed || generation !== this.generation || owner !== this.owner) return;
         for (const [id, state] of Object.entries(result?.rooms || {})) this.previewResults.set(id, state);
         this.summaryDirty = true;
@@ -2814,15 +3251,16 @@
       } finally {
         this.previewBusy = false;
         if (this.previewQueue?.size && !this.destroyed) {
-          clearTimeout(this.previewTimer);
+          clearTimeout(this.previewTimer!);
           this.previewTimer = setTimeout(() => this.fetchPreviews(), 400);
         }
       }
     }
-    chatPreview(chat) {
+    chatPreview(chat: ChatRecord): MessagePreview | null {
       const stored = this.summaries?.get(chat.id),
         dir = chat.lastPreview;
-      const valid = (p) => Boolean(p && (p.text?.trim() || p.attachmentType === 'image'));
+      const valid = (p: MessagePreview | undefined): p is MessagePreview =>
+        Boolean(p && (p.text?.trim() || p.attachmentType === 'image'));
       const candidates = [stored, dir].filter(valid);
       if (!candidates.length) return null;
       candidates.sort((a, b) => timestamp(b) - timestamp(a) || (b.seq ?? -1) - (a.seq ?? -1));
@@ -2833,14 +3271,14 @@
       );
       return stale ? { ...best, stale: true } : best;
     }
-    groupPreviewsForSenders(names) {
+    groupPreviewsForSenders(names: string[]) {
       const namesByKey = new Map(
         names
           .filter((name) => name && !['me', 'them', 'You', 'Other people'].includes(name))
           .map((name) => [name, C().normalize(name)])
       );
       const wanted = new Set(namesByKey.values());
-      const previews = new Map();
+      const previews = new Map<string, MessagePreview>();
       if (!wanted.size) return previews;
       for (const chat of this.cache.values()) {
         if (direct(chat)) continue;
@@ -2857,14 +3295,14 @@
     chatRowHeight() {
       return this.nativeRowHeight || 64;
     }
-    backfillFooterLabel(state) {
+    backfillFooterLabel(state: BackfillState | null) {
       if (this.loadingMore) return 'Loading more matches…';
       if (state?.rateLimited) return 'Paused for Reddit’s rate limit…';
-      return state?.watermark > 0
-        ? `Searching older messages (back to ${C().dayLabel(state.watermark)})…`
+      return state?.watermark! > 0
+        ? `Searching older messages (back to ${C().dayLabel(state!.watermark)})…`
         : 'Searching older messages…';
     }
-    makeItems(peopleRecords) {
+    makeItems(peopleRecords?: ChatRecord[] | null) {
       if (this.suspended || this.destroyed || this.queryPending) return;
       if (this.panel.hidden) {
         this.setItems([]);
@@ -2880,24 +3318,26 @@
           previews = this.groupPreviewsForSenders(
             choices.filter((choice) => !choice.chat).map((choice) => choice.name)
           );
-        const items = choices.map((choice) => {
-          const preview = choice.chat ? null : previews.get(choice.name) || null;
-          const rich = choice.chat
-            ? this.chatPreview(choice.chat) || choice.chat.accountUnavailable || request(choice.chat)
-            : preview;
-          return {
-            kind: 'value',
-            record: choice,
-            key: 'value:' + choice.token,
-            preview,
-            height: rich ? this.chatRowHeight(choice.chat) : 52
-          };
-        });
+        const items: Omit<VirtualItem, 'offset' | 'dayIndex' | 'lastMessageIndex'>[] = choices.map(
+          (choice) => {
+            const preview = choice.chat ? null : previews.get(choice.name) || null;
+            const rich = choice.chat
+              ? this.chatPreview(choice.chat) || choice.chat.accountUnavailable || request(choice.chat)
+              : preview;
+            return {
+              kind: 'value',
+              record: choice,
+              key: 'value:' + choice.token,
+              preview,
+              height: rich ? this.chatRowHeight(choice.chat) : 52
+            };
+          }
+        );
         if (!choices.length) items.push({ kind: 'empty', height: 160 });
         this.setItems(items);
         return;
       }
-      const items = [],
+      const items: Omit<VirtualItem, 'offset' | 'dayIndex' | 'lastMessageIndex'>[] = [],
         people = this.scope === 'messages' ? [] : peopleRecords || this.people(),
         parametersKey = JSON.stringify(this.parameters()),
         visibleHits = this.appliedKey === parametersKey ? this.savedHits : [],
@@ -2935,15 +3375,18 @@
             text: `Messages · ${this.countKey === parametersKey ? this.savedTotal.toLocaleString() + headingPlus : '…'}`,
             height: 32
           });
-        let lastDay = null;
+        let lastDay: string | null = null;
         for (const record of visibleHits) {
-          const chat = this.cache.get(record.roomId) || { id: record.roomId, name: 'Saved conversation' };
-          const day = C().dayKey(record.timestamp);
+          const chat: ChatRecord = this.cache.get(record.roomId!) || {
+            id: record.roomId!,
+            name: 'Saved conversation'
+          };
+          const day = C().dayKey(record.timestamp!);
           if (this.sort !== 'relevant' && day !== lastDay) {
             items.push({
               kind: 'day',
-              text: C().dayLabel(record.timestamp),
-              height: Math.max(28, parseFloat(this.nativeAppearance?.['--rcs-row-time-line-height']) || 28)
+              text: C().dayLabel(record.timestamp!),
+              height: Math.max(28, parseFloat(this.nativeAppearance?.['--rcs-row-time-line-height']!) || 28)
             });
             lastDay = day;
           }
@@ -2977,18 +3420,18 @@
         items.push({ kind: 'empty', height: 200 });
       this.setItems(items);
     }
-    time(value, { message = false } = {}) {
-      const known = Boolean(value) && Number.isFinite(new Date(value).getTime()),
+    time(value: RCSTimestamp | null | undefined, { message = false } = {}) {
+      const known = Boolean(value) && Number.isFinite(new Date(value!).getTime()),
         el = make(
           'time',
           'row-time',
-          known ? (message ? C().messageTime(value, { sort: this.sort }) : C().compactTime(value)) : ''
+          known ? (message ? C().messageTime(value!, { sort: this.sort }) : C().compactTime(value!)) : ''
         );
-      el.title = C().fullTimestamp(known ? value : NaN);
-      if (known) el.dateTime = new Date(value).toISOString();
+      el.title = C().fullTimestamp(known ? value! : NaN);
+      if (known) el.dateTime = new Date(value!).toISOString();
       return el;
     }
-    avatar(chat, key) {
+    avatar(chat: { name?: string; avatar?: string }, key: string) {
       const raw = typeof chat.avatar === 'string' && /^https:\/\//.test(chat.avatar) ? chat.avatar : '';
       const source = (() => {
         if (!raw) return '';
@@ -3043,10 +3486,10 @@
         );
       element.src = source;
       this.imageCache.set(key, { source, element });
-      while (this.imageCache.size > 160) this.imageCache.delete(this.imageCache.keys().next().value);
+      while (this.imageCache.size > 160) this.imageCache.delete(this.imageCache.keys().next().value!);
       return element;
     }
-    mediaResized(record) {
+    mediaResized(record: RCSMessageRecord) {
       if (this.destroyed || this.suspended) return;
       this.changedMedia ||= new Set();
       this.changedMedia.add('message:' + record.roomId + ':' + record.id);
@@ -3060,18 +3503,18 @@
     }
     invalidateMediaMeasurements() {
       for (const item of this.items)
-        if (this.changedMedia.has(item.key)) this.messageHeights.delete(item.renderKey);
-      this.changedMedia.clear();
+        if (this.changedMedia!.has(item.key!)) this.messageHeights.delete(item.renderKey!);
+      this.changedMedia!.clear();
       this.renderedWindow = '';
     }
-    messageRowHeight(chat, record = {}) {
+    messageRowHeight(chat: ChatRecord, record: RCSMessageRecord = {}) {
       const prefix = C().messageSender(record, chat).prefix,
         length = prefix.length + (record.searchPreview?.length || record.text?.length || 0);
       return Math.max(
         this.nativeRowHeight || 64,
         record.attachmentType === 'image'
           ? 48 +
-              (globalThis.RCSMediaPreview?.fitSize({
+              ((globalThis.RCSMediaPreview as RCSMediaPreviewApi | undefined)?.fitSize({
                 width: record.attachmentWidth,
                 height: record.attachmentHeight
               }).height || 64) +
@@ -3084,9 +3527,9 @@
       );
     }
     marked(
-      record,
-      chat = this.cache.get(record.roomId || this.room) || {},
-      excerpt = C().searchExcerpt(record, this.queryValue(), {
+      record: RCSMessageRecord,
+      chat: ChatRecord | Record<string, never> = this.cache.get(record.roomId || this.room!) || {},
+      excerpt: { text: string; ranges?: RCSRange[] } = C().searchExcerpt(record, this.queryValue(), {
         wholeWord: this.wholeWord,
         max: this.snippetMax || 60
       })
@@ -3097,12 +3540,12 @@
           prefix: C().messageSender(record, chat).prefix
         });
       const el = make('span', 'snippet');
-      if (record.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(record.text))
+      if (record.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(record.text!))
         el.classList.add('link-snippet');
       const sender = C().messageSender(record, chat);
       if (sender.prefix) el.append(make('span', sender.self ? 'you-prefix' : 'sender-prefix', sender.prefix));
       let at = 0;
-      for (const [start, end] of excerpt.ranges) {
+      for (const [start, end] of excerpt.ranges!) {
         el.append(
           document.createTextNode(excerpt.text.slice(at, start)),
           make('mark', '', excerpt.text.slice(start, end))
@@ -3112,7 +3555,7 @@
       el.append(document.createTextNode(excerpt.text.slice(at)));
       return el;
     }
-    messageRow(record, chat) {
+    messageRow(record: RCSMessageRecord, chat: ChatRecord) {
       const el = make('div', 'message-result');
       const open = button('', 'message-open', () => {
         this.active = 'message:' + record.roomId + ':' + record.id;
@@ -3120,16 +3563,18 @@
         this.openMessage(record);
       });
       const sender = C().messageSender(record, chat),
-        snippet =
+        snippet: { text: string; ranges?: RCSRange[] } =
           record.attachmentType === 'image'
-            ? { text: globalThis.RCSMediaPreview?.label(record) || 'Image' }
+            ? {
+                text: (globalThis.RCSMediaPreview as RCSMediaPreviewApi | undefined)?.label(record) || 'Image'
+              }
             : C().searchExcerpt(record, this.queryValue(), {
                 wholeWord: this.wholeWord,
                 max: this.snippetMax || 60
               });
       open.setAttribute(
         'aria-label',
-        `${sender.label} sent: ${snippet.text}. In ${chat.name || 'Saved conversation'}. ${C().fullTimestamp(record.timestamp)}. Open message.`
+        `${sender.label} sent: ${snippet.text}. In ${chat.name || 'Saved conversation'}. ${C().fullTimestamp(record.timestamp!)}. Open message.`
       );
       const person = { ...chat, avatar: chat.avatar || (!sender.group && !sender.self ? record.avatar : '') };
       open.append(this.avatar(person, 'message:' + record.roomId + ':' + record.id));
@@ -3163,7 +3608,13 @@
       el.append(open);
       return el;
     }
-    chatRow(chat, key, select, query = this.input.value, overridePreview) {
+    chatRow(
+      chat: ChatRecord,
+      key: string,
+      select?: (event: MouseEvent) => void,
+      query = this.input.value,
+      overridePreview?: MessagePreview | null
+    ) {
       const summary = overridePreview !== undefined ? overridePreview : this.chatPreview(chat),
         el = button(
           '',
@@ -3238,20 +3689,24 @@
       el.append(main);
       return el;
     }
-    buildItem(item) {
-      let el;
-      if (item.kind === 'chat') el = this.chatRow(item.record, item.key);
+    buildItem(item: VirtualItem) {
+      let el: HTMLElement;
+      if (item.kind === 'chat') el = this.chatRow(item.record as ChatRecord, item.key!);
       else if (item.kind === 'value')
-        el = this.valueRow(item.record, item.key, item.record.chat ? undefined : item.preview);
-      else if (item.kind === 'message') el = this.messageRow(item.record, item.chat);
+        el = this.valueRow(
+          item.record as SenderChoice,
+          item.key!,
+          (item.record as SenderChoice).chat ? undefined : item.preview
+        );
+      else if (item.kind === 'message') el = this.messageRow(item.record as RCSMessageRecord, item.chat!);
       else if (item.kind === 'recent') {
         el = make('div', 'recent-row');
         el.append(
           button(
-            item.query,
+            item.query!,
             '',
             () => {
-              this.input.value = item.query;
+              this.input.value = item.query!;
               this.invalidate();
               this.input.focus({ preventScroll: true });
             },
@@ -3282,7 +3737,7 @@
         const activeBf = this.activeBackfillState(),
           bs = activeBf?.bs || null,
           pausedOlder = Boolean(this.scope !== 'people' && !this.searchError && bs?.state === 'paused'),
-          wm = pausedOlder && bs.watermark > 0 ? C().dayLabel(bs.watermark) : '',
+          wm = pausedOlder && bs!.watermark > 0 ? C().dayLabel(bs!.watermark) : '',
           checkingCache =
             this.scope !== 'people' &&
             (this.importing || this.backfillState?.state === 'running') &&
@@ -3352,7 +3807,7 @@
         el.classList.toggle('keyboard-focus', item.key === this.active);
         const selected =
           item.kind === 'chat' && this.selectedRoomId
-            ? item.record.id === this.selectedRoomId
+            ? (item.record as ChatRecord).id === this.selectedRoomId
             : item.key === this.selectedKey;
         el.classList.toggle('selected', selected);
         el.classList.toggle('selection-rail', item.key === this.railKey);
@@ -3362,12 +3817,12 @@
       }
       return el;
     }
-    renderItem(item) {
+    renderItem(item: VirtualItem) {
       if (!item.key) return this.buildItem(item);
       let cached = this.rowCache.get(item.key);
       if (!cached || cached.signature !== item.renderKey) {
         cached = {
-          signature: item.renderKey,
+          signature: item.renderKey!,
           node: this.buildItem(item),
           wrapper: make('div', 'virtual-item')
         };
@@ -3379,12 +3834,14 @@
       const el = cached.node;
       if (item.kind === 'loading-more') {
         const labelEl = el.querySelector('.loading-more-text');
-        if (labelEl && labelEl.textContent !== item.text) labelEl.textContent = item.text;
+        if (labelEl && labelEl.textContent !== item.text) labelEl.textContent = item.text!;
         return el;
       }
       el.classList.toggle('keyboard-focus', item.key === this.active);
       const selected =
-        item.kind === 'chat' ? item.record.id === this.selectedRoomId : item.key === this.selectedKey;
+        item.kind === 'chat'
+          ? (item.record as ChatRecord).id === this.selectedRoomId
+          : item.key === this.selectedKey;
       el.classList.toggle('selected', selected);
       el.classList.toggle('selection-rail', item.key === this.railKey);
       el.classList.toggle('keyboard-preview', item.key === this.active && this.navigating);
@@ -3392,7 +3849,7 @@
       else el.removeAttribute('aria-current');
       if (item.key === this.active) el.id = 'rcs-active-search-result';
       else el.removeAttribute('id');
-      while (this.rowCache.size > 160) this.rowCache.delete(this.rowCache.keys().next().value);
+      while (this.rowCache.size > 160) this.rowCache.delete(this.rowCache.keys().next().value!);
       return el;
     }
     // While older messages are searched (or Reddit's cache is read) and nothing has matched yet, each new batch reruns the
@@ -3433,7 +3890,7 @@
       }
       this.renderedWindow = 'loading';
     }
-    renderWindow(measured = false, viewportTop) {
+    renderWindow(measured = false, viewportTop?: number) {
       if (this.destroyed || this.suspended || this.queryPending) return;
       if (C().parseQuery(this.queryValue()).invalid && !this.valuePicker()) {
         this.results.replaceChildren();
@@ -3460,15 +3917,17 @@
         ? this.active
         : (this.itemsByKey?.get(this.selectedKey) || this.itemsByKey?.get('chat:' + this.selectedRoomId))
             ?.key || '';
-      const top = Number.isFinite(viewportTop)
-          ? viewportTop
-          : Number.isFinite(this.anchoredTop)
-            ? this.anchoredTop
-            : this.results.scrollTop,
+      const top = (
+          Number.isFinite(viewportTop)
+            ? viewportTop
+            : Number.isFinite(this.anchoredTop)
+              ? this.anchoredTop
+              : this.results.scrollTop
+        )!,
         bottom = top + (this.results.clientHeight || 520),
         overscan = 240;
       this.anchoredTop = undefined;
-      const lower = (value, ends = false) => {
+      const lower = (value: number, ends = false) => {
         let lo = 0,
           hi = this.items.length;
         while (lo < hi) {
@@ -3479,7 +3938,7 @@
         }
         return lo;
       };
-      const start = Math.min(lower(top - overscan, true), Math.max(0, this.items.length - 1)),
+      const start = Math.min(lower(top! - overscan, true), Math.max(0, this.items.length - 1)),
         end = lower(bottom + overscan);
       const signature = `${this.itemsRevision}:${start}:${end}:${this.active}:${this.selectedKey}:${this.selectedRoomId || ''}:${this.navigating}`;
       if (this.renderedWindow === signature) {
@@ -3487,9 +3946,9 @@
         return;
       }
       this.renderedWindow = signature;
-      const wanted = [],
+      const wanted: HTMLElement[] = [],
         visible = this.items.slice(start, end),
-        spacer = (height) => {
+        spacer = (height: number) => {
           const el = make('div', 'virtual-spacer');
           el.style.height = height + 'px';
           el.setAttribute('aria-hidden', 'true');
@@ -3508,7 +3967,7 @@
       wanted.push(this.topSpacer);
       if (day) {
         this.carriedDay ||= make('h3', 'day-heading carried-day');
-        this.carriedDay.textContent = day.text;
+        this.carriedDay.textContent = day.text!;
         this.carriedDay.style.height = day.height + 'px';
         wanted.push(this.carriedDay);
       }
@@ -3526,21 +3985,21 @@
           continue;
         }
         const content = this.renderItem(item),
-          row = this.rowCache.get(item.key)?.wrapper || make('div', 'virtual-item');
+          row = this.rowCache.get(item.key!)?.wrapper || make('div', 'virtual-item');
         row.style.height = item.height + 'px';
         row.dataset.itemKind = item.kind;
         if (row.firstChild !== content) row.replaceChildren(content);
         if (item.kind === 'day') {
-          const heading = row.firstChild;
+          const heading = row.firstChild as HTMLElement;
           heading.style.height = item.height + 'px';
           wanted.push(heading);
         } else wanted.push(row);
       }
-      while (this.dayRows.size > 80) this.dayRows.delete(this.dayRows.keys().next().value);
+      while (this.dayRows.size > 80) this.dayRows.delete(this.dayRows.keys().next().value!);
       const last = visible.at(-1);
       const tail = last ? this.totalHeight - last.offset - last.height : 0;
       wanted.push(this.bottomSpacer);
-      const keep = new Set(wanted);
+      const keep = new Set<Element>(wanted);
       for (const child of [...this.results.children]) if (!keep.has(child)) child.remove();
       let position = this.results.firstChild;
       for (const child of wanted) {
@@ -3548,23 +4007,23 @@
         position = child.nextSibling;
       }
       this.bottomSpacer.style.height = tail + 'px';
-      if (Math.abs(this.results.scrollTop - top) > 0.5) this.results.scrollTop = top;
+      if (Math.abs(this.results.scrollTop - top!) > 0.5) this.results.scrollTop = top!;
       this.lastScrollTop = this.results.scrollTop;
       this.syncActiveDescendant();
       this.reportVisibleAccounts(visible);
-      if (!measured) this.measureMessageRows(visible, top);
+      if (!measured) this.measureMessageRows(visible, top!);
     }
     // Only people whose rows are drawn are looked up; the page world decides what still needs a request.
-    reportVisibleAccounts(visible) {
-      const ids = [];
+    reportVisibleAccounts(visible: VirtualItem[]) {
+      const ids: string[] = [];
       for (const item of visible) {
         const chat =
           item.kind === 'chat'
-            ? item.record
+            ? (item.record as ChatRecord)
             : item.kind === 'message'
               ? item.chat
               : item.kind === 'value'
-                ? item.record?.chat
+                ? (item.record as SenderChoice)?.chat
                 : null;
         if (
           chat?.accountUnavailable &&
@@ -3575,35 +4034,35 @@
         )
           ids.push(chat.participantIds[0]);
       }
-      globalThis.RCSDirectory?.classify?.('search', ids);
+      (globalThis.RCSDirectory as RCSDirectorySearchApi | undefined)?.classify?.('search', ids);
     }
-    measureMessageRows(visible, scrollTop) {
-      const updates = new Map();
+    measureMessageRows(visible: VirtualItem[], scrollTop: number) {
+      const updates = new Map<string, number>();
       for (const item of visible) {
-        if (item.kind !== 'message' || this.messageHeights.has(item.renderKey)) continue;
-        const height = Math.ceil(this.rowCache.get(item.key)?.node.getBoundingClientRect().height || 0);
+        if (item.kind !== 'message' || this.messageHeights.has(item.renderKey!)) continue;
+        const height = Math.ceil(this.rowCache.get(item.key!)?.node.getBoundingClientRect().height || 0);
         if (!height) continue;
-        this.messageHeights.delete(item.renderKey);
-        this.messageHeights.set(item.renderKey, height);
-        (this.keyHeights ||= new Map()).delete(item.key);
-        this.keyHeights.set(item.key, height);
-        if (height !== item.height) updates.set(item.key, height);
+        this.messageHeights.delete(item.renderKey!);
+        this.messageHeights.set(item.renderKey!, height);
+        (this.keyHeights ||= new Map()).delete(item.key!);
+        this.keyHeights.set(item.key!, height);
+        if (height !== item.height) updates.set(item.key!, height);
       }
       while (this.messageHeights.size > 320)
-        this.messageHeights.delete(this.messageHeights.keys().next().value);
-      while (this.keyHeights?.size > 2000) this.keyHeights.delete(this.keyHeights.keys().next().value);
+        this.messageHeights.delete(this.messageHeights.keys().next().value!);
+      while (this.keyHeights?.size! > 2000) this.keyHeights!.delete(this.keyHeights!.keys().next().value!);
       if (!updates.size) return;
       const anchor = this.items.find((item) => item.offset + item.height > scrollTop),
         within = anchor ? scrollTop - anchor.offset : 0;
       let offset = 0;
       for (const item of this.items) {
         item.offset = offset;
-        item.height = updates.get(item.key) || item.height;
+        item.height = updates.get(item.key!) || item.height;
         offset += item.height;
       }
       this.totalHeight = offset;
       this.itemsStamp = '';
-      this.itemsRevision++;
+      this.itemsRevision!++;
       this.renderedWindow = '';
       let nextTop = scrollTop;
       if (anchor) {
@@ -3626,7 +4085,7 @@
         this.input.setAttribute('aria-activedescendant', 'rcs-active-search-result');
       else this.input.removeAttribute('aria-activedescendant');
     }
-    move(direction) {
+    move(direction: number) {
       if (this.panel.hidden) {
         this.searchDismissed = false;
         this.focused = true;
@@ -3651,7 +4110,7 @@
               )
             )
           ];
-      this.active = item.key;
+      this.active = item.key!;
       this.navigating = true;
       this.revealAfterMeasure = true;
       this.revealItem(item);
@@ -3660,10 +4119,10 @@
       const row = this.shadow.getElementById('rcs-active-search-result');
       (row?.matches('button') ? row : row?.querySelector('button'))?.focus({ preventScroll: true });
     }
-    revealItem(item) {
+    revealItem(item: VirtualItem) {
       this.results.scrollTop = this.revealOffset(item, this.results.scrollTop);
     }
-    revealOffset(item, top) {
+    revealOffset(item: VirtualItem, top: number) {
       const height = this.results.clientHeight || 520;
       let inset = 0;
       if (item.kind === 'message' && this.sort !== 'relevant') {
@@ -3679,10 +4138,10 @@
         return item.offset + Math.min(height, item.height) - height;
       return top;
     }
-    onKey(event) {
+    onKey(event: KeyboardEvent) {
       if (event.key === 'Enter' && this.suggestionsAtBoundary && this.suggestionIndex < 0)
         this.closeSuggestions();
-      if (this.datePicker?.open && this.datePicker.element.contains(event.target)) return;
+      if (this.datePicker?.open && this.datePicker.element.contains(event.target as Node)) return;
       if (event.key === 'Escape' && !this.popover.hidden) {
         event.preventDefault();
         event.stopPropagation();
@@ -3733,7 +4192,10 @@
         this.dismissSearch();
         return;
       }
-      if (event.target?.dataset.scope && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      if (
+        (event.target as HTMLElement | null)?.dataset.scope &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ) {
         event.preventDefault();
         const values = ['people', 'all', 'messages'],
           index = values.indexOf(this.scope),
@@ -3768,8 +4230,8 @@
       }
       if (!this.popover.hidden && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
         event.preventDefault();
-        const buttons = [...this.popover.querySelectorAll('button:not(:disabled)')],
-          index = buttons.indexOf(this.shadow.activeElement);
+        const buttons = [...this.popover.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')],
+          index = buttons.indexOf(this.shadow.activeElement as HTMLButtonElement);
         buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus({
           preventScroll: true
         });
@@ -3797,11 +4259,11 @@
         this.suggest({ explicit: true });
         return;
       }
-      const inResults = this.results.contains(event.target);
+      const inResults = this.results.contains(event.target as Node);
       if (
         event.target !== this.input &&
         !inResults &&
-        !(event.target?.dataset.scope && event.key === 'ArrowDown')
+        !((event.target as HTMLElement | null)?.dataset.scope && event.key === 'ArrowDown')
       )
         return;
       if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
@@ -3827,11 +4289,11 @@
           const item = this.items.find((item) => item.key === this.active);
           if (!item) {
             this.activateFirst();
-          } else if (item.kind === 'value') this.selectValue(item.record);
-          else if (item.kind === 'chat') this.openChat(item.record);
-          else if (item.kind === 'message') this.openMessage(item.record);
+          } else if (item.kind === 'value') this.selectValue(item.record as SenderChoice);
+          else if (item.kind === 'chat') this.openChat(item.record as ChatRecord);
+          else if (item.kind === 'message') this.openMessage(item.record as RCSMessageRecord);
           else if (item.kind === 'recent') {
-            this.input.value = item.query;
+            this.input.value = item.query!;
             this.invalidate();
           } else if (item.kind === 'more') this.searchSaved(true);
         } else this.move(event.key === 'ArrowDown' ? 1 : -1);
@@ -3842,12 +4304,12 @@
         ['value', 'chat', 'message', 'recent', 'more'].includes(item.kind)
       );
       if (!item) return;
-      this.active = item.key;
-      if (item.kind === 'value') this.selectValue(item.record);
-      else if (item.kind === 'chat') this.openChat(item.record);
-      else if (item.kind === 'message') this.openMessage(item.record);
+      this.active = item.key!;
+      if (item.kind === 'value') this.selectValue(item.record as SenderChoice);
+      else if (item.kind === 'chat') this.openChat(item.record as ChatRecord);
+      else if (item.kind === 'message') this.openMessage(item.record as RCSMessageRecord);
       else if (item.kind === 'recent') {
-        this.input.value = item.query;
+        this.input.value = item.query!;
         this.invalidate();
       } else this.searchSaved(true);
     }
@@ -3865,7 +4327,7 @@
     updateFilterIndicator() {
       const el = this.controlButtons.filter,
         count = this.filterCount();
-      el.dataset.filterCount = count || '';
+      el.dataset.filterCount = (count || '') as string;
       el.classList.toggle('active', count > 0);
       el.setAttribute('aria-pressed', String(count > 0));
       el.title = count ? `Search filters (${count} applied)` : 'Search filters';
@@ -3880,16 +4342,18 @@
       this.closeMenu(true);
       this.invalidate();
     }
-    filterSectionLabel(section) {
+    filterSectionLabel(section: string) {
       return (
-        {
-          contains: 'Message contains',
-          chatType: 'Chat type',
-          status: 'Status',
-          sort: 'Sort',
-          from: 'From a person',
-          tips: 'Search tips'
-        }[section] || 'Filters'
+        (
+          {
+            contains: 'Message contains',
+            chatType: 'Chat type',
+            status: 'Status',
+            sort: 'Sort',
+            from: 'From a person',
+            tips: 'Search tips'
+          } as Record<string, string>
+        )[section] || 'Filters'
       );
     }
     showFilterSection(section = '') {
@@ -3898,13 +4362,13 @@
       this.popover.replaceChildren();
       this.buildFilters(section);
       this.positionMenu();
-      this.popover.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+      this.popover.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
     }
     backToFilters() {
       const section = this.filterSection;
       this.showFilterSection();
       this.popover
-        .querySelector(`[data-value="${section === 'from' ? 'from:' : section}"]`)
+        .querySelector<HTMLElement>(`[data-value="${section === 'from' ? 'from:' : section}"]`)
         ?.focus({ preventScroll: true });
     }
     dismissFilterLayer() {
@@ -3927,7 +4391,14 @@
       }
       header.append(title, reset);
       this.popover.append(header);
-      const action = (value, label, shape, summary, active, run) => {
+      const action = (
+        value: string,
+        label: string,
+        shape: string,
+        summary?: string,
+        active?: unknown,
+        run?: () => void
+      ) => {
         const el = button('', 'menu-option operator-option', run || (() => this.showFilterSection(value)));
         el.dataset.value = value;
         el.setAttribute('role', 'menuitem');
@@ -3938,15 +4409,23 @@
         el.classList.toggle('active', Boolean(active));
         this.popover.append(el);
       };
-      const option = (row, value, label, shape, active, run, count) => {
+      const option = (
+        row: HTMLElement,
+        value: string,
+        label: string,
+        shape: string,
+        active: boolean,
+        run: () => void,
+        count?: number
+      ) => {
         const el = button('', 'menu-choice', run);
         el.dataset.value = value;
         el.setAttribute('role', 'menuitemradio');
         el.setAttribute('aria-checked', String(active));
         el.append(svg(shape), make('span', 'menu-choice-label', label));
         if (Number.isFinite(count)) {
-          el.append(make('span', 'menu-option-count', count.toLocaleString()));
-          el.title = `${count.toLocaleString()} saved ${value.startsWith('has:') ? 'matches' : 'chats'}`;
+          el.append(make('span', 'menu-option-count', count!.toLocaleString()));
+          el.title = `${count!.toLocaleString()} saved ${value.startsWith('has:') ? 'matches' : 'chats'}`;
           el.disabled = count === 0 && !active;
         }
         row.append(el);
@@ -4009,7 +4488,7 @@
       }
       if (section === 'tips') {
         const body = make('div', 'search-tips-body');
-        const addGroup = (heading, items) => {
+        const addGroup = (heading: string, items: SuggestionOption[]) => {
           body.append(make('div', 'search-tips-group-title', heading));
           for (const option of items) {
             const row = make('div', 'menu-option search-tip'),
@@ -4029,12 +4508,14 @@
             searchOperators.map(([word, label]) => ({
               token: word + ':',
               label,
-              example: {
-                from: 'from:alice',
-                has: 'has:image',
-                before: 'before:2026-11-01',
-                after: 'after:2026-10-01'
-              }[word]
+              example: (
+                {
+                  from: 'from:alice',
+                  has: 'has:image',
+                  before: 'before:2026-11-01',
+                  after: 'after:2026-10-01'
+                } as Record<string, string>
+              )[word]
             }))
           );
         addGroup('Combine & exclude', booleanOperators);
@@ -4058,7 +4539,13 @@
       }
       if (section === 'from') {
         const selected = new Set(this.senderFilters().map((item) => C().normalize(item.value))),
-          add = (value, label, choice, active, run) => {
+          add = (
+            value: string,
+            label: string,
+            choice: SenderChoice | null,
+            active: boolean,
+            run: () => void
+          ) => {
             const el = button('', 'menu-option room-menu-choice', run);
             el.dataset.value = value;
             el.setAttribute('role', 'menuitemcheckbox');
@@ -4072,7 +4559,7 @@
             this.popover.append(el);
           };
         add('all', 'Any', null, !selected.size && this.from === 'all', () => {
-          for (const item of this.senderFilters()) this.queryState.remove(item.key);
+          for (const item of this.senderFilters()) this.queryState.remove(item.key!);
           this.from = 'all';
           this.closeMenu();
           this.invalidate();
@@ -4143,7 +4630,11 @@
               { chatType: this.chatType || 'all', status: this.filter }
             )
           : null;
-      const [options, key, totals] =
+      const [options, key, totals]: [
+        string[][],
+        'chatType' | 'filter' | 'sort',
+        Record<string, number> | null | undefined
+      ] =
         section === 'chatType'
           ? [typeOptions, 'chatType', counts?.types]
           : section === 'status'
@@ -4170,8 +4661,8 @@
       }
     }
 
-    valueRow(choice, key, shared) {
-      const chat = choice.chat || {
+    valueRow(choice: SenderChoice, key: string, shared?: MessagePreview | null) {
+      const chat: ChatRecord = choice.chat || {
           id: choice.token,
           name: choice.name,
           avatar: choice.avatar,
@@ -4219,14 +4710,14 @@
         selfKey = JSON.stringify([owner, ownAvatar]);
       if (this.senderChoicesCache && this.senderSelfKey === selfKey) return this.senderChoicesCache;
       this.senderSelfKey = selfKey;
-      const candidates = new Map(),
+      const candidates = new Map<string, SenderChoice>(),
         chats = new Map(
           [...this.cache.values()]
             .sort((a, b) => timestamp(b) - timestamp(a))
-            .map((record) => [C().normalize(record.name), record])
+            .map((record): [string, ChatRecord] => [C().normalize(record.name), record])
             .reverse()
         ),
-        add = (name, avatar = '') => {
+        add = (name: string | null | undefined, avatar = '') => {
           if (
             typeof name !== 'string' ||
             !name.trim() ||
@@ -4257,7 +4748,7 @@
         }
       }
       for (const record of this.savedHits) if (!self(record)) add(record.author, record.avatar);
-      const choices = [
+      const choices: SenderChoice[] = [
         {
           token: 'from:me',
           label: 'From me',
@@ -4295,7 +4786,7 @@
         token = match?.[1] || '',
         prefix = query.slice(0, query.length - token.length),
         normalized = C().normalize(token),
-        options = [];
+        options: SuggestionOption[] = [];
       if (explicit) {
         this.suggestionDismissedPrefix = null;
         // Message fields (from:, has:, before:, after:) belong to Messages and All, not People.
@@ -4323,7 +4814,7 @@
           } else {
             options.push({ token: 'Custom', label: 'Choose a date', icon: 'calendar', dateMode: kind });
             const now = new Date(),
-              iso = (date) =>
+              iso = (date: Date) =>
                 [
                   date.getFullYear(),
                   String(date.getMonth() + 1).padStart(2, '0'),
@@ -4375,20 +4866,20 @@
         el.setAttribute('role', 'option');
         el.setAttribute('aria-selected', 'false');
         el.append(
-          svg(option.icon),
+          svg(option.icon!),
           make('code', 'operator-token', option.token),
           make('span', 'operator-label', option.label)
         );
         this.suggestions.append(el);
       }
     }
-    acceptSuggestion(index) {
-      const option = this.suggestionOptions[index];
+    acceptSuggestion(index: number) {
+      const option = this.suggestionOptions![index];
       if (!option) return;
       this.suggestionDismissedPrefix = null;
       this.closeSuggestions();
       if (option.dateMode && this.datePicker) {
-        this.pendingDateOperator = { kind: option.dateMode, prefix: this.suggestionPrefix };
+        this.pendingDateOperator = { kind: option.dateMode, prefix: this.suggestionPrefix! };
         this.datePicker.show(option.dateMode === 'before' ? 'Before' : 'After');
         this.controlButtons.date?.setAttribute('aria-expanded', 'true');
         return;
@@ -4397,14 +4888,14 @@
         parsed = C().parseQuery(this.input.value);
       if (field && this.queryState && !parsed.hasOperators && !parsed.explicitBoolean) {
         this.queryState.apply(field[1], field[2]);
-        this.setQuery(this.suggestionPrefix);
+        this.setQuery(this.suggestionPrefix!);
         this.closeSuggestions();
         return;
       }
       this.setQuery(this.suggestionPrefix + (option.insert ?? option.token));
       if (option.insert) this.closeSuggestions();
     }
-    completeDateOperator(selection) {
+    completeDateOperator(selection: RCSDatePickerSelection | undefined) {
       const pending = this.pendingDateOperator;
       if (!pending || !selection?.start) return false;
       this.pendingDateOperator = null;
@@ -4494,7 +4985,7 @@
       this.controlButtons.date?.setAttribute('aria-expanded', String(Boolean(this.datePicker?.open)));
     }
 
-    async openChat(chat) {
+    async openChat(chat: ChatRecord) {
       this.cancelJump();
       this.returnViewport = this.captureViewport();
       this.lastScrollTop = this.results.scrollTop;
@@ -4504,19 +4995,19 @@
       this.selectedRoomId = chat.id;
       this.renderWindow();
       try {
-        if (globalThis.RCSData) await RCSData.request('open', { roomId: chat.id }).promise;
+        if (globalThis.RCSData) await RCSData!.request('open', { roomId: chat.id }).promise;
         else {
           const row = this.adapter.conversationNode?.(chat) || chat.element;
           if (!row?.isConnected) throw Error('This conversation cannot be opened yet.');
-          row.click();
+          (row as HTMLElement).click();
         }
       } catch (error) {
-        this.notice = error.message;
+        this.notice = (error as Error).message;
         this.updateControls();
       }
     }
     clearJump() {
-      clearTimeout(this.jumpRetry);
+      clearTimeout(this.jumpRetry!);
       this.jumpRetry = null;
       this.stopJumpScroll?.();
       this.stopJumpScroll = null;
@@ -4528,7 +5019,12 @@
       this.clearJump();
       this.navigationNotice = '';
     }
-    highlightMessage(record, generation, attempts = 40, nav = this.navigationGeneration) {
+    highlightMessage(
+      record: RCSMessageRecord,
+      generation: number,
+      attempts = 40,
+      nav = this.navigationGeneration
+    ) {
       const isCurrent = () =>
         !this.destroyed && generation === this.generation && nav === this.navigationGeneration;
       if (!isCurrent()) return;
@@ -4562,14 +5058,14 @@
       this.updateControls();
       this.renderWindow();
     }
-    async openMessage(record) {
+    async openMessage(record: RCSMessageRecord) {
       this.returnViewport = this.captureViewport();
       this.lastScrollTop = this.results.scrollTop;
       this.saveRecent();
       this.cancelJump();
       const generation = this.generation,
         nav = this.navigationGeneration;
-      this.stopJumpScroll = this.adapter.watchJumpScroll?.(record.roomId, () => {
+      this.stopJumpScroll = this.adapter.watchJumpScroll?.(record.roomId!, () => {
         this.cancelJump();
         this.updateControls();
       });
@@ -4577,12 +5073,12 @@
       this.updateControls();
       try {
         if (!globalThis.RCSData) throw Error('Native message navigation is unavailable.');
-        const task = RCSData.request(
+        const task = RCSData!.request(
           'jump',
           { roomId: record.roomId, eventId: record.id, thread: Boolean(record.thread) },
           (progress) => {
             if (this.destroyed || generation !== this.generation || nav !== this.navigationGeneration) return;
-            this.navigationNotice = progress?.label || 'Opening message…';
+            this.navigationNotice = (progress as { label?: string } | undefined)?.label || 'Opening message…';
             this.updateControls();
           }
         );
@@ -4593,7 +5089,7 @@
       } catch (error) {
         if (generation !== this.generation || this.destroyed || nav !== this.navigationGeneration) return;
         this.clearJump();
-        this.navigationNotice = error.message;
+        this.navigationNotice = (error as Error).message;
         this.updateControls();
       }
     }
@@ -4606,7 +5102,7 @@
         !globalThis.RCSDirectory ||
         (this.stoppedByUser && !force) ||
         (this.complete && !force && !reconcile) ||
-        globalThis.RCSDirectory.getStartup?.().pending
+        (globalThis.RCSDirectory as RCSDirectorySearchApi).getStartup?.().pending
       )
         return;
       this.directoryStarted = true;
@@ -4627,14 +5123,15 @@
           }
         });
       };
-      const task = RCSDirectory.load(force, (progress) => {
+      const task = (RCSDirectory as RCSDirectorySearchApi).load(force, (progress) => {
         if (generation !== this.generation || this.destroyed) return;
         if (progress?.records?.length) {
           this.senderChoicesCache = null;
           this.cacheVersion = (this.cacheVersion || 0) + 1;
         }
         for (const record of progress?.records || [])
-          if (record.id) this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
+          if (record.id)
+            this.cache.set(record.id, { ...this.cache.get(record.id), ...(record as ChatRecord) });
         scheduleProgress();
       });
       this.dataTask = task;
@@ -4644,17 +5141,20 @@
         this.senderChoicesCache = null;
         this.cacheVersion = (this.cacheVersion || 0) + 1;
         for (const record of records || [])
-          if (record.id) this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
-        this.complete = Boolean(RCSDirectory.getStartup?.().entry?.directoryComplete);
-        const owner = RCSDirectory.getOwner?.();
+          if (record.id)
+            this.cache.set(record.id, { ...this.cache.get(record.id), ...(record as ChatRecord) });
+        this.complete = Boolean(
+          (RCSDirectory as RCSDirectorySearchApi).getStartup?.().entry?.directoryComplete
+        );
+        const owner = RCSDirectory!.getOwner?.();
         if (owner) this.setOwner(owner);
       } catch (error) {
         if (generation === this.generation && !this.destroyed)
           this.notice = this.cache.size
             ? 'Saved conversations available · updates unavailable'
-            : error.message || 'Conversations unavailable';
+            : (error as Error).message || 'Conversations unavailable';
       } finally {
-        cancelAnimationFrame(this.ensureFrame);
+        cancelAnimationFrame(this.ensureFrame!);
         this.ensureFrame = 0;
         if (this.dataTask === task) {
           this.loading = false;
@@ -4665,7 +5165,7 @@
       }
     }
     cancelLoad() {
-      cancelAnimationFrame(this.ensureFrame);
+      cancelAnimationFrame(this.ensureFrame!);
       this.ensureFrame = 0;
       this.stoppedByUser = true;
       this.dataTask?.cancel();
@@ -4673,7 +5173,7 @@
       this.loading = false;
     }
     clearPreviews() {
-      clearTimeout(this.previewTimer);
+      clearTimeout(this.previewTimer!);
       this.previewTimer = null;
       this.previewTried?.clear();
       this.previewResults?.clear();
@@ -4687,9 +5187,9 @@
       this.backfillTarget = 20;
       this.failedKey = this.searchError = this.cacheError = '';
       this.cacheProgress = null;
-      cancelAnimationFrame(this.mediaFrame);
+      cancelAnimationFrame(this.mediaFrame!);
       this.mediaFrame = 0;
-      cancelAnimationFrame(this.ensureFrame);
+      cancelAnimationFrame(this.ensureFrame!);
       this.ensureFrame = 0;
       this.changedMedia?.clear();
       this.mediaView?.clear();
@@ -4703,7 +5203,7 @@
       this.countKey = '';
       this.appliedKey = '';
       this.senderPickerDismissed = false;
-      clearTimeout(this.captureTimer);
+      clearTimeout(this.captureTimer!);
       this.captureTimer = null;
       this.importing = false;
       this.cancelJump();
@@ -4752,13 +5252,13 @@
       this.cancelJump();
       this.generation++;
       this.cancelLoad();
-      clearTimeout(this.captureTimer);
+      clearTimeout(this.captureTimer!);
       clearTimeout(this.queryTimer);
-      cancelAnimationFrame(this.scrollFrame);
+      cancelAnimationFrame(this.scrollFrame!);
       this.scrollFrame = 0;
-      cancelAnimationFrame(this.mediaFrame);
+      cancelAnimationFrame(this.mediaFrame!);
       this.mediaFrame = 0;
-      cancelAnimationFrame(this.ensureFrame);
+      cancelAnimationFrame(this.ensureFrame!);
       this.ensureFrame = 0;
       this.changedMedia?.clear();
       this.savedUnsubscribe?.();
@@ -4773,11 +5273,14 @@
   }
   // Adds query tools to the existing room controller without another load loop or subscription.
   UnifiedSearch.decorateMessageControl = function (
-    control,
-    { cache = new Map(), adapter = globalThis.RCSAdapter } = {}
+    control: RoomControlTarget,
+    {
+      cache = new Map(),
+      adapter = globalThis.RCSAdapter as unknown as RCSAdapterApi
+    }: { cache?: Map<string, ChatRecord>; adapter?: RCSAdapterApi } = {}
   ) {
-    const tools = Object.create(UnifiedSearch.prototype),
-      shadow = control.host.shadowRoot;
+    const tools = Object.create(UnifiedSearch.prototype) as DecoratedRoomTools,
+      shadow = control.host.shadowRoot!;
     Object.assign(tools, {
       input: control.input,
       adapter,
@@ -4814,7 +5317,7 @@
     tools.senderChips = control.appliedFilters || make('div', 'room-applied-filters');
     tools.senderChips.classList.add('sender-chips');
     tools.senderChips.setAttribute('aria-label', 'Applied message filters');
-    tools.field = control.input.closest('.field') || control.input.parentElement;
+    tools.field = (control.input.closest('.field') || control.input.parentElement) as HTMLDivElement;
     if (control.dateChip && !control.dateChip.querySelector('.applied-filter-icon'))
       control.dateChip.prepend(appliedGlyph('calendar'));
     control.bar.after(tools.senderChips);
@@ -4826,7 +5329,7 @@
     tools.filterButton.dataset.control = 'filter';
     tools.filterButton.setAttribute('aria-haspopup', 'menu');
     tools.filterButton.setAttribute('aria-expanded', 'false');
-    tools.controlButtons = { filter: tools.filterButton, date: control.dateToggle };
+    tools.controlButtons = { filter: tools.filterButton, date: control.dateToggle! };
     tools.field.append(tools.filterButton);
     if (control.dateToggle) {
       control.dateToggle.className = 'icon room-date-toggle';
@@ -4915,7 +5418,7 @@
             choice.chat ? undefined : previews.get(choice.name) || null
           );
           row.classList.toggle('keyboard-focus', i === tools.valueIndex);
-          row.dataset.valueIndex = i;
+          row.dataset.valueIndex = i as unknown as string;
           row.style.height = (choice.chat ? tools.chatRowHeight(choice.chat) : 64) + 'px';
           return row;
         })
@@ -4923,7 +5426,7 @@
       if (!tools.valueOptions.length) control.results.append(make('div', 'empty', 'No matching people'));
       control.status.textContent = 'Choose a sender';
       if (control.count) control.count.textContent = '';
-      if (control.prev) control.prev.disabled = control.next.disabled = true;
+      if (control.prev) control.prev.disabled = control.next!.disabled = true;
       return true;
     };
     tools.sync = () => {
@@ -4940,7 +5443,7 @@
         );
       tools.cache = current ? new Map([[control.room, current]]) : new Map();
       const senders = tools.senderFilters();
-      tools.filterButton.dataset.filterCount = tools.filterCount() || '';
+      tools.filterButton.dataset.filterCount = (tools.filterCount() || '') as string;
       tools.filterButton.title = tools.filterCount()
         ? `Search filters (${tools.filterCount()} applied)`
         : 'Search filters';
@@ -4985,7 +5488,7 @@
       tools.senderChips.hidden =
         !(tools.queryState.filters.length || tools.sort !== 'newest' || tools.dates.from || tools.dates.to) ||
         control.bar.hidden;
-      const add = tools.senderChips.querySelector('.control-pill');
+      const add = tools.senderChips.querySelector<HTMLElement>('.control-pill');
       if (add) {
         add.className = 'room-add-sender';
         add.replaceChildren(svg('user'));
@@ -5011,7 +5514,7 @@
     };
     tools.onProgrammaticInput = () => {
       tools.queryPending = false;
-      if (control.inputPending) control.flushInput();
+      if (control.inputPending) control.flushInput!();
     };
     tools.onCompStart = () => {
       tools.composing = true;
@@ -5040,7 +5543,7 @@
       if (suppress) tools.closeSuggestions();
       else tools.suggest();
     };
-    control.input.addEventListener('input', tools.onInput, true);
+    control.input.addEventListener('input', tools.onInput as EventListener, true);
     tools.onKeyboard = (event) => {
       if (
         event.target === tools.input &&
@@ -5058,21 +5561,23 @@
         !tools.datePicker?.open &&
         tools.popover.hidden &&
         ['ArrowDown', 'ArrowUp'].includes(event.key) &&
-        [tools.filterButton, control.dateToggle].includes(event.target)
+        [tools.filterButton, control.dateToggle].includes(
+          event.target as HTMLButtonElement | null | undefined
+        )
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.target === control.dateToggle) {
-          control.dateToggle.click();
+          control.dateToggle!.click();
           return;
         }
         tools.showMenu('filter');
-        const choices = [...tools.popover.querySelectorAll('button:not(:disabled)')];
+        const choices = [...tools.popover.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
         (event.key === 'ArrowUp' ? choices.at(-1) : choices[0])?.focus({ preventScroll: true });
         return;
       }
       if (event.key === 'Escape' && tools.datePicker?.open) {
-        if (tools.datePicker.element?.contains(event.target)) return;
+        if (tools.datePicker.element?.contains(event.target as Node)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         tools.datePicker.close();
@@ -5094,8 +5599,8 @@
             choices.length;
           tools.renderValueChoices();
           tools.adapter.revealInScroller?.(
-            control.results.querySelector(`[data-value-index="${tools.valueIndex}"]`),
-            control.results
+            control.results!.querySelector(`[data-value-index="${tools.valueIndex}"]`),
+            control.results!
           );
         }
         return;
@@ -5156,20 +5661,20 @@
           tools.dismissFilterLayer();
           return;
         }
-        const buttons = [...tools.popover.querySelectorAll('button:not(:disabled)')],
-          index = buttons.indexOf(shadow.activeElement);
+        const buttons = [...tools.popover.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')],
+          index = buttons.indexOf(shadow.activeElement as HTMLButtonElement);
         buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus({
           preventScroll: true
         });
         return;
       }
-      if (!tools.popover.hidden && event.key === 'Enter' && tools.popover.contains(event.target)) {
+      if (!tools.popover.hidden && event.key === 'Enter' && tools.popover.contains(event.target as Node)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        event.target.closest('button')?.click();
+        (event.target as Element).closest('button')?.click();
       }
     };
-    shadow.addEventListener('keydown', tools.onKeyboard, true);
+    shadow.addEventListener('keydown', tools.onKeyboard as EventListener, true);
     tools.onOutside = (event) => {
       if (!event.composedPath().includes(control.host)) {
         tools.closeMenu();
@@ -5179,7 +5684,7 @@
     document.addEventListener('pointerdown', tools.onOutside);
     tools.menuOutsideGuard = blockOutsideMenuActivation(
       () => !tools.popover.hidden || Boolean(tools.datePicker?.open),
-      (path) => path.includes(tools.popover) || path.includes(tools.datePicker?.element),
+      (path) => path.includes(tools.popover) || path.includes(tools.datePicker?.element!),
       () => {
         tools.closeMenu();
         if (!tools.suggestions.hidden) tools.dismissSuggestions();
@@ -5199,8 +5704,8 @@
       control.input.removeEventListener('compositionstart', tools.onCompStart);
       control.input.removeEventListener('compositionend', tools.onCompEnd);
       control.input.removeEventListener('paste', tools.onPaste);
-      control.input.removeEventListener('input', tools.onInput, true);
-      shadow.removeEventListener('keydown', tools.onKeyboard, true);
+      control.input.removeEventListener('input', tools.onInput as EventListener, true);
+      shadow.removeEventListener('keydown', tools.onKeyboard as EventListener, true);
       document.removeEventListener('pointerdown', tools.onOutside);
       control.dateToggle?.removeEventListener('click', tools.onDate, true);
       tools.closeSuggestions();
@@ -5216,5 +5721,5 @@
   };
   UnifiedSearch.createRefreshButton = refreshButton;
   UnifiedSearch.createLoadingSkeleton = loadingSkeleton;
-  globalThis.RCSUnifiedSearch = UnifiedSearch;
+  globalThis.RCSUnifiedSearch = UnifiedSearch as unknown as RCSUnifiedSearchConstructor;
 })();
