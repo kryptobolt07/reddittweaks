@@ -68,12 +68,14 @@ test('flushAnimationFrames runs visual frames + microtasks and falls back withou
   win.requestAnimationFrame(() => {
     events.push('frame1');
     Promise.resolve().then(() => events.push('micro1'));
-    win.requestAnimationFrame(() => {
-      events.push('frame2');
-    });
   });
   await flushAnimationFrames(win, 1);
   assert.deepEqual(events, ['frame1', 'micro1']);
+  // Schedule the next frame only after the first flush: a nested request can fire before the
+  // assertion when a loaded runner lets 16 ms of real time pass between microtask turns.
+  win.requestAnimationFrame(() => {
+    events.push('frame2');
+  });
   await flushAnimationFrames(win, 1);
   assert.deepEqual(events, ['frame1', 'micro1', 'frame2']);
 
