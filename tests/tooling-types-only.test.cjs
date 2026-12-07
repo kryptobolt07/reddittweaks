@@ -1,0 +1,42 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const loadChecker = () => import('../scripts/check-types-only.mjs');
+
+test('check-types-only accepts type syntax and rejects runtime changes', async () => {
+  const { checkTypesOnly } = await loadChecker();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-types-only-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  const write = (file, text) => fs.writeFileSync(path.join(root, file), text);
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    fs.mkdirSync(path.join(root, 'src'));
+    write('src/a.ts', 'export function f(a, b) {\n  return a.x + b;\n}\n');
+    write('src/b.ts', 'export const g = (el) => el.dataset.v;\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    write(
+      'src/a.ts',
+      'interface X {\n  x: number;\n}\nexport function f(a: X, b: number): number {\n  // why\n  return (a as X).x + b!;\n}\n'
+    );
+    write('src/types.ts', 'export interface T {\n  a: string;\n}\nexport type U = T[];\n');
+    assert.deepEqual((await checkTypesOnly('HEAD', ['src'], root)).problems, []);
+
+    write('src/b.ts', 'export const g = (el: HTMLElement) => el.dataset.w;\n');
+    write('src/extra.ts', 'export const extra = 1;\n');
+    const { problems } = await checkTypesOnly('HEAD', ['src'], root);
+    assert.ok(problems.some((problem) => /src\/b\.ts: runtime code changed/.test(problem)));
+    assert.ok(problems.some((problem) => /src\/extra\.ts: new file has runtime code/.test(problem)));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -13,6 +13,7 @@
     "test:quiet": "node --test --test-reporter=dot tests/*.test.cjs",
     "check": "node scripts/check-repo-health.mjs",
     "check:split": "node scripts/check-split-equivalence.mjs",
+    "check:types-only": "node scripts/check-types-only.mjs",
     "sync": "npm run package && npm run package:firefox",
     "preview": "python3 scripts/preview-server.py 8765",
     "package": "npm run build && python3 scripts/package.py",

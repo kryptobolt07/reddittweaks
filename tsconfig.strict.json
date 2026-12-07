@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "src/core/install-methods.ts",
+    "src/posts/post-discovery.ts",
+    "src/posts/discovery/*.ts",
+    "src/posts/post-page-bridge.ts",
+    "src/posts/page-bridge/*.ts",
+    "src/media/video-control.ts",
+    "src/media/video/*.ts",
+    "src/visual-search/visual-search.ts",
+    "src/visual-search/controller/*.ts",
+    "src/feeds/live-subreddit-filters.ts",
+    "src/feeds/live-filters/*.ts"
+  ]
+}
