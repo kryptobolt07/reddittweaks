@@ -1,6 +1,10 @@
 import type { Discovery } from './controller';
 import { FEED_TRIGGER, MENU_LABEL } from './constants';
 import { make, pageMain } from './dom-helpers';
+import type { DropdownHost } from './types';
+
+type E = Element;
+type H = HTMLElement;
 
 export const phoneSheetMethods = {
   phoneLayout(this: Discovery) {
@@ -9,7 +13,7 @@ export const phoneSheetMethods = {
 
   // Below 768 px (Reddit's phone layout) the Sort & filter popup is a bottom sheet over a dimmed backdrop, like the
   // filter sheets profile search opens. The backdrop sits beside the popup (same stacking context) and closes it.
-  syncFeedSheet(this: Discovery, dropdown?) {
+  syncFeedSheet(this: Discovery, dropdown?: DropdownHost | null) {
     if (!dropdown) return;
     dropdown.toggleAttribute('data-rt-feed-sheet', !this.isSearch());
     if (this.feedSheetDropdown !== dropdown) {
@@ -44,10 +48,10 @@ export const phoneSheetMethods = {
     scrim.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if ('open' in dropdown) dropdown.open = false;
-      dropdown.removeAttribute('open');
+      if ('open' in dropdown!) dropdown!.open = false;
+      dropdown!.removeAttribute('open');
     });
-    (dropdown.shadowRoot || document.body).append(scrim);
+    (dropdown!.shadowRoot || document.body).append(scrim);
   },
 
   // The phone sheet follows the same live menus as the desktop control. Navigation stays inside the sheet.
@@ -61,12 +65,12 @@ export const phoneSheetMethods = {
     );
   },
 
-  hookPhoneSheet(this: Discovery, dropdown?) {
+  hookPhoneSheet(this: Discovery, dropdown?: DropdownHost | null) {
     if (!dropdown || dropdown.rtPhoneSheetHook) return;
-    const handler = (event?) => {
-      const button = event.target?.closest?.(FEED_TRIGGER);
+    const handler = (event: Event) => {
+      const button = (event.target as E)?.closest?.(FEED_TRIGGER);
       if (!button || !this.phoneSheetOn() || this.activityDropdown !== dropdown) return;
-      if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+      if (event.type === 'keydown' && !['Enter', ' '].includes((event as KeyboardEvent).key)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === 'pointerdown') return;
@@ -76,26 +80,26 @@ export const phoneSheetMethods = {
     for (const type of ['pointerdown', 'click', 'keydown']) dropdown.addEventListener(type, handler, true);
   },
 
-  openPhoneSheet(this: Discovery, dropdown?, button?) {
+  openPhoneSheet(this: Discovery, dropdown: DropdownHost, button?: Element | null) {
     if ('open' in dropdown) dropdown.open = false;
     dropdown.removeAttribute('open');
-    globalThis.RTFeedSheet.open({
+    globalThis.RTFeedSheet!.open({
       title: MENU_LABEL,
       returnFocus: button,
-      build: (body?, ui?) => this.buildPhoneSheet(ui)
+      build: (body, ui) => this.buildPhoneSheet(ui)
     });
   },
 
-  buildPhoneSheet(this: Discovery, ui?) {
+  buildPhoneSheet(this: Discovery, ui: RTFeedSheetUi) {
     if (!this.activityMain?.isConnected) {
       ui.close();
       return;
     }
     const f = globalThis.RTFeedFilters,
       m = this.rtMenu,
-      content = this.activityMain.parentElement;
-    (f as any)?.appliedRow?.(ui, this.rtChips);
-    const label = (el?) =>
+      content = this.activityMain.parentElement!;
+    f?.appliedRow?.(ui, this.rtChips);
+    const label = (el?: Element | null) =>
       (
         el?.getAttribute('aria-label') ||
         el?.querySelector('.rt-menu-caption')?.textContent ||
@@ -104,16 +108,21 @@ export const phoneSheetMethods = {
       )
         .replace(/\s+/g, ' ')
         .trim();
-    const picked = (el?) =>
+    const picked = (el: Element) =>
       el.matches('[aria-checked="true"],[aria-current="true"],[aria-current="page"]') ||
       Boolean(el.querySelector('[icon-name="checkmark"],[data-rt-check]'));
-    const icon = (el?) =>
+    const icon = (el?: Element | null) =>
       el?.querySelector('.rt-menu-lead,svg[icon-name]:not([icon-name="checkmark"])')?.cloneNode(true);
-    const current = (el?) => el?.querySelector('[data-rt-menu-value]')?.textContent?.trim();
-    const visible = (el?) => !el.hidden && el.dataset.rtSearchSortHidden === undefined;
-    const linkOrClick = (el?) =>
-      el.hasAttribute('href') ? { href: el.getAttribute('href') } : { onSelect: () => el.click() };
-    const group = (title?, source?, subtitle?, build?) => {
+    const current = (el?: Element | null) => el?.querySelector('[data-rt-menu-value]')?.textContent?.trim();
+    const visible = (el: H) => !el.hidden && el.dataset.rtSearchSortHidden === undefined;
+    const linkOrClick = (el: H) =>
+      el.hasAttribute('href') ? { href: el.getAttribute('href')! } : { onSelect: () => el.click() };
+    const group = (
+      title: string,
+      source: Element | null | undefined,
+      subtitle: string,
+      build: (body: HTMLElement, ui: RTFeedSheetUi) => void
+    ) => {
       ui.row({
         label: title,
         icon: icon(source),
@@ -123,7 +132,7 @@ export const phoneSheetMethods = {
         onSelect: () => ui.push({ title, build })
       });
     };
-    const options = (page?, items?) => {
+    const options = (page: RTFeedSheetUi, items: H[]) => {
       for (const item of items.filter(visible))
         page.row({ label: label(item), icon: icon(item), selected: picked(item), ...linkOrClick(item) });
     };
@@ -133,7 +142,7 @@ export const phoneSheetMethods = {
     const old = m?.old,
       oldSelected = Boolean(old && picked(old));
     const times = [
-      ...(content.querySelector('.submenu-container')?.querySelectorAll('rpl-menu-item[href]') || [])
+      ...(content.querySelector('.submenu-container')?.querySelectorAll<H>('rpl-menu-item[href]') || [])
     ];
     const selectedRange = times.find(picked);
     const range = label(selectedRange),
@@ -158,7 +167,7 @@ export const phoneSheetMethods = {
                 onSelect: () =>
                   page.push({
                     title: 'Time range',
-                    build: (_timeBody?, timePage?) => options(timePage, times)
+                    build: (_timeBody, timePage) => options(timePage, times)
                   })
               });
             } else page.row({ label: name, icon: glyph, selected, ...linkOrClick(item) });
@@ -178,7 +187,7 @@ export const phoneSheetMethods = {
         options(page, view.items)
       );
 
-    const activity = [...(this.activityMenu?.querySelectorAll('[data-rt-activity-filter]') || [])];
+    const activity = [...(this.activityMenu?.querySelectorAll<H>('[data-rt-activity-filter]') || [])];
     const activityRow = this.activityMain.querySelector('[data-rt-activity-value]')?.closest('rpl-menu-item');
     if (activity.length)
       group(
@@ -188,19 +197,19 @@ export const phoneSheetMethods = {
         (_body, page) => options(page, activity)
       );
     if (m?.date?.size)
-      group('Date', m.groups.date.el, current(m.groups.date.el) || 'Any time', (_body, page) =>
+      group('Date', m.groups.date!.el, current(m.groups.date!.el) || 'Any time', (_body, page) =>
         options(page, [...m.date.values()])
       );
     if (m?.typeList)
-      group('Post type', m.groups.type.el, current(m.groups.type.el) || 'All types', (_body, page) => {
-        globalThis.RTFeedSheet.postTypeRows(page, {
+      group('Post type', m.groups.type!.el, current(m.groups.type!.el) || 'All types', (_body, page) => {
+        globalThis.RTFeedSheet!.postTypeRows(page, {
           selected: this.rtFilters?.types || [],
           onClear: () => this.rtMenu?.all?.click(),
-          onToggle: (type?) => this.rtMenu?.types.get(type)?.click()
+          onToggle: (type) => this.rtMenu?.types.get(type)?.click()
         });
       });
     if (m?.sub?.panel)
-      group('Community', m.groups.sub.el, current(m.groups.sub.el) || 'All', (_body, page) => {
+      group('Community', m.groups.sub!.el, current(m.groups.sub!.el) || 'All', (_body, page) => {
         const panel = this.rtMenu?.sub?.panel;
         if (!panel) return;
         const home = panel.el.parentElement,
@@ -211,7 +220,7 @@ export const phoneSheetMethods = {
           if (home?.isConnected) home.insertBefore(panel.el, next?.parentNode === home ? next : null);
         });
       });
-    const refresh = this.activityMenu?.querySelector('[data-rt-ui="activity-refresh"]');
+    const refresh = this.activityMenu?.querySelector<H>('[data-rt-ui="activity-refresh"]');
     if (refresh) {
       ui.divider();
       ui.row({ label: label(refresh), icon: icon(refresh), onSelect: () => refresh.click() });
@@ -226,13 +235,13 @@ export const phoneSheetMethods = {
       f = globalThis.RTFeedFilters;
     if (!L || !f || !this.context?.section || !this.host?.isConnected) return;
     const c = (this.sectionFilters ||= new L.Controls({
-      read: () => this.rtFilters || (f as any).empty(),
-      apply: (next?) => this.setFilters(next),
+      read: () => this.rtFilters || f.empty(),
+      apply: (next) => this.setFilters(next),
       communities: () => this.subredditCounts(),
       dateLabel: 'Filter your list by date'
     }));
     if (this.rtChips !== c.chips) {
-      if (this.rtChips) (globalThis as any).RTFeedFilters?.releaseRail?.(this.rtChips);
+      if (this.rtChips) globalThis.RTFeedFilters?.releaseRail?.(this.rtChips);
       this.rtChips?.remove();
       this.rtChips = c.chips;
     }
@@ -248,7 +257,7 @@ export const phoneSheetMethods = {
     L.carryParams(main, this.rtFilters);
   },
 
-  syncListFilters(this: Discovery, feed?) {
+  syncListFilters(this: Discovery, feed?: HTMLElement | null) {
     const L = globalThis.RTListFilters;
     if (!L) return;
     if (this.dead || !this.settings.postDiscovery || this.settingsPending || this.settingsError) {

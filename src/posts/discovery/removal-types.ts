@@ -152,7 +152,7 @@ export interface WalkRecord {
 
 export interface LocalCommunity {
   key: string;
-  count?: number;
+  count: number;
   name?: string;
 }
 

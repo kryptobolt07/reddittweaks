@@ -159,6 +159,7 @@ export interface ReadResponse {
   scanned?: number;
   normalized?: boolean;
   searchedBackTo?: number | string | null;
+  serverFiltered?: boolean;
   mode?: string;
   transport?: string;
   via?: string;
@@ -269,7 +270,7 @@ export interface MenuRow extends HTMLElement {
 export interface NativeMenuGroup {
   header: HTMLElement | null;
   items: MenuRow[];
-  headerHidden?: boolean;
+  headerHidden?: HTMLElement['hidden'];
   rtIconRestores?: (() => void)[];
 }
 
@@ -277,6 +278,30 @@ export interface MenuGroup extends NativeMenuGroup {
   anchor: Comment;
   row: MenuRow;
   sub: SubmenuRow;
+}
+export interface InlineFilterButton extends HTMLButtonElement {
+  rtText?: HTMLSpanElement;
+  rtMenuRow?: MenuRow;
+}
+export interface DropdownHost extends HTMLElement {
+  open?: boolean;
+  rtPhoneSheetHook?: (event: Event) => void;
+  rtSortHooked?: boolean;
+}
+export interface FilterMenuBuilder {
+  row: (label: string, icon: string | Node | null, tail?: string) => MenuRow;
+  activate: (el: HTMLElement, fn: (event: Event) => void) => void;
+  submenu: (key?: string) => SubmenuRow;
+  entry: (
+    label: string,
+    icon: string | Node | null,
+    sub: SubmenuRow,
+    options?: { back?: boolean }
+  ) => MenuRow;
+  open: (target: SubmenuRow | null, focus?: HTMLElement | null) => void;
+  content: HTMLElement;
+  menu: HTMLElement;
+  dropdown: HTMLElement;
 }
 export interface HeaderFilterCard {
   card: HTMLElement;

@@ -9,16 +9,19 @@ import type {
   Context,
   DatePickerHost,
   DiscoveryPost,
+  DropdownHost,
   EntryFacts,
   FeedFilterState,
   FeedPredicate,
   FeedViewport,
   FilterMenu,
   HeaderFilterCard,
+  InlineFilterButton,
   InlineMenu,
   ListFiltersController,
   ListState,
   ListTab,
+  MenuRow,
   MountIdentity,
   NativeBatch,
   NativeDecoration,
@@ -391,14 +394,14 @@ export class Discovery {
   declare activityEmpty: HTMLElement | null;
   declare listEmpty: HTMLElement | null;
   declare searchEmpty: HTMLElement | null;
-  declare commentSort: { node: HTMLElement; hidden: boolean } | null;
+  declare commentSort: { node: HTMLElement; hidden: HTMLElement['hidden'] } | null;
   declare controlsTarget: HTMLElement | null;
   declare activityFilter: string;
   declare activityArchiveAttempted: boolean;
   declare activityMain: HTMLElement | null;
   declare activityDropdown: HTMLElement | null;
   declare activityMenu: HTMLElement | null;
-  declare activityMenuRows: HTMLElement[];
+  declare activityMenuRows: MenuRow[];
   declare activityMenuObserver: MutationObserver | null;
   declare activityOpen: boolean;
   declare activityKeydown: (event: KeyboardEvent) => void;
@@ -408,12 +411,12 @@ export class Discovery {
   declare lastSubmenuRow: HTMLElement | undefined;
   declare resumeSubmenu: { key: string | undefined; at: number } | null;
   declare menuGroups: MenuGroup[];
-  declare feedSheetDropdown: HTMLElement | null;
+  declare feedSheetDropdown: DropdownHost | null;
   declare feedSheetObserver: MutationObserver | null;
   declare feedSheetScrim: HTMLElement | null;
   declare inlineMenu: InlineMenu | null;
   declare searchInlineBar: HTMLElement | null;
-  declare searchInlineButtons: Map<string, HTMLElement> | null;
+  declare searchInlineButtons: Map<string, InlineFilterButton> | null;
   declare searchInlineSheet: boolean;
 
   // Search view and the list tabs.

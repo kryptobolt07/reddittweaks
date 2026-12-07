@@ -478,7 +478,7 @@ declare var RTArchiveQuery:
         after?: number | null;
         before?: number | null;
         sort?: string;
-        cursor?: string | null;
+        cursor?: string | number | null;
         postTypes?: string[];
         flair?: string;
         over18?: boolean;
