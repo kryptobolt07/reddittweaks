@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "111",
   "name": "Reddit Tweaks",
-  "version": "0.73.0",
+  "version": "0.73.1",
   "description": "Better feeds, media playback, account switching, downloads, raffles, chat search and profile archives for Reddit.",
   "content_scripts": [
     {
@@ -86,7 +86,7 @@
   "background": {
     "service_worker": "background.js"
   },
-  "version_name": "0.73.0 preview",
+  "version_name": "0.73.1 preview",
   "optional_host_permissions": [
     "https://i.redd.it/*",
     "https://preview.redd.it/*",

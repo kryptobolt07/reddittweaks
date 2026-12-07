@@ -1,3 +1,9 @@
+# 0.73.1 preview
+
+- **TypeScript migration completed.** All remaining source files — chat content controller, chat page bridge, removal checker and monitor, redaction dialog, and feed filter controls — are now strict TypeScript modules. Every `src/` file is covered; no loose JS or non-strict TS files remain.
+- **Module splits.** The chat content controller, page bridge, removal broker and store, and redaction flow each split into focused domain modules. Plans archived on completion.
+- **Patch increment.** No user-facing behaviour changes. Builds, checks, and 3,017 tests all pass.
+
 # 0.73.0 preview
 
 **TypeScript Overhaul**
