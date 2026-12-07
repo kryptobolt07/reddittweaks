@@ -1,0 +1,11 @@
+{
+  "base": "8ebb661",
+  "original": "src/posts/thread-restore.ts",
+  "entry": "src/posts/thread-restore.ts",
+  "files": [
+    "src/posts/thread-restore/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}

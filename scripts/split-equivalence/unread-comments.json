@@ -1,0 +1,18 @@
+{
+  "base": "8cda077",
+  "original": "src/posts/unread-comments.ts",
+  "entry": "src/posts/unread-comments.ts",
+  "files": [
+    "src/posts/unread-comments/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "allow": [
+    {
+      "kind": "variable",
+      "name": "SHADOW_STYLE_CSS",
+      "reason": "Replaced [].join('') with string concatenation so constants.ts has no load-time call expressions."
+    }
+  ]
+}
