@@ -14,10 +14,13 @@ import { flagged, isYouTubeSource } from '../embed-protocol';
 import { BLURRED, EMBED_UI, HOVER_MS, LEAVE_MS } from './constants';
 import { postId } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, EmbedPreview, EventPath, Frame, HoverEvent, Layout } from './types';
+
+type El = Element;
 
 export const embedMethods = {
   releaseParkedEmbeds(this: Videos) {
-    for (const embed of this.doc.querySelectorAll(ANY_EMBED)) {
+    for (const embed of this.doc.querySelectorAll<HTMLElement>(ANY_EMBED)) {
       this.uncover(embed);
       this.dropShield(embed);
       const frame = controlFrame(embed);
@@ -36,15 +39,15 @@ export const embedMethods = {
     }
   },
   // Iframes Reddit adds inside an embed (when it comes near the screen) are caught before they load, unless chosen.
-  watchEmbed(this: Videos, embed?) {
+  watchEmbed(this: Videos, embed: Embed) {
     if (!embed.shadowRoot || this.watchedEmbeds.has(embed)) return;
     const root = embed.shadowRoot;
     const observer = new this.win.MutationObserver((records) => {
       if (
         records.every(
           (record) =>
-            record.target.closest?.(EMBED_UI) ||
-            [...record.addedNodes, ...record.removedNodes].every((node) => node.matches?.(EMBED_UI))
+            (record.target as El).closest?.(EMBED_UI) ||
+            [...record.addedNodes, ...record.removedNodes].every((node) => (node as El).matches?.(EMBED_UI))
         )
       )
         return;
@@ -69,7 +72,7 @@ export const embedMethods = {
     observer.observe(embed.shadowRoot, { childList: true, subtree: true });
     this.watchedEmbeds.set(embed, observer);
   },
-  unpark(this: Videos, embed?, frame?, src?, layout?) {
+  unpark(this: Videos, embed: Embed, frame: Frame, src?: string, layout?: Layout | null) {
     if (!frame.dataset.rtParked) return false;
     const original = frame.dataset.rtSrc || '';
     delete frame.dataset.rtParked;
@@ -86,7 +89,7 @@ export const embedMethods = {
     frame.setAttribute('src', src || original);
     return true;
   },
-  measureEmbed(this: Videos, embed?) {
+  measureEmbed(this: Videos, embed: Embed) {
     const lite = youTubeLite(embed);
     return {
       box: embed.getBoundingClientRect(),
@@ -94,11 +97,15 @@ export const embedMethods = {
       litePosition: lite ? this.win.getComputedStyle(lite).position : null
     };
   },
-  outsideViewport(this: Videos, node?, box = node.getBoundingClientRect()) {
+  outsideViewport(
+    this: Videos,
+    node: HTMLElement,
+    box: Pick<DOMRect, 'top' | 'bottom' | 'height'> = node.getBoundingClientRect()
+  ) {
     const { top, bottom, height } = box;
     return height > 0 && (top >= this.win.innerHeight || (bottom ?? top + height) <= 0);
   },
-  syncIdleEmbed(this: Videos, embed?, layout?) {
+  syncIdleEmbed(this: Videos, embed: Embed, layout?: Layout | null) {
     if (this.embedPending?.source === embed || this.menuHeldPosts?.has(embed.closest('shreddit-post')))
       return;
     const frame = controlFrame(embed);
@@ -139,9 +146,9 @@ export const embedMethods = {
     } else if (this.startMode('embed') === 'preview') this.ensureShield(embed, layout);
   },
   // Keep raw On Play and flag-driven players behind their covers until chosen.
-  parkIdle(this: Videos, embeds?) {
+  parkIdle(this: Videos, embeds: Iterable<Embed>) {
     // Measure the affected embeds before parking or covering any of them.
-    const list = [];
+    const list: [Embed, Layout][] = [];
     for (const embed of embeds) {
       if (!this.feedEmbed(embed) || embed.dataset.rtEmbedUsed === '1' || this.ePreview?.embed === embed)
         continue;
@@ -150,7 +157,7 @@ export const embedMethods = {
     for (const [embed, layout] of list) if (embed.isConnected) this.syncIdleEmbed(embed, layout);
   },
   // A feed card's embed whose player Reddit has not inserted yet still names it in its markup (embed-html, Embedly).
-  stillWanted(this: Videos, embed?) {
+  stillWanted(this: Videos, embed: Embed) {
     const card = embed?.closest?.('shreddit-post');
     return Boolean(
       card?.id &&
@@ -158,18 +165,24 @@ export const embedMethods = {
         (this.feedEmbed(embed) || embedAddress(embed))
     );
   },
-  feedEmbed(this: Videos, embed?) {
+  feedEmbed(this: Videos, embed?: Embed | null) {
     const card = embed?.closest?.('shreddit-post');
     return Boolean(
       card?.id &&
-        !embed.closest(BLURRED) &&
-        embed.matches(ANY_EMBED) &&
-        (embed.matches(EMBED) || rawFrame(embed) || vimeoLite(embed)) &&
+        !embed!.closest(BLURRED) &&
+        embed!.matches(ANY_EMBED) &&
+        (embed!.matches(EMBED) || rawFrame(embed) || vimeoLite(embed)) &&
         postId(this.win.location.pathname) !== card.id.replace(/^t3_/, '')
     );
   },
   // Desktop hover over a feed YouTube embed, with the same card grace as a video. Returns true when it handled the event.
-  embedHover(this: Videos, event?, path?, to?, within?) {
+  embedHover(
+    this: Videos,
+    event: HoverEvent,
+    path: EventPath,
+    to: Node | null,
+    within: (node: Node | null, root: Node) => boolean
+  ) {
     const current = this.ePreview,
       embed = path.find((node) => node.matches?.(ANY_EMBED));
     if (event.type === 'pointerout') {
@@ -200,11 +213,11 @@ export const embedMethods = {
       return true;
     if (this.menuHeldPosts?.has(embed.closest('shreddit-post'))) return true;
     this.stopHover();
-    const preview: any = (this.ePreview = { embed, card: embed.closest('shreddit-post') });
+    const preview: EmbedPreview = (this.ePreview = { embed, card: embed.closest<Embed>('shreddit-post')! });
     preview.timer = this.win.setTimeout(() => this.startEmbed(preview), HOVER_MS);
     return true;
   },
-  startEmbed(this: Videos, preview?) {
+  startEmbed(this: Videos, preview: EmbedPreview) {
     const { embed } = preview;
     if (this.ePreview !== preview) return;
     if (this.doc.hidden || !embed.isConnected || this.outsideViewport(embed)) {
@@ -224,7 +237,7 @@ export const embedMethods = {
             this.originGranted(origin)
           )
       );
-      const syncYtFrame = (frame) => {
+      const syncYtFrame = (frame: Frame | null) => {
         const st = frame && this.frames.get(frame);
         if (st) {
           st.restoringUntil = 0;
@@ -234,8 +247,8 @@ export const embedMethods = {
         }
         if (st?.direct) {
           preview.ytFrame = frame;
-          if (ytDirect) this.postDirect(frame, 'preview', { on: true });
-          this.postDirect(frame, 'play');
+          if (ytDirect) this.postDirect(frame!, 'preview', { on: true });
+          this.postDirect(frame!, 'play');
         }
       };
       const ytFrame = youTubeFrame(embed);
@@ -369,10 +382,10 @@ export const embedMethods = {
         this.useEmbed(preview, false);
       }
     });
-    host.append(layer);
+    host!.append(layer);
     this.dropShield(embed);
   },
-  labelEmbedSound(this: Videos, preview?) {
+  labelEmbedSound(this: Videos, preview: EmbedPreview) {
     if (!preview.sound) return;
     const label =
       preview.frame?.kind === 'flags' && !this.held(this.frameState(preview.frame.frame))
@@ -381,7 +394,7 @@ export const embedMethods = {
     preview.sound.setAttribute('aria-label', label);
     preview.sound.title = label;
   },
-  retryEmbedPreview(this: Videos, preview?) {
+  retryEmbedPreview(this: Videos, preview: EmbedPreview) {
     if (preview.playing) return;
     if (!preview.frame) {
       const ytFrame = youTubeFrame(preview.embed),
@@ -394,8 +407,8 @@ export const embedMethods = {
       }
       if (ytState?.direct) {
         preview.ytFrame = ytFrame;
-        if (preview.ytDirect) this.postDirect(ytFrame, 'preview', { on: true });
-        this.postDirect(ytFrame, 'play');
+        if (preview.ytDirect) this.postDirect(ytFrame!, 'preview', { on: true });
+        this.postDirect(ytFrame!, 'play');
       }
       this.markPreviewLevel(preview.embed);
       preview.embed.dispatchEvent(
@@ -418,7 +431,7 @@ export const embedMethods = {
       this.command(frame, 'play');
     }
   },
-  useEmbed(this: Videos, preview?, sound?) {
+  useEmbed(this: Videos, preview: EmbedPreview, sound?: boolean) {
     if (this.ePreview !== preview) return;
     const wantSound = sound || this.clickAudio === 'unmute';
     if (!sound && this.clickAction === 'open' && this.openPost(preview.embed)) {
@@ -429,7 +442,7 @@ export const embedMethods = {
     if (!sound && this.clickAction === 'fullscreen') this.enterEmbedFullscreen(preview.embed);
   },
   // The preview becomes the user's: the layer goes, it keeps playing, with sound when chosen.
-  promoteEmbed(this: Videos, preview?, sound?, reload?, viewer = false) {
+  promoteEmbed(this: Videos, preview: EmbedPreview, sound?: boolean, reload?: boolean, viewer = false) {
     if (this.ePreview !== preview) return;
     this.ePreview = null;
     this.win.clearTimeout(preview.timer);
@@ -455,23 +468,23 @@ export const embedMethods = {
     if (sound) this.embedSound(preview.embed);
     else preview.embed.dispatchEvent(new this.win.Event('rt-embed-use-muted', { bubbles: true }));
   },
-  frameSound(this: Videos, { frame, src }, reload = true) {
+  frameSound(this: Videos, { frame, src }: { frame: Frame; src: string }, reload = true) {
     const state = this.frameState(frame);
     if (reload && state.kind === 'playerjs' && !state.readySeen) state.pendingStart = { src, sound: true };
     this.soundOn(frame);
     this.command(frame, 'play');
   },
   // Sound for the viewer: at the remembered volume.
-  soundOn(this: Videos, frame?) {
+  soundOn(this: Videos, frame: Frame) {
     this.wantsSound();
     this.command(frame, 'unmute');
     this.rememberedFrameVolume(frame);
   },
-  restoreHost(this: Videos, preview?) {
+  restoreHost(this: Videos, preview: EmbedPreview) {
     if (preview.frame) preview.embed.style.position = preview.frame.position || '';
   },
   // The preview's click layer goes, or a frame driven from inside stops reporting taps.
-  dropLayer(this: Videos, preview?) {
+  dropLayer(this: Videos, preview: EmbedPreview) {
     preview.layer?.remove();
     preview.layer = null;
     delete preview.embed.dataset.rtEmbedPreview;

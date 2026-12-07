@@ -11,6 +11,7 @@ import {
 } from './constants';
 import { closedThread, commentOf, feedPlayer, mediaKind, postId } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, EventPath, FrameState, Player, VideoEl } from './types';
 
 export const scanMethods = {
   schedule(this: Videos) {
@@ -20,24 +21,24 @@ export const scanMethods = {
       this.scan();
     }, 200);
   },
-  handleMutations(this: Videos, records?) {
+  handleMutations(this: Videos, records: MutationRecord[]) {
     if (this.dead || !this.active) return;
-    const media = new Set<any>();
+    const media = new Set<HTMLElement>();
     let collapsed = false;
     for (const record of records) {
-      const target = record.target;
+      const target = record.target as HTMLElement;
       if (target.closest?.(EMBED_UI)) continue;
       if (record.attributeName === 'collapsed' && target.matches(COMMENT)) collapsed = true;
       if (record.attributeName === 'blurred') {
-        for (const node of target.querySelectorAll(DISCOVERY_NODES)) media.add(node);
+        for (const node of target.querySelectorAll<HTMLElement>(DISCOVERY_NODES)) media.add(node);
         continue;
       }
-      for (const node of [...record.addedNodes, ...record.removedNodes]) {
+      for (const node of [...record.addedNodes, ...record.removedNodes] as HTMLElement[]) {
         if (node.nodeType !== 1 || node.matches(EMBED_UI)) continue;
-        const parent = target.closest?.(DISCOVERY_NODES);
+        const parent = target.closest?.<HTMLElement>(DISCOVERY_NODES);
         if (parent) media.add(parent);
         if (node.matches(DISCOVERY_NODES)) media.add(node);
-        for (const descendant of node.querySelectorAll(DISCOVERY_NODES)) media.add(descendant);
+        for (const descendant of node.querySelectorAll<HTMLElement>(DISCOVERY_NODES)) media.add(descendant);
       }
     }
     if (collapsed) this.syncCommentVisibility();
@@ -54,7 +55,7 @@ export const scanMethods = {
     }
     this.scanMedia(connected, embeds);
   },
-  forgetMedia(this: Videos, node?) {
+  forgetMedia(this: Videos, node: HTMLElement) {
     this.posterNodes.delete(node);
     this.stopDeferringPoster(node);
     this.manageViewport(node, false);
@@ -108,12 +109,12 @@ export const scanMethods = {
         this.io?.unobserve(embed);
         this.manageViewport(embed, false);
       }
-    this.scanMedia(this.doc.querySelectorAll(MEDIA_NODES), this.doc.querySelectorAll(ANY_EMBED));
+    this.scanMedia(this.doc.querySelectorAll(MEDIA_NODES), this.doc.querySelectorAll<HTMLElement>(ANY_EMBED));
   },
-  scanMedia(this: Videos, players?, embeds?) {
+  scanMedia(this: Videos, players: Iterable<Player>, embeds: Iterable<Embed>) {
     const embedOverride = this.startMode('embed') !== 'default';
     const manageDetail = this.scrollAway !== 'default';
-    const attachedNow = new Set();
+    const attachedNow = new Set<Player>();
     for (const player of players) {
       const had = this.players.has(player);
       this.attach(player);
@@ -153,7 +154,7 @@ export const scanMethods = {
     this.applyDirect();
     this.applyDirectEmbed();
   },
-  trackDetailEmbed(this: Videos, embed?, state?) {
+  trackDetailEmbed(this: Videos, embed: Embed, state?: FrameState | null) {
     if (this.scrollAway === 'default') return;
     if (!this.detailEmbeds.has(embed)) {
       this.detailEmbeds.add(embed);
@@ -168,7 +169,7 @@ export const scanMethods = {
       embed.matches(EMBED) || Boolean(state && (state.direct || state.kind !== 'flags'))
     );
   },
-  attach(this: Videos, player?) {
+  attach(this: Videos, player: Player) {
     const direct = player.matches('video'),
       root = direct ? player : player.shadowRoot;
     if (this.players.has(player) || !root) return;
@@ -202,8 +203,12 @@ export const scanMethods = {
       'pause',
       (event) => {
         if (!this.active || this.dead) return;
-        if (event.target.paused) this.continued.delete(event.target);
-        if (this.direct?.phase === 'trial' && this.direct.video === event.target && !this.userStarted(player))
+        if ((event.target as VideoEl).paused) this.continued.delete(event.target as VideoEl);
+        if (
+          this.direct?.phase === 'trial' &&
+          this.direct.video === (event.target as VideoEl) &&
+          !this.userStarted(player)
+        )
           this.directFallback(this.direct);
       },
       true
@@ -214,18 +219,22 @@ export const scanMethods = {
       (event) => {
         if (!this.active || this.dead) return;
         const preview = this.previews.get(player);
-        if (preview?.active && preview.video === event.target && !event.target.muted) {
-          event.target.muted = true;
+        if (
+          preview?.active &&
+          preview.video === (event.target as VideoEl) &&
+          !(event.target as VideoEl).muted
+        ) {
+          (event.target as VideoEl).muted = true;
           return;
         }
-        if (this.directKeepsMuted(player, event.target)) return;
+        if (this.directKeepsMuted(player, event.target as VideoEl)) return;
         if (
           this.volumeMemory &&
           mediaKind(player) !== 'gif' &&
-          !this.fading.has(event.target) &&
-          (this.started.has(event.target) || this.userStarted(player))
+          !this.fading.has(event.target as VideoEl) &&
+          (this.started.has(event.target as VideoEl) || this.userStarted(player))
         ) {
-          this.recordVolume(event.target);
+          this.recordVolume(event.target as VideoEl);
         }
       },
       true
@@ -234,7 +243,7 @@ export const scanMethods = {
       'durationchange',
       (event) => {
         if (!this.active || this.dead) return;
-        if (mediaKind(player) !== 'gif') this.applyLoopPolicy(player, event.target);
+        if (mediaKind(player) !== 'gif') this.applyLoopPolicy(player, event.target as VideoEl);
       },
       true
     );
@@ -242,7 +251,7 @@ export const scanMethods = {
       'ended',
       (event) => {
         if (!this.active || this.dead || mediaKind(player) === 'gif') return;
-        const v = event.target,
+        const v = event.target as VideoEl,
           want = this.desiredLoop(v);
         if (want === true) {
           v.currentTime = 0;
@@ -259,18 +268,21 @@ export const scanMethods = {
         if (!this.active || this.dead) return;
         const preview = this.previews.get(player);
         if (mediaKind(player) !== 'gif') {
-          this.applyLoopPolicy(player, event.target);
+          this.applyLoopPolicy(player, event.target as VideoEl);
           if (this.volumeMemory && this.savedVolume && !preview?.active)
-            this.applySavedVolume(player, event.target, false);
+            this.applySavedVolume(player, event.target as VideoEl, false);
         }
-        if (preview?.active && preview.video === event.target) {
-          if (preview.resumeTime > 0.25 && Math.abs(event.target.currentTime - preview.resumeTime) > 0.25) {
+        if (preview?.active && preview.video === (event.target as VideoEl)) {
+          if (
+            preview.resumeTime > 0.25 &&
+            Math.abs((event.target as VideoEl).currentTime - preview.resumeTime) > 0.25
+          ) {
             const clamped =
-              Number.isFinite(event.target.duration) && event.target.duration > 0
-                ? Math.min(preview.resumeTime, Math.max(0, event.target.duration - 0.1))
+              Number.isFinite((event.target as VideoEl).duration) && (event.target as VideoEl).duration > 0
+                ? Math.min(preview.resumeTime, Math.max(0, (event.target as VideoEl).duration - 0.1))
                 : preview.resumeTime;
             try {
-              event.target.currentTime = clamped;
+              (event.target as VideoEl).currentTime = clamped;
             } catch {}
             preview.resumeTime = 0;
           }
@@ -280,7 +292,7 @@ export const scanMethods = {
           this.recheckPointer();
           if (this.inView) this.settle();
         }
-        if (this.loops.get(player) === event.target) this.playLoop(player, event.target);
+        if (this.loops.get(player) === event.target) this.playLoop(player, event.target as VideoEl);
         if (this.away.get(player)?.loading) this.resumeAway(player);
         this.handoff();
         this.applyDirect();
@@ -295,10 +307,10 @@ export const scanMethods = {
     )
       this.block(player, video);
   },
-  video(this: Videos, player?) {
+  video(this: Videos, player: Player) {
     return player.matches('video') ? player : player.shadowRoot?.querySelector('video') || null;
   },
-  isDetailMedia(this: Videos, player?) {
+  isDetailMedia(this: Videos, player: Player) {
     const id = postId(this.win.location.pathname),
       comment = commentOf(player);
     return Boolean(
@@ -309,7 +321,7 @@ export const scanMethods = {
             player.getAttribute('post-id') === 't3_' + id)
     );
   },
-  isDetailEmbed(this: Videos, embed?) {
+  isDetailEmbed(this: Videos, embed?: Embed | null) {
     const id = postId(this.win.location.pathname);
     return Boolean(
       id &&
@@ -317,7 +329,7 @@ export const scanMethods = {
         !embed.closest('shreddit-feed,shreddit-comment')
     );
   },
-  manageViewport(this: Videos, node?, enabled?) {
+  manageViewport(this: Videos, node: HTMLElement, enabled?: boolean) {
     if (enabled) {
       if (this.managedViewport.has(node)) return;
       if (
@@ -330,10 +342,10 @@ export const scanMethods = {
       node.dispatchEvent(new this.win.Event('rt-restore-media-viewport', { bubbles: true }));
     }
   },
-  userStarted(this: Videos, player?) {
+  userStarted(this: Videos, player: Player) {
     return performance.now() - this.gesture.at < GESTURE_MS && this.gesture.path.includes(player);
   },
-  previewable(this: Videos, player?) {
+  previewable(this: Videos, player: Player) {
     return feedPlayer(player) || Boolean(commentOf(player) && !closedThread(player));
   },
   syncCommentVisibility(this: Videos) {
@@ -349,14 +361,14 @@ export const scanMethods = {
     if (this.inView) this.settle();
   },
   // A preview belongs to its post card: moving to the title, flair or votes keeps it; leaving the card pauses it.
-  cardOf(this: Videos, player?) {
+  cardOf(this: Videos, player: Player): HTMLElement {
     return (
       (commentOf(player) ? player.closest('figure') : player.closest(env.SEARCH_TILE + ',shreddit-post')) ||
       player.parentElement ||
       player
     );
   },
-  pointerPlayer(this: Videos, path?) {
+  pointerPlayer(this: Videos, path: EventPath) {
     return (
       path.find((node) => node.matches?.(MEDIA_NODES)) ||
       path

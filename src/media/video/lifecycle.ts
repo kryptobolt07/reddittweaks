@@ -45,8 +45,8 @@ export const lifecycleMethods = {
             (entries) => {
               if (this.dead || !this.active) return;
               for (const entry of entries)
-                if (entry.isIntersecting && this.posterDeferred.has(entry.target))
-                  this.paintPoster(entry.target);
+                if (entry.isIntersecting && this.posterDeferred.has(entry.target as HTMLElement))
+                  this.paintPoster(entry.target as HTMLElement);
             },
             { rootMargin: `${Math.round(screen * 1.5)}px 0px ${screen * 5}px 0px` }
           )
@@ -72,7 +72,7 @@ export const lifecycleMethods = {
     for (const player of this.players) {
       const video = this.video(player);
       if (video && this.loopOriginal?.has(video)) {
-        video.loop = this.loopOriginal.get(video);
+        video.loop = this.loopOriginal.get(video)!;
         this.loopOriginal.delete(video);
       }
     }
@@ -88,7 +88,7 @@ export const lifecycleMethods = {
     this.io = null;
     this.posterIO?.disconnect();
     this.posterIO = null;
-    win.clearTimeout(this.posterTimer);
+    win.clearTimeout(this.posterTimer!);
     this.posterTimer = null;
     win.clearTimeout(this.settleTimer);
     win.clearTimeout(this.dwellTimer);
@@ -96,7 +96,7 @@ export const lifecycleMethods = {
     win.clearTimeout(this.previewWatch);
     this.retryPreview = null;
     this.previewNeedsActivation = this.loopNeedsActivation = false;
-    win.clearTimeout(this.volumeSaveTimer);
+    win.clearTimeout(this.volumeSaveTimer!);
     this.volumeSaveTimer = null;
     this.stopHover();
     this.endHoldPreview(false);

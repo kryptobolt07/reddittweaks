@@ -4,20 +4,29 @@ import { frameKind } from '../embed-protocol';
 import { BLURRED, COMMENT, PLAYERS } from './constants';
 import { urlKey } from './helpers';
 import type { Videos } from './controller';
+import type {
+  Embed,
+  Player,
+  PostMediaSnapshot,
+  PostMediaTarget,
+  PostRestore,
+  RestoreOptions,
+  SavedMedia
+} from './types';
 
 export const postHoldMethods = {
   // Shared Visual Search media contract: snapshot, freeze/hold, release, and Back-restore for native + embed media.
   // Works in both active and passive (default settings) modes without leaking user-owned state or blocking hover previews.
-  postMediaTarget(this: Videos, post?) {
+  postMediaTarget(this: Videos, post?: HTMLElement | null): PostMediaTarget | null {
     if (!post?.querySelectorAll) return null;
     const inComment = Boolean(post.closest?.(COMMENT) || post.matches?.(COMMENT));
-    const own = (node) => inComment || !node.closest?.(COMMENT);
+    const own = (node: Element) => inComment || !node.closest?.(COMMENT);
     if (post.matches?.(PLAYERS)) return { kind: 'native', player: post, video: this.video(post) };
     if (post.matches?.(ANY_EMBED)) return { kind: liteYouTube(post) ? 'youtube' : 'embed', embed: post };
-    const players = [...post.querySelectorAll(PLAYERS)].filter(own);
+    const players = [...post.querySelectorAll<Player>(PLAYERS)].filter(own);
     const player = players.find((node) => node.isConnected && !node.closest(BLURRED)) || players[0] || null;
     if (player) return { kind: 'native', player, video: this.video(player) };
-    const embeds = [...post.querySelectorAll(ANY_EMBED)].filter(own);
+    const embeds = [...post.querySelectorAll<HTMLElement>(ANY_EMBED)].filter(own);
     const embed = embeds.find((node) => node.isConnected && !node.closest(BLURRED)) || embeds[0] || null;
     if (embed) return { kind: liteYouTube(embed) ? 'youtube' : 'embed', embed };
     const rawVideo = [...post.querySelectorAll('video')].find(own) || null;
@@ -37,7 +46,7 @@ export const postHoldMethods = {
       restore.dispose();
     }
   },
-  snapshotPostMedia(this: Videos, post?) {
+  snapshotPostMedia(this: Videos, post: HTMLElement): PostMediaSnapshot | null {
     const target = this.postMediaTarget(post);
     if (!target) return null;
     if (target.kind === 'native') {
@@ -60,11 +69,11 @@ export const postHoldMethods = {
       const previewActive = this.ePreview?.embed === embed && this.ePreview.active;
       const playing =
         ytState === 'playing' ||
-        (ytState === '' && Boolean(frameState?.playing || (previewActive && this.ePreview.playing)));
+        (ytState === '' && Boolean(frameState?.playing || (previewActive && this.ePreview!.playing)));
       const time = hasYtTime
         ? ytTime
-        : Number.isFinite(progress?.time) && progress.time >= 0
-          ? progress.time
+        : Number.isFinite(progress?.time) && progress!.time >= 0
+          ? progress!.time
           : 0;
       const paused = ytState === 'paused' ? true : ytState === 'playing' ? false : !playing;
       const muted =
@@ -82,9 +91,9 @@ export const postHoldMethods = {
     const state = frame ? this.frames.get(frame) : null;
     const progress = state?.progress;
     const previewActive = this.ePreview?.embed === embed && this.ePreview.active;
-    const time = Number.isFinite(progress?.time) && progress.time >= 0 ? progress.time : 0;
+    const time = Number.isFinite(progress?.time) && progress!.time >= 0 ? progress!.time : 0;
     const playing = Boolean(
-      state?.playing || (previewActive && (this.ePreview.playing || state?.kind === 'flags'))
+      state?.playing || (previewActive && (this.ePreview!.playing || state?.kind === 'flags'))
     );
     const paused = !playing;
     const muted =
@@ -95,7 +104,7 @@ export const postHoldMethods = {
           : Boolean(previewActive);
     return { kind: 'embed', played: playing || time > 0.05, time, paused, muted };
   },
-  holdPostMedia(this: Videos, post?, { keepMenuOpen = false } = {}) {
+  holdPostMedia(this: Videos, post: HTMLElement, { keepMenuOpen = false } = {}) {
     const target = this.postMediaTarget(post);
     if (!target) return null;
     const snap = this.snapshotPostMedia(post);
@@ -170,7 +179,7 @@ export const postHoldMethods = {
     this.ensureShield(embed);
     return result;
   },
-  releasePostMediaHold(this: Videos, post?) {
+  releasePostMediaHold(this: Videos, post?: HTMLElement | null) {
     if (!post) return;
     const card = post.closest?.('shreddit-post') || post;
     this.menuHeldPosts.delete(post);
@@ -188,7 +197,7 @@ export const postHoldMethods = {
       this.ensureShield(embed);
     }
   },
-  restorePostMedia(this: Videos, post?, saved?) {
+  restorePostMedia(this: Videos, post?: HTMLElement | null, saved?: SavedMedia | null) {
     if (this.dead || !post?.isConnected || !saved) return false;
     const time = Number(saved.time);
     if (!Number.isFinite(time) || time < 0) return false;
@@ -206,7 +215,12 @@ export const postHoldMethods = {
     if (target.kind === 'youtube') return this.restoreYouTubePost(post, target.embed, opts);
     return this.restoreEmbedPost(post, target.embed, opts);
   },
-  restoreYouTubePost(this: Videos, post, embed, { time, wantPaused, wantMuted, url }) {
+  restoreYouTubePost(
+    this: Videos,
+    post: HTMLElement,
+    embed: Embed,
+    { time, wantPaused, wantMuted, url }: RestoreOptions
+  ) {
     const lite = youTubeLite(embed);
     if (!lite) return false;
     // Nothing to put back: a paused frame at the start (YouTube's pre-roll ad reads as 0). Reddit's still stays and the
@@ -256,8 +270,8 @@ export const postHoldMethods = {
     if (this.active && this.startMode('embed') !== 'default') this.watchEmbed(embed);
     if (this.active && this.startMode('embed') === 'preview' && this.feedEmbed(embed))
       this.ensureShield(embed);
-    let timer;
-    const restore = {
+    let timer: number | undefined;
+    const restore: PostRestore = {
       post,
       url,
       disposed: false,

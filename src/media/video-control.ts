@@ -14,13 +14,13 @@ import { parseSavedVolume, readAutoplayDisabled } from './video/stores';
   env.Overlay = globalThis.RTVideoOverlay;
   env.SEARCH_TILE = env.Overlay.searchTile;
   env.SEARCH_RESULT = env.SEARCH_TILE + ',[data-rt-ui="visual-search"] .rt-vs-tile';
-  env.embedHosts = globalThis.RTEmbedHosts;
+  env.embedHosts = globalThis.RTEmbedHosts!;
   const { videoSettings } = globalThis.RTPostModel;
   env.videoSettings = videoSettings;
   env.owner = globalThis.RTRuntime.account;
   globalThis.RTVideoControl = Object.freeze({ Videos, readAutoplayDisabled });
   if (globalThis.chrome?.runtime?.id && !globalThis.__rtVideoControlTest) {
-    const read = async () => {
+    const read = async (): Promise<Partial<RTSettings> | null> => {
       const r = await (globalThis.RTCore?.settings.getResponse() ||
         chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
       return r?.ok ? r.settings : {};

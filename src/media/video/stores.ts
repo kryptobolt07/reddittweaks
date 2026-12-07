@@ -1,5 +1,6 @@
 import { env } from './env';
 import { PREF_KEY, PREF_TTL, VOLUME_KEY } from './constants';
+import type { SavedVolume, Win } from './types';
 
 // Reddit's preference, from its settings page (the prefs API needs a token the page does not expose).
 export async function readAutoplayDisabled({
@@ -29,28 +30,28 @@ export async function readAutoplayDisabled({
     return null;
   }
 }
-export function parseSavedVolume(saved) {
+export function parseSavedVolume(saved: { volume?: number; muted?: unknown } | null | undefined) {
   return saved &&
     typeof saved === 'object' &&
     Number.isFinite(saved.volume) &&
-    saved.volume >= 0 &&
-    saved.volume <= 1
-    ? { volume: saved.volume, muted: saved.muted === true }
+    saved.volume! >= 0 &&
+    saved.volume! <= 1
+    ? { volume: saved.volume!, muted: saved.muted === true }
     : null;
 }
-export function readLocalVolume(win) {
+export function readLocalVolume(win?: Win | null) {
   try {
     return parseSavedVolume(JSON.parse(win?.localStorage?.getItem(VOLUME_KEY) || 'null'));
   } catch {
     return null;
   }
 }
-export function writeLocalVolume(win, value) {
+export function writeLocalVolume(win: Win | null | undefined, value: SavedVolume | null) {
   try {
     win?.localStorage?.setItem(VOLUME_KEY, JSON.stringify(value));
   } catch {}
 }
-export function readStoredVolume(win) {
+export function readStoredVolume(win?: Win | null) {
   const api = win?.browser || win?.chrome || globalThis.browser || globalThis.chrome;
   if (api?.storage?.local?.get) {
     try {
@@ -62,7 +63,7 @@ export function readStoredVolume(win) {
   }
   return Promise.resolve(readLocalVolume(win));
 }
-export function writeStoredVolume(win, value) {
+export function writeStoredVolume(win: Win | null | undefined, value: SavedVolume | null) {
   const api = win?.browser || win?.chrome || globalThis.browser || globalThis.chrome;
   if (api?.storage?.local?.set) {
     try {

@@ -1,8 +1,8 @@
 /* Plain provider iframe protocols and autoplay flags. The controller validates message origin and frame ownership. */
 
-type FrameKind = 'playerjs' | 'youtube' | 'vimeo' | 'flags';
-type FrameCommand = 'play' | 'pause' | 'mute' | 'unmute';
-type FrameEvent = '' | 'play' | 'pause' | 'ready';
+export type FrameKind = 'playerjs' | 'youtube' | 'vimeo' | 'flags';
+export type FrameCommand = 'play' | 'pause' | 'mute' | 'unmute';
+export type FrameEvent = '' | 'play' | 'pause' | 'ready';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
@@ -142,9 +142,9 @@ export function idleSource(src: string): string {
     return src;
   }
   if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src'))
-    url.searchParams.set('src', idleSource(url.searchParams.get('src')));
+    url.searchParams.set('src', idleSource(url.searchParams.get('src')!));
   for (const key of ['autoplay', 'auto_play'])
-    if (['1', 'true'].includes(url.searchParams.get(key))) url.searchParams.delete(key);
+    if (['1', 'true'].includes(url.searchParams.get(key)!)) url.searchParams.delete(key);
   return url.href;
 }
 export function isYouTubeSource(src: string): boolean {
@@ -155,7 +155,7 @@ export function isYouTubeSource(src: string): boolean {
     return false;
   }
   if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src'))
-    return isYouTubeSource(url.searchParams.get('src'));
+    return isYouTubeSource(url.searchParams.get('src')!);
   return /(^|\.)youtube(-nocookie)?\.com$/i.test(url.hostname);
 }
 export function flagged(src: string, sound: boolean): string {
@@ -167,10 +167,10 @@ export function flagged(src: string, sound: boolean): string {
   }
   // Embedly's wrapper: the flags belong on the provider's own address inside it.
   if (/(^|\.)embedly\.com$/i.test(url.hostname) && url.searchParams.get('src')) {
-    url.searchParams.set('src', flagged(url.searchParams.get('src'), sound));
+    url.searchParams.set('src', flagged(url.searchParams.get('src')!, sound));
     return url.href;
   }
-  const flags = FLAGS.find(([host]) => host.test(url.hostname))[1];
+  const flags = FLAGS.find(([host]) => host.test(url.hostname))![1];
   for (const [key, value] of Object.entries(flags)) {
     if (!sound || key === 'autoplay') url.searchParams.set(key, value);
     else if (value === 'true') url.searchParams.set(key, 'false');

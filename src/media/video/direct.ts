@@ -10,6 +10,17 @@ import {
 } from './constants';
 import { mediaKind, postId } from './helpers';
 import type { Videos } from './controller';
+import type {
+  DirectAccess,
+  DirectEmbed,
+  DirectGrant,
+  DirectVideo,
+  Embed,
+  EventPath,
+  Frame,
+  Player,
+  VideoEl
+} from './types';
 
 export const directMethods = {
   refreshDirect(this: Videos) {
@@ -21,13 +32,15 @@ export const directMethods = {
   },
   // true (original players only) or {core, origins}: extra providers count only once granted.
   // Unknown (the background did not answer) changes nothing.
-  setDirect(this: Videos, value?) {
+  setDirect(this: Videos, value?: DirectAccess) {
     if (value == null) return;
-    const covers = (frame) => Boolean(this.directReady && this.grantedFrame(frame)),
+    const covers = (frame: Frame) => Boolean(this.directReady && this.grantedFrame(frame)),
       before = new Map([...this.frames].map(([frame]) => [frame, covers(frame)]));
-    this.directReady = value === true || value?.core === true;
+    this.directReady = value === true || (value as DirectGrant | null)?.core === true;
     this.directOrigins = new Set(
-      Array.isArray(value?.origins) ? value.origins.filter((origin) => typeof origin === 'string') : []
+      Array.isArray((value as DirectGrant | null)?.origins)
+        ? (value as DirectGrant).origins.filter((origin): origin is string => typeof origin === 'string')
+        : []
     );
     // The first answer is where the page starts from: nothing was taken or given back yet.
     const first = !this.directKnown;
@@ -53,19 +66,18 @@ export const directMethods = {
       return null;
     }
     if (this.directOpen === 'default' || this.direct?.ended || this.pending?.saved?.id === id) return null;
-    return (
-      [
-        ...this.doc.querySelectorAll(`[player-type="${DETAIL_PLAYER}"][post-id="t3_${id}"]:is(${PLAYERS})`)
-      ].find((node) => !node.closest('shreddit-comment') && mediaKind(node) !== 'gif') || null
-    );
+    return ([
+      ...this.doc.querySelectorAll(`[player-type="${DETAIL_PLAYER}"][post-id="t3_${id}"]:is(${PLAYERS})`)
+    ].find((node) => !node.closest('shreddit-comment') && mediaKind(node) !== 'gif') ||
+      null) as Player | null;
   },
-  directState(this: Videos, player?) {
+  directState(this: Videos, player: Player) {
     const state = this.direct;
     return state && !state.ended && state.player === player && this.landing && this.directPlayer() === player
       ? state
       : null;
   },
-  directManaged(this: Videos, video?) {
+  directManaged(this: Videos, video: VideoEl) {
     const state = this.direct;
     return Boolean(state && !state.ended && state.mode !== 'paused' && state.video === video);
   },
@@ -106,7 +118,7 @@ export const directMethods = {
       // Reddit loads the source itself as it starts; ask its own loader only if nothing has arrived after a moment.
       if (!state.prepareTimer)
         state.prepareTimer = this.win.setTimeout(() => {
-          if (this.direct === state && !state.ended && state.video?.readyState < 1)
+          if (this.direct === state && !state.ended && state.video?.readyState! < 1)
             player.dispatchEvent(new this.win.Event('rt-prepare-detail-video', { bubbles: true }));
         }, DIRECT_PREPARE_MS);
       return;
@@ -120,7 +132,7 @@ export const directMethods = {
   },
   // A play of the managed video: Stay paused stops anything the reader did not start; the other choices let it run
   // whatever the feed start option says, muted or trying for sound.
-  directPlay(this: Videos, player?, video?) {
+  directPlay(this: Videos, player: Player, video: VideoEl) {
     const state = this.directState(player);
     if (!state || state.video !== video) return false;
     if (state.mode === 'paused') {
@@ -139,7 +151,7 @@ export const directMethods = {
     this.exclusive(video);
     return true;
   },
-  directKeepsMuted(this: Videos, player?, video?) {
+  directKeepsMuted(this: Videos, player: Player, video: VideoEl) {
     const state = this.directState(player);
     if (!state || state.mode !== 'muted' || state.video !== video || video.muted || this.userStarted(player))
       return false;
@@ -149,8 +161,8 @@ export const directMethods = {
   // Before any interaction the browser decides whether sound may play (measured: Chrome pauses a playing video that is
   // unmuted, and refuses an unmuted play()). Try it on the playing video; if refused, play muted and turn the sound on at
   // the first click, tap or key press on the page.
-  directSound(this: Videos, state?) {
-    const { player, video } = state;
+  directSound(this: Videos, state: DirectVideo) {
+    const { player, video } = state as DirectVideo & { video: VideoEl };
     if (!this.hasAudio(player, video)) {
       state.phase = 'playing';
       return;
@@ -178,10 +190,10 @@ export const directMethods = {
       player.dispatchEvent(new this.win.Event('rt-video-sound', { bubbles: true }));
     }, DIRECT_TRIAL_MS);
   },
-  directFallback(this: Videos, state?) {
+  directFallback(this: Videos, state: DirectVideo) {
     if (state.ended || state.phase === 'fallback') return;
     state.phase = 'fallback';
-    const { player, video } = state;
+    const { player, video } = state as DirectVideo & { video: VideoEl };
     video.muted = true;
     if (video.paused) this.play(player, video)?.catch?.(() => {});
     if (state.mode === 'sound') this.showSoundPrompt(player);
@@ -189,7 +201,7 @@ export const directMethods = {
   // Browsers refuse sound until the reader has interacted with the page (a new tab, a typed address, a link from another
   // site). Play with sound then plays muted, and says so the way YouTube does: a button on the player. Its click (like
   // any click or key away from the player) is the interaction that lets the sound on (directGesture).
-  showSoundPrompt(this: Videos, target?) {
+  showSoundPrompt(this: Videos, target: HTMLElement) {
     this.hideSoundPrompt();
     const doc = this.doc,
       win = this.win,
@@ -237,7 +249,7 @@ export const directMethods = {
     place();
     this.soundPrompt = { button, target, place };
   },
-  hideSoundPrompt(this: Videos, target = null) {
+  hideSoundPrompt(this: Videos, target: HTMLElement | null = null) {
     const prompt = this.soundPrompt;
     if (!prompt || (target && prompt.target !== target)) return;
     this.soundPrompt = null;
@@ -245,7 +257,7 @@ export const directMethods = {
     this.win.removeEventListener('scroll', prompt.place, { capture: true });
     this.win.removeEventListener('resize', prompt.place);
   },
-  directGesture(this: Videos, event?, path?) {
+  directGesture(this: Videos, event: PointerEvent, path: EventPath) {
     const state = this.direct;
     if (!state || state.ended) return;
     if (path.includes(state.player)) {
@@ -255,7 +267,7 @@ export const directMethods = {
     if (state.phase !== 'fallback' || !(event.type === 'click' || event.type === 'keydown')) return;
     const activation = this.win.navigator?.userActivation;
     if (activation && !activation.isActive) return;
-    const { player, video } = state;
+    const { player, video } = state as DirectVideo & { video: VideoEl };
     this.endDirect();
     if (!player.isConnected || video.paused || !video.muted || this.outsideViewport(player)) return;
     this.started.add(video);
@@ -269,7 +281,7 @@ export const directMethods = {
     const id = postId(this.win.location.pathname);
     if (id !== this.landing || this.embedPending || this.pending?.saved?.id === id) return null;
     return (
-      [...this.doc.querySelectorAll(`shreddit-post[id="t3_${id}"] ${ANY_EMBED}`)].find(
+      [...this.doc.querySelectorAll<HTMLElement>(`shreddit-post[id="t3_${id}"] ${ANY_EMBED}`)].find(
         (embed) => this.isDetailEmbed(embed) && !embed.closest(BLURRED)
       ) || null
     );
@@ -320,7 +332,7 @@ export const directMethods = {
   },
   // Stay paused: Reddit does not start a YouTube embed; a frame is told to wait on its first frame, or paused when it
   // reports a start; a player that starts by itself and cannot be driven stays unloaded behind its still until tapped.
-  directEmbedHold(this: Videos, st?) {
+  directEmbedHold(this: Videos, st: DirectEmbed) {
     if (st.held) return;
     const embed = st.embed;
     if (liteYouTube(embed)) {
@@ -337,7 +349,7 @@ export const directMethods = {
     }
     if (this.frameState(frame).kind === 'flags' && !frame.dataset.rtParked) this.park(embed, frame);
   },
-  directEmbedCheck(this: Videos, st?) {
+  directEmbedCheck(this: Videos, st: DirectEmbed) {
     if (this.directEmbed !== st || st.ended || st.phase !== 'trial') return;
     const embed = st.embed;
     if (liteYouTube(embed)) {
@@ -355,7 +367,7 @@ export const directMethods = {
     }
     this.directEmbedFallback(st);
   },
-  directEmbedFallback(this: Videos, st?) {
+  directEmbedFallback(this: Videos, st: DirectEmbed) {
     if (st.ended || st.phase === 'fallback') return;
     st.phase = 'fallback';
     this.win.clearTimeout(st.trialTimer);
@@ -371,7 +383,7 @@ export const directMethods = {
     }
     if (st.mode === 'sound') this.showSoundPrompt(embed);
   },
-  directEmbedBlocks(this: Videos, embed?, user = false) {
+  directEmbedBlocks(this: Videos, embed?: Embed, user = false) {
     const st = this.directEmbed;
     if (!st || st.ended || st.mode !== 'paused' || st.embed !== embed) return false;
     if (user || (performance.now() - this.gesture.at < GESTURE_MS && this.gesture.path.includes(embed))) {
@@ -380,7 +392,7 @@ export const directMethods = {
     }
     return true;
   },
-  directEmbedGesture(this: Videos, event?, path?) {
+  directEmbedGesture(this: Videos, event: PointerEvent, path: EventPath) {
     const st = this.directEmbed;
     if (!st || st.ended) return;
     if (

@@ -105,6 +105,12 @@ interface Window {
   navigation?: RTNavigationAPI;
 }
 
+interface Navigator {
+  getAutoplayPolicy?(
+    target: 'mediaelement' | 'audiocontext' | HTMLMediaElement
+  ): 'allowed' | 'allowed-muted' | 'disallowed';
+}
+
 // --- Settings Schema & Contracts ---
 
 type RTNavMode = 'default' | 'scroll' | 'hidden';
@@ -633,7 +639,9 @@ declare var RTBackground: RTBackground;
 // Firefox exposes this on its content-script globals.
 declare var cloneInto: ((value: unknown, target: object) => unknown) | undefined;
 declare var RTEmbedHosts: {
-  playerOrigin?(url: string | null): string;
+  playerOrigin(url: string | null): string;
+  allOrigins: string[];
+  isExtra(origin: string): boolean;
 } | undefined;
 declare var RTVideoOverlay: {
   searchPlayer: string;
@@ -648,8 +656,38 @@ declare var RTVideoOverlay: {
   redditVideo(url: unknown): string;
   gifUrl(url: unknown): boolean;
   isGif(node?: Element | null): boolean;
-  playingTime(video?: HTMLVideoElement | null): number;
+  playingTime(video?: HTMLVideoElement | null): number | null;
+  loading(control: Element | null | undefined, active: boolean): void;
+  styleNative(root: ShadowRoot | null | undefined): void;
+  bindPlayer(player: Element | null | undefined): void;
+  center(element: HTMLElement): HTMLElement;
+  mark(doc: Document): HTMLElement;
 };
+interface RTPostMediaSnapshot {
+  kind: 'native' | 'youtube' | 'embed';
+  played: boolean;
+  time: number;
+  paused: boolean;
+  muted: boolean;
+  wasPlaying?: boolean;
+}
+interface RTVideoControlInstance {
+  snapshotPostMedia?(post: Element): RTPostMediaSnapshot | null;
+  holdPostMedia?(post: Element, options?: { keepMenuOpen?: boolean }): RTPostMediaSnapshot | null;
+  releasePostMediaHold?(post?: Element | null): void;
+  restorePostMedia?(
+    post?: Element | null,
+    saved?: { kind?: string; time?: unknown; paused?: boolean; muted?: boolean; url?: string } | null
+  ): boolean;
+}
+declare var RTVideoControl:
+  | Readonly<{
+      Videos: typeof import('../src/media/video/controller').Videos;
+      readAutoplayDisabled: typeof import('../src/media/video/stores').readAutoplayDisabled;
+    }>
+  | undefined;
+declare var RTVideoControlInstance: RTVideoControlInstance | null | undefined;
+declare var __rtVideoControlTest: boolean | undefined;
 declare var RTDownloadModel: {
   galleryCurrent?(post?: Element | null): { url: string; index: number } | null;
   mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
