@@ -12,14 +12,15 @@ import {
 } from './constants';
 import { mediaKind, postId } from './helpers';
 import type { Videos } from './controller';
+import type { EventPath, PendingHandoff, Player, PromoteAction, VisualContinue } from './types';
 
 export const handoffMethods = {
   // Follow the card's own permalink, so Reddit routes it and the playing preview continues into the post.
-  openPost(this: Videos, player?) {
-    const card = player.closest('shreddit-post'),
+  openPost(this: Videos, player: Player) {
+    const card = player.closest<HTMLElement>('shreddit-post'),
       id = card?.id?.replace(/^t3_/, '');
     if (!/^[a-z0-9]{1,10}$/i.test(id || '')) return false;
-    const samePost = (href) => {
+    const samePost = (href: string) => {
       try {
         const url = new URL(href, this.win.location.href);
         return url.origin === this.win.location.origin && postId(url.pathname) === id;
@@ -27,7 +28,7 @@ export const handoffMethods = {
         return false;
       }
     };
-    const links = [...card.querySelectorAll('a[href]')].filter(
+    const links = [...card!.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(
       (link) =>
         !link.closest(PLAYERS) &&
         (!link.target || link.target === '_self') &&
@@ -41,12 +42,12 @@ export const handoffMethods = {
     const temporary = !link;
     if (temporary) {
       const href = ['permalink', 'content-href']
-        .map((name) => card.getAttribute(name))
+        .map((name) => card!.getAttribute(name))
         .find((value) => value && samePost(value));
       link = this.doc.createElement('a');
       link.hidden = true;
       link.href = href || '/comments/' + id + '/';
-      card.append(link);
+      card!.append(link);
     }
     this.opening = link;
     try {
@@ -57,7 +58,7 @@ export const handoffMethods = {
     }
     return true;
   },
-  promotePreview(this: Videos, player?, action?, wantSound = null) {
+  promotePreview(this: Videos, player: Player, action?: PromoteAction, wantSound: boolean | null = null) {
     const preview = this.previews.get(player);
     if (!preview || (!preview.played && !(action === 'control' && preview.active))) return;
     const video = preview.video;
@@ -76,7 +77,7 @@ export const handoffMethods = {
       this.play(player, video)?.catch?.(() => this.continued.delete(video));
     }
   },
-  remember(this: Videos, event?) {
+  remember(this: Videos, event: MouseEvent) {
     if (
       !this.configured ||
       (!event.isTrusted && !globalThis.__rtVideoControlTest && event.target !== this.opening) ||
@@ -88,9 +89,9 @@ export const handoffMethods = {
       event.shiftKey
     )
       return;
-    const path = event.composedPath();
+    const path = event.composedPath() as EventPath;
     if (path.some((node) => node.matches?.('[data-rt-video-play]'))) return;
-    const link = path.find((node) => node.matches?.('a[href]'));
+    const link = path.find((node) => node.matches?.('a[href]')) as HTMLAnchorElement | undefined;
     const result = path.find((node) => node.matches?.(env.SEARCH_RESULT));
     if (result) {
       if (link && !path.slice(0, path.indexOf(link)).some((node) => node.matches?.(PLAYER_CONTROLS)))
@@ -117,7 +118,7 @@ export const handoffMethods = {
     }
   },
   // Preserve an active Media preview. Idle result tiles follow the direct-open policy.
-  openFromResult(this: Videos, link?, result?) {
+  openFromResult(this: Videos, link: HTMLAnchorElement | undefined, result: HTMLElement) {
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
     let url;
     try {
@@ -129,7 +130,7 @@ export const handoffMethods = {
     if (url.origin !== this.win.location.origin || !id || postId(this.win.location.pathname) === id) return;
     this.resultOpen = { id, at: Date.now() };
     if (!result.matches(env.SEARCH_TILE)) return;
-    const player = result.querySelector(env.Overlay.searchPlayer);
+    const player = result.querySelector<Player>(env.Overlay.searchPlayer);
     if (player?.getAttribute('post-id') !== 't3_' + id || player.closest(BLURRED)) return;
     const time = env.Overlay.playingTime(this.video(player));
     if (time !== null)
@@ -141,7 +142,7 @@ export const handoffMethods = {
       });
   },
   // Media and Visual search use the same detail-player handoff as feed previews.
-  continueFromVisual(this: Videos, detail?) {
+  continueFromVisual(this: Videos, detail?: VisualContinue | null) {
     if (!this.configured || !this.continueOnOpen || !detail) return;
     const id = String(detail.id || '').toLowerCase(),
       time = Number(detail.time);
@@ -160,7 +161,7 @@ export const handoffMethods = {
       at: Date.now(),
       time: this.restartPreview ? 0 : time,
       muted,
-      volume: this.volumeMemory && this.savedVolume?.volume > 0 ? this.savedVolume.volume : 0.5,
+      volume: this.volumeMemory && this.savedVolume?.volume! > 0 ? this.savedVolume!.volume : 0.5,
       rate: 1
     };
     this.pending = { saved, from: this.win.location.pathname, reached: false };
@@ -185,16 +186,16 @@ export const handoffMethods = {
     this.directEmbedNone = false;
     this.landing = open.id;
   },
-  rememberCard(this: Videos, card?, id?) {
-    const embed = [...card.querySelectorAll(ANY_EMBED)].find((node) => this.feedEmbed(node));
+  rememberCard(this: Videos, card: HTMLElement, id: string) {
+    const embed = [...card.querySelectorAll<HTMLElement>(ANY_EMBED)].find((node) => this.feedEmbed(node));
     if (embed && this.continueOnOpen && this.rememberEmbed(embed, id)) return;
     if (!this.continueOnOpen) return;
-    const source = [...card.querySelectorAll(PLAYERS)].find(
+    const source = [...card.querySelectorAll<Player>(PLAYERS)].find(
       (player) => player.getAttribute('player-type') === FEED_PLAYER
     );
     const sourceVideo = source && this.video(source);
     const wasPreview = Boolean(sourceVideo && this.previews.get(source)?.video === sourceVideo);
-    if (wasPreview) this.promotePreview(source, 'open', this.wantOpenSound(true, { isPreview: true }));
+    if (wasPreview) this.promotePreview(source!, 'open', this.wantOpenSound(true, { isPreview: true }));
     const nativePlaying = Boolean(
       source && this.startMode(mediaKind(source)) === 'default' && !this.previews.has(source)
     );
@@ -218,7 +219,7 @@ export const handoffMethods = {
     this.clearHandoff();
     const saved = { id, owner: env.owner(this.doc), at: Date.now(), ...this.playback(sourceVideo) };
     if (this.restartPreview) saved.time = 0;
-    const pending: any = (this.pending = {
+    const pending: PendingHandoff = (this.pending = {
       saved,
       source,
       sourceVideo,
@@ -243,7 +244,7 @@ export const handoffMethods = {
   },
   saveHandoff(this: Videos) {
     try {
-      this.win.sessionStorage.setItem(CONTINUE_KEY, JSON.stringify(this.pending.saved));
+      this.win.sessionStorage.setItem(CONTINUE_KEY, JSON.stringify(this.pending!.saved));
     } catch {}
   },
   clearHandoff(this: Videos) {
@@ -299,10 +300,10 @@ export const handoffMethods = {
     if (samePost) pending.reached = true;
     return pending;
   },
-  updatePlayback(this: Videos, pending?) {
+  updatePlayback(this: Videos, pending: PendingHandoff) {
     if (pending.sourceVideo?.isConnected) Object.assign(pending.saved, this.playback(pending.sourceVideo));
   },
-  waitForDetailLayout(this: Videos, pending?, player?) {
+  waitForDetailLayout(this: Videos, pending: PendingHandoff, player: Player) {
     if (!this.win.ResizeObserver) return false;
     const { width, height } = player.getBoundingClientRect();
     if (width && height) return false;
@@ -317,23 +318,23 @@ export const handoffMethods = {
   handoff(this: Videos) {
     const pending = this.activeHandoff();
     if (!pending?.reached) return;
-    if (pending.held && !pending.sourceVideo.isConnected) this.releaseHeldVideo();
+    if (pending.held && !pending.sourceVideo!.isConnected) this.releaseHeldVideo();
     const { id } = pending.saved;
     const player = [
       ...this.doc.querySelectorAll(`[player-type="${DETAIL_PLAYER}"][post-id="t3_${id}"]:is(${PLAYERS})`)
-    ].find((node) => !node.closest('shreddit-comment'));
+    ].find((node) => !node.closest('shreddit-comment')) as Player | undefined;
     if (!this.readyPostMedia(player, pending, id)) return;
     if (pending.held && this.waitForDetailLayout(pending, player)) return;
     if (pending.held && player.checkVisibility?.({ visibilityProperty: true }) === false) return;
     if (pending.held) {
-      if (player.localName === pending.source.localName) {
+      if (player.localName === pending.source!.localName) {
         if (
           !player.dispatchEvent(
             new this.win.Event('rt-place-held-video', { bubbles: true, cancelable: true })
           )
         ) {
           pending.held = false;
-          this.observeAfterMove(pending.source);
+          this.observeAfterMove(pending.source!);
           this.clearHandoff();
         }
         return;

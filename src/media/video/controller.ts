@@ -29,6 +29,37 @@ import { directMethods } from './direct';
 import { visibilityMethods } from './visibility';
 import { postHoldMethods } from './post-hold';
 import { postRestoreMethods } from './post-restore';
+import type {
+  ActivationEvent,
+  AwayRecord,
+  DirectEmbed,
+  DirectVideo,
+  Embed,
+  EmbedPending,
+  EmbedPreview,
+  EventPath,
+  Frame,
+  FrameState,
+  Hold2x,
+  HoldPreview,
+  LevelReport,
+  Listener,
+  MediaKind,
+  LooseElementSet,
+  Mini,
+  PendingHandoff,
+  Player,
+  PlayerRestore,
+  PostRestore,
+  Preview,
+  SavedVolume,
+  SoundPrompt,
+  VideoEl,
+  VideosOptions,
+  VisualContinue,
+  WarmedPoster,
+  Win
+} from './types';
 
 type LifecycleMethods = typeof lifecycleMethods;
 type PolicyMethods = typeof policyMethods;
@@ -63,129 +94,129 @@ export interface Videos
     PostHoldMethods,
     PostRestoreMethods {}
 export class Videos {
-  declare _lastAttached: any;
-  declare active: any;
-  declare activeRestores: any;
-  declare attached: any;
-  declare autoplayDisabled: any;
-  declare away: any;
-  declare cardOpen: any;
-  declare choice: any;
-  declare configured: any;
-  declare continued: any;
-  declare dead: any;
-  declare detailEmbeds: any;
-  declare direct: any;
-  declare directEmbed: any;
-  declare directEmbedNone: any;
-  declare directKnown: any;
-  declare directOrigins: any;
-  declare directReady: any;
-  declare directScrollFrame: any;
-  declare doc: any;
-  declare dwellTimer: any;
-  declare ePreview: any;
-  declare embedAway: any;
-  declare embedExpiry: any;
-  declare embedPending: any;
-  declare endedAt: any;
-  declare expiry: any;
-  declare fading: any;
-  declare feedEmbeds: any;
-  declare feedSoundEmbeds: any;
-  declare frameSources: any;
-  declare frames: any;
-  declare gesture: any;
-  declare hold2x: any;
-  declare holdPreview: any;
-  declare hoverTimer: any;
-  declare hovered: any;
-  declare io: any;
-  declare landing: any;
-  declare leaveTimer: any;
-  declare leftBehindTimers: any;
-  declare levelRevision: any;
-  declare levelled: any;
-  declare loadingPosters: any;
-  declare loopNeedsActivation: any;
-  declare loopOriginal: any;
-  declare loops: any;
-  declare managedViewport: any;
-  declare menuHeldPosts: any;
-  declare mini: any;
-  declare miniDismissed: any;
-  declare observe: any;
-  declare onBack: any;
-  declare onCommentToggle: any;
-  declare onContextMenu: any;
-  declare onEmbedLevel: any;
-  declare onEmbedLink: any;
-  declare onEmbedPaused: any;
-  declare onEmbedPlaying: any;
-  declare onFrameFocus: any;
-  declare onFrameMessage: any;
-  declare onGesture: any;
-  declare onHover: any;
-  declare onMiniDismissed: any;
-  declare onPageExit: any;
-  declare onPointerEnd: any;
-  declare onPointerMove: any;
-  declare onPreviewActivation: any;
-  declare onRemember: any;
-  declare onRoute: any;
-  declare onScroll: any;
-  declare onTabVisibility: any;
-  declare onViewerState: any;
-  declare onVisualContinue: any;
-  declare onVolumeStored: any;
-  declare opening: any;
-  declare pending: any;
-  declare playerRestores: any;
-  declare players: any;
-  declare pointer: any;
-  declare pointerTimer: any;
-  declare postRestores: any;
-  declare posterDeferred: any;
-  declare posterEpoch: any;
-  declare posterFlush: any;
-  declare posterIO: any;
-  declare posterNodes: any;
-  declare posterQuality: any;
-  declare posterTimer: any;
-  declare posterWanted: any;
-  declare posters: any;
-  declare preference: any;
-  declare preparedPosters: any;
-  declare previewNeedsActivation: any;
-  declare previewWatch: any;
-  declare previews: any;
-  declare providerPosters: any;
-  declare readDirect: any;
-  declare readPosters: any;
-  declare readPreference: any;
-  declare readVolume: any;
-  declare ready: any;
-  declare resultOpen: any;
-  declare retryPreview: any;
-  declare revealedMediaGates: any;
-  declare saveVolume: any;
-  declare savedVolume: any;
-  declare scanTimer: any;
-  declare settings: any;
-  declare settleTimer: any;
-  declare soundPrompt: any;
-  declare started: any;
-  declare stopDocumentObservation: any;
-  declare suppressClickTarget: any;
-  declare suppressClickUntil: any;
-  declare touchQuery: any;
-  declare viewing: any;
-  declare visibilityReady: any;
-  declare volumeSaveTimer: any;
-  declare waitingForMediaDefinitions: any;
-  declare warmedPosters: any;
-  declare watchedEmbeds: any;
-  declare win: any;
+  declare _lastAttached?: Set<Player> | null;
+  declare active: boolean;
+  declare activeRestores: Set<PostRestore>;
+  declare attached: WeakSet<Player>;
+  declare autoplayDisabled: boolean | null;
+  declare away: WeakMap<Player, AwayRecord>;
+  declare cardOpen?: boolean;
+  declare choice: RTVideoSettings;
+  declare configured?: boolean;
+  declare continued: WeakSet<VideoEl>;
+  declare dead: boolean;
+  declare detailEmbeds: Set<Embed>;
+  declare direct: DirectVideo | null;
+  declare directEmbed: DirectEmbed | null;
+  declare directEmbedNone?: boolean;
+  declare directKnown?: boolean;
+  declare directOrigins: Set<string>;
+  declare directReady: boolean;
+  declare directScrollFrame?: number;
+  declare doc: Document;
+  declare dwellTimer?: number;
+  declare ePreview?: EmbedPreview | null;
+  declare embedAway: Set<Embed>;
+  declare embedExpiry?: number;
+  declare embedPending?: EmbedPending | null;
+  declare endedAt: WeakMap<Player, number>;
+  declare expiry?: number;
+  declare fading: WeakMap<VideoEl, number>;
+  declare feedEmbeds: Set<Embed>;
+  declare feedSoundEmbeds: Set<Embed>;
+  declare frameSources: WeakMap<object, WeakRef<Frame>>;
+  declare frames: RTWeakElementMap<Frame, FrameState>;
+  declare gesture: { at: number; path: EventPath };
+  declare hold2x: Hold2x | null;
+  declare holdPreview?: HoldPreview | null;
+  declare hoverTimer?: number;
+  declare hovered?: Player | null;
+  declare io?: IntersectionObserver | null;
+  declare landing: string;
+  declare leaveTimer?: number;
+  declare leftBehindTimers?: number[];
+  declare levelRevision: number;
+  declare levelled: WeakMap<object, number>;
+  declare loadingPosters?: boolean;
+  declare loopNeedsActivation?: boolean;
+  declare loopOriginal?: WeakMap<VideoEl, boolean>;
+  declare loops: Map<Player, VideoEl>;
+  declare managedViewport: Set<HTMLElement>;
+  declare menuHeldPosts: LooseElementSet;
+  declare mini: Mini | null;
+  declare miniDismissed: WeakSet<HTMLElement>;
+  declare observe: boolean;
+  declare onBack: () => void;
+  declare onCommentToggle: (event: Event) => void;
+  declare onContextMenu: Listener;
+  declare onEmbedLevel: (event: Event) => void;
+  declare onEmbedLink: Listener;
+  declare onEmbedPaused: (event: Event) => void;
+  declare onEmbedPlaying: (event: Event) => void;
+  declare onFrameFocus: () => void;
+  declare onFrameMessage: Listener;
+  declare onGesture: Listener;
+  declare onHover: Listener;
+  declare onMiniDismissed: (event: Event) => void;
+  declare onPageExit: () => void;
+  declare onPointerEnd: Listener;
+  declare onPointerMove: Listener;
+  declare onPreviewActivation: Listener;
+  declare onRemember: Listener;
+  declare onRoute: () => void;
+  declare onScroll: () => void;
+  declare onTabVisibility: () => void;
+  declare onViewerState: () => void;
+  declare onVisualContinue: Listener;
+  declare onVolumeStored: Listener;
+  declare opening?: HTMLAnchorElement | null;
+  declare pending?: PendingHandoff | null;
+  declare playerRestores: WeakMap<Player, PlayerRestore>;
+  declare players: Set<Player>;
+  declare pointer?: { x: number; y: number };
+  declare pointerTimer?: number;
+  declare postRestores: WeakMap<HTMLElement, PostRestore>;
+  declare posterDeferred: Set<Embed>;
+  declare posterEpoch: number;
+  declare posterFlush?: Promise<void> | null;
+  declare posterIO?: IntersectionObserver | null;
+  declare posterNodes: Set<HTMLElement>;
+  declare posterQuality: Map<string, boolean>;
+  declare posterTimer?: number | null;
+  declare posterWanted: Map<string, string | null | undefined>;
+  declare posters: Map<string, string[]>;
+  declare preference: boolean | null;
+  declare preparedPosters: WeakSet<HTMLElement>;
+  declare previewNeedsActivation?: false | 'hover' | 'view';
+  declare previewWatch?: number;
+  declare previews: WeakMap<Player, Preview>;
+  declare providerPosters: Set<string>;
+  declare readDirect: VideosOptions['readDirect'];
+  declare readPosters: typeof readPosters;
+  declare readPreference: typeof readAutoplayDisabled;
+  declare readVolume: () => Promise<SavedVolume | null> | SavedVolume | null;
+  declare ready: Promise<void>;
+  declare resultOpen?: { id: string; at: number } | null;
+  declare retryPreview?: Player | null;
+  declare revealedMediaGates: LooseElementSet;
+  declare saveVolume: (value: SavedVolume | null) => void;
+  declare savedVolume: SavedVolume | null;
+  declare scanTimer?: number;
+  declare settings: Partial<RTSettings>;
+  declare settleTimer?: number;
+  declare soundPrompt?: SoundPrompt | null;
+  declare started: WeakSet<VideoEl>;
+  declare stopDocumentObservation?: (() => void) | undefined;
+  declare suppressClickTarget: HTMLElement | null;
+  declare suppressClickUntil: number;
+  declare touchQuery?: MediaQueryList;
+  declare viewing?: boolean;
+  declare visibilityReady: WeakMap<Player, number>;
+  declare volumeSaveTimer: number | null;
+  declare waitingForMediaDefinitions?: boolean;
+  declare warmedPosters: Map<string, WarmedPoster>;
+  declare watchedEmbeds: RTWeakElementMap<Embed, MutationObserver>;
+  declare win: Win;
   constructor({
     doc = document,
     readSettings,
@@ -195,9 +226,9 @@ export class Videos {
     saveVolume = null,
     observe = true,
     landing
-  }: any = {}) {
+  }: VideosOptions = {}) {
     this.doc = doc;
-    this.win = doc.defaultView;
+    this.win = doc.defaultView!;
     this.settings = {};
     this.autoplayDisabled = null;
     this.players = new Set();
@@ -252,10 +283,10 @@ export class Videos {
     this.posterDeferred = new Set();
     this.posterEpoch = 0;
     this.readPosters = readPosters;
-    this.onGesture = (event) => {
+    this.onGesture = (event: PointerEvent) => {
       if (!this.active || this.dead) return;
       if (!event.isTrusted && !globalThis.__rtVideoControlTest) return;
-      const path = event.composedPath();
+      const path = event.composedPath() as EventPath;
       this.gesture = { at: performance.now(), path };
       if (this.direct) this.directGesture(event, path);
       if (this.directEmbed) this.directEmbedGesture(event, path);
@@ -265,7 +296,7 @@ export class Videos {
         if (event.button === 0 && path.some((node) => node.matches?.(SOUND_CONTROL))) {
           const player = path.find((node) => node.matches?.(PLAYERS)),
             preview = player && this.previews.get(player);
-          if (preview?.active && mediaKind(player) !== 'gif') this.promotePreview(player, 'control');
+          if (preview?.active && mediaKind(player) !== 'gif') this.promotePreview(player!, 'control');
         }
         if (this.holdFor2x) this.startHold2x(event, path);
         if (event.pointerType === 'touch' || event.pointerType === 'pen') this.startHoldPreview(event, path);
@@ -286,12 +317,12 @@ export class Videos {
         const card = gate?.closest('shreddit-post[id]');
         if (
           card &&
-          gate.closest(POST_MEDIA) &&
-          nativeRevealButton(gate) &&
-          path.includes(gate.shadowRoot) &&
+          gate!.closest(POST_MEDIA) &&
+          nativeRevealButton(gate!) &&
+          (path as EventTarget[]).includes(gate!.shadowRoot!) &&
           card.id !== 't3_' + postId(this.win.location.pathname)
         ) {
-          this.revealedMediaGates.add(gate);
+          this.revealedMediaGates.add(gate!);
         }
       }
       const lite = path.find((node) => node.matches?.('lite-youtube,lite-vimeo')),
@@ -303,8 +334,8 @@ export class Videos {
         this.feedEmbed(embed) &&
         this.ePreview?.embed !== embed
       ) {
-        embed.dataset.rtEmbedUsed = '1';
-        if (this.startMode('embed') !== 'default') this.watchFeedSound(embed);
+        embed!.dataset.rtEmbedUsed = '1';
+        if (this.startMode('embed') !== 'default') this.watchFeedSound(embed!);
       }
       const player = path.find((node) => node.matches?.(MEDIA_NODES));
       if (!player || closedThread(player)) return;
@@ -316,7 +347,7 @@ export class Videos {
         this.started.add(video);
       }
     };
-    this.onPointerMove = (event) => {
+    this.onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'mouse') this.pointer = { x: event.clientX, y: event.clientY };
       const held = this.holdPreview;
       if (held && !held.engaged && Math.hypot(event.clientX - held.x, event.clientY - held.y) > 10)
@@ -325,11 +356,11 @@ export class Videos {
       if (Math.hypot(event.clientX - this.hold2x.x, event.clientY - this.hold2x.y) > 10)
         this.endHold2x(false);
     };
-    this.onPointerEnd = (event) => {
+    this.onPointerEnd = (event: PointerEvent) => {
       this.endHold2x(event.type === 'pointerup');
       this.endHoldPreview(event.type === 'pointerup');
     };
-    this.onPreviewActivation = (event) => {
+    this.onPreviewActivation = (event: ActivationEvent) => {
       if (!this.active || this.doc.hidden || (!event.isTrusted && !globalThis.__rtVideoControlTest)) return;
       if (
         event.type === 'keydown' &&
@@ -338,7 +369,7 @@ export class Videos {
         return;
       if (event.button > 0 || event.isPrimary === false || this.holdPreview || this.hold2x) return;
       // Taps on the selected player or on header/search/dialog/button UI controls are left alone.
-      const activationPath = event.composedPath();
+      const activationPath = event.composedPath() as EventPath;
       if (activationPath.some((node) => node.matches?.(MEDIA_NODES + ',' + ANY_EMBED))) return;
       if (activationPath.some((node) => node.matches?.(UI_CONTROL_SEL))) return;
       const retryHover = this.previewNeedsActivation === 'hover';
@@ -346,7 +377,7 @@ export class Videos {
         this.previewNeedsActivation === 'view' ||
         this.loopNeedsActivation ||
         [...this.loops.values()].some((video) => video.paused) ||
-        (this.viewing && this.video(this.hovered)?.paused);
+        (this.viewing && this.video(this.hovered!)?.paused);
       this.previewNeedsActivation = false;
       this.loopNeedsActivation = false;
       if (retryInView) this.pickInView(true, true);
@@ -367,10 +398,10 @@ export class Videos {
       } else if (this.inView) this.settle();
       else this.recheckPointer();
     };
-    this.onContextMenu = (event) => {
+    this.onContextMenu = (event: MouseEvent) => {
       if (this.hold2x?.engaged || this.holdPreview) event.preventDefault();
     };
-    this.onHover = (event) => this.hover(event);
+    this.onHover = (event: PointerEvent) => this.hover(event);
     this.onTabVisibility = () => {
       if (this.doc.hidden) {
         this.stopHover();
@@ -384,7 +415,7 @@ export class Videos {
       else this.recheckPointer();
     };
     this.onCommentToggle = (event) => {
-      if (commentOf(event.target)) this.syncCommentVisibility();
+      if (commentOf(event.target as Element | null)) this.syncCommentVisibility();
     };
     // Phones, like YouTube's feed: a preview starts once scrolling has stopped for a moment.
     this.onScroll = () => {
@@ -413,12 +444,12 @@ export class Videos {
           this.applyDirectEmbed(true);
         });
     };
-    this.onRemember = (event) => this.remember(event);
-    this.onVisualContinue = (event) => this.continueFromVisual(event.detail);
-    this.onEmbedLink = (event) => {
-      const path = event.composedPath(),
+    this.onRemember = (event: MouseEvent) => this.remember(event);
+    this.onVisualContinue = (event: CustomEvent<VisualContinue>) => this.continueFromVisual(event.detail);
+    this.onEmbedLink = (event: MouseEvent) => {
+      const path = event.composedPath() as EventPath,
         embed = path.find((node) => node.matches?.(ANY_EMBED)),
-        link = path.find((node) => node.matches?.('a[href]'));
+        link = path.find((node) => node.matches?.('a[href]')) as HTMLAnchorElement | undefined;
       if (!embed || !link || !this.blockEmbedLinks(!this.isDetailEmbed(embed))) return;
       if (/^https?:/.test(link.href) && new URL(link.href).origin !== this.win.location.origin) {
         event.preventDefault();
@@ -449,7 +480,7 @@ export class Videos {
       this.directPlayer();
     };
     this.onMiniDismissed = (event) => {
-      const node = event.target;
+      const node = event.target as HTMLElement | null;
       if (node) this.miniDismissed.add(node);
       if (this.mini?.slot) this.io?.unobserve(this.mini.slot);
       this.mini = null;
@@ -471,7 +502,7 @@ export class Videos {
     };
     // The page bridge reports a YouTube player that started (by its own controls, a preview or a continuation).
     this.onEmbedPlaying = (event) => {
-      const embed = event.target;
+      const embed = event.target as HTMLElement | null;
       if (!embed?.matches?.(EMBED)) return;
       if (this.embedPending?.held) {
         if (this.embedPending.source === embed) return;
@@ -494,24 +525,24 @@ export class Videos {
       this.exclusive(embed);
     };
     this.onEmbedPaused = (event) => {
-      const embed = event.target;
+      const embed = event.target as HTMLElement | null;
       if (embed?.matches?.(EMBED) && this.ePreview?.embed === embed) this.ePreview.playing = false;
     };
     // The page bridge reports a level the viewer set in a YouTube player.
     this.onEmbedLevel = (event) => {
-      const embed = event.target;
+      const embed = event.target as HTMLElement | null;
       if (!embed?.matches?.(EMBED)) return;
-      let level = null;
+      let level: LevelReport | null = null;
       try {
-        level = JSON.parse(embed.dataset.rtLevel);
+        level = JSON.parse(embed.dataset.rtLevel!);
       } catch {}
       delete embed.dataset.rtLevel;
       if (level && this.ePreview?.embed !== embed) this.recordEmbedLevel(embed, level);
     };
-    this.onVolumeStored = (event) => {
+    this.onVolumeStored = (event: StorageEvent) => {
       if (event.key === VOLUME_KEY) {
         try {
-          this.takeSaved(parseSavedVolume(JSON.parse(event.newValue)));
+          this.takeSaved(parseSavedVolume(JSON.parse(event.newValue!)));
         } catch {}
       }
     };
@@ -520,7 +551,7 @@ export class Videos {
     this.onFrameFocus = () =>
       this.win.setTimeout(() => {
         if (!this.active || this.dead) return;
-        const active = this.doc.activeElement;
+        const active = this.doc.activeElement as HTMLElement | null;
         if (!active?.matches?.(ANY_EMBED)) return;
         if (this.directEmbed?.embed === active) this.endDirectEmbed();
         active.dataset.rtEmbedUsed = '1';
@@ -528,7 +559,7 @@ export class Videos {
         if (this.feedEmbed(active) && this.startMode('embed') !== 'default') this.watchFeedSound(active);
         this.exclusive(active);
       }, 0);
-    this.onFrameMessage = (event) => {
+    this.onFrameMessage = (event: MessageEvent) => {
       if (!this.active || !event.source) return;
       let frame = this.frameSources.get(event.source)?.deref();
       if (
@@ -555,7 +586,7 @@ export class Videos {
           if (typeof event.data.playing === 'boolean') state.playing = event.data.playing;
           if (state.playing) state.played = true;
           if (this.ePreview?.embed === embed && typeof event.data.playing === 'boolean')
-            this.ePreview.playing = event.data.playing;
+            this.ePreview!.playing = event.data.playing;
           if (this.ePreview?.frame?.frame === frame) {
             // A preview that began behind the click layer continues layerless: the frame reports taps itself.
             const preview = this.ePreview;
@@ -571,7 +602,7 @@ export class Videos {
             this.ePreview.ytFrame = frame;
             this.postDirect(frame, 'preview', { on: true });
           }
-          this.win.clearTimeout(state.helloTimer);
+          this.win.clearTimeout(state.helloTimer!);
           state.helloTimer = null;
           this.framePolicy(frame, state.block, true);
           this.applyDirectEmbed();
@@ -593,7 +624,7 @@ export class Videos {
               this.postDirect(frame, this.idleChoice(frame));
             else if (first) this.postDirect(frame, 'release');
           }
-          if (this.isDetailEmbed(embed) && this.scrollAway !== 'default') this.manageViewport(embed, true);
+          if (this.isDetailEmbed(embed) && this.scrollAway !== 'default') this.manageViewport(embed!, true);
           if (event.data.rendered === true) this.embedRendered(frame, state);
           this.embedHandoff();
         } else if (state.direct && method === 'rendered') this.embedRendered(frame, state);
@@ -651,7 +682,7 @@ export class Videos {
       () => this.configure({})
     );
   }
-  isPassive(c = this.choice) {
+  isPassive(c: RTVideoSettings = this.choice): boolean {
     return (
       c.videoStart === 'default' &&
       c.embedStart === 'default' &&
@@ -668,8 +699,8 @@ export class Videos {
       (c.videoDirectOpen || 'default') === 'default'
     );
   }
-  startMode(kind, settings = this.choice) {
-    return settings[kind + 'Start'];
+  startMode(kind: MediaKind, settings: RTVideoSettings = this.choice): RTMediaStartMode {
+    return settings[(kind + 'Start') as `${MediaKind}Start`];
   }
 }
 

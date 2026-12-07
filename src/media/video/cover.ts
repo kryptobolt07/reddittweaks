@@ -3,14 +3,15 @@ import { controlFrame, liteYouTube, youTubeFrame, youTubeLite } from '../embed-f
 import { flagged } from '../embed-protocol';
 import { dropPreStill } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, Layout } from './types';
 
 export const coverMethods = {
-  cover(this: Videos, embed?, loaded?, keep = false, layout?) {
+  cover(this: Videos, embed: Embed, loaded?: boolean, keep = false, layout?: Layout | null) {
     const root = embed.shadowRoot;
     if (!root) return;
     this.dropShield(embed);
     dropPreStill(root);
-    const old = root.querySelector('[data-rt-parked-cover]');
+    const old = root.querySelector<HTMLElement>('[data-rt-parked-cover]');
     if (old) {
       if (!loaded) delete old.dataset.rtLoaded;
       if (keep) old.dataset.rtKeepCover = '';
@@ -54,7 +55,7 @@ export const coverMethods = {
       });
       cover.append(label);
     }
-    const start = (event) => {
+    const start = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
       this.playCovered(embed);
@@ -66,19 +67,19 @@ export const coverMethods = {
     root.append(cover);
     this.paintPoster(embed, layout);
   },
-  uncover(this: Videos, embed?) {
+  uncover(this: Videos, embed: Embed) {
     embed.shadowRoot?.querySelector('[data-rt-parked-cover]')?.remove();
     dropPreStill(embed.shadowRoot);
   },
   // Transparent hover-catching shield over an idle (paused/rested, non-rtEmbedUsed) activated cross-origin iframe in
   // preview mode, so re-entering anywhere on the embed reliably fires pointerover (exposed cross-origin iframes swallow it).
-  dropShield(this: Videos, embed?) {
+  dropShield(this: Videos, embed?: Embed | null) {
     embed?.shadowRoot?.querySelector?.('[data-rt-embed-shield]')?.remove();
     const lite = youTubeLite(embed);
     lite?.querySelector?.('[data-rt-embed-shield]')?.remove();
     lite?.shadowRoot?.querySelector?.('[data-rt-embed-shield]')?.remove();
   },
-  ensureShield(this: Videos, embed?, layout?) {
+  ensureShield(this: Videos, embed?: Embed | null, layout?: Layout | null) {
     if (!this.active || this.dead || !embed?.isConnected || this.startMode('embed') !== 'preview') return;
     if (
       !this.feedEmbed(embed) ||
@@ -126,7 +127,7 @@ export const coverMethods = {
     host.append(shield);
   },
   // A tap on the image plays that player, respecting clickAudio/fullscreen when configured.
-  playCovered(this: Videos, embed?) {
+  playCovered(this: Videos, embed: Embed) {
     this.dropShield(embed);
     const existingFrame = liteYouTube(embed) ? youTubeFrame(embed) : controlFrame(embed);
     const existingState = existingFrame && this.frames.get(existingFrame);
@@ -151,7 +152,7 @@ export const coverMethods = {
     const wantSound = this.clickAction === 'default' || this.clickAudio === 'unmute';
     const frame = controlFrame(embed);
     if (frame?.dataset.rtParked) {
-      const src = frame.dataset.rtSrc;
+      const src = frame.dataset.rtSrc!;
       this.unpark(embed, frame, flagged(src, wantSound));
       if (wantSound) this.frameSound({ frame, src }, false);
       else {
@@ -183,7 +184,7 @@ export const coverMethods = {
   },
   // A feed player that stops being the one playing goes back to its image: unloaded if it has no controls, paused
   // underneath otherwise.
-  rest(this: Videos, embed?, keepCover = false) {
+  rest(this: Videos, embed: Embed, keepCover = false) {
     if (!this.feedEmbed(embed) || this.ePreview?.embed === embed || this.embedPending?.source === embed)
       return;
     if (this.menuHeldPosts?.has(embed.closest('shreddit-post'))) {
@@ -216,16 +217,16 @@ export const coverMethods = {
     if (state.kind === 'flags' && !this.held(state)) this.park(embed, frame, keepCover);
     else if (!frame.dataset.rtParked) this.cover(embed, true, keepCover);
   },
-  watchFeedSound(this: Videos, embed?) {
+  watchFeedSound(this: Videos, embed: Embed) {
     if (!this.io || !this.feedEmbed(embed)) return;
     this.feedSoundEmbeds.add(embed);
     this.io.observe(embed);
   },
-  stopWatchingFeedSound(this: Videos, embed?) {
+  stopWatchingFeedSound(this: Videos, embed: Embed) {
     if (this.feedSoundEmbeds.delete(embed) && !this.feedEmbeds.has(embed)) this.io?.unobserve(embed);
   },
   // Queued as its post arrives; prepared at the end of the scan, nearest the screen first.
-  observePoster(this: Videos, node?) {
+  observePoster(this: Videos, node: HTMLElement) {
     if (this.preparedPosters.has(node) || this.posterNodes.has(node)) return;
     this.posterNodes.add(node);
     if (!this.posterFlush) this.posterFlush = Promise.resolve().then(() => this.preparePosters());

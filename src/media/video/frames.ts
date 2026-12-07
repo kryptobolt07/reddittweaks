@@ -3,9 +3,10 @@ import { ANY_EMBED, allowAutoplay, embedOfFrame } from '../embed-frames';
 import { flagged, frameKind, frameMessage } from '../embed-protocol';
 import { HELLO_MS, PROBE_MS } from './constants';
 import type { Videos } from './controller';
+import type { Embed, Frame, FrameCommand, FrameEvent, FrameState, Layout, LevelReport } from './types';
 
 export const framesMethods = {
-  post(this: Videos, frame?, data?) {
+  post(this: Videos, frame: Frame, data: string) {
     try {
       frame.contentWindow?.postMessage(
         data,
@@ -13,14 +14,14 @@ export const framesMethods = {
       );
     } catch {}
   },
-  embedOrigin(this: Videos, frame?) {
+  embedOrigin(this: Videos, frame: Frame) {
     return env.embedHosts?.playerOrigin(frame.getAttribute('src')) || '';
   },
-  postDirect(this: Videos, frame?, rtMedia?, fields?) {
+  postDirect(this: Videos, frame: Frame, rtMedia: string, fields?: object) {
     const origin = this.embedOrigin(frame);
     if (origin) frame.contentWindow?.postMessage({ rtMedia, ...fields }, origin);
   },
-  held(this: Videos, state?) {
+  held(this: Videos, state: FrameState) {
     return Boolean(
       state.direct ||
         (this.directReady &&
@@ -32,17 +33,17 @@ export const framesMethods = {
   },
   // A supported player address whose provider is covered by the current grant (the original players, or an extra
   // provider granted host by host).
-  grantedFrame(this: Videos, frame?) {
+  grantedFrame(this: Videos, frame: Frame) {
     const src = frame.dataset.rtParked ? frame.dataset.rtSrc : frame.getAttribute('src');
     return this.originGranted(env.embedHosts?.playerOrigin(src || ''));
   },
-  originGranted(this: Videos, origin?) {
+  originGranted(this: Videos, origin?: string) {
     return Boolean(origin && (!env.embedHosts.isExtra?.(origin) || this.directOrigins.has(origin)));
   },
   // Reddit's own lite-youtube creates its iframe only when activated, inside its shadow root: the scan never registers
   // it, so its hello is matched here.
-  findFrame(this: Videos, source?) {
-    for (const embed of this.doc.querySelectorAll(ANY_EMBED)) {
+  findFrame(this: Videos, source: MessageEventSource) {
+    for (const embed of this.doc.querySelectorAll<HTMLElement>(ANY_EMBED)) {
       const lite = embed.shadowRoot?.querySelector('lite-youtube');
       for (const frame of [
         ...(embed.shadowRoot?.querySelectorAll('iframe') || []),
@@ -56,7 +57,7 @@ export const framesMethods = {
   // A frame the extension can drive from inside (its frame script said hello), or one expected to (Direct embed controls
   // granted and a supported player address) until it says hello or HELLO_MS pass without one. Such a player keeps its
   // own picture and controls: no still, cover or click layer is put over it.
-  expectDirect(this: Videos, frame?) {
+  expectDirect(this: Videos, frame: Frame) {
     const state = this.frameState(frame);
     if (state.direct) return true;
     if (!this.directReady || state.noHello || state.lapsed) return false;
@@ -77,27 +78,34 @@ export const framesMethods = {
       }, HELLO_MS);
     return true;
   },
-  dropCover(this: Videos, embed?) {
+  dropCover(this: Videos, embed: Embed) {
     embed.shadowRoot?.querySelector('[data-rt-parked-cover]')?.remove();
   },
   // What a player that just loaded should do: feed players wait (on their first frame) unless chosen; others play.
-  idleChoice(this: Videos, frame?) {
+  idleChoice(this: Videos, frame: Frame) {
     const embed = embedOfFrame(frame);
     if (!embed?.matches?.(ANY_EMBED) || !this.feedEmbed(embed)) return 'play';
-    return this.ePreview?.embed === embed || (embed as any).dataset.rtEmbedUsed === '1' ? 'play' : 'pause';
+    return this.ePreview?.embed === embed || embed.dataset.rtEmbedUsed === '1' ? 'play' : 'pause';
   },
-  framePolicy(this: Videos, frame?, block?, force = false) {
+  framePolicy(this: Videos, frame: Frame, block?: boolean, force = false) {
     const state = this.frameState(frame);
     if (!force && state.block === block) return;
     state.block = block;
     this.postDirect(frame, 'policy', { block });
   },
-  framePlayback(this: Videos, frame?, state?, kind?, user = false, restore = false) {
+  framePlayback(
+    this: Videos,
+    frame: Frame,
+    state: FrameState,
+    kind?: FrameEvent,
+    user = false,
+    restore = false
+  ) {
     const embed = embedOfFrame(frame),
       pending = this.embedPending;
     if (kind === 'play' || kind === 'pause') {
       state.reported = kind;
-      if (this.ePreview?.embed === embed) this.ePreview.playing = kind === 'play';
+      if (this.ePreview?.embed === embed) this.ePreview!.playing = kind === 'play';
     }
     if (kind === 'pause') {
       state.playing = false;
@@ -110,7 +118,7 @@ export const framesMethods = {
         state.restoringPaused &&
         !user &&
         this.ePreview?.embed !== embed &&
-        (embed as any)?.dataset.rtEmbedUsed !== '1'
+        embed?.dataset.rtEmbedUsed !== '1'
       ) {
         if (!state.direct) this.command(frame, 'pause');
         state.playing = false;
@@ -133,7 +141,7 @@ export const framesMethods = {
       }
     }
     if (!embed?.matches?.(ANY_EMBED) || this.ePreview?.embed === embed) return;
-    if (this.feedEmbed(embed) && (embed as any).dataset.rtEmbedUsed !== '1' && !user) {
+    if (this.feedEmbed(embed) && embed.dataset.rtEmbedUsed !== '1' && !user) {
       if (this.startMode('embed') === 'play') {
         this.command(frame, 'pause');
         if (!this.expectDirect(frame)) this.cover(embed, true, true);
@@ -145,14 +153,14 @@ export const framesMethods = {
         return;
       }
     }
-    (embed as any).dataset.rtEmbedUsed = '1';
+    embed.dataset.rtEmbedUsed = '1';
     this.dropShield(embed);
     if (this.feedEmbed(embed) && this.startMode('embed') !== 'default') this.watchFeedSound(embed);
     this.exclusive(embed);
     this.rememberedFrameVolume(frame);
   },
   // A player without our script reports its level. Ours and a preview's are not the viewer's.
-  frameLevelReport(this: Videos, frame?, state?, level?) {
+  frameLevelReport(this: Videos, frame: Frame, state: FrameState, level: LevelReport) {
     const before = state.level;
     state.level = { volume: level.volume ?? before?.volume, muted: level.muted ?? before?.muted ?? false };
     if (!before || (before.volume === state.level.volume && before.muted === state.level.muted)) return;
@@ -163,8 +171,8 @@ export const framesMethods = {
       return;
     this.recordEmbedLevel(frame, state.level);
   },
-  frameState(this: Videos, frame?) {
-    let state = this.frames.get(frame);
+  frameState(this: Videos, frame: Frame) {
+    let state: FrameState = this.frames.get(frame)!;
     if (!state) {
       state = { kind: frameKind(frame), queue: new Map(), frame };
       this.frames.set(frame, state);
@@ -176,7 +184,7 @@ export const framesMethods = {
         state.lapsed = false;
         this.framePolicy(frame, state.block, true);
         if (frame.dataset.rtWaiting === '1') {
-          this.win.clearTimeout(state.drawTimer);
+          this.win.clearTimeout(state.drawTimer!);
           state.drawTimer = this.win.setTimeout(
             () => this.finishEmbedDraw(frame),
             this.held(state) ? 1800 : 400
@@ -197,21 +205,21 @@ export const framesMethods = {
       this.frameSources.set(source, new WeakRef(frame));
     return state;
   },
-  dropFrameState(this: Videos, frame?) {
+  dropFrameState(this: Videos, frame?: Frame | null) {
     const state = frame && this.frames.get(frame);
     if (!state) return;
     for (const timer of [state.helloTimer, state.drawTimer, state.flushTimer, state.probeTimer])
-      this.win.clearTimeout(timer);
-    frame.removeEventListener('load', state.load);
+      this.win.clearTimeout(timer!);
+    frame.removeEventListener('load', state.load!);
     delete frame.dataset.rtDirect;
     this.frames.delete(frame);
     if (frame.contentWindow) this.frameSources.delete(frame.contentWindow);
   },
-  flushFrameCommands(this: Videos, frame?, state?, clear = true) {
+  flushFrameCommands(this: Videos, frame: Frame, state: FrameState, clear = true) {
     for (const messages of state.queue.values()) for (const data of messages) this.post(frame, data);
     if (clear) state.queue.clear();
   },
-  subscribe(this: Videos, frame?, state?) {
+  subscribe(this: Videos, frame: Frame, state: FrameState) {
     if (state.kind === 'playerjs')
       for (const value of ['ready', 'play', 'pause', 'ended'])
         this.post(
@@ -230,7 +238,7 @@ export const framesMethods = {
     else if (state.kind === 'youtube') this.post(frame, JSON.stringify({ event: 'listening', id: 'rt' }));
   },
   // Sends now and again once the player says it is ready (commands before that are dropped by these players).
-  command(this: Videos, frame?, method?, fields?) {
+  command(this: Videos, frame: Frame, method: FrameCommand, fields?: object) {
     const state = this.frameState(frame),
       sound = method === 'mute' || method === 'unmute';
     if (!state.direct && this.embedOrigin(frame)) {
@@ -250,7 +258,7 @@ export const framesMethods = {
       return true;
     }
     if (sound) state.commandAt = this.win.performance.now();
-    const messages = [].concat(frameMessage(state.kind, method)),
+    const messages = ([] as string[]).concat(frameMessage(state.kind, method)),
       channel = sound ? 'sound' : 'playback';
     for (const data of messages) this.post(frame, data);
     state.queue.delete(channel);
@@ -280,7 +288,7 @@ export const framesMethods = {
         if (state.pendingStart && !frame.dataset.rtParked) {
           const { src, sound } = state.pendingStart;
           allowAutoplay(frame);
-          frame.setAttribute('src', flagged(src, sound));
+          frame.setAttribute('src', flagged(src!, sound));
         }
         state.pendingStart = null;
       }, PROBE_MS);
@@ -291,15 +299,15 @@ export const framesMethods = {
   // player that is not the one chosen to play. A player with no control protocol (RedGIFs plays itself, muted and
   // looping, as soon as it loads) is also unloaded, so it never downloads or plays unseen; one with controls stays
   // loaded and paused under the image (as YouTube's phone feed returns to the thumbnail), so it resumes where it was.
-  park(this: Videos, embed?, frame?, keepCover = false, layout?) {
+  park(this: Videos, embed: Embed, frame: Frame, keepCover = false, layout?: Layout | null) {
     if (frame.dataset.rtParked) return;
     delete frame.dataset.rtWaiting;
     delete frame.dataset.rtDirect;
     this.dropShield(embed);
     const state = this.frameState(frame);
-    this.win.clearTimeout(state.helloTimer);
+    this.win.clearTimeout(state.helloTimer!);
     state.helloTimer = null;
-    this.win.clearTimeout(state.drawTimer);
+    this.win.clearTimeout(state.drawTimer!);
     state.drawTimer = null;
     state.queue.clear();
     Object.assign(state, {

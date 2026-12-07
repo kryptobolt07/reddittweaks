@@ -1,4 +1,5 @@
 import { ANY_EMBED } from '../embed-frames';
+import type { MediaKind } from './types';
 
 export const PLAYERS = 'shreddit-player, shreddit-player-2';
 export const GESTURE_MS = 1500;
@@ -43,4 +44,4 @@ export const EMBED_UI =
 export const BLURRED = 'shreddit-blurred-container[blurred]';
 export const NSFW_GATE = 'shreddit-blurred-container[reason="nsfw"]';
 export const POST_MEDIA = '[slot="post-media-container"]';
-export const kinds = ['video', 'gif', 'embed'];
+export const kinds: MediaKind[] = ['video', 'gif', 'embed'];

@@ -3,9 +3,15 @@ import { flagged, frameEvent, idleSource } from '../embed-protocol';
 import { DETAIL_PLAYER } from './constants';
 import { commentOf } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, Player, PlayerRestore, PostRestore, RestoreOptions, VideoEl } from './types';
 
 export const postRestoreMethods = {
-  restoreNativePost(this: Videos, post, player, { time, wantPaused, wantMuted, url }) {
+  restoreNativePost(
+    this: Videos,
+    post: HTMLElement,
+    player: Player,
+    { time, wantPaused, wantMuted, url }: RestoreOptions
+  ) {
     const initialVideo = this.video(player);
     if (!initialVideo) return false;
     if (this.direct?.player === player || this.isDetailMedia(player)) {
@@ -20,11 +26,11 @@ export const postRestoreMethods = {
     delete player.dataset.rtPausedAway;
     delete player.dataset.rtAutoplayBlocked;
     if (this.hovered === player && !this.previews.get(player)?.active) this.abandonPreview(player);
-    const clamp = (video) =>
+    const clamp = (video: VideoEl) =>
       Number.isFinite(video.duration) && video.duration > 0
         ? Math.min(time, Math.max(0, video.duration - 0.1))
         : time;
-    const restore = {
+    const restore: PlayerRestore = {
       post,
       player,
       url,
@@ -37,7 +43,7 @@ export const postRestoreMethods = {
       disposed: false,
       timer: 0,
       obs: null,
-      suppressPlay: (video) => {
+      suppressPlay: (video: VideoEl) => {
         if (restore.disposed) return;
         if (video.readyState >= 1) {
           const target = clamp(video);
@@ -77,7 +83,7 @@ export const postRestoreMethods = {
         Math.min(3500, restoreDeadline - performance.now())
       );
     };
-    const prepare = (video) => {
+    const prepare = (video: VideoEl | null) => {
       if (!video || video.readyState >= 1 || restore.prepared.has(video)) return;
       restore.prepared.add(video);
       if (player === video) {
@@ -98,13 +104,13 @@ export const postRestoreMethods = {
         } catch {}
       }
     };
-    const apply = (video) => {
+    const apply = (video: VideoEl | null) => {
       if (restore.disposed || this.dead || !player.isConnected) {
         if (!player.isConnected) restore.dispose();
         return;
       }
       if (!video?.isConnected) return;
-      if (this.previews.get(player)?.active && this.previews.get(player).video === video) {
+      if (this.previews.get(player)?.active && this.previews.get(player)!.video === video) {
         restore.dispose();
         return;
       }
@@ -141,16 +147,16 @@ export const postRestoreMethods = {
       }
       restore.dispose();
     };
-    const onMeta = (event) => apply(event.currentTarget);
-    const onEmptied = (event) => {
-      const v = event.currentTarget;
+    const onMeta = (event: Event) => apply(event.currentTarget as VideoEl);
+    const onEmptied = (event: Event) => {
+      const v = event.currentTarget as VideoEl;
       restore.prepared.delete(v);
       refreshTimer();
       prepare(v);
     };
-    const onNativePlay = (event) => {
-      const v = event.currentTarget;
-      if (this.previews.get(player)?.active && this.previews.get(player).video === v) {
+    const onNativePlay = (event: Event) => {
+      const v = event.currentTarget as VideoEl;
+      if (this.previews.get(player)?.active && this.previews.get(player)!.video === v) {
         restore.dispose();
         return;
       }
@@ -165,10 +171,10 @@ export const postRestoreMethods = {
       }
       if (wantPaused) apply(v);
     };
-    const onTimeUpdate = (event) => {
-      const v = event.currentTarget;
+    const onTimeUpdate = (event: Event) => {
+      const v = event.currentTarget as VideoEl;
       if (restore.disposed || !wantPaused || v.readyState < 1) return;
-      if (this.previews.get(player)?.active && this.previews.get(player).video === v) {
+      if (this.previews.get(player)?.active && this.previews.get(player)!.video === v) {
         restore.dispose();
         return;
       }
@@ -179,7 +185,7 @@ export const postRestoreMethods = {
       }
       if (!v.paused && !this.started.has(v) && !this.userStarted(player)) v.pause();
     };
-    const onUserInput = (event) => {
+    const onUserInput = (event: Event) => {
       if (!event.isTrusted && !globalThis.__rtVideoControlTest) return;
       const v = this.video(player);
       if (v && v.readyState >= 1 && time > 0.25 && v.currentTime < 0.25) {
@@ -189,14 +195,14 @@ export const postRestoreMethods = {
       }
       restore.dispose();
     };
-    const unbindVideo = (video) => {
+    const unbindVideo = (video: VideoEl | null) => {
       if (!video) return;
       for (const type of ['loadedmetadata', 'loadeddata', 'canplay']) video.removeEventListener(type, onMeta);
       video.removeEventListener('emptied', onEmptied);
       video.removeEventListener('play', onNativePlay);
       video.removeEventListener('timeupdate', onTimeUpdate);
     };
-    const bindVideo = (video) => {
+    const bindVideo = (video: VideoEl | null) => {
       if (!video || restore.video === video) return;
       unbindVideo(restore.video);
       restore.video = video;
@@ -229,7 +235,12 @@ export const postRestoreMethods = {
     apply(initialVideo);
     return true;
   },
-  restoreEmbedPost(this: Videos, post, embed, { time, wantPaused, wantMuted, url }) {
+  restoreEmbedPost(
+    this: Videos,
+    post: HTMLElement,
+    embed: Embed,
+    { time, wantPaused, wantMuted, url }: RestoreOptions
+  ) {
     if (this.directEmbed?.embed === embed || this.isDetailEmbed(embed)) {
       this.endDirectEmbed();
       if (this.isDetailEmbed(embed)) this.landing = '';
@@ -275,9 +286,9 @@ export const postRestoreMethods = {
     }
     const req = { time, paused: wantPaused, muted: wantPaused || wantMuted, restore: true };
     const isDirect = Boolean(state.direct || frame.dataset.rtDirect === 'true' || this.expectDirect(frame));
-    let passiveListener = null,
+    let passiveListener: ((event: MessageEvent) => void) | null = null,
       timer = 0;
-    const restore = {
+    const restore: PostRestore = {
       post,
       url,
       disposed: false,
@@ -335,7 +346,7 @@ export const postRestoreMethods = {
         this.postDirect(frame, 'seek', req);
       }
       if (!this.active && !state.direct) {
-        passiveListener = (event) => {
+        passiveListener = (event: MessageEvent) => {
           if (restore.disposed || !frame.isConnected) return;
           if (
             event.source === frame.contentWindow &&
@@ -351,7 +362,7 @@ export const postRestoreMethods = {
     } else {
       sendProtocol();
       if (!this.active && state.kind !== 'flags') {
-        passiveListener = (event) => {
+        passiveListener = (event: MessageEvent) => {
           if (restore.disposed || !frame.isConnected || event.source !== frame.contentWindow) return;
           const ev = frameEvent(state.kind, event.data);
           if (ev === 'ready') {

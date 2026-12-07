@@ -3,24 +3,25 @@ import { ANY_EMBED, EMBED, controlFrame, liteYouTube, youTubeLite } from '../emb
 import { BLURRED, CONTINUE_MS, EMBED_KEY, NSFW_GATE, POST_MEDIA } from './constants';
 import { nativeRevealButton, postId } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, EmbedPending, EmbedResume, PendingMedia } from './types';
 
 export const handoffEmbedMethods = {
   // Opening a post whose YouTube embed plays (or previews) continues it in the post's embed at the same second.
-  rememberEmbed(this: Videos, embed?, id?) {
+  rememberEmbed(this: Videos, embed: Embed, id: string) {
     const preview = this.ePreview?.embed === embed && this.ePreview.active ? this.ePreview : null;
     const reveal = this.revealedMediaGates.has(embed.closest(NSFW_GATE));
     const handoff = {
       id,
       from: this.win.location.pathname,
       source: embed,
-      sourceCard: embed.closest('shreddit-post'),
+      sourceCard: embed.closest<HTMLElement>('shreddit-post'),
       reveal,
       owner: env.owner(this.doc)
     };
     // Other providers: no position to read, but the same iframe (previewing, or one you clicked into) moves into the post.
     if (!liteYouTube(embed)) {
       const frame = controlFrame(embed),
-        state = this.frames.get(frame);
+        state = this.frames.get(frame!);
       if (
         !preview &&
         embed.dataset.rtEmbedUsed !== '1' &&
@@ -38,11 +39,11 @@ export const handoffEmbedMethods = {
         this.win.clearTimeout(preview.leave);
         this.dropLayer(preview);
         this.restoreHost(preview);
-        if (wantSound) this.frameSound(preview.frame, false);
+        if (wantSound) this.frameSound(preview.frame!, false);
       }
       this.clearEmbedHandoff();
       if (!this.continueOnOpen) return false;
-      const resume = progress
+      const resume: EmbedResume | null = progress
         ? {
             id,
             owner: env.owner(this.doc),
@@ -103,7 +104,7 @@ export const handoffEmbedMethods = {
     if (!held) embed.dispatchEvent(new this.win.Event('rt-embed-stop', { bubbles: true }));
     return true;
   },
-  watchEmbedHandoff(this: Videos, pending?) {
+  watchEmbedHandoff(this: Videos, pending: EmbedPending) {
     this.embedPending = pending;
     const watch = () => {
       if (this.embedPending !== pending || this.dead) return;
@@ -113,14 +114,18 @@ export const handoffEmbedMethods = {
     this.win.requestAnimationFrame(watch);
     this.embedExpiry = this.win.setTimeout(() => this.clearEmbedHandoff(), CONTINUE_MS);
   },
-  readyPostMedia(this: Videos, target?, pending?, id?) {
+  readyPostMedia(
+    this: Videos,
+    target: HTMLElement | undefined,
+    pending: PendingMedia | null | undefined,
+    id: string
+  ): target is HTMLElement {
     // Reddit can mount its blur before the player, or replace the blur's button during hydration.
-    const post =
-      !target &&
+    const post = (!target &&
       (pending?.held || pending?.reveal) &&
       [...this.doc.querySelectorAll('shreddit-post[id="t3_' + id + '"]')].find(
         (card) => card !== pending.sourceCard && !card.closest('shreddit-feed,shreddit-comment')
-      );
+      )) as HTMLElement | undefined; // `false` when no card is looked for
     const gate = target?.closest(BLURRED) || post?.querySelector?.(POST_MEDIA + ' ' + BLURRED);
     if (
       gate?.matches(NSFW_GATE) &&
@@ -142,10 +147,10 @@ export const handoffEmbedMethods = {
     }
     return Boolean(target?.isConnected && !target.closest(BLURRED));
   },
-  detailEmbedForHandoff(this: Videos, selector?, pending?) {
+  detailEmbedForHandoff(this: Videos, selector: string, pending?: EmbedPending | null) {
     const source = pending?.source,
       media = source?.closest(POST_MEDIA);
-    return [...this.doc.querySelectorAll(selector)].find(
+    return [...this.doc.querySelectorAll<HTMLElement>(selector)].find(
       (embed) => embed !== source && this.isDetailEmbed(embed) && (!media || embed.closest(POST_MEDIA))
     );
   },
@@ -171,7 +176,7 @@ export const handoffEmbedMethods = {
           target.dispatchEvent(new this.win.Event('rt-place-held-embed', { bubbles: true, cancelable: true }))
         )
           return;
-        target.style.visibility = target.dataset.rtIncoming;
+        target.style.visibility = target.dataset.rtIncoming!;
         delete target.dataset.rtIncoming;
         this.trackDetailEmbed(target);
         if (generic.frame?.isConnected) this.framePolicy(generic.frame, this.blockEmbedLinks(false));
@@ -225,7 +230,7 @@ export const handoffEmbedMethods = {
       }
       if (embed.dispatchEvent(new this.win.Event('rt-place-held-embed', { bubbles: true, cancelable: true })))
         return;
-      embed.style.visibility = embed.dataset.rtIncoming;
+      embed.style.visibility = embed.dataset.rtIncoming!;
       delete embed.dataset.rtIncoming;
       this.trackDetailEmbed(embed);
       this.embedPending = null;
@@ -242,7 +247,7 @@ export const handoffEmbedMethods = {
     if (!embed.dispatchEvent(new this.win.Event('rt-embed-continue', { bubbles: true, cancelable: true })))
       this.clearEmbedHandoff();
   },
-  restoreEmbedPosition(this: Videos, embed, { time, muted }) {
+  restoreEmbedPosition(this: Videos, embed: Embed, { time, muted }: { time: number; muted: boolean }) {
     const frame = controlFrame(embed, 'muted');
     if (!frame || !this.frameState(frame).direct) return false;
     this.postDirect(frame, 'resume', { time, muted });
@@ -250,8 +255,8 @@ export const handoffEmbedMethods = {
   },
   clearEmbedHandoff(this: Videos) {
     this.win.clearTimeout(this.embedExpiry);
-    for (const embed of this.doc.querySelectorAll('[data-rt-incoming]')) {
-      embed.style.visibility = embed.dataset.rtIncoming;
+    for (const embed of this.doc.querySelectorAll<HTMLElement>('[data-rt-incoming]')) {
+      embed.style.visibility = embed.dataset.rtIncoming!;
       delete embed.dataset.rtIncoming;
     }
     this.releaseHeldEmbed();

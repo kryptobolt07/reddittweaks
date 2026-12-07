@@ -4,15 +4,16 @@ import { levelMessages } from '../embed-protocol';
 import { DETAIL_PLAYER, PLAYERS, kinds } from './constants';
 import { mediaKind, viewMode } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, Frame, LevelReport, MediaKind, Player, Preview, SavedVolume, VideoEl } from './types';
 
 export const policyMethods = {
-  syncDirectEnhancements(this: Videos, frame?) {
+  syncDirectEnhancements(this: Videos, frame: Frame) {
     if (!this.frames.get(frame)?.direct) return;
     this.postDirect(frame, 'loop', { policy: this.loopPolicy });
     this.postDirect(frame, 'hold2x', { enabled: this.holdFor2x });
     this.postLevel(frame);
   },
-  configure(this: Videos, settings?) {
+  configure(this: Videos, settings?: Partial<RTSettings> | null) {
     const before = this.choice;
     this.settings = settings || {};
     this.choice = env.videoSettings(this.settings);
@@ -38,7 +39,7 @@ export const policyMethods = {
     if (this.startMode('gif', before) !== this.startMode('gif'))
       for (const player of [...this.loops.keys()]) this.stopLoop(player);
     if (this.startMode('embed') !== 'preview' && this.startMode('embed', before) === 'preview') {
-      for (const embed of this.doc.querySelectorAll(ANY_EMBED)) this.dropShield(embed);
+      for (const embed of this.doc.querySelectorAll<HTMLElement>(ANY_EMBED)) this.dropShield(embed);
     }
     if (this.startMode('embed') === 'default' && this.startMode('embed', before) !== 'default') {
       for (const [embed, obs] of this.watchedEmbeds) {
@@ -102,7 +103,7 @@ export const policyMethods = {
   // Whether a start Reddit makes by itself is stopped. Autoplay and Preview choose among feed and comment media only,
   // so a post's own video or GIF keeps Reddit's start there (blocking it left it paused for good, measured
   // 2026-11-23); Only when I press Play stops it everywhere.
-  blocksStart(this: Videos, player?, kind = mediaKind(player)) {
+  blocksStart(this: Videos, player: Player, kind: MediaKind = mediaKind(player)) {
     const mode = this.startMode(kind);
     return mode !== 'default' && (mode === 'play' || player.getAttribute?.('player-type') !== DETAIL_PLAYER);
   },
@@ -141,7 +142,7 @@ export const policyMethods = {
   },
   // Whether media carried into its post should have sound. A click on the video itself (openPost sets this.opening)
   // follows clickAudio; a click on the card around it (title, body, whitespace) follows cardClickAudio.
-  wantOpenSound(this: Videos, wasMuted?, { isPreview = false } = {}) {
+  wantOpenSound(this: Videos, wasMuted?: boolean, { isPreview = false } = {}) {
     if (this.opening || !this.cardOpen) return wasMuted ? this.unmutePreview : true;
     const policy = this.cardClickAudio;
     if (policy === 'unmute') return true;
@@ -157,7 +158,7 @@ export const policyMethods = {
   get streamQuality() {
     return this.choice.streamQuality;
   },
-  blockEmbedLinks(this: Videos, feed?) {
+  blockEmbedLinks(this: Videos, feed?: boolean) {
     return (
       this.choice.embedBlockLinks === 'both' || this.choice.embedBlockLinks === (feed ? 'feed' : 'posts')
     );
@@ -165,7 +166,7 @@ export const policyMethods = {
   get inView() {
     return kinds.some((kind) => viewMode(this.startMode(kind), this.touch));
   },
-  playback(this: Videos, video?) {
+  playback(this: Videos, video: VideoEl) {
     return {
       time: video.currentTime,
       muted: video.muted,
@@ -173,14 +174,14 @@ export const policyMethods = {
       rate: video.playbackRate
     };
   },
-  targetVolume(this: Videos, video?) {
+  targetVolume(this: Videos, video: VideoEl) {
     if (this.volumeMemory && this.savedVolume && this.savedVolume.volume > 0) return this.savedVolume.volume;
     return video.volume > 0 ? video.volume : 0.5;
   },
-  hasAudio(this: Videos, player?, video?) {
+  hasAudio(this: Videos, player?: Player | null, video?: VideoEl | null) {
     if (player?.hasAudio === false || player?.getAttribute?.('has-audio') === 'false') return false;
     if (video && video.mozHasAudio === false) return false;
-    const muteBtn = player?.shadowRoot?.querySelector?.('.mute-button');
+    const muteBtn = player?.shadowRoot?.querySelector?.<HTMLButtonElement>('.mute-button');
     if (muteBtn && (muteBtn.disabled || muteBtn.getAttribute('aria-disabled') === 'true')) return false;
     return true;
   },
@@ -192,30 +193,30 @@ export const policyMethods = {
     return { volume: volume > 0 ? volume : 0, muted: muted === true || !(volume > 0) };
   },
   // Each player takes the remembered level once, and again only after another video changed it.
-  takesLevel(this: Videos, player?) {
+  takesLevel(this: Videos, player: object) {
     if (!this.embedLevel || this.levelled.get(player) === this.levelRevision) return false;
     this.levelled.set(player, this.levelRevision);
     return true;
   },
-  rememberedEmbedVolume(this: Videos, embed?) {
+  rememberedEmbedVolume(this: Videos, embed: Embed) {
     if (!this.takesLevel(embed)) return;
-    const { volume, muted } = this.embedLevel;
+    const { volume, muted } = this.embedLevel!;
     embed.dataset.rtTargetVolume = String(volume);
     embed.dataset.rtTargetMuted = String(muted);
     embed.dispatchEvent(new this.win.Event('rt-embed-volume', { bubbles: true }));
   },
   // The same for other providers' frames. A frame with our script applies it by itself.
-  rememberedFrameVolume(this: Videos, frame?) {
+  rememberedFrameVolume(this: Videos, frame: Frame) {
     const state = this.frameState(frame);
     if (state.direct || state.kind === 'flags' || !this.takesLevel(frame)) return;
-    const { volume, muted } = this.embedLevel;
+    const { volume, muted } = this.embedLevel!;
     state.commandAt = this.win.performance.now();
     for (const data of levelMessages(state.kind, { volume, muted })) this.post(frame, data);
   },
   // A YouTube preview plays muted at the remembered level, so its own unmute button (or ours) brings that level, not
   // YouTube's 100, which would then be remembered as the viewer's (measured in Brave 2026-12-03).
-  markPreviewLevel(this: Videos, embed?) {
-    const level = this.volumeMemory && this.savedVolume?.volume > 0 ? this.savedVolume.volume : null;
+  markPreviewLevel(this: Videos, embed: Embed) {
+    const level = this.volumeMemory && this.savedVolume?.volume! > 0 ? this.savedVolume!.volume : null;
     if (level !== null) embed.dataset.rtPreviewLevel = String(level);
     else delete embed.dataset.rtPreviewLevel;
   },
@@ -224,7 +225,7 @@ export const policyMethods = {
     if (this.embedLevel?.muted) this.keepLevel({ volume: this.embedLevel.volume || 0.5, muted: false });
   },
   // A YouTube player plays with sound: at its own volume, or the remembered one.
-  embedSound(this: Videos, embed?) {
+  embedSound(this: Videos, embed: Embed) {
     this.wantsSound();
     this.rememberedEmbedVolume(embed);
     const ytFrame = youTubeFrame(embed);
@@ -232,47 +233,47 @@ export const policyMethods = {
     embed.dispatchEvent(new this.win.Event('rt-embed-sound', { bubbles: true }));
   },
   // The viewer changed the level inside an embed. 0 is a mute: the last audible volume is kept for when sound returns.
-  recordEmbedLevel(this: Videos, player, { volume, muted }) {
+  recordEmbedLevel(this: Videos, player: HTMLElement, { volume, muted }: LevelReport) {
     if (
       !this.volumeMemory ||
       !Number.isFinite(volume) ||
-      volume < 0 ||
-      volume > 1 ||
+      volume! < 0 ||
+      volume! > 1 ||
       typeof muted !== 'boolean'
     )
       return;
-    const audible = volume > 0 ? volume : this.savedVolume?.volume > 0 ? this.savedVolume.volume : 1,
+    const audible = volume! > 0 ? volume! : this.savedVolume?.volume! > 0 ? this.savedVolume!.volume : 1,
       next = { volume: audible, muted: muted || volume === 0 };
     if (this.savedVolume?.volume !== next.volume || this.savedVolume?.muted !== next.muted)
       this.keepLevel(next, player);
     this.levelled.set(player, this.levelRevision);
   },
-  keepLevel(this: Videos, value?, source = null) {
+  keepLevel(this: Videos, value: SavedVolume, source: HTMLElement | null = null) {
     this.savedVolume = value;
     this.levelRevision++;
-    this.win.clearTimeout(this.volumeSaveTimer);
+    this.win.clearTimeout(this.volumeSaveTimer!);
     this.volumeSaveTimer = this.win.setTimeout(() => this.saveVolume(this.savedVolume), 150);
     this.shareLevel(source);
   },
   // Controlled frames keep the level themselves, for their next start.
-  shareLevel(this: Videos, source = null) {
+  shareLevel(this: Videos, source: HTMLElement | null = null) {
     for (const [frame, state] of this.frames)
       if (state.direct && frame !== source) this.postLevel(frame, true);
   },
-  postLevel(this: Videos, frame?, later = false) {
+  postLevel(this: Videos, frame: Frame, later = false) {
     if (!this.volumeMemory) return;
     const level = this.embedLevel || { volume: 0, muted: false };
     this.postDirect(frame, 'volume', { ...level, later });
   },
   // Another tab (or window) changed it.
-  takeSaved(this: Videos, value?) {
+  takeSaved(this: Videos, value?: SavedVolume | null) {
     if (!value || (value.volume === this.savedVolume?.volume && value.muted === this.savedVolume?.muted))
       return;
     this.savedVolume = value;
     this.levelRevision++;
     this.shareLevel();
   },
-  applySavedVolume(this: Videos, player?, video?, allowUnmute = false) {
+  applySavedVolume(this: Videos, player: Player, video: VideoEl | null, allowUnmute = false) {
     if (!this.volumeMemory || !this.savedVolume || !video || mediaKind(player) === 'gif') return;
     const { volume, muted } = this.savedVolume;
     // The level only: never 0 (silence is a mute) and never a change of mute, which stays Reddit's or the viewer's.
@@ -289,10 +290,10 @@ export const policyMethods = {
       video.muted = true;
     }
   },
-  recordVolume(this: Videos, video?) {
+  recordVolume(this: Videos, video: VideoEl | null) {
     if (!this.volumeMemory || !video || !Number.isFinite(video.volume)) return;
     const next = { volume: Math.max(0, Math.min(1, video.volume)), muted: Boolean(video.muted) };
     if (next.volume !== this.savedVolume?.volume || next.muted !== this.savedVolume?.muted)
       this.keepLevel(next);
   }
-};
+} satisfies ThisType<Videos>;

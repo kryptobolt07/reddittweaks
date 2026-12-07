@@ -3,9 +3,13 @@ import { ANY_EMBED } from '../embed-frames';
 import { HOVER_MS, LEAVE_MS, PLAY_SETTLE_MS, PREVIEW_STALL_MS, kinds } from './constants';
 import { closedThread, mediaKind } from './helpers';
 import type { Videos } from './controller';
+import type { EventPath, Frame, FrameState, HoverEvent, Player, Preview, VideoEl } from './types';
+
+type PathNode = Node & { host?: PathNode };
+type EP = EventPath;
 
 export const previewMethods = {
-  desiredLoop(this: Videos, video?) {
+  desiredLoop(this: Videos, video: VideoEl) {
     if (this.loopPolicy === 'always') return true;
     if (this.loopPolicy === 'never') return false;
     if (this.loopPolicy === 'short')
@@ -13,12 +17,12 @@ export const previewMethods = {
     return null;
   },
   // The video's own loop value is kept the first time a policy changes it, and put back for Default.
-  applyLoopPolicy(this: Videos, player?, video?) {
+  applyLoopPolicy(this: Videos, player: Player, video: VideoEl | null) {
     if (!video || mediaKind(player) === 'gif') return;
     this.loopOriginal ||= new WeakMap();
     if (this.loopPolicy === 'default' || !this.active) {
       if (this.loopOriginal.has(video)) {
-        video.loop = this.loopOriginal.get(video);
+        video.loop = this.loopOriginal.get(video)!;
         this.loopOriginal.delete(video);
       }
       return;
@@ -28,7 +32,7 @@ export const previewMethods = {
     if (!this.loopOriginal.has(video)) this.loopOriginal.set(video, video.loop);
     video.loop = want;
   },
-  hover(this: Videos, event?) {
+  hover(this: Videos, event: HoverEvent) {
     if (
       !this.configured ||
       this.pending?.held ||
@@ -38,9 +42,10 @@ export const previewMethods = {
       (!event.isTrusted && !globalThis.__rtVideoControlTest)
     )
       return;
-    const path = event.composedPath(),
-      to = event.relatedTarget,
-      within = (node, root) => Boolean(node?.nodeType && (node === root || root.contains(node)));
+    const path = event.composedPath() as EventPath,
+      to = event.relatedTarget as Node | null,
+      within = (node: Node | null, root: Node) =>
+        Boolean(node?.nodeType && (node === root || root.contains(node)));
     if (this.embedHover(event, path, to, within)) return;
     const current = this.hovered,
       card = current && this.cardOf(current),
@@ -52,7 +57,7 @@ export const previewMethods = {
           (within(to, current) ||
             (current.matches(env.Overlay.searchPlayer) &&
               current.closest('a[href]') &&
-              within(to, current.closest('a[href]')))))
+              within(to, current.closest('a[href]')!))))
       )
         return;
       const preview = this.previews.get(current);
@@ -61,14 +66,14 @@ export const previewMethods = {
         if (player === current) this.stopHover();
         return;
       }
-      if (!path.includes(card) || within(to, card) || this.menuHeldPosts?.has(card)) return;
+      if (!path.includes(card!) || within(to, card!) || this.menuHeldPosts?.has(card)) return;
       this.win.clearTimeout(this.leaveTimer);
       this.leaveTimer = this.win.setTimeout(() => {
         if (this.hovered === current && !this.menuHeldPosts?.has(card)) this.stopHover();
       }, LEAVE_MS);
       return;
     }
-    if (current && path.includes(card)) this.win.clearTimeout(this.leaveTimer);
+    if (current && path.includes(card!)) this.win.clearTimeout(this.leaveTimer);
     if (
       !player ||
       this.startMode(mediaKind(player)) !== 'preview' ||
@@ -84,10 +89,10 @@ export const previewMethods = {
     this.hoverTimer = this.win.setTimeout(() => this.startPreview(player), HOVER_MS);
   },
   // Access went away while the player is on the page: it returns to its own behaviour (docs/popup-settings-spec.md, A5).
-  letGo(this: Videos, frame?, state?) {
+  letGo(this: Videos, frame: Frame, state: FrameState) {
     if (this.ePreview?.frame?.frame === frame || this.ePreview?.ytFrame === frame) this.stopEmbed();
     this.postDirect(frame, 'detach');
-    this.win.clearTimeout(state.helloTimer);
+    this.win.clearTimeout(state.helloTimer!);
     state.helloTimer = null;
     state.direct = false;
     state.lapsed = false;
@@ -99,7 +104,7 @@ export const previewMethods = {
   },
   // Access came back: a player that already holds the script answers hello. One that loaded meanwhile has no script
   // until it loads again, so it is not waited for (A6).
-  takeBack(this: Videos, frame?, state?) {
+  takeBack(this: Videos, frame: Frame, state: FrameState) {
     if (state.direct) return;
     state.lapsed = true;
     state.directSound = '';
@@ -123,10 +128,10 @@ export const previewMethods = {
     if (!kinds.some((kind) => this.startMode(kind) === 'preview')) return;
     const target = this.doc.elementFromPoint?.(this.pointer.x, this.pointer.y);
     if (!target) return;
-    const path = [];
-    for (let node = target; node; node = node.parentNode || node.host) path.push(node);
+    const path: EventTarget[] = [];
+    for (let node: PathNode | null = target; node; node = node.parentNode || node.host!) path.push(node);
     path.push(this.win);
-    if (!this.pointerPlayer(path) && !path.some((node) => node.matches?.(ANY_EMBED))) return;
+    if (!this.pointerPlayer(path as EP) && !(path as EP).some((node) => node.matches?.(ANY_EMBED))) return;
     this.hover({
       type: 'pointerover',
       pointerType: 'mouse',
@@ -138,7 +143,7 @@ export const previewMethods = {
   },
   // A failed start must not leave the player marked as hovered or in view: every later pointerover inside it, and every
   // in-view pick, would then return early until another video was played by hand.
-  abandonPreview(this: Videos, player?, retry = false) {
+  abandonPreview(this: Videos, player: Player, retry = false) {
     if (this.hovered === player) {
       this.win.clearTimeout(this.hoverTimer);
       this.hovered = null;
@@ -146,7 +151,7 @@ export const previewMethods = {
     }
     if (retry) this.retryPreview = player;
   },
-  startPreview(this: Videos, player?, activated = false) {
+  startPreview(this: Videos, player: Player, activated = false) {
     const video = this.video(player);
     if (this.hovered !== player) return false;
     if (!player.isConnected) {
@@ -227,7 +232,7 @@ export const previewMethods = {
     }, PREVIEW_STALL_MS);
     return true;
   },
-  startLoop(this: Videos, player?, activated = false) {
+  startLoop(this: Videos, player: Player, activated = false) {
     const video = this.video(player);
     if (!video || this.started.has(video)) return;
     if (this.loops.get(player) === video) {
@@ -240,7 +245,7 @@ export const previewMethods = {
     this.holdFeed(player);
     if (activated || video.readyState >= 1) this.playLoop(player, video);
   },
-  playLoop(this: Videos, player?, video?) {
+  playLoop(this: Videos, player: Player, video: VideoEl) {
     if (!closedThread(player) && video.paused)
       this.play(player, video)?.catch?.(() => {
         if (this.loops.get(player) !== video || !video.paused) return;
@@ -251,16 +256,16 @@ export const previewMethods = {
   // Previews and automatic loops hold Reddit's player muted (page bridge, rt-prepare-feed-preview); this hands it back.
   // Previews and loops hold Reddit's player muted (page bridge). The level it keeps meanwhile is the remembered one when
   // Remember volume has one; otherwise the bridge takes Reddit's saved level.
-  holdFeed(this: Videos, player?) {
-    const level = this.volumeMemory && this.savedVolume?.volume > 0 ? this.savedVolume.volume : null;
+  holdFeed(this: Videos, player: Player) {
+    const level = this.volumeMemory && this.savedVolume?.volume! > 0 ? this.savedVolume!.volume : null;
     if (level !== null) player.dataset.rtHoldLevel = String(level);
     else delete player.dataset.rtHoldLevel;
     player.dispatchEvent(new this.win.Event('rt-prepare-feed-preview', { bubbles: true }));
   },
-  releaseMuted(this: Videos, player?) {
+  releaseMuted(this: Videos, player?: Player | null) {
     player?.dispatchEvent?.(new this.win.Event('rt-release-feed-preview', { bubbles: true }));
   },
-  stopLoop(this: Videos, player?) {
+  stopLoop(this: Videos, player: Player) {
     const video = this.loops.get(player);
     this.loops.delete(player);
     if (video) this.releaseMuted(player);
@@ -268,7 +273,7 @@ export const previewMethods = {
   },
   // Playback goes through Reddit's own player (page bridge) so its controls show the playing state; a direct
   // <video>.play() left Reddit's play icon and poster up (measured 2026-11-19).
-  play(this: Videos, player?, video?) {
+  play(this: Videos, player: Player, video: VideoEl) {
     if (!player.dispatchEvent(new this.win.Event('rt-play-video', { bubbles: true, cancelable: true }))) {
       // Reddit's own player took the start and swallows its outcome: settle by whether the video is playing soon after,
       // so a refused start still reaches the callers' fallbacks.
@@ -278,7 +283,7 @@ export const previewMethods = {
           return;
         }
         let timer = 0;
-        const done = (ok) => {
+        const done = (ok: boolean) => {
           this.win.clearTimeout(timer);
           video.removeEventListener('playing', onPlay);
           ok ? resolve() : reject(Error('Playback did not start.'));
@@ -290,7 +295,7 @@ export const previewMethods = {
     }
     return video.play();
   },
-  playPreview(this: Videos, player?, preview?) {
+  playPreview(this: Videos, player: Player, preview: Preview) {
     if (preview.requested || this.hovered !== player) return;
     preview.requested = true;
     const { video } = preview;
@@ -327,6 +332,6 @@ export const previewMethods = {
     preview.video.pause();
     this.releaseMuted(player);
     preview.video.muted = preview.muted;
-    if (!preview.played) this.previews.delete(player);
+    if (!preview.played) this.previews.delete(player!);
   }
 };

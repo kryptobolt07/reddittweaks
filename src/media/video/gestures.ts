@@ -14,9 +14,12 @@ import {
 } from './constants';
 import { closedThread, commentOf, mediaKind } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, EventPath, Hold2x, Player, VideoEl } from './types';
+
+type Btn = HTMLButtonElement;
 
 export const gesturesMethods = {
-  startHold2x(this: Videos, event?, path?) {
+  startHold2x(this: Videos, event: PointerEvent, path: EventPath) {
     if (event.button > 0) return;
     const player = path.find((node) => node.matches?.(MEDIA_NODES));
     if (!player || closedThread(player) || mediaKind(player) === 'gif') return;
@@ -29,7 +32,7 @@ export const gesturesMethods = {
     const rect = video.getBoundingClientRect();
     if (isTouch && rect.width > 0 && event.clientX - rect.left < rect.width * 0.6) return;
     this.endHold2x(false);
-    const state: any = {
+    const state: Hold2x = {
       player,
       video,
       x: event.clientX,
@@ -50,11 +53,11 @@ export const gesturesMethods = {
           host &&
           host !== this.doc.body &&
           host !== player.shadowRoot &&
-          this.win.getComputedStyle(host).position === 'static'
+          this.win.getComputedStyle(host as HTMLElement).position === 'static'
         ) {
-          state.host = host;
-          state.hostPos = host.style.position;
-          host.style.position = 'relative';
+          state.host = host as HTMLElement;
+          state.hostPos = (host as HTMLElement).style.position;
+          (host as HTMLElement).style.position = 'relative';
         }
         if (player.shadowRoot && this.win.getComputedStyle(player).position === 'static') {
           state.host = player;
@@ -88,7 +91,7 @@ export const gesturesMethods = {
   // Search Media tab on touch: holding a clip shows the loading ring and preloads it in parallel; once the hold
   // completes, muted playback latches on and keeps playing after lifting the finger. Holding a clip that is already
   // playing toggles it off. Moving the finger first (a scroll) or lifting early cancels cleanly.
-  startHoldPreview(this: Videos, event?, path?) {
+  startHoldPreview(this: Videos, event: PointerEvent, path: EventPath) {
     this.endHoldPreview(false);
     if (
       event.button > 0 ||
@@ -196,7 +199,7 @@ export const gesturesMethods = {
     if (!this.hold2x) return;
     const h = this.hold2x;
     this.hold2x = null;
-    this.win.clearTimeout(h.timer);
+    this.win.clearTimeout(h.timer!);
     if (h.engaged) {
       try {
         h.video.playbackRate = h.rate;
@@ -209,8 +212,8 @@ export const gesturesMethods = {
       }
     }
   },
-  enterFullscreen(this: Videos, player?, video?) {
-    const btn = player?.shadowRoot?.querySelector?.('.fullscreen-button, [aria-label*="fullscreen" i]');
+  enterFullscreen(this: Videos, player: Player, video: VideoEl) {
+    const btn = player?.shadowRoot?.querySelector?.<Btn>('.fullscreen-button, [aria-label*="fullscreen" i]');
     if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
       btn.click();
       return;
@@ -229,7 +232,7 @@ export const gesturesMethods = {
       } catch {}
     }
   },
-  enterEmbedFullscreen(this: Videos, embed?) {
+  enterEmbedFullscreen(this: Videos, embed: Embed) {
     const frame = youTubeLite(embed)?.querySelector('iframe') || controlFrame(embed);
     if (typeof frame?.requestFullscreen === 'function') {
       Promise.resolve(frame.requestFullscreen()).catch(() => {});
@@ -247,7 +250,7 @@ export const gesturesMethods = {
   },
   // Sound is turned on through Reddit's own volume state (the page bridge), so the post's player keeps it, then comes
   // in over 200 ms instead of at full volume.
-  fadeIn(this: Videos, video?, volume?, player?) {
+  fadeIn(this: Videos, video: VideoEl, volume: number, player?: Player) {
     player?.dispatchEvent(new this.win.Event('rt-video-sound', { bubbles: true }));
     if (!(volume > 0)) {
       video.muted = false;
@@ -267,7 +270,13 @@ export const gesturesMethods = {
     step();
   },
   // Unified Click & Audio Interaction Matrix with strict click-target isolation (video surface only; controls/card stay native).
-  handleVideoClick(this: Videos, player?, video?, event?, path?) {
+  handleVideoClick(
+    this: Videos,
+    player: Player,
+    video: VideoEl | null,
+    event: PointerEvent,
+    path: EventPath
+  ) {
     if (!video) return;
     const restore = this.playerRestores?.get(player);
     if (restore) {
@@ -305,7 +314,7 @@ export const gesturesMethods = {
     const playButton = path.some((node) => node.matches?.(PLAY_BUTTON));
     if (playButton) {
       if (isPreview) {
-        if (!preview.played) {
+        if (!preview!.played) {
           this.stopHover();
           return;
         }
@@ -319,7 +328,7 @@ export const gesturesMethods = {
     // Strict isolation: never intercept native player controls (captions, scrubber, fullscreen, settings, links).
     if (path.some((node) => node.matches?.(PLAYER_CONTROLS))) return;
     if (path[0] !== video) return;
-    if (isPreview && !preview.played) {
+    if (isPreview && !preview!.played) {
       this.stopHover();
       return;
     }

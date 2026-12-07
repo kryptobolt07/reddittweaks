@@ -3,10 +3,13 @@ import { ANY_EMBED, EMBED, controlFrame, embedOfFrame, liteYouTube, youTubeFrame
 import { AUTOPLAY_MS, DETAIL_PLAYER, DWELL_MS, IN_VIEW, MEDIA_NODES, PLAYERS, kinds } from './constants';
 import { closedThread, commentOf, mediaKind, postId, viewMode } from './helpers';
 import type { Videos } from './controller';
+import type { Embed, EmbedPreview, Player, VideoEl } from './types';
+
+type E = Embed;
 
 export const visibilityMethods = {
-  onPlay(this: Videos, player?, event?) {
-    const video = event.target;
+  onPlay(this: Videos, player: Player, event: Event) {
+    const video = event.target as VideoEl;
     if (!(video instanceof (this.doc.defaultView?.HTMLMediaElement || HTMLMediaElement))) return;
     if (closedThread(player)) {
       video.pause();
@@ -68,9 +71,12 @@ export const visibilityMethods = {
     this.exclusive(video);
   },
   // One video plays at a time (opt-in enhancement): whatever starts pauses the rest (GIFs and held post moves excluded).
-  exclusive(this: Videos, source?) {
+  exclusive(this: Videos, source: HTMLElement) {
     if (!this.singleVideo) return;
-    const origin = source.matches?.('video') && commentOf(source) ? source : source.getRootNode?.()?.host;
+    const origin =
+      source.matches?.('video') && commentOf(source)
+        ? source
+        : (source.getRootNode?.() as ShadowRoot | undefined)?.host;
     if (origin?.matches?.(MEDIA_NODES) && mediaKind(origin) === 'gif') return;
     for (const embed of this.embedAway) if (embed !== source) this.embedAway.delete(embed);
     for (const player of this.players) {
@@ -90,7 +96,7 @@ export const visibilityMethods = {
       video.pause();
     }
     // Players Reddit inserted since the last scan aren't registered yet but can already be playing.
-    for (const player of this.doc.querySelectorAll(PLAYERS)) {
+    for (const player of this.doc.querySelectorAll<Player>(PLAYERS)) {
       if (this.players.has(player) || mediaKind(player) === 'gif') continue;
       const video = this.video(player);
       if (video && video !== source && !video.paused && this.pending?.sourceVideo !== video) video.pause();
@@ -106,12 +112,12 @@ export const visibilityMethods = {
         this.command(frame, 'pause');
     // Feed players that have played go back to their image (only when embedStart is overridden).
     if (this.startMode('embed') !== 'default') {
-      for (const embed of this.doc.querySelectorAll(ANY_EMBED))
+      for (const embed of this.doc.querySelectorAll<HTMLElement>(ANY_EMBED))
         if (
           embed !== source &&
           (embed.dataset.rtEmbedUsed === '1' ||
             youTubeFrame(embed) ||
-            this.frames.get(controlFrame(embed))?.played)
+            this.frames.get(controlFrame(embed)!)?.played)
         )
           this.rest(embed);
     }
@@ -131,9 +137,9 @@ export const visibilityMethods = {
     const id = postId(this.win.location.pathname),
       pending = this.activeHandoff();
     const keep = new Set(
-      [pending?.source, pending?.sourceVideo, this.mini?.node, this.mini?.slot].filter(Boolean)
+      [pending?.source, pending?.sourceVideo, this.mini?.node, this.mini?.slot].filter(Boolean) as Element[]
     );
-    const belongs = (node) => {
+    const belongs = (node: Element) => {
       if (keep.has(node) || [...keep].some((kept) => kept.contains?.(node) || node.contains?.(kept)))
         return true;
       if (id) {
@@ -148,7 +154,7 @@ export const visibilityMethods = {
         !node.closest?.('shreddit-post[view-context="CommentsPage"]')
       );
     };
-    for (const player of this.doc.querySelectorAll(PLAYERS)) {
+    for (const player of this.doc.querySelectorAll<Player>(PLAYERS)) {
       const video = this.video(player);
       if (!video || video.paused || belongs(player)) continue;
       video.pause();
@@ -158,19 +164,19 @@ export const visibilityMethods = {
       if (!frame.isConnected || !embed || belongs(embed)) continue;
       if (state.playing && (state.kind !== 'flags' || state.direct)) this.command(frame, 'pause');
     }
-    for (const embed of this.doc.querySelectorAll(EMBED))
+    for (const embed of this.doc.querySelectorAll<HTMLElement>(EMBED))
       if (embed.dataset.rtEmbedState === 'playing' && !belongs(embed))
         embed.dispatchEvent(new this.win.Event('rt-embed-stop', { bubbles: true }));
   },
-  block(this: Videos, player?, video?) {
+  block(this: Videos, player: Player, video: VideoEl) {
     if (this.previews.get(player)?.active) return;
     video.pause();
     player.dataset.rtAutoplayBlocked = 'true';
   },
-  onTime(this: Videos, event?) {
+  onTime(this: Videos, event: Event) {
     if (this.pending?.sourceVideo === event.target) this.updatePlayback(this.pending);
   },
-  observeAfterMove(this: Videos, player?) {
+  observeAfterMove(this: Videos, player: Player) {
     this.manageViewport(player, this.scrollAway !== 'default' && this.isDetailMedia(player));
     if (!this.io) return;
     this.visibilityReady.set(player, Infinity);
@@ -180,19 +186,19 @@ export const visibilityMethods = {
       this.win.requestAnimationFrame(() => {
         if (this.dead || !this.active) return;
         this.visibilityReady.set(player, this.win.performance.now());
-        if (player.isConnected && this.players.has(player)) this.io.observe(player);
+        if (player.isConnected && this.players.has(player)) this.io!.observe(player);
       });
     if (player.hasAttribute('data-rt-video-flying'))
       player.addEventListener('rt-video-placed', observe, { once: true });
     else this.win.requestAnimationFrame(observe);
   },
-  onVisibility(this: Videos, entries?) {
+  onVisibility(this: Videos, entries: IntersectionObserverEntry[]) {
     if (!this.active || this.dead) return;
     const pending = this.activeHandoff();
     // Feed layout settling without a scroll (cards loading in) also picks a phone preview.
     if (this.inView && !this.viewing) this.settle();
     for (const entry of entries) {
-      const player = entry.target,
+      const player = entry.target as Player,
         ready = this.visibilityReady.get(player);
       if (entry.intersectionRatio > 0 && this.direct && !this.direct.ended && this.direct.player === player)
         this.applyDirect();
@@ -264,7 +270,7 @@ export const visibilityMethods = {
       }
     }
   },
-  resumeAway(this: Videos, player?) {
+  resumeAway(this: Videos, player: Player) {
     const away = this.away.get(player),
       video = this.video(player);
     if (!away || this.scrollAway === 'default' || this.doc.hidden || closedThread(player)) {
@@ -292,7 +298,7 @@ export const visibilityMethods = {
     this.continued.add(video);
     this.play(player, video)?.catch?.(() => this.continued.delete(video));
   },
-  onEmbedVisibility(this: Videos, embed?, ratio?) {
+  onEmbedVisibility(this: Videos, embed: Embed, ratio: number) {
     if (this.scrollAway === 'default' || !this.isDetailEmbed(embed) || this.doc.hidden) return;
     const youtube = liteYouTube(embed),
       frame = youtube ? null : controlFrame(embed);
@@ -360,11 +366,11 @@ export const visibilityMethods = {
       return;
     const height = this.win.innerHeight,
       middle = height / 2;
-    let best = null,
+    let best: Player | null = null,
       distance = Infinity;
     const candidates = [...this.players]
       .filter((player) => this.previewable(player))
-      .concat([...this.doc.querySelectorAll(ANY_EMBED)].filter((embed) => this.feedEmbed(embed)));
+      .concat([...this.doc.querySelectorAll<Embed>(ANY_EMBED)].filter((embed) => this.feedEmbed(embed)));
     for (const node of candidates) {
       if (
         this.menuHeldPosts?.has(node) ||
@@ -408,7 +414,7 @@ export const visibilityMethods = {
     this.stopHover();
     if (!best) return;
     if (best.matches(ANY_EMBED)) {
-      const preview = (this.ePreview = { embed: best, card: best.closest('shreddit-post'), view: true });
+      const preview = (this.ePreview = { embed: best, card: best.closest<E>('shreddit-post')!, view: true });
       this.startEmbed(preview);
       return;
     }
