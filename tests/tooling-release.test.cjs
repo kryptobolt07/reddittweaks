@@ -15,6 +15,11 @@ function writeManifest(root, mutator) {
   return manifest;
 }
 
+function nextMinorVersion(version) {
+  const [major, minor] = version.split('.');
+  return `${major}.${Number(minor) + 1}.0`;
+}
+
 function fixture(t, options = {}) {
   const { channel = 'preview', versionName = undefined, changelog = undefined, skipBuild = false } = options;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-release-'));
@@ -240,26 +245,27 @@ test('release verifier rejects additional ZIP members', (t) => {
 
 test('prepare-release.mjs defaults to preview, updates manifest/content/changelog, and passes verification', (t) => {
   const s = fixture(t, { channel: 'preview', skipBuild: true });
+  const version = nextMinorVersion(s.version);
   const originalManifestRaw = fs.readFileSync(path.join(repo, 'extension/manifest.json'), 'utf8');
   fs.writeFileSync(path.join(s.root, 'extension/manifest.json'), originalManifestRaw);
 
   // Default (neither --preview nor --stable) -> preview channel.
-  const prep = s.prepare('0.73.0');
+  const prep = s.prepare(version);
   assert.equal(prep.status, 0, prep.stderr);
-  assert.match(prep.stdout, /Prepared preview release 0\.73\.0/);
+  assert.ok(prep.stdout.includes(`Prepared preview release ${version}`));
 
   const manifestRaw = fs.readFileSync(path.join(s.root, 'extension/manifest.json'), 'utf8');
   const manifest = JSON.parse(manifestRaw);
-  assert.equal(manifest.version, '0.73.0');
-  assert.equal(manifest.version_name, '0.73.0 preview');
+  assert.equal(manifest.version, version);
+  assert.equal(manifest.version_name, `${version} preview`);
   // Preserve inline array formatting in manifest.json.
   assert.ok(manifestRaw.includes('["https://reddit.com/*", "https://*.reddit.com/*"]'));
 
   const content = fs.readFileSync(path.join(s.root, 'extension/content.js'), 'utf8');
-  assert.match(content, /setAttribute\('data-rcs-version',\s*'0\.73\.0'\)/);
+  assert.ok(content.includes(`setAttribute('data-rcs-version', '${version}')`));
 
   const changelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');
-  assert.ok(changelog.startsWith('# 0.73.0 preview\n\n- **TODO.**'));
+  assert.ok(changelog.startsWith(`# ${version} preview\n\n- **TODO.**`));
   assert.match(changelog, new RegExp(`# ${s.version.replace(/\./g, '\\.')} preview`));
 
   const stale = s.pack();
@@ -268,11 +274,11 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   s.rebuild();
   assert.equal(s.pack().status, 0);
   const out = path.join(s.root, 'gh-out');
-  const verified = s.verify('--tag', 'v0.73.0', '--channel', 'preview', '--github-output', out);
+  const verified = s.verify('--tag', `v${version}`, '--channel', 'preview', '--github-output', out);
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(
     fs.readFileSync(out, 'utf8'),
-    'version=0.73.0\nprerelease=true\nchannel=preview\nrelease_title=Reddit Tweaks 0.73.0 preview\n'
+    `version=${version}\nprerelease=true\nchannel=preview\nrelease_title=Reddit Tweaks ${version} preview\n`
   );
 });
 
@@ -310,22 +316,23 @@ test('prepare-release.mjs --stable creates a clean normal release and promotes p
   );
 
   // Cutting a brand new stable version prepends a `# X.Y.Z` scaffold heading.
-  const nextStable = s.prepare('0.74.0', '--stable');
+  const version = nextMinorVersion(s.version);
+  const nextStable = s.prepare(version, '--stable');
   assert.equal(nextStable.status, 0, nextStable.stderr);
   assert.match(nextStable.stdout, /\[prepended\]/);
   const nextChangelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');
-  assert.ok(nextChangelog.startsWith('# 0.74.0\n\n- **TODO.**'));
+  assert.ok(nextChangelog.startsWith(`# ${version}\n\n- **TODO.**`));
 
   // Re-running with --preview on the same version inserts version_name back and converts heading cleanly.
-  const demote = s.prepare('--preview', '0.74.0');
+  const demote = s.prepare('--preview', version);
   assert.equal(demote.status, 0, demote.stderr);
   assert.match(demote.stdout, /\[converted\]/);
   const backManifest = JSON.parse(fs.readFileSync(path.join(s.root, 'extension/manifest.json'), 'utf8'));
-  assert.equal(backManifest.version_name, '0.74.0 preview');
-  assert.ok(fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8').startsWith('# 0.74.0 preview\n'));
+  assert.equal(backManifest.version_name, `${version} preview`);
+  assert.ok(fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8').startsWith(`# ${version} preview\n`));
 
   // Idempotent re-run leaves CHANGELOG unchanged.
-  const again = s.prepare('--preview', '0.74.0');
+  const again = s.prepare('--preview', version);
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /\[unchanged\]/);
 });
