@@ -7,8 +7,9 @@
  * esbuild's TypeScript transform, so type annotations, casts and formatting disappear, then parsed and
  * compared token by token:
  *
- *  1. Every function, class member and variable declared directly in the original top-level IIFE must
- *     exist with the same name and identical tokens somewhere in the split files.
+ *  1. Every function, class member and variable declared directly in the original top-level IIFE (or in the
+ *     module body when `topLevel: true`) must exist with the same name and identical tokens somewhere in the
+ *     split files.
  *     - A class method may become an object-literal method (installed on the prototype with
  *       src/core/install-methods.ts); getters and setters keep their kind.
  *     - `let x = v` may become a property `x: v` of a shared object or an assignment `env.x = v`.

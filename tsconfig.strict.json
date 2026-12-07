@@ -50,6 +50,7 @@
     "src/feeds/text-select.ts",
     "src/feeds/community-icons.ts",
     "src/feeds/public-browser.ts",
+    "src/popup/*.ts",
     "src/chat/data-client.ts",
     "src/chat/search-core.ts",
     "src/chat/date-picker.ts",

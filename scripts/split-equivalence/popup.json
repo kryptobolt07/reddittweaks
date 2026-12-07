@@ -1,0 +1,23 @@
+{
+  "base": "6fac80d",
+  "original": "src/popup/popup.ts",
+  "entry": "src/popup/popup.ts",
+  "files": [
+    "src/popup/backup.ts",
+    "src/popup/data-tab.ts",
+    "src/popup/dependencies.ts",
+    "src/popup/env.ts",
+    "src/popup/navigation.ts",
+    "src/popup/permissions.ts",
+    "src/popup/platform.ts",
+    "src/popup/search.ts",
+    "src/popup/settings.ts",
+    "src/popup/summary.ts",
+    "src/popup/types.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "statementsInEntry": false,
+  "topLevel": true
+}

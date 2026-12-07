@@ -368,3 +368,80 @@ test('split equivalence supports top-level ES module originals with topLevel: tr
   );
   assert.ok(changed.errors.some((error) => /function double changed/.test(error)));
 });
+
+test('split equivalence topLevel mode checks non-IIFE scripts across installX() modules', async () => {
+  const original = [
+    'const LIMIT = 3;',
+    'let total = 0;',
+    'const root = document.getElementById("app");',
+    'function bump(n) {',
+    '  total += n;',
+    '  return total;',
+    '}',
+    'if (root) root.dataset.limit = String(LIMIT);',
+    'bump(1);',
+    ''
+  ].join('\n');
+  const envFile = 'export const env: { total?: number; root?: HTMLElement | null } = {};\n';
+  const sectionFile = [
+    "import { env } from './a-env';",
+    'export const LIMIT = 3;',
+    'export function bump(n: number): number {',
+    '  env.total += n;',
+    '  return env.total;',
+    '}',
+    'export function installSection(): void {',
+    '  env.total = 0;',
+    '  env.root = document.getElementById("app");',
+    '  if (env.root) env.root.dataset.limit = String(LIMIT);',
+    '}',
+    ''
+  ].join('\n');
+  const entry = [
+    "import { bump, installSection } from './a-section';",
+    'installSection();',
+    'bump(1);',
+    ''
+  ].join('\n');
+  const config = { topLevel: true, statementsInEntry: false, aliases: ['env'] };
+
+  const ok = await miniSplit(
+    original,
+    { 'src/a.ts': entry, 'src/a-env.ts': envFile, 'src/a-section.ts': sectionFile },
+    config
+  );
+  assert.deepEqual(ok.errors, []);
+
+  const reordered = await miniSplit(
+    original,
+    {
+      'src/a.ts': "import { bump, installSection } from './a-section';\nbump(1);\ninstallSection();\n",
+      'src/a-env.ts': envFile,
+      'src/a-section.ts': sectionFile
+    },
+    config
+  );
+  assert.ok(reordered.errors.some((error) => /order changed/.test(error)));
+
+  const mutated = await miniSplit(
+    original,
+    {
+      'src/a.ts': entry,
+      'src/a-env.ts': envFile,
+      'src/a-section.ts': sectionFile.replace('LIMIT = 3', 'LIMIT = 4')
+    },
+    config
+  );
+  assert.ok(mutated.errors.some((error) => /variable LIMIT changed or missing/.test(error)));
+
+  const sideEffect = await miniSplit(
+    original,
+    {
+      'src/a.ts': entry,
+      'src/a-env.ts': `${envFile}export const bad = document.body;\n`,
+      'src/a-section.ts': sectionFile
+    },
+    config
+  );
+  assert.ok(sideEffect.errors.some((error) => /a-env\.ts: bad reads document/.test(error)));
+});
