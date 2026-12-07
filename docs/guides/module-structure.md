@@ -37,6 +37,10 @@ The O22 directories use these patterns: `src/posts/discovery/`, `src/posts/page-
 | Module top level | Only imports, declarations and `installMethods`. Nothing reads the page, calls functions or starts timers when a module loads. The entry runs everything. |
 | Entry file | It keeps the guard, the `env` assignments, the startup calls and the public globals. Keep it short: it wires modules together and holds no logic of its own. |
 
+## Style modules
+
+Modules that only export CSS text are named `*-styles.css.ts` (for example `src/feeds/content-mute-styles.css.ts`). They still build to `extension/*-styles.js`, which the manifest loads lazily and tests read by name, so they stay TypeScript rather than real `.css` files. Skip them with a `**/*.css.ts` glob when searching for logic.
+
 ## Moving code without changing it
 
 A split is a separate change from any fix. Move code verbatim first, then make fixes in their own commits.

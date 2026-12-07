@@ -3,7 +3,7 @@ import '../chat/native-labels';
 import '../chat/date-picker';
 import '../chat/global-search-model';
 import '../chat/media-preview';
-import '../chat/unified-search-styles';
+import '../chat/unified-search-styles.css';
 import '../chat/chat-filter-rail';
 import '../chat/unified-search';
 import '../chat/content';

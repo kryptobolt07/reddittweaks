@@ -63,24 +63,28 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/media/embed-player-main.ts', outfile: 'extension/embed-player-main.js' },
   { entry: 'src/visual-search/search-icons.ts', outfile: 'extension/search-icons.js', fixture: true },
   { entry: 'src/posts/share-links-settings.ts', outfile: 'extension/share-links-settings.js', fixture: true },
-  { entry: 'src/feeds/content-mute-styles.ts', outfile: 'extension/content-mute-styles.js', fixture: true },
   {
-    entry: 'src/media/download-media-styles.ts',
+    entry: 'src/feeds/content-mute-styles.css.ts',
+    outfile: 'extension/content-mute-styles.js',
+    fixture: true
+  },
+  {
+    entry: 'src/media/download-media-styles.css.ts',
     outfile: 'extension/download-media-styles.js',
     fixture: true
   },
   {
-    entry: 'src/feeds/subreddit-archive-styles.ts',
+    entry: 'src/feeds/subreddit-archive-styles.css.ts',
     outfile: 'extension/subreddit-archive-styles.js',
     fixture: true
   },
   {
-    entry: 'src/chat/unified-search-styles.ts',
+    entry: 'src/chat/unified-search-styles.css.ts',
     outfile: 'extension/unified-search-styles.js',
     fixture: true
   },
   {
-    entry: 'src/visual-search/visual-search-styles.ts',
+    entry: 'src/visual-search/visual-search-styles.css.ts',
     outfile: 'extension/visual-search-styles.js',
     fixture: true
   },

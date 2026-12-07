@@ -1,7 +1,7 @@
 # Repo Quality — Code Health Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `3 / 6` items complete
+- **Progress:** `4 / 6` items complete
 - **Branch:** `chore/repo-quality-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/guides/development.md`
@@ -75,12 +75,13 @@ Address the structural and tooling weaknesses a senior outside contributor would
   - *Verify:* `npm run typecheck` still passes; new section is present in the guide.
   - *Outcome:* Added a "Global namespace contract" section to `docs/guides/module-structure.md`: writer/reader/type/world rules, manifest and entry load order, and a table of the ~100 `RT*`/`RCS*` slots grouped by context (worker, isolated-boot, posts-boot, posts-idle, chat-idle, MAIN-world entries, on-demand tools, popup). Every slot was already declared, in `types/*.d.ts` or colocated with its writer via `declare global`; `RTLiveSubredditFilters`/`RTLiveSubredditFiltersDebug` got real shapes in place of `object`. Remaining opaque slots are logged in `docs/TODO.md`.
 
-- [ ] **Q06** Separate CSS style blobs from TypeScript source in the line-count and complexity picture.
+- [x] **Q06** Separate CSS style blobs from TypeScript source in the line-count and complexity picture.
   - *Context:* Four files (`subreddit-archive-styles.ts` 1,785 lines, `visual-search-styles.ts` 1,583 lines, `content-mute-styles.ts` 1,301 lines, `unified-search-styles.ts` 503 lines) are almost entirely raw CSS inside template literals. They inflate TypeScript metrics and confuse agents scanning for logic to modify.
   - *Suggested approach:* Evaluate whether these can be moved to `.css` files loaded via the build step (esbuild supports `--bundle` with CSS). If the shadow-DOM / adoptedStyleSheets injection pattern makes that impractical, at minimum rename them to `*-styles.css.ts` or move them to a `src/styles/` subdirectory so tooling and agents can exclude them from logic searches. Update `docs/FEATURE-MAP.md` and `tsconfig` paths accordingly.
   - *Agent note:* This is a "evaluate and decide" item — if the build complexity of moving to real CSS files is high, the rename/move approach gives most of the benefit at low cost. Document the decision either way.
   - *Files:* `src/feeds/subreddit-archive-styles.ts`, `src/visual-search/visual-search-styles.ts`, `src/feeds/content-mute-styles.ts`, `src/chat/unified-search-styles.ts`, `docs/FEATURE-MAP.md`, build config if changed.
   - *Verify:* `npm run check && npm run package && npm run verify:package`
+  - *Outcome:* Renamed the five generated style modules (the four listed plus `src/media/download-media-styles.ts`) to `*.css.ts` with `git mv`, so tooling and agents can skip them with one `**/*.css.ts` glob. Real `.css` files were rejected: the `extension/*-styles.js` outputs are lazy `document_idle` scripts that the manifest and package scripts order by name, tests load them through `readStyleModule`, and `content-mute-styles` is a fixture build entry, so real CSS would need a wrapping build step, a new injection path and test changes. Output filenames are unchanged; only `scripts/build.mjs` entry paths, two entry imports and the `tests/helpers/bundle-inputs.cjs` suffix regex changed.
 
 ---
 
