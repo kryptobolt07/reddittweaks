@@ -1,0 +1,8 @@
+{
+  "base": "2f82c46",
+  "original": "src/feeds/mute-model.ts",
+  "entry": "src/feeds/mute-model.ts",
+  "files": [
+    "src/feeds/mute-model/*.ts"
+  ]
+}

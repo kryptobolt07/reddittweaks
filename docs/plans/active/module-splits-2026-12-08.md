@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `5 / 10` items complete
+- **Progress:** `6 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -84,10 +84,11 @@ Read each file carefully before splitting; the boundary may need adjustment.
   - *Files:* `src/accounts/account-broker.ts`, `tests/account-switcher.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/account-switcher.test.cjs`
 
-- [ ] **S08** Split `src/feeds/mute-model.ts` (776 lines) into rule normalisation and rule matching.
+- [x] **S08** Split `src/feeds/mute-model.ts` (776 lines) into rule normalisation and rule matching.
   - *Suggested modules:* `src/feeds/mute-normalise.ts` (`normalizeRule`, `normalizeStore`, `compileRules`, `compileTextMatcher`), `src/feeds/mute-match.ts` (`matchPost`, `matchComment`, `matchText`, `scopeAllows`, `reasonLabel`). Both are pure functions with no DOM or side effects.
   - *Files:* `src/feeds/mute-model.ts`, `tests/content-mute.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/content-mute.test.cjs`
+  - *Outcome:* Split into five modules under `src/feeds/mute-model/`: `constants.ts`, `regex.ts` (safe-regex helpers shared by normalise and compile), `normalise.ts`, `compile.ts` and `match.ts`. The entry keeps text import/export helpers and `RTMuteModel`. Config `scripts/split-equivalence/mute-model.json`.
 
 - [ ] **S09** Split `src/posts/archive-view.ts` (990 lines) into media rendering and unavailability handling.
   - *Suggested modules:* `src/posts/archive-view-media.ts` (image, gallery, HLS observer, lightbox), `src/posts/archive-view-unavailable.ts` (`watchUnavailable`, `hydrateBackdrop`). Shared types and the public API stay in `archive-view.ts`.
