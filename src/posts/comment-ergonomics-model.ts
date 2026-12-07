@@ -3,7 +3,7 @@
   'use strict';
   if (globalThis.RTCommentErgonomicsModel) return;
 
-  const PALETTES = Object.freeze({
+  const PALETTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
     classic: Object.freeze([
       '#ff4500',
       '#0079d3',
@@ -47,10 +47,10 @@
     ])
   });
 
-  function buildThreadlineCss(theme, cvd = false) {
+  function buildThreadlineCss(theme: string | null | undefined, cvd = false): string {
     if (!theme || theme === 'off' || !Object.hasOwn(PALETTES, theme)) return '';
     const palette = cvd === true ? PALETTES.cvd : PALETTES[theme];
-    const rules = [];
+    const rules: string[] = [];
     for (let depth = 0; depth < 16; depth++) {
       const color = palette[depth % palette.length];
       rules.push(
@@ -65,20 +65,20 @@
   const COMMENT_PERMALINK_RE =
     /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/([a-z0-9]{1,10})\/(?:comment\/([a-z0-9]{1,32})|[^/]+\/([a-z0-9]{1,32}))\/?$/i;
 
-  function isPostPage(pathname) {
+  function isPostPage(pathname: unknown): boolean {
     return POST_PATH_RE.test(String(pathname || ''));
   }
 
-  function postIdOf(pathname) {
+  function postIdOf(pathname: unknown): string {
     return POST_PATH_RE.exec(String(pathname || ''))?.[1]?.toLowerCase() || '';
   }
 
-  function permalinkCommentId(pathname) {
+  function permalinkCommentId(pathname: unknown): string {
     const m = COMMENT_PERMALINK_RE.exec(String(pathname || ''));
     return (m?.[2] || m?.[3] || '').toLowerCase();
   }
 
-  function isCommentPermalink(pathname, search = '') {
+  function isCommentPermalink(pathname: unknown, search: unknown = ''): boolean {
     if (!isPostPage(pathname)) return false;
     if (COMMENT_PERMALINK_RE.test(String(pathname || ''))) return true;
     try {
@@ -89,12 +89,12 @@
     }
   }
 
-  function draftKey(pathname) {
+  function draftKey(pathname: unknown): string {
     const id = postIdOf(pathname);
     return id ? 'rt-comment-draft:' + id : '';
   }
 
-  function isAutoModOrPinnedBot(commentEl) {
+  function isAutoModOrPinnedBot(commentEl: Element | null | undefined): boolean {
     if (!commentEl || commentEl.nodeType !== 1) return false;
     if (commentEl.getAttribute('depth') !== '0') return false;
     const author = (commentEl.getAttribute('author') || '').trim();
@@ -113,7 +113,7 @@
     return /(?:bot|automod)$/i.test(author) || Boolean(commentEl.querySelector?.('[data-testid*="bot" i]'));
   }
 
-  function previewSnippet(text, maxLen = 60) {
+  function previewSnippet(text: unknown, maxLen = 60): string {
     const clean = String(text || '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -122,7 +122,12 @@
     return clean.slice(0, Math.max(1, maxLen - 1)).trimEnd() + '…';
   }
 
-  function findJumpTarget(items, currentY, direction, offset = 12) {
+  function findJumpTarget(
+    items: RTCommentJumpItem[] | null | undefined,
+    currentY: number,
+    direction: number,
+    offset = 12
+  ): Element | null {
     if (!Array.isArray(items) || !items.length || !direction) return null;
     if (direction > 0) {
       for (const item of items) {
@@ -137,7 +142,10 @@
     return null;
   }
 
-  function siblingComments(allComments, currentEl) {
+  function siblingComments(
+    allComments: Element[] | null | undefined,
+    currentEl: Element | null | undefined
+  ): Element[] {
     if (!Array.isArray(allComments) || !currentEl) return [];
     const depth = currentEl.getAttribute?.('depth') ?? '0';
     const parent = currentEl.parentElement?.closest?.('shreddit-comment') || null;

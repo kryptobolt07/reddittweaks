@@ -20,7 +20,7 @@
   ]);
 
   // Calibrated to Shreddit's own low-saturation highlight surfaces in light & dark themes
-  const THEMES = Object.freeze({
+  const THEMES: Readonly<Record<string, RTThreadVisitTheme>> = Object.freeze({
     gold: Object.freeze({
       lightBg: 'rgba(217, 155, 0, 0.08)',
       lightBorder: 'rgba(196, 136, 0, 0.58)',
@@ -67,57 +67,60 @@
   const POST_PATH_RE = /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i;
   const OWNER_RE = /^t2_[a-z0-9]{1,13}$/i;
 
-  function normalizePostId(raw) {
+  function normalizePostId(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     const m = POST_ID_RE.exec(raw.trim());
     return m ? 't3_' + m[1].toLowerCase() : '';
   }
 
-  function postIdFromPath(pathname) {
+  function postIdFromPath(pathname: unknown): string {
     if (typeof pathname !== 'string') return '';
     const m = POST_PATH_RE.exec(pathname);
     return m ? 't3_' + m[1].toLowerCase() : '';
   }
 
-  function normalizeOwner(raw) {
+  function normalizeOwner(raw: unknown): string {
     if (typeof raw !== 'string') return 'anon';
     const trimmed = raw.trim().toLowerCase();
     return OWNER_RE.test(trimmed) ? trimmed : 'anon';
   }
 
-  function storageKeyForOwner(owner) {
+  function storageKeyForOwner(owner: unknown): string {
     return STORAGE_PREFIX + normalizeOwner(owner);
   }
 
-  function normalizeRetentionDays(value) {
+  function normalizeRetentionDays(value: unknown): number {
     const num = Number(value);
     return RETENTION_DAYS.includes(num) ? num : 30;
   }
 
-  function retentionCutoff(value, now = Date.now()) {
+  function retentionCutoff(value: unknown, now = Date.now()): number {
     const days = normalizeRetentionDays(value);
     return days === UNLIMITED_RETENTION ? 0 : now - days * DAY_MS;
   }
 
-  function normalizeVisitLimit(value) {
+  function normalizeVisitLimit(value: unknown): number {
     const number = Number(value);
     return Number.isInteger(number) && number >= 1 && number <= MAX_VISITS_PER_POST
       ? number
       : DEFAULT_VISITS_PER_POST;
   }
 
-  function validTimestamp(ms) {
+  function validTimestamp(ms: unknown): number {
     const n = Number(ms);
     return Number.isFinite(n) && n > 946684800000 && n < 32503680000000 ? Math.floor(n) : 0;
   }
 
-  function validCount(value) {
+  function validCount(value: unknown): number | null {
     if (value == null || value === '') return null;
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 ? Math.min(1e9, Math.floor(n)) : null;
   }
 
-  function normalizeEntry(raw, { visitLimit = MAX_VISITS_PER_POST, oldest = 0 } = {}) {
+  function normalizeEntry(
+    raw: RTThreadVisitEntryRaw | null | undefined,
+    { visitLimit = MAX_VISITS_PER_POST, oldest = 0 }: { visitLimit?: number; oldest?: number } = {}
+  ): RTThreadVisitEntry | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const count = validCount(raw.count);
     // Older builds wrote a fresh lastVisit during rapid revisits but left
@@ -129,13 +132,17 @@
       .sort((a, b) => a - b)
       .slice(-normalizeVisitLimit(visitLimit));
     if (!visits.length) return null;
-    return { count: count ?? 0, visits, lastVisit: visits.at(-1) };
+    return { count: count ?? 0, visits, lastVisit: visits.at(-1)! };
   }
 
   function normalizeLedger(
-    raw,
-    { now = Date.now(), retentionDays = 30, visitLimit = MAX_VISITS_PER_POST } = {}
-  ) {
+    raw: RTThreadVisitLedgerRaw | null | undefined,
+    {
+      now = Date.now(),
+      retentionDays = 30,
+      visitLimit = MAX_VISITS_PER_POST
+    }: { now?: number; retentionDays?: number; visitLimit?: number } = {}
+  ): RTThreadVisitLedger {
     const source =
       raw?.posts && typeof raw.posts === 'object' && !Array.isArray(raw.posts)
         ? raw.posts
@@ -143,7 +150,7 @@
           ? raw
           : {};
     const cutoff = retentionCutoff(retentionDays, now);
-    const pairs = [];
+    const pairs: [string, RTThreadVisitEntry][] = [];
     for (const [k, v] of Object.entries(source)) {
       const id = normalizePostId(k);
       if (!id) continue;
@@ -155,22 +162,22 @@
       pairs.sort((a, b) => b[1].lastVisit - a[1].lastVisit);
       pairs.length = MAX_ENTRIES_PER_OWNER;
     }
-    const posts = Object.create(null);
+    const posts: Record<string, RTThreadVisitEntry> = Object.create(null);
     for (const [id, entry] of pairs) posts[id] = entry;
     return { schema: 1, posts };
   }
 
   function recordVisit(
-    ledger,
-    rawPostId,
+    ledger: RTThreadVisitLedgerRaw | null | undefined,
+    rawPostId: unknown,
     {
       count = null,
       now = Date.now(),
       retentionDays = 30,
       visitLimit = DEFAULT_VISITS_PER_POST,
       isPermalink = false
-    } = {}
-  ) {
+    }: RTThreadVisitChangeOptions & { count?: unknown; isPermalink?: boolean } = {}
+  ): RTThreadVisitResult {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -192,7 +199,7 @@
     const previousVisit = existing?.lastVisit || 0;
 
     // Never clobber a known count with 0/missing on permalink views or unhydrated cards.
-    let nextCount;
+    let nextCount: number;
     if (parsedCount == null) {
       nextCount = existing ? existing.count : 0;
     } else if (isPermalink && parsedCount === 0 && existing && existing.count > 0) {
@@ -202,7 +209,7 @@
     }
 
     const entry = normalizeEntry({ count: nextCount, visits: previousVisits, lastVisit: ts }, { visitLimit });
-    clean.posts[id] = entry;
+    clean.posts[id] = entry!;
 
     // Enforce cap after insertion.
     const keys = Object.keys(clean.posts);
@@ -224,10 +231,15 @@
   }
 
   function markReadNow(
-    ledger,
-    rawPostId,
-    { count = null, now = Date.now(), retentionDays = 30, visitLimit = DEFAULT_VISITS_PER_POST } = {}
-  ) {
+    ledger: RTThreadVisitLedgerRaw | null | undefined,
+    rawPostId: unknown,
+    {
+      count = null,
+      now = Date.now(),
+      retentionDays = 30,
+      visitLimit = DEFAULT_VISITS_PER_POST
+    }: RTThreadVisitChangeOptions & { count?: unknown } = {}
+  ): RTThreadVisitWriteResult {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -246,16 +258,16 @@
   }
 
   function creditSelfReply(
-    ledger,
-    rawPostId,
+    ledger: RTThreadVisitLedgerRaw | null | undefined,
+    rawPostId: unknown,
     {
       delta = 1,
       currentCount = null,
       now = Date.now(),
       retentionDays = 30,
       visitLimit = DEFAULT_VISITS_PER_POST
-    } = {}
-  ) {
+    }: RTThreadVisitChangeOptions & { delta?: unknown; currentCount?: unknown } = {}
+  ): RTThreadVisitWriteResult {
     const id = normalizePostId(rawPostId);
     const ts = validTimestamp(now) || Date.now();
     const clean = normalizeLedger(ledger, { now: ts, retentionDays, visitLimit });
@@ -275,7 +287,7 @@
     return { ledger: clean, entry, changed: true };
   }
 
-  function computeNewCount(entry, currentCount) {
+  function computeNewCount(entry: RTThreadVisitEntryRaw | null | undefined, currentCount: unknown): number {
     if (!entry || typeof entry !== 'object') return 0;
     const saved = validCount(entry.count);
     const live = validCount(currentCount);
@@ -283,7 +295,7 @@
     return live > saved ? live - saved : 0;
   }
 
-  function parseCreatedMs(raw) {
+  function parseCreatedMs(raw: unknown): number {
     if (typeof raw === 'number') {
       if (!Number.isFinite(raw) || raw <= 0) return 0;
       return raw < 1e12 ? Math.floor(raw * 1000) : Math.floor(raw);
@@ -294,10 +306,14 @@
   }
 
   function isCommentUnread(
-    commentCreatedMs,
-    cutoffMs,
-    { author = '', selfUsername = '', skipOwn = true } = {}
-  ) {
+    commentCreatedMs: number,
+    cutoffMs: number,
+    {
+      author = '',
+      selfUsername = '',
+      skipOwn = true
+    }: { author?: string; selfUsername?: string; skipOwn?: boolean } = {}
+  ): boolean {
     if (!Number.isFinite(cutoffMs) || cutoffMs <= 0) return false;
     if (!Number.isFinite(commentCreatedMs) || commentCreatedMs <= 0) return false;
     if (commentCreatedMs <= cutoffMs) return false;
@@ -312,7 +328,7 @@
     return true;
   }
 
-  function formatRelativeDuration(targetMs, now = Date.now()) {
+  function formatRelativeDuration(targetMs: unknown, now = Date.now()): string {
     const diff = Math.max(0, Math.floor((now - Number(targetMs || 0)) / 1000));
     if (diff < 60) return 'Just now';
     const mins = Math.floor(diff / 60);
@@ -335,7 +351,7 @@
     return months === 1 ? '1 month ago' : `${months} months ago`;
   }
 
-  function formatShortDuration(targetMs, now = Date.now()) {
+  function formatShortDuration(targetMs: unknown, now = Date.now()): string {
     const diff = Math.max(0, Math.floor((now - Number(targetMs || 0)) / 1000));
     if (diff < 60) return 'just now';
     const mins = Math.floor(diff / 60);
@@ -348,7 +364,7 @@
     return `${months}mo ago`;
   }
 
-  function buildHighlightCss(themeName = 'gold', unvisitedThemeName = 'match') {
+  function buildHighlightCss(themeName = 'gold', unvisitedThemeName = 'match'): string {
     const t = Object.hasOwn(THEMES, themeName) ? THEMES[themeName] : THEMES.gold;
     const u =
       unvisitedThemeName && unvisitedThemeName !== 'match' && Object.hasOwn(THEMES, unvisitedThemeName)

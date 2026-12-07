@@ -4,16 +4,16 @@
 (() => {
   'use strict';
   if (globalThis.RTThreadVisitsBroker) return;
-  const Model = globalThis.RTThreadVisitsModel;
+  const Model = globalThis.RTThreadVisitsModel!;
   const SETTINGS_KEY = globalThis.RTRuntime.SETTINGS_STORAGE_KEY;
   if (!Model || !globalThis.RTThreadVisitsStore) return;
 
-  let writeQueue = Promise.resolve();
+  let writeQueue: Promise<unknown> = Promise.resolve();
 
-  const isPopup = (sender) =>
+  const isPopup = (sender: RTMessageSender | undefined) =>
     (sender?.frameId ?? 0) === 0 && sender?.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
 
-  const isRedditTop = (sender) => {
+  const isRedditTop = (sender: RTMessageSender | undefined) => {
     try {
       const u = new URL(sender?.url || sender?.tab?.url || '');
       return (
@@ -27,7 +27,7 @@
     }
   };
 
-  async function readSettings() {
+  async function readSettings(): Promise<Partial<RTSettings>> {
     try {
       if (globalThis.RTWorkerSettings) return await RTWorkerSettings.get();
       const stored = await chrome.storage.local.get(SETTINGS_KEY);
@@ -44,19 +44,20 @@
       // Only the key names: everything else in storage (directories, checks) can be large.
       async keys() {
         const all =
-          typeof chrome.storage.local.getKeys === 'function'
-            ? await chrome.storage.local.getKeys()
+          typeof (chrome.storage.local as RTStorageArea & { getKeys?(): Promise<string[]> }).getKeys ===
+          'function'
+            ? await (chrome.storage.local as RTStorageArea & { getKeys(): Promise<string[]> }).getKeys()
             : Object.keys((await chrome.storage.local.get(null)) || {});
-        return all.filter((key) => key.startsWith(Model.STORAGE_PREFIX));
+        return all.filter((key: string) => key.startsWith(Model.STORAGE_PREFIX));
       },
-      get: (keys) => chrome.storage.local.get(keys),
-      remove: (keys) => chrome.storage.local.remove(keys)
+      get: (keys: string[]) => chrome.storage.local.get(keys),
+      remove: (keys: string[]) => chrome.storage.local.remove(keys)
     }
   });
   const PRUNE_EVERY_MS = 60 * 60 * 1000;
   let prunedAt = 0,
     retentionRevision = 0;
-  function pruneHistory(days, revision = retentionRevision) {
+  function pruneHistory(days: number | undefined, revision = retentionRevision) {
     return store.prune(days, () => revision === retentionRevision);
   }
   function pruneSometimes() {
@@ -71,21 +72,35 @@
   }
 
   // Not awaited: a frozen or busy tab must never hold up the answer, or the visits queued behind it.
-  function broadcastUpdate(payload, { includeIncognito = false } = {}) {
-    return Promise.resolve(chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] }))
+  function broadcastUpdate(
+    payload: Record<string, unknown>,
+    { includeIncognito = false }: { includeIncognito?: boolean } = {}
+  ) {
+    return Promise.resolve(
+      (chrome.tabs as unknown as RTThreadVisitsTabs).query({
+        url: ['https://reddit.com/*', 'https://*.reddit.com/*']
+      })
+    )
       .then((tabs) => {
         for (const tab of tabs) {
           if (!Number.isInteger(tab?.id)) continue;
           if (tab.incognito && !includeIncognito) continue;
           Promise.resolve(
-            chrome.tabs.sendMessage(tab.id, { scope: 'rt-thread-visits', ...payload }, { frameId: 0 })
+            (chrome.tabs as unknown as RTThreadVisitsTabs).sendMessage(
+              tab.id!,
+              { scope: 'rt-thread-visits', ...payload },
+              { frameId: 0 }
+            )
           ).catch(() => {});
         }
       })
       .catch(() => {});
   }
 
-  async function handle(message, sender) {
+  async function handle(
+    message: RTThreadVisitsMessage,
+    sender: RTMessageSender | undefined
+  ): Promise<RTThreadVisitsReply> {
     if (sender?.id !== chrome.runtime.id) throw Error('Invalid extension sender.');
     const popup = isPopup(sender);
     const reddit = isRedditTop(sender);
@@ -248,13 +263,17 @@
     throw Error('Unknown thread visit action.');
   }
 
-  const onMessage = (message, sender, respond) => {
+  const onMessage = (
+    message: RTThreadVisitsMessage | undefined,
+    sender: RTMessageSender,
+    respond: (value: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-thread-visits') return;
-    const isRead = ['lookup-batch', 'read-post', 'stats'].includes(message.action);
+    const isRead = ['lookup-batch', 'read-post', 'stats'].includes(message.action!);
     const work = isRead
       ? handle(message, sender)
       : (writeQueue = writeQueue.catch(() => {}).then(() => handle(message, sender)));
-    work.then(respond, (err) =>
+    work.then(respond, (err: { message?: string } | undefined) =>
       respond({ ok: false, error: err?.message || 'Thread visit history unavailable.' })
     );
     return true;
@@ -275,7 +294,8 @@
       if (Model.retentionCutoff(next, now) > Model.retentionCutoff(previous, now))
         pruneHistory(next).catch(() => {});
     }
-    const limit = (value) => Model.normalizeVisitLimit(value?.unreadVisitLimit);
+    const limit = (value: { unreadVisitLimit?: unknown } | undefined) =>
+      Model.normalizeVisitLimit(value?.unreadVisitLimit);
     if (limit(changes[SETTINGS_KEY].newValue) < limit(changes[SETTINGS_KEY].oldValue)) compactHistory();
   });
 
@@ -288,7 +308,11 @@
       })
       .catch(() => {});
   }
-  chrome.runtime.onInstalled?.addListener((details) => {
+  (
+    chrome.runtime as RTExtensionAPI['runtime'] & {
+      onInstalled?: RTBrowserEvent<(details: { reason?: string }) => void>;
+    }
+  ).onInstalled?.addListener((details) => {
     if (details.reason === 'update') compactHistory();
   });
 

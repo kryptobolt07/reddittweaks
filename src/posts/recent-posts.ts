@@ -9,22 +9,24 @@
     OURS = '[data-rt-ui="recent-post"]',
     OUR_UI = '[data-rt-ui="recent-post"], [data-rt-ui="recent-rule"]';
   const signedIn = globalThis.RTRuntime.account;
-  const idsOf = (el) => {
+  const idsOf = (el: Element) => {
     try {
       return JSON.parse(el.getAttribute('recent-post-ids') || '[]')
-        .filter((id) => /^t3_[a-z0-9]{1,10}$/i.test(id))
+        .filter((id: string) => /^t3_[a-z0-9]{1,10}$/i.test(id))
         .slice(0, 30)
-        .map((id) => id.toLowerCase());
+        .map((id: string) => id.toLowerCase());
     } catch {
       return [];
     }
   };
-  const slotOf = (el) => [...el.children].find((node) => node.getAttribute('slot') === 'posts') || null;
-  const rowsOf = (slot) =>
+  const slotOf = (el: Element) =>
+    [...el.children].find((node) => node.getAttribute('slot') === 'posts') || null;
+  const rowsOf = (slot: Element) =>
     [...slot.children].filter(
       (node) => node.localName !== 'hr' && !node.matches(OURS) && node.querySelector('[post-id]')
     );
-  const idOf = (row) => (row.querySelector('[post-id]')?.getAttribute('post-id') || '').toLowerCase();
+  const idOf = (row: Element) =>
+    (row.querySelector('[post-id]')?.getAttribute('post-id') || '').toLowerCase();
 
   // Reddit's elements are parsed, never constructed (contract F7); text and addresses are set, never parsed.
   const TEMPLATE =
@@ -34,16 +36,17 @@
     '<div class="flex"><a data-rt-post class="flex flex-wrap group text-secondary-plain-weak hover:text-secondary-plain-weak dark:text-secondary-plain-strong dark:hover:text-secondary-plain-strong xs:dark:text-secondary-plain-weak xs:dark:hover:text-secondary-plain-weak a no-visited no-underline hover:no-underline cursor-pointer min-w-0"><div class="flex grow min-w-0 mb-2xs mt-2xs"><div class="flex flex-col gap-2xs grow mt-2xs min-w-0"><h3 class="text-label-1 line-clamp-2 m-0 overflow-hidden group-hover:underline" dir="auto"></h3></div></div></a></div>' +
     '<div class="min-w-full mt-2xs truncate"><div class="text-secondary-plain-weak text-12" data-rt-facts></div></div></div></div></div>';
 
-  function build(doc, item) {
-    const parse = (html) => doc.adoptNode(globalThis.RTRuntime.parseElement(doc, html));
+  function build(doc: Document, item: RTViewedItem) {
+    const parse = (html: string) =>
+      doc.adoptNode(globalThis.RTRuntime.parseElement(doc, html)!) as HTMLElement;
     const row = parse(TEMPLATE),
-      q = (selector) => row.querySelector(selector),
+      q = <T extends HTMLElement = HTMLElement>(selector: string) => row.querySelector(selector) as T,
       user = /^u_(.+)$/i.exec(item.subreddit);
     row.dataset.rtPostId = item.fullname;
-    const community = q('[data-rt-community]');
+    const community = q<HTMLAnchorElement>('[data-rt-community]');
     community.href = user ? '/user/' + user[1] + '/' : '/r/' + item.subreddit + '/';
     q('[data-rt-name]').textContent = user ? 'u/' + user[1] : 'r/' + item.subreddit;
-    const paint = (icon) => {
+    const paint = (icon: unknown) => {
       if (typeof icon !== 'string' || !/^https:\/\//.test(icon) || row.querySelector('[data-rt-icon] img'))
         return;
       const img = doc.createElement('img');
@@ -65,7 +68,7 @@
       } catch {}
     const time = q('faceplate-timeago');
     time.setAttribute('ts', new Date(item.created * 1000).toISOString());
-    q('[data-rt-post]').href = item.permalink;
+    q<HTMLAnchorElement>('[data-rt-post]').href = item.permalink;
     const title = q('h3');
     title.textContent = item.title;
     title.title = item.title;
@@ -77,30 +80,43 @@
     for (const [value, word] of [
       [item.score, 'upvote'],
       [item.comments, 'comment']
-    ]) {
+    ] as [number | undefined, string][]) {
       if (!Number.isFinite(value)) continue;
       const dot = doc.createElement('span');
       dot.className = 'me-2xs ms-2xs';
       dot.setAttribute('aria-hidden', 'true');
       dot.textContent = '·';
       const number = parse('<faceplate-number pretty=""></faceplate-number>');
-      number.setAttribute('number', String(Math.max(0, value)));
+      number.setAttribute('number', String(Math.max(0, value!)));
       facts.append(' ', dot, ' ', number, ' ' + word + (value === 1 ? '' : 's'));
     }
     return row;
   }
 
   class Recent {
+    declare doc: Document;
+    declare send: (message: RTViewedMessage) => Promise<RTViewedReply | null>;
+    declare on: boolean;
+    declare dead: boolean;
+    declare runs: WeakMap<Element, object>;
+    declare stripped: WeakSet<Element>;
+    declare unsubs: (() => void)[];
+    declare clearing: { el: Element; owner: string; path: string; until: number } | null;
+    declare clearTimer: number;
+    declare onClick: (event: Event) => void;
+    declare onShow: (event: PageTransitionEvent) => void;
+    declare observe: boolean;
+
     constructor({
       doc = document,
-      send = (message) =>
+      send = (message: RTViewedMessage) =>
         Promise.resolve(
           globalThis.chrome?.runtime?.id
             ? chrome.runtime.sendMessage({ scope: 'rt-viewed', ...message })
             : null
         ).catch(() => null),
       observe = true
-    } = {}) {
+    }: RTRecentOptions = {}) {
       this.doc = doc;
       this.send = send;
       this.on = false;
@@ -116,7 +132,7 @@
       };
       this.observe = observe;
     }
-    configure(settings) {
+    configure(settings: Partial<RTSettings> | null | undefined) {
       const next = M.normalizeSettings(settings || {}),
         on = next.postDiscovery && next.historyNsfw && next.historyNsfwRecent;
       if (on === this.on || this.dead) return;
@@ -126,7 +142,7 @@
         return;
       }
       this.doc.addEventListener('click', this.onClick, true);
-      this.doc.defaultView.addEventListener('pageshow', this.onShow);
+      this.doc.defaultView!.addEventListener('pageshow', this.onShow);
       // Reddit draws the list again with each page and after changes to it.
       if (this.observe && globalThis.RTCore?.observer)
         this.unsubs.push(
@@ -151,7 +167,7 @@
     sync() {
       if (this.on && !this.dead) for (const el of this.doc.querySelectorAll('recent-posts')) this.render(el);
     }
-    strip(el) {
+    strip(el: Element) {
       for (const row of el.querySelectorAll(OURS)) {
         this.stripped.add(row);
         if (row.nextElementSibling?.matches('hr[data-rt-ui="recent-rule"]')) row.nextElementSibling.remove();
@@ -159,7 +175,7 @@
       }
       for (const rule of el.querySelectorAll('hr[data-rt-ui="recent-rule"]')) rule.remove();
     }
-    async render(el) {
+    async render(el: Element) {
       const owner = signedIn(this.doc),
         slot = slotOf(el);
       // The list says whose it is: another account's, or a signed-out page's, gets nothing.
@@ -197,7 +213,8 @@
         have.length === want.length &&
         have.every(
           (node, i) =>
-            node.dataset.rtPostId === want[i].item.fullname && this.nextRow(node) === want[i].before
+            (node as HTMLElement).dataset.rtPostId === want[i].item.fullname &&
+            this.nextRow(node) === want[i].before
         )
       )
         return;
@@ -208,34 +225,34 @@
         rule.className = 'w-100 my-sm border-neutral-border-weak';
         rule.dataset.rtUi = 'recent-rule';
         if (before) before.before(row, rule);
-        else now.append(rule, row);
+        else now!.append(rule, row);
       }
     }
-    nextRow(node) {
+    nextRow(node: Element) {
       for (let next = node.nextElementSibling; next; next = next.nextElementSibling)
         if (next.localName !== 'hr' && !next.matches(OURS)) return next;
       return null;
     }
     // Below every row known to have been opened later. Reddit gives no times: a row opened before this browser session
     // has none, so a post opened during the session goes above those, and one from before it below them.
-    place(rows, items, opened, since) {
-      const at = (row) => opened[idOf(row)];
+    place(rows: Element[], items: RTViewedItem[], opened: Record<string, number>, since: number) {
+      const at = (row: Element) => opened[idOf(row)];
       return items.map((item) => {
         let index = item.viewedAt >= since ? 0 : rows.length;
         rows.forEach((row, i) => {
           const time = at(row);
-          if (time >= item.viewedAt) index = Math.max(index, i + 1);
+          if (time! >= item.viewedAt) index = Math.max(index, i + 1);
         });
         if (item.viewedAt < since) {
-          const older = rows.findIndex((row) => at(row) < item.viewedAt);
+          const older = rows.findIndex((row) => at(row)! < item.viewedAt);
           if (older >= 0) index = Math.min(index, older);
         }
         return { item, before: rows[index] || null };
       });
     }
     // Reddit's Clear empties its list: ours go with it, and stay away until opened again. They stay in History.
-    noticeClear(event) {
-      const path = event.composedPath(),
+    noticeClear(event: Event) {
+      const path = event.composedPath() as Element[],
         el = path.find((node) => node?.localName === 'recent-posts');
       if (!el || !path.some((node) => node?.localName === 'button' && node.getRootNode() === el.shadowRoot))
         return;

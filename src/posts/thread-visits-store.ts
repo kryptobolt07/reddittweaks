@@ -7,13 +7,17 @@
   const DB = 'rt-thread-visits',
     STORE = 'visits',
     INDEX = 'owner_time';
-  const Model = globalThis.RTThreadVisitsModel;
+  const Model = globalThis.RTThreadVisitsModel!;
 
-  function create({ indexedDB = globalThis.indexedDB, now = () => Date.now(), legacy = null } = {}) {
-    let opening = null,
-      migrating = null;
+  function create({
+    indexedDB = globalThis.indexedDB,
+    now = () => Date.now(),
+    legacy = null
+  }: RTThreadVisitsStoreOptions = {}): Readonly<RTThreadVisitsStore> {
+    let opening: Promise<IDBDatabase> | null = null,
+      migrating: Promise<void> | null = null;
     const connect = () =>
-      (opening ||= new Promise((resolve, reject) => {
+      (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open(DB, 1);
         request.onupgradeneeded = () => {
           const store = request.result.createObjectStore(STORE, { keyPath: ['owner', 'post'] });
@@ -34,18 +38,18 @@
           reject(request.error);
         };
       }));
-    const done = (tx) =>
-      new Promise((resolve, reject) => {
+    const done = (tx: IDBTransaction) =>
+      new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve();
         tx.onerror = tx.onabort = () => reject(tx.error);
       });
-    const answer = (request) =>
-      new Promise((resolve, reject) => {
+    const answer = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-    const range = (owner) => globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, Infinity]);
-    const row = (owner, post, entry) => ({
+    const range = (owner: string) => globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, Infinity]);
+    const row = (owner: string, post: string, entry: RTThreadVisitEntry): RTThreadVisitRow => ({
       owner,
       post,
       count: entry.count,
@@ -54,10 +58,10 @@
     });
 
     // Ledgers kept as one value each, by earlier builds, move here once. A failed move is tried again later.
-    async function migrate(db) {
-      const keys = await legacy.keys();
+    async function migrate(db: IDBDatabase) {
+      const keys = await legacy!.keys();
       if (!keys.length) return;
-      const stored = await legacy.get(keys);
+      const stored = await legacy!.get(keys);
       const tx = db.transaction(STORE, 'readwrite'),
         store = tx.objectStore(STORE),
         finished = done(tx);
@@ -67,7 +71,7 @@
         for (const post of Object.keys(posts)) store.put(row(owner, post, posts[post]));
       }
       await finished;
-      await legacy.remove(keys);
+      await legacy!.remove(keys);
     }
     async function open() {
       const db = await connect();
@@ -80,15 +84,15 @@
     }
 
     async function read(
-      owner,
-      posts,
-      { retentionDays = 30, visitLimit = Model.DEFAULT_VISITS_PER_POST } = {}
+      owner: string,
+      posts: string[],
+      { retentionDays = 30, visitLimit = Model.DEFAULT_VISITS_PER_POST }: RTThreadVisitLimits = {}
     ) {
       const db = await open(),
         store = db.transaction(STORE, 'readonly').objectStore(STORE),
         cutoff = Model.retentionCutoff(retentionDays, now());
       const found = await Promise.all(posts.map((post) => answer(store.get([owner, post]))));
-      const entries = {};
+      const entries: Record<string, RTThreadVisitEntry> = {};
       found.forEach((value, i) => {
         const entry = value && Model.normalizeEntry(value, { visitLimit, oldest: cutoff });
         if (entry) entries[posts[i]] = entry;
@@ -96,16 +100,16 @@
       return entries;
     }
     // Reads, changes and writes one post inside one transaction.
-    async function update(
-      owner,
-      post,
-      change,
+    async function update<R extends RTThreadVisitWriteResult>(
+      owner: string,
+      post: string,
+      change: (ledger: RTThreadVisitLedger) => R,
       {
         retentionDays = 30,
         visitLimit = Model.DEFAULT_VISITS_PER_POST,
         max = Model.MAX_ENTRIES_PER_OWNER
-      } = {}
-    ) {
+      }: RTThreadVisitLimits & { max?: number } = {}
+    ): Promise<R> {
       const db = await open(),
         tx = db.transaction(STORE, 'readwrite'),
         store = tx.objectStore(STORE),
@@ -124,7 +128,7 @@
           let left = over;
           if (left > 0)
             index.openKeyCursor(range(owner)).onsuccess = (event) => {
-              const cursor = event.target.result;
+              const cursor = (event.target as IDBRequest<IDBCursor | null>).result;
               if (!cursor || left-- <= 0) return;
               store.delete(cursor.primaryKey);
               cursor.continue();
@@ -135,7 +139,7 @@
       return result;
     }
     // Drops every account's posts not opened for the chosen number of days, accounts not signed in to included.
-    async function prune(retentionDays = 30, isCurrent = () => true) {
+    async function prune(retentionDays = 30, isCurrent: () => boolean = () => true) {
       const cutoff = Model.retentionCutoff(retentionDays, now());
       if (!cutoff || !isCurrent()) return;
       const db = await open(),
@@ -150,7 +154,7 @@
           .openKeyCursor(
             globalThis.IDBKeyRange.bound([owner, -Infinity], [owner, cutoff], false, true)
           ).onsuccess = (event) => {
-          const cursor = event.target.result;
+          const cursor = (event.target as IDBRequest<IDBCursor | null>).result;
           if (!cursor) return;
           store.delete(cursor.primaryKey);
           cursor.continue();
@@ -158,31 +162,33 @@
       }
       await finished;
     }
-    async function listOwners(db) {
+    async function listOwners(db: IDBDatabase) {
       const index = db.transaction(STORE, 'readonly').objectStore(STORE).index(INDEX),
-        owners = [];
-      await new Promise((resolve, reject) => {
+        owners: string[] = [];
+      await new Promise<void>((resolve, reject) => {
         const request = index.openKeyCursor();
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const cursor = request.result;
           if (!cursor) return resolve();
-          owners.push(cursor.key[0]);
-          cursor.continue([cursor.key[0], []]);
+          owners.push((cursor.key as string[])[0]);
+          cursor.continue([(cursor.key as string[])[0], []]);
         };
       });
       return owners;
     }
     // One pass on upgrade or when the user lowers the per-post limit.
     // Use bounded transactions so normal opening/read work can interleave.
-    async function trimVisits(visitLimit) {
+    async function trimVisits(visitLimit: number) {
       const db = await open();
-      let after;
+      let after: [string, string] | undefined;
       while (true) {
         const tx = db.transaction(STORE, 'readwrite'),
           finished = done(tx),
           store = tx.objectStore(STORE);
-        const batch = await answer(store.getAll(after ? IDBKeyRange.lowerBound(after, true) : null, 256));
+        const batch: RTThreadVisitRow[] = await answer(
+          store.getAll(after ? IDBKeyRange.lowerBound(after, true) : null, 256)
+        );
         for (const value of batch) {
           const entry = Model.normalizeEntry(value, { visitLimit });
           if (
@@ -196,7 +202,7 @@
         }
         await finished;
         if (batch.length < 256) return;
-        after = [batch.at(-1).owner, batch.at(-1).post];
+        after = [batch.at(-1)!.owner, batch.at(-1)!.post];
       }
     }
     async function counts() {
@@ -206,7 +212,7 @@
       const found = await Promise.all(owners.map((owner) => answer(index.count(range(owner)))));
       return Object.fromEntries(owners.map((owner, i) => [owner, found[i]]));
     }
-    async function clear(owner) {
+    async function clear(owner?: string) {
       const db = await open(),
         tx = db.transaction(STORE, 'readwrite'),
         store = tx.objectStore(STORE),

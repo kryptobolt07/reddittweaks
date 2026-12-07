@@ -22,6 +22,15 @@ node_modules/
 /extension/android-app-prompt.js
 /extension/thread-restore.js
 /extension/viewed-history.js
+/extension/unread-comments.js
+/extension/comment-ergonomics.js
+/extension/comment-ergonomics-model.js
+/extension/thread-visits-broker.js
+/extension/thread-visits-model.js
+/extension/thread-visits-store.js
+/extension/recent-posts.js
+/extension/viewed-broker.js
+/extension/viewed-store.js
 /extension/reverse-search.js
 /extension/download-ui.js
 /extension/profile-notice.js

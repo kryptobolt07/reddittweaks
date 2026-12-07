@@ -15,14 +15,14 @@
   const MORE_BUTTON_TEXT_RE =
     /^(?:view\s+more\s+comments|load\s+more\s+comments|(?:\d+\s+)?more\s+repl(?:y|ies)|continue\s+this\s+thread)$/i;
 
-  function effectiveFromRaw(raw) {
+  function effectiveFromRaw(raw: Partial<RTSettings> | null | undefined): RTCommentErgonomicsSettings {
     if (PostModel?.effectiveSettings) return PostModel.effectiveSettings(raw);
     return {
-      commentThreadlines: ['off', 'classic', 'muted', 'autumn'].includes(raw?.commentThreadlines)
-        ? raw.commentThreadlines
+      commentThreadlines: ['off', 'classic', 'muted', 'autumn'].includes(raw?.commentThreadlines!)
+        ? raw!.commentThreadlines!
         : 'off',
       commentThreadlinesCvd: raw?.commentThreadlinesCvd === true,
-      commentJump: ['off', 'easy', 'pro'].includes(raw?.commentJump) ? raw.commentJump : 'off',
+      commentJump: ['off', 'easy', 'pro'].includes(raw?.commentJump!) ? raw!.commentJump! : 'off',
       commentJumpSide: raw?.commentJumpSide === 'left' ? 'left' : 'right',
       backToTop: raw?.backToTop === true,
       collapseAutoMod: raw?.collapseAutoMod === true,
@@ -32,7 +32,7 @@
     };
   }
 
-  function svgArrow(doc, d) {
+  function svgArrow(doc: Document | null | undefined, d: string) {
     const svg = (doc || document).createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
@@ -42,21 +42,21 @@
     return svg;
   }
 
-  function deepActiveElement(doc) {
-    let active = doc?.activeElement || null;
+  function deepActiveElement(doc: Document | null | undefined) {
+    let active: Element | null = doc?.activeElement || null;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     return active;
   }
 
-  function isEditable(el) {
+  function isEditable(el: Element | null | undefined) {
     if (!el || el.nodeType !== 1) return false;
-    if (el.isContentEditable) return true;
+    if ((el as HTMLElement).isContentEditable) return true;
     const tag = el.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
     return Boolean(el.closest?.('shreddit-composer, shreddit-simple-composer, [contenteditable="true"]'));
   }
 
-  function modalOrFullscreenOpen(doc) {
+  function modalOrFullscreenOpen(doc: Document) {
     if (doc.fullscreenElement) return true;
     return Boolean(
       doc.querySelector(
@@ -65,9 +65,9 @@
     );
   }
 
-  function adoptCss(doc, id, cssText) {
+  function adoptCss(doc: Document, id: string, cssText: string | null | undefined) {
     if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-    let el = doc.querySelector(`style[data-rt-sheet="${id}"]`);
+    let el: Element | null = doc.querySelector(`style[data-rt-sheet="${id}"]`);
     if (!cssText) {
       el?.remove();
       return null;
@@ -81,51 +81,63 @@
     return el;
   }
 
-  function findComposerField(composer) {
+  function findComposerField(composer: HTMLElement): RTCommentComposerField | null {
     return (
-      composer.querySelector?.('textarea, [contenteditable="true"], [role="textbox"]') ||
-      composer.shadowRoot?.querySelector?.('textarea, [contenteditable="true"], [role="textbox"]') ||
+      composer.querySelector?.<RTCommentComposerField>(
+        'textarea, [contenteditable="true"], [role="textbox"]'
+      ) ||
+      composer.shadowRoot?.querySelector?.<RTCommentComposerField>(
+        'textarea, [contenteditable="true"], [role="textbox"]'
+      ) ||
       null
     );
   }
 
-  function findSubmitButton(composer) {
+  function findSubmitButton(composer: HTMLElement) {
     const sel =
       'button[type="submit"]:not(:disabled), [slot="submit-button"] button:not(:disabled), button[slot="submit-button"]:not(:disabled)';
-    return composer.querySelector?.(sel) || composer.shadowRoot?.querySelector?.(sel) || null;
+    return (
+      composer.querySelector?.<HTMLButtonElement>(sel) ||
+      composer.shadowRoot?.querySelector?.<HTMLButtonElement>(sel) ||
+      null
+    );
   }
 
-  function readFieldText(field) {
+  function readFieldText(field: RTCommentComposerField | null) {
     if (!field) return '';
     return typeof field.value === 'string' ? field.value : field.textContent || '';
   }
 
-  function writeFieldText(win, field, text) {
+  function writeFieldText(
+    win: Window & typeof globalThis,
+    field: RTCommentComposerField | null,
+    text: string
+  ) {
     if (!field) return;
     if (typeof field.value === 'string') field.value = text;
     else field.textContent = text;
     field.dispatchEvent(new win.Event('input', { bubbles: true }));
   }
 
-  function directDetails(comment) {
+  function directDetails(comment: Element | null | undefined): HTMLDetailsElement | null {
     if (!comment) return null;
     try {
-      const hit = comment.querySelector(':scope > details');
+      const hit = comment.querySelector<HTMLDetailsElement>(':scope > details');
       if (hit) return hit;
     } catch {}
     for (const child of comment.children || []) {
-      if (child.tagName === 'DETAILS') return child;
+      if (child.tagName === 'DETAILS') return child as HTMLDetailsElement;
     }
     return null;
   }
 
-  function isCommentCollapsed(comment) {
+  function isCommentCollapsed(comment: Element) {
     const details = directDetails(comment);
     if (details) return !details.open;
     return Boolean(comment?.hasAttribute?.('collapsed'));
   }
 
-  function collapseComment(comment) {
+  function collapseComment(comment: Element) {
     const details = directDetails(comment);
     if (details) {
       const wasOpen = details.open || details.hasAttribute('open');
@@ -136,13 +148,13 @@
     if (!comment.children?.length && !comment.hasAttribute?.('author')) return { ok: false, wasOpen: false };
     const wasOpen = !comment.hasAttribute?.('collapsed');
     try {
-      comment.collapsed = true;
+      (comment as Element & { collapsed?: boolean }).collapsed = true;
     } catch {}
     comment.setAttribute?.('collapsed', '');
     return { ok: true, wasOpen };
   }
 
-  function expandComment(comment) {
+  function expandComment(comment: Element) {
     const details = directDetails(comment);
     if (details) {
       details.open = true;
@@ -150,12 +162,12 @@
       return;
     }
     try {
-      comment.collapsed = false;
+      (comment as Element & { collapsed?: boolean }).collapsed = false;
     } catch {}
     comment.removeAttribute?.('collapsed');
   }
 
-  function isVisibleMoreButton(btn) {
+  function isVisibleMoreButton(btn: HTMLButtonElement | null | undefined) {
     if (!btn || btn.tagName !== 'BUTTON' || btn.disabled || btn.hidden) return false;
     if (
       btn.closest?.(
@@ -171,7 +183,7 @@
     return text.length > 0;
   }
 
-  function findPartialMoreButton(partial) {
+  function findPartialMoreButton(partial: Element | null | undefined) {
     if (!partial?.querySelectorAll) return null;
     for (const btn of partial.querySelectorAll('button')) {
       if (isVisibleMoreButton(btn)) return btn;
@@ -180,14 +192,55 @@
   }
 
   class Controller {
-    constructor({ win = window, doc = document, readSettings, observe = true } = {}) {
+    declare win: Window & typeof globalThis;
+    declare doc: Document;
+    declare dead: boolean;
+    declare settings: RTCommentErgonomicsSettings;
+    declare autoModHandled: WeakSet<Element>;
+    declare childHandled: WeakSet<Element>;
+    declare childAutoCollapsed: RTWeakElementMap<Element, boolean>;
+    declare composerHandled: WeakSet<Element>;
+    declare composerToolbarOpened: WeakSet<object>;
+    declare composerTimers: Set<number>;
+    declare moreClicked: WeakSet<Element>;
+    declare morePartialClicked: WeakSet<Element>;
+    declare moreWatched: WeakSet<Element>;
+    declare moreObserved: Set<HTMLButtonElement>;
+    declare moreVisible: Set<HTMLButtonElement>;
+    declare moreLoadsOnRoute: number;
+    declare lastMoreAt: number;
+    declare moreTimer: number;
+    declare draftTimers: Map<Element, number>;
+    declare lastRouteKey: string;
+    declare pill: HTMLElement | null;
+    declare pillParts: RTCommentPillParts | undefined;
+    declare unsubs: (() => void)[];
+    declare moreIo: IntersectionObserver | null;
+    declare mo: MutationObserver | undefined;
+    declare beyondTop: boolean;
+    declare ready: Promise<unknown>;
+    declare onScroll: () => void;
+    declare onFocusChange: () => void;
+    declare onKeyDown: (event: KeyboardEvent) => void;
+    declare onRouteChange: () => void;
+    declare onVisibility: () => void;
+    declare onDetailsToggle: (event: Event) => void;
+
+    constructor({
+      win = window,
+      doc = document,
+      readSettings,
+      observe = true
+    }: RTCommentErgonomicsOptions = {}) {
       this.win = win;
       this.doc = doc;
       this.dead = false;
       this.settings = effectiveFromRaw({});
       this.autoModHandled = new WeakSet();
       this.childHandled = new WeakSet();
-      this.childAutoCollapsed = new (PostModel?.WeakElementMap || Map)();
+      this.childAutoCollapsed = new (
+        (PostModel?.WeakElementMap || Map) as new () => RTWeakElementMap<Element, boolean>
+      )();
       this.composerHandled = new WeakSet();
       this.composerToolbarOpened = new WeakSet();
       this.composerTimers = new Set();
@@ -251,12 +304,12 @@
           );
         } else if (typeof win.MutationObserver === 'function') {
           this.mo = new win.MutationObserver((records) => {
-            const added = [],
-              removed = [];
+            const added: Element[] = [],
+              removed: Element[] = [];
             for (const record of records) {
-              for (const node of record.addedNodes) if (node.nodeType === 1) added.push(node);
+              for (const node of record.addedNodes) if (node.nodeType === 1) added.push(node as Element);
               for (const node of record.removedNodes)
-                if (node.nodeType === 1 && !node.isConnected) removed.push(node);
+                if (node.nodeType === 1 && !node.isConnected) removed.push(node as Element);
             }
             this.releaseMoreButtons(removed);
             if (added.length) this.scanNodes(added);
@@ -275,7 +328,7 @@
       }
     }
 
-    configure(raw) {
+    configure(raw: Partial<RTSettings> | null | undefined) {
       if (this.dead) return this.settings;
       const prev = this.settings;
       const next = effectiveFromRaw(raw || {});
@@ -354,7 +407,7 @@
       pill.setAttribute('aria-label', 'Comment navigation');
       pill.hidden = true;
 
-      const makeBtn = (action, label, title, arrowPath) => {
+      const makeBtn = (action: string, label: string, title: string, arrowPath: string) => {
         const btn = this.doc.createElement('button');
         btn.type = 'button';
         btn.className = 'rt-jump-btn';
@@ -417,7 +470,7 @@
       if (!pill.isConnected && this.doc.body) this.doc.body.append(pill);
       pill.dataset.side = s.commentJumpSide === 'left' ? 'left' : 'right';
 
-      const { prevSibling, prevRoot, nextRoot, nextSibling } = this.pillParts;
+      const { prevSibling, prevRoot, nextRoot, nextSibling } = this.pillParts!;
       prevRoot.hidden = !showJump;
       nextRoot.hidden = !showJump;
       prevSibling.hidden = !showPro;
@@ -449,7 +502,7 @@
       return Number.isFinite(parsed) && parsed >= 0 ? parsed : 60;
     }
 
-    performJump(action) {
+    performJump(action: string) {
       const reduced = Boolean(this.win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
       const behavior = reduced ? 'auto' : 'smooth';
       if (action === 'top') {
@@ -458,7 +511,7 @@
       }
       if (!Model) return false;
       const headerH = this.headerOffset();
-      let candidates;
+      let candidates: Element[];
       if (action === 'next-root' || action === 'prev-root') {
         candidates = [...this.doc.querySelectorAll('shreddit-comment[depth="0"]')].filter(
           (el) => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
@@ -467,7 +520,7 @@
         const all = [...this.doc.querySelectorAll('shreddit-comment')].filter(
           (el) => el.isConnected && !el.closest('[data-rt-ui]') && !el.hasAttribute('data-rt-muted')
         );
-        let anchor = null;
+        let anchor: Element | null = null;
         for (const el of all) {
           if (el.getBoundingClientRect().top <= headerH + 24) anchor = el;
           else break;
@@ -489,13 +542,13 @@
       return true;
     }
 
-    handleShortcut(event) {
+    handleShortcut(event: KeyboardEvent) {
       if (this.dead || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (!Model?.isPostPage(this.win.location.pathname) || this.settings.commentJump === 'off') return;
       if (isEditable(deepActiveElement(this.doc)) || modalOrFullscreenOpen(this.doc)) return;
       const key = String(event.key || '').toLowerCase();
       if (key !== 'j' && key !== 'k') return;
-      let action;
+      let action: string | undefined;
       if (event.shiftKey && this.settings.commentJump === 'pro')
         action = key === 'j' ? 'next-sibling' : 'prev-sibling';
       else if (!event.shiftKey) action = key === 'j' ? 'next-root' : 'prev-root';
@@ -503,9 +556,9 @@
       if (this.performJump(action)) event.preventDefault();
     }
 
-    handleDetailsToggle(event) {
+    handleDetailsToggle(event: Event) {
       if (this.dead) return;
-      const details = event?.target;
+      const details = event?.target as HTMLDetailsElement | null;
       if (!details || details.tagName !== 'DETAILS') return;
       const comment = details.parentElement;
       if (!details.open) return;
@@ -518,10 +571,10 @@
     }
 
     scanDocument() {
-      this.scanNodes([this.doc]);
+      this.scanNodes([this.doc as unknown as Element]);
     }
 
-    scanNodes(roots) {
+    scanNodes(roots: Element[]) {
       if (this.dead) return;
       const s = this.settings;
       const checkAutoMod = s.collapseAutoMod;
@@ -534,12 +587,12 @@
       if (!checkAutoMod && !checkChild && !checkMore && !checkComposer) return;
 
       const permalinkCid = Model?.permalinkCommentId(this.win.location.pathname) || '';
-      const collect = (selector) => {
-        const out = new Set();
+      const collect = <T extends Element = Element>(selector: string) => {
+        const out = new Set<T>();
         for (const root of roots) {
           if (!root?.querySelectorAll) continue;
-          if (root.matches?.(selector)) out.add(root);
-          for (const el of root.querySelectorAll(selector)) out.add(el);
+          if (root.matches?.(selector)) out.add(root as T);
+          for (const el of root.querySelectorAll<T>(selector)) out.add(el);
         }
         return out;
       };
@@ -572,18 +625,20 @@
           const btn = findPartialMoreButton(partial);
           if (btn) this.maybeWatchMoreButton(btn);
         }
-        for (const btn of collect('shreddit-comment-tree button, button[rpl][aria-label*="more" i]')) {
+        for (const btn of collect<HTMLButtonElement>(
+          'shreddit-comment-tree button, button[rpl][aria-label*="more" i]'
+        )) {
           if (!btn.closest?.('faceplate-partial[src*="more-comments"]')) this.maybeWatchMoreButton(btn);
         }
       }
       if (checkComposer) {
-        for (const comp of collect('shreddit-composer, shreddit-simple-composer')) {
+        for (const comp of collect<HTMLElement>('shreddit-composer, shreddit-simple-composer')) {
           this.enhanceComposer(comp);
         }
       }
     }
 
-    maybeCollapseAutoMod(comment, permalinkCid) {
+    maybeCollapseAutoMod(comment: Element, permalinkCid: string) {
       if (this.autoModHandled.has(comment) || !Model?.isAutoModOrPinnedBot(comment)) return;
       const thingId = String(comment.getAttribute('thingid') || comment.id || '')
         .toLowerCase()
@@ -620,7 +675,7 @@
       }
     }
 
-    maybeCollapseChild(comment) {
+    maybeCollapseChild(comment: Element) {
       if (this.childHandled.has(comment)) return;
       const res = collapseComment(comment);
       if (!res.ok) return;
@@ -628,14 +683,14 @@
       if (res.wasOpen) this.childAutoCollapsed.set(comment, true);
     }
 
-    isMoreButton(btn) {
+    isMoreButton(btn: HTMLButtonElement) {
       if (!isVisibleMoreButton(btn)) return false;
       if (btn.closest?.('faceplate-partial[src*="more-comments"]')) return true;
       const text = (btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim();
       return MORE_BUTTON_TEXT_RE.test(text);
     }
 
-    isAllowedMoreButton(btn) {
+    isAllowedMoreButton(btn: HTMLButtonElement) {
       if (!this.isMoreButton(btn) || !btn.isConnected || this.moreClicked.has(btn)) return false;
       const partial = btn.closest?.('faceplate-partial[src*="more-comments"]');
       if (partial && this.morePartialClicked.has(partial)) return false;
@@ -648,7 +703,7 @@
       return true;
     }
 
-    isNearViewport(btn) {
+    isNearViewport(btn: HTMLButtonElement) {
       if (!btn?.isConnected || !isVisibleMoreButton(btn)) return false;
       const rect = btn.getBoundingClientRect?.();
       if (!rect || (rect.width <= 0 && rect.height <= 0)) return false;
@@ -656,9 +711,9 @@
       return rect.top <= vh + 400 && rect.bottom >= -400;
     }
 
-    releaseMoreButtons(roots) {
+    releaseMoreButtons(roots: Element[] | null | undefined) {
       if (!this.moreObserved.size) return;
-      const release = (button) => {
+      const release = (button: HTMLButtonElement) => {
         if (!this.moreObserved.delete(button)) return;
         this.moreWatched.delete(button);
         this.moreVisible.delete(button);
@@ -666,7 +721,7 @@
       };
       for (const root of roots || []) {
         if (root.isConnected) continue;
-        if (root.tagName === 'BUTTON') release(root);
+        if (root.tagName === 'BUTTON') release(root as HTMLButtonElement);
         for (const button of root.querySelectorAll('button')) release(button);
       }
     }
@@ -683,7 +738,7 @@
       }
     }
 
-    maybeWatchMoreButton(btn) {
+    maybeWatchMoreButton(btn: HTMLButtonElement) {
       if (this.moreWatched.has(btn)) return;
       if (!this.isMoreButton(btn)) return;
       this.moreWatched.add(btn);
@@ -696,11 +751,11 @@
       }
     }
 
-    onMoreIntersect(entries) {
+    onMoreIntersect(entries: IntersectionObserverEntry[]) {
       for (const entry of entries) {
-        if (!this.moreObserved.has(entry.target)) continue;
-        if (entry.isIntersecting) this.moreVisible.add(entry.target);
-        else this.moreVisible.delete(entry.target);
+        if (!this.moreObserved.has(entry.target as HTMLButtonElement)) continue;
+        if (entry.isIntersecting) this.moreVisible.add(entry.target as HTMLButtonElement);
+        else this.moreVisible.delete(entry.target as HTMLButtonElement);
       }
       this.pumpMoreLoader();
     }
@@ -709,7 +764,7 @@
       if (this.dead || !this.settings.autoLoadMoreComments || this.doc.hidden) return;
       if (this.moreLoadsOnRoute >= MAX_MORE_LOADS_PER_ROUTE) return;
 
-      let candidate = null;
+      let candidate: HTMLButtonElement | null = null;
       for (const btn of this.moreVisible) {
         if (!btn.isConnected || this.moreClicked.has(btn)) {
           this.moreVisible.delete(btn);
@@ -753,19 +808,19 @@
       }
     }
 
-    enhanceComposer(composer) {
+    enhanceComposer(composer: HTMLElement) {
       if (this.composerHandled.has(composer)) return;
       this.composerHandled.add(composer);
 
-      let onSubmitHotkey = null;
+      let onSubmitHotkey: ((event: KeyboardEvent) => void) | null = null;
       const openToolbar = () => {
         if (!this.settings.betterComposer) return false;
         let handled = false;
         const toggle =
-          composer.querySelector?.(
+          composer.querySelector?.<HTMLButtonElement>(
             'button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]'
           ) ||
-          composer.shadowRoot?.querySelector?.(
+          composer.shadowRoot?.querySelector?.<HTMLButtonElement>(
             'button[aria-label*="formatting" i][aria-expanded="false"], button[aria-label*="show formatting" i]'
           );
         if (toggle && !toggle.disabled) {
@@ -784,7 +839,7 @@
         }
         if (rte?.shadowRoot && onSubmitHotkey && !this.composerToolbarOpened.has(rte.shadowRoot)) {
           this.composerToolbarOpened.add(rte.shadowRoot);
-          rte.shadowRoot.addEventListener('keydown', onSubmitHotkey, true);
+          rte.shadowRoot.addEventListener('keydown', onSubmitHotkey as EventListener, true);
         }
         return handled;
       };
@@ -830,7 +885,7 @@
         } catch {}
       };
 
-      onSubmitHotkey = (event) => {
+      onSubmitHotkey = (event: KeyboardEvent) => {
         if (!this.settings.betterComposer) return;
         if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key !== 'Enter') return;
         const submit = findSubmitButton(composer);
@@ -841,7 +896,7 @@
         submit.click();
       };
       composer.addEventListener('keydown', onSubmitHotkey, true);
-      composer.shadowRoot?.addEventListener('keydown', onSubmitHotkey, true);
+      composer.shadowRoot?.addEventListener('keydown', onSubmitHotkey as EventListener, true);
 
       if (!openToolbar() && composer.tagName === 'SHREDDIT-COMPOSER') {
         try {
@@ -877,7 +932,7 @@
       composer.addEventListener(
         'click',
         (event) => {
-          const submit = event.target?.closest?.(
+          const submit = (event.target as Element | null)?.closest?.<HTMLButtonElement>(
             'button[type="submit"], button[slot="submit-button"], [slot="submit-button"] button'
           );
           if (submit && !submit.disabled) clearDraft();
