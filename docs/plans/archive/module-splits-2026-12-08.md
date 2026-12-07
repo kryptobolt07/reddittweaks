@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
-- **Status:** `in-progress`
-- **Progress:** `9 / 10` items complete
+- **Status:** `completed`
+- **Progress:** `10 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -80,10 +80,11 @@ Read each file carefully before splitting; the boundary may need adjustment.
   - *Verify:* `npm run check:split && node --test tests/message-accounts.test.cjs`
   - *Outcome:* Split into a `src/chat/message-accounts/` directory (matching `message-store/`): `shared.ts` (helpers, constants, `accountsEnv`), `registry.ts` (registry and which-database routing), `migration.ts` (shared-database legacy, move-out, `resume`) and `delete.ts` (delete, clear, popup list). The class moved to top level with its globals on `accountsEnv`; the entry keeps the dispatcher. Config `scripts/split-equivalence/message-accounts.json`.
 
-- [ ] **S07** Split `src/accounts/account-broker.ts` (841 lines) into cookie-jar resolution and state management.
+- [x] **S07** Split `src/accounts/account-broker.ts` (841 lines) into cookie-jar resolution and state management.
   - *Suggested modules:* `src/accounts/account-jar.ts` (`jarOf`, `jarForTab`, `cookieStores`, `activeTab`), `src/accounts/account-state.ts` (state read/write/snapshot, sign-in tab tracking). Thin message router stays in `account-broker.ts`.
   - *Files:* `src/accounts/account-broker.ts`, `tests/account-switcher.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/account-switcher.test.cjs`
+  - *Outcome:* Split into `src/accounts/account-broker/`: `jar.ts` (`activeTab`, `jarOf`, `cookieStores`, `jarForTab`, `scoped`), `state.ts` (`env`, sign-in tab tracking, private-window state, read/write/`snapshot`) and `types.ts` (interfaces, constants, pure predicates). Cookie operations and `handle` stay in the entry; the worker-only session-cookie exception moved verbatim and was not widened. Config `scripts/split-equivalence/account-broker.json`.
 
 - [x] **S08** Split `src/feeds/mute-model.ts` (776 lines) into rule normalisation and rule matching.
   - *Suggested modules:* `src/feeds/mute-normalise.ts` (`normalizeRule`, `normalizeStore`, `compileRules`, `compileTextMatcher`), `src/feeds/mute-match.ts` (`matchPost`, `matchComment`, `matchText`, `scopeAllows`, `reasonLabel`). Both are pure functions with no DOM or side effects.

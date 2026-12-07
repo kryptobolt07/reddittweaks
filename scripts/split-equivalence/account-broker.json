@@ -1,0 +1,11 @@
+{
+  "base": "2f82c46",
+  "original": "src/accounts/account-broker.ts",
+  "entry": "src/accounts/account-broker.ts",
+  "files": [
+    "src/accounts/account-broker/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}
