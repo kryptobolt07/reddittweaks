@@ -13,6 +13,11 @@
       "kind": "variable",
       "name": "SHADOW_STYLE_CSS",
       "reason": "Replaced [].join('') with string concatenation so constants.ts has no load-time call expressions."
+    },
+    {
+      "kind": "function",
+      "name": "adoptCss",
+      "reason": "Q01 (repo-quality-2026-12-08) replaced the local copy with the shared src/core/adopt-css.ts."
     }
   ]
 }
