@@ -281,7 +281,7 @@ export interface NativeRawPost {
   permalink: string | null;
   url: string | null;
   thumbnail: string;
-  postType: string | null;
+  postType: string | null | undefined;
   is_self: boolean;
   over_18: boolean;
   spoiler: boolean;
@@ -345,4 +345,75 @@ export interface FaceplatePartial extends HTMLElement {
   src: string;
   renderMode: string;
   _renderContent(text: string): void;
+}
+
+export interface NativeRawComment {
+  id: string;
+  author: string;
+  body: string;
+  link_id: string;
+  parent_id: string;
+  subreddit: string;
+  created_utc: number;
+  score: number;
+  permalink: string;
+  link_title: string;
+}
+
+export interface ModStatus {
+  moderator: boolean;
+  signedIn: boolean;
+  subreddit: string;
+  verifiedGql?: boolean;
+  expires?: number;
+}
+
+export interface ModQueueCursor {
+  key: string;
+  page: number;
+}
+
+export interface RedactItem {
+  fullname: string;
+  kind: string;
+  subreddit: string;
+  created: number;
+  score: number;
+  body: string;
+  title: string;
+  isSelf: boolean;
+  permalink: string;
+  deleted: boolean;
+  pinned: boolean;
+}
+
+// --- Search controls and profile search headers ---
+
+export interface SearchHeader extends HTMLElement {
+  handleBlur?(): void;
+  isSearchScopeEnabled?: boolean;
+}
+
+export interface CachedRead {
+  app: Element | null;
+  expires: number;
+}
+
+export interface EmptySearchRead extends CachedRead {
+  html: string;
+}
+
+export interface ControlRead extends CachedRead {
+  promise: Promise<string>;
+}
+
+export interface ScopedHeader {
+  scope: string | null;
+  enabled: boolean | undefined;
+}
+
+export interface DialogElement extends Element {
+  open?: boolean;
+  hide?(): Promise<unknown> | undefined;
+  close?(): void;
 }

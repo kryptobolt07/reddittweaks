@@ -1,7 +1,14 @@
 /* Shared public reads, parsed HTML and route helpers. */
 
 import { waitNative } from './native-reads';
-import type { BlockedRead, NativeCardRead, NativeStatus, PageRoute } from './types';
+import type {
+  BlockedRead,
+  ControlRead,
+  EmptySearchRead,
+  NativeCardRead,
+  NativeStatus,
+  PageRoute
+} from './types';
 
 // The signed-out transport holds one read and one queued; a third is refused
 // as busy. Wait for a free slot instead of failing a page of activity.
@@ -70,9 +77,9 @@ export const rendererWaits = new WeakMap();
 
 export const navigationReads = new Map();
 
-export const controlReads = new Map();
+export const controlReads = new Map<string, ControlRead>();
 
-export const emptySearchReads = new Map();
+export const emptySearchReads = new Map<string, EmptySearchRead>();
 
 export const statusReads = new Map<string, { status: NativeStatus | null; expires: number }>();
 

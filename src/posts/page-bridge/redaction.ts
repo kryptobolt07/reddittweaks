@@ -1,5 +1,6 @@
 /* Bulk redaction identity, listing and item writes. */
 
+import type { RedactResult } from '../redaction-writes';
 import {
   checkRedactInput,
   legacyRedactRequest,
@@ -15,6 +16,7 @@ import { shredditIdentity } from './identity-suggestions';
 import { boundedText } from './listings';
 import { parseHtml } from './page-reads';
 import { redditRateLimited, shredditGraphql } from './post-reads';
+import type { PostRequest, RedactItem } from './types';
 
 // Redaction (docs/redaction-spec.md): writes only to items this page read from the signed-in account's own lists.
 // The modhash stays here, in the page world; the extension's other scripts never receive it.
@@ -22,12 +24,12 @@ export const redaction = {
   username: '',
   modhash: '',
   native: false,
-  allowed: new Map(),
-  cursors: new Map(),
+  allowed: new Map<string, string>(),
+  cursors: new Map<string, string>(),
   dirty: false
 };
 
-export const redactSources = {
+export const redactSources: Record<string, string[]> = {
   overview: ['new'],
   submitted: ['new', 'top', 'controversial'],
   comments: ['new', 'top', 'controversial']
@@ -44,7 +46,7 @@ export const redactCsrf = () => {
   }
 };
 
-export async function redactIdentity(signal) {
+export async function redactIdentity(signal: AbortSignal) {
   let name = '',
     modhash = '';
   const response = redaction.native
@@ -60,7 +62,7 @@ export async function redactIdentity(signal) {
   if (response && !response.ok && response.status !== 401 && !redactGone(response.status))
     throw Error('Reddit could not confirm your account (HTTP ' + response.status + ').');
   if (response?.ok) {
-    let data;
+    let data: { name?: string; modhash?: unknown } | undefined;
     try {
       data = JSON.parse(await boundedText(response))?.data;
     } catch {
@@ -68,9 +70,9 @@ export async function redactIdentity(signal) {
     }
     if (!env.M.validateUsername(data?.name))
       throw Error('Sign in to Reddit to redact your posts and comments.');
-    name = data.name;
+    name = data!.name!;
     modhash =
-      typeof data.modhash === 'string' && /^[a-z0-9]{10,100}$/i.test(data.modhash) ? data.modhash : '';
+      typeof data!.modhash === 'string' && /^[a-z0-9]{10,100}$/i.test(data!.modhash) ? data!.modhash : '';
   } else if (response?.status === 401) {
     throw Error('Sign in to Reddit to redact your posts and comments.');
   } else {
@@ -89,9 +91,9 @@ export async function redactIdentity(signal) {
   return { username: name, canWrite: Boolean(modhash || redactCsrf()) };
 }
 
-export function redactNativePage(root, source, sort = 'new') {
+export function redactNativePage(root: ParentNode, source: string, sort = 'new') {
   const feed = root.querySelector('shreddit-feed') || root,
-    items = [];
+    items: RedactItem[] = [];
   let unread = 0;
   const wanted =
     source === 'comments'
@@ -120,7 +122,7 @@ export function redactNativePage(root, source, sort = 'new') {
           card.getAttribute('href') ||
           action?.getAttribute('permalink') ||
           '';
-      let url;
+      let url: URL | undefined;
       try {
         url = new URL(href, location.origin);
       } catch {}
@@ -132,20 +134,20 @@ export function redactNativePage(root, source, sort = 'new') {
         Date.parse(
           card.getAttribute('created-timestamp') ||
             card.querySelector('faceplate-timeago[ts]')?.getAttribute('ts') ||
-            card.querySelector('time[datetime]')?.getAttribute('datetime')
+            card.querySelector('time[datetime]')?.getAttribute('datetime')!
         ) / 1000;
       const content = card.querySelector(comment ? '.md' : '[slot="text-body"]');
-      if (!subreddit || url.origin !== location.origin || !Number.isFinite(created) || (comment && !content))
+      if (!subreddit || url!.origin !== location.origin || !Number.isFinite(created) || (comment && !content))
         throw Error('A native profile item is incomplete.');
       const paragraphs = [...(content?.querySelectorAll('p') || [])],
         body = paragraphs.length
-          ? paragraphs.map((p) => p.textContent.trim()).join('\n\n')
+          ? paragraphs.map((p) => p.textContent!.trim()).join('\n\n')
           : content?.textContent?.trim() || '';
       const score = Number((comment ? action : card)?.getAttribute('score'));
       if (!(comment ? action : card)?.hasAttribute('score') || !Number.isFinite(score))
         throw Error('A native profile score could not be read.');
       const item = {
-        fullname: fullname.toLowerCase(),
+        fullname: fullname!.toLowerCase(),
         kind: comment ? 'comment' : 'post',
         subreddit,
         created,
@@ -155,7 +157,7 @@ export function redactNativePage(root, source, sort = 'new') {
           .trim()
           .slice(0, 300),
         isSelf: !comment && (card.getAttribute('post-type') === 'text' || Boolean(content)),
-        permalink: url.pathname + url.search,
+        permalink: url!.pathname + url!.search,
         deleted: body === '[deleted]',
         pinned: card.hasAttribute('stickied') || card.getAttribute('is-stickied') === 'true'
       };
@@ -166,13 +168,13 @@ export function redactNativePage(root, source, sort = 'new') {
       unread++; /* Keep readable authored items; skipped cards never enter the write allow-list. */
     }
   }
-  let after = null;
+  let after: string | null = null;
   const view = source === 'submitted' ? 'posts' : source,
     cursorKey = source + ':' + sort;
   for (const partial of feed.querySelectorAll('faceplate-partial[src*="/svc/shreddit/profiles/"]')) {
-    let url;
+    let url: URL;
     try {
-      url = new URL(partial.getAttribute('src'), location.origin);
+      url = new URL(partial.getAttribute('src')!, location.origin);
     } catch {
       throw Error('Reddit’s native profile continuation changed.');
     }
@@ -185,7 +187,7 @@ export function redactNativePage(root, source, sort = 'new') {
     )
       throw Error('Reddit’s native profile continuation changed.');
     after = url.pathname + url.search;
-    if (redaction.cursors.size >= 1000) redaction.cursors.delete(redaction.cursors.keys().next().value);
+    if (redaction.cursors.size >= 1000) redaction.cursors.delete(redaction.cursors.keys().next().value!);
     redaction.cursors.set(after, cursorKey);
     break;
   }
@@ -199,10 +201,10 @@ export function redactNativePage(root, source, sort = 'new') {
   };
 }
 
-export async function redactNativeList(input, signal) {
+export async function redactNativeList(input: PostRequest, signal: AbortSignal) {
   const sort = input.sort,
     cursorKey = input.source + ':' + sort;
-  let url;
+  let url: URL;
   if (input.after != null) {
     if (typeof input.after !== 'string' || redaction.cursors.get(input.after) !== cursorKey)
       throw Error('Invalid native profile cursor.');
@@ -265,7 +267,7 @@ export async function redactNativeList(input, signal) {
   return value;
 }
 
-export async function redactList(input, signal) {
+export async function redactList(input: PostRequest, signal: AbortSignal) {
   if (!redaction.username || input.username !== redaction.username)
     throw Error('Confirm your account first.');
   if (!Object.hasOwn(redactSources, input.source) || !redactSources[input.source].includes(input.sort))
@@ -273,10 +275,10 @@ export async function redactList(input, signal) {
   return redactNativeList(input, signal);
 }
 
-export async function redactNativeItem(input, signal) {
+export async function redactNativeItem(input: ReturnType<typeof checkRedactInput>, signal: AbortSignal) {
   const request = nativeRedactRequest(input.fullname, input.step, input.text);
   if (Date.now() < env.cooldown) return redactLimited(String(Math.ceil((env.cooldown - Date.now()) / 1000)));
-  let response;
+  let response: Response | null;
   if (request.kind === 'graphql')
     response = await shredditGraphql(request.operation, request.variables, signal);
   else {
@@ -305,15 +307,15 @@ export async function redactNativeItem(input, signal) {
   });
 }
 
-export async function redactItem(input, signal) {
-  if (['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined))
+export async function redactItem(input: PostRequest, signal: AbortSignal) {
+  if ((['url', 'origin', 'method', 'headers'] as const).some((key) => input[key] !== undefined))
     throw Error('Invalid redaction request.');
   const write = checkRedactInput(input.fullname, input.step, input.text);
   if (!redaction.allowed.has(write.fullname))
     throw Error('This item wasn’t read from your own lists on this page, so it can’t be changed.');
   if (!redaction.username || input.username !== redaction.username)
     throw Error('Confirm your account first.');
-  let result;
+  let result: RedactResult;
   if (redaction.native || !redaction.modhash) result = await redactNativeItem(write, signal);
   else {
     const request = legacyRedactRequest(write.fullname, write.step, write.text);
