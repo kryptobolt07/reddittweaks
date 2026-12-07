@@ -1,4 +1,7 @@
 import type { VisualSearchController } from './controller';
+import type { ParsedVisualUrl } from './types';
+
+type El = HTMLElement;
 import { extractPostMedia } from '../post-stills';
 import {
   DEFAULT_TAB_CLS,
@@ -11,7 +14,7 @@ import { lensIcon, make, urlKey } from './helpers';
 
 export const searchTabMethods = {
   // ---- Entry Point 1: Tab in #search-results-page-tabgroup -------------------------------------------------
-  syncSearchTabGroup(this: VisualSearchController, parsed?) {
+  syncSearchTabGroup(this: VisualSearchController, parsed?: ParsedVisualUrl | null) {
     const tg = document.querySelector('#search-results-page-tabgroup');
     const scope = parsed?.scope || env.Model.searchScopeFromUrl(location.href);
     if (!tg || !scope) {
@@ -55,7 +58,7 @@ export const searchTabMethods = {
       const inner = make('span', 'flex items-center justify-center');
       inner.append(make('span', 'flex items-center gap-xs', 'Visual'));
       visualTab.append(inner);
-      visualTab.addEventListener('click', (e) => this.handleVisualTabClick(e, visualTab));
+      visualTab.addEventListener('click', (e) => this.handleVisualTabClick(e, visualTab!));
       const mediaTab = tg.querySelector(':scope > a[slot="media"]');
       if (mediaTab) mediaTab.after(visualTab);
       else {
@@ -115,11 +118,11 @@ export const searchTabMethods = {
         this.tabShadowObserver = new MutationObserver((records) => {
           if (this.dead || !this.enabled) return;
           const onlyOwnSlot = records.every((r) => {
-            const nodes = [...r.addedNodes, ...r.removedNodes];
+            const nodes = [...r.addedNodes, ...r.removedNodes] as El[];
             return Boolean(
-              (r.target as any)?.closest?.('[data-rt-ui="visual-search-slot"]') ||
+              (r.target as El)?.closest?.('[data-rt-ui="visual-search-slot"]') ||
                 (nodes.length &&
-                  nodes.every((n: any) => n.nodeType === 1 && n.dataset?.rtUi === 'visual-search-slot'))
+                  nodes.every((n) => n.nodeType === 1 && n.dataset?.rtUi === 'visual-search-slot'))
             );
           });
           if (!onlyOwnSlot || !sr.querySelector('[data-rt-ui="visual-search-slot"]')) {
@@ -146,7 +149,7 @@ export const searchTabMethods = {
       }
       const href = tab.getAttribute('href');
       try {
-        const cleaned = env.Model.stripVisualParams(new URL(href, location.origin));
+        const cleaned = env.Model.stripVisualParams(new URL(href as string, location.origin));
         const normalizedHref = cleaned.pathname + cleaned.search + cleaned.hash;
         if (href && href !== normalizedHref) {
           if (!this.nativeTabLinks.has(tab)) this.nativeTabLinks.set(tab, href);
@@ -206,7 +209,7 @@ export const searchTabMethods = {
     }
   },
 
-  handleVisualTabClick(this: VisualSearchController, event?, tab?) {
+  handleVisualTabClick(this: VisualSearchController, event: MouseEvent, tab: HTMLElement) {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -230,7 +233,7 @@ export const searchTabMethods = {
     }
   },
 
-  handleTabNavigationClick(this: VisualSearchController, event?, targetUrl?) {
+  handleTabNavigationClick(this: VisualSearchController, event: MouseEvent, targetUrl: URL) {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -268,7 +271,7 @@ export const searchTabMethods = {
       if (pending?.isConnected) this.openUploadUi(pending);
       return;
     }
-    const styleBtn = (btn, size) => {
+    const styleBtn = (btn: HTMLElement, size: number) => {
       // Shadow roots isolate page CSS, so style directly on the slotted button (Contract Rule 11).
       btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;flex:none;width:${size}px;height:${size}px;padding:0;margin:0 4px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--color-neutral-content-weak,#576f76);cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,color 120ms ease;`;
       btn.addEventListener('pointerenter', (e) => {
@@ -282,7 +285,7 @@ export const searchTabMethods = {
         btn.style.color = 'var(--color-neutral-content-weak,#576f76)';
       });
     };
-    const makeTrigger = (size) => {
+    const makeTrigger = (size: number) => {
       const btn = make('button', 'rt-vs-header-btn');
       btn.type = 'button';
       btn.dataset.rtUi = 'visual-search-trigger';
@@ -334,7 +337,7 @@ export const searchTabMethods = {
     }
   },
 
-  pushVisualUrl(this: VisualSearchController, nextUrl?) {
+  pushVisualUrl(this: VisualSearchController, nextUrl: URL) {
     const nextHref = nextUrl.pathname + nextUrl.search + nextUrl.hash;
     const curHref = location.pathname + location.search + location.hash;
     if (nextHref === curHref) return;
@@ -355,7 +358,7 @@ export const searchTabMethods = {
     }
   },
 
-  replaceVisualUrl(this: VisualSearchController, nextUrl?) {
+  replaceVisualUrl(this: VisualSearchController, nextUrl: URL) {
     const nextHref = nextUrl.pathname + nextUrl.search + nextUrl.hash;
     const curHref = location.pathname + location.search + location.hash;
     if (nextHref === curHref) return; // Contract Rule 8: never replaceState with unchanged URL.
@@ -375,11 +378,11 @@ export const searchTabMethods = {
     }
   },
 
-  navigateUrl(this: VisualSearchController, href?) {
+  navigateUrl(this: VisualSearchController, href: string) {
     try {
       sessionStorage.setItem(ENABLED_SESSION_KEY, '1');
     } catch {}
-    const target = new URL(href, location.origin);
+    const target = new URL(href as string, location.origin);
     const parsedCur = env.Model.parseVisualUrl(location.href);
     if (parsedCur && this.mountedMain) {
       this.syncSearchTabGroup(env.Model.parseVisualUrl(target.href));
@@ -446,7 +449,10 @@ export const searchTabMethods = {
   // A lens button on image, gallery, video and GIF posts (top left of the media, where Reddit draws nothing). It
   // searches with that picture: the post's own image, or the thumbnail of a video or GIF. Blurred (NSFW / spoiler)
   // media gets none.
-  syncMediaLenses(this: VisualSearchController, posts: any = document.querySelectorAll('shreddit-post')) {
+  syncMediaLenses(
+    this: VisualSearchController,
+    posts: Iterable<HTMLElement> = document.querySelectorAll<HTMLElement>('shreddit-post')
+  ) {
     if (!this.mediaLensEnabled) return;
     const remove = [],
       add = [];
@@ -454,7 +460,7 @@ export const searchTabMethods = {
       if (!post.isConnected) continue;
       const type = String(post.getAttribute('post-type') || '').toLowerCase();
       const slot = post.querySelector('[slot="post-media-container"]');
-      const box = slot?.firstElementChild;
+      const box = slot?.firstElementChild as HTMLElement | null | undefined;
       const existing = box?.querySelector?.(':scope > [data-rt-ui="visual-media-lens"]');
       const blurred = Boolean(post.querySelector('shreddit-blurred-container[blurred]'));
       const embedded = Boolean(slot?.querySelector('shreddit-embed'));
@@ -470,7 +476,7 @@ export const searchTabMethods = {
     }
     for (const { existing, box } of remove) {
       existing.remove();
-      if (!box.querySelector(':scope > .rt-vs-media-lens')) delete box.dataset.rtLensHost;
+      if (!box!.querySelector(':scope > .rt-vs-media-lens')) delete box!.dataset.rtLensHost;
     }
     for (const { box, post, position } of add) {
       if (position === 'static') box.dataset.rtLensHost = '';
@@ -478,7 +484,7 @@ export const searchTabMethods = {
     }
   },
 
-  buildMediaLens(this: VisualSearchController, post?) {
+  buildMediaLens(this: VisualSearchController, post: HTMLElement) {
     const btn = make('button', 'rt-vs-media-lens');
     btn.type = 'button';
     btn.dataset.rtUi = 'visual-media-lens';

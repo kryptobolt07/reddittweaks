@@ -1,8 +1,10 @@
 import { embedFrame, playedVideo } from '../frame-capture';
+import type { PlaybackSnapshot } from './types';
+import type { CapturedFrame } from '../frame-capture';
 
 // Read-only playback snapshot for a post's native video, YouTube embed, or direct/protocol embed.
 // Coordinates with RTVideoControlInstance when available, with a passive fallback when absent.
-export function snapshotPost(post?: any) {
+export function snapshotPost(post?: Element | null): PlaybackSnapshot | null {
   if (!post) return null;
   const vc = globalThis.RTVideoControlInstance;
   if (typeof vc?.snapshotPostMedia === 'function') {
@@ -18,7 +20,7 @@ export function snapshotPost(post?: any) {
       muted: played.video.muted
     };
   }
-  const yt = post.querySelector?.('shreddit-embed[providername="YouTube"]');
+  const yt = post.querySelector?.<HTMLElement>('shreddit-embed[providername="YouTube"]');
   if (yt) {
     yt.dispatchEvent(new Event('rt-embed-snapshot', { bubbles: true }));
     const st = yt.dataset.rtEmbedState;
@@ -40,19 +42,22 @@ export function snapshotPost(post?: any) {
   return null;
 }
 
-export function mergeSnap(snap?: any, frame?: any) {
+export function mergeSnap(
+  snap?: PlaybackSnapshot | null,
+  frame?: CapturedFrame | null
+): PlaybackSnapshot | null {
   if (!snap && !frame) return null;
   const base = snap || { kind: 'embed', played: true, paused: true, wasPlaying: true };
   return {
     ...base,
-    ...(Number.isFinite(frame?.time) && frame.time >= 0 ? { time: frame.time } : {}),
+    ...(Number.isFinite(frame?.time) && frame!.time >= 0 ? { time: frame!.time } : {}),
     ...(typeof frame?.muted === 'boolean' && typeof base.muted !== 'boolean' ? { muted: frame.muted } : {})
   };
 }
 
 // A search from a video holds it on the frame being searched: the frame on screen stays the one sent.
 // Returns a pre-pause snapshot when media was played, or null otherwise.
-export function holdFrame(post?: any, { keepMenuOpen = false } = {}) {
+export function holdFrame(post?: Element | null, { keepMenuOpen = false } = {}): PlaybackSnapshot | null {
   if (!post) return null;
   const vc = globalThis.RTVideoControlInstance;
   if (typeof vc?.holdPostMedia === 'function') {
@@ -78,7 +83,7 @@ export function holdFrame(post?: any, { keepMenuOpen = false } = {}) {
     if (!played.video.paused) played.video.pause();
     return snap;
   }
-  const yt = post.querySelector?.('shreddit-embed[providername="YouTube"]');
+  const yt = post.querySelector?.<HTMLElement>('shreddit-embed[providername="YouTube"]');
   if (yt) {
     yt.dispatchEvent(new Event('rt-embed-snapshot', { bubbles: true }));
     const st = yt.dataset.rtEmbedState;
@@ -96,7 +101,7 @@ export function holdFrame(post?: any, { keepMenuOpen = false } = {}) {
         const inside = embedFrame(post);
         if (inside) {
           try {
-            inside.frame.contentWindow.postMessage({ rtMedia: 'pause', freeze: true }, inside.origin);
+            inside.frame.contentWindow!.postMessage({ rtMedia: 'pause', freeze: true }, inside.origin);
           } catch {}
         }
       }
@@ -106,12 +111,12 @@ export function holdFrame(post?: any, { keepMenuOpen = false } = {}) {
   const embed = embedFrame(post);
   if (!embed) return null;
   try {
-    embed.frame.contentWindow.postMessage({ rtMedia: 'pause', freeze: true }, embed.origin);
+    embed.frame.contentWindow!.postMessage({ rtMedia: 'pause', freeze: true }, embed.origin);
   } catch {}
   return { kind: 'embed', played: true, time: NaN, paused: true, wasPlaying: true };
 }
 
-export function releaseHold(post?: any) {
+export function releaseHold(post?: Element | null) {
   if (!post) return;
   try {
     globalThis.RTVideoControlInstance?.releasePostMediaHold?.(post);

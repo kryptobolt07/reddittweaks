@@ -1,11 +1,18 @@
 import type { VisualSearchController } from './controller';
+import type { ErrorLike, VisualFilters } from './types';
+
+type NavUAD = Navigator & { userAgentData?: { platform?: string } };
 import { base64ToBlob } from '../image-preparation';
 import { youtubeStill } from '../post-stills';
 import { env } from './env';
 import { icon, isPhone, make, urlKey } from './helpers';
 
 export const uploadMethods = {
-  async uploadAndSearch(this: VisualSearchController, fileOrUrl?, { filters = null } = {}) {
+  async uploadAndSearch(
+    this: VisualSearchController,
+    fileOrUrl: Blob | string,
+    { filters = null }: { filters?: VisualFilters | null } = {}
+  ) {
     if (this.dead || !this.enabled) return;
     const onVisual = Boolean(env.Model.parseVisualUrl(location.href)?.active);
     const nextFilters = filters ||
@@ -58,10 +65,10 @@ export const uploadMethods = {
             throw Object.assign(Error(still?.error || 'Could not read this post’s picture.'), {
               code: still?.code
             });
-          blob = base64ToBlob(still.base64, still.mimeType);
+          blob = base64ToBlob(still.base64!, still.mimeType!);
         }
       }
-      const prep = await this.prepareImage(blob);
+      const prep = await this.prepareImage(blob as Blob);
       if (stale()) {
         URL.revokeObjectURL(prep.previewUrl);
         return;
@@ -127,22 +134,23 @@ export const uploadMethods = {
         return;
       }
 
-      this.state.status = 'embedding';
-      this.state.uploadStatusText = 'Finding images that look like yours…';
-      this.state.pollHash = up.hash;
-      this.state.pollFilters = nextFilters;
-      this.state.pollAttempt = 0;
+      this.state!.status = 'embedding';
+      this.state!.uploadStatusText = 'Finding images that look like yours…';
+      this.state!.pollHash = up.hash;
+      this.state!.pollFilters = nextFilters;
+      this.state!.pollAttempt = 0;
       this.renderHost();
       this.schedulePoll(myGen);
     } catch (err) {
       if (stale()) return;
       if (onVisual && this.state) {
-        this.state.status = err?.code === 'permission-required' ? 'permission-required' : 'error';
-        this.state.error = err?.message || 'Unable to process image.';
-        this.state.code = err?.code || 'visual-error';
+        this.state.status =
+          (err as ErrorLike | undefined)?.code === 'permission-required' ? 'permission-required' : 'error';
+        this.state.error = (err as ErrorLike | undefined)?.message || 'Unable to process image.';
+        this.state.code = (err as ErrorLike | undefined)?.code || 'visual-error';
         this.renderHost();
       } else {
-        this.showPopoverError(err?.message || 'Unable to process image.');
+        this.showPopoverError((err as ErrorLike | undefined)?.message || 'Unable to process image.');
       }
     }
   },
@@ -164,7 +172,7 @@ export const uploadMethods = {
     return input;
   },
 
-  async pasteFromClipboard(this: VisualSearchController, onError?) {
+  async pasteFromClipboard(this: VisualSearchController, onError?: (message: string) => void) {
     try {
       const clip = navigator.clipboard;
       if (!clip?.read) throw Error('Use Ctrl+V / Cmd+V to paste an image.');
@@ -179,7 +187,7 @@ export const uploadMethods = {
       }
       onError?.('No image found on your clipboard.');
     } catch (err) {
-      onError?.(err?.message || 'Press Ctrl+V to paste an image.');
+      onError?.((err as ErrorLike | undefined)?.message || 'Press Ctrl+V to paste an image.');
     }
   },
 
@@ -192,7 +200,7 @@ export const uploadMethods = {
     if (restoreFocus && pop.anchor?.isConnected) pop.anchor.focus({ preventScroll: true });
   },
 
-  openUploadUi(this: VisualSearchController, anchor?) {
+  openUploadUi(this: VisualSearchController, anchor?: HTMLElement) {
     const popular = () =>
       env.Model.buildVisualUrl(location.href, {
         basePath: '/search/',
@@ -260,12 +268,12 @@ export const uploadMethods = {
 
     const errLine = make('p', 'rt-vs-upload-err');
     errLine.hidden = true;
-    const showErr = (text) => {
+    const showErr = (text: string) => {
       errLine.textContent = text;
       errLine.hidden = !text;
     };
 
-    const mac = /mac/i.test((navigator as any).userAgentData?.platform || navigator.platform || '');
+    const mac = /mac/i.test((navigator as NavUAD).userAgentData?.platform || navigator.platform || '');
     const drop = make('div', 'rt-vs-drop');
     const art = make('span', 'rt-vs-drop-art');
     art.append(icon('image', 28));
@@ -336,11 +344,11 @@ export const uploadMethods = {
     pickBtn.focus({ preventScroll: true });
   },
 
-  showPopoverError(this: VisualSearchController, msg?) {
+  showPopoverError(this: VisualSearchController, msg: string) {
     this.uploadPopover?.showErr?.(msg);
   },
 
-  handlePaste(this: VisualSearchController, event?) {
+  handlePaste(this: VisualSearchController, event: ClipboardEvent) {
     if (!this.enabled) return;
     const activeVisual = Boolean(env.Model.parseVisualUrl(location.href)?.active);
     if (!activeVisual && !this.uploadPopover) return;
@@ -365,7 +373,15 @@ export const uploadMethods = {
     if (restoreFocus && cur.trigger?.isConnected) cur.trigger.focus({ preventScroll: true });
   },
 
-  openChoiceMenu(this: VisualSearchController, trigger?, key?, title?, items?, currentValue?, onChoose?) {
+  openChoiceMenu(
+    this: VisualSearchController,
+    trigger: HTMLElement,
+    key: string,
+    title: string,
+    items: string[][],
+    currentValue: string | undefined,
+    onChoose: (value: string) => void
+  ) {
     if (isPhone() && env.Sheet) {
       env.Sheet.open({
         title,
@@ -404,7 +420,7 @@ export const uploadMethods = {
       li.tabIndex = 0;
       const left = make('span', 'rt-inline-menu-label', label);
       const mark = make('span', 'rt-inline-mark');
-      if (val === currentValue && env.Filters?.svgIcon) mark.append(env.Filters.svgIcon('checkmark', 16));
+      if (val === currentValue && env.Filters?.svgIcon) mark.append(env.Filters.svgIcon('checkmark', 16)!);
       li.append(left, mark);
       const select = () => {
         this.closeDropdown(true);
@@ -433,7 +449,7 @@ export const uploadMethods = {
 
     trigger.setAttribute('aria-expanded', 'true');
     this.openDropdown = { trigger, menu, key };
-    (list.querySelector('[aria-checked="true"]') || list.firstElementChild)?.focus?.({
+    ((list.querySelector('[aria-checked="true"]') || list.firstElementChild) as HTMLElement | null)?.focus?.({
       preventScroll: true
     });
   }

@@ -1,4 +1,7 @@
 import type { VisualSearchController } from './controller';
+import type { VisualItem } from './types';
+
+type El = HTMLElement | null;
 import { nativeMediaItem } from '../native-media';
 import {
   AUTO_PREVIEW_MS,
@@ -12,7 +15,7 @@ import { env } from './env';
 import { canHover, reducedMotion, urlKey } from './helpers';
 
 export const pointerMethods = {
-  handlePointerOver(this: VisualSearchController, event?) {
+  handlePointerOver(this: VisualSearchController, event: PointerEvent) {
     if (
       !this.enabled ||
       (!this.host?.isConnected && !this.nativePosterPreviews) ||
@@ -21,24 +24,29 @@ export const pointerMethods = {
       event.buttons
     )
       return;
-    const wrap = event.target?.closest?.('[data-rt-ui="visual-search"] .rt-vs-media-wrap');
-    const media = wrap?.querySelector?.(PREVIEW_TILE) || event.target?.closest?.('[data-rt-native-video]');
+    const wrap = (event.target as El)?.closest?.('[data-rt-ui="visual-search"] .rt-vs-media-wrap');
+    const media =
+      wrap?.querySelector?.<HTMLElement>(PREVIEW_TILE) ||
+      (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-rt-native-video]');
     if (!media || this.hoveredPreview?.media === media || this.previewMode(media, true) !== 'hover') return;
     this.startPreview(media, { delay: HOVER_PREVIEW_MS });
-    if (this.hoveredPreview?.media === media) this.hoveredPreview.mouse = true;
+    if (this.hoveredPreview?.media === media) this.hoveredPreview!.mouse = true;
   },
 
-  handlePointerOut(this: VisualSearchController, event?) {
+  handlePointerOut(this: VisualSearchController, event: PointerEvent) {
     const cur = this.hoveredPreview;
     if (!cur?.mouse || cur.manual || event.pointerType !== 'mouse') return;
     const wrap = cur.media.closest('.rt-vs-tile, ' + env.NATIVE_MEDIA_TILE) || cur.media;
-    if (wrap.contains(event.target) && !(event.relatedTarget?.nodeType && wrap.contains(event.relatedTarget)))
+    if (
+      wrap.contains(event.target as Node | null) &&
+      !((event.relatedTarget as Node | null)?.nodeType && wrap.contains(event.relatedTarget as Node | null))
+    )
       this.stopVideoPreview();
   },
 
   // Touch and Autoplay: once scrolling pauses, the clip at least 60 % on screen and nearest the middle plays; a playing
   // clip keeps going while it stays at least half visible (the same rule as Reddit feeds in video-control.js).
-  watchPreviewCandidates(this: VisualSearchController, root?) {
+  watchPreviewCandidates(this: VisualSearchController, root?: HTMLElement | null) {
     if (this.candidateRoot === root) return;
     this.previewVisibility?.disconnect();
     this.previewVisibility = null;
@@ -50,8 +58,8 @@ export const pointerMethods = {
       if (this.previewVisibility !== observer) return;
       for (const { target, isIntersecting } of entries) {
         if (isIntersecting && root.contains(target) && target.matches(PREVIEW_TILE))
-          this.previewCandidates.add(target);
-        else this.previewCandidates.delete(target);
+          this.previewCandidates.add(target as HTMLElement);
+        else this.previewCandidates.delete(target as HTMLElement);
       }
     });
     this.previewVisibility = observer;
@@ -90,11 +98,11 @@ export const pointerMethods = {
     const root = this.previewRoot();
     if (!root) return;
     const height = window.innerHeight || 800;
-    const visible = (r) =>
+    const visible = (r: DOMRect) =>
       r.height ? Math.max(0, Math.min(r.bottom, height) - Math.max(r.top, 0)) / r.height : 0;
     const hover = canHover(),
       reduce = reducedMotion();
-    const modeOf = (media) => this.previewMode(media, false, hover, reduce);
+    const modeOf = (media: HTMLElement) => this.previewMode(media, false, hover, reduce);
     const cur = this.hoveredPreview;
     if (
       cur?.media.isConnected &&
@@ -102,19 +110,19 @@ export const pointerMethods = {
       visible(cur.media.getBoundingClientRect()) >= 0.5
     )
       return true;
-    let best = null,
+    let best: HTMLElement | null = null,
       distance = Infinity;
     const candidates =
       this.previewVisibility && this.candidateRoot === root
         ? this.previewCandidates
-        : root.querySelectorAll(PREVIEW_TILE);
+        : root.querySelectorAll<HTMLElement>(PREVIEW_TILE);
     for (const media of candidates) {
       const mode = modeOf(media);
       if (mode !== 'auto' && !(mode === 'stop' && allowStop)) continue;
       const r = media.getBoundingClientRect();
       if (visible(r) < 0.6) continue;
       const d = Math.abs(r.top + r.height / 2 - height / 2);
-      if (d < distance || (d === distance && media.compareDocumentPosition(best) & 4)) {
+      if (d < distance || (d === distance && media.compareDocumentPosition(best!) & 4)) {
         best = media;
         distance = d;
       }
@@ -124,9 +132,9 @@ export const pointerMethods = {
     return Boolean(best);
   },
 
-  handlePointerDown(this: VisualSearchController, event?) {
+  handlePointerDown(this: VisualSearchController, event: PointerEvent) {
     if (!this.enabled) return;
-    const path = event.composedPath?.() || [];
+    const path = (event.composedPath?.() || []) as HTMLElement[];
     if (this.host?.isConnected) {
       // If user clicks outside open desktop menus, close them cleanly.
       if (
@@ -139,7 +147,7 @@ export const pointerMethods = {
       if (
         this.uploadPopover &&
         !path.includes(this.uploadPopover.panel) &&
-        !path.includes(this.uploadPopover.anchor)
+        !path.includes(this.uploadPopover.anchor!)
       ) {
         this.closeUploadPopover();
       }
@@ -151,7 +159,7 @@ export const pointerMethods = {
   // Hold to activate preview (touch): after a brief hold threshold, shows the loading ring and preloads the clip in
   // parallel; once the hold completes, playback latches on and continues after lifting the finger. Holding a clip
   // that is already playing stops it. Moving the finger first (a scroll) or lifting early cancels cleanly.
-  startHold(this: VisualSearchController, event?, path?) {
+  startHold(this: VisualSearchController, event: PointerEvent, path: HTMLElement[]) {
     this.endHold(false);
     if (event.button > 0 || event.isPrimary === false) return;
     const media = path.find((node) => node?.matches?.(PREVIEW_TILE));
@@ -189,7 +197,7 @@ export const pointerMethods = {
     this.hold = hold;
   },
 
-  endHold(this: VisualSearchController, released?) {
+  endHold(this: VisualSearchController, released: boolean) {
     const hold = this.hold;
     if (!hold) return;
     this.hold = null;
@@ -214,11 +222,11 @@ export const pointerMethods = {
     }
   },
 
-  handleDocClick(this: VisualSearchController, event?) {
+  handleDocClick(this: VisualSearchController, event: MouseEvent) {
     if (
       this.enabled &&
       performance.now() < (this.suppressClickUntil || 0) &&
-      event.composedPath?.().includes(this.suppressClickTarget)
+      event.composedPath?.().includes(this.suppressClickTarget!)
     ) {
       this.suppressClickUntil = 0;
       this.suppressClickTarget = null;
@@ -236,14 +244,16 @@ export const pointerMethods = {
       event.altKey
     )
       return;
-    const path = event.composedPath?.() || [];
-    const link = path.find((node) => node?.tagName === 'A' && node.hasAttribute?.('href'));
+    const path = (event.composedPath?.() || []) as HTMLElement[];
+    const link = path.find((node) => node?.tagName === 'A' && node.hasAttribute?.('href')) as
+      | HTMLAnchorElement
+      | undefined;
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
 
     // Native tab click inside #search-results-page-tabgroup while on Visual tab.
     const tg = link.closest?.('#search-results-page-tabgroup');
     if (tg && link.dataset?.rtUi !== 'visual-search-tab' && env.Model.parseVisualUrl(location.href)?.active) {
-      this.handleTabNavigationClick(event, new URL(link.getAttribute('href'), location.href));
+      this.handleTabNavigationClick(event, new URL(link.getAttribute('href') as string, location.href));
       return;
     }
 
@@ -251,34 +261,34 @@ export const pointerMethods = {
     if (this.host && path.includes(this.host) && !link.dataset?.rtVisualTabNav) {
       let dest;
       try {
-        dest = new URL(link.getAttribute('href'), location.origin);
+        dest = new URL(link.getAttribute('href') as string, location.origin);
       } catch {
         return;
       }
       if (dest.origin !== location.origin) return;
       const tile = path.find((node) => node?.classList?.contains?.('rt-vs-tile'));
-      const item = this.masonry.itemForTile(tile);
+      const item = this.masonry.itemForTile(tile) as VisualItem | undefined;
       const onMedia = Boolean(item && path.some((node) => node?.classList?.contains?.('rt-vs-media')));
       // Clicking the media follows the Visual search click choice; the title and community always open their page.
       if (onMedia && this.clickChoice.visualClick === 'viewer') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        this.openLightbox(item, link);
+        this.openLightbox(item!, link);
         return;
       }
       if (onMedia && this.clickChoice.visualClick === 'inline') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        const media = tile.querySelector('.rt-vs-media');
-        if (!item.videoUrl) this.openLightbox(item, link);
-        else if (this.hoveredPreview?.media === media && this.hoveredPreview.manual) this.stopVideoPreview();
+        const media = tile!.querySelector<HTMLElement>('.rt-vs-media');
+        if (!item!.videoUrl) this.openLightbox(item!, link);
+        else if (this.hoveredPreview?.media === media && this.hoveredPreview!.manual) this.stopVideoPreview();
         else this.startPreview(media, { manual: true });
         return;
       }
       if (item && /\/comments\/[a-z0-9]+/i.test(dest.pathname)) {
         this.continueResult(
           item,
-          this.previewTime(tile.querySelector('.rt-vs-media')),
+          this.previewTime(tile!.querySelector('.rt-vs-media')),
           onMedia ? 'media' : 'title',
           true
         );
@@ -308,7 +318,7 @@ export const pointerMethods = {
     }
   },
 
-  handleKeydown(this: VisualSearchController, event?) {
+  handleKeydown(this: VisualSearchController, event: KeyboardEvent) {
     if (!this.enabled) return;
     if (event.key === 'Escape') {
       if (this.openDropdown) {
@@ -338,7 +348,7 @@ export const pointerMethods = {
     }
   },
 
-  dismissSearchBar(this: VisualSearchController, host?, input?) {
+  dismissSearchBar(this: VisualSearchController, host: HTMLElement, input: HTMLInputElement) {
     const esc = () =>
       new KeyboardEvent('keydown', {
         key: 'Escape',
@@ -362,16 +372,16 @@ export const pointerMethods = {
     } catch {}
     const roots = [host?.shadowRoot, input?.getRootNode?.()].filter((r) => r && r !== document);
     for (const root of roots) {
-      const drop = root.querySelector?.('#search-dropdown-results-container');
+      const drop = (root as ParentNode).querySelector?.('#search-dropdown-results-container');
       if (drop) drop.classList.add('hidden');
     }
   },
 
-  handleSearchSubmit(this: VisualSearchController, event?) {
+  handleSearchSubmit(this: VisualSearchController, event: Event) {
     if (!this.enabled || event.defaultPrevented) return;
     const parsed = env.Model.parseVisualUrl(location.href);
     if (!parsed?.active) return;
-    const path = event.composedPath?.() || [];
+    const path = (event.composedPath?.() || []) as HTMLElement[];
     const host = path.find((node) =>
       node?.matches?.('reddit-search-large, reddit-search-small, prominent-search')
     );
@@ -383,14 +393,15 @@ export const pointerMethods = {
         '#reddit-typeahead-results-partial-container [aria-selected="true"]'
       );
       const activeId = path[0]?.getAttribute?.('aria-activedescendant');
-      if (activeRow || (activeId && sr.getElementById?.(activeId))) return;
+      if (activeRow || (activeId && (sr as ShadowRoot).getElementById?.(activeId))) return;
       if (!path[0]?.matches?.('input[name="q"], textarea[name="q"]')) return;
     }
     const field = form.querySelector('faceplate-search-input[name="q"]');
-    const input =
+    const input = (
       event.type === 'keydown'
         ? path[0]
-        : (field?.shadowRoot || form).querySelector('input[name="q"], textarea[name="q"]');
+        : (field?.shadowRoot || form).querySelector('input[name="q"], textarea[name="q"]')
+    ) as HTMLInputElement | null;
     if (!input) return;
     const q = String(input.value || '')
       .trim()
@@ -404,7 +415,7 @@ export const pointerMethods = {
       cleanNav: true
     });
     if (urlKey(dest.href) === urlKey(location.href)) {
-      this.startLoad(env.Model.parseVisualUrl(dest.href), { force: true });
+      this.startLoad(env.Model.parseVisualUrl(dest.href)!, { force: true });
       return;
     }
     this.savePark();

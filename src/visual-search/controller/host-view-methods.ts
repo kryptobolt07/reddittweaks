@@ -1,4 +1,5 @@
 import type { VisualSearchController } from './controller';
+import type { ParsedVisualUrl, VisualState } from './types';
 import { MEDIA_LABELS, TIME_LABELS } from './constants';
 import { env } from './env';
 import { icon, lensIcon, make, nsfwIcon, urlKey } from './helpers';
@@ -138,7 +139,7 @@ export const hostViewMethods = {
     );
   },
 
-  buildControls(this: VisualSearchController, parsed?) {
+  buildControls(this: VisualSearchController, parsed: ParsedVisualUrl) {
     const bar = make('div', 'rt-vs-controls');
     bar.dataset.rtUi = 'visual-controls';
 
@@ -247,7 +248,7 @@ export const hostViewMethods = {
     return bar;
   },
 
-  buildBanner(this: VisualSearchController, parsed?, st?) {
+  buildBanner(this: VisualSearchController, parsed: ParsedVisualUrl, st: VisualState) {
     // Show context banner for upload searches, similar-post searches, scoped notices, or stripped operators.
     if (parsed.kind === 'upload') {
       const banner = make('div', 'rt-vs-banner');
@@ -322,7 +323,7 @@ export const hostViewMethods = {
         const filterable = make('button', 'rt-community-action', 'Filterable image search');
         filterable.type = 'button';
         filterable.addEventListener('click', () =>
-          this.uploadAndSearch(st.postSeed.fallbackImageUrl, { filters: parsed.filters })
+          this.uploadAndSearch(st.postSeed!.fallbackImageUrl!, { filters: parsed.filters })
         );
         actions.append(filterable);
       }
@@ -385,7 +386,7 @@ export const hostViewMethods = {
 
   // The picture being searched, on the reverse image search sites too. Its address is ready by now: an upload has been
   // analysed (its signed address lasts minutes, so it is asked for at the press), and a post's picture has its own.
-  buildSitesRow(this: VisualSearchController, parsed?, st?) {
+  buildSitesRow(this: VisualSearchController, parsed: ParsedVisualUrl, st: VisualState) {
     const Sites = globalThis.RTReverseSites,
       settings = this.reverseSettings || {};
     if (!Sites || settings.reverseImageSearch !== true) return null;

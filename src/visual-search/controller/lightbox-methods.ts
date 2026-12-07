@@ -1,4 +1,5 @@
 import type { VisualSearchController } from './controller';
+import type { LightboxState, PlayerEntry, PlayerFrameOptions, VisualItem } from './types';
 import { nativeMediaContinuation, nativeTileTime } from '../native-media';
 import { env } from './env';
 import { canHover, icon, isPhone, make, urlKey } from './helpers';
@@ -11,7 +12,7 @@ export const lightboxMethods = {
     if (cur.player) this.dropPlayer(cur.player);
     this.stopViewerVideo(cur);
     env.Overlay.loading(cur.dialog.querySelector('.rt-vs-viewer-stage > [data-rt-video-play]'), false);
-    document.removeEventListener('keydown', cur.onKey, true);
+    document.removeEventListener('keydown', cur.onKey!, true);
     try {
       cur.dialog?.close?.();
     } catch {}
@@ -21,14 +22,14 @@ export const lightboxMethods = {
     if (restoreFocus) {
       const tile = cur.nativeTile?.();
       tile?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
-      const target = tile?.querySelector('.rt-vs-native-expand') || cur.returnFocus;
+      const target = tile?.querySelector<HTMLElement>('.rt-vs-native-expand') || cur.returnFocus;
       if (target?.isConnected) target.focus({ preventScroll: true });
     }
     document.dispatchEvent(new Event('rt-media-viewer-state'));
     if (this.host?.isConnected || this.nativePosterPreviews) this.settlePreviews();
   },
 
-  stopViewerVideo(this: VisualSearchController, st?) {
+  stopViewerVideo(this: VisualSearchController, st: LightboxState) {
     const video = st.video;
     if (!video) return;
     st.video = null;
@@ -39,11 +40,16 @@ export const lightboxMethods = {
 
   // Full-screen viewer: the media as large as the screen allows, the community and title above it, and the result's
   // actions; ← / → (or a swipe) move through the results. Clips stream with controls from the tile's moment.
-  openLightbox(this: VisualSearchController, item?, returnFocus = null, { list = null } = {}) {
+  openLightbox(
+    this: VisualSearchController,
+    item: VisualItem,
+    returnFocus: HTMLElement | null = null,
+    { list = null }: { list?: (() => VisualItem[]) | null } = {}
+  ) {
     // The Media grid can replace or reorder tiles while paging. Keep the viewed order and merge new results by ID.
     const items = list ? [] : this.state?.items?.length ? this.state.items : [item];
     const nativeIndices = new Map();
-    const mergeNative = (fresh) => {
+    const mergeNative = (fresh: VisualItem[]) => {
       for (const it of fresh) {
         const known = nativeIndices.get(it.uuid);
         if (known === undefined) {
@@ -56,7 +62,7 @@ export const lightboxMethods = {
             src: it.src || previous.src,
             isVideo: it.isVideo || previous.isVideo,
             isGif: it.isVideo ? it.isGif : previous.isGif,
-            sources: it.sources.length ? it.sources : previous.sources
+            sources: it.sources!.length ? it.sources : previous.sources
           };
         }
       }
@@ -73,7 +79,7 @@ export const lightboxMethods = {
     const startMedia = this.hoveredPreview?.media;
     const startTime = item.native
       ? nativeTileTime(item.tile)
-      : startMedia?.closest('.rt-vs-tile')?.dataset.uuid === item.uuid
+      : startMedia?.closest<HTMLElement>('.rt-vs-tile')?.dataset.uuid === item.uuid
         ? this.previewTime(startMedia)
         : null;
     this.stopVideoPreview();
@@ -88,7 +94,12 @@ export const lightboxMethods = {
     const subEl = make('a', 'rt-vs-viewer-sub');
     who.append(subEl, titleEl);
     const tools = make('div', 'rt-vs-viewer-tools');
-    const tool = (name, label, onClick, cls = 'rt-vs-viewer-btn') => {
+    const tool = (
+      name: Parameters<typeof icon>[0],
+      label: string,
+      onClick: () => void,
+      cls = 'rt-vs-viewer-btn'
+    ) => {
       const b = make('button', cls);
       b.type = 'button';
       b.title = label;
@@ -133,7 +144,7 @@ export const lightboxMethods = {
     bar.append(barPrev, barCount, barNext);
     dialog.append(stage, top, prev, next, count, bar);
 
-    const st: any = { dialog, returnFocus, player: null, onKey: null, route: urlKey() };
+    const st: LightboxState = { dialog, returnFocus, player: null, onKey: null, route: urlKey() };
     const continuation = () => list && nativeMediaContinuation(document.querySelector('search-media-feed'));
     const syncNav = () => {
       const more = continuation() || (!list && items === this.state?.items && this.state.hasMore);
@@ -145,7 +156,7 @@ export const lightboxMethods = {
       barCount.textContent = count.textContent;
       bar.hidden = prev.hidden && next.hidden;
     };
-    let requestedLoader = null;
+    let requestedLoader: Element | null = null;
     let requestedSrc = '';
     let requestedAt = -Infinity;
     let pagedIndex = -1;
@@ -157,7 +168,7 @@ export const lightboxMethods = {
       if (loader === requestedLoader && src === requestedSrc && performance.now() - requestedAt < 6000)
         return;
       requestedLoader = loader;
-      requestedSrc = src;
+      requestedSrc = src as string;
       requestedAt = performance.now();
       pagedIndex = index;
       // Ask the same Reddit partial that infinite scrolling uses, without moving the feed behind the dialog.
@@ -183,7 +194,7 @@ export const lightboxMethods = {
         );
       }
     };
-    const show = (it, time = null) => {
+    const show = (it: VisualItem, time: number | null = null) => {
       if (st.player) {
         this.dropPlayer(st.player);
         st.player = null;
@@ -207,7 +218,7 @@ export const lightboxMethods = {
       delete stage.dataset.frameInteraction;
       if (it.src || it.thumb) {
         const poster = make('img', 'rt-vs-viewer-img');
-        poster.src = it.src || it.thumb;
+        poster.src = (it.src || it.thumb) as string;
         poster.alt = it.title || '';
         poster.referrerPolicy = 'no-referrer';
         poster.decoding = 'async';
@@ -216,8 +227,8 @@ export const lightboxMethods = {
       if (it.native ? it.isVideo : it.videoUrl) this.showViewerClip(stage, it, st, time, go);
       if (it.native) pageNative();
     };
-    const go = (step) => {
-      if (list && index + step >= items.length) st.refreshNative();
+    const go = (step: number) => {
+      if (list && index + step >= items.length) st.refreshNative!();
       const nextIndex = index + step;
       if (nextIndex < 0 || nextIndex >= items.length) {
         if (step > 0) {
@@ -230,7 +241,7 @@ export const lightboxMethods = {
       show(items[index]);
       if (!list) pageVisual();
     };
-    st.onKey = (e) => {
+    st.onKey = (e: KeyboardEvent) => {
       if (this.lightbox !== st) return;
       if (e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
       e.preventDefault();
@@ -238,7 +249,7 @@ export const lightboxMethods = {
       go(e.key === 'ArrowLeft' ? -1 : 1);
     };
     // Swipe left / right on touch; swipe down closes.
-    let touch = null;
+    let touch: { x: number; y: number } | null = null;
     stage.addEventListener(
       'touchstart',
       (e) => {
@@ -295,7 +306,14 @@ export const lightboxMethods = {
     }
   },
 
-  showViewerClip(this: VisualSearchController, stage?, item?, st?, time?, go?) {
+  showViewerClip(
+    this: VisualSearchController,
+    stage: HTMLElement,
+    item: VisualItem,
+    st: LightboxState,
+    time: number | null,
+    go: (step: number) => void
+  ) {
     const control = env.Overlay.button(document, item.isGif);
     const note = make('span', 'rt-vs-viewer-note');
     note.setAttribute('role', 'status');
@@ -304,7 +322,7 @@ export const lightboxMethods = {
     let requested = this.mediaChoice[item.isGif ? 'gif' : 'video'] !== 'play' || time !== null;
     let painted = false,
       pressed = false,
-      start = null;
+      start: (() => void) | null = null;
     const begin = () => {
       if (active() && requested && (painted || pressed) && start) {
         env.Overlay.loading(control, true);
@@ -342,7 +360,7 @@ export const lightboxMethods = {
       })
     );
 
-    const direct = (sources, fallback) => {
+    const direct = (sources: string[], fallback: () => void) => {
       const video = make('video', 'rt-vs-viewer-video');
       video.controls = true;
       video.loop = true;
@@ -380,7 +398,7 @@ export const lightboxMethods = {
         });
       };
       video.addEventListener('loadedmetadata', () => {
-        if (time > 0 && time < video.duration) video.currentTime = time;
+        if (time! > 0 && time! < video.duration) video.currentTime = time!;
       });
       video.addEventListener('playing', () => {
         if (current()) playing();
@@ -400,7 +418,7 @@ export const lightboxMethods = {
       begin();
     };
 
-    const framed = (src, fallback) => {
+    const framed = (src: string, fallback: (reason: string) => void) => {
       const player = this.makePlayerFrame(src, {
         mode: 'viewer',
         time,
@@ -451,7 +469,7 @@ export const lightboxMethods = {
       note.textContent = 'Loading video…';
       stage.append(note);
       try {
-        const url = await this.getVideoBlobUrl(item.videoUrl);
+        const url = await this.getVideoBlobUrl(item.videoUrl!);
         if (!active()) return;
         note.remove();
         direct([url], () => {
@@ -469,8 +487,8 @@ export const lightboxMethods = {
     let frameSource = 0;
     let sources = item.sources;
     const nativeFrame = () => {
-      framed(sources[frameSource], (reason) => {
-        if (reason !== 'unavailable' && ++frameSource < sources.length) nativeFrame();
+      framed(sources![frameSource], (reason: string) => {
+        if (reason !== 'unavailable' && ++frameSource < sources!.length) nativeFrame();
         else {
           start = native;
           failure();
@@ -480,10 +498,10 @@ export const lightboxMethods = {
     const native = () => {
       note.remove();
       frameSource = 0;
-      direct(sources, nativeFrame);
+      direct(sources!, nativeFrame);
     };
-    if (!item.native) framed(item.videoUrl, blob);
-    else if (item.sources.length) native();
+    if (!item.native) framed(item.videoUrl!, blob);
+    else if (item.sources!.length) native();
     else {
       const lookup = async () => {
         start = null;
@@ -526,7 +544,7 @@ export const lightboxMethods = {
 
   makePlayerFrame(
     this: VisualSearchController,
-    videoUrl?,
+    videoUrl: string,
     {
       mode = 'preview',
       time = 0,
@@ -535,13 +553,13 @@ export const lightboxMethods = {
       preload = false,
       gif = false,
       onMessage = null
-    } = {}
+    }: PlayerFrameOptions = {}
   ) {
     const base = this.playerBase();
     if (!base) return null;
     const id = 'vp' + ++this.playerSeq;
     const params = new URLSearchParams({ src: videoUrl, mode, id, origin: location.origin });
-    if (time > 0) params.set('t', time.toFixed(2));
+    if (time! > 0) params.set('t', time!.toFixed(2));
     if (sound) params.set('sound', '1');
     if (deferred) params.set('deferred', '1');
     if (preload) params.set('preload', '1');
@@ -555,7 +573,7 @@ export const lightboxMethods = {
       frame.tabIndex = -1;
       frame.setAttribute('aria-hidden', 'true');
     }
-    const entry: any = {
+    const entry: PlayerEntry = {
       id,
       frame,
       mode,
@@ -575,7 +593,7 @@ export const lightboxMethods = {
     return entry;
   },
 
-  handlePlayerMessage(this: VisualSearchController, event?) {
+  handlePlayerMessage(this: VisualSearchController, event: MessageEvent) {
     const msg = event.data;
     if (!msg || msg.rt !== 'visual-player') return;
     const entry = this.players.get(msg.id);
@@ -591,7 +609,12 @@ export const lightboxMethods = {
     entry.onMessage?.(msg);
   },
 
-  commandPlayer(this: VisualSearchController, entry?, cmd?, extra = {}) {
+  commandPlayer(
+    this: VisualSearchController,
+    entry: PlayerEntry | null | undefined,
+    cmd: string,
+    extra: Record<string, unknown> = {}
+  ) {
     if (!entry?.frame?.isConnected) return;
     try {
       entry.frame.contentWindow?.postMessage(
@@ -601,7 +624,7 @@ export const lightboxMethods = {
     } catch {}
   },
 
-  dropPlayer(this: VisualSearchController, entry?) {
+  dropPlayer(this: VisualSearchController, entry?: PlayerEntry | null) {
     if (!entry) return;
     clearTimeout(entry.helloTimer);
     this.commandPlayer(entry, 'stop');

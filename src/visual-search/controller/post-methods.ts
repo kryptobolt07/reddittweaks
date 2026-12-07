@@ -1,4 +1,5 @@
 import type { VisualSearchController } from './controller';
+import type { PlaybackSnapshot, PostMedia, VisualFilters, VisualItem } from './types';
 import { captureFrame, embedFrame, playedVideo, withFrame } from '../frame-capture';
 import { POSTER_VIDEO, nativeMediaItem, nativeMediaItems } from '../native-media';
 import { extractPostMedia } from '../post-stills';
@@ -12,28 +13,31 @@ export const postMethods = {
   // ---- Entry Point 3: Post ⋯ Overflow Menu ("Find visually similar") --------------------------------------
   syncPostEntries(this: VisualSearchController) {
     if (!this.postMenuEnabled && !this.mediaLensEnabled) return;
-    const posts = document.querySelectorAll('shreddit-post');
+    const posts = document.querySelectorAll<HTMLElement>('shreddit-post');
     if (this.postMenuEnabled) this.syncPostMenus(posts);
     if (this.mediaLensEnabled) this.syncMediaLenses(posts);
   },
 
-  syncPostMenus(this: VisualSearchController, posts: any = document.querySelectorAll('shreddit-post')) {
+  syncPostMenus(
+    this: VisualSearchController,
+    posts: Iterable<HTMLElement> = document.querySelectorAll<HTMLElement>('shreddit-post')
+  ) {
     if (!this.postMenuEnabled) return;
     for (const post of posts) {
       if (!post.isConnected) continue;
       const type = String(post.getAttribute('post-type') || '').toLowerCase();
       if (!SUPPORTED_POST_TYPES.has(type) && !post.querySelector('shreddit-embed')) continue;
-      const menu = post.querySelector('shreddit-post-overflow-menu');
+      const menu = post.querySelector<HTMLElement>('shreddit-post-overflow-menu');
       if (menu) this.syncPostMenuItem(menu, post);
     }
     this.dedupePostSheet();
   },
 
-  syncPostMenuItem(this: VisualSearchController, menu?, post?) {
+  syncPostMenuItem(this: VisualSearchController, menu: HTMLElement, post: HTMLElement) {
     if (!this.postMenuEnabled) return;
     // With reverse search on, its one row offers Visual search too.
     if (globalThis.RTReverseSearch?.active?.()) {
-      const slots = new Set();
+      const slots = new Set<Element>();
       for (const item of menu.querySelectorAll('[data-rt-visual-menu="item"]')) {
         const slot = item.closest?.('[slot="devvit-context-actions"]');
         if (slot) slots.add(slot);
@@ -68,7 +72,7 @@ export const postMethods = {
     env.MenuDOM?.reconcile?.(slot);
   },
 
-  buildPostMenuItem(this: VisualSearchController, post?) {
+  buildPostMenuItem(this: VisualSearchController, post: HTMLElement) {
     const li = make('li', 'relative list-none mt-0');
     li.setAttribute('role', 'presentation');
     li.dataset.rtVisualMenu = 'item';
@@ -89,7 +93,7 @@ export const postMethods = {
     row.append(lead);
     li.append(row);
 
-    const openSimilar = (media, snap = null) => {
+    const openSimilar = (media: PostMedia, snap: PlaybackSnapshot | null = null) => {
       this.cancelRestore();
       rememberPlayer(media, post, snap);
       this.markLeavingToVisual();
@@ -102,7 +106,7 @@ export const postMethods = {
       });
       this.navigateUrl(dest.href);
     };
-    const activate = (event) => {
+    const activate = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
       const media = extractPostMedia(post);
@@ -136,7 +140,7 @@ export const postMethods = {
     const portal = document.getElementById('post-overflow-menu-bottom-sheet');
     if (!portal) return;
     if (!this.postMenuEnabled || globalThis.RTReverseSearch?.active?.()) {
-      const slots = new Set();
+      const slots = new Set<Element>();
       for (const item of portal.querySelectorAll('[data-rt-visual-menu="item"]')) {
         const slot = item.closest?.('[slot="devvit-context-actions"]');
         if (slot) slots.add(slot);
@@ -149,7 +153,7 @@ export const postMethods = {
   },
 
   // ---- Navigation & Event Handlers ---------------------------------------------------------------------------
-  applyFilterPatch(this: VisualSearchController, patch?) {
+  applyFilterPatch(this: VisualSearchController, patch: VisualFilters) {
     const parsed = env.Model.parseVisualUrl(location.href);
     if (!parsed?.active) return;
     const nextFilters = env.Model.normalizeFilters({ ...parsed.filters, ...patch });
@@ -166,7 +170,7 @@ export const postMethods = {
   },
 
   teardownPostMenus(this: VisualSearchController) {
-    const slots = new Set();
+    const slots = new Set<Element>();
     for (const item of document.querySelectorAll('[data-rt-visual-menu="item"]')) {
       const slot = item.closest?.('[slot="devvit-context-actions"]');
       if (slot) slots.add(slot);
@@ -177,8 +181,8 @@ export const postMethods = {
   },
 
   // ---- Reddit's own Media tab: a full-screen button on each tile opens the same viewer ----------------------
-  syncNativeMediaViewer(this: VisualSearchController, tiles?) {
-    const feed = document.querySelector('search-media-feed');
+  syncNativeMediaViewer(this: VisualSearchController, tiles?: Set<Element>) {
+    const feed = document.querySelector<HTMLElement>('search-media-feed');
     if (!feed || env.Model.parseVisualUrl(location.href)?.active) {
       this.nativePosterPreviews = null;
       if (this.candidateRoot && this.candidateRoot !== this.host) this.watchPreviewCandidates(null);
@@ -238,7 +242,7 @@ export const postMethods = {
         const item = nativeMediaItem(tile);
         if (item)
           this.openLightbox(item, btn, {
-            list: () => nativeMediaItems(document.querySelector('search-media-feed'))
+            list: () => nativeMediaItems(document.querySelector('search-media-feed')) as VisualItem[]
           });
       });
       // On the tile itself, beside Reddit's link rather than inside it (most tiles are one link around everything).

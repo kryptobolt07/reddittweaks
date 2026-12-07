@@ -12,7 +12,7 @@ import { extractPostMedia, postStill } from './post-stills';
   'use strict';
   if (globalThis.RTVisualSearch || window.top !== window) return;
 
-  env.Model = globalThis.RTVisualSearchModel;
+  env.Model = globalThis.RTVisualSearchModel!;
   env.Filters = globalThis.RTFeedFilters;
   env.Sheet = globalThis.RTFeedSheet;
   env.MenuDOM = globalThis.RTPostMenuDOM;

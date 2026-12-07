@@ -1,4 +1,13 @@
 import type { VisualSearchController } from './controller';
+import type {
+  ContinueDetail,
+  OpenResultOptions,
+  ParsedVisualUrl,
+  PlaybackSnapshot,
+  PostMedia,
+  VisualItem,
+  VisualState
+} from './types';
 import { captureFrame, embedFrame, playedVideo, withFrame } from '../frame-capture';
 import { extractPostMedia } from '../post-stills';
 import { env } from './env';
@@ -24,7 +33,7 @@ export const resultMethods = {
   },
 
   // Reddit's 16 px community icon: its image over the community colour, or the community-fill glyph in that colour.
-  buildSubIcon(this: VisualSearchController, sub?, outer = make('span')) {
+  buildSubIcon(this: VisualSearchController, sub?: string, outer = make('span')) {
     outer.className =
       'inline-flex items-center justify-center w-md h-md relative me-2xs shreddit-subreddit-icon__icon rt-vs-sub-icon';
     outer.setAttribute('aria-hidden', 'true');
@@ -37,7 +46,7 @@ export const resultMethods = {
       if (color) svg.style.color = color;
       return svg;
     };
-    const show = (url) => {
+    const show = (url?: string | null) => {
       if (!url) {
         inner.replaceChildren(glyph());
         return;
@@ -70,7 +79,7 @@ export const resultMethods = {
     return outer;
   },
 
-  findSimilar(this: VisualSearchController, item?) {
+  findSimilar(this: VisualSearchController, item: VisualItem) {
     if (item?.native) {
       const viewer = document.querySelector('[data-rt-ui="visual-lightbox"]');
       const here = urlKey();
@@ -101,11 +110,11 @@ export const resultMethods = {
   },
 
   // Touch: one bottom sheet for everything a tile offers, like Reddit's own ⋯ post menu.
-  openTileOptions(this: VisualSearchController, item?, anchor?) {
+  openTileOptions(this: VisualSearchController, item: VisualItem, anchor: HTMLElement) {
     const playing =
-      this.hoveredPreview?.media?.closest?.('.rt-vs-tile')?.dataset?.uuid === item.uuid &&
+      this.hoveredPreview?.media?.closest?.<HTMLElement>('.rt-vs-tile')?.dataset?.uuid === item.uuid &&
       Boolean(this.hoveredPreview?.video);
-    const media = anchor?.closest('.rt-vs-tile')?.querySelector('.rt-vs-media');
+    const media = anchor?.closest('.rt-vs-tile')?.querySelector<HTMLElement>('.rt-vs-media');
     const download = () => this.downloadItem(item);
     if (!env.Sheet) {
       this.openLightbox(item, anchor);
@@ -152,10 +161,10 @@ export const resultMethods = {
     const foot = this.state?.footEl;
     if (!foot || !foot.isConnected || !this.moreIO) return;
     if (
-      this.state.status === 'ready' &&
-      this.state.hasMore &&
-      !this.state.loadingMore &&
-      !this.state.loadMoreError
+      this.state!.status === 'ready' &&
+      this.state!.hasMore &&
+      !this.state!.loadingMore &&
+      !this.state!.loadMoreError
     ) {
       this.moreIO.observe(foot);
     }
@@ -172,7 +181,7 @@ export const resultMethods = {
 
   // Below the grid: nothing while idle (an invisible sentinel loads the next page), Reddit's placeholder row while
   // loading, and a short retry line if a page failed. No count bar and no Media tab link (the tabs are right above).
-  buildLimitFooter(this: VisualSearchController, parsed?, st?) {
+  buildLimitFooter(this: VisualSearchController, parsed: ParsedVisualUrl, st: VisualState) {
     const foot = make('div', 'rt-vs-foot');
     foot.dataset.state = st.loadingMore
       ? 'loading'
@@ -193,7 +202,7 @@ export const resultMethods = {
     return foot;
   },
 
-  buildNotIndexedCard(this: VisualSearchController, parsed?, st?) {
+  buildNotIndexedCard(this: VisualSearchController, parsed: ParsedVisualUrl, st: VisualState) {
     const card = make('div', 'rt-community-state');
     const head = make('div', 'rt-community-state-head');
     const iconBox = make('span', 'rt-community-state-icon');
@@ -225,7 +234,7 @@ export const resultMethods = {
       );
       upBtn.type = 'button';
       upBtn.addEventListener('click', () =>
-        this.uploadAndSearch(st.postSeed.fallbackImageUrl, { filters: parsed.filters })
+        this.uploadAndSearch(st.postSeed!.fallbackImageUrl!, { filters: parsed.filters })
       );
       actions.append(upBtn);
     }
@@ -235,7 +244,7 @@ export const resultMethods = {
       titleBtn.addEventListener('click', () => {
         const dest = env.Model.buildVisualUrl(location.href, {
           basePath: '/search/',
-          q: st.postSeed.title,
+          q: st.postSeed!.title,
           filters: parsed.filters,
           cleanNav: true
         });
@@ -246,16 +255,16 @@ export const resultMethods = {
     const backBtn = make('a', 'rt-community-action', 'Open source post');
     backBtn.href =
       'https://www.reddit.com/r/' +
-      encodeURIComponent(parsed.postSeed.subreddit) +
+      encodeURIComponent(parsed.postSeed!.subreddit) +
       '/comments/' +
-      encodeURIComponent(parsed.postSeed.postId) +
+      encodeURIComponent(parsed.postSeed!.postId) +
       '/';
     actions.append(backBtn);
     card.append(actions);
     return card;
   },
 
-  buildEmptyCard(this: VisualSearchController, parsed?) {
+  buildEmptyCard(this: VisualSearchController, parsed: ParsedVisualUrl) {
     const card = make('div', 'rt-community-state');
     const head = make('div', 'rt-community-state-head');
     const iconBox = make('span', 'rt-community-state-icon');
@@ -283,7 +292,7 @@ export const resultMethods = {
     return card;
   },
 
-  buildErrorCard(this: VisualSearchController, st?) {
+  buildErrorCard(this: VisualSearchController, st: VisualState) {
     const card = make('div', 'rt-community-state');
     const head = make('div', 'rt-community-state-head');
     const iconBox = make('span', 'rt-community-state-icon');
@@ -310,18 +319,28 @@ export const resultMethods = {
     return card;
   },
 
-  continueResult(this: VisualSearchController, item?, time?, source?, muted?) {
+  continueResult(
+    this: VisualSearchController,
+    item: VisualItem,
+    time: number | null | undefined,
+    source: string,
+    muted: boolean
+  ) {
     if (!item.isVideo || !item.postId || !Number.isFinite(time)) return;
-    const detail: any = { id: item.postId, time, source, muted };
+    const detail: ContinueDetail = { id: item.postId, time, source, muted };
     if (item.isGif) detail.gif = true;
     document.dispatchEvent(new CustomEvent('rt-visual-continue', { detail }));
   },
 
-  openResultPost(this: VisualSearchController, item?, { time = null, source = 'media', muted = true } = {}) {
+  openResultPost(
+    this: VisualSearchController,
+    item: VisualItem,
+    { time = null, source = 'media', muted = true }: OpenResultOptions = {}
+  ) {
     const media = this.hoveredPreview?.media;
     const matches = item.native
       ? media === item.posterVideo
-      : media?.closest('.rt-vs-tile')?.dataset.uuid === item.uuid;
+      : media?.closest<HTMLElement>('.rt-vs-tile')?.dataset.uuid === item.uuid;
     this.continueResult(
       item,
       time ?? (source !== 'viewer' && matches ? this.previewTime(media) : null),
@@ -332,7 +351,7 @@ export const resultMethods = {
     this.navigateUrl(item.permalink);
   },
 
-  downloadItem(this: VisualSearchController, item?) {
+  downloadItem(this: VisualSearchController, item: VisualItem) {
     const dlUrl = item.videoUrl || item.src || item.thumb || item.downloadUrl;
     if (!dlUrl) return;
     const ext = item.isVideo ? 'mp4' : 'webp';
@@ -345,7 +364,7 @@ export const resultMethods = {
   },
 
   // The lens: the frame a video is on once it has played, otherwise the post's picture.
-  async searchPostOnScreen(this: VisualSearchController, post?, btn = null) {
+  async searchPostOnScreen(this: VisualSearchController, post: HTMLElement, btn: HTMLElement | null = null) {
     if (btn?.dataset.busy) return;
     const media = extractPostMedia(post);
     const held = holdFrame(post);
@@ -364,7 +383,12 @@ export const resultMethods = {
 
   // Search with a post's picture (the lens on a post, or a tile on Reddit's Media tab): the post is looked up on
   // infini.wtf, and when it isn't indexed its picture is uploaded as an image search.
-  searchFromPost(this: VisualSearchController, media?, post = null, snap = null) {
+  searchFromPost(
+    this: VisualSearchController,
+    media: Partial<PostMedia>,
+    post: Element | null = null,
+    snap: PlaybackSnapshot | null = null
+  ) {
     if (!media?.postId || !media.subreddit || !(media.fallbackImageUrl || media.embed)) return;
     this.cancelRestore();
     rememberPlayer(media, post, snap);

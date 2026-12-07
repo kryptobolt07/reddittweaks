@@ -126,7 +126,7 @@ export const DEFAULT_TAB_CLS =
 
 // Longest wait per request before the page gives up on the worker (each is above the broker's own fetch timeout,
 // so the broker's answer normally arrives first; this catches a worker that never answers).
-export const SEND_TIMEOUT_MS = {
+export const SEND_TIMEOUT_MS: Record<string, number> = {
   query: 25_000,
   related: 10_000,
   autocomplete: 10_000,
