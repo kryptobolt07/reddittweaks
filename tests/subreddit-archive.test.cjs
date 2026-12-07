@@ -2958,3 +2958,44 @@ test('archive search pages past 400 and restores a recycled row without fetching
   assert.match(state.cards.get('t3_hit0').textContent, /Title hit0/);
   assert.equal(ctx.calls.length, count);
 });
+
+test('archived crosspost cards show numComments and oembed cards show provider', async () => {
+  const { W } = await boot();
+  const xpCard = W.RTPostDiscovery.archiveCard(
+    archived(W, {
+      id: 'xp1',
+      title: 'Outer crosspost',
+      url: 'https://www.reddit.com/r/ParentSub/comments/par99/parent_title/',
+      crosspost_parent_list: [
+        {
+          id: 'par99',
+          subreddit: 'ParentSub',
+          author: 'ParentAuthor',
+          title: 'Parent Title',
+          permalink: '/r/ParentSub/comments/par99/parent_title/',
+          created_utc: 1699999000,
+          score: 42,
+          num_comments: 7
+        }
+      ]
+    })
+  );
+  assert.match(xpCard.querySelector('.rt-archive-crosspost-meta').textContent, /42 votes • 7 comments/);
+
+  const oembedCard = W.RTPostDiscovery.archiveCard(
+    archived(W, {
+      id: 'oe1',
+      title: 'Clip link',
+      url: 'https://youtu.be/demo123',
+      domain: 'youtu.be',
+      secure_media: {
+        oembed: {
+          provider_name: 'YouTube',
+          title: ''
+        }
+      }
+    })
+  );
+  assert.equal(oembedCard.querySelector('.rt-archive-embed-domain')?.textContent, 'YouTube');
+  assert.equal(oembedCard.querySelector('.rt-archive-embed-title')?.textContent, 'https://youtu.be/demo123');
+});

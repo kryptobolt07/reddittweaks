@@ -6,8 +6,6 @@ import { glyph } from './icons';
 import type { CardNode, DiscoveryPost, NativeEntry } from './types';
 import type { RemovalVerdict } from './removal-types';
 
-type FlairPart = RTFlairRichtextItem & { a?: string };
-
 export const cardChromeMethods = {
   // Animate only cards that land between cards Reddit had already shown;
   // cards at the feed end or alongside a new native page just appear.
@@ -308,7 +306,7 @@ export const cardChromeMethods = {
         if (part.e === 'emoji' && env.M.mediaUrl(part.u)) {
           const em = make('img', 'rt-flair-emoji');
           em.src = env.M.mediaUrl(part.u);
-          em.alt = (part as FlairPart).a || '';
+          em.alt = '';
           em.width = em.height = 16;
           em.loading = 'lazy';
           em.decoding = 'async';

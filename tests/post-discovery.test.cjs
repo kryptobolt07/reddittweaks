@@ -10662,3 +10662,38 @@ test('the shared route bus mounts Removed on an own profile reached from a feed 
   await new Promise((resolve) => setTimeout(resolve, 560));
   assert.equal(retries, 1, 'native content cancels the retry');
 });
+
+test('repairReplyInfo does not throw when parent is unknown and comment linkId is missing', async (t) => {
+  const dom = new JSDOM('<!doctype html><main></main>', {
+      url: 'https://www.reddit.com/user/Example/',
+      runScripts: 'outside-only'
+    }),
+    W = dom.window,
+    doc = W.document;
+  for (const file of ['post-model.js', 'native-removal.js', 'feed-filters.js', 'post-discovery.js'])
+    W.eval(withRuntime(fs.readFileSync('extension/' + file, 'utf8')));
+  const discovery = new W.RTPostDiscovery.Discovery({
+    observe: false,
+    autoDiscover: false,
+    readSettings: async () => ({ 'rt-settings-v1': { postDiscovery: true } })
+  });
+  t.after(() => {
+    discovery.destroy();
+    W.close();
+  });
+  await discovery.ready;
+  const native = doc.createElement('shreddit-profile-comment');
+  native.innerHTML = '<div id="poster-info-c1"></div>';
+  assert.doesNotThrow(() => {
+    discovery.repairReplyInfo(
+      {
+        kind: 'comment',
+        fullname: 't1_c1',
+        parentId: 't1_missing',
+        author: 'Example'
+      },
+      native
+    );
+  });
+  assert.equal(native.querySelector('#poster-info-c1').textContent, 'Example replied');
+});

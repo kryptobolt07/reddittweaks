@@ -243,7 +243,7 @@ export async function raffleUser(input: PostRequest, signal: AbortSignal) {
       }
     } catch {}
   }
-  if (signal.aborted || account !== redditAccountScope())
+  if (signal?.aborted || account !== redditAccountScope())
     throw Error('Reddit account changed. Please retry.');
   if (userId) {
     const recipients = raffleChatRecipients();

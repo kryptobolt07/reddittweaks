@@ -357,7 +357,7 @@ export const recoveryMethods = {
     if (!info || (info.textContent!.trim() && !info.hasAttribute('data-rt-reply-info'))) return;
     const parentId = post.parentId || this.replyContexts.get(post.fullname)?.parentId,
       parent = this.replyAuthor(parentId),
-      replyTo = parent?.linkId === post.linkId ? parent!.author : '',
+      replyTo = parent && parent.linkId === post.linkId ? parent.author : '',
       author = post.archiveAuthor || post.author;
     if (!env.M.validateUsername(author) && author !== '[deleted]') return;
     const signature = [author, parentId, replyTo].join(':');

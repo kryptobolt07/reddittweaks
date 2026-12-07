@@ -6046,3 +6046,19 @@ test('verifier fixes: same-URL route keeps restore, pickInView respects menuHeld
   assert.equal(dPage.video.currentTime, 19);
   dc.destroy();
 });
+
+test('originGranted handles missing RTEmbedHosts without throwing', async (t) => {
+  const { W } = page(t);
+  delete W.RTEmbedHosts;
+  delete W.RTVideoControl;
+  W.eval(withRuntime(fs.readFileSync('extension/video-control.js', 'utf8')));
+  const vc = new W.RTVideoControl.Videos({
+    readSettings: async () => ({}),
+    readPreference: async () => true,
+    observe: false
+  });
+  t.after(() => vc.destroy());
+  await vc.ready;
+  assert.equal(vc.originGranted('https://www.youtube.com'), true);
+  assert.equal(vc.originGranted(''), false);
+});

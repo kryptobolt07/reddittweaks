@@ -133,7 +133,7 @@ export async function userAvatar(input: PostRequest, signal?: AbortSignal) {
         const html = await publicBrowserRead(hoverUrl, controller.signal, input.refresh === true);
         ok = true;
         url = extractHoverAvatar(parseHtml(html));
-      } catch (error) {
+      } catch {
         if (signal?.aborted) throw Error('Post request cancelled.');
         ok = false;
         url = '';

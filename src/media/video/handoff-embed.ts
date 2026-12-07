@@ -121,12 +121,13 @@ export const handoffEmbedMethods = {
     id: string
   ): target is HTMLElement {
     // Reddit can mount its blur before the player, or replace the blur's button during hydration.
-    const post = (!target &&
-      (pending?.held || pending?.reveal) &&
-      [...this.doc.querySelectorAll('shreddit-post[id="t3_' + id + '"]')].find(
-        (card) => card !== pending.sourceCard && !card.closest('shreddit-feed,shreddit-comment')
-      )) as HTMLElement | undefined; // `false` when no card is looked for
-    const gate = target?.closest(BLURRED) || post?.querySelector?.(POST_MEDIA + ' ' + BLURRED);
+    const post =
+      !target && (pending?.held || pending?.reveal)
+        ? [...this.doc.querySelectorAll<HTMLElement>('shreddit-post[id="t3_' + id + '"]')].find(
+            (card) => card !== pending.sourceCard && !card.closest('shreddit-feed,shreddit-comment')
+          )
+        : undefined;
+    const gate = target?.closest(BLURRED) || post?.querySelector(POST_MEDIA + ' ' + BLURRED);
     if (
       gate?.matches(NSFW_GATE) &&
       gate.closest(POST_MEDIA) &&

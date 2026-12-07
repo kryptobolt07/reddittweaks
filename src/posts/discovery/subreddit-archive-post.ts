@@ -13,8 +13,6 @@ interface View {
   viewType?: string;
 }
 
-type XPost = RTCrosspost & { comments?: number };
-type Oembed = RTOembed & { providerName?: string };
 type H = HTMLElement;
 
 export const subredditArchivePostMethods = {
@@ -238,7 +236,7 @@ export const subredditArchivePostMethods = {
         'rt-archive-crosspost-meta',
         compactCount(post.crosspost.score) +
           ' votes • ' +
-          compactCount((post.crosspost as XPost).comments) +
+          compactCount(post.crosspost.numComments) +
           ' comments'
       );
       xp.append(head, xpTitle, xpMeta);
@@ -262,13 +260,13 @@ export const subredditArchivePostMethods = {
         make('div', 'rt-archive-poll-meta', total.toLocaleString('en-US') + ' votes • Poll closed')
       );
       content.append(poll);
-    } else if (post.oembed && (post.oembed.title || (post.oembed as Oembed).providerName) && linkUrl) {
+    } else if (post.oembed && (post.oembed.title || post.oembed.provider) && linkUrl) {
       const embed = link('', linkUrl, 'rt-archive-embed-card'),
         meta = make('div', 'rt-archive-embed-meta');
       embed.target = '_blank';
       embed.rel = 'noopener noreferrer nofollow ugc';
       meta.append(
-        make('span', 'rt-archive-embed-domain', (post.oembed as Oembed).providerName || post.domain || host),
+        make('span', 'rt-archive-embed-domain', post.oembed.provider || post.domain || host),
         make('span', 'rt-archive-embed-title', post.oembed.title || linkUrl)
       );
       embed.append(meta);
@@ -389,7 +387,6 @@ export const subredditArchivePostMethods = {
         row.remove();
         return;
       }
-      if (checks === 0) globalThis.RTDownloadUI?.sync?.();
       if (++checks < 120) setTimeout(yield_, 250);
     };
     setTimeout(yield_, 0);

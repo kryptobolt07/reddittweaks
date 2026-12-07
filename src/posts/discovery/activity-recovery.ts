@@ -12,7 +12,7 @@ interface RecoveryCandidate {
   node: HTMLElement | undefined;
   kind: string;
   status: RTNormalizedPost['status'];
-  native?: Element;
+  native?: Element | null;
 }
 
 interface ActivityRecoveryMethods {
@@ -280,7 +280,8 @@ export const activityRecoveryMethods: ActivityRecoveryMethods = {
           id: entry.fullname?.replace(/^t[13]_/, ''),
           kind,
           status,
-          node: entry.node
+          node: entry.node,
+          native
         });
     }
     if (!candidates.size) return;

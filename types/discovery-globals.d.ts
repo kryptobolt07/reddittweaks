@@ -465,12 +465,6 @@ declare var RTArchiveView:
     }>
   | undefined;
 
-declare var RTDownloadUI:
-  | Readonly<{
-      sync?(): void;
-    }>
-  | undefined;
-
 declare var RTMarkdown:
   | Readonly<{
       render(text: string): Node | null;

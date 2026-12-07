@@ -38,7 +38,7 @@ export const framesMethods = {
     return this.originGranted(env.embedHosts?.playerOrigin(src || ''));
   },
   originGranted(this: Videos, origin?: string) {
-    return Boolean(origin && (!env.embedHosts.isExtra?.(origin) || this.directOrigins.has(origin)));
+    return Boolean(origin && (!env.embedHosts?.isExtra?.(origin) || this.directOrigins.has(origin)));
   },
   // Reddit's own lite-youtube creates its iframe only when activated, inside its shadow root: the scan never registers
   // it, so its hello is matched here.
