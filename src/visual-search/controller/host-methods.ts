@@ -1,10 +1,11 @@
 import type { VisualSearchController } from './controller';
+import type { Park, ParsedVisualUrl, VisualState } from './types';
 import { LEAVE_FAILSAFE_MS, MAX_PARKED_TILES, MAX_PARKS, PARK_TTL_MS } from './constants';
 import { env } from './env';
 import { historyEntry, isPhone, urlKey } from './helpers';
 
 export const hostMethods = {
-  ensureActiveVisual(this: VisualSearchController, parsed?, main?) {
+  ensureActiveVisual(this: VisualSearchController, parsed: ParsedVisualUrl, main: HTMLElement | null) {
     const wasActive = document.documentElement?.hasAttribute('data-rt-visual-active');
     document.documentElement?.setAttribute('data-rt-visual-active', '');
     document.documentElement?.setAttribute('data-rt-visual-ready', '');
@@ -29,7 +30,7 @@ export const hostMethods = {
         main.prepend(this.host);
       }
       this.mountedMain = main;
-      if (!['hashing', 'uploading', 'embedding', 'fetching'].includes(this.state?.status)) {
+      if (!['hashing', 'uploading', 'embedding', 'fetching'].includes(this.state?.status as string)) {
         this.finishProgress();
       }
       if (!wasActive) this.notifyOtherModules();
@@ -50,7 +51,7 @@ export const hostMethods = {
     if (!wasActive) this.notifyOtherModules();
   },
 
-  suppressNativeInMain(this: VisualSearchController, main?) {
+  suppressNativeInMain(this: VisualSearchController, main?: HTMLElement | null) {
     if (!main) return;
     for (const [node, wasHidden] of this.hiddenNodes)
       if (!node.isConnected) {
@@ -58,7 +59,7 @@ export const hostMethods = {
         node.removeAttribute('data-rt-visual-hidden');
         this.hiddenNodes.delete(node);
       }
-    for (const child of [...main.children]) {
+    for (const child of [...main.children] as HTMLElement[]) {
       if (
         child === this.host ||
         child.matches?.('[data-rt-ui="visual-search"], #search-results-page-tabgroup')
@@ -79,20 +80,25 @@ export const hostMethods = {
     this.hiddenNodes.clear();
   },
 
-  isHostParked(this: VisualSearchController, host?) {
+  isHostParked(this: VisualSearchController, host?: HTMLElement | null) {
     if (!host) return false;
     for (const p of this.parks.values()) if (p.host === host) return true;
     return false;
   },
 
-  mountFreshVisual(this: VisualSearchController, main?, parsed?, currentUrl?) {
+  mountFreshVisual(
+    this: VisualSearchController,
+    main: HTMLElement,
+    parsed: ParsedVisualUrl | null,
+    currentUrl: string
+  ) {
     this.stopVideoPreview();
     this.stopPolling();
     this.stopScrollRestore();
     this.moreIO?.disconnect();
     this.mountedMain = main;
     this.activeKey = currentUrl;
-    this.activeSpecKey = parsed.spec ? env.Model.cacheKey(parsed.spec) : '';
+    this.activeSpecKey = parsed!.spec ? env.Model.cacheKey(parsed!.spec) : '';
 
     const host = this.host && !this.isHostParked(this.host) ? this.host : this.buildHost();
     if (this.host && this.host !== host) this.host.remove();
@@ -122,16 +128,16 @@ export const hostMethods = {
       footEl: null,
       pollAttempt: 0,
       uploadStatusText: '',
-      uploadPreviewUrl: this.readUploadPreview(parsed.uploadUuid || parsed.uploadHash),
-      postSeed: parsed.postSeed ? this.readPostSeed(parsed.postSeed) : null,
-      indexedViewId: parsed.viewId || '',
+      uploadPreviewUrl: this.readUploadPreview(parsed!.uploadUuid || parsed!.uploadHash),
+      postSeed: parsed!.postSeed ? this.readPostSeed(parsed!.postSeed) : null,
+      indexedViewId: parsed!.viewId || '',
       parsed
-    };
+    } as VisualState;
     this.renderHost();
-    this.startLoad(parsed);
+    this.startLoad(parsed!);
   },
 
-  adoptPark(this: VisualSearchController, park?, main?, parsed?) {
+  adoptPark(this: VisualSearchController, park: Park, main: HTMLElement, parsed: ParsedVisualUrl) {
     this.stopVideoPreview();
     this.stopPolling();
     this.stopScrollRestore();
@@ -195,7 +201,7 @@ export const hostMethods = {
     this.parks.set(entry, park);
     while (this.parks.size > MAX_PARKS) {
       const oldKey = this.parks.keys().next().value;
-      this.parks.delete(oldKey);
+      this.parks.delete(oldKey!);
     }
     this.expireParks();
     return park;
@@ -214,7 +220,7 @@ export const hostMethods = {
       );
   },
 
-  takePark(this: VisualSearchController, entryKey?, currentUrl?) {
+  takePark(this: VisualSearchController, entryKey: string, currentUrl: string) {
     this.expireParks();
     let park = this.parks.get(entryKey);
     if (park?.urlKey !== currentUrl) {
@@ -384,10 +390,10 @@ export const hostMethods = {
     const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
     const storage = (globalThis.browser || globalThis.chrome)?.storage;
     try {
-      storage?.onChanged?.removeListener(this.onStorage);
+      storage?.onChanged?.removeListener!(this.onStorage);
     } catch {}
     try {
-      runtime?.onMessage?.removeListener(this.onSettingsMsg);
+      runtime?.onMessage?.removeListener!(this.onSettingsMsg);
     } catch {}
     document.removeEventListener('pointerdown', this.onDocPointerDown, true);
     document.removeEventListener('pointermove', this.onHoldMove, true);

@@ -1,4 +1,10 @@
 import type { VisualSearchController } from './controller';
+import type { NativeClip, NativeLookup, PreviewEntry, VisualItem } from './types';
+
+type EL = EventListener;
+type ActEvent = Omit<PointerEvent & KeyboardEvent, 'composedPath'> & {
+  composedPath?(): HTMLElement[];
+};
 import { base64ToBlob } from '../image-preparation';
 import { nativeMediaItem, readNativeVideo } from '../native-media';
 import {
@@ -16,7 +22,7 @@ export const previewMethods = {
   // you stop on) with touch, 'auto' (in view) for Autoplay, 'none' for Only when I press Play.
   previewMode(
     this: VisualSearchController,
-    media?,
+    media: HTMLElement | null | undefined,
     mouse = false,
     hover = canHover(),
     reduce = reducedMotion()
@@ -25,7 +31,14 @@ export const previewMethods = {
     return this.previewModeFor(kind, media?.hasAttribute('data-rt-native-video'), mouse, hover, reduce);
   },
 
-  previewModeFor(this: VisualSearchController, kind?, native?, mouse?, hover?, reduce?) {
+  previewModeFor(
+    this: VisualSearchController,
+    kind: string | undefined,
+    native: boolean | undefined,
+    mouse: boolean,
+    hover: boolean,
+    reduce: boolean
+  ) {
     const mode = this.mediaChoice?.[kind === 'gif' ? 'gif' : 'video'] || 'default';
     if (mode === 'play' || (mode === 'default' && (reduce || native))) return 'none';
     if (mode === 'autoplay') return 'auto';
@@ -56,7 +69,7 @@ export const previewMethods = {
   },
 
   // Where the tile's clip is now (seconds), for the viewer and the post to continue from.
-  previewTime(this: VisualSearchController, media?) {
+  previewTime(this: VisualSearchController, media?: HTMLElement | null) {
     const cur = this.hoveredPreview;
     if (!cur || cur.media !== media || media.dataset.previewing !== 'playing') return null;
     if (cur.player) return cur.player.paused === true ? null : cur.player.time;
@@ -74,14 +87,14 @@ export const previewMethods = {
   },
 
   // One fetch per clip, shared by every caller while it is in flight; the last few clips stay as blob: URLs.
-  getVideoBlobUrl(this: VisualSearchController, videoUrl?) {
+  getVideoBlobUrl(this: VisualSearchController, videoUrl: string): Promise<string> {
     if (this.videoBlobs.has(videoUrl)) {
       const existing = this.videoBlobs.get(videoUrl);
       this.videoBlobs.delete(videoUrl);
-      this.videoBlobs.set(videoUrl, existing);
-      return Promise.resolve(existing.url);
+      this.videoBlobs.set(videoUrl, existing!);
+      return Promise.resolve(existing!.url);
     }
-    if (this.videoFetches.has(videoUrl)) return this.videoFetches.get(videoUrl);
+    if (this.videoFetches.has(videoUrl)) return this.videoFetches.get(videoUrl)!;
     if (this.videoFetches.size >= MAX_VIDEO_FETCHES)
       return Promise.reject(Error('Video previews are busy. Try again shortly.'));
     const job = this.send({ action: 'fetch-video', url: videoUrl })
@@ -94,7 +107,7 @@ export const previewMethods = {
         this.videoBlobs.set(videoUrl, { url: objUrl, bytes: blob.size });
         this.videoBlobBytes += blob.size;
         while (this.videoBlobs.size > MAX_VIDEO_BLOBS || this.videoBlobBytes > MAX_VIDEO_BLOB_BYTES) {
-          const [oldKey, old] = this.videoBlobs.entries().next().value;
+          const [oldKey, old] = this.videoBlobs.entries().next().value!;
           this.videoBlobs.delete(oldKey);
           this.videoBlobBytes -= old.bytes;
           if (this.hoveredPreview?.video?.src === old.url) this.stopVideoPreview();
@@ -109,16 +122,16 @@ export const previewMethods = {
     return job;
   },
 
-  resolveNativeClip(this: VisualSearchController, item?) {
-    if (item.sources.length) return Promise.resolve(item);
+  resolveNativeClip(this: VisualSearchController, item: VisualItem): Promise<NativeClip | null> {
+    if (item.sources!.length) return Promise.resolve(item as NativeClip);
     const account = document.querySelector('shreddit-app')?.getAttribute('logged-in-user-id') || '';
     const key = account + ':' + item.postId;
     const existing = this.nativeVideoLookups.get(key);
-    if (existing?.expires > Date.now()) return existing.promise;
+    if ((existing?.expires as number) > Date.now()) return existing!.promise;
     if (this.nativeVideoLookups.size >= 20)
-      this.nativeVideoLookups.delete(this.nativeVideoLookups.keys().next().value);
-    const entry: any = { expires: Date.now() + 5 * 60_000 };
-    entry.promise = readNativeVideo(item).then((clip) => {
+      this.nativeVideoLookups.delete(this.nativeVideoLookups.keys().next().value!);
+    const entry = { expires: Date.now() + 5 * 60_000 } as NativeLookup;
+    entry.promise = readNativeVideo(item as { postId: string; permalink: string }).then((clip) => {
       if (!clip) entry.expires = Date.now() + 1500;
       return clip;
     });
@@ -126,7 +139,7 @@ export const previewMethods = {
     return entry.promise;
   },
 
-  markNativeGif(this: VisualSearchController, item?) {
+  markNativeGif(this: VisualSearchController, item: VisualItem) {
     item.isGif = true;
     const media = item.posterVideo;
     if (!media?.hasAttribute('data-rt-native-video')) return;
@@ -137,7 +150,11 @@ export const previewMethods = {
 
   // Plays one tile's clip muted and looping in place; starting another stops the first. Streams through a player
   // frame when it can, else downloads the clip as a blob: (bounded, see the broker).
-  startPreview(this: VisualSearchController, media?, { delay = 0, manual = false, preload = false } = {}) {
+  startPreview(
+    this: VisualSearchController,
+    media: HTMLElement | null | undefined,
+    { delay = 0, manual = false, preload = false } = {}
+  ) {
     if (!media?.matches(PREVIEW_TILE) || !media.isConnected) return;
     if (this.hoveredPreview?.media === media) {
       if (manual && !preload) {
@@ -152,8 +169,8 @@ export const previewMethods = {
     this.masonry.renderTileDetails(media.closest('.rt-vs-tile'));
     const videoUrl = media.dataset.videoUrl;
     const native = media.hasAttribute('data-rt-native-video');
-    const overlay = media.querySelector('[data-rt-ui="native-media-play"], .rt-vs-video-mark');
-    const entry: any = {
+    const overlay = media.querySelector<HTMLElement>('[data-rt-ui="native-media-play"], .rt-vs-video-mark');
+    const entry: PreviewEntry = {
       media,
       videoUrl,
       video: null,
@@ -188,7 +205,7 @@ export const previewMethods = {
       }
       if (entry.video && entry.retry) entry.retry();
     };
-    const direct = (sources) => {
+    const direct = (sources: string[]) => {
       if (this.dead || this.hoveredPreview !== entry || !media.isConnected) return;
       if (!sources.length) {
         this.previewFailed(entry);
@@ -236,7 +253,7 @@ export const previewMethods = {
     };
     const viaBlob = async () => {
       try {
-        direct([await this.getVideoBlobUrl(videoUrl)]);
+        direct([await this.getVideoBlobUrl(videoUrl!)]);
       } catch {
         if (this.hoveredPreview === entry) this.previewFailed(entry);
       }
@@ -263,7 +280,7 @@ export const previewMethods = {
         else this.previewFailed(entry);
         return;
       }
-      const player = this.makePlayerFrame(videoUrl, {
+      const player = this.makePlayerFrame(videoUrl!, {
         mode: 'preview',
         preload: entry.preload,
         onMessage: (msg) => {
@@ -300,15 +317,15 @@ export const previewMethods = {
     else run();
   },
 
-  waitForPreviewActivation(this: VisualSearchController, entry?, play?) {
+  waitForPreviewActivation(this: VisualSearchController, entry: PreviewEntry, play: () => void) {
     if (entry.cancelActivation) return;
     env.Overlay.loading(entry.overlay, false);
     delete entry.media.dataset.previewing;
     const cancel = () => {
-      for (const type of ['click', 'keydown']) window.removeEventListener(type, retry, true);
+      for (const type of ['click', 'keydown']) window.removeEventListener(type, retry as EL, true);
       entry.cancelActivation = null;
     };
-    const retry = (event) => {
+    const retry = (event: ActEvent) => {
       if (!event.isTrusted && !globalThis.__rtVisualSearchTest) return;
       if (
         event.button > 0 ||
@@ -325,11 +342,11 @@ export const previewMethods = {
       if (!this.dead && this.hoveredPreview === entry && entry.media.isConnected) play();
     };
     entry.cancelActivation = cancel;
-    for (const type of ['click', 'keydown']) window.addEventListener(type, retry, true);
+    for (const type of ['click', 'keydown']) window.addEventListener(type, retry as EL, true);
   },
 
   // A clip that could not play: say so on its badge for a moment, then leave the tile as it was.
-  previewFailed(this: VisualSearchController, entry?) {
+  previewFailed(this: VisualSearchController, entry: PreviewEntry) {
     const media = entry.media;
     if (this.hoveredPreview === entry) this.stopVideoPreview();
     if (!media?.isConnected) return;

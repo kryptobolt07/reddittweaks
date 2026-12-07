@@ -1,4 +1,5 @@
 import type { VisualSearchController } from './controller';
+import type { Park, PostSeed, PostSeedRef, RestoreState } from './types';
 import { embedFrame } from '../frame-capture';
 import { NATIVE_MEDIA_PLAYER } from '../native-media';
 import {
@@ -30,9 +31,9 @@ export const restoreMethods = {
     this.cancelRestore();
     const token = ++this.restoreToken;
     const until = performance.now() + PLAYER_WAIT_MS;
-    const prepared = new WeakSet();
-    const preparedFeed = new Set();
-    const releaseFeedPlayer = (player) => {
+    const prepared = new WeakSet<Element>();
+    const preparedFeed = new Set<Element>();
+    const releaseFeedPlayer = (player: Element) => {
       if (!player || !preparedFeed.delete(player)) return;
       try {
         player.dispatchEvent(new Event('rt-release-feed-preview', { bubbles: true }));
@@ -55,12 +56,12 @@ export const restoreMethods = {
       }
       if (!keepPrepared) releasePrepared();
     };
-    const state = {
+    const state: RestoreState = {
       savedAt: saved.at,
       postId: saved.postId,
       url: saved.url,
       running: false,
-      tryNow: null,
+      tryNow: null!,
       releasePrepared
     };
     let retryDelay = 100;
@@ -156,7 +157,7 @@ export const restoreMethods = {
     attempt();
   },
 
-  restoreScrollAfterReturn(this: VisualSearchController, park?) {
+  restoreScrollAfterReturn(this: VisualSearchController, park: Park) {
     this.stopScrollRestore();
     const host = this.host;
     if (!host) return;
@@ -182,8 +183,8 @@ export const restoreMethods = {
           )
         : null;
       const box = tile?.getBoundingClientRect?.();
-      if (tile && box?.height > 0) {
-        const delta = box.top - park.clickedOffset;
+      if (tile && (box?.height as number) > 0) {
+        const delta = box!.top - park.clickedOffset;
         if (Math.abs(delta) >= 2) {
           stable = 0;
           window.scrollBy({ top: delta, behavior: 'instant' });
@@ -232,26 +233,26 @@ export const restoreMethods = {
   },
 
   // ---- Session helpers & Cleanup -----------------------------------------------------------------------------
-  trackPreviewUrl(this: VisualSearchController, url?) {
+  trackPreviewUrl(this: VisualSearchController, url?: string) {
     if (!url) return;
     this.localPreviewUrls.add(url);
     while (this.localPreviewUrls.size > 8) {
-      const oldest = this.localPreviewUrls.values().next().value;
+      const oldest = this.localPreviewUrls.values().next().value!;
       this.localPreviewUrls.delete(oldest);
       URL.revokeObjectURL(oldest);
     }
   },
 
-  saveUploadPreview(this: VisualSearchController, uuid?, url?) {
+  saveUploadPreview(this: VisualSearchController, uuid?: string, url?: string) {
     if (!uuid || !url) return;
     this.uploadPreviews.delete(uuid);
     this.uploadPreviews.set(uuid, url);
-    while (this.uploadPreviews.size > 8) this.uploadPreviews.delete(this.uploadPreviews.keys().next().value);
+    while (this.uploadPreviews.size > 8) this.uploadPreviews.delete(this.uploadPreviews.keys().next().value!);
     if (url.startsWith('data:image/') && url.length <= 40_000)
       this.writeSessionEntry(UPLOAD_META_PREFIX, UPLOAD_META_PREFIX + uuid, url, 8);
   },
 
-  readUploadPreview(this: VisualSearchController, key?) {
+  readUploadPreview(this: VisualSearchController, key?: string) {
     if (!key) return '';
     try {
       const val = this.uploadPreviews.get(key) || sessionStorage.getItem(UPLOAD_META_PREFIX + key) || '';
@@ -262,16 +263,16 @@ export const restoreMethods = {
     }
   },
 
-  writeSessionEntry(this: VisualSearchController, prefix?, key?, value?, limit?) {
+  writeSessionEntry(this: VisualSearchController, prefix: string, key: string, value: string, limit: number) {
     try {
       sessionStorage.removeItem(key);
       sessionStorage.setItem(key, value);
       const keys = Object.keys(sessionStorage).filter((name) => name.startsWith(prefix) && name !== key);
-      while (keys.length >= limit) sessionStorage.removeItem(keys.shift());
+      while (keys.length >= limit) sessionStorage.removeItem(keys.shift()!);
     } catch {}
   },
 
-  savePostSeed(this: VisualSearchController, media?) {
+  savePostSeed(this: VisualSearchController, media: PostSeed) {
     try {
       this.writeSessionEntry(
         POST_SEED_PREFIX,
@@ -281,7 +282,7 @@ export const restoreMethods = {
           postId: media.postId,
           ...(media.part ? { part: media.part } : {}),
           title: media.title,
-          fallbackImageUrl: media.fallbackImageUrl?.length <= 2048 ? media.fallbackImageUrl : '',
+          fallbackImageUrl: (media.fallbackImageUrl?.length as number) <= 2048 ? media.fallbackImageUrl : '',
           autoUpload: media.autoUpload === true
         }),
         4
@@ -289,7 +290,7 @@ export const restoreMethods = {
     } catch {}
   },
 
-  readPostSeed(this: VisualSearchController, seed?) {
+  readPostSeed(this: VisualSearchController, seed?: PostSeedRef | null): PostSeed | null {
     if (!seed) return null;
     try {
       const raw = sessionStorage.getItem(seedKey(seed));

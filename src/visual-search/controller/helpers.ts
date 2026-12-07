@@ -1,9 +1,10 @@
 import { NSFW_PATH, PATHS, POST_SEED_PREFIX, SEND_TIMEOUT_MS, SVG } from './constants';
+import type { PostSeedRef, VisualRequest, VisualResponse } from './types';
 import { env } from './env';
 
-export function adoptCss(doc?: any, id?: any, cssText?: any) {
+export function adoptCss(doc: Document, id: string, cssText?: string) {
   if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
-  let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
+  let el = doc?.querySelector?.<HTMLStyleElement>(`style[data-rt-sheet="${id}"]`);
   if (!cssText) {
     el?.remove();
     return null;
@@ -17,14 +18,14 @@ export function adoptCss(doc?: any, id?: any, cssText?: any) {
   return el || null;
 }
 
-export const make = (tag?: any, cls?: any, text?: any) => {
+export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
   if (text != null) el.textContent = text;
   return el;
 };
 
-export function icon(name?: any, size = 16) {
+export function icon(name: keyof typeof PATHS, size = 16) {
   const svg = document.createElementNS(SVG, 'svg');
   for (const [k, v] of Object.entries({
     fill: 'currentColor',
@@ -65,7 +66,7 @@ export function lensIcon(size = 20, inner = 'lens') {
   })) {
     svg.setAttribute(k, v);
   }
-  const add = (tag, attrs) => {
+  const add = (tag: string, attrs: Record<string, string>) => {
     const el = document.createElementNS(SVG, tag);
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
     svg.append(el);
@@ -106,7 +107,7 @@ export function nsfwIcon(size = 14) {
   return svg;
 }
 
-export const seedKey = (seed?: any) =>
+export const seedKey = (seed: PostSeedRef) =>
   POST_SEED_PREFIX + [seed.subreddit, seed.postId, seed.part].filter(Boolean).join('/');
 
 export const isPhone = () => Boolean(globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
@@ -132,7 +133,7 @@ export const urlKey = (href = location.href) => {
   }
 };
 
-export async function defaultSend(message?: any) {
+export async function defaultSend(message: VisualRequest): Promise<VisualResponse> {
   const runtime = (globalThis.browser || globalThis.chrome)?.runtime;
   let timer;
   try {

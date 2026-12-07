@@ -1,6 +1,6 @@
 /* Visual Search masonry owns tile DOM and its viewport observation. The controller owns actions and previews. */
 
-interface MasonryItem {
+export interface MasonryItem {
   uuid: string;
   permalink: string;
   subreddit?: string;
@@ -62,7 +62,7 @@ export class MasonryGrid {
   constructor(private readonly callbacks: MasonryCallbacks) {}
 
   itemForTile(tile: Element | null | undefined): MasonryItem | undefined {
-    return this.tileDetails.get(tile)?.item;
+    return this.tileDetails.get(tile!)?.item;
   }
 
   resume(masonry: HTMLElement | null) {
@@ -134,7 +134,7 @@ export class MasonryGrid {
     tile.dataset.uuid = item.uuid;
     const mediaWrap = make('div', 'rt-vs-media-wrap');
     const media = make('div', 'rt-vs-media bg-neutral-background-weak rounded-2 overflow-hidden');
-    media.style.aspectRatio = String(item.aspectRatio > 0 ? item.aspectRatio : 1);
+    media.style.aspectRatio = String(item.aspectRatio! > 0 ? item.aspectRatio : 1);
     if (item.videoUrl) {
       media.dataset.videoUrl = item.videoUrl;
       media.dataset.kind = item.isGif ? 'gif' : 'video';
@@ -206,19 +206,19 @@ export class MasonryGrid {
   }
 
   renderTileDetails(tile: Element | null | undefined) {
-    const detail = this.tileDetails.get(tile);
+    const detail = this.tileDetails.get(tile!);
     if (!detail || detail.rendered) return;
     const { item, media, subIcon, simBtn, prevBtn, more } = detail;
     detail.rendered = true;
     this.renderTileMedia(item, media);
-    if (subIcon) this.callbacks.renderCommunityIcon(item.subreddit, subIcon);
+    if (subIcon) this.callbacks.renderCommunityIcon(item.subreddit!, subIcon);
     simBtn.append(this.callbacks.icon('similar', 16));
     prevBtn.append(this.callbacks.icon('expand', 16));
     more.append(this.callbacks.icon('overflow', 16));
   }
 
   releaseTileDetails(tile: Element | null | undefined) {
-    const detail = this.tileDetails.get(tile);
+    const detail = this.tileDetails.get(tile!);
     if (!detail?.rendered || detail.near || this.callbacks.isPreviewing(detail.media)) return;
     detail.rendered = false;
     const { media, subIcon, simBtn, prevBtn, more } = detail;
@@ -259,12 +259,12 @@ export class MasonryGrid {
         if (st.colHeights[i] < st.colHeights[minIdx]) minIdx = i;
       }
       const tile = this.createTileNode(item);
-      const ratio = item.aspectRatio > 0 ? item.aspectRatio : 1;
+      const ratio = item.aspectRatio! > 0 ? item.aspectRatio! : 1;
       st.masonryCols[minIdx].append(tile);
       st.colHeights[minIdx] += 1 / ratio + 0.24;
       if (this.tileWindow) this.tileWindow.observe(tile);
       else this.renderTileDetails(tile);
-      if (item.videoUrl) this.callbacks.observePreview(this.tileDetails.get(tile).media);
+      if (item.videoUrl) this.callbacks.observePreview(this.tileDetails.get(tile)!.media);
     }
   }
 
@@ -288,13 +288,13 @@ export class MasonryGrid {
         event.target instanceof Element
           ? event.target.closest<HTMLElement>('.rt-vs-sim, .rt-vs-expand, .rt-vs-more-btn')
           : null;
-      const item = this.tileDetails.get(button?.closest('.rt-vs-tile'))?.item;
+      const item = this.tileDetails.get(button?.closest('.rt-vs-tile') as Element)?.item;
       if (!item) return;
       event.preventDefault();
       event.stopPropagation();
-      if (button.classList.contains('rt-vs-sim')) this.callbacks.findSimilar(item);
-      else if (button.classList.contains('rt-vs-expand')) this.callbacks.openLightbox(item, button);
-      else this.callbacks.openTileOptions(item, button);
+      if (button!.classList.contains('rt-vs-sim')) this.callbacks.findSimilar(item);
+      else if (button!.classList.contains('rt-vs-expand')) this.callbacks.openLightbox(item, button!);
+      else this.callbacks.openTileOptions(item, button!);
     });
     masonry.addEventListener('focusin', (event) => {
       if (event.target instanceof Element) this.renderTileDetails(event.target.closest('.rt-vs-tile'));

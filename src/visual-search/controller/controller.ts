@@ -14,6 +14,25 @@ import { postMethods } from './post-methods';
 import { prepareImageBlob } from '../image-preparation';
 import { MasonryGrid } from '../masonry-grid';
 import { env } from './env';
+import type {
+  HoldState,
+  LightboxState,
+  NativeLookup,
+  NativeTabBackup,
+  OpenDropdown,
+  Outgoing,
+  Park,
+  PlayerEntry,
+  PreparedImage,
+  PreviewEntry,
+  ReadSettings,
+  RestoreState,
+  SettingsMessage,
+  UploadPopover,
+  VideoBlob,
+  VisualSend,
+  VisualState
+} from './types';
 import { defaultReadSettings, defaultSend, icon, isPhone, urlKey } from './helpers';
 
 type RouteMethods = typeof routeMethods;
@@ -43,115 +62,115 @@ export interface VisualSearchController
     SearchTabMethods,
     PostMethods {}
 export class VisualSearchController {
-  declare activeKey: any;
-  declare activeSpecKey: any;
-  declare baseNativeUrl: any;
-  declare candidateRoot: any;
-  declare clickChoice: any;
-  declare dead: any;
-  declare dispatchingRoute: any;
-  declare enabled: any;
-  declare fileInput: any;
-  declare framePlayback: any;
-  declare gen: any;
-  declare hiddenNodes: any;
-  declare hold: any;
-  declare holdingOutgoing: any;
-  declare host: any;
-  declare hoveredPreview: any;
-  declare lastUrl: any;
-  declare leavingTimer: any;
-  declare leavingToVisual: any;
-  declare lensTimer: any;
-  declare lightbox: any;
-  declare localPreviewUrls: any;
-  declare masonry: any;
-  declare mediaChoice: any;
-  declare mediaLensEnabled: any;
-  declare moreIO: any;
-  declare mountedMain: any;
-  declare nativeMain: any;
-  declare nativePosterPreviews: any;
-  declare nativePreviewByTile: any;
-  declare nativeTabBackup: any;
-  declare nativeTabLinks: any;
-  declare nativeUrl: any;
-  declare nativeVideoLookups: any;
-  declare nsfwDefault: any;
-  declare onDocClick: any;
-  declare onDocKeydown: any;
-  declare onDocOut: any;
-  declare onDocOver: any;
-  declare onDocPaste: any;
-  declare onDocPointerDown: any;
-  declare onDocSubmit: any;
-  declare onHoldEnd: any;
-  declare onHoldMenu: any;
-  declare onHoldMove: any;
-  declare onMediaChange: any;
-  declare onPageShow: any;
-  declare onPlayerMessage: any;
-  declare onRecords: any;
-  declare onRoute: any;
-  declare onScrollPause: any;
-  declare onSettingsMsg: any;
-  declare onStorage: any;
-  declare onVisibility: any;
-  declare openDropdown: any;
-  declare outgoing: any;
-  declare parkExpiry: any;
-  declare parks: any;
-  declare pendingPostScrollReset: any;
-  declare pendingUpload: any;
-  declare phoneMedia: any;
-  declare playerSeq: any;
-  declare players: any;
-  declare pollTimer: any;
-  declare postMenuEnabled: any;
-  declare postScrollTimer: any;
-  declare prepareImage: any;
-  declare previewCandidates: any;
-  declare previewScrollFrame: any;
-  declare previewVisibility: any;
-  declare progressBar: any;
-  declare progressTimer: any;
-  declare queued: any;
-  declare queuedFrame: any;
-  declare readSettings: any;
-  declare ready: any;
-  declare restoreFrame: any;
-  declare restoreState: any;
-  declare restoreTimer: any;
-  declare restoreToken: any;
-  declare returnInputHandler: any;
-  declare returningFromOther: any;
-  declare reverseSettings: any;
-  declare reverseSig: any;
-  declare scheduleEpoch: any;
-  declare scrollTimer: any;
-  declare send: any;
-  declare settingsRetry: any;
-  declare settingsRevision: any;
-  declare settleTimer: any;
-  declare state: any;
-  declare stopDocumentObservation: any;
-  declare stylesAdopted: any;
-  declare suppressClickTarget: any;
-  declare suppressClickTimer: any;
-  declare suppressClickUntil: any;
-  declare tabOriginals: any;
-  declare tabShadowObserver: any;
-  declare tabShadowTarget: any;
-  declare uploadPopover: any;
-  declare uploadPreviews: any;
-  declare userScrolledRecently: any;
-  declare videoBlobBytes: any;
-  declare videoBlobs: any;
-  declare videoFetches: any;
-  declare videoIO: any;
-  declare visualTabScrolled: any;
-  declare waitingForReplacedMain: any;
-  declare waitingTimer: any;
+  declare activeKey: string;
+  declare activeSpecKey: string;
+  declare baseNativeUrl: string;
+  declare candidateRoot: HTMLElement | null | undefined;
+  declare clickChoice: { visualClick: string; clickAudio: string; videoOpenPost: string };
+  declare dead: boolean;
+  declare dispatchingRoute: boolean;
+  declare enabled: boolean;
+  declare fileInput: HTMLInputElement | null;
+  declare framePlayback: boolean | null;
+  declare gen: number;
+  declare hiddenNodes: Map<HTMLElement, HTMLElement['hidden']>;
+  declare hold: HoldState | null;
+  declare holdingOutgoing: boolean;
+  declare host: HTMLElement | null;
+  declare hoveredPreview: PreviewEntry | null;
+  declare lastUrl: string;
+  declare leavingTimer: number;
+  declare leavingToVisual: string;
+  declare lensTimer: number;
+  declare lightbox: LightboxState | null;
+  declare localPreviewUrls: Set<string>;
+  declare masonry: MasonryGrid;
+  declare mediaChoice: { video: string; gif: string };
+  declare mediaLensEnabled: boolean;
+  declare moreIO: IntersectionObserver | null;
+  declare mountedMain: HTMLElement | null;
+  declare nativeMain: WeakRef<HTMLElement> | null | undefined;
+  declare nativePosterPreviews: HTMLElement | null | undefined;
+  declare nativePreviewByTile: WeakMap<Element, HTMLElement>;
+  declare nativeTabBackup: WeakMap<Element, NativeTabBackup>;
+  declare nativeTabLinks: WeakMap<Element, string>;
+  declare nativeUrl: string | undefined;
+  declare nativeVideoLookups: Map<string, NativeLookup>;
+  declare nsfwDefault: boolean;
+  declare onDocClick: (event: MouseEvent) => void;
+  declare onDocKeydown: (event: KeyboardEvent) => void;
+  declare onDocOut: (event: PointerEvent) => void;
+  declare onDocOver: (event: PointerEvent) => void;
+  declare onDocPaste: (event: ClipboardEvent) => void;
+  declare onDocPointerDown: (event: PointerEvent) => void;
+  declare onDocSubmit: (event: Event) => void;
+  declare onHoldEnd: (event: Event) => void;
+  declare onHoldMenu: (event: Event) => void;
+  declare onHoldMove: (event: PointerEvent) => void;
+  declare onMediaChange: () => void;
+  declare onPageShow: (event: PageTransitionEvent) => void;
+  declare onPlayerMessage: (event: MessageEvent) => void;
+  declare onRecords: ((records: MutationRecord[]) => void) | undefined;
+  declare onRoute: (event?: Event) => void;
+  declare onScrollPause: () => void;
+  declare onSettingsMsg: (message: SettingsMessage, sender?: RTMessageSender) => void;
+  declare onStorage: (changes: Record<string, RTStorageChange>, area: string) => void;
+  declare onVisibility: () => void;
+  declare openDropdown: OpenDropdown | null;
+  declare outgoing: Outgoing | null;
+  declare parkExpiry: number;
+  declare parks: Map<string, Park>;
+  declare pendingPostScrollReset: boolean;
+  declare pendingUpload: string;
+  declare phoneMedia: MediaQueryList | undefined;
+  declare playerSeq: number;
+  declare players: Map<string, PlayerEntry>;
+  declare pollTimer: number;
+  declare postMenuEnabled: boolean;
+  declare postScrollTimer: number;
+  declare prepareImage: (blob: Blob | null | undefined) => Promise<PreparedImage>;
+  declare previewCandidates: Set<HTMLElement>;
+  declare previewScrollFrame: number;
+  declare previewVisibility: IntersectionObserver | null | undefined;
+  declare progressBar: HTMLElement | null;
+  declare progressTimer: number;
+  declare queued: boolean;
+  declare queuedFrame: number;
+  declare readSettings: ReadSettings;
+  declare ready: Promise<void>;
+  declare restoreFrame: number;
+  declare restoreState: RestoreState | null;
+  declare restoreTimer: number;
+  declare restoreToken: number;
+  declare returnInputHandler: () => void;
+  declare returningFromOther: boolean;
+  declare reverseSettings: Partial<RTSettings> | undefined;
+  declare reverseSig: string;
+  declare scheduleEpoch: number;
+  declare scrollTimer: number;
+  declare send: VisualSend;
+  declare settingsRetry: number;
+  declare settingsRevision: number;
+  declare settleTimer: number;
+  declare state: VisualState | null;
+  declare stopDocumentObservation: (() => void) | undefined;
+  declare stylesAdopted: boolean;
+  declare suppressClickTarget: EventTarget | null;
+  declare suppressClickTimer: number;
+  declare suppressClickUntil: number;
+  declare tabOriginals: WeakMap<Element, Map<Element, string | null>>;
+  declare tabShadowObserver: MutationObserver | null;
+  declare tabShadowTarget: ShadowRoot | null;
+  declare uploadPopover: UploadPopover | null;
+  declare uploadPreviews: Map<string, string>;
+  declare userScrolledRecently: boolean;
+  declare videoBlobBytes: number;
+  declare videoBlobs: Map<string, VideoBlob>;
+  declare videoFetches: Map<string, Promise<string>>;
+  declare videoIO: IntersectionObserver | null;
+  declare visualTabScrolled: HTMLElement | null;
+  declare waitingForReplacedMain: HTMLElement | null;
+  declare waitingTimer: number;
 
   constructor({
     send = defaultSend,

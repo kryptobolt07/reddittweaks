@@ -1,4 +1,5 @@
 import type { VisualSearchController } from './controller';
+import type { Outgoing, RouteEvent } from './types';
 import { watchDocumentChildren } from '../../core/document-observer';
 import {
   BOOT_STYLE_ID,
@@ -16,7 +17,7 @@ import { adoptCss, urlKey } from './helpers';
 import { sameReturnUrl, savedPlayer } from './player-state';
 
 export const routeMethods = {
-  applySettings(this: VisualSearchController, raw?) {
+  applySettings(this: VisualSearchController, raw?: Partial<RTSettings> | null) {
     if (this.dead) return;
     const postModel = globalThis.RTPostModel;
     const s = postModel?.normalizeSettings ? postModel.normalizeSettings(raw) : raw || {};
@@ -38,7 +39,7 @@ export const routeMethods = {
     const revProviders = globalThis.RTReverseSites?.PROVIDERS || [];
     const nextReverseSig = [
       s.reverseImageSearch === true ? '1' : '0',
-      ['menu', 'lens'].includes(s.reverseEntry) ? s.reverseEntry : 'both',
+      ['menu', 'lens'].includes(s.reverseEntry as string) ? s.reverseEntry : 'both',
       ...revProviders.map((p) => ((typeof s[p.setting] === 'boolean' ? s[p.setting] : p.on) ? '1' : '0'))
     ].join(':');
     const reverseChanged = nextReverseSig !== this.reverseSig;
@@ -117,10 +118,10 @@ export const routeMethods = {
     }
   },
 
-  handleMutations(this: VisualSearchController, records?) {
+  handleMutations(this: VisualSearchController, records: MutationRecord[]) {
     if (this.dead || !this.enabled) return;
-    const posts = new Set<any>();
-    const tiles = new Set();
+    const posts = new Set<HTMLElement>();
+    const tiles = new Set<Element>();
     const watchPosts = this.postMenuEnabled || this.mediaLensEnabled || Boolean(this.restoreState);
     const postSelector = watchPosts ? 'shreddit-post, shreddit-post-overflow-menu, ' : '';
     const selector = `${postSelector}${env.NATIVE_MEDIA_TILE}, ${HEADER_SEARCH}, ${POST_MENU_SHEET}, main, ${SEARCH_DOM}, ${POST_DETAIL}`;
@@ -130,12 +131,12 @@ export const routeMethods = {
       sheet = false,
       nativeFeed = false,
       wholeFeed = false;
-    const scanNode = (node) => {
+    const scanNode = (node: Element) => {
       if (node.matches('shreddit-post')) {
-        if (watchPosts && node.isConnected) posts.add(node);
+        if (watchPosts && node.isConnected) posts.add(node as HTMLElement);
         if (this.outgoing && node.matches(POST_DETAIL)) shell = true;
       } else if (node.matches('shreddit-post-overflow-menu')) {
-        const post = node.closest('shreddit-post');
+        const post = node.closest<HTMLElement>('shreddit-post');
         if (post) posts.add(post);
       } else if (node.matches(env.NATIVE_MEDIA_TILE)) {
         nativeFeed = true;
@@ -148,17 +149,17 @@ export const routeMethods = {
       else if (node.matches(POST_MENU_SHEET)) sheet = true;
     };
     for (const record of records) {
-      const target = record.target;
+      const target = record.target as HTMLElement;
       if (target.closest?.('[data-rt-ui]')) continue;
       if (target.closest?.(POST_MENU_SHEET)) sheet = true;
       const menu = target.closest?.(env.MenuDOM?.inline || 'shreddit-post-overflow-menu');
       if (menu && this.postMenuEnabled) {
-        const post = menu.closest('shreddit-post');
+        const post = menu.closest<HTMLElement>('shreddit-post');
         if (post) posts.add(post);
       }
       if (env.MenuDOM?.isMenuMutation?.(record)) continue;
       const attribute = record.type === 'attributes';
-      const nodes = attribute ? [target] : [...record.addedNodes, ...record.removedNodes];
+      const nodes = (attribute ? [target] : [...record.addedNodes, ...record.removedNodes]) as Element[];
       const relevant = nodes.filter((node) => node.nodeType === 1 && !node.hasAttribute('data-rt-ui'));
       if (!relevant.length) continue;
       if (target.matches?.('main') && (this.mountedMain || this.outgoing || this.waitingForReplacedMain))
@@ -171,7 +172,7 @@ export const routeMethods = {
         tiles.add(tile);
       }
       if (watchPosts) {
-        const post = target.closest?.('shreddit-post');
+        const post = target.closest?.<HTMLElement>('shreddit-post');
         if (post && (target === post || target.closest?.('[slot="post-media-container"]'))) posts.add(post);
       }
       for (const node of relevant) {
@@ -183,7 +184,7 @@ export const routeMethods = {
     else if (
       this.restoreState &&
       [...posts].some(
-        (post) => (post.id || post.getAttribute('post-id'))?.replace(/^t3_/, '') === this.restoreState.postId
+        (post) => (post.id || post.getAttribute('post-id'))?.replace(/^t3_/, '') === this.restoreState!.postId
       )
     ) {
       this.restoreState.tryNow();
@@ -207,7 +208,11 @@ export const routeMethods = {
       this.queuedFrame = 0;
       if (!this.dead && this.enabled) this.sync();
     };
-    if (!urgent && globalThis.requestAnimationFrame && document.visibilityState !== 'hidden') {
+    if (
+      !urgent &&
+      (globalThis.requestAnimationFrame as typeof requestAnimationFrame | undefined) &&
+      document.visibilityState !== 'hidden'
+    ) {
       this.queuedFrame = requestAnimationFrame(run);
     } else {
       this.queuedFrame = 0;
@@ -235,7 +240,7 @@ export const routeMethods = {
     }, 5000);
   },
 
-  handleRoute(this: VisualSearchController, event?) {
+  handleRoute(this: VisualSearchController, event?: RouteEvent) {
     if (this.dead || !this.enabled || this.dispatchingRoute) return;
     const curUrl = location.href;
     const curKey = urlKey(curUrl);
@@ -400,7 +405,7 @@ export const routeMethods = {
 
     // 2. Active Visual Search route inside <main>
     if (activeVisual) {
-      this.ensureActiveVisual(parsed, main);
+      this.ensureActiveVisual(parsed!, main);
     } else {
       this.unmountVisualHost();
       if (document.documentElement?.hasAttribute('data-rt-visual-active')) {
@@ -420,7 +425,7 @@ export const routeMethods = {
     }
   },
 
-  holdForOutgoingPage(this: VisualSearchController, main?) {
+  holdForOutgoingPage(this: VisualSearchController, main: HTMLElement | null) {
     const native = this.nativeMain?.deref();
     if (!main || main !== native || this.waitingForReplacedMain === main || this.mountedMain === main) return;
     this.nativeMain = null; // Once per visit.
@@ -463,7 +468,7 @@ export const routeMethods = {
     }
   },
 
-  syncStyles(this: VisualSearchController, active?) {
+  syncStyles(this: VisualSearchController, active?: boolean) {
     const on = Boolean(active);
     if (on) {
       const css = globalThis.RTVisualSearchStyles || '';
