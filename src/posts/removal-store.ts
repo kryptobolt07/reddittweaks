@@ -1,3 +1,81 @@
+import type {
+  FollowUpItem,
+  LeaseTicket,
+  RemovalAccountKey,
+  RemovalLease,
+  RemovalLeaseResult,
+  RemovalLookupOptions,
+  RemovalObservation,
+  RemovalPageOptions,
+  RemovalProof,
+  RemovalRecordOptions,
+  RemovalReport,
+  RemovalRunPlan,
+  RemovalSavedListWrite,
+  RemovalSchedule,
+  RemovalStoreApi,
+  RemovalStoreOptions,
+  RemovalStoredChange,
+  RemovalStoredItem,
+  RemovalStoredVerdict,
+  RemovalStoredView,
+  RemovedPageCursor,
+  RemovedSnapshot
+} from './removal-store-types';
+
+type ItemMap = Record<string, RemovalStoredItem>;
+interface StoreValue {
+  username: string;
+  since: number;
+  items: ItemMap;
+  changes: RemovalStoredChange[];
+  shards: ItemMap[];
+  dirty: Set<number>;
+  count: number;
+  removedCount: number;
+  rewrite: boolean;
+}
+
+interface LegacyObservation extends RemovalObservation {
+  publicStatus?: string;
+  known?: RemovalObservation;
+}
+
+interface SavedStoreValue {
+  v?: number;
+  username?: string;
+  since?: number;
+  changes?: RemovalStoredChange[];
+  items?: Record<string, LegacyObservation>;
+}
+
+type ListPageRow = Omit<
+  RemovedSnapshot,
+  'id' | 'permalink' | 'title' | 'body' | 'over18' | 'spoiler' | 'removal' | 'subreddit' | 'source'
+> & {
+  subreddit?: string;
+  source?: RemovedSnapshot['source'];
+  index?: number;
+};
+
+interface RemovedListHeader {
+  username?: string;
+  savedAt: number;
+  historyAt: number;
+  rows: ListPageRow[];
+}
+
+declare global {
+  var RTRemovalStore:
+    | {
+        create(options?: RemovalStoreOptions): RemovalStoreApi;
+        prefix: string;
+        schedPrefix: string;
+        LIMITS: Readonly<Record<string, number>>;
+      }
+    | undefined;
+}
+
 /* Own-removal store (docs/own-removal-detection-spec.md §35). Worker-only, per account, chrome.storage.local.
    One owner per fact:
    - rt-removal-v1:<owner>        change history and baseline. Version 2 absorbed the old signed-out result cache
@@ -11,7 +89,7 @@
 (() => {
   'use strict';
   if (globalThis.RTRemovalStore) return;
-  const R = globalThis.RTRemovalModel,
+  const R = globalThis.RTRemovalModel!,
     prefix = 'rt-removal-v1:',
     schedPrefix = 'rt-removal-sched-v1:',
     proofPrefix = 'rt-removal-proofs-v1:',
@@ -20,9 +98,9 @@
     itemPrefix = 'rt-removal-items-v1:',
     listPagePrefix = 'rt-removal-cards-v1:',
     SHARDS = 64;
-  const shardKey = (owner, bucket) => itemPrefix + owner + ':' + bucket;
-  const shardKeys = (owner) => Array.from({ length: SHARDS }, (_, bucket) => shardKey(owner, bucket));
-  function bucketOf(id) {
+  const shardKey = (owner: string, bucket: number) => itemPrefix + owner + ':' + bucket;
+  const shardKeys = (owner: string) => Array.from({ length: SHARDS }, (_, bucket) => shardKey(owner, bucket));
+  function bucketOf(id: string) {
     let hash = 0x811c9dc5;
     for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 0x01000193);
     return hash & (SHARDS - 1);
@@ -49,13 +127,14 @@
   const REMOVAL_PROOF = new Set(['fragment', 'author', 'walk']),
     APPROVAL_PROOF = new Set(['fragment', 'walk']);
   const FLAGS = ['locked', 'collapsed', 'approved-after-auto', 'quarantined-community', 'private-community'];
-  const idOK = (value) => /^t[13]_[a-z0-9]{1,32}$/.test(value || '');
-  const account = (owner, username) => {
+  const idOK = (value?: string | null) => /^t[13]_[a-z0-9]{1,32}$/.test(value || '');
+  const account = (owner: string, username: string) => {
     if (!/^t2_[a-z0-9]{1,13}$/i.test(owner || '') || !/^[\w-]{1,20}$/.test(username || ''))
       throw Error('Invalid monitoring account.');
   };
-  const subOf = (value) => (/^(?:[A-Za-z0-9_]{1,21}|u_[\w-]{1,20})$/.test(value || '') ? value : '');
-  function linkOf(raw) {
+  const subOf = (value?: string | null) =>
+    /^(?:[A-Za-z0-9_]{1,21}|u_[\w-]{1,20})$/.test(value || '') ? value : '';
+  function linkOf(raw?: string | null) {
     if (raw == null || raw === '') return '';
     let url;
     try {
@@ -76,10 +155,10 @@
     now = () => Date.now(),
     limit = LIMITS.items,
     changesLimit = LIMITS.changes
-  } = {}) {
-    const locks = new Map(),
-      cache = new Map(); // cache: at most 4 accounts (one per signed-in profile in use)
-    const serial = (key, run) => {
+  }: RemovalStoreOptions = {}): RemovalStoreApi {
+    const locks = new Map<string, Promise<unknown>>(),
+      cache = new Map<string, StoreValue>(); // cache: at most 4 accounts (one per signed-in profile in use)
+    const serial = <Result>(key: string, run: () => Result | Promise<Result>) => {
       const previous = locks.get(key) || Promise.resolve(),
         job = previous.catch(() => {}).then(run);
       locks.set(key, job);
@@ -88,7 +167,10 @@
       });
     };
     // One stored entry: identity, community, date, result and when it was checked. Bounded strings; no text.
-    function clean(raw, { strict = true } = {}) {
+    function clean(
+      raw: RemovalObservation | undefined | null,
+      { strict = true } = {}
+    ): RemovalStoredItem | null {
       const fail = () => {
         if (strict) throw Error('Invalid removal observation.');
         return null;
@@ -111,7 +193,7 @@
         if (strict) throw e;
         return null;
       }
-      const out = {
+      const out: RemovalStoredItem = {
         kind: raw.fullname.startsWith('t1_') ? 'comment' : 'post',
         state: raw.state,
         confidence: raw.confidence || (raw.state === 'unknown' ? 'unknown' : 'verified'),
@@ -127,13 +209,13 @@
       const flags = Array.isArray(raw.flags) ? [...new Set(raw.flags.filter((x) => FLAGS.includes(x)))] : [];
       if (flags.length) out.flags = flags;
       if (typeof raw.sig === 'string' && /^[a-z0-9:]{1,24}$/.test(raw.sig)) out.sig = raw.sig;
-      if (['fragment', 'author', 'visitor', 'walk', 'cache', 'archive'].includes(raw.proof))
+      if (['fragment', 'author', 'visitor', 'walk', 'cache', 'archive'].includes(raw.proof!))
         out.proof = raw.proof;
-      if (Number.isFinite(raw.failedAt) && raw.failedAt > 0 && raw.failedAt <= now() + 1000)
-        out.failedAt = Math.floor(raw.failedAt);
+      if (Number.isFinite(raw.failedAt) && raw.failedAt! > 0 && raw.failedAt! <= now() + 1000)
+        out.failedAt = Math.floor(raw.failedAt!);
       return out;
     }
-    const withId = (fullname, item) => ({
+    const withId = (fullname: string, item: RemovalStoredItem): RemovalStoredVerdict => ({
       ...item,
       fullname,
       removed: item.state.startsWith('removed-'),
@@ -143,9 +225,9 @@
     // Version 1 kept per-item verdicts with a "known" fallback; the proofs key kept signed-out statuses; the saved list kept
     // the verdicts of the last complete walk. Version 2 keeps the newest of these per item and establishes the baseline,
     // so nothing already known alerts again.
-    async function migrate(owner, username, value) {
+    async function migrate(owner: string, username: string, value: SavedStoreValue | null | undefined) {
       const t = now(),
-        items = {};
+        items: ItemMap = {};
       if (value?.username?.toLowerCase() === username.toLowerCase())
         for (const raw of Object.values(value.items || {})) {
           const base =
@@ -158,9 +240,9 @@
             items[base.fullname] = item;
           }
         }
-      const proofs = (await storage.get(proofPrefix + owner))?.[proofPrefix + owner];
+      const proofs = (await storage!.get(proofPrefix + owner))?.[proofPrefix + owner];
       if (proofs?.username?.toLowerCase() === username.toLowerCase())
-        for (const [fullname, raw] of Object.entries(proofs.proofs || {})) {
+        for (const [fullname, raw] of Object.entries((proofs.proofs || {}) as Record<string, RemovalProof>)) {
           if (
             !idOK(fullname) ||
             !['visible', 'removed', 'deleted'].includes(raw?.status) ||
@@ -169,7 +251,7 @@
             continue;
           const old = items[fullname];
           if (old && (old.state === 'deleted' || old.checkedAt >= raw.checkedAt)) {
-            if (!old.created && raw.created > 0) old.created = Math.floor(raw.created);
+            if (!old.created && raw.created! > 0) old.created = Math.floor(raw.created!);
             continue;
           }
           const state =
@@ -194,9 +276,9 @@
           );
           if (item) items[fullname] = item;
         }
-      const list = (await storage.get(listPrefix + owner))?.[listPrefix + owner];
+      const list = (await storage!.get(listPrefix + owner))?.[listPrefix + owner];
       if (list?.username?.toLowerCase() === username.toLowerCase() && Number.isFinite(list.savedAt))
-        for (const raw of Array.isArray(list.items) ? list.items : []) {
+        for (const raw of (Array.isArray(list.items) ? list.items : []) as RemovedSnapshot[]) {
           if (
             raw?.source === 'arctic-shift' ||
             !idOK(raw?.fullname) ||
@@ -212,7 +294,8 @@
                 { strict: false }
               ) || {}
             ))
-              if (['created', 'sub', 'permalink'].includes(k) && !old[k]) old[k] = v;
+              if (['created', 'sub', 'permalink'].includes(k) && !old[k as keyof RemovalStoredItem])
+                (old as unknown as Record<string, unknown>)[k] = v;
             continue;
           }
           const item = clean(
@@ -237,8 +320,14 @@
       ).slice(0, changesLimit);
       return fromItems(username, Object.keys(items).length ? t : 0, items, changes, true);
     }
-    function fromItems(username, since, items, changes, rewrite = false) {
-      const value = {
+    function fromItems(
+      username: string,
+      since: number,
+      items: ItemMap,
+      changes: RemovalStoredChange[],
+      rewrite = false
+    ) {
+      const value: StoreValue = {
         username,
         since,
         items: {},
@@ -254,7 +343,7 @@
       value.dirty.clear();
       return value;
     }
-    function putItem(value, id, item) {
+    function putItem(value: StoreValue, id: string, item: RemovalStoredItem) {
       const bucket = bucketOf(id),
         shard = (value.shards[bucket] ||= {});
       const previous = shard[id];
@@ -267,10 +356,10 @@
     }
     // Every currently removed item stays (you are watching it for approval), up to a hard 20,000; of the rest, the 5,000
     // most recently created. 20,000 entries of about 150 bytes is about 3 MB, the most a profile walk can read anyway.
-    function bound(value) {
+    function bound(value: StoreValue) {
       if (value.count <= LIMITS.itemsHard && value.count - value.removedCount <= limit) return;
       const entries = Object.entries(value.items),
-        key = ([, i]) => (i.created || 0) * 1e13 + i.checkedAt;
+        key = ([, i]: [string, RemovalStoredItem]) => (i.created || 0) * 1e13 + i.checkedAt;
       const removed = entries.filter(([, i]) => i.state.startsWith('removed-'));
       if (removed.length > LIMITS.itemsHard) {
         removed.sort((a, b) => key(b) - key(a));
@@ -293,27 +382,29 @@
       value.count = removed.length + rest.length;
       value.removedCount = removed.length;
     }
-    async function load(owner, username) {
+    async function load(owner: string, username: string): Promise<StoreValue> {
       account(owner, username);
       owner = owner.toLowerCase();
       const hit = cache.get(owner);
       if (hit && hit.username.toLowerCase() === username.toLowerCase()) return hit;
       const key = prefix + owner,
-        raw = (await storage.get(key))?.[key];
+        raw = (await storage!.get(key))?.[key] as SavedStoreValue | undefined;
       let value;
       if (raw?.v === 2 || raw?.v === 3) {
         if (raw.username?.toLowerCase() !== username.toLowerCase())
           value = fromItems(username, 0, {}, [], true);
         else {
-          const items = {},
-            groups = raw.v === 3 ? Object.values((await storage.get(shardKeys(owner))) || {}) : [raw.items];
+          const items: ItemMap = {},
+            groups = raw.v === 3 ? Object.values((await storage!.get(shardKeys(owner))) || {}) : [raw.items];
           for (const group of groups)
-            for (const [fullname, item] of Object.entries(group || {})) {
+            for (const [fullname, item] of Object.entries(
+              (group || {}) as Record<string, RemovalObservation>
+            )) {
               const v = idOK(fullname) ? clean({ ...item, fullname }, { strict: false }) : null;
               if (v) items[fullname] = v;
             }
           value = fromItems(
-            raw.username,
+            raw.username!,
             Number(raw.since) || 0,
             items,
             (Array.isArray(raw.changes) ? raw.changes : []).slice(0, changesLimit),
@@ -324,16 +415,16 @@
       } else {
         value = await migrate(owner, username, raw);
         await save(owner, value);
-        await storage.remove(proofPrefix + owner);
+        await storage!.remove(proofPrefix + owner);
       }
       cache.delete(owner);
       cache.set(owner, value);
-      while (cache.size > 4) cache.delete(cache.keys().next().value);
+      while (cache.size > 4) cache.delete(cache.keys().next().value!);
       return value;
     }
-    const save = async (owner, value, metadata = false) => {
+    const save = async (owner: string, value: StoreValue, metadata = false) => {
       const buckets = value.rewrite ? Array.from({ length: SHARDS }, (_, i) => i) : value.dirty;
-      const writes = {};
+      const writes: Record<string, unknown> = {};
       for (const bucket of buckets) writes[shardKey(owner, bucket)] = value.shards[bucket] || {};
       if (metadata || value.rewrite)
         writes[prefix + owner] = {
@@ -345,7 +436,7 @@
       if (!Object.keys(writes).length) return;
       // Commit item results and notification history together; on failure, reload only the persisted state.
       try {
-        await storage.set(writes);
+        await storage!.set(writes);
       } catch (error) {
         cache.delete(owner);
         throw error;
@@ -354,9 +445,9 @@
       value.dirty.clear();
       cache.delete(owner);
       cache.set(owner, value);
-      while (cache.size > 4) cache.delete(cache.keys().next().value);
+      while (cache.size > 4) cache.delete(cache.keys().next().value!);
     };
-    function view(owner, value, { includeItems = true } = {}) {
+    function view(owner: string, value: StoreValue, { includeItems = true } = {}): RemovalStoredView {
       const changes = value.changes.flatMap((raw) =>
         idOK(raw?.fullname) && ['removed', 'approved', 'locked', 'unlocked'].includes(raw.type)
           ? [{ ...raw, unread: raw.unread === true }]
@@ -378,13 +469,17 @@
           : {})
       };
     }
-    async function read(owner, username) {
+    async function read(owner: string, username: string) {
       return view(owner.toLowerCase(), await serial(owner.toLowerCase(), () => load(owner, username)));
     }
     // Selected entries only (the items on screen, a Removed view's removed items): the full map never crosses to a page.
-    async function lookup(owner, username, { fullnames = null, removed = false } = {}) {
+    async function lookup(
+      owner: string,
+      username: string,
+      { fullnames = null, removed = false }: RemovalLookupOptions = {}
+    ) {
       const value = await serial(owner.toLowerCase(), () => load(owner, username)),
-        out = {};
+        out: Record<string, RemovalStoredVerdict> = {};
       if (fullnames) {
         if (!Array.isArray(fullnames) || fullnames.length > LIMITS.lookup) throw Error('Invalid lookup.');
         for (const fullname of fullnames)
@@ -407,18 +502,18 @@
       notify = false,
       includeItems = true,
       queueFollowUps = true
-    }) {
+    }: RemovalRecordOptions) {
       account(owner, username);
       if (!Array.isArray(records) || records.length > 500) throw Error('Invalid monitoring batch.');
-      const incoming = records.map((raw) => [raw.fullname, clean(raw)]);
+      const incoming = records.map((raw) => [raw.fullname, clean(raw)!] as const);
       owner = owner.toLowerCase();
       // Lock order: the item lock is never held while waiting for the schedule lock (a lease holds the schedule lock
       // while it reads the items), so follow-ups are queued after the items are saved.
-      let followUps = [];
+      let followUps: FollowUpItem[] = [];
       const result = await serial(owner, async () => {
         const value = await load(owner, username),
           t = now(),
-          fresh = [],
+          fresh: RemovalStoredChange[] = [],
           bootstrap = !value.since;
         followUps = [];
         for (const [fullname, item] of incoming) {
@@ -427,7 +522,8 @@
           const merged = { ...previous, ...item, flags: item.flags || [] };
           if (!item.why && item.state === 'visible') delete merged.why;
           for (const k of ['created', 'sub', 'permalink'])
-            if (!item[k] && previous?.[k]) merged[k] = previous[k];
+            if (!item[k as keyof RemovalStoredItem] && previous?.[k as keyof RemovalStoredItem])
+              (merged as unknown as Record<string, unknown>)[k] = previous[k as keyof RemovalStoredItem];
           if (
             queueFollowUps &&
             !previous &&
@@ -446,15 +542,15 @@
             continue;
           }
           delete merged.failedAt;
-          let transition = null;
+          let transition: RemovalStoredChange['type'] | null = null;
           if (previous && previous.state !== 'unknown')
             transition = R.change(withId(fullname, previous), withId(fullname, item));
           else if (!bootstrap && item.state.startsWith('removed-')) transition = 'removed';
           if (
             (item.state.startsWith('removed-') &&
               !previous?.state.startsWith('removed-') &&
-              (!REMOVAL_PROOF.has(item.proof) || (item.proof === 'author' && item.kind !== 'post'))) ||
-            (transition === 'approved' && !APPROVAL_PROOF.has(item.proof))
+              (!REMOVAL_PROOF.has(item.proof!) || (item.proof === 'author' && item.kind !== 'post'))) ||
+            (transition === 'approved' && !APPROVAL_PROOF.has(item.proof!))
           ) {
             putItem(
               value,
@@ -493,7 +589,7 @@
       if (followUps.length) await enqueue({ owner, username, items: followUps.slice(0, 25) }).catch(() => {});
       return result;
     }
-    const seen = (owner, username, { includeItems = true } = {}) => {
+    const seen = (owner: string, username: string, { includeItems = true } = {}) => {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial(owner, async () => {
@@ -508,14 +604,14 @@
     // What each account has here, for the popup's Data tab: the name these checks were made under and how many items.
     async function accounts() {
       const all =
-        typeof storage.getKeys === 'function'
-          ? await storage.getKeys()
-          : Object.keys((await storage.get(null)) || {});
+        typeof storage!.getKeys === 'function'
+          ? await storage!.getKeys()
+          : Object.keys((await storage!.get(null)) || {});
       const keys = all.filter((key) =>
           [prefix, proofPrefix, listPrefix, itemPrefix].some((p) => key.startsWith(p))
         ),
-        stored = keys.length ? await storage.get(keys) : {},
-        found = {};
+        stored = keys.length ? await storage!.get(keys) : {},
+        found: Record<string, { username: string; ids: Set<string | undefined> }> = {};
       for (const key of keys) {
         if (key.startsWith(itemPrefix)) continue;
         const owner = key.slice(key.indexOf(':') + 1),
@@ -540,11 +636,11 @@
         ])
       );
     }
-    const clear = async (owner) => {
+    const clear = async (owner: string) => {
       account(owner, 'valid');
       owner = owner.toLowerCase();
       await serial(owner, async () => {
-        await storage.remove([
+        await storage!.remove([
           prefix + owner,
           proofPrefix + owner,
           listPrefix + owner,
@@ -553,17 +649,17 @@
         ]);
         cache.delete(owner);
       });
-      await serial('sched:' + owner, () => storage.remove(schedPrefix + owner));
+      await serial('sched:' + owner, () => storage!.remove(schedPrefix + owner));
     };
     /* Signed-out results for the full walk ("Check everything"): status, time and item date, derived from the item map.
      For items from the last week, visible lasts 12 hours and removed/deleted 24 hours; older items keep any result
      7 days. Unknown is never offered. */
     const week = 604800000,
       ttl = { visible: 43200000, removed: 86400000, deleted: 86400000 };
-    async function readProofs(owner, username) {
+    async function readProofs(owner: string, username: string) {
       const value = await serial(owner.toLowerCase(), () => load(owner, username)),
         t = now(),
-        out = {};
+        out: Record<string, RemovalProof> = {};
       for (const [fullname, item] of Object.entries(value.items)) {
         const status =
           item.state === 'visible'
@@ -590,12 +686,13 @@
     const listLife = 2592000000,
       listLimit = 2000,
       pageSize = 25;
-    const listPageKey = (owner, page) => listPagePrefix + owner + ':' + page;
-    const listPageKeys = (owner) =>
+    const listPageKey = (owner: string, page: number) => listPagePrefix + owner + ':' + page;
+    const listPageKeys = (owner: string) =>
       Array.from({ length: listLimit / pageSize }, (_, page) => listPageKey(owner, page));
-    const newestFirst = (a, b) => b.created - a.created || a.fullname.localeCompare(b.fullname);
+    const newestFirst = (a: RemovedPageCursor, b: RemovedPageCursor) =>
+      b.created - a.created || a.fullname.localeCompare(b.fullname);
     const listFlags = ['deleted-later', 'gone', 'locked', 'approved-after-auto'];
-    function cleanListItem(raw) {
+    function cleanListItem(raw: RemovedSnapshot): RemovedSnapshot | null {
       const comment = raw?.kind === 'comment',
         fullname = String(raw?.fullname || '');
       if (
@@ -624,13 +721,14 @@
         !/^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+\//i.test(url.pathname)
       )
         return null;
-      const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
-      const facts = {};
-      for (const key of ['score', 'comments', 'postScore', 'postComments'])
+      const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '');
+      const facts: Pick<RemovedSnapshot, 'score' | 'comments' | 'postScore' | 'postComments' | 'thumbnail'> =
+        {};
+      for (const key of ['score', 'comments', 'postScore', 'postComments'] as const)
         if (typeof raw[key] === 'number' && Number.isFinite(raw[key]))
           facts[key] = Math.max(
             key === 'score' || key === 'postScore' ? -1e9 : 0,
-            Math.min(1e9, Math.floor(raw[key]))
+            Math.min(1e9, Math.floor(raw[key]!))
           );
       const thumbnail = globalThis.RTPostModel?.mediaUrl(raw.thumbnail);
       if (thumbnail && thumbnail.length <= 2048) facts.thumbnail = thumbnail;
@@ -658,8 +756,14 @@
         }
       };
     }
-    async function writeList(owner, username, items, savedAt, historyAt) {
-      const valid = items.map(cleanListItem).filter(Boolean).sort(newestFirst);
+    async function writeList(
+      owner: string,
+      username: string,
+      items: RemovedSnapshot[],
+      savedAt: number,
+      historyAt: number
+    ): Promise<RemovedListHeader> {
+      const valid = (items.map(cleanListItem).filter(Boolean) as RemovedSnapshot[]).sort(newestFirst);
       const rows = valid.map(({ fullname, created, kind, subreddit, postType, source, body }) => ({
         fullname,
         created,
@@ -674,19 +778,19 @@
         source
       }));
       const header = { username, savedAt, historyAt, rows };
-      const writes = { [listPrefix + owner]: header };
+      const writes: Record<string, unknown> = { [listPrefix + owner]: header };
       const keys = listPageKeys(owner);
       for (let start = 0; start < valid.length; start += pageSize)
         writes[keys[start / pageSize]] = valid.slice(start, start + pageSize);
-      await storage.set(writes);
+      await storage!.set(writes);
       // The directory and addressed pages are published in one write. Obsolete pages are unreachable even if cleanup fails.
       const stale = keys.slice(Math.ceil(valid.length / pageSize));
-      if (stale.length) await storage.remove(stale).catch(() => {});
+      if (stale.length) await storage!.remove(stale).catch(() => {});
       return header;
     }
-    async function listHeader(owner, username) {
+    async function listHeader(owner: string, username: string): Promise<RemovedListHeader> {
       const key = listPrefix + owner,
-        value = (await storage.get(key))?.[key];
+        value = (await storage!.get(key))?.[key];
       if (
         value?.username?.toLowerCase() !== username.toLowerCase() ||
         !Number.isFinite(value.savedAt) ||
@@ -706,10 +810,10 @@
         historyAt
       );
     }
-    async function readSnapshots(owner, positions) {
+    async function readSnapshots(owner: string, positions: number[]) {
       const keys = [...new Set(positions.map((index) => listPageKey(owner, Math.floor(index / pageSize))))];
-      const stored = keys.length ? await storage.get(keys) : {};
-      const snapshots = new Map();
+      const stored = keys.length ? await storage!.get(keys) : {};
+      const snapshots = new Map<number, RemovedSnapshot>();
       for (const index of positions) {
         const card = stored[listPageKey(owner, Math.floor(index / pageSize))]?.[index % pageSize];
         if (!card) throw Error('A saved Removed page could not be read.');
@@ -717,7 +821,7 @@
       }
       return snapshots;
     }
-    function readList(owner, username) {
+    function readList(owner: string, username: string) {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial(owner, async () => {
@@ -729,7 +833,11 @@
         return { items: [...snapshots.values()].filter(Boolean), savedAt, historyAt };
       });
     }
-    function readPage(owner, username, { after = null, includeArchive = false, params = '' } = {}) {
+    function readPage(
+      owner: string,
+      username: string,
+      { after = null, includeArchive = false, params = '' }: RemovalPageOptions = {}
+    ) {
       account(owner, username);
       owner = owner.toLowerCase();
       if (after && (!idOK(after.fullname) || !Number.isFinite(after.created)))
@@ -737,15 +845,15 @@
       return serial(owner, async () => {
         const value = await load(owner, username),
           header = await listHeader(owner, username);
-        const filters = globalThis.RTFeedFilters,
+        const filters = globalThis.RTFeedFilters!,
           state = filters.parse(params),
           match = filters.predicate(state);
         const savedIds = new Set(),
-          communities = new Map(),
-          page = [];
+          communities = new Map<string, { key: string; count: number }>(),
+          page: ListPageRow[] = [];
         let total = 0,
           hasMore = false;
-        const consider = (row) => {
+        const consider = (row: ListPageRow) => {
           if (!after && row.subreddit) {
             const key = row.subreddit.toLowerCase(),
               entry = communities.get(key);
@@ -757,7 +865,7 @@
           if (after && newestFirst(row, after) <= 0) return;
           if (page.length === pageSize) {
             hasMore = true;
-            if (newestFirst(row, page.at(-1)) >= 0) return;
+            if (newestFirst(row, page.at(-1)!) >= 0) return;
             page.pop();
           }
           const index = page.findIndex((existing) => newestFirst(row, existing) < 0);
@@ -790,11 +898,11 @@
           page.flatMap((row) => (row.index === undefined ? [] : [row.index]))
         );
         const items = page.map((row) => ({
-          snapshot: snapshots.get(row.index),
+          snapshot: snapshots.get(row.index!),
           verdict: value.items[row.fullname] && withId(row.fullname, value.items[row.fullname])
         }));
         const last = page.at(-1),
-          next = hasMore ? { created: last.created, fullname: last.fullname } : null;
+          next = hasMore ? { created: last!.created, fullname: last!.fullname } : null;
         return {
           items,
           next,
@@ -807,7 +915,7 @@
       });
     }
     // historyAt: when the last complete archive-history read started (spec §31), so later reads can stop at it.
-    function saveList({ owner, username, items, historyAt }) {
+    function saveList({ owner, username, items, historyAt }: RemovalSavedListWrite) {
       account(owner, username);
       if (!Array.isArray(items) || items.length > listLimit) throw Error('Invalid Removed list.');
       owner = owner.toLowerCase();
@@ -817,51 +925,51 @@
           username,
           items,
           now(),
-          Number.isFinite(historyAt) && historyAt > 0 && historyAt <= now() ? historyAt : 0
+          Number.isFinite(historyAt) && historyAt! > 0 && historyAt! <= now() ? historyAt! : 0
         )
       );
     }
     /* Scheduling state (spec §35): one lease per account across tabs, the hourly request budget, backoff, follow-ups. */
-    async function loadSched(owner, username) {
+    async function loadSched(owner: string, username: string): Promise<RemovalSchedule> {
       const key = schedPrefix + owner,
-        raw = (await storage.get(key))?.[key],
+        raw = (await storage!.get(key))?.[key] as RemovalSchedule | undefined,
         t = now();
       const ok = raw?.username?.toLowerCase() === username.toLowerCase(),
-        num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+        num = (v: number) => (Number.isFinite(v) && v > 0 ? v : 0);
       return {
         username,
-        lease: ok && raw.lease?.until > t && typeof raw.lease.id === 'string' ? raw.lease : null,
-        lastRecentRun: ok ? num(raw.lastRecentRun) : 0,
-        lastOpenRun: ok ? num(raw.lastOpenRun) : 0,
-        backoffUntil: ok ? num(raw.backoffUntil) : 0,
-        backoffMs: ok ? num(raw.backoffMs) : 0,
+        lease: ok && raw!.lease?.until! > t && typeof raw!.lease!.id === 'string' ? raw!.lease : null,
+        lastRecentRun: ok ? num(raw!.lastRecentRun) : 0,
+        lastOpenRun: ok ? num(raw!.lastOpenRun) : 0,
+        backoffUntil: ok ? num(raw!.backoffUntil) : 0,
+        backoffMs: ok ? num(raw!.backoffMs) : 0,
         requests:
           ok && Array.isArray(raw.requests)
-            ? raw.requests
+            ? raw!.requests
                 .filter((x) => Number.isFinite(x) && t - x < HOUR && x <= t + 1000)
                 .slice(-LIMITS.hourRequests)
             : [],
         queue:
           ok && Array.isArray(raw.queue)
-            ? raw.queue
+            ? raw!.queue
                 .filter((x) => idOK(x?.fullname) && Number.isFinite(x.at) && t - x.at < 3 * HOUR)
                 .slice(0, LIMITS.queue)
             : [],
         shownSubs:
           ok && Array.isArray(raw.shownSubs)
-            ? raw.shownSubs.filter((x) => typeof x === 'string' && x.length <= 24).slice(0, LIMITS.shownSubs)
+            ? raw!.shownSubs.filter((x) => typeof x === 'string' && x.length <= 24).slice(0, LIMITS.shownSubs)
             : [],
-        end: ok && raw.end === true,
+        end: ok && raw!.end === true,
         // Remember at most 12 uncovered anchors for one hour so a bad visitor window cannot stall the sweep.
         skipped:
           ok && Array.isArray(raw.skipped)
-            ? raw.skipped.filter((x) => idOK(x?.anchor) && x.at > t - HOUR).slice(-LIMITS.sweepSkips)
+            ? raw!.skipped.filter((x) => idOK(x?.anchor) && x.at > t - HOUR).slice(-LIMITS.sweepSkips)
             : []
       };
     }
-    const saveSched = (owner, s) => storage.set({ [schedPrefix + owner]: s });
+    const saveSched = (owner: string, s: RemovalSchedule) => storage!.set({ [schedPrefix + owner]: s });
     // Targeted checks of a new item at about 2 and 60 minutes after it was posted (AutoModerator, then moderators).
-    function enqueue({ owner, username, items }) {
+    function enqueue({ owner, username, items }: RemovalAccountKey & { items: FollowUpItem[] }) {
       account(owner, username);
       if (!Array.isArray(items) || items.length > 25) throw Error('Invalid follow-up batch.');
       owner = owner.toLowerCase();
@@ -896,7 +1004,7 @@
       checkRecent = true,
       checkOlder = true,
       queueFollowUps = true
-    }) {
+    }: RemovalLease): Promise<RemovalLeaseResult> {
       account(owner, username);
       if (!['recent', 'open', 'item', 'scroll', 'manual', 'follow-up'].includes(purpose))
         throw Error('Invalid run.');
@@ -904,7 +1012,7 @@
       return serial('sched:' + owner, async () => {
         const s = await loadSched(owner, username),
           t = now(),
-          deny = (reason, retryAt) => ({
+          deny = (reason: string, retryAt: number) => ({
             granted: false,
             reason,
             retryAt: Math.max(t + 1000, Math.floor(retryAt))
@@ -917,7 +1025,7 @@
             : 0;
         if (spacing > t) return { ...deny('spacing', spacing), nextFollowUp: s.queue[0]?.at || 0 };
         const readNewest = checkRecent && (purpose !== 'recent' || t - s.lastOpenRun >= LIMITS.recentGap);
-        if (purpose === 'follow-up' && !(s.queue[0]?.at <= t))
+        if (purpose === 'follow-up' && !(s.queue[0]?.at! <= t))
           return s.queue.length ? deny('scheduled', s.queue[0].at) : { granted: false, reason: 'empty' };
         const left = LIMITS.hourRequests - s.requests.length;
         if (left <= 0) return deny('budget', s.requests[0] + HOUR);
@@ -954,7 +1062,17 @@
         };
       });
     }
-    async function plan(owner, username, s, { followUpOnly, checkRecent, checkOlder, queueFollowUps }) {
+    async function plan(
+      owner: string,
+      username: string,
+      s: RemovalSchedule,
+      {
+        followUpOnly,
+        checkRecent,
+        checkOlder,
+        queueFollowUps
+      }: { followUpOnly: boolean; checkRecent: boolean; checkOlder: boolean; queueFollowUps: boolean }
+    ): Promise<RemovalRunPlan> {
       const value = await serial(owner, () => load(owner, username)),
         t = now();
       const followUps = (queueFollowUps ? s.queue : [])
@@ -971,7 +1089,7 @@
       const sorted = Object.entries(value.items)
         .map(([fullname, item]) => withId(fullname, item))
         .sort((a, b) => (b.created || 0) - (a.created || 0));
-      const recent = {};
+      const recent: NonNullable<RemovalRunPlan['recent']> = {};
       for (const item of sorted.slice(0, LIMITS.recentPlan))
         recent[item.fullname] = {
           state: item.state,
@@ -1008,13 +1126,13 @@
       done = [],
       end = null,
       skipAnchor = ''
-    }) {
+    }: RemovalReport) {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial('sched:' + owner, async () => {
         const s = await loadSched(owner, username),
           t = now(),
-          lease = s.lease?.id === leaseId && s.lease.tabId === tabId ? s.lease : null;
+          lease = s.lease?.id === leaseId && s.lease!.tabId === tabId ? s.lease : null;
         if (!lease) return { ok: false, backoffUntil: s.backoffUntil, used: s.requests.length };
         {
           const used = Math.max(0, Math.min(lease.allow, Math.floor(Number(requests) || 0)));
@@ -1056,18 +1174,18 @@
       });
     }
     // A tab that held the lease went away (closed, reloaded, signed out): free it. Charged requests stay charged.
-    function release({ owner, username, tabId, leaseId }) {
+    function release({ owner, username, tabId, leaseId }: LeaseTicket) {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial('sched:' + owner, async () => {
         const s = await loadSched(owner, username);
-        if (s.lease?.tabId !== tabId || (leaseId && s.lease.id !== leaseId)) return false;
+        if (s.lease?.tabId !== tabId || (leaseId && s.lease!.id !== leaseId)) return false;
         s.lease = null;
         await saveSched(owner, s);
         return true;
       });
     }
-    const activePurpose = ({ owner, username, tabId, leaseId }) => {
+    const activePurpose = ({ owner, username, tabId, leaseId }: LeaseTicket) => {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial('sched:' + owner, async () => {
@@ -1075,7 +1193,7 @@
         return lease?.tabId === tabId && lease.id === leaseId ? lease.purpose : null;
       });
     };
-    const budget = (owner, username) => {
+    const budget = (owner: string, username: string) => {
       account(owner, username);
       owner = owner.toLowerCase();
       return serial('sched:' + owner, () => loadSched(owner, username));

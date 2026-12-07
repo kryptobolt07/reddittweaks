@@ -10,7 +10,7 @@ import '../chat/message-accounts';
 import './cache-broker';
 import '../feeds/feed-filters';
 import '../posts/removal-model';
-import '../../extension/removal-store.js';
+import '../posts/removal-store';
 import '../../extension/removal-broker.js';
 import '../posts/archive-memo';
 import '../../extension/post-broker.js';

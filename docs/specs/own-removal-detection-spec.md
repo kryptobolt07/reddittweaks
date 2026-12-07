@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-06
-- **Files:** `extension/own-removal.js`, `src/posts/removal-model.ts`, `extension/removal-store.js`, `extension/removal-broker.js`, `src/posts/native-removal.ts`, `src/posts/post-page-bridge.ts`, `extension/public-browser.js`, `src/posts/post-discovery.ts`, `extension/post-broker.js`, `extension/list-filters.js`
+- **Files:** `extension/own-removal.js`, `src/posts/removal-model.ts`, `src/posts/removal-store.ts`, `extension/removal-broker.js`, `src/posts/native-removal.ts`, `src/posts/post-page-bridge.ts`, `extension/public-browser.js`, `src/posts/post-discovery.ts`, `extension/post-broker.js`, `extension/list-filters.js`
 - **Tests:** `tests/removal-model.test.cjs`, `tests/removal-store.test.cjs`, `tests/removal-broker.test.cjs`, `tests/native-removal.test.cjs`, `tests/native-removal-bridge.test.cjs`, `tests/own-removal-checker.test.cjs`, `tests/own-removal-monitor.test.cjs`, `tests/removed-list.test.cjs`, `tests/removed-profile-section.test.cjs`, `tests/removal-popup.test.cjs`, `tests/archive-removal-cache.test.cjs`, `tests/public-browser.test.cjs`
 - **History Archive:** `docs/archive/own-removal-detection-history.md`
 
