@@ -1,4 +1,5 @@
 import type { Controller } from './controller';
+import type { AwaitingOption, FeedView, SortChoice, SortGroup, ViewChoice } from './types';
 import {
   feedSortIcons,
   hideParam,
@@ -16,25 +17,27 @@ import { nsfwParam } from '../feed-url-filters';
 import { env } from './env';
 
 export const feedControlsMethods = {
-  placeFeedControls(this: Controller): any {
+  placeFeedControls(this: Controller): void {
     this.readFeedSorts();
     const sort =
-      this.feedSorts?.sorting?.node || this.feedSorts?.range?.node || this.main.querySelector(nativeFeedSort);
-    const rail = !this.scope.owner || !isPhone() ? sort?.closest('div.flex.items-center') : null;
-    const bar = this.toolbar;
+      this.feedSorts?.sorting?.node ||
+      this.feedSorts?.range?.node ||
+      this.main!.querySelector(nativeFeedSort);
+    const rail = !this.scope!.owner || !isPhone() ? sort?.closest('div.flex.items-center') : null;
+    const bar = this.toolbar!;
     bar?.classList.toggle('rt-community-in-feed-rail', Boolean(rail));
-    this.chips.toggleAttribute('data-rt-rail', Boolean(rail));
+    this.chips!.toggleAttribute('data-rt-rail', Boolean(rail));
     if (!rail) env.filters.releaseRail?.(this.chips);
     if (rail) {
       if (bar.parentElement !== rail) rail.append(bar);
       this.placeFeedChips(rail);
     } else {
-      if (this.chips.parentElement !== bar) bar.append(this.chips);
+      if (this.chips!.parentElement !== bar) bar.append(this.chips!);
       if (this.feed && bar.nextElementSibling !== this.feed) this.feed.before(bar);
     }
   },
 
-  placeFeedChips(this: Controller, rail): any {
+  placeFeedChips(this: Controller, rail: Element): void {
     let group = rail;
     while (
       group.parentElement &&
@@ -44,16 +47,16 @@ export const feedControlsMethods = {
       group = group.parentElement;
     const row = group.parentElement;
     if (!row || row === this.main) {
-      if (this.chips.parentElement !== this.toolbar) this.toolbar.append(this.chips);
+      if (this.chips!.parentElement !== this.toolbar) this.toolbar!.append(this.chips!);
       return;
     }
     if (isPhone()) {
-      if (this.chips.nextElementSibling !== group) group.before(this.chips);
-    } else if (group.nextElementSibling !== this.chips) group.after(this.chips);
+      if (this.chips!.nextElementSibling !== group) group.before(this.chips!);
+    } else if (group.nextElementSibling !== this.chips) group.after(this.chips!);
   },
 
-  setReplacedSorts(this: Controller, nodes): any {
-    const next = new Set<any>(nodes);
+  setReplacedSorts(this: Controller, nodes: Iterable<Element>): void {
+    const next = new Set<Element>(nodes);
     for (const node of this.replacedSorts || []) {
       if (!next.has(node)) node.removeAttribute(sortReplaced);
     }
@@ -63,40 +66,40 @@ export const feedControlsMethods = {
     this.replacedSorts = next;
   },
 
-  setNativeSorts(this: Controller, nodes): any {
-    const next = new Set<any>(nodes);
+  setNativeSorts(this: Controller, nodes: Iterable<Element>): void {
+    const next = new Set<Element>(nodes);
     for (const node of this.nativeSorts || []) if (!next.has(node)) node.removeAttribute(sortNative);
     for (const node of next) node.setAttribute(sortNative, '');
     this.nativeSorts = next;
   },
 
-  readFeedSorts(this: Controller): any {
-    const dropDowns = [...this.main.querySelectorAll('shreddit-sort-dropdown:not([hidden])')];
+  readFeedSorts(this: Controller): void {
+    const dropDowns = [...this.main!.querySelectorAll('shreddit-sort-dropdown:not([hidden])')];
     const sort =
       dropDowns.find((node) => node.getAttribute('sort-event') === 'feed-sort-change') ||
       dropDowns.find(
         (node) => !node.hasAttribute('sort-event') && node.getAttribute('header-text') !== 'View'
       );
     const time = dropDowns.find((node) => node.getAttribute('sort-event') === 'feed-time-sort-change');
-    const read = (node, isTime = false) => {
+    const read = (node: Element | undefined, isTime = false): (SortGroup & { node: Element }) | null => {
       if (!node) return null;
       const current = node.querySelector('[slot="selected-item"]')?.textContent.trim() || '';
-      const choices = new Map();
+      const choices = new Map<string, SortChoice>();
       for (const link of node.querySelectorAll('a[href],rpl-menu-item[href]')) {
         const hrefNow = link.getAttribute('href');
         const patched = this.links.get(link);
-        const href = patched?.applied === hrefNow ? patched.original : hrefNow;
+        const href = patched?.applied === hrefNow ? patched!.original : hrefNow;
         const label = (link.getAttribute('aria-label') || link.textContent).trim();
         let url;
         try {
-          url = new URL(href, this.url);
+          url = new URL(href!, this.url!);
         } catch {
           continue;
         }
         const target = route(url);
         if (
           !label ||
-          url.origin !== this.url.origin ||
+          url.origin !== this.url!.origin ||
           target?.kind !== 'feed' ||
           scopeKey(target) !== scopeKey(this.scope)
         )
@@ -105,7 +108,7 @@ export const feedControlsMethods = {
           target.sort || (target.surface === 'home' && globalSorts.includes(fold(label)) ? fold(label) : '');
         const key = isTime ? url.searchParams.get('t') : sortKey;
         if (!key) continue;
-        const currentKey = isTime ? this.url.searchParams.get('t') : this.scope.sort;
+        const currentKey = isTime ? this.url!.searchParams.get('t') : this.scope!.sort;
         const selected = currentKey ? key === currentKey : fold(label) === fold(current);
         choices.set(key, {
           key,
@@ -124,9 +127,9 @@ export const feedControlsMethods = {
     };
     const sorting = read(sort);
     const top = sorting?.choices.find((choice) => choice.key === 'top');
-    let range: any = sorting ? read(time, true) : null;
+    let range: SortGroup | null = sorting ? read(time, true) : null;
     if (!range && top) {
-      const current = top.selected ? this.url.searchParams.get('t') : null;
+      const current = top.selected ? this.url!.searchParams.get('t') : null;
       const choices = topPeriods.map(([key, label]) => {
         const url = new URL(top.url);
         url.searchParams.set('t', key);
@@ -136,11 +139,11 @@ export const feedControlsMethods = {
     }
     this.feedSorts = { sorting, range };
     this.feedView = this.readView();
-    this.setReplacedSorts([sorting?.node, range?.node, this.feedView?.node].filter(Boolean));
-    this.setNativeSorts([sorting ? null : sort, range ? null : time].filter(Boolean));
+    this.setReplacedSorts([sorting?.node, range?.node, this.feedView?.node].filter(Boolean) as Element[]);
+    this.setNativeSorts([sorting ? null : sort, range ? null : time].filter(Boolean) as Element[]);
   },
 
-  readView(this: Controller): any {
+  readView(this: Controller): FeedView | null {
     // Reddit renders the switch as a View dropdown (both choices) or, on some feeds, as a layout switcher that links
     // only to the other layout. Either way the row offers Card and Compact; a choice Reddit didn't render opens the
     // feed with its feedViewType, as Reddit's own links do.
@@ -148,13 +151,13 @@ export const feedControlsMethods = {
       this.main?.querySelector(nativeView + ':not([hidden])') ||
       this.main?.querySelector('shreddit-layout-switcher:not([hidden])');
     if (!node || node.closest('[data-rt-ui],shreddit-feed')) return null;
-    const keyOf = (value) =>
+    const keyOf = (value: string | null | undefined) =>
       /compact/i.test(value || '') ? 'compactView' : /card/i.test(value || '') ? 'cardView' : '';
-    const found = new Map();
-    for (const link of node.querySelectorAll('a[href],rpl-menu-item[href]')) {
+    const found = new Map<string, ViewChoice>();
+    for (const link of node.querySelectorAll<HTMLElement>('a[href],rpl-menu-item[href]')) {
       let key = '';
       try {
-        key = keyOf(new URL(link.getAttribute('href'), location.href).searchParams.get('feedViewType'));
+        key = keyOf(new URL(link.getAttribute('href')!, location.href).searchParams.get('feedViewType'));
       } catch {}
       const label = (link.querySelector('.text-body-2')?.textContent || link.textContent).trim();
       key ||= keyOf(label);
@@ -184,19 +187,19 @@ export const feedControlsMethods = {
     return { node, choices, current: viewLabels[current] };
   },
 
-  viewIcon(this: Controller, choice, size): any {
-    const icon = choice?.icon?.cloneNode(true);
+  viewIcon(this: Controller, choice: ViewChoice | undefined, size: number): Element {
+    const icon = choice?.icon?.cloneNode(true) as Element | undefined;
     if (!icon)
       return (
         env.filters.svgIcon(choice?.key === 'compactView' ? 'compact' : 'card', size) ||
-        env.filters.svgIcon('card', size)
+        env.filters.svgIcon('card', size)!
       );
     icon.setAttribute('width', String(size));
     icon.setAttribute('height', String(size));
     return icon;
   },
 
-  chooseView(this: Controller, choice): any {
+  chooseView(this: Controller, choice: ViewChoice | undefined): void {
     if (!choice) return;
     this.panel?.close();
     if (choice.link?.isConnected) {
@@ -209,17 +212,17 @@ export const feedControlsMethods = {
     location.assign(url.href);
   },
 
-  awaitingApi(this: Controller): any {
-    const api = (globalThis as any).RTUnapprovedFilter;
+  awaitingApi(this: Controller): NonNullable<typeof RTUnapprovedFilter> | null {
+    const api = globalThis.RTUnapprovedFilter;
     return this.scope?.surface === 'subreddit' && this.feed && typeof api?.setActive === 'function'
       ? api
       : null;
   },
 
-  watchAwaiting(this: Controller): any {
+  watchAwaiting(this: Controller): void {
     const api = this.awaitingApi();
     if (!api) return;
-    const name = fold(this.scope.name);
+    const name = fold(this.scope!.name);
     if (this.awaitingFor === name) return;
     this.awaitingFor = name;
     this.awaitingOff?.();
@@ -229,7 +232,7 @@ export const feedControlsMethods = {
       this.updateToolbar();
     });
     this.awaitingState = { subreddit: name, active: api.active?.() === true };
-    Promise.resolve(api.availability?.(this.scope.name)).then(
+    Promise.resolve(api.availability?.(this.scope!.name)).then(
       (answer) => {
         if (this.awaitingFor !== name || !answer) return;
         this.awaitingState = { ...this.awaitingState, ...answer, active: api.active?.() === true };
@@ -239,10 +242,10 @@ export const feedControlsMethods = {
     );
   },
 
-  awaitingOption(this: Controller): any {
+  awaitingOption(this: Controller): AwaitingOption | null {
     const api = this.awaitingApi(),
       state = this.awaitingState;
-    if (!api || !state || fold(state.subreddit || '') !== fold(this.scope.name)) return null;
+    if (!api || !state || fold(state.subreddit || '') !== fold(this.scope!.name)) return null;
     if (!state.available && state.reason !== 'archive-off') return null;
     const active = api.active?.() === true;
     return {
@@ -263,7 +266,7 @@ export const feedControlsMethods = {
     };
   },
 
-  chooseFeedSort(this: Controller, choice): any {
+  chooseFeedSort(this: Controller, choice: SortChoice): void {
     const url = new URL(choice.url);
     const carry = this.scope?.global
       ? ['rt_type', subParam, hideParam, 'feedViewType', 't']
@@ -271,7 +274,7 @@ export const feedControlsMethods = {
         ? ['rt_type', nsfwParam, 'f', subParam, hideParam, 'feedViewType', 't']
         : ['rt_type', nsfwParam, 'f', 'feedViewType', 't'];
     for (const name of carry) {
-      const value = this.url.searchParams.get(name);
+      const value = this.url!.searchParams.get(name);
       if (value && (name !== 't' || !url.searchParams.has(name))) url.searchParams.set(name, value);
     }
     this.go(url);

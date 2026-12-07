@@ -1,4 +1,5 @@
 import type { Controller } from './controller';
+import type { CommunityState, NoteState, OptionsHost, PanelHandle } from './types';
 import {
   flairPill,
   hideParam,
@@ -19,46 +20,50 @@ import {
   spinnerIcon,
   subParam
 } from './helpers';
-import { fold, route, scopeKey } from '../feed-routes';
+import { fold, route, scopeKey, type FeedScope } from '../feed-routes';
 import { nsfwParam, searchParts, searchUrl, setSearchOption } from '../feed-url-filters';
 import { env } from './env';
 
+type El = HTMLElement;
+type Field = HTMLInputElement | HTMLTextAreaElement;
+type Doc = Document | ShadowRoot;
+
 export const toolbarMethods = {
-  placeSearchControls(this: Controller, tabs): any {
+  placeSearchControls(this: Controller, tabs: Element | null): void {
     const sort = document.querySelector(nativeSearchSort);
     const rail = sort?.closest('div.flex.items-center');
     const anchor = tabs?.parentElement;
-    const bar = this.toolbar;
+    const bar = this.toolbar!;
     bar?.classList.toggle('rt-community-in-search-rail', Boolean(rail));
     if (rail) {
       if (bar.parentElement !== rail) rail.append(bar);
     } else if (anchor) {
       if (anchor.nextElementSibling !== bar) anchor.after(bar);
     } else if (bar.parentElement !== this.main) {
-      this.main.prepend(bar);
+      this.main!.prepend(bar);
     }
-    const native = (el) => el && !bar.contains(el);
+    const native = (el: Element | null) => el && !bar.contains(el);
     const railControls = rail ? [...rail.querySelectorAll('button,a,[role="button"]')].filter(native) : [];
-    const labelOf = (el) => fold(el.getAttribute('aria-label') || el.textContent).trim();
+    const labelOf = (el: Element) => fold(el.getAttribute('aria-label') || el.textContent).trim();
     const nativeSort = Boolean(sort) || railControls.some((el) => /sort by/.test(labelOf(el)));
     const nativeTime =
       Boolean(document.querySelector(nativeSearchTime)) ||
       railControls.some((el) =>
         /^(?:all time|past hour|past 24 hours|past week|past month|past year)$/.test(labelOf(el))
       );
-    const state = {
+    const state: Record<string, { hidden?: boolean; value?: string }> = {
       sort: {
         hidden: nativeSort,
-        value: searchSorts.find(([id]) => id === this.url.searchParams.get('sort'))?.[1]
+        value: searchSorts.find(([id]) => id === this.url!.searchParams.get('sort'))?.[1]
       },
       date: {
         hidden: nativeTime,
-        value: searchDates.find(([id]) => id !== 'all' && id === this.url.searchParams.get('t'))?.[1]
+        value: searchDates.find(([id]) => id !== 'all' && id === this.url!.searchParams.get('t'))?.[1]
       },
       flair: { value: [this.activeFlair(), this.activeNsfw() ? 'NSFW' : ''].filter(Boolean).join(' · ') },
       media: { hidden: !this.isMedia(), value: this.typeLabel() }
     };
-    for (const [key, { button, text, title }] of this.searchButtons) {
+    for (const [key, { button, text, title }] of this.searchButtons!) {
       button.hidden = Boolean(state[key].hidden);
       const label = state[key].value || title;
       if (key === 'flair') {
@@ -72,8 +77,8 @@ export const toolbarMethods = {
     }
   },
 
-  updateNote(this: Controller, { mode, checkedCount, stalled, isDate, hasNativeLoader }): any {
-    const noun = (n) => (isDate ? (n === 1 ? 'result' : 'results') : n === 1 ? 'post' : 'posts');
+  updateNote(this: Controller, { mode, checkedCount, stalled, isDate, hasNativeLoader }: NoteState): void {
+    const noun = (n: number) => (isDate ? (n === 1 ? 'result' : 'results') : n === 1 ? 'post' : 'posts');
     const plural = isDate ? 'results' : 'posts';
     const sig = JSON.stringify([mode, checkedCount, stalled, isDate, hasNativeLoader]);
     if (this.note?.isConnected && this.note.dataset.sig === sig) return;
@@ -82,9 +87,9 @@ export const toolbarMethods = {
       this.note.dataset.rtUi = 'community-filter-note';
       if (this.feed) this.feed.before(this.note);
       else {
-        const results = this.main.querySelector('search-media-feed,' + resultsSelector);
+        const results = this.main!.querySelector('search-media-feed,' + resultsSelector);
         if (results) results.before(this.note);
-        else this.main.append(this.note);
+        else this.main!.append(this.note);
       }
     }
     this.note.dataset.state = mode;
@@ -97,7 +102,7 @@ export const toolbarMethods = {
     const actions = make('div', 'rt-community-state-actions');
     const clearLabel = isDate ? (mode === 'loading' ? 'Clear date' : 'Show all time') : 'Clear filters';
     const clearAction = () => {
-      if (isDate && !this.isMedia()) this.go(setSearchOption(this.url, 't', 'all'));
+      if (isDate && !this.isMedia()) this.go(setSearchOption(this.url!, 't', 'all'));
       else this.clearFilters();
     };
     const countText = checkedCount
@@ -128,7 +133,7 @@ export const toolbarMethods = {
     }
     const badge = make('span', 'rt-community-state-icon');
     badge.setAttribute('aria-hidden', 'true');
-    badge.append(env.filters.svgIcon(isDate ? 'calendar' : 'filter', 20));
+    badge.append(env.filters.svgIcon(isDate ? 'calendar' : 'filter', 20)!);
     head.append(badge, title);
     if (mode === 'paused') {
       title.textContent = isDate ? 'No matching results in this date range yet' : 'No matching posts yet';
@@ -145,9 +150,9 @@ export const toolbarMethods = {
       more.addEventListener('click', () => {
         const pager = this.paging?.pager;
         if (!pager) return;
-        const wasStalled = Boolean(this.paging.stalled);
-        this.paging.emptyPages = 0;
-        this.paging.stalled = false;
+        const wasStalled = Boolean(this.paging!.stalled);
+        this.paging!.emptyPages = 0;
+        this.paging!.stalled = false;
         this.pausedAt = 0;
         pager.removeAttribute(paused);
         if (wasStalled) pager.scrollIntoView?.({ block: 'nearest' });
@@ -168,35 +173,35 @@ export const toolbarMethods = {
     this.note.append(head, ...(body.textContent ? [body] : []), actions);
   },
 
-  updateToolbar(this: Controller): any {
+  updateToolbar(this: Controller): void {
     const types = this.selectedTypes();
     const flair = this.activeFlair();
     const paint = this.flairStyle(flair);
     const nsfw = this.activeNsfw();
     const period =
       !this.feed &&
-      searchDates.find(([value]) => value !== 'all' && value === this.url.searchParams.get('t'));
+      searchDates.find(([value]) => value !== 'all' && value === this.url!.searchParams.get('t'));
     const community = this.communityState();
     const awaiting = this.awaitingOption();
     const key = JSON.stringify([types, flair, period, nsfw, paint, community, awaiting?.active === true]);
-    if (this.chips.dataset.state === key) return;
-    this.chips.dataset.state = key;
-    this.chips.replaceChildren();
-    const chip = (id, label, icon, onRemove) => {
+    if (this.chips!.dataset.state === key) return;
+    this.chips!.dataset.state = key;
+    this.chips!.replaceChildren();
+    const chip = (id: string, label: string, icon: string, onRemove: () => void) => {
       const element = env.filters.pill(
         { id, label, icon },
-        { make, glyph: (name) => env.filters.svgIcon(name, 16), onRemove }
+        { make, glyph: (name) => env.filters.svgIcon(name, 16)!, onRemove }
       );
       if (id === 'flair' && paint) {
-        element.querySelector('.rt-filter-chip-label').replaceChildren(flairPill(label, paint));
+        element.querySelector('.rt-filter-chip-label')!.replaceChildren(flairPill(label, paint));
         element.querySelector('[slot="leading"]')?.remove();
       }
-      this.chips.append(element);
+      this.chips!.append(element);
     };
     for (const type of types)
       chip(
         'type-' + type,
-        this.feed ? env.filters.typeLabels[type] : mediaTypes.get(type),
+        this.feed ? env.filters.typeLabels[type] : mediaTypes.get(type)!,
         env.filters.typeIcons[type],
         () => this.applyTypes(types.filter((value) => value !== type))
       );
@@ -212,7 +217,7 @@ export const toolbarMethods = {
         },
         {
           make,
-          glyph: (icon) => env.filters.svgIcon(icon, 16),
+          glyph: (icon) => env.filters.svgIcon(icon, 16)!,
           onRemove: () =>
             this.applyCommunities(
               community.mode,
@@ -220,14 +225,14 @@ export const toolbarMethods = {
             )
         }
       );
-      this.chips.append(element);
+      this.chips!.append(element);
     }
     if (nsfw) chip('nsfw', 'NSFW', nsfwGlyph, () => this.applyNsfw(false));
-    if (period) chip('date', period[1], 'calendar', () => this.go(setSearchOption(this.url, 't', 'all')));
-    this.chips.hidden = !this.chips.childElementCount;
+    if (period) chip('date', period[1], 'calendar', () => this.go(setSearchOption(this.url!, 't', 'all')));
+    this.chips!.hidden = !this.chips!.childElementCount;
     // One clear-all for the summary chip and the Applied filters list: removing pills one by one replays each pill's
     // own (older) filter list and puts filters back.
-    if (this.chips.childElementCount) {
+    if (this.chips!.childElementCount) {
       const clear = make('button', 'rt-filter-clear', 'Clear all');
       clear.type = 'button';
       clear.hidden = true;
@@ -237,27 +242,29 @@ export const toolbarMethods = {
         event.stopPropagation();
         this.clearFilters();
       });
-      this.chips.append(clear);
+      this.chips!.append(clear);
     }
-    if (this.chips.hasAttribute('data-rt-rail'))
+    if (this.chips!.hasAttribute('data-rt-rail'))
       env.filters.fitRail?.(this.chips, { badgeFor: this.options || null });
   },
 
-  updateLinks(this: Controller, roots?): any {
+  updateLinks(this: Controller, roots?: Iterable<Element>): void {
     // Carry local types across native feed sort/view/flair changes, and
     // carry sort/date across native search result tabs.
-    const used = new Set();
-    const examined = roots && new Set();
+    const used = new Set<Element>();
+    const examined = roots && new Set<Element>();
     const types = this.selectedTypes().join(',');
     const nsfw = this.activeNsfw();
-    const flair = this.feed && this.scope.owner && this.url.searchParams.get('f');
-    const community = this.feed ? this.communityState() : { names: [] };
+    const flair = this.feed && this.scope!.owner && this.url!.searchParams.get('f');
+    const community: { mode?: CommunityState['mode']; names: string[] } = this.feed
+      ? this.communityState()
+      : { names: [] };
     const hasFilters = this.feed
       ? types || nsfw || flair || community.names.length
-      : types || this.url.searchParams.has('sort') || this.url.searchParams.has('t');
+      : types || this.url!.searchParams.has('sort') || this.url!.searchParams.has('t');
     if (!hasFilters && !this.links.size) return;
     const selector = this.feed
-      ? this.scope.global
+      ? this.scope!.global
         ? 'shreddit-sort-dropdown a,shreddit-layout-switcher a'
         : 'a[href*="flair_name"],shreddit-sort-dropdown a,shreddit-layout-switcher a'
       : '#search-results-page-tabgroup a[href],search-sort-dropdown-menu a[href]';
@@ -269,12 +276,12 @@ export const toolbarMethods = {
       const href = link.getAttribute('href');
       const original = old?.applied === href ? old.original : href;
       if (!original) continue;
-      const url = new URL(original, this.url);
+      const url = new URL(original, this.url!);
       const target = route(url);
       if (
-        url.origin !== this.url.origin ||
+        url.origin !== this.url!.origin ||
         scopeKey(target) !== scopeKey(this.scope) ||
-        target.kind !== this.scope.kind
+        target!.kind !== this.scope!.kind
       )
         continue;
       if (this.feed) {
@@ -285,13 +292,13 @@ export const toolbarMethods = {
         if (nsfw) url.searchParams.set(nsfwParam, '1');
         if (flair) url.searchParams.set('f', flair);
       } else {
-        if (!url.searchParams.has('type') || url.searchParams.get('q') !== this.url.searchParams.get('q'))
+        if (!url.searchParams.has('type') || url.searchParams.get('q') !== this.url!.searchParams.get('q'))
           continue;
         const preserve = link.closest('search-sort-dropdown-menu') ? ['t'] : ['sort', 't'];
         if (types && url.searchParams.get('type') === 'media') url.searchParams.set('rt_type', types);
         for (const key of preserve)
-          if (this.url.searchParams.has(key) && !url.searchParams.has(key)) {
-            url.searchParams.set(key, this.url.searchParams.get(key));
+          if (this.url!.searchParams.has(key) && !url.searchParams.has(key)) {
+            url.searchParams.set(key, this.url!.searchParams.get(key)!);
           }
       }
       const applied = url.pathname + url.search + url.hash;
@@ -303,7 +310,7 @@ export const toolbarMethods = {
     for (const link of examined || this.links.keys()) if (!used.has(link)) this.restoreLink(link);
   },
 
-  replaceLocalUrl(this: Controller, url): any {
+  replaceLocalUrl(this: Controller, url: URL): void {
     if (url.href === location.href) {
       this.refresh();
       return;
@@ -314,16 +321,16 @@ export const toolbarMethods = {
         history.replaceState(history.state, '', url.pathname + url.search + url.hash);
         this.refresh();
       };
-    if ((globalThis as any).RTFeedFilters?.keepFeedStart)
-      (globalThis as any).RTFeedFilters.keepFeedStart(start, apply);
+    if (globalThis.RTFeedFilters?.keepFeedStart)
+      globalThis.RTFeedFilters.keepFeedStart(start as Element | null, apply);
     else apply();
   },
 
-  go(this: Controller, url): any {
+  go(this: Controller, url: URL): void {
     if (url.href !== location.href) this.navigate(url);
   },
 
-  open(this: any, anchor: any = this.options): any {
+  open(this: Controller, anchor: HTMLElement = (this as OptionsHost).options!): void {
     if (!this.scope) return;
     if (this.panel) {
       this.panel.close();
@@ -347,7 +354,12 @@ export const toolbarMethods = {
     this.panel.root.classList.add('rt-community-sheet');
   },
 
-  openPanel(this: Controller, button, root, { phone = false, back = () => false } = {}): any {
+  openPanel(
+    this: Controller,
+    button: HTMLElement,
+    root: HTMLElement,
+    { phone = false, back = () => false }: { phone?: boolean; back?: () => boolean } = {}
+  ): PanelHandle {
     this.panel?.close();
     const scrim = phone ? make('div', 'rt-inline-sheet-scrim') : null;
     const overflow = document.documentElement.style;
@@ -369,11 +381,11 @@ export const toolbarMethods = {
       scrim?.remove();
       if (focus && button.isConnected) button.focus({ preventScroll: true });
     };
-    const outside = (event) => {
+    const outside = (event: PointerEvent) => {
       const path = event.composedPath();
       if (!path.includes(root) && !path.includes(button)) close(false);
     };
-    const keys = (event) => {
+    const keys = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
         (root.contains(document.activeElement) || document.activeElement === button)
@@ -386,15 +398,15 @@ export const toolbarMethods = {
       if (
         !['ArrowDown', 'ArrowUp'].includes(event.key) ||
         !root.contains(document.activeElement) ||
-        document.activeElement.matches('input,textarea')
+        document.activeElement!.matches('input,textarea')
       )
         return;
       const rows = [...root.querySelectorAll('[role^="menuitem"]:not([hidden]),[data-rt-sub-back]')];
       if (!rows.length) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      const index = rows.indexOf(document.activeElement);
+      const index = rows.indexOf(document.activeElement!);
       event.preventDefault();
-      rows[(index + step + rows.length) % rows.length]?.focus({ preventScroll: true });
+      (rows[(index + step + rows.length) % rows.length] as El | undefined)?.focus({ preventScroll: true });
     };
     const place = () => {
       if (phone || !button.isConnected) return;
@@ -429,23 +441,23 @@ export const toolbarMethods = {
     return { close, place };
   },
 
-  prepareBrowseHeader(this: Controller): any {
-    const query = this.url.searchParams.get('q');
-    const base = searchParts(this.url).query;
-    if (fold(base) !== (this.scope.owner ? '' : 'subreddit:' + fold(this.scope.name))) return;
+  prepareBrowseHeader(this: Controller): void {
+    const query = this.url!.searchParams.get('q');
+    const base = searchParts(this.url!).query;
+    if (fold(base) !== (this.scope!.owner ? '' : 'subreddit:' + fold(this.scope!.name))) return;
     for (const host of document.querySelectorAll('reddit-search-large,reddit-search-small')) {
       if (host.getAttribute('initial-query') !== query) continue;
       const root = host.shadowRoot || host;
       const field = root.querySelector('faceplate-search-input[name="q"]');
-      const input: any = (field?.shadowRoot || root).querySelector('input[name="q"],textarea[name="q"]');
-      if (input?.value === query && input !== input.getRootNode().activeElement) input.value = '';
+      const input = (field?.shadowRoot || root).querySelector<Field>('input[name="q"],textarea[name="q"]');
+      if (input?.value === query && input !== (input.getRootNode() as Doc).activeElement) input.value = '';
     }
   },
 
-  prepareInput(this: Controller, event): any {
+  prepareInput(this: Controller, event: Event): void {
     if (isArchiveActive()) return;
     const url = new URL(location.href);
-    const scope = this.enabled && route(url);
+    const scope = (this.enabled && route(url)) as FeedScope | null;
     if (scope?.kind !== 'search') return;
     const input = scopedField(event, scope);
     if (!input) return;
@@ -457,7 +469,7 @@ export const toolbarMethods = {
       input.value = '';
   },
 
-  handleKey(this: Controller, event): any {
+  handleKey(this: Controller, event: KeyboardEvent): void {
     if (
       !this.enabled ||
       event.defaultPrevented ||

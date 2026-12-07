@@ -10,10 +10,11 @@ import {
   sortBoot
 } from './helpers';
 import { inspectFeedMeta, inspectReloadUrl, inspectSortBar, route, scopeKey } from '../feed-routes';
+import type { FeedScope } from '../feed-routes';
 import { env } from './env';
 
 export const lifecycleMethods = {
-  setEnabled(this: Controller, enabled): any {
+  setEnabled(this: Controller, enabled: boolean): void {
     if (this.enabled === enabled && !this.waitingForSettings) return;
     this.waitingForSettings = false;
     this.enabled = enabled;
@@ -24,17 +25,17 @@ export const lifecycleMethods = {
       );
       this.positions.clear();
       document.documentElement?.removeAttribute('data-rt-unapproved-menu');
-      (globalThis as any).RTUnapprovedFilter?.useMenu?.(false);
+      globalThis.RTUnapprovedFilter?.useMenu?.(false);
       this.refresh();
-      if (hadReleased && feed.isConnected && feed.getAttribute('reload-url')) {
-        feed.dispatchEvent(new Event('component-reload'));
+      if (hadReleased && feed!.isConnected && feed!.getAttribute('reload-url')) {
+        feed!.dispatchEvent(new Event('component-reload'));
       }
       return;
     }
     this.refresh();
   },
 
-  setArchiveEnabled(this: Controller, enabled): any {
+  setArchiveEnabled(this: Controller, enabled: boolean): void {
     const next = Boolean(enabled);
     if (this.archiveEnabled === next) return;
     this.archiveEnabled = next;
@@ -42,13 +43,13 @@ export const lifecycleMethods = {
     if (this.feed?.isConnected) this.refresh();
   },
 
-  pacingActive(this: Controller): any {
+  pacingActive(this: Controller): boolean {
     const scope = this.feed || this.main;
     if (!this.enabled || !scope?.isConnected) return false;
     return this.filtering() || Boolean(!this.feed && this.url?.searchParams.get('t'));
   },
 
-  notePageArrival(this: Controller, records): any {
+  notePageArrival(this: Controller, records: MutationRecord[]): void {
     if (!env.filters?.createPagerPacer) return;
     this.pagerPacer ||= env.filters.createPagerPacer({
       scope: () => this.feed || this.main,
@@ -57,7 +58,7 @@ export const lifecycleMethods = {
     const seen = (this.seenPages ||= new WeakSet());
     let arrived = false;
     for (const record of records)
-      for (const node of record.addedNodes) {
+      for (const node of record.addedNodes as NodeListOf<Element>) {
         if (
           node.nodeType !== 1 ||
           seen.has(node) ||
@@ -73,7 +74,7 @@ export const lifecycleMethods = {
     if (arrived) this.pagerPacer.page();
   },
 
-  filtering(this: Controller): any {
+  filtering(this: Controller): boolean {
     return Boolean(
       this.selectedTypes().length ||
         this.activeNsfw() ||
@@ -82,7 +83,7 @@ export const lifecycleMethods = {
     );
   },
 
-  clear(this: Controller): any {
+  clear(this: Controller): void {
     this.leaving = null;
     this.clearFeedReload();
     this.panel?.close();
@@ -90,7 +91,7 @@ export const lifecycleMethods = {
     const root = globalThis.document?.documentElement;
     if (root?.hasAttribute('data-rt-unapproved-menu')) {
       root.removeAttribute('data-rt-unapproved-menu');
-      (globalThis as any).RTUnapprovedFilter?.useMenu?.(false);
+      globalThis.RTUnapprovedFilter?.useMenu?.(false);
       this.awaitingFor = '';
     }
     env.filters.releaseRail?.(this.chips);
@@ -121,7 +122,7 @@ export const lifecycleMethods = {
     this.restoreLinks();
   },
 
-  refresh(this: Controller): any {
+  refresh(this: Controller): void {
     const url = new URL(location.href);
     if (!this.enabled || (this.returnEntry && this.returnEntry !== historyEntry())) this.finishReturn();
     const current = route(url);
@@ -156,10 +157,13 @@ export const lifecycleMethods = {
     }
     document.documentElement?.toggleAttribute(sortBoot, boot);
     if (!current) this.observePage(false);
-    const scope = this.enabled && current;
+    // False when disabled; the checks below treat it like no scope.
+    const scope = (this.enabled && current) as FeedScope | null;
     const main = document.querySelector('main');
-    const feed = scope?.kind === 'feed' && main?.querySelector('shreddit-feed');
-    const tabs = scope?.kind === 'search' && document.querySelector('#search-results-page-tabgroup');
+    // False off a feed; every use below tests it for truth.
+    const feed = (scope?.kind === 'feed' && main?.querySelector('shreddit-feed')) as Element | null;
+    const tabs = (scope?.kind === 'search' &&
+      document.querySelector('#search-results-page-tabgroup')) as Element | null;
     const search =
       scope?.kind === 'search' &&
       (tabs ||
@@ -227,7 +231,7 @@ export const lifecycleMethods = {
     if (!this.feed) this.prepareBrowseHeader();
   },
 
-  mount(this: Controller, tabs): any {
+  mount(this: Controller, tabs: Element | null): void {
     // A rail left beside Reddit's controls when Reddit re-rendered them goes with the old toolbar.
     env.filters.releaseRail?.(this.chips);
     this.chips?.remove();
@@ -248,13 +252,13 @@ export const lifecycleMethods = {
       options.dataset.rtCommunityOptions = '';
       options.setAttribute('aria-haspopup', 'true');
       options.setAttribute('aria-expanded', 'false');
-      options.append(env.filters.svgIcon('caret-down', 16));
-      options.prepend(env.filters.svgIcon('filter', 16));
+      options.append(env.filters.svgIcon('caret-down', 16)!);
+      options.prepend(env.filters.svgIcon('filter', 16)!);
       options.addEventListener('click', () => this.open());
       bar.append(options, this.chips);
-      if (this.scope.surface === 'subreddit') {
+      if (this.scope!.surface === 'subreddit') {
         document.documentElement?.setAttribute('data-rt-unapproved-menu', '');
-        (globalThis as any).RTUnapprovedFilter?.useMenu?.(true);
+        globalThis.RTUnapprovedFilter?.useMenu?.(true);
         this.watchAwaiting();
         if (!globalThis.RTUnapprovedFilter)
           document.addEventListener(
@@ -282,7 +286,7 @@ export const lifecycleMethods = {
       button.setAttribute('aria-haspopup', 'true');
       button.setAttribute('aria-expanded', 'false');
       const text = make('span', '', title);
-      button.append(text, env.filters.svgIcon('caret-down', 16));
+      button.append(text, env.filters.svgIcon('caret-down', 16)!);
       button.addEventListener('click', () => this.openSearchMenu(button, key, title));
       this.searchButtons.set(key, { button, text, title });
       bar.append(button);
@@ -291,7 +295,7 @@ export const lifecycleMethods = {
     this.placeSearchControls(tabs);
   },
 
-  destroy(this: Controller): any {
+  destroy(this: Controller): void {
     if (this.dead) return;
     this.dead = true;
     this.finishReturn();

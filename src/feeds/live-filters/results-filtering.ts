@@ -25,7 +25,7 @@ import { searchUrl } from '../feed-url-filters';
 import { env } from './env';
 
 export const resultsFilteringMethods = {
-  clearPager(this: Controller): any {
+  clearPager(this: Controller): void {
     clearTimeout(this.loadingTimer);
     this.loadingTimer = 0;
     this.paging?.pager?.removeAttribute(paused);
@@ -33,7 +33,7 @@ export const resultsFilteringMethods = {
     this.pausedAt = 0;
   },
 
-  resumeWhenScrolled(this: Controller): any {
+  resumeWhenScrolled(this: Controller): void {
     const paging = this.paging;
     if (!paging?.pager?.hasAttribute(paused)) return;
     if (this.pausedAt && performance.now() - this.pausedAt < 400) return;
@@ -43,7 +43,7 @@ export const resultsFilteringMethods = {
     this.filterResults();
   },
 
-  filterResults(this: Controller, roots?, removed = new Set<any>()): any {
+  filterResults(this: Controller, roots?: Set<Element>, removed: Set<Element> = new Set<Element>()): void {
     // Feed controls start before the isolated-world post model. Upgrade on
     // the next pass once it loads, including cards already parked at startup.
     const WeakElementMap = globalThis.RTPostModel?.WeakElementMap;
@@ -52,14 +52,14 @@ export const resultsFilteringMethods = {
       for (const [unit, entry] of this.parked) parked.set(unit, entry);
       this.parked = parked;
     }
-    const WeakElementSet: any = globalThis.RTPostModel?.WeakElementSet;
+    const WeakElementSet = globalThis.RTPostModel?.WeakElementSet;
     if (this.hidden instanceof Set && WeakElementSet) {
       this.hidden = new WeakElementSet(this.hidden);
       this.detachedHidden = new WeakElementSet(this.detachedHidden);
     }
     const types = this.selectedTypes();
     const nsfw = this.feed && this.activeNsfw();
-    const flair = this.feed && this.scope.owner && fold(this.activeFlair());
+    const flair = this.feed && this.scope!.owner && fold(this.activeFlair());
     const community = this.communityState();
     const subs = community.names.length
       ? { hide: community.mode === 'hide', names: new Set(community.names.map(fold)) }
@@ -94,11 +94,11 @@ export const resultsFilteringMethods = {
       this.clearArchiveContinuation();
       this.parkKey = parkKey;
     }
-    const source = this.feed ? this.url.pathname + '\n' + (this.feed.getAttribute('reload-url') || '') : '';
+    const source = this.feed ? this.url!.pathname + '\n' + (this.feed.getAttribute('reload-url') || '') : '';
     if (this.feed && this.feedPagination?.source !== source) {
       this.feedPagination = { source, pager: null, seenIds: new Set(), oldestSec: Infinity, newestSec: 0 };
     }
-    const recordCard = (card) => {
+    const recordCard = (card: Element | null | undefined) => {
       const fp = this.feedPagination;
       if (!fp || !card) return;
       const id = archiveNodeKey(card);
@@ -109,18 +109,18 @@ export const resultsFilteringMethods = {
         if (sec > fp.newestSec) fp.newestSec = sec;
       }
     };
-    const period = this.feed ? '' : this.url.searchParams.get('t');
+    const period = this.feed ? '' : this.url!.searchParams.get('t');
     const date = period && env.filters.dateRange({ date: { preset: period === 'day' ? '24h' : period } });
-    const next = new Set<any>();
-    let matching = roots ? this.feedCounts.matching : 0;
-    let evaluatedPosts = roots ? this.feedCounts.evaluatedPosts : 0;
-    const affectedHidden = new Set<any>();
+    const next = new Set<Element>();
+    let matching = roots ? this.feedCounts!.matching : 0;
+    let evaluatedPosts = roots ? this.feedCounts!.evaluatedPosts : 0;
+    const affectedHidden = new Set<Element>();
     if (roots) {
-      const touched = new Set<any>();
+      const touched = new Set<Element>();
       for (const changed of [roots, removed]) {
-        for (const unit of scopedElements(this.feed, feedUnits + ',[' + releasedAttr + ']', changed))
+        for (const unit of scopedElements(this.feed!, feedUnits + ',[' + releasedAttr + ']', changed))
           touched.add(unit);
-        for (const node of scopedElements(this.feed, '[' + hidden + ']', changed)) affectedHidden.add(node);
+        for (const node of scopedElements(this.feed!, '[' + hidden + ']', changed)) affectedHidden.add(node);
       }
       for (const unit of touched) {
         const tally = this.feedTally.get(unit);
@@ -136,7 +136,7 @@ export const resultsFilteringMethods = {
       this.feedTally = new WeakMap();
       this.releasedCount = 0;
     }
-    const countUnit = (unit, match = false, released = false) => {
+    const countUnit = (unit: Element, match = false, released = false) => {
       let tally = this.feedTally.get(unit);
       if (!tally) this.feedTally.set(unit, (tally = { evaluated: 0, matching: 0, released: false }));
       tally.evaluated++;
@@ -152,8 +152,8 @@ export const resultsFilteringMethods = {
     };
     if (this.feed && active) {
       const wanted = new Set(types);
-      const candidates = [];
-      const hide = (unit) => {
+      const candidates: Array<[Element, Element]> = [];
+      const hide = (unit: Element) => {
         next.add(unit);
         if (unit.nextElementSibling?.tagName === 'HR') next.add(unit.nextElementSibling);
       };
@@ -169,8 +169,9 @@ export const resultsFilteringMethods = {
         }
         recordCard(card);
         const flairNode = flair && card.querySelector('[slot="post-flair"]');
-        let matches =
-          (!nsfw || nsfwCard(card)) && (!flair || (flairNode && fold(cardFlair(flairNode)) === flair));
+        // Truthiness of the facts decides; the value is not always a strict boolean.
+        let matches = ((!nsfw || nsfwCard(card)) &&
+          (!flair || (flairNode && fold(cardFlair(flairNode)) === flair))) as boolean;
         if (matches && subs) matches = subs.names.has(fold(cardCommunity(card))) !== subs.hide;
         if (matches && wanted.size) {
           const type = env.filters.inferType(card);
@@ -185,7 +186,7 @@ export const resultsFilteringMethods = {
       // Promoted units and in-feed community recommendations are not posts of the chosen filter;
       // hiding non-matching posts around them otherwise pulls ads and "Suggested communities" to the top.
       for (const mod of scopedElements(this.feed, nonPostModules, roots)) {
-        let unit = mod.closest('article') || mod;
+        let unit: Element = mod.closest('article') || mod;
         while (
           unit.parentElement &&
           unit.parentElement !== this.feed &&
@@ -193,7 +194,7 @@ export const resultsFilteringMethods = {
         ) {
           unit = unit.parentElement;
         }
-        const parent = unit.parentElement;
+        const parent: Element | null = unit.parentElement;
         if (parent !== this.feed && !parent?.matches('faceplate-batch,faceplate-partial')) continue;
         if (unit.matches('faceplate-partial[slot="load-after"]') || unit.querySelector('shreddit-post'))
           continue;
@@ -218,14 +219,14 @@ export const resultsFilteringMethods = {
     }
     if (this.isMedia() && types.length) {
       const wanted = new Set(types);
-      for (const unit of this.main.querySelectorAll(mediaUnits)) {
+      for (const unit of this.main!.querySelectorAll(mediaUnits)) {
         evaluatedPosts++;
         if (wanted.has(mediaType(unit))) matching++;
         else next.add(unit);
       }
     }
     if (date && !this.isMedia())
-      for (const unit of this.main.querySelectorAll(resultsSelector)) {
+      for (const unit of this.main!.querySelectorAll(resultsSelector)) {
         evaluatedPosts++;
         // New and some other sorts may ignore t on Reddit's server.
         const time = unit.querySelector('faceplate-timeago[ts],time[datetime]');
@@ -267,7 +268,8 @@ export const resultsFilteringMethods = {
       if (shown.length) this.reveal(shown);
     } else {
       this.detachedHidden.clear();
-      this.detachedHidden = new (WeakElementSet || Set)([...next].filter((node) => !node.isConnected));
+      // biome-ignore format: keep single-line JS output identical to 6d3636e
+      this.detachedHidden = new ((WeakElementSet || Set) as SetConstructor)([...next].filter((node) => !node.isConnected));
       const shown = [];
       for (const node of this.hidden) if (!next.has(node)) shown.push(node);
       for (const node of next) if (!this.hidden.has(node)) node.setAttribute(hidden, '');
@@ -289,7 +291,7 @@ export const resultsFilteringMethods = {
         (!this.feed.contains(previousPager) || [...removed].some((root) => root.contains(previousPager)));
       if (!roots || pagerMoved) feedPager = [...this.feed.querySelectorAll(feedPagerSelector)].at(-1);
       else {
-        if (this.feed.contains(previousPager)) feedPager = previousPager;
+        if (this.feed.contains(previousPager!)) feedPager = previousPager;
         for (const pager of scopedElements(this.feed, feedPagerSelector, roots)) {
           if (!feedPager || feedPager.compareDocumentPosition(pager) & 4) feedPager = pager;
         }
@@ -298,7 +300,7 @@ export const resultsFilteringMethods = {
     const reachedEnd = this.syncFeedEnd(feedPager, active, matching, evaluatedPosts, checkedCount);
     const pager = this.feed
       ? feedPager
-      : [...this.main.querySelectorAll('faceplate-partial[loading="lazy"][src*="/search/"]')].at(-1);
+      : [...this.main!.querySelectorAll('faceplate-partial[loading="lazy"][src*="/search/"]')].at(-1);
     const needsMore = (active || date) && !matching && (evaluatedPosts > 0 || Boolean(pager));
     if (!needsMore || reachedEnd) {
       this.clearPager();
@@ -307,7 +309,7 @@ export const resultsFilteringMethods = {
     }
     // When all cards collapse, the next native loader can stay in view and
     // request many pages without a scroll. Pause after two empty continuations.
-    const key = this.url.href;
+    const key = this.url!.href;
     const previous = this.paging;
     let emptyPages = previous?.key === key ? previous.emptyPages : 0;
     if (previous?.pager && previous.pager !== pager) {
@@ -338,7 +340,7 @@ export const resultsFilteringMethods = {
       clearTimeout(this.loadingTimer);
       this.loadingTimer = 0;
     }
-    if (waiting && !pager.hasAttribute(paused)) this.pausedAt = performance.now();
+    if (waiting && !pager!.hasAttribute(paused)) this.pausedAt = performance.now();
     if (!waiting) this.pausedAt = 0;
     pager?.toggleAttribute(paused, waiting);
     const mode = !pager ? 'empty' : waiting || stalled ? 'paused' : 'loading';
@@ -351,19 +353,19 @@ export const resultsFilteringMethods = {
     });
   },
 
-  isNewSort(this: Controller): any {
+  isNewSort(this: Controller): boolean {
     return (
       this.scope?.sort === 'new' ||
       Boolean(this.feedSorts?.sorting?.choices?.find((choice) => choice.selected && choice.key === 'new'))
     );
   },
 
-  currentViewType(this: Controller): any {
+  currentViewType(this: Controller): string {
     return this.feedView?.choices?.find((choice) => choice.selected)?.key || 'cardView';
   },
 
-  olderSearchUrl(this: Controller): any {
-    const url = new URL(searchUrl(this.url, this.scope.name));
+  olderSearchUrl(this: Controller): URL {
+    const url = new URL(searchUrl(this.url!, this.scope!.name));
     url.searchParams.set('t', 'all');
     const types = this.selectedTypes();
     if (types.length && types.every((type) => mediaTypes.has(type))) {

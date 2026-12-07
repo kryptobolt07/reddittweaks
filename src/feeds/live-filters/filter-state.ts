@@ -1,4 +1,5 @@
 import type { Controller } from './controller';
+import type { CommunityCount, CommunityState, FlairPaint, FlairPanelOptions, PanelParts } from './types';
 import {
   flairKey,
   flairPaint,
@@ -17,27 +18,27 @@ import { feedFlair, nsfwParam, searchParts, withFlair, withNsfw } from '../feed-
 import { env } from './env';
 
 export const filterStateMethods = {
-  hasCommunities(this: Controller): any {
+  hasCommunities(this: Controller): boolean {
     return Boolean(this.feed && (this.scope?.global || this.scope?.owner));
   },
 
-  communityState(this: Controller): any {
+  communityState(this: Controller): CommunityState {
     if (!this.hasCommunities()) return { mode: 'show', names: [] };
-    const show = subList(this.url.searchParams.get(subParam)),
-      hide = subList(this.url.searchParams.get(hideParam));
+    const show = subList(this.url!.searchParams.get(subParam)),
+      hide = subList(this.url!.searchParams.get(hideParam));
     if (show.length) return { mode: 'show', names: show };
     if (hide.length) return { mode: 'hide', names: hide };
     return { mode: this.communityMode || 'show', names: [] };
   },
 
-  communitySummary(this: Controller): any {
+  communitySummary(this: Controller): string {
     const { mode, names } = this.communityState();
     if (!names.length) return '';
     const text = names.length === 1 ? 'r/' + names[0] : names.length + ' communities';
     return mode === 'hide' ? 'Hiding ' + text : text;
   },
 
-  applyCommunities(this: Controller, mode, names): any {
+  applyCommunities(this: Controller, mode: CommunityState['mode'], names: string[]): void {
     this.communityMode = mode;
     const url = new URL(location.href);
     url.searchParams.delete(subParam);
@@ -46,7 +47,7 @@ export const filterStateMethods = {
     this.replaceLocalUrl(url);
   },
 
-  toggleCommunity(this: Controller, name): any {
+  toggleCommunity(this: Controller, name: string): void {
     const { mode, names } = this.communityState();
     const has = names.some((value) => fold(value) === fold(name));
     this.applyCommunities(
@@ -55,7 +56,7 @@ export const filterStateMethods = {
     );
   },
 
-  seenCommunities(this: Controller): any {
+  seenCommunities(this: Controller): CommunityCount[] {
     const counts = new Map();
     // Parked and released cards are out of the document but still part of this feed.
     const parked = [...this.parked].map(([, entry]) => entry.card).filter(Boolean);
@@ -77,7 +78,7 @@ export const filterStateMethods = {
     return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   },
 
-  communityPanel(this: Controller, { onBack = null } = {}): any {
+  communityPanel(this: Controller, { onBack = null }: { onBack?: (() => void) | null } = {}): PanelParts {
     const panel = make('div', 'rt-sub-panel');
     panel.dataset.rtUi = 'community-panel';
     if (onBack) panel.append(env.filters.submenuHeader('Community', onBack).head);
@@ -88,17 +89,17 @@ export const filterStateMethods = {
     search.placeholder = 'Search communities';
     search.autocomplete = 'off';
     search.setAttribute('aria-label', 'Search communities');
-    field.append(env.filters.svgIcon('search', 16), search);
+    field.append(env.filters.svgIcon('search', 16)!, search);
     head.append(field);
     const list = make('div', 'rt-sub-list');
     list.dataset.rtSubList = 'true';
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Communities');
     panel.append(head, list);
-    const radio = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+    const radio = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
       role: 'menuitemradio'
     });
-    const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+    const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
       role: 'menuitemcheckbox'
     });
     const render = () => {
@@ -188,37 +189,37 @@ export const filterStateMethods = {
     return { panel, list, search, render };
   },
 
-  isMedia(this: Controller): any {
-    return !this.feed && this.url.searchParams.get('type') === 'media';
+  isMedia(this: Controller): boolean {
+    return !this.feed && this.url!.searchParams.get('type') === 'media';
   },
 
-  selectedTypes(this: Controller): any {
-    const types = env.filters.parse(this.url.search).types;
+  selectedTypes(this: Controller): string[] {
+    const types = env.filters.parse(this.url!.search).types;
     if (this.feed) return types;
     return this.isMedia() ? types.filter((type) => mediaTypes.has(type)) : [];
   },
 
-  typeLabel(this: Controller): any {
+  typeLabel(this: Controller): string | undefined {
     const types = this.selectedTypes();
     if (types.length > 1) return types.length + ' types';
     return this.feed ? env.filters.typeLabels[types[0]] : mediaTypes.get(types[0]);
   },
 
-  activeFlair(this: Controller): any {
+  activeFlair(this: Controller): string {
     if (this.scope?.global) return '';
-    return this.feed ? feedFlair(this.url) : searchParts(this.url).flair;
+    return this.feed ? feedFlair(this.url!) : searchParts(this.url!).flair;
   },
 
-  activeNsfw(this: Controller): any {
+  activeNsfw(this: Controller): boolean {
     if (this.scope?.global) return false;
-    return this.feed ? this.url.searchParams.get(nsfwParam) === '1' : searchParts(this.url).nsfw;
+    return this.feed ? this.url!.searchParams.get(nsfwParam) === '1' : searchParts(this.url!).nsfw;
   },
 
-  flairStyle(this: Controller, label): any {
+  flairStyle(this: Controller, label: string): FlairPaint | null | undefined {
     return this.flairs.get(scopeKey(this.scope))?.get(label);
   },
 
-  flairSummary(this: Controller): any {
+  flairSummary(this: Controller): string | HTMLElement {
     const label = this.activeFlair(),
       paint = this.flairStyle(label),
       nsfw = this.activeNsfw();
@@ -227,31 +228,34 @@ export const filterStateMethods = {
     if (label) summary.append(paint ? flairPill(label, paint) : label);
     if (nsfw) {
       const tag = make('span', 'rt-community-nsfw-tag', 'NSFW');
-      tag.prepend(env.filters.svgIcon(nsfwGlyph, 12));
+      tag.prepend(env.filters.svgIcon(nsfwGlyph, 12)!);
       summary.append(tag);
     }
     return summary;
   },
 
-  toggleType(this: Controller, type): any {
+  toggleType(this: Controller, type: string): void {
     const current = this.selectedTypes();
     this.applyTypes(current.includes(type) ? current.filter((value) => value !== type) : [...current, type]);
   },
 
-  collectFlairs(this: Controller, roots?): any {
+  collectFlairs(this: Controller, roots?: Iterable<Element>): void {
     if (this.scope?.global) return;
     const key = scopeKey(this.scope);
     const labels = new Map(this.flairs.get(key)),
       seen = new Set();
-    const remember = (value, paint) => {
+    const remember = (value: string | null | undefined, paint: FlairPaint | null) => {
       if (!value || seen.has(value) || (!labels.has(value) && labels.size >= 40)) return;
       if (paint || !labels.has(value)) labels.set(value, paint);
       if (paint) seen.add(value);
     };
-    const links = [...scopedElements(document, 'a[href*="flair_name"]', roots)];
+    const links = [...scopedElements(document, 'a[href*="flair_name"]', roots)] as HTMLAnchorElement[];
     // Prefer the community's flair directory when it supplies a label also on individual posts.
+    // The booleans subtract by coercion, as the original comparator did.
     links.sort(
-      (a, b) => (Boolean(a.closest('shreddit-post')) as any) - (Boolean(b.closest('shreddit-post')) as any)
+      (a, b) =>
+        (Boolean(a.closest('shreddit-post')) as unknown as number) -
+        (Boolean(b.closest('shreddit-post')) as unknown as number)
     );
     for (const link of links) {
       const url = new URL(link.href);
@@ -267,7 +271,7 @@ export const filterStateMethods = {
     if (JSON.stringify([...labels]) === JSON.stringify([...(this.flairs.get(key) || [])])) return;
     this.flairs.delete(key);
     this.flairs.set(key, labels);
-    while (this.flairs.size > 8) this.flairs.delete(this.flairs.keys().next().value);
+    while (this.flairs.size > 8) this.flairs.delete(this.flairs.keys().next().value!);
     try {
       sessionStorage.setItem(
         flairKey,
@@ -276,7 +280,7 @@ export const filterStateMethods = {
     } catch {}
   },
 
-  clearFilters(this: Controller): any {
+  clearFilters(this: Controller): void {
     const url = new URL(location.href);
     for (const key of ['rt_type', subParam, hideParam, nsfwParam]) url.searchParams.delete(key);
     if (this.feed && this.scope?.owner) url.searchParams.delete('f');
@@ -286,15 +290,15 @@ export const filterStateMethods = {
     else if (url.href !== location.href) this.go(url);
   },
 
-  applyTypes(this: Controller, types): any {
+  applyTypes(this: Controller, types: string[]): void {
     const url = new URL(location.href);
     if (types.length) url.searchParams.set('rt_type', types.join(','));
     else url.searchParams.delete('rt_type');
     this.replaceLocalUrl(url);
   },
 
-  applyNsfw(this: Controller, enabled): any {
-    const url = withNsfw(this.url, enabled);
+  applyNsfw(this: Controller, enabled: boolean): void {
+    const url = withNsfw(this.url!, enabled);
     if (this.feed) this.replaceLocalUrl(url);
     else {
       this.go(url);
@@ -302,13 +306,13 @@ export const filterStateMethods = {
     }
   },
 
-  applyFlair(this: Controller, label): any {
-    const url = withFlair(this.url, label);
-    if (this.feed && this.scope.owner) this.replaceLocalUrl(url);
+  applyFlair(this: Controller, label: string): void {
+    const url = withFlair(this.url!, label);
+    if (this.feed && this.scope!.owner) this.replaceLocalUrl(url);
     else this.go(url);
   },
 
-  flairPanel(this: Controller, { active, onBack = null, onChoose }): any {
+  flairPanel(this: Controller, { active, onBack = null, onChoose }: FlairPanelOptions): PanelParts {
     const panel = make('div', 'rt-sub-panel');
     panel.dataset.rtUi = 'flair-panel';
     if (onBack) panel.append(env.filters.submenuHeader('Flair', onBack).head);
@@ -323,19 +327,19 @@ export const filterStateMethods = {
     clear.type = 'button';
     clear.setAttribute('aria-label', 'Clear flair search');
     clear.hidden = true;
-    clear.append(env.filters.svgIcon('close', 14));
-    field.append(env.filters.svgIcon('search', 16), search, clear);
+    clear.append(env.filters.svgIcon('close', 14)!);
+    field.append(env.filters.svgIcon('search', 16)!, search, clear);
     head.append(field);
     const list = make('div', 'rt-sub-list');
     list.dataset.rtSubList = 'true';
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Flairs');
     panel.append(head, list);
-    const ctx = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), { role: 'menuitemradio' });
-    const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16), {
+    const ctx = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, { role: 'menuitemradio' });
+    const toggle = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
       role: 'menuitemcheckbox'
     });
-    const labels = new Map<string, any>(this.flairs.get(scopeKey(this.scope)));
+    const labels = new Map<string, FlairPaint | null>(this.flairs.get(scopeKey(this.scope)));
     if (active && !labels.has(active)) labels.set(active, null);
     const choices = [...labels.keys()].sort((a, b) => a.localeCompare(b));
     const render = () => {
@@ -343,7 +347,13 @@ export const filterStateMethods = {
       const wanted = fold(term);
       clear.hidden = !term;
       list.replaceChildren();
-      const add = (label, selected, icon, value, onSelect) => {
+      const add = (
+        label: string,
+        selected: boolean,
+        icon: string | false,
+        value: string,
+        onSelect: () => void
+      ) => {
         const row = env.filters.menuOption(ctx, {
           label,
           icon,
@@ -375,7 +385,7 @@ export const filterStateMethods = {
         if (wanted && !fold(label).includes(wanted)) continue;
         const paint = labels.get(label);
         const row = add(label, label === active, paint ? false : 'tag', label, () => onChoose(label));
-        if (paint) row.querySelector('.rt-menu-caption').replaceChildren(flairPill(label, paint));
+        if (paint) row.querySelector('.rt-menu-caption')!.replaceChildren(flairPill(label, paint));
       }
       if (term && !choices.some((label) => fold(label) === wanted)) {
         add('Use “' + term + '”', false, 'search', 'custom', () => onChoose(term));

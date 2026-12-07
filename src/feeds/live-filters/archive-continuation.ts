@@ -1,13 +1,21 @@
 import type { Controller } from './controller';
+import type { CaughtError, LiveGlobals, LiveGlobals as G } from './types';
 import { archiveNodeKey, archivePostKey, formatDay, matchesArchivePost } from '../feed-card-facts';
 import { make, spinnerIcon } from './helpers';
 import { fold } from '../feed-routes';
 import { env } from './env';
 
 export const archiveContinuationMethods = {
-  syncFeedEnd(this: Controller, pager, filterCount, matching, evaluatedPosts, checkedCount): any {
+  syncFeedEnd(
+    this: Controller,
+    pager: Element | null | undefined,
+    filterCount: boolean,
+    matching: number,
+    evaluatedPosts: number,
+    checkedCount: number
+  ): boolean {
     if (!this.feed) return false;
-    const source = this.url.pathname + '\n' + (this.feed.getAttribute('reload-url') || '');
+    const source = this.url!.pathname + '\n' + (this.feed.getAttribute('reload-url') || '');
     if (this.feedPagination?.source !== source)
       this.feedPagination = { source, pager: null, seenIds: new Set(), oldestSec: Infinity, newestSec: 0 };
     if (pager) this.feedPagination.pager = pager;
@@ -27,7 +35,7 @@ export const archiveContinuationMethods = {
     const alternatives = (this.feedSorts?.sorting?.choices || []).filter(
       (choice) => !choice.selected && ['new', 'top'].includes(choice.key)
     );
-    const oldestSec = Number.isFinite(this.feedPagination?.oldestSec) ? this.feedPagination.oldestSec : null;
+    const oldestSec = Number.isFinite(this.feedPagination?.oldestSec) ? this.feedPagination!.oldestSec : null;
     const newSort = this.isNewSort();
     const title = matching ? 'Reddit stopped loading older posts' : 'No matching posts in what Reddit loaded';
     const coveragePrefix =
@@ -49,7 +57,7 @@ export const archiveContinuationMethods = {
     const canArchive =
       this.scope?.surface === 'subreddit' &&
       this.archiveEnabled &&
-      Boolean(globalThis.RTArchiveQuery?.search);
+      Boolean((globalThis as LiveGlobals).RTArchiveQuery?.search);
     const showArchiveBtn = canArchive && !this.archiveCont;
     const showSearchBtn = this.scope?.surface === 'subreddit' || Boolean(this.scope?.owner);
     const showArchiveHint = this.scope?.surface === 'subreddit' && !this.archiveEnabled;
@@ -75,7 +83,7 @@ export const archiveContinuationMethods = {
     const head = make('div', 'rt-community-state-head');
     const badge = make('span', 'rt-community-state-icon');
     badge.setAttribute('aria-hidden', 'true');
-    badge.append(env.filters.svgIcon('archive', 20) || env.filters.svgIcon('filter', 20));
+    badge.append(env.filters.svgIcon('archive', 20) || env.filters.svgIcon('filter', 20)!);
     const label = make('span', 'rt-community-state-title', title);
     label.setAttribute('role', 'status');
     head.append(badge, label);
@@ -89,7 +97,7 @@ export const archiveContinuationMethods = {
       );
       archiveBtn.type = 'button';
       archiveBtn.dataset.rtCommunityArchive = '';
-      archiveBtn.prepend(env.filters.svgIcon('archive', 16));
+      archiveBtn.prepend(env.filters.svgIcon('archive', 16)!);
       archiveBtn.addEventListener('click', () => this.startArchiveContinuation());
       actions.append(archiveBtn);
     }
@@ -97,12 +105,12 @@ export const archiveContinuationMethods = {
       const searchBtn = make(
         'button',
         'rt-community-action',
-        this.scope.owner ? 'Search this feed' : 'Search r/' + this.scope.name
+        this.scope!.owner ? 'Search this feed' : 'Search r/' + this.scope!.name
       );
       searchBtn.type = 'button';
       searchBtn.dataset.rtCommunitySearchOlder = '';
       searchBtn.title = 'Open Reddit search to reach older posts and filter by date';
-      searchBtn.prepend(env.filters.svgIcon('search', 16));
+      searchBtn.prepend(env.filters.svgIcon('search', 16)!);
       searchBtn.addEventListener('click', () => this.go(this.olderSearchUrl()));
       actions.append(searchBtn);
     }
@@ -127,7 +135,7 @@ export const archiveContinuationMethods = {
     return true;
   },
 
-  clearArchiveContinuation(this: Controller): any {
+  clearArchiveContinuation(this: Controller): void {
     const state = this.archiveCont;
     if (!state) return;
     state.controller.abort();
@@ -137,11 +145,11 @@ export const archiveContinuationMethods = {
     this.archiveCont = null;
   },
 
-  startArchiveContinuation(this: Controller): any {
+  startArchiveContinuation(this: Controller): void {
     if (
       this.scope?.surface !== 'subreddit' ||
       !this.archiveEnabled ||
-      !globalThis.RTArchiveQuery?.search ||
+      !(globalThis as LiveGlobals).RTArchiveQuery?.search ||
       this.archiveCont
     )
       return;
@@ -154,7 +162,7 @@ export const archiveContinuationMethods = {
       const key = archiveNodeKey(entry?.card);
       if (key && seen.size < 5000) seen.add(key);
     }
-    const oldestSec = Number.isFinite(this.feedPagination?.oldestSec) ? this.feedPagination.oldestSec : null;
+    const oldestSec = Number.isFinite(this.feedPagination?.oldestSec) ? this.feedPagination!.oldestSec : null;
     const chronological = this.isNewSort() && oldestSec != null;
     const before = chronological ? oldestSec + 1 : undefined;
     const boundDay = chronological ? formatDay(oldestSec) : '';
@@ -164,7 +172,7 @@ export const archiveContinuationMethods = {
     const head = make('div', 'rt-community-archive-head');
     const titleRow = make('div', 'rt-community-archive-title');
     titleRow.append(
-      env.filters.svgIcon('archive', 16),
+      env.filters.svgIcon('archive', 16)!,
       make(
         'span',
         '',
@@ -210,7 +218,7 @@ export const archiveContinuationMethods = {
     this.loadMoreArchive();
   },
 
-  async loadMoreArchive(this: Controller): Promise<any> {
+  async loadMoreArchive(this: Controller): Promise<void> {
     const state = this.archiveCont;
     if (!state || state.loading || !state.hasMore || state.stalled) return;
     state.loading = true;
@@ -221,7 +229,7 @@ export const archiveContinuationMethods = {
     const nsfw = Boolean(state.nsfw);
     let added = 0;
     try {
-      for await (const page of globalThis.RTArchiveQuery.search({
+      for await (const page of (globalThis as LiveGlobals).RTArchiveQuery!.search({
         kind: 'post',
         subreddit: state.subreddit,
         sort: 'desc',
@@ -250,9 +258,14 @@ export const archiveContinuationMethods = {
         if (added >= 15 || !state.hasMore) break;
       }
     } catch (error) {
-      if (error?.name === 'AbortError' || this.archiveCont !== state || state.controller.signal.aborted)
+      if (
+        (error as CaughtError | undefined)?.name === 'AbortError' ||
+        this.archiveCont !== state ||
+        state.controller.signal.aborted
+      )
         return;
-      state.error = { message: error?.message || 'Arctic Shift is unavailable.', code: error?.code };
+      // biome-ignore format: keep single-line JS output identical to 6d3636e
+      state.error = { message: (error as CaughtError)?.message || 'Arctic Shift is unavailable.', code: (error as CaughtError)?.code };
     } finally {
       if (this.archiveCont === state) {
         state.loading = false;
@@ -261,12 +274,12 @@ export const archiveContinuationMethods = {
     }
   },
 
-  renderArchiveContinuation(this: Controller): any {
+  renderArchiveContinuation(this: Controller): void {
     const state = this.archiveCont;
     if (!state) return;
     const viewType = this.currentViewType();
     state.list.dataset.rtViewType = viewType;
-    state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(state.list, state.cards);
+    state.cardWindow ||= (globalThis as G).RTArchiveView?.createScrollWindow?.(state.list, state.cards);
     for (const item of state.items.slice(state.cards.size)) {
       const key = archivePostKey(item);
       if (!key || state.cards.has(key)) continue;

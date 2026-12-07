@@ -1,4 +1,5 @@
 import type { Controller } from './controller';
+import type { LiveGlobals } from './types';
 import { cardCommunity, filterFacts, postFactAttributes } from '../feed-card-facts';
 import { watchDocumentChildren } from '../../core/document-observer';
 import {
@@ -24,7 +25,7 @@ import { fold, route } from '../feed-routes';
 import { env } from './env';
 
 export const parkingMethods = {
-  watchFeedFacts(this: Controller, feed): any {
+  watchFeedFacts(this: Controller, feed: Element | null): void {
     if (feed === this.factFeed) return;
     this.factObserver.disconnect();
     this.factFeed = feed;
@@ -37,7 +38,7 @@ export const parkingMethods = {
       });
   },
 
-  observePage(this: Controller, active): any {
+  observePage(this: Controller, active: boolean): void {
     if (active) {
       this.stopPageObservation ||= watchDocumentChildren(this.onPageMutations);
       if (!this.rootObserver && document.documentElement) {
@@ -55,7 +56,7 @@ export const parkingMethods = {
     }
   },
 
-  onMutations(this: Controller, records): any {
+  onMutations(this: Controller, records: MutationRecord[]): void {
     if ((!this.enabled && !this.waitingForSettings) || (!this.scope && !route())) return;
     this.notePageArrival(records);
     if (
@@ -68,8 +69,8 @@ export const parkingMethods = {
       return;
     }
     const feed = this.feed,
-      roots = new Set<any>(),
-      removed = new Set<any>();
+      roots = new Set<Element>(),
+      removed = new Set<Element>();
     let relevant = false,
       urgent = false;
     let local = Boolean(
@@ -84,11 +85,13 @@ export const parkingMethods = {
         this.filtering()
     );
     for (const record of records) {
-      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      const target = (
+        record.target.nodeType === 1 ? record.target : record.target.parentElement
+      ) as Element | null;
       if (
         !target ||
         this.isParkingMutation(record) ||
-        globalThis.RTPostMenuDOM?.isMenuMutation(record) ||
+        (globalThis as LiveGlobals).RTPostMenuDOM?.isMenuMutation(record) ||
         target.closest('[data-rt-ui]')
       )
         continue;
@@ -101,14 +104,14 @@ export const parkingMethods = {
           this.links.get(target)?.applied === target.getAttribute('href')
         )
           continue;
-        if (['src', 'data-src'].includes(record.attributeName) && !target.matches('iframe')) continue;
+        if (['src', 'data-src'].includes(record.attributeName!) && !target.matches('iframe')) continue;
         if (!card || !feed?.contains(unit)) continue;
         relevant = true;
-        if (local) roots.add(unit);
+        if (local) roots.add(unit!);
         continue;
       }
 
-      const changed = [...record.addedNodes, ...record.removedNodes].filter(
+      const changed = ([...record.addedNodes, ...record.removedNodes] as Element[]).filter(
         (node) => node.nodeType === 1 && (!node.matches('[data-rt-ui]') || isArchiveNode(node))
       );
       const textFact = target.closest('[slot="post-flair"]');
@@ -125,18 +128,18 @@ export const parkingMethods = {
       if (!inCard) urgent = true;
       if (!local) continue;
 
-      if (!feed.contains(target)) {
+      if (!feed!.contains(target)) {
         local = false;
         continue;
       }
       if (unit) roots.add(unit);
       else if (target === feed || target.matches(feedBatches)) {
-        for (const node of record.addedNodes) {
+        for (const node of record.addedNodes as NodeListOf<Element>) {
           if (node.nodeType !== 1 || node.matches('[data-rt-ui]')) continue;
           roots.add(node);
           if (node.matches('hr') && node.previousElementSibling) roots.add(node.previousElementSibling);
         }
-        const sibling = record.nextSibling;
+        const sibling = record.nextSibling as Element | null;
         const separator = sibling?.nodeType === 1 ? sibling : sibling?.nextElementSibling;
         if (separator?.tagName === 'HR') {
           roots.add(separator);
@@ -145,7 +148,7 @@ export const parkingMethods = {
       } else if (!target.matches(feedPagerSelector)) {
         local = false;
       }
-      for (const node of record.removedNodes) {
+      for (const node of record.removedNodes as NodeListOf<Element>) {
         if (node.nodeType === 1 && !node.matches('[data-rt-ui]')) removed.add(node);
       }
     }
@@ -156,7 +159,7 @@ export const parkingMethods = {
     }
 
     for (const root of roots) {
-      if (!feed.contains(root)) {
+      if (!feed!.contains(root)) {
         roots.delete(root);
         continue;
       }
@@ -167,8 +170,8 @@ export const parkingMethods = {
         }
       }
     }
-    for (const link of scopedElements(feed, 'a', removed)) {
-      if (!feed.contains(link)) this.restoreLink(link);
+    for (const link of scopedElements(feed!, 'a', removed)) {
+      if (!feed!.contains(link)) this.restoreLink(link);
     }
     this.collectFlairs(roots);
     this.filterResults(roots, removed);
@@ -176,7 +179,7 @@ export const parkingMethods = {
     this.updateLinks(roots);
   },
 
-  schedule(this: Controller, urgent = true): any {
+  schedule(this: Controller, urgent = true): void {
     if (this.dead) return;
     // A frame-deferred pass is promoted when something urgent arrives meanwhile.
     if (this.queued && !(urgent && this.queuedFrame)) return;
@@ -188,7 +191,11 @@ export const parkingMethods = {
     // Feed and route changes run in this microtask, before the frame (docs/feed-controls-ux-plan.md, F1-F3). Churn
     // inside cards that are already there (players, hover cards) waits for the next frame: it changes nothing a pass
     // decides, and each pass reads every card in the feed. A hidden tab runs no frames.
-    if (!urgent && globalThis.requestAnimationFrame && document.visibilityState !== 'hidden') {
+    if (
+      !urgent &&
+      (globalThis.requestAnimationFrame as typeof requestAnimationFrame | undefined) &&
+      document.visibilityState !== 'hidden'
+    ) {
       this.queuedFrame = true;
       requestAnimationFrame(() => {
         if (this.queuedFrame) {
@@ -202,7 +209,7 @@ export const parkingMethods = {
     }
   },
 
-  clearHidden(this: Controller): any {
+  clearHidden(this: Controller): void {
     this.restoreParked();
     for (const node of this.hidden) node.removeAttribute(hidden);
     this.hidden.clear();
@@ -210,7 +217,7 @@ export const parkingMethods = {
     this.flushReveal();
   },
 
-  reveal(this: Controller, nodes): any {
+  reveal(this: Controller, nodes: Iterable<Element>): void {
     const queue = (this.revealQueue || []).filter((node) => !this.hidden.has(node));
     queue.push(...nodes);
     this.revealQueue = null;
@@ -250,19 +257,19 @@ export const parkingMethods = {
     this.revealFrame = nextFrame(step);
   },
 
-  flushReveal(this: Controller): any {
+  flushReveal(this: Controller): void {
     if (this.revealFrame) cancelFrame(this.revealFrame);
     this.revealFrame = 0;
     for (const node of this.revealQueue || []) if (!this.hidden.has(node)) node.removeAttribute(hidden);
     this.revealQueue = null;
   },
 
-  isParkingMutation(this: Controller, { addedNodes, removedNodes }): any {
+  isParkingMutation(this: Controller, { addedNodes, removedNodes }: MutationRecord): boolean {
     if (addedNodes.length !== 1 || removedNodes.length !== 1) return false;
     return this.parkMarkers.has(addedNodes[0]) || this.parkMarkers.has(removedNodes[0]);
   },
 
-  clearFeedReload(this: Controller): any {
+  clearFeedReload(this: Controller): void {
     const state = this.feedReload;
     if (!state) return;
     clearTimeout(state.checkTimer);
@@ -271,11 +278,11 @@ export const parkingMethods = {
     this.feedReload = null;
   },
 
-  hardReloadFeed(this: Controller): any {
+  hardReloadFeed(this: Controller): void {
     location.reload();
   },
 
-  reloadFeed(this: Controller, nextParkKey = ''): any {
+  reloadFeed(this: Controller, nextParkKey = ''): void {
     this.clearFeedReload();
     this.flushReveal();
     this.parked.clear();
@@ -321,7 +328,7 @@ export const parkingMethods = {
     }, 15000);
   },
 
-  restoreParked(this: Controller): any {
+  restoreParked(this: Controller): void {
     this.releasedCount = 0;
     this.releasedCommunities.clear();
     for (const [unit, { card, marker }] of this.parked) {
@@ -334,7 +341,7 @@ export const parkingMethods = {
     this.parkKey = '';
   },
 
-  rememberReleasedCommunity(this: Controller, card): any {
+  rememberReleasedCommunity(this: Controller, card: Element | null | undefined): void {
     if (!card) return;
     const name = cardCommunity(card);
     if (!/^(?:u_)?[a-z0-9_-]{2,21}$/i.test(name)) return;
@@ -343,10 +350,10 @@ export const parkingMethods = {
     entry.count++;
     this.releasedCommunities.set(key, entry);
     if (this.releasedCommunities.size > maxReleasedCommunities)
-      this.releasedCommunities.delete(this.releasedCommunities.keys().next().value);
+      this.releasedCommunities.delete(this.releasedCommunities.keys().next().value!);
   },
 
-  releaseParkedUnit(this: Controller, unit, card): any {
+  releaseParkedUnit(this: Controller, unit: Element, card: Element | undefined): void {
     this.rememberReleasedCommunity(card);
     unit.setAttribute(releasedAttr, '');
     const tally = this.feedTally.get(unit);
@@ -356,7 +363,7 @@ export const parkingMethods = {
     }
   },
 
-  parkHiddenCards(this: Controller, candidates): any {
+  parkHiddenCards(this: Controller, candidates: Array<[Element, Element]>): void {
     const total = this.parkedCount + candidates.length;
     if (!this.parkedCount && !this.releasedCount && total < parkAfter) return;
     const releaseAll = this.releasedCount > 0 || total > parkLimit;
@@ -385,14 +392,14 @@ export const parkingMethods = {
     this.parkedCount = 0;
   },
 
-  restoreLink(this: Controller, link): any {
+  restoreLink(this: Controller, link: Element): void {
     const entry = this.links.get(link);
     if (!entry) return;
     if (link.getAttribute('href') === entry.applied) link.setAttribute('href', entry.original);
     this.links.delete(link);
   },
 
-  restoreLinks(this: Controller): any {
+  restoreLinks(this: Controller): void {
     for (const link of this.links.keys()) this.restoreLink(link);
   }
 };
