@@ -1,266 +1,317 @@
-# Chat Behavioral, Transitional & Scrolling Audit Plan (2026-12-03)
+# Chat Behavioral, Transitional & Scrolling Audit
 
-- **Status:** `draft` (Phase 1 discovery complete — awaiting implementation approval)
-- **Progress:** `0 / 38` items complete
-- **Branch:** `main` (baseline `18448e5`)
-- **Last Updated:** `2026-12-06`
-- **Related Specs:** `docs/specs/chat-history-search-spec.md`, `docs/specs/chat-scroll-spec.md`, `docs/specs/chat-startup-spec.md`, `docs/specs/date-picker-mobile-spec.md`, `docs/specs/filter-pills-spec.md`
-
-> **Scope:** Full read-only behavioral, transitional, scrolling, message-opening, and lifecycle audit across Reddit Chat (full-screen, floating drawer, minimized, and mobile/phone layouts), covering `unified-search.js`, `unified-search-styles.js`, `content.js`, `adapter.js`, `page-bridge.js`, `date-picker.js`, `chat-filter-rail.js`, `smooth-scroll.js`, `message-store.js`, `message-accounts.js`, `message-cache-client.js`, `history-store.js`, `search-core.js`, `directory-store.js`, `cache-broker.js`, `account-broker.js`, `chat-ownership.js`, `chat-startup.js`, `chat-cache-read.js`, `native-identities.js`, and `native-labels.js`.  
-> **Companion Plans:** [Performance & Memory Audit Plan (2026-12-03)](performance-audit-plan-2026-12-03.md) (`P01`–`P71`; chat performance items live in `W2`: `P15`–`P25`) · [Shreddit First-Party Endpoint Fallback & Parity Plan (2026-12-03)](../archive/shreddit-endpoint-fallback-plan-2026-12-03.md) (`S01`–`S11`).
+- **Status:** `draft`
+- **Progress:** `4 / 39` items complete
+- **Branch:** `main`
+- **Last Updated:** `2026-12-08`
+- **Related Specs:** `docs/specs/chat-history-search-spec.md`, `docs/specs/chat-scroll-spec.md`, `docs/specs/chat-startup-spec.md`, `docs/specs/date-picker-mobile-spec.md`, `docs/specs/filter-pills-spec.md`, `docs/guides/interaction-lifecycle-contract.md`
 
 ---
 
-## Executive Summary
+## Goal
 
-Across Reddit Chat's UI, search, navigation, storage, and lifecycle layers, **38 distinct behavioral, transitional, and scrolling defects** were discovered (**7 CRITICAL**, **23 HIGH**, **8 MEDIUM**):
+Fix the behavioral, transitional, scrolling, message-jump, popover/focus and multi-account lifecycle defects that the 2026-12-03 read-only audit found across Reddit Chat (full-screen, floating drawer, minimized and phone layouts). The audit listed 38 defects (7 CRITICAL, 23 HIGH, 8 MEDIUM). Every item was re-verified against the strict TypeScript sources in `src/chat/` on 2026-12-08 (HEAD `ef9ee9b`): several were fixed by later work, and many narrowed.
 
-| Area | Severity Breakdown | Headline Failures |
-|---|---|---|
-| **Scroll Isolation, Virtualizer & Date Picker** (`C01`–`C06`) | 1 CRITICAL, 4 HIGH, 1 MEDIUM | `UnifiedSearch.suspend()` forgets `scrollFrame = 0`, **permanently freezing virtual scrolling & load-more** after minimizing/mobile-open; filter popovers, operator suggestions, `+N` rail popovers & DatePicker **scroll-chain into the chat room / host Reddit feed**; `nearestScroller()` escapes `rs-room` & `scrollIntoView` shifts outer shells/host feed; `DatePicker` kills touch inertia with mid-scroll `replaceChildren()` and grows unboundedly to 2005 (~7,800 buttons) |
-| **Opening Rooms, Message Jumps, History & Backfill** (`C07`–`C19`) | 3 CRITICAL, 7 HIGH, 3 MEDIUM | `prepareNavigation()` cached-room path is **dead code** (breaks inactive groups/modmail, `reddit_titled_direct` DMs & cold `fetchRoomEvent` jumps); `data-rcs-room-id` is **never stamped on `rs-room` when the account has zero deleted contacts** (breaks message highlight/reveal & room scoping); migrated v1 (`legacyComplete`) rooms **wipe older saved messages** while claiming complete; premature `revealMessage()` runs before Lit renders shadow DOM (`height === 0`); global completeness ignores unsearched rooms; deleted messages linger as ghost results; 403 chat requests stay permanently excluded even after acceptance |
-| **Search UI, Filter Rail, Popovers, Focus & Keys** (`C20`–`C25`) | 1 CRITICAL, 4 HIGH, 1 MEDIUM | Room Search `+N` chip **throws uncaught `TypeError` on `ShadowRoot.getBoundingClientRect()`** leaving an unclosable stuck popover; `RCSFilterRail.close()` is never called anywhere (leaks popovers, sheets & `ResizeObserver`); `Escape` dismisses all of global search instead of closing open pickers/popovers; `/` shortcut **steals focus out of Reddit's message composer**; `blockOutsideMenuActivation` blocks `<input>` focus and forces double-clicks on toolbar toggles |
-| **Startup, Transitions, Identities, Accounts & Opt-Out** (`C26`–`C38`) | 2 CRITICAL, 8 HIGH, 3 MEDIUM | In-place account switch **bleeds old account data, drops live updates & loops wiping search queries**; multi-tab account switch **`emptyCache()` race wipes the new account's fresh cache**; `native-identities.js` assigns the **wrong user's username/avatar to deleted members** on invite/kick/ban events; `adapter.chatRoots()` rAF cache breaks startup capture & freezes at `[]` in background tabs; late `<header>` hydration permanently drops the in-room search button; room search leaks filters across rooms; opting out (`chatSearch: false`) fails to stop `native-identities.js` or `page-bridge.js` hover-card fetches |
+## Non-Goals
 
----
-
-## Phase 2 Execution Strategy & Workstreams
-
-All **38 items** are grouped into **4 logical workstreams** and **3 rollout waves**. Because several chat files (`unified-search.js`, `content.js`, `page-bridge.js`, `adapter.js`, `message-store.js`) are touched by multiple workstreams (and overlap `W2` of [performance-audit-plan-2026-12-03.md](performance-audit-plan-2026-12-03.md)), coordinate commits by wave or assign file-level ownership cleanly before launching parallel Phase 2 workers:
-
-- **Wave 1 (7 CRITICAL — hard breakages & data/state corruption):** Unfreeze virtual scroll on resume (`C01`), fix room-open / `fetchRoomEvent` dead path (`C07`), stamp `data-rcs-room-id` unconditionally (`C08`), preserve v1 migrated history (`C09`), fix Room Search `+N` crash (`C20`), fix in-place account-switch bleed/wipe loop (`C26`), and fix multi-tab `emptyCache()` race (`C27`).
-- **Wave 2 (23 HIGH — scroll isolation, jump reliability, completeness honesty, ergonomics & transitions):** Isolate popover/picker/sidebar scrolling (`C02`–`C05`), make message reveal/cancellation/backfill/completeness rock-solid (`C10`–`C16`), fix filter rail teardown + `Escape`/`/`/outside-click ergonomics (`C21`–`C24`), and harden startup, late headers, room filter resets, deleted-user identity attribution, & opt-out cleanup (`C28`–`C35`).
-- **Wave 3 (8 MEDIUM — polish & edge cases):** `smooth-scroll.js` resize/destroy (`C06`), edit-forgery/redaction & cache-client microtask/read failures (`C17`–`C19`), Search Tips & recent-search keyboard focus (`C25`), and secondary native-label / suspended-drawer / startup-race polish (`C36`–`C38`).
-
-| Workstream | Primary Focus | Primary Files | Items |
-|---|---|---|---|
-| **CW1: Scroll Isolation, Virtualizer & Date Picker** | Left-list vs. room scroll isolation, virtual scroll resume, DatePicker mobile/desktop | `unified-search.js`, `unified-search-styles.js`, `adapter.js`, `content.js`, `date-picker.js`, `smooth-scroll.js` | `C01`–`C06` (6) |
-| **CW2: Room Open, Message Jump, History & Backfill** | Consistent room opening, reliable jump/highlight, truthful completeness & backfill | `page-bridge.js`, `native-identities.js`, `native-labels.js`, `adapter.js`, `content.js`, `unified-search.js`, `message-store.js`, `search-core.js`, `history-store.js`, `message-cache-client.js`, `directory-store.js`, `cache-broker.js` | `C07`–`C19` (13) |
-| **CW3: Search UI, Filter Rail, Popovers & Input** | `+N` chip crash/teardown, Escape layering, `/` composer guard, click/focus ergonomics | `chat-filter-rail.js`, `unified-search.js`, `content.js` | `C20`–`C25` (6) |
-| **CW4: Startup, Transitions, Accounts & Opt-Out** | Account switching, multi-tab cache safety, startup shimmer, identity accuracy, clean disable | `directory-store.js`, `account-broker.js`, `chat-ownership.js`, `message-accounts.js`, `page-bridge.js`, `adapter.js`, `chat-startup.js`, `chat-cache-read.js`, `content.js`, `unified-search.js`, `native-identities.js`, `native-labels.js` | `C26`–`C38` (13) |
+- Chat performance work (idle storms, render cost, IndexedDB batching): items `P15`–`P25` in [performance-audit-plan-2026-12-03.md](performance-audit-plan-2026-12-03.md).
+- New features, or visual redesign of the search UI.
+- Follow-ups found while fixing: log them in `docs/TODO.md` instead of growing this plan.
 
 ---
 
-## CW1: Scroll Isolation, Virtualizer & Date Picker (`C01`–`C06`)
+## Progress Sync Rule
 
-- [ ] **C01 `[CRITICAL]` — `UnifiedSearch.suspend()` permanently freezes virtual scrolling & infinite load-more after resume**
-  - **Files:** `extension/unified-search.js:100,112`
-  - **Failure mode:** `suspend()` calls `cancelAnimationFrame(this.scrollFrame)` without resetting `this.scrollFrame = 0` (unlike `this.mediaFrame = 0` right beside it). If a scroll animation frame is pending when the sidebar hides or detaches (e.g., tapping a search result on phone or minimizing floating chat right after scrolling), `this.scrollFrame` stays truthy forever; after `resume()`, every subsequent `scroll` event hits `if (this.scrollFrame) return;`, leaving blank virtualized whitespace and dead infinite scroll.
-  - **Fix:** Reset `this.scrollFrame = 0` in `suspend()` (and `destroy()`), and schedule an immediate viewport sync (`syncVirtualViewport()` / `checkScrollLoad()`) on `resume()` when results are visible.
-
-- [ ] **C02 `[HIGH]` — Missing `overscroll-behavior: contain` and leaky horizontal wheel handler let filter menus, operator suggestions, `+N` rail popovers & DatePicker scroll-chain into the chat room / host Reddit page**
-  - **Files:** `extension/unified-search-styles.js:140,158,287,488`, `extension/date-picker.js:44,77-81,372,424,434`
-  - **Failure mode:** `.menu-popover`, `.operator-suggestions`, `.rcs-rail-list`, `.date-sheet .date-sheet-choices`, and landscape `.calendar-presets` (which only inherits `overscroll-behavior-x`) lack `overscroll-behavior: contain`. Reaching the top/bottom of any extension list/popover chains wheel/touch scroll into the active chat room timeline or host Reddit feed behind floating chat. Additionally, desktop `.calendar-presets` `wheel` handler (`date-picker.js:77-81`) only calls `preventDefault()` when `scrollLeft` changes, so vertical wheeling at either horizontal boundary leaks through.
-  - **Fix:** Add `overscroll-behavior: contain` to `.menu-popover`, `.operator-suggestions`, `.rcs-rail-list`, `.date-sheet .date-sheet-choices`, `.calendar-presets` (both axes), and verify `.results`/left-list host wrappers contain overscroll across full-screen, floating, and phone layouts. Update `.calendar-presets` wheel handling to consume vertical wheel events over the preset strip even at scroll boundaries (without breaking page zoom/Ctrl-wheel).
-
-- [ ] **C03 `[HIGH]` — `nearestScroller()` escapes `rs-room`, `scrollIntoView` leaks into ancestor shells/host feed, & `nativeScroll` misses shadow-DOM inner scrollers**
-  - **Files:** `extension/adapter.js:295,303-321`, `extension/unified-search.js:718`, `extension/content.js:863-866`
-  - **Failure mode:**
-    1. `nearestScroller()` (`adapter.js:303-310`) records `room` (`selectors.room`) but does **not** stop walking ancestors past `rs-room`; in short rooms with no overflow it can pick an outer shell scroller, and when `null`, `revealMessage()` (`adapter.js:321`) falls back to `element.scrollIntoView({ block: 'center', behavior: 'instant' })`, scrolling outer chat shells or the host Reddit page behind floating chat.
-    2. Room Search `from:` sender picker arrow navigation (`unified-search.js:718`) calls `scrollIntoView({ block: 'nearest' })`, shifting ancestor shells/host feed behind floating chat.
-    3. `nativeScroll` (`content.js:863-866`) checks `!event.target.matches?.(A.selectors.scroller)`, missing inner shadow-DOM scroll `<div>`s inside `rs-virtual-scroll` / `rs-virtual-scroll-dynamic` (`adapter.js:295`), defeating scroll deferral during timeline scrolling.
-  - **Fix:** Bound `nearestScroller()` strictly inside `rs-room` (returning `null` rather than escaping to outer shells), and never fall back to `scrollIntoView()` when no room scroller exists (or only scroll inside the bounded room scroller). Replace `scrollIntoView()` in the `from:` picker with direct `list.scrollTop` math (`offsetTop` / `clientHeight`). Check `event.composedPath()` against `A.selectors.scroller` in `nativeScroll`.
-
-- [ ] **C04 `[HIGH]` — Stale `returnViewport` teleports sidebar scroll on later suspend→resume; `wheel` handler skips backfill watermark advance when `hasMore && hasUncertifiedHidden`**
-  - **Files:** `extension/unified-search.js:100-101,112,322-323,677,690`
-  - **Failure mode:** Clicking a search result on desktop or side-by-side floating chat records `this.returnViewport`, which is never cleared when the user subsequently scrolls the sidebar; a later minimize/restore or narrow resize teleports scroll back to that old click position. Separately, the `wheel` listener (`:101`) omits `!hasUncertifiedHidden` (unlike `checkScrollLoad` at `:322-323`), so wheeling at the bottom fetches hidden DB rows instead of advancing backfill via `maybeLoadOlderOnScroll()`.
-  - **Fix:** Clear `this.returnViewport = null` on user-initiated scroll (or only capture it when the sidebar is actually about to suspend/hide for a single-pane jump). Align the `wheel` bottom-pull guard with `checkScrollLoad()`'s `!hasUncertifiedHidden` check.
-
-- [ ] **C05 `[HIGH]` — `DatePicker` fails to adapt desktop↔mobile-sheet on resize/rotate, kills touch inertia & grows unboundedly (to 2005 / ~7,800 buttons) via mid-scroll `replaceChildren()`, scrolls keyboard nav off-screen, & creates 7+ tab stops**
-  - **Files:** `extension/date-picker.js:110,141,167,239,288-327`
-  - **Failure mode:** `sheetLayout()` is only checked in `show()`, never in `place()`, so rotating a tablet/phone or resizing a floating drawer leaves the wrong presentation mode open. In mobile sheet mode, scrolling within 160px of top/bottom calls `render()` -> `root.replaceChildren()`, killing touch momentum and allowing unbounded month growth back to 2005 (~258 months / ~7,800 day buttons). Keyboard cross-month `dayKey()` navigation doesn't set `sheetJump = true` while `focusDay()` uses `preventScroll: true`, letting focus move off-screen. `calendar()` sets `tabindex="0"` on one day in *every* rendered month (7+ tab stops).
-  - **Fix:** Re-evaluate `sheetLayout()` in `place()` (preserving selection/focus on mode switch); append/prepend months incrementally with a sliding window cap (instead of full `replaceChildren()`) so touch inertia and DOM count stay bounded; scroll the newly focused day into view inside the sheet scroller on `dayKey()` cross-month navigation; enforce roving `tabindex="0"` on only a single active day across the entire picker.
-
-- [ ] **C06 `[MEDIUM]` — `smooth-scroll.js` keeps stale `contain-intrinsic-size` across viewport resizes (upward scroll jumps) & `destroy()` leaks active rAF**
-  - **Files:** `extension/smooth-scroll.js:79-87,94`
-  - **Failure mode:** Cached `contain-intrinsic-size` estimates aren't invalidated when viewport/container width changes (e.g., resizing floating chat or rotating mobile), causing upward scroll jumps as wrapped messages re-enter the viewport. `destroy()` does not call `cancelAnimationFrame(this.frame)` / reset `this.frame = 0`.
-  - **Fix:** Invalidate/re-measure cached intrinsic heights on container width changes (via debounced `ResizeObserver`) and cancel `this.frame` in `destroy()`.
+- Every commit that finishes a plan item **must** flip `- [ ]` → `- [x]` and update `Progress: X / Y` in the same commit (`npm run check` enforces exact parity between `Progress: X / Y` and the checkboxes below).
+- Keep stable IDs (`C01`, `C02`, …) so commits, PRs, and specs can cite them unambiguously.
+- When `X == Y`, update `Status` to `completed`, move this file from `docs/plans/active/` to `docs/plans/archive/`, and remove its row from `docs/plans/README.md`.
 
 ---
 
-## CW2: Opening Rooms, Message Jumps, History & Backfill Consistency (`C07`–`C19`)
+## Where It Stands (2026-12-08)
 
-- [ ] **C07 `[CRITICAL]` — `prepareNavigation()` cached-room path is dead code — breaks inactive group/modmail opens, `reddit_titled_direct` DMs, and cold-room `fetchRoomEvent` jumps**
-  - **Files:** `extension/page-bridge.js:1154-1160,1173,1236-1247,1971-1986`
-  - **Failure mode:** `conversations()` strips `metadata.chunk` and `metadata.timeline` before saving to `knownRoomStates`, so `if (cached?.chunk && ctx.client.storeInactiveRoom)` at `:1240` is dead code. Consequently: (1) inactive group, modmail, and hidden rooms return early at `:1241` and skip `fetchRoomEvent` at `:1973`, navigating against an unloaded room; (2) inactive `reddit_titled_direct` DMs pass hardcoded `type: 'direct'` at `:1243`, throwing `"This conversation is no longer available to your account."`; (3) cold saved-message jumps and deleted-user DMs with empty `participantIds` skip both `storeInactiveRoom` and `fetchRoomEvent`.
-  - **Fix:** Retain or fetch the minimal room-state metadata needed for `storeInactiveRoom` (or fetch room state on demand when `room` is absent from the Matrix client), preserve the real room channel type (`reddit_titled_direct`, group, modmail, direct) instead of hardcoding `'direct'`, and always run `fetchRoomEvent` for message-jump targets once the room is registered (including cold/deleted-user rooms).
+- **Done:** C01, C03, C19 and C23 were fixed by later work.
+- **Already handled since the audit:** the startup hold no longer re-arms (`used` latch in `src/chat/chat-startup.ts`); `RCSFilterRail.release()` is wired in; `releaseSavedRoom` releases the departing room; `restoreScope` clears `aria-description`; the `fasterChatSync` poll window is gone. The items that contained these keep only what remains (*Done* / *Problem* pairs).
+- **Remaining:** 34 items (4 CRITICAL, 12 HIGH, 18 MEDIUM after re-grading where partial fixes cut the impact), plus the verification gate (`C39`).
+- **Not confirmable without a live browser:** C34 (needs one live capture of an invite, kick or ban event) and the real-Chrome halves of C20 and C24. Each item says so.
+- Items name functions and `src/` paths, not line numbers.
 
-- [ ] **C08 `[CRITICAL]` — `data-rcs-room-id` is never stamped on `rs-room` for accounts with zero deleted contacts (and unobserved on mutation) — breaks message highlight/reveal and room scoping**
-  - **Files:** `extension/native-identities.js:48-55`, `extension/page-bridge.js:974-994`, `extension/native-labels.js:123-138`, `extension/adapter.js:205-209`, `extension/content.js:528-535,718,932`, `extension/unified-search.js:685`
-  - **Failure mode:** `native-identities.js` stamps `data-rcs-event-id` on `rs-timeline-event` but never stamps `data-rcs-room-id` on `rs-room` / `rs-rooms-nav-room`. Only `nativeBindings()` (`page-bridge.js:979,983`) stamps it, and its sole caller `RCSNativeLabels.update()` returns early at `:135` when `!people.size && !restoring`. Furthermore, `content.js:932`'s `MutationObserver` `attributeFilter` omits `'data-rcs-room-id'`. When `rs-room` keeps its Matrix ID on JS properties rather than DOM attributes, `adapter.roomKey()` falls back to header text or raw `/room/.../event/...` pathname -> `unified-search.js:685` and `content.js:718` fail room matching and time out after 4s (`"Message could not be displayed"`), and in-room search queries storage under the wrong room key.
-  - **Fix:** Stamp `data-rcs-room-id` directly inside `native-identities.js` on `rs-room` and `rs-rooms-nav-room` unconditionally (independent of deleted-contact count), include `'data-rcs-room-id'` in `content.js:932`'s `attributeFilter`, and normalize room-key lookup so `/room/<id>/event/<eventId>` extracts `<id>` cleanly as a fallback.
+## Execution Order
 
-- [ ] **C09 `[CRITICAL]` — Migrated v1 (`legacyComplete`) rooms wipe older saved messages from in-room search while claiming history is complete**
-  - **Files:** `extension/page-bridge.js:1272-1315,1428`, `extension/content.js:777-780`, `extension/message-store.js:2123-2131`, `extension/search-core.js:519-524`
-  - **Failure mode:** v1→v2 storage migration sets `rm.legacyComplete` with no v2 `spans`. `readTimeline()` sees `persistedSpans = []`, never sets `room.resumedFromStore = true`, stops after page 1 (`overlapLegacy`) with `complete: true`, and `content.js:778` calls `index.replace()`, wiping all older saved messages from the in-room `index` while reporting `complete = true`.
-  - **Fix:** Treat `legacyComplete` rooms as resumed from store (`resumedFromStore = true`) so page-1 overlap merges (`upsert`) rather than replacing older persisted messages, or seed a synthetic span from the persisted range during migration / load.
+Several chat files are touched by more than one phase (`src/chat/unified-search/`, `src/chat/content/`, `src/chat/page-bridge/`, `src/chat/adapter.ts`, `src/chat/message-store/`), and the chat items of the performance plan share them. Assign file ownership before running phases in parallel.
 
-- [ ] **C10 `[HIGH]` — Premature `revealMessage()` on pre-render `rs-timeline-event`, tall-message overscroll, hidden-room targeting, missing `wholeWord` highlight, & unguarded "Read more" rAF**
-  - **Files:** `extension/native-identities.js:48-55,103`, `extension/adapter.js:210-226,303-339`, `extension/unified-search.js:683-689`, `extension/content.js:716-728`
-  - **Failure mode:** `data-rcs-event-id` is stamped in `connectedCallback` before Lit renders the shadow DOM (`height === 0`, 0 body text nodes) -> `revealMessage()` runs too early, paints 0 highlights, and stops retrying before Reddit's hydration and auto-scroll-to-bottom settle. Tall messages (`elRect.height > scRect.height`) center-scroll past the top of the message. `unified-search.js:685` does not filter by `adapter.visible(room)` (can target a hidden/background room) and `:688` omits `{ wholeWord }`. The "Read more" expansion rAF (`adapter.js:315-316`) has no generation guard, so a stale jump can hijack scroll after the user moves on.
-  - **Fix:** Wait until the target `rs-timeline-event` has rendered non-zero layout/content (and re-verify position once post-hydration layout settles, aborting immediately on user wheel/touch/key scroll); align tall messages to the top with comfortable padding instead of centering; filter target rooms by `adapter.visible(room)`; forward `{ wholeWord }` to highlighting; guard the "Read more" rAF with the active jump generation.
-
-- [ ] **C11 `[HIGH]` — Navigation races, uncancelled in-flight jumps, permanently stuck `navigationNotice`, silent room-jump failure after premature `dismiss()`, & same-route re-jump no-op**
-  - **Files:** `extension/unified-search.js:115,142,145-146,222,677-690`, `extension/content.js:326,342,482,702,712-732`, `extension/page-bridge.js:1984-1985`
-  - **Failure mode:** `openChat()` does not cancel `jumpTask` / `jumpRetry` / `openTask` or increment `navigationGeneration`. `dismissSearch()`, `clearQuery()`, `invalidate()`, `setScope()`, and room `dismiss()` never cancel in-flight jumps. `navigationNotice` sticks permanently after a single failed jump. Room search `jump()` calls `this.dismiss()` before `reveal()` finishes retrying, silently hiding the failure notice if reveal fails. `unified-search.js:690` never short-circuits when the target message is already visible in the active room, and re-jumping to the identical `/room/<id>/event/<eventId>` route after the timeline virtualized away can no-op.
-  - **Fix:** Centralize `cancelNavigation()` (incrementing `navigationGeneration`, clearing `jumpTask`/`jumpRetry`/`openTask` timers, and clearing `navigationNotice` on new query/navigation/dismiss). Short-circuit directly to in-room reveal when the target event is already mounted in the visible room; force a fresh jump/fetch when re-targeting the same `/room/<id>/event/<eventId>` route after virtualization; keep failure feedback visible if room `jump()` times out instead of discarding it via early `dismiss()`.
-
-- [ ] **C12 `[HIGH]` — `room.inaccessible` is permanently sticky — pending chat requests (HTTP 403) stay excluded from backfill & completeness forever even after acceptance**
-  - **Files:** `extension/page-bridge.js:1579,1592,1604,1642,1720-1725`, `extension/message-store.js:152,1124,1252-1275`
-  - **Failure mode:** When a pending chat request returns HTTP 403 during backfill, `room.inaccessible` is persisted and never cleared when the user later accepts the invite or opens/syncs the room, permanently omitting that conversation from global search backfill and completeness.
-  - **Fix:** Clear `room.inaccessible` whenever the room transitions to joined membership, receives live timeline/sync events, or succeeds on an explicit room open/read, and re-include it in backfill planning.
-
-- [ ] **C13 `[HIGH]` — Global search reports `coverage.complete = true` (hiding `"Partial history"`) when only *matching* rooms are complete, ignoring unsearched rooms**
-  - **Files:** `extension/message-store.js:1708-1728`, `extension/unified-search.js:197-198,437`
-  - **Failure mode:** `coverage.complete` is computed over the subset of rooms that matched or were scanned for the current query rather than all eligible rooms in the account, violating the `AGENTS.md` rule to never label incomplete/partial history as complete.
-  - **Fix:** Compute global `coverage.complete` across *all* eligible rooms in the account projection (tracking scanned vs. total eligible rooms separately), showing `"Partial history"` whenever any eligible room has unverified history.
-
-- [ ] **C14 `[HIGH]` — Deleted/redacted messages remain stuck as ghost results in in-room search**
-  - **Files:** `extension/content.js:411-413,462,535`, `extension/message-store.js:1782,1829-1831`, `extension/page-bridge.js:678`, `extension/search-core.js:490,509-512`
-  - **Failure mode:** `Store._streamRoom()` / `_searchSingleRoom()` never return `redacted` markers, so `index.upsert()` never removes live-deleted messages from the active room search index (and DOM-seen provenance `true` survives `releaseSavedRoom()`).
-  - **Fix:** Propagate redaction events/tombstones through `_streamRoom()` and live-update streams so `index.upsert()` deletes redacted event IDs cleanly, and clear DOM-seen provenance on redaction / room release.
-
-- [ ] **C15 `[HIGH]` — Global backfill misreports malformed/stalled `/rooms` scans as `"All chats searched"`, swallows errors as normal pauses, & permanently deadlocks on `'other-tab'` (plus unleased concurrent backfill & 90–120s bfcache/tab-close lease leaks)**
-  - **Files:** `extension/page-bridge.js:1496-1502,1536-1565,1728-1730,1824-1826`, `extension/unified-search.js:192,198,209-220,335,405-425,547`, `extension/directory-store.js:207`, `extension/cache-broker.js:89-99,120,300-322`
-  - **Failure mode:** Malformed or stalled `/rooms` responses fall through as completed scans (`"All chats searched"`). Backfill exceptions are flattened into normal pause states. When another tab holds the backfill lease (`'other-tab'`), the waiting tab never retries after lease expiry/release (permanent deadlock), while some callers run unleased concurrent backfills, and closed/bfcached tabs leave stale leases stuck for 90–120s.
-  - **Fix:** Validate `/rooms` scan completeness explicitly before marking complete; surface error states distinctly from user pauses; schedule lease re-acquisition / listen for lease-release broadcasts on `'other-tab'`; require lease ownership on all backfill entry points; release leases on `pagehide` / `tab.onRemoved` (via `cache-broker.js` sender tab tracking) with a shorter heartbeat/expiry.
-
-- [ ] **C16 `[HIGH]` — Loading skeleton / empty-state race flashes `"No saved matches yet"` during import and flickers skeletons over empty results on every live message; `stopBackfill()` fails to re-render & empty checks bypass `activeBackfillState()`**
-  - **Files:** `extension/unified-search.js:102,224,283-297,547,554,561`
-  - **Failure mode:** While initial import/backfill is starting, the UI momentarily flashes `"No saved matches yet"` for valid queries; once settled with 0 results, every incoming live chat message triggers a skeleton flicker. `stopBackfill()` does not re-render items, and empty-state checks read raw `this.backfillState` instead of `activeBackfillState()`.
-  - **Fix:** Route all empty/loading state decisions through `activeBackfillState()`, suppress skeleton flashes on background live-message refreshes when a query has already rendered results/empty state, and trigger a state re-render inside `stopBackfill()`.
-
-- [ ] **C17 `[MEDIUM]` — In-room `HistoryStore` accepts forged cross-sender `m.replace` edits & fails to revert edited text when an edit event is redacted**
-  - **Files:** `extension/history-store.js:46-48,79-80`, `extension/page-bridge.js:679-680`
-  - **Failure mode:** `HistoryStore` applies `m.replace` edits without verifying `editEvent.sender === originalEvent.sender` and discards the pre-edit body so redacting an edit event cannot restore the previous text.
-  - **Fix:** Require matching sender on `m.replace` edits (matching Matrix spec) and retain original/previous edit history so redacting an edit reverts cleanly.
-
-- [ ] **C18 `[MEDIUM]` — Microtask race in `message-cache-client.js` `drain()`/`schedule()` can strand newly enqueued message batches in `pending`**
-  - **Files:** `extension/message-cache-client.js:97-101`
-  - **Failure mode:** If a new batch is enqueued while `drain()` is finalizing its async handoff before clearing its in-flight flag, `schedule()` returns early and the newly queued batch stays stranded in `pending` until an unrelated future write arrives.
-  - **Fix:** Re-check `pending.length > 0` in a `finally` block after clearing the draining flag and reschedule immediately if non-empty.
-
-- [ ] **C19 `[MEDIUM]` — Swallowed `readSavedRoom()` failure after `close()` leaves a room falsely marked `complete` with only ~15 DOM messages; `ensureData()` ignores mid-read typing**
-  - **Files:** `extension/content.js:29-34,466,484-485,534,746-753`
-  - **Failure mode:** If `readSavedRoom()` rejects or is aborted during `close()`, the swallowed failure can leave the room marked complete with only the ~15 DOM messages currently mounted; typing new characters mid-read is ignored by `ensureData()` because the in-flight guard returns without queueing a re-query.
-  - **Fix:** Propagate `readSavedRoom()` errors / aborts so `complete` is never asserted on failed loads, and re-run `ensureData()` / search refresh when query input changes during an in-flight read.
+- **Wave 1 — CRITICAL:** C07, C09, C20, C27. Do C08 before C07 (room-id stamping feeds jump matching).
+- **Wave 2 — HIGH:** C05, C08, C12, C13, C15, C22, C24, C26, C30, C32, C34, C35.
+- **Wave 3 — MEDIUM:** C02, C04, C06, C10, C11, C14, C16, C17, C18, C21, C25, C28, C29, C31, C33, C36, C37, C38.
+- **Natural change sets:** C07 + C08 + C10 + C11 (room-id and jump chain); C12 + C13 + C15 (coverage fields); C20 + C21 (`chat-filter-rail.ts`); C22 + C24 + C25 (`unified-search/keyboard.ts`, `helpers.ts`); C26 + C28 + C35 (one owner/enable signal into `directory-store.ts` and the page bridge); C30 + C31 + C38 (`chat-startup.ts`, `adapter.ts`).
 
 ---
 
-## CW3: Search UI, Filter Rail, Popovers, Focus & Keyboard / Pointer Ergonomics (`C20`–`C25`)
+## Phase 1 — Scroll Isolation, Virtualizer & Date Picker (CW1)
 
-- [ ] **C20 `[CRITICAL]` — Room Search `+N` applied-filters chip throws uncaught `TypeError` on `ShadowRoot.getBoundingClientRect()` and leaves an unclosable stuck popover**
-  - **Files:** `extension/chat-filter-rail.js:72-78,82-87`, `extension/content.js:241,284`, `extension/unified-search.js:700`
-  - **Failure mode:** In Room Search, `rail` is a direct child of `ShadowRoot`, so `pop.offsetParent` is `null` and `pop.parentNode` is `ShadowRoot` (which has no `getBoundingClientRect()`). Clicking `+N` appends `pop`, throws an uncaught `TypeError` before close listeners or `openList` state are registered, and leaves a permanently stuck, unclosable popover on screen.
-  - **Fix:** Resolve the positioning container safely (using `pop.offsetParent || (pop.parentNode instanceof Element ? pop.parentNode : pop.getRootNode()?.host)` or fixed viewport coordinates via `anchor.getBoundingClientRect()`), and always wrap registration / cleanup so a failed layout pass removes `pop`.
+- [x] **C01** `[CRITICAL]` Reset `scrollFrame` in `suspend()` so virtual scrolling survives resume.
+  - *Done:* `lifecycleMethods.suspend()` now calls `cancelAnimationFrame(this.scrollFrame)` then sets `this.scrollFrame = 0` (same as `mediaFrame`). `destroy()` in `data.ts` does the same. `resume()` stores `pendingResumeViewport`, and `sync()` then calls `makeItems()` and `restoreViewport()`, which re-renders the window. The `controller.ts` scroll listener also returns early while `suspended`. Landed before the TS split; cited at HEAD (moved in `e78b8bb`).
+  - *Files:* `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/data.ts`, `src/chat/unified-search/controller.ts`, `tests/mobile-search-lifecycle.test.cjs`
 
-- [ ] **C21 `[HIGH]` — `RCSFilterRail` (`+N` popover / phone sheet) has no lifecycle teardown, detaches its own anchor on resize, & leaks listeners + `ResizeObserver`**
-  - **Files:** `extension/chat-filter-rail.js:26-28,31-48,50-80`, `extension/unified-search.js:112,115,146,673,675,694`, `extension/content.js:484,785`
-  - **Failure mode:** `RCSFilterRail.close()` is never called anywhere in the codebase. `layout()` removes `.rcs-rail-more` on resize without closing `openList`, leaving popovers/sheets orphaned across suspend, destroy, scope switches, opening another menu, or closing the room. `ResizeObserver` instances are never disconnected.
-  - **Fix:** Call `RCSFilterRail.close()` on suspend, destroy, scope switch, menu open, room close, and inside `layout()` when `.rcs-rail-more` is detached; expose a `destroy()` handle on each rail instance that disconnects its `ResizeObserver` and removes all window/document listeners.
+- [ ] **C02** `[MEDIUM]` Contain vertical wheel chaining on the landscape DatePicker preset strip and consume boundary wheel events.
+  - *Done:* `overscroll-behavior: contain` is now on `.menu-popover` (which also covers `.rcs-rail-list`, since that element has class `popover menu-popover rcs-rail-list`), `.operator-suggestions` (both overrides inherit it), `.results`, `.search-tips-body`, `.calendar-body` (which also covers `.date-sheet-choices`), `.calendar-choices` and `.calendar-months`.
+  - *Problem:* `.calendar-presets` only sets `overscroll-behavior-x: contain`. In the landscape sheet (`@media (max-height:500px) and (min-width:560px)`) it becomes a vertically scrolling `overflow:auto` grid, so its vertical scroll chains to the page. The desktop `wheel` handler in `DatePicker.presets()` only calls `preventDefault()` when `scrollLeft` actually changed, so a vertical wheel at either end of the strip still leaks. Impact lowered from HIGH because the main popovers are fixed.
+  - *Fix:* Set `overscroll-behavior: contain` (both axes) on `.calendar-presets`. In the wheel handler, call `preventDefault()` whenever the strip is horizontally scrollable and the event is vertical-dominant, but skip it for `ctrlKey` (zoom).
+  - *Files:* `src/chat/date-picker.ts`, `tests/date-picker.test.cjs`
+  - *Verify:* `node --test tests/date-picker.test.cjs` (add a case for the boundary wheel and a CSS assertion for `.calendar-presets`)
 
-- [ ] **C22 `[HIGH]` — `Escape` key ordering dismisses entire global search instead of closing `from:` picker, `DatePicker`, or `+N` rail popover; room `Escape` leaves `senderPickerDismissed` unset**
-  - **Files:** `extension/unified-search.js:96,581,718`, `extension/chat-filter-rail.js:77`, `extension/content.js:322-328`
-  - **Failure mode:** Pressing `Escape` while a nested overlay (`from:` suggestions, `DatePicker`, or `+N` rail popover) is open propagates to the top-level global search key handler and dismisses the entire search session instead of closing only the topmost overlay. In room search, pressing `Escape` closes the sender picker without setting `senderPickerDismissed`, causing it to immediately reopen on the next render/keystroke.
-  - **Fix:** Enforce strict layered `Escape` dismissal (topmost popover/picker/sheet -> stopPropagation + return focus to its trigger -> only dismiss search when no child overlay is open), and set `senderPickerDismissed = true` on room-search `Escape`.
+- [x] **C03** `[HIGH]` Bound `nearestScroller()` to the room, drop `scrollIntoView` leaks and use `composedPath` in `nativeScroll`.
+  - *Done:* `adapter.nearestScroller()` walks the composed parent chain and returns at the first `rs-timeline, rs-thread, <room selector>` boundary, otherwise `null`. `revealInScroller()` only sets `scrollTop` on that scroller, and there is no `scrollIntoView` fallback. No `scrollIntoView` remains anywhere in `src/chat`. The `from:` picker arrows now only move focus/`aria-selected` (`keyboard.ts`) with `preventScroll`. `nativeScroll` in `content/lifecycle.ts` uses `event.composedPath()` against `selectors.scroller`. Commit `890f5c3` (2026-12-04).
+  - *Files:* `src/chat/adapter.ts`, `src/chat/content/lifecycle.ts`, `src/chat/unified-search/keyboard.ts`, `tests/room-search-flow.test.cjs`
 
-- [ ] **C23 `[HIGH]` — `/` global shortcut steals focus out of Reddit's message composer (`contenteditable=""`, `plaintext-only`, child `<p>`/`<span>`) and intercepts `Ctrl+/` / `Cmd+/`**
-  - **Files:** `extension/unified-search.js:97`
-  - **Failure mode:** The `/` shortcut guard fails to detect `contenteditable=""` (empty string), `contenteditable="plaintext-only"`, or active selection inside child `<p>`/`<span>` nodes of Reddit's rich-text chat composer (especially across shadow roots via `event.composedPath()`), and does not ignore `event.ctrlKey || event.metaKey || event.altKey`. Typing `/` in a chat message (e.g., URLs or `/r/subreddit`) rips focus into global search.
-  - **Fix:** Ignore modified keys (`ctrlKey`, `metaKey`, `altKey`), walk `event.composedPath()` and check `el.isContentEditable` / `el.closest?.('[contenteditable]')` / `INPUT` / `TEXTAREA` / `SELECT` / `[role="textbox"]` before hijacking `/`.
+- [ ] **C04** `[MEDIUM]` Clear the stale `returnViewport` when the user scrolls the sidebar.
+  - *Done:* The wheel bottom-pull guard mismatch is gone: `checkScrollLoad()` and the `wheel` listener both use `hasMore` then `maybeLoadOlderOnScroll()`, and the `hasUncertifiedHidden` concept no longer exists. `resume()` and `resetSearchPosition()` clear `returnViewport`.
+  - *Problem:* `openChat()` and `openMessage()` set `this.returnViewport = this.captureViewport()`. In desktop or side-by-side layouts the sidebar is not suspended, so nothing clears it and the `scroll` listener never does. A later `suspend()` uses `this.returnViewport || {...}`, so it restores the old click position instead of where the user scrolled to.
+  - *Fix:* Null `returnViewport` in the results `scroll` listener when the scroll is not programmatic, or capture it only when the sidebar is about to suspend.
+  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: click a result, scroll, `suspend()`, `resume()`, assert the scrolled position is kept)
 
-- [ ] **C24 `[HIGH]` — `blockOutsideMenuActivation` calls `preventDefault()` on `pointerdown` for search `<input>` clicks (blocking focus) and toolbar toggles (forcing 2 clicks); >3px touch jitter leaks clicks through**
-  - **Files:** `extension/unified-search.js:44,98,730`
-  - **Failure mode:** When a filter menu is open, clicking directly into the search `<input>` hits `preventDefault()` on `pointerdown` so the input never receives focus; clicking another toolbar toggle closes the first menu and swallows the click, forcing 2 clicks to switch menus. On touchscreens, finger jitter >3px bypasses the suppression guard and activates whatever result or chat row sits underneath the dismissed menu.
-  - **Fix:** Allow `<input>` focus and direct toolbar-toggle handoffs cleanly when dismissing an open menu, and raise the touch-slop threshold (or suppress the matching synthetic `click` by pointer ID/timestamp) so outside-dismiss taps never bleed through to underlying rows.
+- [ ] **C05** `[HIGH]` Make the DatePicker adapt to resize/rotate, keep touch inertia, bound the month list and fix keyboard focus and tab stops.
+  - *Problem:* All of it still holds in `date-picker.ts`. `sheetLayout()` is read only in `show()`; `place()` just clears styles when `this.sheet` is true, so a rotate or resize leaves the wrong presentation open. In `renderSheet()` the scroll listener changes `sheetFirst`/`sheetLast` and calls `render()`, which does `root.replaceChildren()` (kills touch momentum) and has no window cap (back to 2005, about 258 months). `dayKey()` crossing a month sets `this.view` and calls `focusDay()` with `preventScroll: true` and no `sheetJump` or scroll of the sheet list. `calendar()` sets `tabindex=0` on one day per rendered month, so the sheet has many tab stops (`focusDay()` only resets them after the first focus).
+  - *Fix:* Re-evaluate `sheetLayout()` in `place()` and re-render on a mode change (keep draft and focus). Append and prepend month blocks incrementally with a sliding cap instead of `replaceChildren()`. After a cross-month `dayKey()`, scroll the focused day into `.calendar-months`. Give exactly one day in the picker `tabindex=0`.
+  - *Files:* `src/chat/date-picker.ts`, `tests/date-picker.test.cjs`
+  - *Verify:* `node --test tests/date-picker.test.cjs` (add: sheet to popover switch on a `matchMedia` change, a month-list size cap, a single `tabindex=0`)
 
-- [ ] **C25 `[MEDIUM]` — Hidden Reset button traps arrow cycling in Search Tips; `Enter` on recent-search `×` runs the search instead of removing it**
-  - **Files:** `extension/unified-search.js:542,581,592,727`
-  - **Failure mode:** Keyboard arrow cycling in Search Tips includes a `hidden` Reset button, trapping focus. Pressing `Enter` while focused on a recent-search remove (`×`) button bubbles to the row handler and executes the search instead of deleting the entry.
-  - **Fix:** Filter out hidden/disabled elements from keyboard focus cycling, and handle `Enter`/`Space` directly on the recent-search remove button with `stopPropagation()` + `preventDefault()`.
+- [ ] **C06** `[MEDIUM]` Re-measure smooth-scroll skipped heights when the container width changes.
+  - *Done:* `Smooth.destroy()` now runs `clearBatch()` and `clearHandles()`, which `cancelAnimationFrame(this.frame)` and zero it. The module was also rewritten around an IntersectionObserver with `content-visibility` units, so the old `contain-intrinsic-size` cache is only set for units more than 2 screens away and is removed in `unwatch()`.
+  - *Problem:* A unit skipped via `onIntersect()` keeps its stored `contain-intrinsic-size: auto <height>px` after the viewport width changes (floating chat resize, rotate). There is no `ResizeObserver` or width check, so the old height persists until the unit is revealed. The impact is small: skip only applies far from the viewport, and touch devices skip nothing.
+  - *Fix:* On a debounced `window` or container width change, drop `data-rt-skip` and the stored size for skipped units (or compare widths in `onIntersect`) so the next intersect re-measures.
+  - *Files:* `src/feeds/smooth-scroll.ts`, `tests/smooth-scroll.test.cjs`
+  - *Verify:* `node --test tests/smooth-scroll.test.cjs`
+
+## Phase 2 — Opening Rooms, Message Jumps, History & Backfill (CW2)
+
+- [ ] **C07** `[CRITICAL]` Make `prepareNavigation()` register inactive rooms of every type and always run `fetchRoomEvent` for jumps.
+  - *Problem:* `directory`/`conversations()` stores `metadata` in `env.knownRoomStates` after `delete metadata.chunk` and `delete metadata.timeline` (`room-records.ts`), so `cached?.chunk` in `prepareNavigation()` (`page-bridge/history.ts`) is never true and the cached path is dead. Non-direct rooms (group, modmail) return early. Direct rooms are re-fetched with hard-coded `type: 'direct'` in `getRoomList`, so `reddit_titled_direct` DMs hit "This conversation is no longer available". Deleted-user DMs with empty `participantIds` skip both steps. In `requests.ts` the jump only calls `fetchRoomEvent` if `getRoom(roomId)` exists after `prepareNavigation`, so cold rooms skip it.
+  - *Fix:* Keep (or fetch on demand) the minimal room state/timeline needed for `storeInactiveRoom`. Pass the record's real channel type to `getRoomList` for `reddit_titled_direct`/group/modmail. Run `fetchRoomEvent` once the room is registered, including cold and deleted-user rooms.
+  - *Files:* `src/chat/page-bridge/history.ts`, `src/chat/page-bridge/room-records.ts`, `src/chat/page-bridge/requests.ts`, `tests/history.test.cjs` (no existing test mentions `storeInactiveRoom`; add one)
+  - *Verify:* `node --test tests/history.test.cjs` (new case: inactive group, titled-direct and deleted-user rooms opened and jumped to)
+
+- [ ] **C08** `[HIGH]` Stamp `data-rcs-room-id` on `rs-room` and nav rows for accounts with no deleted contacts.
+  - *Done:* `data-rcs-room-id` is in the `content/lifecycle.ts` MutationObserver `attributeFilter`. `RCSNativeLabels.update()` now sets `needsBinding` when an `rs-room`, `rs-rooms-nav-room` or `rs-room-list-item` lacks the attribute (commit `03b518f`, 2026-12-04).
+  - *Problem:* Binding still goes only through `nativeBindings()` (`page-bridge/context.ts`), reached from `update()`. `update()` returns at `if (!people.size && !restoring)` before any `native-bindings` request, so accounts with zero deleted contacts never get the attribute. `native-identities.ts` still stamps no room id. `adapter.roomKey()` then falls back to header text or `location.pathname` (a `/room/<id>/event/<id>` URL), so `highlightMessage()` room matching can time out.
+  - *Fix:* Stamp `data-rcs-room-id` in the native-identities host hook (or request `native-bindings` before the empty-people return), and make the `roomKey()` pathname fallback extract `<id>` from `/room/<id>/...`.
+  - *Files:* `src/chat/native-labels.ts`, `src/chat/native-identities.ts`, `src/chat/adapter.ts`, `tests/native-labels.test.cjs`
+  - *Verify:* `node --test tests/native-labels.test.cjs` (new case: zero contacts, `rs-room` gets the attribute and `roomKey` resolves)
+
+- [ ] **C09** `[CRITICAL]` Treat migrated `legacyComplete` rooms as resumed from store so room search never wipes older saved messages.
+  - *Done:* The v1 migration marks `legacyComplete` (never a verified span), and an overlapping head pass upgrades it to a bottomed span (`ingest.ts`, covered by `chat-store-v2.test.cjs`).
+  - *Problem:* In `readTimeline()` (`page-bridge/history.ts`) `room.resumedFromStore = true` is set only when `persistedSpans` exist (`topSpan`). A legacy room has none, so page 1 hits `overlapLegacy`, finishes `complete: true` without `resumedFromStore`, and `content/navigation.ts` `ensureData()` calls `env.index.replace(room, records, ...)`. That drops older saved messages while reporting complete.
+  - *Fix:* Set `room.resumedFromStore = true` when `room.persistedCoverage?.legacyComplete` is set (or seed a synthetic span), so the page-1 overlap goes through `upsert`.
+  - *Files:* `src/chat/page-bridge/history.ts`, `src/chat/content/navigation.ts`, `tests/history.test.cjs`, `tests/chat-store-v2.test.cjs`
+  - *Verify:* `node --test tests/history.test.cjs` (new case: `legacyComplete` coverage, `historyMeta.resumedFromStore === true`, older records survive)
+
+- [ ] **C10** `[MEDIUM]` Forward `wholeWord` and filter hidden rooms when a global-search jump highlights a message.
+  - *Done:* `adapter.revealMessage()` returns `false` while the target height is 0, so `highlightMessage()` retries up to 40 times and no longer reveals before Lit renders. `revealInScroller(center)` aligns to the top when the message is taller than the scroller. The "Read more" rAF re-enters `revealMessage()` with `isCurrent`, which is checked first, so a stale jump cannot hijack scroll. `watchJumpScroll()` cancels the jump on wheel/touch/key input (commit `890f5c3`).
+  - *Problem:* `UnifiedSearch.highlightMessage()` (`unified-search/navigation.ts`) selects rooms by `roomKey(room) === record.roomId` without `adapter.visible(room)`, so it can target a hidden or background room. It calls `revealMessage(target, query, {}, isCurrent)` with `{}`, so the highlight ignores `wholeWord` (the in-room `jump()` in `content/navigation.ts` does pass `queryOptions`). No re-check after post-hydration layout settles.
+  - *Fix:* Filter candidate rooms with `adapter.visible(room)`, pass `{ wholeWord: this.wholeWord }` (or the query options), and optionally re-verify the position once after hydration.
+  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/adapter.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (new: jump with `wholeWord` highlights whole words only; hidden duplicate room ignored)
+
+- [ ] **C11** `[MEDIUM]` Keep room-search jump failures visible and handle a same-route re-jump after virtualization.
+  - *Done:* Both controllers now have `cancelJump()` that bumps `navigationGeneration`, cancels `jumpTask` and `jumpRetry`, and clears `navigationNotice`. It is called from `openChat`, `openMessage`, `dismissSearch`, `resetSearchPosition` (scope/query/filter change), `data.ts` clear/invalidate, and room `close`. `highlightMessage`/`jump` gate on `nav === navigationGeneration`. The room `jump()` short-circuits straight to `reveal()` when `target()` is already mounted. The retry timeout sets the failure notice.
+  - *Problem:* Room search `jump()` (`content/navigation.ts`) calls `this.dismiss()` before `reveal()` finishes, hiding the panel that holds `status.textContent`, so a final "Message could not be displayed" is not seen (`showResults()` only cancels the jump). A re-jump to the same `/room/<id>/event/<id>` route after the timeline virtualized the event away can still no-op: `requests.ts` skips `fetchRoomEvent` when `nativeEventLoaded()` is true and `history.navigate(route)` gets an identical route.
+  - *Fix:* Dismiss only after `reveal()` succeeds (or surface the failure outside the dismissed panel). For the same-route case, force a fresh navigate (for example navigate to the room route first, or nudge the route) when the event is in the model but not mounted.
+  - *Files:* `src/chat/content/navigation.ts`, `src/chat/page-bridge/requests.ts`, `tests/room-search-flow.test.cjs`
+  - *Verify:* `node --test tests/room-search-flow.test.cjs`
+
+- [ ] **C12** `[HIGH]` Clear `room.inaccessible` when a chat request becomes accessible.
+  - *Problem:* Backfill marks a room `inaccessible` on HTTP 403/404 via `mark-inaccessible` (`page-bridge/backfill.ts` to `message-store/room-state.ts`). `inaccessible` is only ever set to `null` when a room record is created (`ingest.ts`, `room-state.ts`); no ingest of live or sync events, join, or successful read clears it. `computeMainProgress()` returns `done` for inaccessible rooms and `coverage.complete` is forced false, so an accepted request stays excluded and reported as "couldn't be searched" forever.
+  - *Fix:* Clear `inaccessible` in the ingest path when a successful history/native event arrives for the room (or membership becomes `join`), and drop the in-memory `st.inaccessible` flag on the next plan so the room is re-included.
+  - *Files:* `src/chat/message-store/ingest.ts`, `src/chat/message-store/room-state.ts`, `src/chat/page-bridge/backfill.ts`, `tests/chat-store-v2.test.cjs`, `tests/global-backfill.test.cjs`
+  - *Verify:* `node --test tests/global-backfill.test.cjs` (new: 403, then accepted and ingested, room searched again, `inaccessibleCount` back to 0)
+
+- [ ] **C13** `[HIGH]` Compute global `coverage.complete` over all eligible rooms, not only matched rooms.
+  - *Done:* The UI hides `Partial history` only if the backfill state is `complete`/`window-complete` with no inaccessible or unreadable rooms (`controls.ts`), and while backfill is `running`/`paused` it shows a `+` mark; this limits user-visible exposure.
+  - *Problem:* The store still sets `coverage.complete` from matched rooms only: `stored-search.ts` (`matchedRooms ... every(coverage.complete)`) and `message-store/search.ts` (`roomOrdCounts`/`counts` loop). `saved-search.ts` stores that as `savedComplete`, and `controls.ts` hides the note when `savedComplete` is true and no backfill state exists (idle, `other-tab`, error). A query whose few matching rooms are complete is labelled complete although other rooms are unscanned.
+  - *Fix:* Compute global coverage over all eligible rooms in the account projection (for example `acc.stats.completeRooms === acc.stats.rooms` plus no inaccessible/unknown rooms), and keep matched-only completeness separate.
+  - *Files:* `src/chat/message-store/stored-search.ts`, `src/chat/message-store/search.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/unified-search/controls.ts`, `tests/message-cache.test.cjs`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/message-cache.test.cjs` (new: one complete matching room plus one incomplete room, `coverage.complete === false`)
+
+- [ ] **C14** `[MEDIUM]` Return stored redaction markers from the saved room read so the room index drops messages redacted elsewhere.
+  - *Done:* The live path works. Native events publish `redacted: [...room.removed]` in `rcs-history-changed` (`page-bridge/native-events.ts`), and the handler in `content/lifecycle.ts` calls `index.upsert(..., { redacted })`, which deletes the ids (`search-core.ts`). `HistoryStore.accept()` and `project()` skip removed ids. The store drops redacted messages at ingest (`ingest.ts`), and `releaseSaved()` only removes `authoritative === 'saved'` records. Test: `history.test.cjs` "native messages, edits, and redactions...".
+  - *Problem:* `RCSMessages.room()` results never carry a `redacted` list (`CacheCallReply.redacted` is declared but nothing fills it), so `readSavedRoom()` passes `result.redacted || []`. A DOM-seen or in-tab record whose message was redacted in another tab or while the room was closed stays in the index until a native history event arrives.
+  - *Fix:* Have the store `room` read return ids of known-redacted events (tombstones) so `index.upsert(..., { redacted })` removes them; clear DOM-seen provenance on those ids.
+  - *Files:* `src/chat/message-store/readback.ts`, `src/chat/message-store/stored-search.ts`, `src/chat/content/saved-search.ts`, `tests/history.test.cjs`
+  - *Verify:* `node --test tests/history.test.cjs`
+
+- [ ] **C15** `[HIGH]` Fail backfill on malformed `/rooms` scans, show a distinct error state, retry `other-tab`, and release leases when a tab closes.
+  - *Done:* The only caller of the `backfill` request is `syncBackfill()`, and `backfill()` always acquires the lease first, so "unleased concurrent backfill" is gone. The lease renews every 25 s with a 90 s expiry. A thrown backfill error now sets `state: 'paused', reason: 'error'` (distinct reason, not yet shown).
+  - *Problem:* (1) The freshness scan in `page-bridge/backfill.ts` does `if (!Array.isArray(data?.rooms)) break;`, skips non-string `room_id`, and ends on a bad cursor, then sets `headsChecked = true` and stores the roster, so a malformed or stalled `/rooms` response can finish as `complete` ("All chats searched"); `conversations()` in `room-records.ts` throws in the same cases. (2) `maybeLoadOlderOnScroll()` returns while `state === 'other-tab'` and nothing retries after the other tab's lease ends. (3) `controls.ts` does not render `reason: 'error'` differently from an ordinary pause. (4) `cache-broker.ts` has no `pagehide` release or `tabs.onRemoved` handling, so closed or bfcached tabs hold the lease for up to 90 s.
+  - *Fix:* Throw (same messages as `conversations()`) on a non-array `rooms`, invalid `room_id`, invalid or non-advancing cursor, and report a partial state. Schedule a re-acquire for `other-tab` (timer or lease-release broadcast). Show an error label for `reason: 'error'`. Release the lease on `pagehide` (not persisted) and on `chrome.tabs.onRemoved` for the holder tab, and shorten expiry.
+  - *Files:* `src/chat/page-bridge/backfill.ts`, `src/chat/unified-search/backfill.ts`, `src/chat/unified-search/controls.ts`, `src/worker/cache-broker.ts`, `tests/global-backfill.test.cjs`
+  - *Verify:* `node --test tests/global-backfill.test.cjs` (new cases: malformed `/rooms`, `other-tab` retry, lease release)
+
+- [ ] **C16** `[MEDIUM]` Route the empty and loading decisions through `activeBackfillState()` and re-render on `stopBackfill()`.
+  - *Done:* `holdingEmpty()` keeps an empty state during refreshes when it was shown while checking (`1bc7f85`, 2026-11-23). Commit-level test "no skeleton flash" exists in `unified-extension-ui.test.cjs`.
+  - *Problem:* `result-rows.ts` computes `checkingCache` from raw `this.backfillState?.state === 'running'`/`this.importing`, not `activeBackfillState()` (a stale state from a different query can show "No saved matches yet"/"No matches yet"). `holdingEmpty()` only works when `emptyShownFor` was set while checking, so a settled zero-result query can still flash the skeleton on each live message refresh. `stopBackfill()` calls `updateControls()` but never `makeItems()`/`renderWindow()`, leaving the footer stale.
+  - *Fix:* Use `activeBackfillState()?.bs` for `checkingCache` and the empty copy. Hold any settled empty/result view during background refreshes (set the hold key for settled empties too). Re-render items from `stopBackfill()`.
+  - *Files:* `src/chat/unified-search/result-rows.ts`, `src/chat/unified-search/result-window.ts`, `src/chat/unified-search/backfill.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs`
+
+- [ ] **C17** `[MEDIUM]` Require the original sender on `m.replace` edits in the in-room `HistoryStore`.
+  - *Done:* Redacting an edit now reverts: `project()` skips edit candidates in `room.removed` or with `unsigned.redacted_because` and falls back to the earlier edit or original body.
+  - *Problem:* `accept()` stores any `m.replace` in `room.edits` and `project()` picks the newest, with no check that `edit.sender === original.sender`, so a forged cross-sender edit rewrites a message.
+  - *Fix:* In `project()` (the original event is known there) ignore edit candidates whose `sender` differs from `event.sender`.
+  - *Files:* `src/chat/history-store.ts`, `tests/history.test.cjs`
+  - *Verify:* `node --test tests/history.test.cjs` (new: forged edit from another sender ignored)
+
+- [ ] **C18** `[MEDIUM]` Re-check `pending` after the drain finishes so a batch enqueued in the handoff window is not stranded.
+  - *Problem:* In `message-cache-queue.ts`, `schedule()` returns `env.queue` while `env.draining` is true. `draining` is cleared in `.finally()` after `drain()` has already left its `while (env.pending.length)` loop, so an `enqueue()` in that window gets no new drain and sits in `pending` until the next unrelated write.
+  - *Fix:* In the `finally`, after `env.draining = false`, call `schedule()` again if `env.pending.length > 0`.
+  - *Files:* `src/chat/message-cache-queue.ts`, `tests/message-cache.test.cjs`
+  - *Verify:* `node --test tests/message-cache.test.cjs` (new: enqueue between drain exit and the finally)
+
+- [x] **C19** `[MEDIUM]` Never assert `complete` after a failed `readSavedRoom()` and re-query on mid-read typing.
+  - *Done:* In `readSavedRoom()` (`content/saved-search.ts`) the `catch` resets `roomSavedKey`, records `roomDiskFailure`, and, if the room was already released, sets `this.complete = false`, clears `dateCompleteKey` and removes the room from `completeRooms`. The `finally` re-runs `readSavedRoom()` when `roomQueryKey()` changed during the read, or `queueRoomRead()` when `roomSavedKey` is stale (`refreshAgain`). Commit `1cdef92` (2026-12-05).
+  - *Files:* `src/chat/content/saved-search.ts`, `src/chat/content/navigation.ts`, `tests/room-search-flow.test.cjs`
+
+## Phase 3 — Search UI, Filter Rail, Popovers, Focus & Keys (CW3)
+
+- [ ] **C20** `[CRITICAL]` Make the Room Search `+N` popover placement safe when the rail sits directly in a ShadowRoot.
+  - *Problem:* `place()` in `src/chat/chat-filter-rail.ts` does `(pop.offsetParent || pop.parentNode) as Element` and calls `getBoundingClientRect()` on it. In Room Search the rail is a direct child of the shadow root (`src/chat/content/control.ts` appends `appliedFilters` to `shadow`), so whenever `offsetParent` is null the fallback is a `ShadowRoot` and the call throws. `toggleList` appends and places `pop` before it registers `openList` or the close listeners, so a throw leaves an unclosable popover. Whether Chrome returns a null `offsetParent` for this absolutely positioned popover in practice was not measured here. The existing test mounts the rail inside a `div.bar`, so it never covers this case.
+  - *Fix:* Resolve the frame as `offsetParent`, else the parent if it is an `Element`, else `getRootNode().host`, falling back to the viewport. Wrap placement in try/catch that removes `pop`, or register `openList` and the listeners first.
+  - *Files:* `src/chat/chat-filter-rail.ts`, `src/chat/content/control.ts`, `tests/chat-filter-rail.test.cjs`
+  - *Verify:* `node --test tests/chat-filter-rail.test.cjs` (add a case with the rail as a direct child of the shadow root and `offsetParent` stubbed to null)
+
+- [ ] **C21** `[MEDIUM]` Close an open `+N` list when `layout()` detaches its anchor chip.
+  - *Done:* `RCSFilterRail.release(rail)` closes the open list, cancels the frame and disconnects the `ResizeObserver`. It is called from `UnifiedSearch.suspend`, `dismissSearch` and `destroy` (`src/chat/unified-search/lifecycle.ts`, `data.ts`), from `src/chat/unified-search/room-tools.ts` (`tools.destroy`), and from `SearchControl.close` in `src/chat/content/control-layout.ts`. `fit()` also releases a disconnected or hidden rail. Impact lowered from HIGH.
+  - *Problem:* `layout()` still removes `.rcs-rail-more` on every resize or refit without closing `openList`. The popover or sheet then stays open with a detached anchor and a stale `aria-expanded`. Opening a filter menu or switching scope does not close the list either.
+  - *Fix:* In `layout()`, call `closeList()` when `openList.anchor` is the chip being removed. Close the list from `showMenu` and `setScope`.
+  - *Files:* `src/chat/chat-filter-rail.ts`, `src/chat/unified-search/menus.ts`, `tests/chat-filter-rail.test.cjs`
+  - *Verify:* `node --test tests/chat-filter-rail.test.cjs` (add: refit while the list is open closes it)
+
+- [ ] **C22** `[HIGH]` Make global-search `Escape` close only the topmost overlay (the `from:` picker or an open date picker).
+  - *Done:* The room-search part is fixed: `onKey` in `src/chat/unified-search/keyboard.ts` sets `senderPickerDismissed = true` on `Escape` with a value picker open. The `+N` popover has its own capturing `Escape` handler that stops propagation and refocuses the chip. A filter popover or section uses `dismissFilterLayer`, and suggestions use `dismissSuggestions`, both before search dismissal.
+  - *Problem:* In the global (non-`roomOnly`) branch, `if (event.key === 'Escape' && !this.roomOnly) dismissSearch()` runs before the `valuePicker()` and `datePicker.open` checks further down. `Escape` with the `from:` picker open, or with a date picker open while focus is in the input, therefore dismisses the whole search.
+  - *Fix:* In `onKey`, move the global dismiss below the `valuePicker()` and `datePicker?.open` checks, or add those two as earlier layered cases.
+  - *Files:* `src/chat/unified-search/keyboard.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: `Escape` with the `from:` picker open keeps the search open and hides only the picker)
+
+- [x] **C23** `[HIGH]` Keep the `/` shortcut out of Reddit's composer and modified keys.
+  - *Done:* `shortcutHandler` in `src/chat/unified-search/controller.ts` returns for `ctrlKey`, `metaKey` and `altKey`. It walks `event.composedPath()` and bails on any node matching `input,textarea,select,[contenteditable]:not([contenteditable="false"])`. That covers `contenteditable=""`, `plaintext-only` and child `<p>`/`<span>` through the ancestor. The one gap against the old fix text is `[role="textbox"]`, which is minor. Commit not identified (the logic predates the TypeScript move).
+  - *Files:* `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui.test.cjs`
+
+- [ ] **C24** `[HIGH]` Stop the outside-menu guard from swallowing input focus and toolbar-toggle handoffs, and tighten touch click suppression.
+  - *Problem:* `blockOutsideMenuActivation` in `src/chat/unified-search/helpers.ts` calls `preventDefault()` and `stopImmediatePropagation()` on any `pointerdown` outside the popover or date picker, so a first click on the search input or a sibling toolbar toggle only dismisses the menu. Its follow-up `click` suppression only applies within 3 px and 900 ms, so touch jitter beyond 3 px lets the click fall through to the row underneath. Whether `preventDefault` on `pointerdown` actually blocks focus in Chrome was not re-measured.
+  - *Fix:* Do not consume the event when the path includes the input or a toolbar toggle (dismiss only). Suppress the matching `click` by `pointerId` or timestamp instead of a 3 px slop.
+  - *Files:* `src/chat/unified-search/helpers.ts`, `src/chat/unified-search/controller.ts`, `src/chat/unified-search/room-tools.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: pointerdown on the input with a menu open focuses it; a 6 px-jitter tap does not activate the row beneath)
+
+- [ ] **C25** `[MEDIUM]` Skip the hidden Reset button in menu arrow cycling, and make `Enter` on a recent-search remove button delete the entry.
+  - *Problem:* `buildFilters` in `src/chat/unified-search/filters.ts` hides Reset in Search Tips (`reset.hidden = true`), but the `ArrowUp`/`ArrowDown` cycling in `keyboard.ts` and `room-tools.ts` uses `button:not(:disabled)`, so it still lands on the `display:none` button and `focus()` does nothing (a trap). In `onKey`, `Enter` on the recent-row `×` (inside results) is `preventDefault`ed and runs the active recent item (`this.input.value = item.query; invalidate()`), so the search runs and the entry is not removed.
+  - *Fix:* Cycle over `button:not(:disabled):not([hidden])`. In the `Enter` branch, let a `button` target inside results act natively (return early when `event.target` is a button other than the input).
+  - *Files:* `src/chat/unified-search/keyboard.ts`, `src/chat/unified-search/room-tools.ts`, `src/chat/unified-search/result-rows.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: Tips arrow cycling never selects a hidden button; `Enter` on a recent `×` removes it without searching)
+
+## Phase 4 — Startup, Lifecycle, Accounts, Identities & Opt-Out (CW4)
+
+- [ ] **C26** `[HIGH]` Reset the directory store's owner state when the account changes in place.
+  - *Done:* `rcs-directory-changed` now reaches listeners with an `accountChanged` flag in `src/chat/directory-store.ts`. It also cancels the in-flight job. `installContentListeners` in `src/chat/content/lifecycle.ts` then calls `clearRetainedLists`, clears `env.directory`, the index and the native labels, resets each control and re-runs `ensureData`. The `storage.onChanged` listener is keyed to `'rcs-directory-v2:' + currentOwner`. `setOwner` resets `sort`, `dates`, `queryState` and the type filters. Impact lowered from CRITICAL.
+  - *Problem:* The `rcs-directory-changed` handler never updates `currentOwner`, `startup` or `classifySent`. `currentOwner` only moves when a later `run()` or `restoreStartup()` finishes. Until then `RCSDirectory.getOwner()` is the old owner, the storage listener watches the old key, and the `UnifiedSearch` onChange branch (`getOwner() !== value.owner`) re-clears `input`, `query` and `resetSaved()` on every event for the new owner. The clears only stop once a load completes.
+  - *Fix:* On `accountChanged`, set `currentOwner = value.owner`, `classifySent.clear()` and `startup = { pending: false, owner: '', entry: null }` before notifying listeners. In `src/chat/unified-search/controller.ts`, make the wipe fire once per owner transition, comparing against `this.owner` only.
+  - *Files:* `src/chat/directory-store.ts`, `src/chat/unified-search/controller.ts`, `tests/directory.test.cjs`, `tests/chat-account-state.test.cjs`
+  - *Verify:* `node --test tests/directory.test.cjs` (add: `accountChanged` updates `getOwner()` and later ingest events do not wipe the query)
+
+- [ ] **C27** `[CRITICAL]` Serialize the cross-tab `emptyCache()` and stop the ownership timers from losing `confirm()` work.
+  - *Problem:* `beforeStart` in `src/chat/chat-ownership.ts` empties `reddit-chat-store` whenever `rt-chat-cache-owner` differs from the starting account. `LAST` is only written after the clear finishes, and there is no cross-tab lock (`navigator.locks` is unused). Two tabs that start before either finishes can both clear, and the slower `emptyCache()` can wipe what the first tab's Reddit client has already downloaded. Separately, `saveSoon` and `confirm` share single `saveTimer` and `releaseTimer` slots whose callbacks check `book === current`. When the account changes inside the 400-500 ms window, the old callback is dropped and the new book's save or `rcs-chat-rooms-confirmed` is skipped.
+  - *Fix:* Wrap the clear in `navigator.locks.request('rcs-chat-cache-clear')` and re-read `LAST` inside the lock. Key the timers per book, or flush or cancel them when `bookOf` swaps books.
+  - *Files:* `src/chat/chat-ownership.ts`, `tests/chat-ownership.test.cjs`
+  - *Verify:* `node --test tests/chat-ownership.test.cjs` (add: two concurrent `beforeStart` calls clear once; a book swap inside `RELEASE_MS` still emits `rcs-chat-rooms-confirmed`)
+
+- [ ] **C28** `[MEDIUM]` Check the token owner in `liveClient()` / `identity-context`, and reset the remaining filters on owner change.
+  - *Done:* `setOwner` (`src/chat/unified-search/saved-search.ts`) resets `tabStates`, `chatType`, `filter`, `sort`, `queryState` and `dates` on an owner change. `clearRetainedLists` destroys suspended or retained lists on `accountChanged`, so no stale instance survives. `foreign()` is enforced in `protocol.ts`, `cache-events.ts` and `owns`/`confirm`.
+  - *Problem:* `liveClient()` in `src/chat/page-bridge/context.ts` only checks that `getUserId()` equals the watched owner. The `identity-context` quick path in `requests.ts` returns it without `RCSChatOwnership.foreign()`, so a tab left on the old account that was handed the new account's token still answers with the old owner. `setOwner` also leaves `from` and `wholeWord` set.
+  - *Fix:* Make `liveClient()` return null when `RCSChatOwnership.foreign(client)`. Reset `this.from = 'all'` and `this.wholeWord = false` in `setOwner`.
+  - *Files:* `src/chat/page-bridge/context.ts`, `src/chat/page-bridge/requests.ts`, `src/chat/unified-search/saved-search.ts`, `tests/chat-account-state.test.cjs`
+  - *Verify:* `node --test tests/chat-account-state.test.cjs` (add: foreign token makes `identity-context` take the slow path; `setOwner` clears `from`)
+
+- [ ] **C29** `[MEDIUM]` Wait for shared reads in `_erase()` and bound `deleteDatabase` with `onblocked`.
+  - *Done:* The per-owner `_lock` serializes `clear`. `clear` marks the account `deleting` first, so an interrupted erase is finished by `_resolve`. `_read` re-routes if `routes` changed while it waited. `Store` closes on `onversionchange` (`src/chat/message-store.ts`), and `_deleteOwn` closes the store before deleting. Impact lowered from HIGH.
+  - *Problem:* `_deleteDatabase` (`src/chat/message-accounts/registry.ts`) has no `onblocked` handler or timeout, so a connection that never closes hangs `clear`. `_erase` (`src/chat/message-accounts/delete.ts`) calls `_removeSharedRows` without `await this._sharedReadsDone(owner)`, although the copy path does await it. `_resolve` can also run `_erase` for a `deleting` entry outside the owner lock, concurrently with `clear`.
+  - *Fix:* Add `task.onblocked` (reject after a bounded wait). Await `_sharedReadsDone(owner)` at the top of `_erase`. Run the `deleting` branch of `_resolve` under `_lock(owner)`.
+  - *Files:* `src/chat/message-accounts/registry.ts`, `src/chat/message-accounts/delete.ts`, `tests/message-accounts.test.cjs`
+  - *Verify:* `node --test tests/message-accounts.test.cjs` (add: `clear` during an in-flight shared read waits for it; a blocked delete rejects)
+
+- [ ] **C30** `[HIGH]` Stop `chatRoots()` caching a stale result until the next animation frame.
+  - *Problem:* `chatRoots()` in `src/chat/adapter.ts` stores `cachedRoots` and clears it only in a `requestAnimationFrame` callback (`setTimeout` only if rAF is missing). An empty `[]` is truthy, so it is returned as the cache. Before first paint (`chat-startup.ts` `discover`), in `scheduleNavigation` pre-paint remounts, and in background tabs where rAF is paused, the cache can stay stale.
+  - *Fix:* Expire the cache with `queueMicrotask`, or clear it from mutation and navigation callbacks. Bypass the cache when `document.hidden` or when the cached result is empty.
+  - *Files:* `src/chat/adapter.ts`, `tests/chat-startup.test.cjs`, `tests/chat-startup-hold.test.cjs`
+  - *Verify:* `node --test tests/chat-startup.test.cjs` (add: two `chatRoots()` calls across a DOM mutation with rAF stubbed never fires; the second sees the new root)
+
+- [ ] **C31** `[MEDIUM]` Keep the startup hold from revealing an empty list after 300 ms.
+  - *Done:* The re-arm half of the old finding no longer applies. `check()` in `src/chat/chat-startup.ts` sets `used = true` on first arm and returns immediately afterwards, so the shimmer never re-arms minutes later. The hold is bounded by a 4500 ms deadline, and `visibilitychange` and `pagehide` release it. Impact lowered from HIGH.
+  - *Problem:* `sample()` releases once the visible row order has been stable for 300 ms and `values.every(...)` holds. With zero rows (`values` empty) that is vacuously true, so a cold sync or cache clear reveals an empty list at about 300 ms and then pops in.
+  - *Fix:* Require at least one row before the 300 ms release path. Keep the 4500 ms deadline as the bound.
+  - *Files:* `src/chat/chat-startup.ts`, `tests/chat-startup-hold.test.cjs`
+  - *Verify:* `node --test tests/chat-startup-hold.test.cjs` (add: an empty list stays held past 300 ms and releases at the deadline)
+
+- [ ] **C32** `[HIGH]` Re-mount the in-room search trigger when the room header is replaced or hydrates late.
+  - *Problem:* The `SearchControl` constructor in `src/chat/content/control.ts` builds `triggerHost` once, only if a header exists at construction time. Nothing checks `triggerHost.isConnected` afterwards (`sync` in `control-layout.ts` only re-inserts `host`). If Lit replaces the header, the trigger is detached while `toggle.hidden` and `host.hidden` stay true, so the in-room search button is gone until the room is re-entered. If the header is absent at construction, only the fallback toggle exists and it never upgrades to the trigger.
+  - *Fix:* In `sync()` for `kind === 'messages'`, find the current header; if `triggerHost` is missing or disconnected, re-prepend it into the header actions. Build the trigger lazily when the header first appears.
+  - *Files:* `src/chat/content/control.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: replacing the room header re-attaches `[data-rcs-ui=message-trigger]`)
+
+- [ ] **C33** `[MEDIUM]` Reset the room-scoped filter state on room switch and close.
+  - *Done:* `releaseSavedRoom(this)` runs in `sync()` before `this.room` is reassigned, so it releases the departing room. `close()` releases the room being closed and clears `queryState`, the date picker and `dates`. The wrong-room-release half is fixed. Impact lowered from HIGH.
+  - *Problem:* `tools.from`, `tools.sort`, `tools.wholeWord`, `control.queryOptions` and the closure `previousQuery` (`src/chat/unified-search/room-tools.ts`) are not reset by `SearchControl.close` or by the room-change branch of `sync()`. A `From:` filter or sort chosen in one room still applies in the next. A repeated identical query also skips `ensureData()` because `previousQuery` still matches.
+  - *Fix:* Expose `tools.resetRoomState()` that sets `from = 'all'`, `sort = 'newest'`, `wholeWord = false`, `queryOptions = undefined`, `previousQuery = ''` and `senderPickerDismissed = false`. Call it from `close()` and the room-change branch.
+  - *Files:* `src/chat/unified-search/room-tools.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: a `from:` filter set in room A is gone after switching to room B)
+
+- [ ] **C34** `[HIGH]` Verify that the identity read for a deleted member comes from that member's own state event.
+  - *Problem:* `stateIdentity` in `src/chat/native-identities.ts` takes the name and avatar from `room.currentState.getStateEvents('m.room.member', id)` plus `getUnsigned()['m.relations']['com.reddit.profile']`. It keys by `state_key`, so the original "wrong sender" wording is only partly right as written. It never checks `event.getSender() === id`, however. For invite, kick or ban events, where the actor differs from the target, nothing proves the unsigned profile describes the target and not the actor. This needs one live capture of such an event to confirm. Not changed since the audit.
+  - *Fix:* Accept the unsigned profile only when `event.getSender() === id`. Otherwise use `content.displayname` alone, or skip the event. Add a fixture-based test with an invite/ban event whose sender differs.
+  - *Files:* `src/chat/native-identities.ts`, `tests/chat-deleted-account.test.cjs`
+  - *Verify:* `node --test tests/chat-deleted-account.test.cjs` (add: membership event with `sender !== state_key` never yields the sender's name)
+
+- [ ] **C35** `[HIGH]` Make `chatSearch: false` stop the native-identities hooks and the page-bridge classifier.
+  - *Done:* `setChatEnabled` in `src/chat/content/lifecycle.ts` calls `RCSDirectory.setEnabled(false)`, which cancels the in-flight load, clears `classifySent`, stops new `classify()` requests and dispatches `rcs-native-identities-clear`. It also calls `RCSChatStartup.stop()` and `teardownChatUI`, which runs `RCSNativeLabels.clear()`. `clear()` in `native-identities.ts` restores the hooked methods.
+  - *Problem:* `native-identities.ts` has no enabled flag. Its `customElements.define` patch and each `connectedCallback` still call `bindHost()`, which re-installs the `getDisplayName`/`getAvatar` hooks after opt-out. Those hooks can still rewrite placeholders via `stateIdentity`. Nothing tells the page world to stop. A `classify-accounts` queue already accepted by `src/chat/page-bridge/classify.ts` keeps issuing hover-card `fetch()` calls (`env.classifier.wanted` is only cleared on owner change or after four rate-limit strikes), and the Matrix capture listeners (`watchDirectory`) stay attached.
+  - *Fix:* Add `enabled` to `RCSNativeIdentities`, which `bindHost` and the hooks check, and set it from the `clear`/`start` events. Add a page-world `rcs-chat-disabled` signal that clears `env.classifier.wanted` and calls `detachNativeClient()`.
+  - *Files:* `src/chat/native-identities.ts`, `src/chat/page-bridge/classify.ts`, `src/chat/page-bridge/directory.ts`, `src/chat/directory-store.ts`, `tests/chat-deleted-account.test.cjs`, `tests/directory.test.cjs`
+  - *Verify:* `node --test tests/chat-deleted-account.test.cjs` (add: after `rcs-native-identities-clear` with chat disabled, a new `connectedCallback` installs no hook)
+
+- [ ] **C36** `[MEDIUM]` Queue one trailing rerun when `RCSNativeLabels.update` arrives during an in-flight pass.
+  - *Done:* `clear()` runs only `if (wasActive)`, so the no-deleted-contacts storm is gone (`update` in `src/chat/native-labels.ts`). The `aria-description` leak is closed: `setAttribute` records the original value and `restoreScope` restores or removes it whenever a scope's person changes or is unbound.
+  - *Problem:* `update()` returns immediately when `inFlight` is set, so a directory or mutation change that arrives mid-pass is not queued. It is only picked up by a later scheduled refresh.
+  - *Fix:* Set `refreshAll = true` (or a `rerun` flag) when `update` is called while `inFlight`, and re-run once in the `finally`.
+  - *Files:* `src/chat/native-labels.ts`, `tests/native-labels.test.cjs`
+  - *Verify:* `node --test tests/native-labels.test.cjs` (add: an update during an in-flight pass triggers exactly one trailing pass)
+
+- [ ] **C37** `[MEDIUM]` Finish the suspend/resume cleanup for minimized, drawer and mobile-Back transitions.
+  - *Done:* `suspend()` in `src/chat/unified-search/lifecycle.ts` now closes the menu, suggestions, date picker and filter rail, releases the result window, and clears the query and capture timers. `resume()` re-syncs and reloads dirty summaries and saved results. `loadSummaries` returns when `suspended` and re-checks `destroyed` after the await. `teardownChatUI` clears `openListRequested`.
+  - *Problem:* `suspend()` does not call `stopBackfill`, so a `backfillTask` keeps running. It also leaves `previewTimer` running (`clearPreviews` is only called from `destroy` and `resetSaved`). Retained lists are not in `env.controls`, so `rcs-conversation-activity` and directory renders skip them until `resume()`. The minimized search button sets `openListRequested` with no timeout, and `list.open()` does not check `suspended`. `loadSummaries` has no early `destroyed` return, so its `finally` still calls `updateControls` and `scheduleSavedRefresh`. The `scopeBar` debounce overflow and the `320px` short-drawer fallback were not re-checked.
+  - *Fix:* In `suspend()`, call `stopBackfill(false)` and clear `previewTimer`. Add `if (this.destroyed) return` at the top of `loadSummaries` and its `finally`. Time-box `openListRequested`, and make the minimized open wait for `resume()`.
+  - *Files:* `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/content/lifecycle.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: after `suspend()` no backfill task or preview timer remains)
+
+- [ ] **C38** `[MEDIUM]` Stop the startup shimmer arming before `chatSearch: false` is known.
+  - *Done:* The `fasterChatSync` half no longer uses a fixed poll window. `src/chat/chat-cache-read.ts` wraps `rs-matrix-client.startSync`, applies `FAST_POLL_MS` in `startClient` and per host, and uses the `rcs-chat-sync-ready` / `rcs-chat-sync-settings` handshake so a late setting is still applied.
+  - *Problem:* `chat-startup.ts` arms the hold from `queueMicrotask(wake)` before the async `getSettings()` resolves. For opted-out users the shimmer can show briefly until `stop()` runs on the response. A `startClient` call that happens before the setting arrives still uses the default poll timeout, which is minor.
+  - *Fix:* Do not arm the hold until `getSettings()` has resolved (or a synchronous opt-out hint says enabled). Stay conservative and arm when settings are unavailable.
+  - *Files:* `src/chat/chat-startup.ts`, `tests/chat-startup-hold.test.cjs`
+  - *Verify:* `node --test tests/chat-startup-hold.test.cjs` (add: with `chatSearch: false` in the settings response, no `[data-rcs-ui=startup]` host is ever inserted)
+
+## Phase 5 — Verification
+
+- [ ] **C39** Run the verification gate across every chat layout.
+  - *Problem:* Each fix adds its own regression test, but the layouts interact (floating drawer over the Reddit feed, minimized chat, phone sheet), so the end state needs one combined pass.
+  - *Fix:* Run the full suite and package checks, update the chat specs and `docs/guides/interaction-lifecycle-contract.md` in the implementing commits, then do read-only live checks on desktop full-screen, floating, minimized and `--phone`: extension lists, popovers and the date picker never scroll the room or host feed; global and room search open active, inactive and cold rooms and highlight the target on the first try (including tall messages and re-jumps); the `+N` chip opens and closes with no console errors; `/` types normally in the composer; `Escape` peels one overlay at a time.
+  - *Files:* `tests/`, `docs/specs/chat-scroll-spec.md`, `docs/specs/chat-startup-spec.md`, `docs/specs/chat-history-search-spec.md`, `docs/guides/interaction-lifecycle-contract.md`
+  - *Verify:* `npm run check && npm run test:quiet && npm run verify:package && npm run verify:firefox`, then `node scripts/live/browser.mjs` (read-only).
 
 ---
 
-## CW4: Startup, Lifecycle, Mode/Room Transitions, Identities, Account Switching & Opt-Out (`C26`–`C38`)
+## Open Decisions / Risks
 
-- [ ] **C26 `[CRITICAL]` — Cross-account data bleed, dropped live updates & infinite search-wipe loop on in-place account switch**
-  - **Files:** `extension/directory-store.js:159-168,190-198`, `extension/content.js:803-805,815-816,826-827`, `extension/unified-search.js:102`, `extension/page-bridge.js:212-222`
-  - **Failure mode:** `watchDirectory` suppresses `rcs-directory-changed`, and `directory-store.js` fails to update `currentOwner` or reset `startup`/`classifySent` on `accountChanged`. After an in-place account switch, the previous account's `storage.onChanged` updates bleed into the new session, the new account's activity/history events are dropped, and `unified-search.js:102` wipes the user's typed search query on every newly ingested message.
-  - **Fix:** Reset `currentOwner`, `startup`, and `classifySent` cleanly on `accountChanged`, filter `storage.onChanged` strictly by the active owner key, ensure `rcs-directory-changed` propagates on owner transitions, and only clear user search input once on actual owner change (never on subsequent message ingestion).
-
-- [ ] **C27 `[CRITICAL]` — Simultaneous multi-tab `emptyCache()` race on account switch wipes the new account's freshly synced chat cache; `bookOf()` leaks timers dropping `confirm()`**
-  - **Files:** `extension/account-broker.js:216-217`, `extension/chat-ownership.js:24-44,48-61,93-114`
-  - **Failure mode:** On account switch across multiple open Reddit tabs, tabs race calling `emptyCache()` concurrently; a slower tab's `emptyCache()` runs *after* the active tab has already synced the new account, wiping the new account's fresh chat cache. In `chat-ownership.js`, `bookOf()` leaks uncancelled timers that can drop `confirm()` callbacks.
-  - **Fix:** Scope `emptyCache()` to the specific departing account/epoch (or serialize account-switch cache invalidation centrally inside the service worker before broadcasting reload/re-init), and clear/replace pending timers cleanly in `bookOf()` so `confirm()` is never lost.
-
-- [ ] **C28 `[HIGH]` — Foreign session token not enforced in `liveClient()` / `identity-context`; sign-out & account-switch fail to clear suspended UI & leak active filters into the new account**
-  - **Files:** `extension/page-bridge.js:13-16,195-206,1936-1953`, `extension/unified-search.js:102,224,444,693`, `extension/content.js:391,397-403,809`
-  - **Failure mode:** `liveClient()` / `identity-context` does not strictly verify that the Matrix client's active session/owner matches the current authenticated user. On sign-out or account switch, suspended search UIs (e.g., minimized floating chat or mobile background sidebar) are skipped during teardown and retain the old account's active filters (`dates`, `from`, `wholeWord`, `sort`, `queryOptions`) and rendered rows into the new account.
-  - **Fix:** Enforce owner/session validation in `liveClient()` and `identity-context`; tear down & reset *all* UI instances (including suspended/retained lists) on sign-out and account switch, clearing every filter (`dates`, `from`, `wholeWord`, `sort`, `queryOptions`, results, and notices).
-
-- [ ] **C29 `[HIGH]` — Concurrent `_read(owner)` vs `clear(owner)` race in `message-accounts.js` can deadlock `deleteDatabase` (no `onblocked` handler) or mark a deleted store `'ready'`; `_erase()` skips `_sharedReadsDone()`**
-  - **Files:** `extension/message-accounts.js:46,108-124,130-144,321-344`
-  - **Failure mode:** Running `clear(owner)` while `_read(owner)` holds an open IndexedDB connection can deadlock `indexedDB.deleteDatabase()` (no `onblocked` handler, and open handles aren't closed via `onversionchange`), or let the late `_read()` transition a just-deleted store back to `'ready'`. `_erase()` also bypasses `_sharedReadsDone()`.
-  - **Fix:** Serialize per-owner open/read/clear/erase operations with an epoch counter, close connections on `onversionchange`, handle `deleteDatabase` `onblocked` cleanly, await `_sharedReadsDone()` inside `_erase()`, and discard stale read completions whose epoch was superseded.
-
-- [ ] **C30 `[HIGH]` — `adapter.js` `chatRoots()` rAF-only cache breaks `chat-startup.js` early capture, defeats `scheduleNavigation()` pre-paint remount, & freezes at `[]` in background tabs**
-  - **Files:** `extension/adapter.js:56-62`, `extension/chat-startup.js:91-104,148`, `extension/content.js:884-898`
-  - **Failure mode:** `chatRoots()` caches results until the next `requestAnimationFrame`. Before first paint (`chat-startup.js`), inside `scheduleNavigation()` pre-paint remounts, or in background tabs where rAF is paused/throttled, `chatRoots()` stays stuck at stale `[]`, causing missed startup capture, failed remounts, and silent live-sync disconnects.
-  - **Fix:** Expire/invalidate the `chatRoots()` cache via microtask (`queueMicrotask`) or explicit mutation/navigation invalidation (never solely via rAF), and bypass the cache when `document.hidden` is true or when an explicit fresh lookup is requested.
-
-- [ ] **C31 `[HIGH]` — `chat-startup.js` prematurely reveals empty lists after 300ms during slow/cold sync or cache clear, and falsely re-triggers shimmer hold minutes later over settled lists in minimized/phone flows**
-  - **Files:** `extension/chat-startup.js:39-43,47-54`, `extension/content.js:920`
-  - **Failure mode:** A fixed 300ms fallback reveals an empty chat list mid-sync on slow connections or after cache clear, causing jarring empty→populated pop-in. Conversely, in minimized floating chat or phone navigation flows, transient DOM detachment minutes later re-arms the startup shimmer hold over an already-settled conversation list.
-  - **Fix:** Latch startup-hold completion once the list has settled for the current session/account (resetting only on account change or hard reload) and tie cold-sync reveal to actual directory/sync readiness with a sensible bounded timeout rather than a 300ms blind flip.
-
-- [ ] **C32 `[HIGH]` — In-room search button (`triggerHost`) permanently disappears if `<header>` hydrates late or is re-rendered by Lit**
-  - **Files:** `extension/content.js:287-299,509-538,943`
-  - **Failure mode:** Room mount attaches `triggerHost` once on initial room detection; if `<header>` isn't rendered yet or Lit replaces `<header>` during room hydration/title updates, the in-room search button disappears permanently until the user switches rooms.
-  - **Fix:** Observe/verify `triggerHost.isConnected` inside the active room header on room header mutations/updates and re-mount cleanly whenever `<header>` appears or replaces its children.
-
-- [ ] **C33 `[HIGH]` — Room search leaks `sort`/`from`/`queryOptions`/`previousQuery` across close & room switches (skipping `ensureData()` on repeated filters) and releases the *new* room's saved data in `close()`**
-  - **Files:** `extension/content.js:484-487,528-533`, `extension/unified-search.js:699,706,708-709`
-  - **Failure mode:** Switching rooms or closing room search preserves `sort`, `from`, `queryOptions`, and `previousQuery`, causing stale filters to apply to the next room and skipping `ensureData()` when the same filter is re-selected. Worse, `close()` can release the *newly active* room's saved data instead of the room being closed.
-  - **Fix:** Reset all room-scoped search state (`sort`, `from`, `queryOptions`, `previousQuery`, `dates`, `wholeWord`, `senderPickerDismissed`) on room switch and close, and capture the departing `roomId` before invoking `releaseSavedRoom(departingRoomId)`.
-
-- [ ] **C34 `[HIGH]` — `native-identities.js` attributes the WRONG user's username & avatar to deleted/unavailable members on invite/kick/ban events**
-  - **Files:** `extension/native-identities.js:30-35`
-  - **Failure mode:** Membership event scanning inspects events without verifying `event.getSender() === id` (or checking `RCSChatOwnership.owns`), so on invite/kick/ban events where `sender` is an admin/inviter and `state_key` is the deleted/unavailable target, the inviter's username and avatar are attributed to the deleted member.
-  - **Fix:** Match identity metadata strictly to the event's `state_key` (for `m.room.member` content) or verify `event.getSender() === id` (for message events), and validate via `RCSChatOwnership.owns` before caching.
-
-- [ ] **C35 `[HIGH]` — Opting out (`chatSearch: false`) fails to keep `native-identities.js` disabled (re-hooks on next `connectedCallback`) and fails to stop `page-bridge.js` hover-card `fetch()` calls & Matrix capture listeners**
-  - **Files:** `extension/native-identities.js:48-94,100-122`, `extension/content.js:991-995`, `extension/native-labels.js:73`, `extension/directory-store.js:22-34,171-178`, `extension/page-bridge.js:230-265,927-957`
-  - **Failure mode:** Turning `chatSearch` OFF does not stop `native-identities.js` from re-hooking on the next custom-element `connectedCallback`, nor does it stop `page-bridge.js` from firing hover-card `fetch()` requests and keeping Matrix capture listeners active.
-  - **Fix:** Maintain an explicit enabled flag checked in every `native-identities.js` hook (early-returning without mutating DOM when disabled) and wire a clean `chatSearch: false` teardown signal into `page-bridge.js` and `directory-store.js` that detaches Matrix capture listeners and halts hover-card fetches until re-enabled.
-
-- [ ] **C36 `[MEDIUM]` — `native-labels.js` drops updates while `inFlight`, triggers per-refresh `clear()`/`requestUpdate()` storms with 0 deleted contacts, & leaks `aria-description="Unavailable account"` on recycled/restored rows**
-  - **Files:** `extension/native-labels.js:20,67-85,113,123-135`, `extension/native-identities.js:40,113-122`, `extension/page-bridge.js:1955`
-  - **Failure mode:** Updates arriving while `inFlight` are silently dropped rather than queued; each refresh runs `clear()`/`requestUpdate()` even when 0 deleted contacts exist; recycled virtual-list rows keep stale `aria-description="Unavailable account"` after displaying an active user.
-  - **Fix:** Coalesce updates arriving while `inFlight` into one trailing rerun; no-op when no deleted contacts exist and nothing needs restoring; always remove `aria-description` when restoring or binding an active user row.
-
-- [ ] **C37 `[MEDIUM]` — Suspended/minimized/resize transitions: `suspend()` leaves `backfillTask`/`previewTimer`/`outside` listeners active; `retainedLists` miss directory/activity updates on mobile Back; minimized search button calls `open()` on still-suspended list or leaks `openListRequested`; `scopeBar` debounce layout overflow & short-drawer `320px` fallback; `loadSummaries()` runs after `destroy()`**
-  - **Files:** `extension/unified-search.js:93,98-99,112-113,137,175,443,694`, `extension/content.js:549-550,582-591,790-822,944-945,963-974`
-  - **Failure mode:** Multiple edge-case transition leaks across minimized floating chat, narrow drawers, and mobile Back: timers/listeners survive `suspend()`, retained sidebar lists don't refresh directory/activity changes upon mobile Back, clicking search from minimized can call `open()` while still suspended or strand `openListRequested`, `scopeBar` overflows before debounce fires or falls back to `320px` in short drawers, and async `loadSummaries()` writes into a destroyed instance.
-  - **Fix:** Pause/clear `backfillTask`, `previewTimer`, and `outside` listeners in `suspend()`; sync directory/activity state on `resume()` for retained lists; gate minimized-search `open()` on resume completion and clear `openListRequested` on timeout/cancel; clamp drawer sizing to actual container height and guard `loadSummaries()` with `if (this.destroyed) return;`.
-
-- [ ] **C38 `[MEDIUM]` — Startup settings races: `fasterChatSync` misses cold `startClient()` poll timeout & `chat-startup.js` can flash shimmer placeholders when `chatSearch: false`**
-  - **Files:** `extension/chat-cache-read.js:11,55-62,73`, `extension/chat-startup.js:139-148`
-  - **Failure mode:** Cold tabs where Reddit's Matrix client boots slower than the poll timeout miss `fasterChatSync` acceleration; conversely, `chat-startup.js` can arm shimmer placeholders before `chatSearch: false` settings arrive, causing a brief blank/shimmer flash for opted-out users.
-  - **Fix:** Hook client boot event/setter cleanly instead of relying solely on a short fixed poll window, and persist/check a synchronous opt-out hint (or avoid arming shimmer until enabled state is confirmed) so `chatSearch: false` never flashes placeholders.
-
----
-
-## Verification Gate (Phase 2)
-
-After approved fixes are implemented:
-1. **Unit & regression tests (`npm test`):** Add targeted jsdom regression tests for every fixed class:
-   - Virtual scroll resume after `suspend()` (`C01`), overscroll containment & bounded scroller selection (`C02`–`C04`), `DatePicker` resize/incremental scroll/roving tabindex (`C05`).
-   - Inactive group/modmail/`reddit_titled_direct` `prepareNavigation()` & `fetchRoomEvent` (`C07`), unconditional `data-rcs-room-id` stamping (`C08`), v1 `legacyComplete` preservation (`C09`), pre-render/tall-message `revealMessage()` & navigation cancellation (`C10`–`C11`), sticky `inaccessible` / global `coverage.complete` / redacted ghost removal / backfill lease recovery (`C12`–`C16`).
-   - Room Search `+N` ShadowRoot positioning & `RCSFilterRail` teardown (`C20`–`C21`), layered `Escape`, `/` composer guard, & outside-menu click handling (`C22`–`C24`).
-   - In-place account switch & multi-tab `emptyCache()` isolation (`C26`–`C28`), `message-accounts.js` concurrent read/clear (`C29`), `chatRoots()` invalidation (`C30`), late `<header>` remount & room filter reset (`C32`–`C33`), deleted-user identity attribution (`C34`), and `chatSearch: false` clean teardown (`C35`).
-2. **Spec updates (`AGENTS.md`):** Update `docs/chat-scroll-spec.md`, `docs/chat-startup-spec.md`, and `docs/interaction-lifecycle-contract.md` in the same commit as implementation changes.
-3. **Package & byte-equality check:** Run `npm run package` and verify `extension/` vs. `artifacts/reddit-chat-search/` byte equality and zip integrity.
-4. **Targeted read-only live checks (`scripts/live/browser.mjs`):** Verify desktop full-screen chat, floating drawer, minimized chat, and `--phone` layout:
-   - Left chat list + extension search/filter popovers/date picker scrolling never scrolls the active chat room or host Reddit feed.
-   - Global & in-room search opens active, inactive, and cold rooms and scrolls/highlights the target message reliably on first try (including tall messages & re-jumps).
-   - Room Search `+N` chip opens/closes cleanly without console errors; `/` inside chat composer types `/` normally; `Escape` peels overlays one layer at a time.
+- **C15** probably splits in two: (a) page-bridge `/rooms` scan validation and error state; (b) `other-tab` retry plus lease release in `src/worker/cache-broker.ts`.
+- **C34** may already be correct; decide after one live capture whether it stays open or is retired.
+- **C06** is about the feed module `src/feeds/smooth-scroll.ts`, which was rewritten after the audit. It may move to the performance plan.
+- **Test gaps:** no test covers `storeInactiveRoom` or `prepareNavigation` (C07); `tests/chat-filter-rail.test.cjs` mounts the rail inside a `div`, never as a direct shadow-root child (C20).
+- **New, minor:** suggestion option navigation in `src/chat/unified-search/keyboard.ts` no longer scrolls the list, so a long suggestion list may not keep the active option in view (found during the C03 check).

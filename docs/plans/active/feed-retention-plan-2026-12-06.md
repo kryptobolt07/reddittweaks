@@ -1,209 +1,117 @@
-# Feed retention implementation plan
+# Feed Retention: Invisible Own-Layer Cleanup
 
-- **Status:** `draft` (plan only — no code changed yet)
-- **Progress:** `0 / 7` items complete
+- **Status:** `in-progress`
+- **Progress:** `4 / 8` items complete
 - **Branch:** `main`
-- **Last Updated:** `2026-12-06`
+- **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/specs/smooth-feeds-sitewide-spec.md`, `docs/specs/profile-tab-transition-spec.md`
 
-2026-12-06. Plan only; no code changed by this document. The evidence and the X
-comparison are in `docs/archive/feed-retention-analysis-2026-12-06.md`. The baseline findings are
-in `docs/archive/reddit-feed-memory-findings.md`; extension-side IDs (D-05, D-06, D-09, D-10…)
-refer to `docs/archive/resource-handling-audit-2026-12-04.md`.
+---
 
-## 0. Decision
+## Goal
 
-Changes must not affect the behaviour the reader expects normally. What the reader sees,
-what they can do, and what they get back when they return to something must stay the same
-as it would be without the change. That is the test for everything below, not a list of
-specific symptoms: anything that cannot pass it is out of scope, whatever it saves.
+Reduce only the renderer memory the extension itself creates and keeps in profile discovery: cards it never shows, retired cards and their bookkeeping, pending hydration work for offscreen cards, and timers, observers and parked containers that outlive a route or account change. Evidence and the comparison with X are in `docs/archive/feed-retention-analysis-2026-12-06.md`; the baseline is in `docs/archive/reddit-feed-memory-findings.md`; the D-xx IDs refer to `docs/archive/resource-handling-audit-2026-12-04.md`. Re-verified against `src/posts/discovery/` on 2026-12-08 (HEAD `ef9ee9b`): most of the cleanup landed in `6c68daf` ("release unused profile feed resources").
 
-- `topStack` caps (managed and native feeds) are **not** part of this plan.
-- Trimming or resetting Reddit's detached feed on route change is **not** part of this
-  plan.
-- Evicting loaded records/cards that the list can scroll back to is **not** part of this
-  plan.
+## Non-Goals
 
-The design notes for those options stay in `docs/archive/feed-retention-analysis-2026-12-06.md`
-(§8) and `docs/archive/reddit-feed-memory-findings.md` (options for a `topStack` cap), so the
-knowledge is kept without committing to a visible change.
+Changes must not affect what the reader expects. What they see, what they can do, and what they get back when they return must stay as it would be without the change; anything that cannot pass that test is out of scope, whatever it saves.
 
-What remains is work that is invisible by construction: our own hidden, retired, queued
-and torn-down state.
+- Reddit's `topStack` (managed or native), the detached previous feed and the native feed's own retention. A `topStack` cap leaves blank spacers or rebuild flashes on deep scroll-back; a native trim adds private-API risk and changes Back; a detached-feed reset loses the route's cards on Back. Design notes stay in `docs/archive/feed-retention-analysis-2026-12-06.md` §8 and `docs/archive/reddit-feed-memory-findings.md`.
+- The transient renderer spike while Reddit builds the post page over the old feed.
+- Evicting loaded records or cards the list can scroll back to (`live`, `archived`, `nodes`, `renderedPosts`).
+- Wrapping or modifying Reddit's virtualizer to satisfy the counters.
 
-## 1. Scope
+---
 
-Reduce only the renderer memory the extension itself creates and retains:
+## Progress Sync Rule
 
-1. cards the extension creates but never shows (already addressed by D-01),
-2. retired cards and per-card bookkeeping the extension still holds,
-3. pending hydration work for offscreen cards,
-4. timers, observers and parked containers that survive route/account changes.
+- Every commit that finishes a plan item **must** flip `- [ ]` → `- [x]` and update `Progress: X / Y` in the same commit (`npm run check` enforces exact parity between `Progress: X / Y` and the checkboxes below).
+- Keep stable IDs (`F00`, `F01`, …) so commits, PRs, and specs can cite them unambiguously.
+- When `X == Y`, update `Status` to `completed`, move this file from `docs/plans/active/` to `docs/plans/archive/`, and remove its row from `docs/plans/README.md`.
 
-Not in scope:
+---
 
-- Reddit's `topStack`, the detached previous feed, and the native feed's retention.
-- The transient renderer spike when Reddit builds the post page over the old feed.
-- Any eviction that can make a previously shown item disappear or change on scroll-back.
-
-## 2. Current state on this branch
-
-Verified against the code on 2026-12-06:
+## Current State (2026-12-08)
 
 | Item | State | Evidence |
 | --- | --- | --- |
-| D-01: no card for unverified archive records in Deleted | **Done** | `post-discovery.js:3930-3943` omits before `this.card(post)`; register records it as addressed |
-| `dropCard()` clears `publishedCards` | **Partial** | `dropCard()` (`post-discovery.js:1908`) does not; two callers do it manually (`:3531`, `:3937`), others do not (`:1778`) |
-| D-09: retired cards leave `nodes`/`postMetadata` | **Open, gated** | `pruneVirtualSlots()` (`:704`) prunes slot maps only; only safe when the node cannot be restored |
-| D-05: native hydration queue is uncapped | **Open** | `queueNative()` accepts without a bound |
-| D-06: per-view maps grow with pages | **Open, narrowed** | `live`, `archived`, `nodes`, `postMetadata`, `renderedPosts`; only auxiliary maps are safe to cap |
-| D-10: teardown leaves timers/deferred work | **Partial** | `reset()`/`detach()` clears much (`:502-507`), not all handles |
-| Release on route/account change | **Partial** | managed feeds release via `_virtualizeTop`/`syncFeed`; suspended views need checks |
-| Managed/native `topStack` cap, detached-feed reset | **Not planned** | rejected by the UX constraint in §0 |
+| D-01: no card for unverified archive records in Deleted | **Done** | `omitArchiveCard` (`src/posts/discovery/activity-recovery.ts`) is checked before `this.card(...)` in `renderProfilePosts` (`profile-batches.ts`) and `deduplicate` (`dedupe-summary.ts`); 6c68daf replaced the hidden proof cards with facts |
+| `dropCard()` clears `publishedCards` | **Done** | `dropCard` (`removed-rechecks.ts`) deletes `nodes`, `postMetadata`, `publishedCards`, `rechecks.near`; no other `publishedCards.delete` exists |
+| D-09: retired cards leave `nodes`/`postMetadata` | **Open, gated** | `pruneVirtualSlots` (`virtualization.ts`) prunes slot maps and presentation state only; only safe when the node cannot be restored |
+| D-05: native hydration queue is uncapped | **Done** | `enqueueNative`/`refillNativeQueue` (`native-queue.ts`) with `nativeQueueLimit = 64` (`constants.ts`); 6c68daf |
+| D-06: per-view maps grow with pages | **Open, narrowed** | `postStatuses`, `replyContexts`, `replyAuthors`, `replyArchiveChecked`, `recoveryChecked`, `sourceFrontiers` have no caps; `live`, `archived`, `nodes`, `renderedPosts` stay unbounded by design |
+| D-10: teardown leaves timers/deferred work | **Done** | `reset()` (`view-reset.ts`) clears every handle named in the register; only fire-and-forget one-shots remain (`timeFallback`, tab-strip restore timers) |
+| Release on route/account change | **Done** | `discardAllParked`/`discardParked` (`view-parking.ts`) call `reset()` on parked states; `parkedViewState` nulls observers and timers; managed feeds still release via `trackVirtualization`/`flushVirtualization` |
+| Managed/native `topStack` cap, detached-feed reset | **Not planned** | rejected by the UX constraint in Non-Goals |
 
-Line numbers drift; use the function names.
+## Guardrails
 
-## 3. Guardrails
+- **UX gate:** a change ships only if the reader could not notice it: no blank rows, no loader replacing shown content, no scroll jump, no lost card state.
+- Zero idle or off-surface cost: subscribe lazily; disconnect on route, filter, suspend, minimize and disable.
+- Bound every collection with a stated limit, eviction policy and failure behaviour; use weak references for bookkeeping that must not keep nodes alive.
+- Batch reads before writes; work proportional to changed nodes; zero timer and frame handles after teardown.
+- Account and tab isolation: reset on owner change; scope caches by owner.
+- Never drop visible or near-visible cards (the backscroll buffer counts as visible), ads, sponsored rows or `data-rt-skip` units, or a hydrated visible card. On filter change an item shown before must not regress; `pagehide` resets on real route changes while bfcache-persisted pages keep state.
+- Live testing stays read-only, spaced, one launch; no heap snapshots on live tabs without asking. Specs change in the same commit as the code.
 
-- **UX gate:** a change ships only if the reader's normal behaviour is unchanged. Judge it
-  by what the reader sees, does, and returns to; if they could notice the difference, it
-  does not ship.
-- Zero idle/off-surface cost. Subscribe lazily; disconnect on route, filter, suspend,
-  minimize and disable.
-- Bound every collection with a stated limit, eviction policy and failure behavior.
-- Weak references for bookkeeping that must not keep nodes alive.
-- Batch reads before writes; work proportional to changed nodes.
-- Zero timer/frame handles on teardown.
-- Account/tab isolation: reset on owner change; scope caches by owner.
-- Live testing stays read-only, spaced, one launch; no heap snapshots on live tabs
-  without asking.
-- Specs updated in the same commit as the implementation.
+---
 
-## 4. Phase 0 — measurement harness
+## Phase 0 — Measurement
 
-- [ ] **F00** Add a debug-only (setting-gated, default off) snapshot returning cheap counters (`nodes.size`, `virtualNodes.size`, `renderedPosts.length`, published keys, `topStack.length`, placeholder count, queue length, per-view map sizes, `document.getElementsByTagName('*').length`) with no timers and no always-on IPC/storage writes.
-- Reuse the December 6 capture shape (RSS + DOM + stack + heap counters) for before/after.
-  `topStack.length` is measured for context, not changed.
-- Baseline to beat on the Deleted view with a 100-record synthetic archive: one verified
-  card, hidden staging empty, node count bounded (the paging follow-up already showed
-  25 cards and ~30k nodes after GC; use that as the reference).
+- [ ] **F00** Add a setting-gated retention counter snapshot for before/after captures.
+  - *Problem:* No debug snapshot exists. A grep of `src/` for a snapshot/counters/retention probe finds nothing. Counters (`nodes.size`, `virtualNodes`, `renderedPosts.length`, `publishedCards.size`, `nativeBatch.queue.length`, per-view map sizes, DOM element count) can only be read by hand-written page scripts.
+  - *Fix:* Add a `retentionSnapshot()` method on `Discovery` returning those counters, reachable only when a default-off debug setting is on. No timers and no storage or IPC writes.
+  - *Files:* `src/posts/discovery/controller.ts`, `src/posts/discovery/view-reset.ts` (state names), `tests/post-discovery.test.cjs`
+  - *Verify:* `node --test tests/post-discovery.test.cjs` (add: snapshot is absent while the setting is off, and counts a mounted 100-record Deleted view with one verified card).
 
-## 5. Phase 1 — invisible own-layer retention
+## Phase 1 — Invisible Own-Layer Retention
 
-### 5.1 Centralize `dropCard()` ownership
+- [x] **F01** Centralize `dropCard(key)` ownership.
+  - *Done:* `dropCard` in `src/posts/discovery/removed-rechecks.ts` now deletes `nodes`, `postMetadata`, `publishedCards` and `listState.rechecks.near`. It unobserves the card, clears `rtEnterTimer`, removes the card from the native queue and active batch, aborts its request, and removes and prunes the outer virtual slot. `publishedCards.delete` appears nowhere else in `src/`. Every caller in `profile-batches`, `own-list-load`, `removed-store`, `viewed-history`, `dedupe-summary` and `view-parking` goes through it. Landed in 6c68daf; `dropCard` itself is only a rename-move from the old `post-discovery.js`.
+  - *Files:* `src/posts/discovery/removed-rechecks.ts`, `tests/post-discovery.test.cjs`
+  - Test: "dropping a published card releases pending work and the same key can publish again".
 
-- [ ] **F01** Centralize `dropCard(key)` in `extension/post-discovery.js` so one path deletes `nodes`, `postMetadata`, removal-recheck `near`, and `publishedCards`, removing manual `publishedCards.delete()` call sites.
-- Keep dropping the outer virtual slot and pruning it.
-- Invisible because the card is already being dropped by an existing decision.
-- Tests: drop a published card; assert `nodes`, `postMetadata`, `publishedCards` and the
-  DOM are clear; assert a subsequent render can republish the item.
+- [ ] **F02** Prune `nodes`/`postMetadata` for retired virtual-slot chains that cannot be restored (D-09, gated).
+  - *Problem:* `pruneVirtualSlots` in `src/posts/discovery/virtualization.ts` forgets only `virtualNodes`/`virtualSlots` and undoes filter and order state. It never removes the card's `this.nodes` or `postMetadata` entry. `trackVirtualization` only prunes slots that already left the feed. Retired cards therefore stay in `nodes` until `reset()`, as the register describes.
+  - *Fix:* On prune of a chain whose original is gone and whose placeholder is out of every parked or restorable feed, call `dropCard`-style cleanup for the key. Skip it when invisibility cannot be proven, which is the plan's open decision. Keep the restorable-chain case untouched.
+  - *Files:* `src/posts/discovery/virtualization.ts`, `src/posts/discovery/removed-rechecks.ts`, `tests/post-discovery.test.cjs`
+  - *Verify:* `node --test tests/post-discovery.test.cjs` (add: a gone chain shrinks `nodes`; a restorable chain keeps its pill/state with no re-decoration. Existing related test: "discarding a native placeholder forgets its card while nested swaps and a parked feed retain valid slots").
 
-### 5.2 D-09 — retired cards leave `nodes` (gated)
+- [x] **F03** Cap `queueNative()` hydration queue (D-05).
+  - *Done:* `nativeQueueLimit = 64` in `src/posts/discovery/constants.ts`. `enqueueNative` in `native-queue.ts` bounds `batch.queue` and, on overflow, replaces the furthest-in-order entry (visible-first via `nativeQueueOrder`) and sets `overflow`/`overflowCursor`. `refillNativeQueue` re-admits `queued` cards from `nodes` when the queue drains below half. `queueNative` skips hidden, disconnected and non-idle nodes, and the per-card state replaces the dedupe Set. Concurrency stays 1-4 in `drainNative`. Landed in 6c68daf ("cap queued native hydration without discarding demand").
+  - *Files:* `src/posts/discovery/native-queue.ts`, `src/posts/discovery/constants.ts`, `tests/post-discovery.test.cjs`
+  - Test: the 500-card burst test asserts queue length 64, dropped and hidden nodes never start, and nothing is lost.
 
-- [ ] **F02** Prune `nodes`, `postMetadata`, decorations, and recovery entries for retired slot chains that cannot be restored by Reddit (`topStack` restorable chains keep bookkeeping/weak refs to prevent re-decoration flashes; skip if invisibility cannot be proven).
-- Tests: simulate a retired chain that is gone; assert maps shrink. Simulate a chain that
-  Reddit restores; assert no re-decoration flash and the pill/state survives.
+- [ ] **F04** Bound auxiliary per-view maps only (D-06, narrowed).
+  - *Problem:* Per-view maps `postStatuses`, `replyContexts`, `replyAuthors`, `replyArchiveChecked`, `recoveryChecked`, `recoveredKeys`, `sourceFrontiers` and `commentOrigins` are created in `view-reset.ts` and grow with every page. Nothing evicts them; the only size caps in `src/posts/discovery/` are `avatarHints` (300) and `blockedProbes` (50). `live`, `archived`, `nodes` and `renderedPosts` must stay unbounded.
+  - *Fix:* Add a small shared bounded-map helper with oldest-entry eviction for the auxiliary maps only. Pick stated caps, and make sure eviction cannot re-trigger a recovery or verification loop.
+  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/dedupe-summary.ts`, `src/posts/discovery/activity-recovery.ts`, `src/posts/discovery/controller.ts`, `tests/post-discovery.test.cjs`
+  - *Verify:* `node --test tests/post-discovery.test.cjs` (add: load 10 fixture pages, assert each auxiliary map stays under its cap with items and cards unchanged).
 
-### 5.3 D-05 — bound `queueNative()`
+- [x] **F05** Complete teardown of timers, frames and handles (D-10).
+  - *Done:* `reset()` in `src/posts/discovery/view-reset.ts` now clears and nulls `nativeBatch` (queue, `overflowCursor`, aborts requests), `scrollDeferTimer` plus `scrollDeferred.clear()`, `holdTimer`/`holdKey`, `stripShowTimer`, `removedTabWrites.frame` (cancelled and zeroed), per-card `rtEnterTimer`, `topLoaderTimer`, `nativeResumeTimer` (nulled), `recoveryTimer`, `gateTimer`, `batchFrame`, `sourceRetries` timers, `pagerPacer`, and all observers. `discardParked` runs the same `reset()` on parked state. Only intentionally untracked one-shots remain (`timeFallback`, the `undoTabs` and `leaveRestoreTimer` restores, `tab-strip-handoff` restore timers tied to an abort signal). The plan's list also matches 6c68daf, which scoped observers and pending work.
+  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `tests/post-discovery.test.cjs`
+  - No test names these handles directly. A grep for `stripShowTimer`, `scrollDeferTimer` and `removedTabWrites` in `tests/*.cjs` finds nothing, so a regression test is still welcome.
 
-- [ ] **F03** Cap `queueNative()` (proposal: 64) with a dedupe `Set`, drop disconnected/hidden entries, and preserve visible-first order and concurrency 1–4.
-- Tests: enqueue 500 nodes; assert queue length ≤ cap, stale nodes dropped, visible nodes
-  kept, and the next visible node still hydrates first.
+- [x] **F06** Release parked work on route change and suspended views.
+  - *Done:* `discardAllParked` and `discardParked` in `src/posts/discovery/view-parking.ts` run `reset()` on every parked or search-parked state (`parkLimit = 4`, search parks 3). `reset()` clears `activeProfileBatch`, `nativeBatch.queue` and `requests`, `publishedCards`, `nodes` and `postMetadata`, and removes `host` (which contains the hidden `results`). `pendingProfilePosts` in `profile-batches.ts` is a derived getter and holds nothing. `parkedViewState` nulls the observers, timers and runs while parking. Reddit's feed and `topStack` are untouched.
+  - *Files:* `src/posts/discovery/view-parking.ts`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/profile-batches.ts`, `tests/post-discovery.test.cjs`
+  - Test: "parked profile views are bounded and torn down when evicted, on account change and on preference changes". It asserts `parked.size`, not that queue or batch nodes are gone, so the "queue is gone" assertion is a small gap.
 
-### 5.4 D-06 — bound auxiliary maps only (narrowed)
+## Phase 2 — Verification
 
-- [ ] **F04** Bound auxiliary per-view maps (statuses, reply authors, decorations, source bookkeeping, recovery entries) with oldest-entry eviction while leaving scroll-back rendered lists (`live`, `archived`, `nodes`, `renderedPosts`) untouched.
-- Tests: load 10 pages in a fixture; assert auxiliary maps stay under cap while the item
-  list and cards are unchanged; scrolling back shows the same items.
+- [ ] **F07** Measure before/after and confirm the Phase 1 exit criteria.
+  - *Problem:* F01, F03, F05 and F06 landed with unit tests only, and two of those tests are thin: nothing asserts the F05 timer handles are zeroed, and the F06 test checks `parked.size` only, not that queue and batch nodes are gone.
+  - *Fix:* Add the two missing assertions. With the F00 snapshot, show that the Deleted view with a 100-record synthetic archive keeps one verified card and an empty staging container, that auxiliary maps stay under their caps after 10 fixture pages with the item list unchanged, and that no timers, frames, observers or parked nodes survive a route, account or suspend reset. Then do read-only live spot checks (Deleted follow-up; feed → post → Back) and record the before/after in the release notes (PATCH bump; no storage schema or endpoint change).
+  - *Files:* `tests/post-discovery.test.cjs`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `CHANGELOG.md`
+  - *Verify:* `npm run check && npm run test:quiet && npm run verify:package && npm run verify:firefox`, then `node scripts/live/browser.mjs` (read-only).
 
-### 5.5 D-10 — complete teardown
+---
 
-- [ ] **F05** Enumerate and zero every timer/frame/handle (`scrollDeferTimer`, `stripShowTimer`, `holdTimer`, `removedTabWrites.frame`, per-card enter timers, batch frames) in `reset()`/`detach()`, including suspended and minimized views on route/account change.
-- Tests: start every timer, then reset/detach; assert no pending handle remains and no
-  callback runs afterwards.
+## Open Decisions / Risks
 
-### 5.6 Release parked work on route change
-
-- [ ] **F06** Ensure route-change and suspended-view teardown release parked work (`discardAllParked()`, `pendingProfilePosts()`, `activeProfileBatch`, `nativeBatch.queue`, hidden results container) without touching Reddit's feed or `topStack`.
-- Tests: mount, park, navigate away; assert parked nodes, batch nodes and queue are gone.
-
-**Phase 1 exit criteria:** Deleted view with a 100-record archive keeps one verified card
-and an empty staging container; auxiliary maps stay under their caps with the item list
-unchanged; no pending timers after reset; full suite green; packaged Chromium/Firefox
-builds match sources.
-
-## 6. Rejected by the UX constraint
-
-Kept here as a pointer, not as work:
-
-- **Managed-feed `topStack` cap.** Dropping entries leaves blank spacers or rebuild
-  flashes on deep scroll-back.
-- **Native `topStack` trim.** Same, plus private-API risk and Back behavior changes.
-- **Detached-feed reset.** Back into the route loses its cards.
-- **Per-view eviction of rendered records.** Items would disappear or change on
-  scroll-back.
-
-Design details, bounds and risks are in `docs/archive/feed-retention-analysis-2026-12-06.md` §8;
-the earlier `topStack` cap options remain in `docs/archive/reddit-feed-memory-findings.md`.
-
-## 7. Edge cases
-
-- Ads/sponsored rows and `data-rt-skip` units: never evict or reorder; treat like our own
-  UI.
-- Visible or near-visible cards: never drop; the backscroll buffer is part of "visible"
-  for this rule.
-- Filter change: an item revealed for the first time may show the existing loading card;
-  an item that was already shown must not regress.
-- `pagehide`/bfcache: reset own state on real route changes; persisted pages keep state.
-- Account switch: reset own maps and queues on owner/epoch change.
-- Media: never drop a hydrated, visible card; invisible cards that were never hydrated
-  have no playback to lose.
-- Measurement only: do not wrap or modify Reddit's virtualizer to satisfy the counters.
-
-## 8. Test plan
-
-- Unit (jsdom): 5.1–5.6, including the gated cases in 5.2 (restorable vs gone) and the
-  narrowed 5.4 (auxiliary maps only).
-- Fixtures: 100-record archive for the Deleted view; 10-page mixed feed for auxiliary-map
-  caps; a suspended-view teardown case.
-- Browser fixture pages: assert rendered card counts, placeholder counts, document height
-  and no scroll jump across top/middle/back.
-- Live read-only spot checks (signed-in, spaced, one launch): Deleted follow-up and
-  feed→post→Back. No heap snapshots on live tabs.
-- Full suite and package validation before any release commit; Firefox lint for the
-  Firefox bundle.
-
-## 9. Acceptance criteria
-
-- Deleted view with 100 archive records creates one verified card and leaves the hidden
-  staging empty.
-- Auxiliary maps stay within their caps after 10 pages; the item list, card count and
-  scroll-back content are unchanged.
-- No pending timers, frames, observers or parked nodes after route/account/suspend reset.
-- No change to normally expected behaviour in any fixture or live check: what the reader
-  sees, does and returns to matches the run without the change (checked, for example, as
-  no blank rows, no loader replacing shown content, no scroll jump, no lost card state).
-- Reddit's `topStack` and the post-open transient are unchanged, by design.
-
-## 10. Rollback
-
-- All Phase 1 changes are internal; revert the commit.
-- Keep the stable unpacked folder at `artifacts/reddit-chat-search/`; rebuild with
-  `npm run package` before live checks.
-
-## 11. Version and release notes
-
-Per `AGENTS.md`:
-
-- Phase 1 is a reliability/internal fix → PATCH (e.g. `0.72.1`), with the measured
-  before/after in the release notes.
-- No MINOR bump: there is no new user-facing feature or setting.
-- Never bump the storage schema for this work; no endpoint changes are involved.
-
-## 12. Open decisions
-
-- Cap values for D-05 (proposal 64) and for the auxiliary maps in D-06.
-- Whether D-09 is worth keeping at all if the restorable case cannot be proven invisible.
-- Whether to report the Reddit-side retention upstream with the December 4 retainer paths
-  and the December 6 stack numbers.
+- **F02 (D-09)** is gated: keep it only if the restorable-chain case can be proven invisible; otherwise retire it.
+- Cap values for the auxiliary maps in **F04** (the queue cap in F03 settled at 64).
+- Whether to report Reddit-side retention upstream with the 2026-12-04 retainer paths and the 2026-12-06 stack numbers.
 - Whether to revisit the rejected `topStack` options if the UX constraint ever changes.
+- **Rollback:** every change here is internal; revert the commit and rebuild the stable unpacked folder with `npm run package` before live checks.
