@@ -1,5 +1,5 @@
 import '../feeds/page-scrollbar';
-import '../../extension/post-menu-dom.js';
+import '../posts/post-menu-dom';
 import '../posts/profile-notice.js';
 import '../posts/share-links-settings';
 import '../feeds/android-app-prompt.js';

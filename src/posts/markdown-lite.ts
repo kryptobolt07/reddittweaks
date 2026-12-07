@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   if (globalThis.RTMarkdown) return;
-  const entities = {
+  const entities: Record<string, string> = {
     '&amp;': '&',
     '&lt;': '<',
     '&gt;': '>',
@@ -14,9 +14,9 @@
     '&#x200B;': '',
     '&#x200b;': ''
   };
-  const decode = (text) =>
+  const decode = (text: string) =>
     text.replace(/&(?:amp|lt|gt|quot|nbsp|#39|#x27|#x200[Bb]);/g, (match) => entities[match] ?? match);
-  function safeHref(value) {
+  function safeHref(value: string) {
     const raw = value.trim();
     if (/^\/?(?:r|u|user)\//i.test(raw))
       return new URL(raw.startsWith('/') ? raw : '/' + raw, 'https://www.reddit.com').href;
@@ -30,18 +30,18 @@
   // Inline: [text](url), bare URLs, r/ and u/ mentions, **bold**, *italic* / _italic_, ~~strike~~, `code`.
   const inlinePattern =
     /\[([^\]\n]{1,500})\]\(([^)\s]{1,2000})\)|(https?:\/\/[^\s<>()]{1,2000})|(^|[\s(])(\/?(?:r|u)\/[A-Za-z0-9_-]{2,21})|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|`([^`\n]+)`|\*([^*\n]+)\*|(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?])/g;
-  function inline(text, doc) {
+  function inline(text: string, doc: Document): DocumentFragment {
     const fragment = doc.createDocumentFragment();
     let last = 0;
     for (const m of text.matchAll(inlinePattern)) {
       let start = m.index,
         prefix = '';
       if (m[4] !== undefined || m[11] !== undefined) {
-        prefix = m[4] ?? m[11];
+        prefix = (m[4] ?? m[11])!;
         start += prefix.length;
       }
       if (start > last || prefix) fragment.append(text.slice(last, start));
-      const link = (label, href) => {
+      const link = (label: string, href: string) => {
         const url = safeHref(href);
         if (!url) return doc.createTextNode(label);
         const a = doc.createElement('a');
@@ -78,13 +78,18 @@
   }
   // Quotes nest at most 8 levels; deeper markers stay as text so hostile input cannot exhaust the stack.
   const maxQuoteDepth = 8;
-  function render(source, doc = globalThis.document, paragraphReplacement = null, depth = 0) {
+  function render(
+    source: unknown,
+    doc = globalThis.document,
+    paragraphReplacement: ((text: string) => Node | null) | null = null,
+    depth = 0
+  ): DocumentFragment {
     const fragment = doc.createDocumentFragment(),
       lines = decode(String(source || ''))
         .replace(/\r\n?/g, '\n')
         .split('\n');
     let i = 0;
-    const paragraph = [];
+    const paragraph: string[] = [];
     const flush = () => {
       if (!paragraph.length) return;
       const replacement = paragraphReplacement?.(paragraph.join('\n').trim());
@@ -148,7 +153,7 @@
           list = doc.createElement(ordered ? 'ol' : 'ul');
         while (i < lines.length && pattern.test(lines[i])) {
           const li = doc.createElement('li');
-          li.append(inline(lines[i].match(pattern)[1], doc));
+          li.append(inline(lines[i].match(pattern)![1], doc));
           list.append(li);
           i++;
         }
@@ -198,7 +203,7 @@
       'th',
       'td'
     ]),
-    rename = { b: 'strong', i: 'em', s: 'del', strike: 'del' },
+    rename: Record<string, string> = { b: 'strong', i: 'em', s: 'del', strike: 'del' },
     drop = new Set([
       'script',
       'style',
@@ -227,7 +232,7 @@
   const xhtml = 'http://www.w3.org/1999/xhtml';
   // Spoiler: hidden by CSS until hover/focus, or revealed (and hidden again) by
   // click, Enter or Space. aria-expanded mirrors the revealed state.
-  function spoiler(doc) {
+  function spoiler(doc: Document) {
     const el = doc.createElement('span');
     el.className = 'rt-spoiler';
     el.tabIndex = 0;
@@ -269,13 +274,13 @@
     });
     return el;
   }
-  function fromHtml(html, doc = globalThis.document) {
+  function fromHtml(html: unknown, doc = globalThis.document) {
     if (typeof html !== 'string' || !html || html.length > 120000 || typeof DOMParser !== 'function')
       return null;
     const source = new DOMParser().parseFromString(html, 'text/html').body,
       fragment = doc.createDocumentFragment();
     let budget = 5000;
-    const copy = (from, to, depth) => {
+    const copy = (from: ParentNode, to: ParentNode, depth: number) => {
       for (const node of from.childNodes) {
         if (--budget < 0) return;
         // Markdown backslash escapes that the archive renderer leaves in text (e.g. \+).
@@ -283,8 +288,8 @@
           to.append(
             doc.createTextNode(
               node.parentElement?.closest('code,pre')
-                ? node.textContent
-                : node.textContent.replace(/\\([\\`*_{}\[\]()#+\-.!|~>^])/g, '$1')
+                ? node.textContent!
+                : node.textContent!.replace(/\\([\\`*_{}\[\]()#+\-.!|~>^])/g, '$1')
             )
           );
           continue;
@@ -292,11 +297,11 @@
         if (node.nodeType !== 1) continue;
         // Elements outside the XHTML namespace (svg/math foreign content) and
         // raw-text or active elements vanish together with their text.
-        const name = node.localName.toLowerCase(),
+        const name = (node as Element).localName.toLowerCase(),
           tag = rename[name] || name;
-        if (node.namespaceURI !== xhtml || drop.has(name)) continue;
+        if ((node as Element).namespaceURI !== xhtml || drop.has(name)) continue;
         if (depth > 40) {
-          to.append(doc.createTextNode(node.textContent));
+          to.append(doc.createTextNode(node.textContent!));
           continue;
         }
         let el = null;
@@ -304,21 +309,22 @@
           el = doc.createElement(tag);
           if (
             (tag === 'th' || tag === 'td') &&
-            ['left', 'center', 'right'].includes(node.getAttribute('align'))
+            ['left', 'center', 'right'].includes((node as Element).getAttribute('align')!)
           )
-            el.style.textAlign = node.getAttribute('align');
+            el.style.textAlign = (node as Element).getAttribute('align')!;
         } else if (tag === 'a') {
-          const href = safeHref(node.getAttribute('href') || '');
+          const href = safeHref((node as Element).getAttribute('href') || '');
           if (href) {
             el = doc.createElement('a');
-            el.href = href;
-            el.rel = 'noopener noreferrer nofollow';
+            (el as HTMLAnchorElement).href = href;
+            (el as HTMLAnchorElement).rel = 'noopener noreferrer nofollow';
           }
-        } else if (tag === 'span' && node.classList.contains('md-spoiler-text')) el = spoiler(doc);
+        } else if (tag === 'span' && (node as Element).classList.contains('md-spoiler-text'))
+          el = spoiler(doc);
         if (el) {
-          copy(node, el, depth + 1);
+          copy(node as Element, el, depth + 1);
           to.append(el);
-        } else copy(node, to, depth + 1); // unknown wrappers (div.md, span) unwrap to their text
+        } else copy(node as Element, to, depth + 1); // unknown wrappers (div.md, span) unwrap to their text
       }
     };
     copy(source, fragment, 0);
@@ -326,12 +332,17 @@
   }
   // Comment attachments are shown only when validated metadata names a body
   // reference. Replace a media-only paragraph, while keeping ordinary links.
-  function renderComment(text, html, media, { restricted = false, doc = globalThis.document } = {}) {
+  function renderComment(
+    text: unknown,
+    html?: unknown,
+    media?: RTMediaItem[],
+    { restricted = false, doc = globalThis.document }: { restricted?: boolean; doc?: Document } = {}
+  ) {
     const images = restricted
       ? []
-      : (Array.isArray(media) ? media : [])
+      : ((Array.isArray(media) ? (media as RTMediaItem[]) : [])
           .filter((item) => item?.kind === 'image' && globalThis.RTPostModel?.mediaUrl(item.url))
-          .slice(0, 20);
+          .slice(0, 20) as RTMediaImageItem[]);
     if (!images.length) return fromHtml(html, doc) || render(text, doc);
     return render(text, doc, (raw) => {
       const marker = raw.match(/^!\[[^\]\n]*\]\(([^)\s]+)\)$/),
@@ -340,7 +351,7 @@
       const id = direct
         ? new URL(direct).pathname
             .split('/')
-            .pop()
+            .pop()!
             .replace(/\.[^.]+$/, '')
         : marker
           ? reference
@@ -349,7 +360,7 @@
         (candidate) =>
           new URL(globalThis.RTPostModel.mediaUrl(candidate.url)).pathname
             .split('/')
-            .pop()
+            .pop()!
             .replace(/\.[^.]+$/, '') === id
       );
       if (!item) return null;

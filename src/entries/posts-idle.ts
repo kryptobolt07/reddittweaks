@@ -1,6 +1,6 @@
 import './post-model';
 import '../media/download-model';
-import '../../extension/markdown-lite.js';
+import '../posts/markdown-lite';
 import '../posts/archive-view';
 import '../posts/archive-query';
 import '../posts/recent-searches';

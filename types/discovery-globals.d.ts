@@ -39,9 +39,9 @@ declare var RTPostMenuDOM:
       sheet: string;
       holds(menu: Element | null | undefined, selector: string): boolean;
       glyph(name: string): SVGElement | null;
-      panelRect(menu: Element | null | undefined): DOMRect | null;
+      panelRect(menu: Element | null | undefined): import('../src/posts/post-menu-dom').PostMenuPlacement | null;
       swallowPress(event: Event, target: Element | null | undefined): void;
-      placeAt(menu: HTMLElement, at: DOMRect, w: number, h: number): void;
+      placeAt(menu: HTMLElement, at: import('../src/posts/post-menu-dom').PostMenuPlacement, w: number, h: number): void;
       isMenuMutation(record: MutationRecord): boolean;
       retainAction(portal: Element | null | undefined, selector: string): void;
       reconcile(slot: Element | null | undefined): void;

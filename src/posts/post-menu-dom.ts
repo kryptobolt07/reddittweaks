@@ -1,3 +1,29 @@
+interface MenuBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface PostMenuPlacement extends MenuBounds {
+  width: number;
+  height: number;
+  button?: MenuBounds | null;
+}
+
+interface MenuSubmenu {
+  trigger: HTMLElement;
+  row: HTMLElement;
+  bucket: Element;
+  panel: HTMLElement;
+  hidden: { node: HTMLElement; display: string }[];
+  onOutside: (event: PointerEvent) => void;
+  onKeydown: (event: KeyboardEvent) => void;
+  onReposition: () => void;
+  hoverTimer: number;
+  frame?: number;
+}
+
 /* Reddit's inline post menu and its phone portal mutate independently of the feed.
    Also coordinates single-line overflow rows, viewport clamping, placement recalculation,
    and collapsing >2 extension actions into a single "Reddit Tweaks ›" submenu. */
@@ -11,7 +37,7 @@
   const ROW =
     'flex justify-between relative px-md gap-xs text-secondary-plain hover:text-secondary-plain-hover active:bg-interactive-pressed hover:bg-neutral-background-hover hover:no-underline cursor-pointer py-2xs -outline-offset-1';
   const SVG = 'http://www.w3.org/2000/svg';
-  const PATHS = {
+  const PATHS: Record<string, string[]> = {
     // Our menu rows, drawn like Reddit's own 20 px outline icons.
     'search-image': [
       'M4.6 2.5h10.8a2.1 2.1 0 0 1 2.1 2.1v4.1h-1.8V4.6a.3.3 0 0 0-.3-.3H4.6a.3.3 0 0 0-.3.3v10.8c0 .17.13.3.3.3h4.1v1.8H4.6a2.1 2.1 0 0 1-2.1-2.1V4.6a2.1 2.1 0 0 1 2.1-2.1Z',
@@ -32,7 +58,7 @@
       'M17.5 9.1H4.68l5.49-5.46a.9.9 0 0 0-1.27-1.28l-7.03 7a.9.9 0 0 0 0 1.28l7.03 7a.9.9 0 0 0 1.27-1.28L4.68 10.9H17.5a.9.9 0 0 0 0-1.8Z'
     ]
   };
-  function glyph(name, size = 20) {
+  function glyph(name: string, size = 20) {
     const svg = document.createElementNS(SVG, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -49,28 +75,28 @@
     }
     return svg;
   }
-  function make(tag, cls, text) {
+  function make<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, cls?: string, text?: string) {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   }
-  function isMenuMutation(record) {
-    if (record.target.closest?.(surface)) return true;
+  function isMenuMutation(record: MutationRecord) {
+    if ((record.target as Element).closest?.(surface)) return true;
     // Mounting a new inline menu can make a post ready for its extension actions.
     // Mounting or removing an overlay does not change any post.
     const { addedNodes, removedNodes } = record;
     return (
       (addedNodes.length > 0 || removedNodes.length > 0) &&
-      Array.prototype.every.call(addedNodes, (node) => node.matches?.(overlay)) &&
-      Array.prototype.every.call(removedNodes, (node) => node.matches?.(overlay))
+      Array.prototype.every.call(addedNodes, (node: Element) => node.matches?.(overlay)) &&
+      Array.prototype.every.call(removedNodes, (node: Element) => node.matches?.(overlay))
     );
   }
 
   const clampCss =
     'faceplate-menu, rpl-dropdown [slot="content"], [role="menu"] { max-height: calc(100vh - 80px) !important; overflow-y: auto !important; overscroll-behavior: contain; }';
-  let clampSheet;
-  function clampMenu(menu) {
+  let clampSheet: CSSStyleSheet | undefined;
+  function clampMenu(menu?: Element | null) {
     const root = menu?.shadowRoot;
     if (!root) return;
     try {
@@ -93,23 +119,23 @@
     style.textContent = clampCss;
     root.append(style);
   }
-  function menuIsOpen(menu) {
+  function menuIsOpen(menu: Element) {
     return Boolean(
       menu.querySelector('button[aria-expanded="true"]') ||
         menu.shadowRoot?.querySelector('[open], [aria-expanded="true"]')
     );
   }
-  function prepareOpen(menu) {
+  function prepareOpen(menu?: Element | null) {
     if (menu?.querySelector('[data-rt-menu-action], [data-rt-menu-group="trigger"]')) clampMenu(menu);
   }
 
   // Where Reddit's open ⋯ menu stands (its panel, in the button's shadow root), read before it closes: a list that
   // replaces it opens in the same place.
   // Reddit's open menu, and the ⋯ button it hangs from: a list that takes its place grows from the same point.
-  function panelRect(menu) {
+  function panelRect(menu?: Element | null): PostMenuPlacement | null {
     const r = menu?.shadowRoot?.querySelector('faceplate-menu')?.getBoundingClientRect?.();
     if (!(r && r.width && r.height)) return null;
-    const b = [menu.shadowRoot, menu]
+    const b = [menu!.shadowRoot, menu]
       .map((root) => root?.querySelector?.('button[aria-haspopup], button[aria-expanded], button'))
       .find(Boolean)
       ?.getBoundingClientRect?.();
@@ -125,7 +151,7 @@
   }
 
   // A press on ⋯ that only closes a list of ours. Reddit must not see any of it, or its menu opens again.
-  function swallowPress(event, target) {
+  function swallowPress(event: Event, target?: Element | null) {
     event.preventDefault();
     event.stopImmediatePropagation();
     const types = ['mousedown', 'pointerup', 'mouseup', 'click'];
@@ -133,8 +159,8 @@
       clearTimeout(timer);
       for (const type of types) window.removeEventListener(type, stop, true);
     };
-    const stop = (e) => {
-      if (!(e.composedPath?.() || []).includes(target)) return;
+    const stop = (e: Event) => {
+      if (!(e.composedPath?.() || []).includes(target!)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.type === 'click') done();
@@ -145,9 +171,9 @@
   // Where a list replacing the menu goes: at its panel, kept inside the window.
   // The list stands where Reddit's menu met its ⋯ button and opens the way that menu did: down from its top edge when
   // it opened below the button, up from its bottom edge when above; on the button's side, left or right.
-  function placeAt(el, at, width, height) {
+  function placeAt(el: HTMLElement, at: PostMenuPlacement, width: number, height: number) {
     const b = at.button,
-      mid = (lo, hi) => (lo + hi) / 2;
+      mid = (lo: number, hi: number) => (lo + hi) / 2;
     const down = !b || mid(at.top, at.bottom) >= mid(b.top, b.bottom);
     const right = !b || Math.abs(at.right - b.right) <= Math.abs(at.left - b.left);
     const left = Math.max(8, Math.min(right ? at.right - width : at.left, innerWidth - width - 8));
@@ -157,14 +183,14 @@
   }
 
   // Active flyout/sheet state for collapsed ">2 actions" Reddit Tweaks submenu.
-  let activeSubmenu = null;
+  let activeSubmenu: MenuSubmenu | null = null;
   // Up to this many of our rows stand in the menu itself.
   const MAX_ROWS = 4;
   const ORDER = ['visual-similar', 'reverse-search', 'mute', 'raffle', 'download'];
   // Whether a post's menu already has a row, wherever it is: while the submenu is open its rows live outside the menu.
   // A feature that only looked in the menu added its row again, the extra one was removed, and that change made it look
   // again: without end, with the page frozen.
-  function holds(menu, selector) {
+  function holds(menu: Element | null | undefined, selector: string) {
     if (!menu) return false;
     if (menu.querySelector(selector)) return true;
     return Boolean(
@@ -185,7 +211,7 @@
     window.removeEventListener('scroll', current.onReposition, true);
     window.removeEventListener('resize', current.onReposition);
     if (current.bucket && current.panel) {
-      for (const item of [...current.panel.querySelectorAll(':scope > [data-rt-menu-action]')])
+      for (const item of [...current.panel.querySelectorAll<HTMLElement>(':scope > [data-rt-menu-action]')])
         current.bucket.append(item);
     }
     for (const entry of current.hidden || [])
@@ -195,7 +221,7 @@
     if (focusTrigger && current.row?.isConnected) current.row.focus({ preventScroll: true });
   }
 
-  function positionFlyout(row, panel) {
+  function positionFlyout(row: HTMLElement, panel: HTMLElement) {
     const rect = row.getBoundingClientRect?.();
     if (!rect || (!rect.width && !rect.height)) return;
     const vw = window.innerWidth || 1024,
@@ -212,21 +238,21 @@
     panel.style.top = Math.round(top) + 'px';
   }
 
-  function openSubmenu(trigger, row, bucket) {
+  function openSubmenu(trigger: HTMLElement, row: HTMLElement, bucket: Element) {
     if (activeSubmenu?.trigger === trigger) {
       closeSubmenu(true);
       return;
     }
     closeSubmenu(false);
     const inSheet = trigger.closest?.('.post-overflow-menu-bottom-sheet');
-    const items = [...bucket.querySelectorAll(':scope > [data-rt-menu-action]')];
+    const items = [...bucket.querySelectorAll<HTMLElement>(':scope > [data-rt-menu-action]')];
     if (!items.length) return;
     row.setAttribute('aria-expanded', 'true');
     if (inSheet) {
       const slot = trigger.closest?.('[slot="devvit-context-actions"]');
       const host = slot?.parentElement || inSheet;
       const hidden = [];
-      for (const node of [...host.children]) {
+      for (const node of [...host.children] as HTMLElement[]) {
         hidden.push({ node, display: node.style.display });
         node.style.display = 'none';
       }
@@ -249,7 +275,7 @@
       lead.append(box, text);
       backRow.append(lead);
       backLi.append(backRow);
-      const goBack = (event) => {
+      const goBack = (event: Event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
         closeSubmenu(true);
@@ -266,7 +292,7 @@
       );
       panel.append(backLi, ...items);
       host.append(panel);
-      const onOutside = (event) => {
+      const onOutside = (event: PointerEvent) => {
         if (!inSheet.isConnected) {
           closeSubmenu(false);
           return;
@@ -274,7 +300,7 @@
         const path = event.composedPath?.() || [];
         if (!path.includes(panel) && !path.includes(inSheet)) closeSubmenu(false);
       };
-      const onKeydown = (event) => {
+      const onKeydown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -307,13 +333,15 @@
     for (const item of items) panel.append(item);
     document.body.append(panel);
     positionFlyout(row, panel);
-    const focusItems = () => [...panel.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])')];
-    const onOutside = (event) => {
+    const focusItems = () => [
+      ...panel.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+    ];
+    const onOutside = (event: PointerEvent) => {
       const path = event.composedPath?.() || [];
       if (path.includes(panel) || path.includes(trigger)) return;
       closeSubmenu(false);
     };
-    const onKeydown = (event) => {
+    const onKeydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' || event.key === 'ArrowLeft') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -325,7 +353,7 @@
       if (!list.length) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const i = list.indexOf(document.activeElement);
+      const i = list.indexOf(document.activeElement as HTMLElement);
       const next =
         event.key === 'Home'
           ? 0
@@ -397,7 +425,7 @@
     bucket.dataset.rtMenuGroup = 'items';
     bucket.hidden = true;
     li.append(row, bucket);
-    const activate = (event) => {
+    const activate = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
       openSubmenu(li, row, bucket);
@@ -426,14 +454,16 @@
     return li;
   }
 
-  function collectActions(slot) {
+  function collectActions(slot: Element) {
     const trigger = slot.querySelector(':scope > [data-rt-menu-group="trigger"]');
-    const direct = [...slot.querySelectorAll(':scope > [data-rt-menu-action]')];
+    const direct = [...slot.querySelectorAll<HTMLElement>(':scope > [data-rt-menu-action]')];
     const bucket = trigger?.querySelector(':scope > [data-rt-menu-group="items"]');
-    const collapsed = bucket ? [...bucket.querySelectorAll(':scope > [data-rt-menu-action]')] : [];
+    const collapsed = bucket
+      ? [...bucket.querySelectorAll<HTMLElement>(':scope > [data-rt-menu-action]')]
+      : [];
     const flying =
-      activeSubmenu?.trigger === trigger && activeSubmenu.panel
-        ? [...activeSubmenu.panel.querySelectorAll(':scope > [data-rt-menu-action]')]
+      activeSubmenu?.trigger === trigger && activeSubmenu!.panel
+        ? [...activeSubmenu.panel.querySelectorAll<HTMLElement>(':scope > [data-rt-menu-action]')]
         : [];
     const seen = new Set(),
       ordered = [];
@@ -449,7 +479,7 @@
     return { trigger, bucket, ordered };
   }
 
-  function reconcile(target) {
+  function reconcile(target?: Element | null) {
     if (!target) return;
     const slot = target.matches?.('[slot="devvit-context-actions"]')
       ? target
@@ -458,7 +488,7 @@
     const menu = slot.closest?.(inline);
     const { trigger, bucket, ordered: found } = collectActions(slot);
     // Always the same order, whichever feature added its row first.
-    const rank = (item) => {
+    const rank = (item: HTMLElement) => {
       const at = ORDER.indexOf(item.dataset.rtMenuAction || '');
       return at < 0 ? ORDER.length : at;
     };
@@ -470,7 +500,7 @@
       const targetBucket = group.querySelector(':scope > [data-rt-menu-group="items"]');
       const openHere = activeSubmenu?.trigger === group && activeSubmenu.panel;
       for (const item of ordered) {
-        const dest = openHere ? activeSubmenu.panel : targetBucket;
+        const dest = openHere ? activeSubmenu!.panel : targetBucket!;
         if (item.parentElement !== dest) dest.append(item);
       }
       if (group.parentElement !== slot) slot.append(group);
@@ -482,7 +512,7 @@
     if (menu && ordered.length && menuIsOpen(menu)) clampMenu(menu);
   }
 
-  function retainAction(portal, selector) {
+  function retainAction(portal: Element, selector: string) {
     const slots = [...portal.querySelectorAll('[slot="devvit-context-actions"]')];
     const keep =
       slots.find((slot) =>
@@ -507,9 +537,16 @@
     reconcile(keep);
   }
 
-  function prepareFromEvent(event) {
-    if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
-    const menu = event.composedPath?.().find((node) => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
+  function prepareFromEvent(event: Event) {
+    if (
+      event.type === 'keydown' &&
+      (event as KeyboardEvent).key !== 'Enter' &&
+      (event as KeyboardEvent).key !== ' '
+    )
+      return;
+    const menu = event
+      .composedPath?.()
+      .find((node): node is Element => (node as Element)?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
     if (menu) prepareOpen(menu);
   }
   document.addEventListener('pointerdown', prepareFromEvent, true);
@@ -529,6 +566,6 @@
     clampMenu,
     prepareOpen,
     closeSubmenu,
-    onlyMenuChanges: (records) => records.length > 0 && records.every(isMenuMutation)
+    onlyMenuChanges: (records: MutationRecord[]) => records.length > 0 && records.every(isMenuMutation)
   });
 })();

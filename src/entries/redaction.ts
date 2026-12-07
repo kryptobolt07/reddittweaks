@@ -1,4 +1,4 @@
-import '../../extension/redaction-model.js';
+import '../posts/redaction-model';
 import '../../extension/redaction-ui.js';
 import { bridgeRead } from '../posts/page-tool-request';
 

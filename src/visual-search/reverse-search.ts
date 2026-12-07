@@ -37,7 +37,7 @@ interface SearchChoice {
 }
 
 interface OpenOptions {
-  at?: DOMRect | null;
+  at?: ReturnType<NonNullable<typeof RTPostMenuDOM>['panelRect']>;
   visual?: boolean;
   placed?: boolean;
 }
