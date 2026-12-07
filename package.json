@@ -25,7 +25,7 @@
     "release:stable": "node scripts/prepare-release.mjs --stable",
     "live": "node scripts/live/browser.mjs",
     "lint": "biome lint --diagnostic-level=error",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.strict.json",
     "format:check": "biome format"
   },
   "keywords": [],
