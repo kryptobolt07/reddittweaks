@@ -12,7 +12,7 @@ Canonical release policy, Preview (default) vs Normal/Stable channels, and Chrom
 - **MINOR (`0.X.0`):** new user-facing feature or substantial compatible expansion (resets PATCH to `0`). Before `1.0`, breaking changes also use MINOR with documented migration/recovery steps.
 - **MAJOR (`X.0.0`, once >= `1.0`):** incompatible release.
 - **Storage schemas:** never bump an IndexedDB or storage schema merely because the extension version changed.
-- **Synchronize only current references:** `extension/manifest.json`, `extension/content.js` (`data-rcs-version`), top `CHANGELOG.md` section (`# <version> preview` or `# <version>`), and packaging outputs. Preserve historical version numbers and independent tooling versions (`package.json`).
+- **Synchronize only current references:** `extension/manifest.json`, `src/chat/content.ts` (`data-rcs-version`), top `CHANGELOG.md` section (`# <version> preview` or `# <version>`), and packaging outputs. Preserve historical version numbers and independent tooling versions (`package.json`).
 
 ---
 
@@ -27,7 +27,7 @@ All releases default to **Pre-Release (`preview`)** unless you explicitly opt in
 
 ### Preparing or Promoting a Release
 
-Use `scripts/prepare-release.mjs` (or its `package.json` aliases) to update `extension/manifest.json`, `extension/content.js` (`data-rcs-version`), and `CHANGELOG.md` together while preserving manifest formatting:
+Use `scripts/prepare-release.mjs` (or its `package.json` aliases) to update `extension/manifest.json`, `src/chat/content.ts` (`data-rcs-version`), and `CHANGELOG.md` together while preserving manifest formatting:
 
 - **Prepare a Preview (Pre-Release) — default:**
   ```bash

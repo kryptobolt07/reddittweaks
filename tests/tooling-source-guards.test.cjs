@@ -33,6 +33,8 @@ test('typescript-sources requires new src/ code to be strict TypeScript', async 
     'src/strict/a.ts': '',
     'src/one.ts': '',
     'src/deep/x/y.ts': '',
+    'src/deep/x/y/z.ts': '',
+    'src/deep/top.ts': '',
     'src/old.js': '',
     'src/loose.ts': '',
     'src/types.d.ts': ''

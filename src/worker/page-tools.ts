@@ -27,7 +27,7 @@ const loadPageTool: RouterHandler = (value, sender, reply) => {
     (sender.origin && sender.origin !== page.origin) ||
     (sender.tab?.url && redditPage(sender.tab.url)?.origin !== page.origin) ||
     !Number.isInteger(tabId) ||
-    tabId < 0 ||
+    tabId! < 0 ||
     typeof execute !== 'function'
   ) {
     reply({ ok: false });
@@ -44,7 +44,7 @@ const loadPageTool: RouterHandler = (value, sender, reply) => {
         const settings = await globalThis.RTWorkerSettings.get();
         if (tool === 'raffle' ? !settings.raffles : !settings.modUnapprovedFilter) return false;
       }
-      await api.scripting.executeScript({
+      await api.scripting!.executeScript({
         target: { tabId, frameIds: [0] },
         files: [files[tool]]
       });

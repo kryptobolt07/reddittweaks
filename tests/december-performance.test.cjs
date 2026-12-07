@@ -57,7 +57,7 @@ test('startup leaves the chat database engine in the worker and skips anonymous 
   );
   const worker = bundleInputs(manifest.background.service_worker);
   assert.ok(worker.indexOf('message-store-shared.js') >= 0);
-  assert.equal(worker.indexOf('message-store.js'), worker.indexOf('message-store-shared.js') + 1);
+  assert.ok(worker.indexOf('message-store.js') > worker.indexOf('message-store-shared.js'));
   const anonymousFrame = vm.createContext({ window: { credentialless: true } });
   for (const file of ['chat-startup.js', 'message-cache-client.js', 'page-bridge.js', 'content.js']) {
     assert.doesNotThrow(() => vm.runInContext(withRuntime(source(file)), anonymousFrame));

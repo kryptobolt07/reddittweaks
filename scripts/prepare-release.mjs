@@ -143,7 +143,7 @@ export function updateManifestText(rawText, version, channel = DEFAULT_CHANNEL) 
 }
 
 /**
- * Update the data-rcs-version runtime stamp in extension/content.js.
+ * Update the data-rcs-version runtime stamp in src/chat/content.ts.
  */
 export function updateContentVersionStamp(contentText, version) {
   validateVersion(version);
@@ -154,7 +154,7 @@ export function updateContentVersionStamp(contentText, version) {
     return `${prefix}${version}${suffix}`;
   });
   if (count === 0) {
-    throw new Error('Could not find data-rcs-version stamp in extension/content.js');
+    throw new Error('Could not find data-rcs-version stamp in src/chat/content.ts');
   }
   return updated;
 }
@@ -192,13 +192,13 @@ export function updateChangelogText(changelogText, version, channel = DEFAULT_CH
 }
 
 /**
- * Apply release metadata changes to extension/manifest.json, extension/content.js, and CHANGELOG.md.
+ * Apply release metadata changes to extension/manifest.json, src/chat/content.ts, and CHANGELOG.md.
  */
 export function prepareRelease({ version, channel = DEFAULT_CHANNEL, root = DEFAULT_ROOT }) {
   const meta = formatReleaseMetadata(version, channel);
   const resolvedRoot = path.resolve(root);
   const manifestPath = path.join(resolvedRoot, 'extension', 'manifest.json');
-  const contentPath = path.join(resolvedRoot, 'extension', 'content.js');
+  const contentPath = path.join(resolvedRoot, 'src', 'chat', 'content.ts');
   const changelogPath = path.join(resolvedRoot, 'CHANGELOG.md');
 
   if (!fs.existsSync(manifestPath)) {

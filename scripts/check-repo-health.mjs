@@ -53,53 +53,7 @@ export const LEGACY_ENDPOINT_ALLOWLIST = Object.freeze({
 export const LEGACY_JS_SOURCES = Object.freeze([]);
 
 // Shrinking allowlist of TypeScript sources outside tsconfig.strict.json. New .ts files belong to the strict project.
-export const LOOSE_TS_SOURCES = Object.freeze([
-  'src/core/document-observer.ts',
-  'src/core/rt-runtime.ts',
-  'src/core/settings-schema.ts',
-  'src/entries/account-refresh.ts',
-  'src/entries/chat-idle.ts',
-  'src/entries/chat-main.ts',
-  'src/entries/isolated-boot.ts',
-  'src/entries/moderation.ts',
-  'src/entries/native-removal-isolated.ts',
-  'src/entries/native-removal-main.ts',
-  'src/entries/page-tools.ts',
-  'src/entries/popup.ts',
-  'src/entries/post-model-main.ts',
-  'src/entries/post-model.ts',
-  'src/entries/posts-boot.ts',
-  'src/entries/posts-idle.ts',
-  'src/entries/posts-main.ts',
-  'src/entries/raffle.ts',
-  'src/entries/redaction.ts',
-  'src/feeds/feed-card-facts.ts',
-  'src/feeds/feed-routes.ts',
-  'src/feeds/feed-url-filters.ts',
-  'src/feeds/mobile-home-header.ts',
-  'src/media/embed-frames.ts',
-  'src/media/embed-posters.ts',
-  'src/media/embed-protocol.ts',
-  'src/posts/discovery-route.ts',
-  'src/posts/native-removal.ts',
-  'src/posts/page-tool-policy.ts',
-  'src/posts/page-tool-request.ts',
-  'src/posts/page-tools.ts',
-  'src/posts/redaction-writes.ts',
-  'src/posts/search-cursor.ts',
-  'src/posts/stream-manifest.ts',
-  'src/visual-search/frame-capture.ts',
-  'src/visual-search/image-preparation.ts',
-  'src/visual-search/masonry-grid.ts',
-  'src/visual-search/native-media.ts',
-  'src/visual-search/post-stills.ts',
-  'src/worker/background.ts',
-  'src/worker/extension-api.ts',
-  'src/worker/page-tools.ts',
-  'src/worker/router-registration.ts',
-  'src/worker/router.ts',
-  'src/worker/worker-settings.ts',
-]);
+export const LOOSE_TS_SOURCES = Object.freeze([]);
 
 const REDDIT_CORE_HOSTS = new Set([
   'reddit.com',
@@ -758,8 +712,7 @@ function includeCovers(pattern, file) {
     '^' +
       pattern
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\//g, '(?:.*/)?')
-        .replace(/\*/g, '[^/]*') +
+        .replace(/\*\*\/|\*/g, (wildcard) => (wildcard === '*' ? '[^/]*' : '(?:.*/)?')) +
       '$'
   );
   return re.test(file);

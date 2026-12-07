@@ -606,3 +606,14 @@ declare var RTContentMute:
       contextSubredditFromPath(pathname: string): string;
     }>
   | undefined;
+
+declare var RTMobileHomeHeader:
+  | Readonly<{
+      HomeHeader: new (options?: { settings?: unknown }) => {
+        setModes(value: unknown): void;
+        destroy(): void;
+      };
+      navKey(path: string): keyof RTSettings | '';
+      NAV_DEFAULTS: Readonly<Partial<Record<keyof RTSettings, RTNavMode>>>;
+    }>
+  | undefined;

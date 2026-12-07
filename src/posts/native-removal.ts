@@ -221,7 +221,7 @@ function item(card: Element | null, me: NativeIdentity | null) {
           ownQuery(card, 'shreddit-comment-action-row[score]')?.getAttribute('score')
       ) || 0,
     num_comments: Number(card.getAttribute('comment-count')) || 0,
-    is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')) || Boolean(body),
+    is_self: ['text', 'textmedia'].includes(card.getAttribute('post-type')!) || Boolean(body),
     over_18: card.hasAttribute('nsfw') || card.hasAttribute('is-nsfw'),
     spoiler: card.hasAttribute('spoiler')
   };

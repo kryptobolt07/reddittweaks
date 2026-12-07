@@ -47,13 +47,13 @@
     private lastAttrState: 'shown' | 'hidden' | null | undefined;
     private pullFrom: number | null = null;
     private frame = 0;
-    private state: typeof homeState | typeof postState;
+    private state!: typeof homeState | typeof postState;
     private route: string | null | undefined;
     private header: HTMLElement | null = null;
     private row: HTMLElement | null = null;
     private search: HTMLButtonElement | null = null;
-    private mode: RTNavMode;
-    private shown: boolean;
+    private mode!: RTNavMode;
+    private shown!: boolean;
     private edge: number | undefined;
     private height: number | undefined;
     private resize: ResizeObserver | null = null;
@@ -171,7 +171,7 @@
       if (!this.header || this.lastAttrState === next) return;
       this.lastAttrState = next;
       if (next === null) this.header.removeAttribute(this.state);
-      else this.header.setAttribute(this.state, next);
+      else this.header.setAttribute(this.state, next!);
     }
     setModes(value: unknown) {
       const next: NavModes = { ...NAV_DEFAULTS };
@@ -222,9 +222,9 @@
       if (!row) return;
       this.header = header;
       this.row = row;
-      this.mode = this.modeFor(route);
+      this.mode = this.modeFor(route!);
       this.state = wantedState;
-      this.header.toggleAttribute('data-rt-nav-hidden', this.mode === 'hidden');
+      this.header!.toggleAttribute('data-rt-nav-hidden', this.mode === 'hidden');
       this.setTouchListeners(this.mode === 'hidden');
       row.addEventListener('focusin', this.onFocus);
       if (home || this.edge === undefined || this.mode === 'hidden') {
@@ -241,11 +241,11 @@
       this.update();
     }
     addSearch() {
-      const nav = this.row.querySelector('nav');
+      const nav = this.row!.querySelector('nav');
       const before = nav?.querySelector(
         'create-post-entry-point-wrapper,#notifications-inbox-button,#expand-user-drawer-button'
       );
-      const source = this.header.querySelector('prominent-search #expand-search-button');
+      const source = this.header!.querySelector('prominent-search #expand-search-button');
       const glyph = globalThis.RTFeedFilters?.svgIcon?.('search', 20);
       if (!before || !source || !glyph) return;
       const button = (this.search = document.createElement('button'));
@@ -275,23 +275,23 @@
       const home = this.state === homeState;
       if (this.mode === 'hidden') {
         // Shown only after a pull at the top (or keyboard focus), until the reader scrolls on.
-        if (this.shown && y - this.edge >= 24) this.shown = false;
+        if (this.shown && y - this.edge! >= 24) this.shown = false;
         this.setAttrState(this.shown ? 'shown' : 'hidden');
-        this.setVisibleHeight(this.shown ? this.height : 0);
+        this.setVisibleHeight(this.shown ? this.height! : 0);
         return;
       }
-      if (home && y < this.height) {
+      if (home && y < this.height!) {
         this.shown = false;
         this.edge = y;
         this.setAttrState(null);
-        this.setVisibleHeight(this.height);
+        this.setVisibleHeight(this.height!);
         return;
       }
       if (y === 0) {
         this.shown = true;
         this.edge = 0;
       } else {
-        this.edge = this.shown ? Math.min(this.edge, y) : Math.max(this.edge, y);
+        this.edge = this.shown ? Math.min(this.edge!, y) : Math.max(this.edge!, y);
         // A slightly larger reversal is needed to dismiss an already revealing post navbar.
         const directionThreshold = home ? 8 : this.shown ? 24 : 12;
         if (Math.abs(y - this.edge) >= directionThreshold) {
@@ -300,7 +300,7 @@
         }
       }
       this.setAttrState(this.shown ? 'shown' : 'hidden');
-      this.setVisibleHeight(this.shown ? this.height : 0);
+      this.setVisibleHeight(this.shown ? this.height! : 0);
     }
     detach() {
       if (this.frame) cancelAnimationFrame(this.frame);

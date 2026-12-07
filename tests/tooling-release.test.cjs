@@ -48,8 +48,8 @@ function fixture(t, options = {}) {
     spawnSync('python3', [path.join(repo, 'scripts/package.py'), '--root', root], {
       encoding: 'utf8'
     });
+  fs.cpSync(path.join(repo, 'src'), path.join(root, 'src'), { recursive: true });
   const rebuild = () => {
-    fs.cpSync(path.join(repo, 'src'), path.join(root, 'src'), { recursive: true });
     const built = spawnSync(process.execPath, [path.join(repo, 'scripts/build.mjs'), '--root', root], {
       encoding: 'utf8'
     });
@@ -261,7 +261,7 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   // Preserve inline array formatting in manifest.json.
   assert.ok(manifestRaw.includes('["https://reddit.com/*", "https://*.reddit.com/*"]'));
 
-  const content = fs.readFileSync(path.join(s.root, 'extension/content.js'), 'utf8');
+  const content = fs.readFileSync(path.join(s.root, 'src/chat/content.ts'), 'utf8');
   assert.ok(content.includes(`setAttribute('data-rcs-version', '${version}')`));
 
   const changelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');

@@ -49,7 +49,9 @@ test('Firefox export uses the esbuild worker as an event background and preserve
   assert.doesNotMatch(bundle, /\bimportScripts\s*\(/);
   assert.doesNotMatch(bundle, /\beval\s*\(/);
   assert.ok(bundle.includes('RTViewedStore'));
-  assert.ok(bundle.indexOf('RTPostModel') < bundle.indexOf('async function request('));
+  const modelInstall = bundle.indexOf('Object.assign(globalThis, { RTPostModel:'),
+    postBrokerInit = bundle.indexOf('RTBackground.register("rt-posts",');
+  assert.ok(modelInstall >= 0 && postBrokerInit > modelInstall);
   new vm.Script(bundle);
   for (const file of ['popup.html', 'bundles/popup.js', 'bundles/posts-idle.js', 'bundles/posts-main.js'])
     assert.deepEqual(

@@ -1,5 +1,5 @@
 {
-  "base": "4321c14",
+  "base": "6174e17",
   "original": "src/chat/message-store.ts",
   "entry": "src/chat/message-store.ts",
   "files": [
