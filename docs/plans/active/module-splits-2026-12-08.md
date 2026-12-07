@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `2 / 10` items complete
+- **Progress:** `3 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -47,11 +47,12 @@ These files have clearly independent concerns sharing almost no private state.
   - *Verify:* `npm run check:split && node --test tests/visual-search-broker.test.cjs`
   - *Outcome:* Split verbatim into `visual-search-http.ts` (env, gates, cache/backoff, `withSlot`, bounded readers, `fetchInfini`) and `visual-search-handlers.ts` (query through download); the broker stays the fixture entry. Config `scripts/split-equivalence/visual-search-broker.json`. No shared module with S01: the two HTTP layers share a shape but differ in concurrency (2 slots/50 waiters vs 3/6 with a 10 s queue timeout), size caps, rate-limit headers, backoff curve (60 s→600 s vs 30 s→300 s), cache limits and error shape, so merging them is a behaviour change, logged in `docs/TODO.md`.
 
-- [ ] **S03** Split `src/core/rt-core.ts` (761 lines) into three independent sub-systems.
+- [x] **S03** Split `src/core/rt-core.ts` (761 lines) into three independent sub-systems.
   - *Suggested modules:* `src/core/rt-settings.ts` (settings mirror + IPC), `src/core/rt-observer.ts` (pooled MutationObserver), `src/core/rt-routes.ts` (SPA route bus + traverse bar). `rt-core.ts` becomes the assembly that exposes `RTCore`.
   - *Agent note:* These three sub-systems share zero private state — verify that before splitting. If the assembly pattern doesn't work cleanly, keeping two of the three together is fine.
   - *Files:* `src/core/rt-core.ts`, `tests/rt-core.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/rt-core.test.cjs`
+  - *Outcome:* Split into `rt-core-state.ts` (shared `env`), `rt-settings.ts`, `rt-observer.ts` and `rt-routes.ts`; `rt-core.ts` keeps the guard, `adoptStyles` and the `RTCore` assembly. The plan's "zero shared state" did not hold (observer and routes share `routeSubscribers`, `lastHref`, `navBar`; settings calls `clearTraverseBar`; the traverse bar reads settings), so that state lives on `env`, leaving function-level import cycles with no load-time calls. Config `scripts/split-equivalence/rt-core.json`.
 
 - [ ] **S04** Split `src/media/embed-player.ts` (1,144 lines) by lifecycle concern.
   - *Suggested modules:* `src/media/embed-player-volume.ts` (volume, loop, mute icon, hold-for-2×), `src/media/embed-player-seek.ts` (frame capture, `resumeAt`, `seekAt`), `embed-player.ts` (message dispatch, `attach`, `detach`, `listen`).

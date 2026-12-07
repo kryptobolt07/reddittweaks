@@ -1,0 +1,14 @@
+{
+  "base": "2f82c46",
+  "original": "src/core/rt-core.ts",
+  "entry": "src/core/rt-core.ts",
+  "files": [
+    "src/core/rt-core-state.ts",
+    "src/core/rt-settings.ts",
+    "src/core/rt-observer.ts",
+    "src/core/rt-routes.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}
