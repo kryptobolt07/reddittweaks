@@ -7,5 +7,12 @@
   ],
   "aliases": [
     "env"
+  ],
+  "allow": [
+    {
+      "kind": "member",
+      "name": "Controller.startArchiveContinuation",
+      "reason": "Post-split cleanup: dropped the unused `const state =` binding around the archiveCont assignment; the assignment itself is unchanged."
+    }
   ]
 }

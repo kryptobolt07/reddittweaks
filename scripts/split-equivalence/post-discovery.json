@@ -7,5 +7,12 @@
   ],
   "aliases": [
     "env"
+  ],
+  "allow": [
+    {
+      "kind": "function",
+      "name": "unavailableAvatar",
+      "reason": "Post-split cleanup: unavailableAvatarUrl takes no parameters, so the ignored (state, notice) arguments were dropped; the URL is unchanged."
+    }
   ]
 }

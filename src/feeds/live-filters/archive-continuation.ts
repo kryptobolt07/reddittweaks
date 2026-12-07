@@ -182,7 +182,7 @@ export const archiveContinuationMethods = {
     list.dataset.rtViewType = this.currentViewType();
     const foot = make('div', 'rt-community-archive-foot');
     root.append(head, list, foot);
-    const state = (this.archiveCont = {
+    this.archiveCont = {
       gen: 1,
       controller: new AbortController(),
       seen,
@@ -203,7 +203,7 @@ export const archiveContinuationMethods = {
       root,
       list,
       foot
-    });
+    };
     if (this.endNote?.isConnected) this.endNote.after(root);
     else this.feed?.after(root);
     this.refresh();

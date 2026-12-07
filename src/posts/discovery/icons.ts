@@ -135,7 +135,7 @@ export function accountStateLine(state?, notice?) {
 
 export function unavailableAvatar(state?, size = 64, notice = null) {
   const image = make('img', 'rt-unavailable-avatar');
-  image.src = (unavailableAvatarUrl as any)(state, notice);
+  image.src = unavailableAvatarUrl();
   image.width = image.height = size;
   image.alt = '';
   image.decoding = 'async';
