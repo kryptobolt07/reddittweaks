@@ -1,0 +1,22 @@
+{
+  "base": "2f82c46",
+  "original": "src/chat/message-cache-client.ts",
+  "entry": "src/chat/message-cache-client.ts",
+  "files": [
+    "src/chat/message-cache-state.ts",
+    "src/chat/message-cache-types.ts",
+    "src/chat/message-cache-transport.ts",
+    "src/chat/message-cache-queue.ts",
+    "src/chat/message-cache-read.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "allow": [
+    {
+      "name": "if ( runtime ?. id && runtime . sendMessage ) { ( globalThis . RCSChatStartup ?.",
+      "kind": "statement",
+      "reason": "runtime lives on env, so the closure no longer keeps the narrowing from the condition; the call inside it reads env.runtime?.sendMessage"
+    }
+  ]
+}

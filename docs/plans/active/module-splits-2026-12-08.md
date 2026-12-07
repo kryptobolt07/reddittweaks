@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `3 / 10` items complete
+- **Progress:** `4 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -60,10 +60,11 @@ These files have clearly independent concerns sharing almost no private state.
   - *Files:* `src/media/embed-player.ts`, `tests/embed-player.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/embed-player.test.cjs`
 
-- [ ] **S05** Split `src/chat/message-cache-client.ts` (1,009 lines) into transport and write-queue layers.
+- [x] **S05** Split `src/chat/message-cache-client.ts` (1,009 lines) into transport and write-queue layers.
   - *Suggested modules:* `src/chat/message-cache-transport.ts` (`call`, `receiveRoom`, `context`, `workerResponsive`, `transportError`, `discard`), `src/chat/message-cache-queue.ts` (`enqueue`, `drain`, `flush`, `schedule`, `ensureReady`). Read and dimension helpers stay with transport.
   - *Files:* `src/chat/message-cache-client.ts`, `tests/message-cache.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/message-cache.test.cjs`
+  - *Outcome:* Split into `message-cache-types.ts`, `message-cache-state.ts` (`env`), `message-cache-transport.ts`, `message-cache-queue.ts` and `message-cache-read.ts`. `read` and the dimension helpers got their own module because `read` calls the queue; imports run one way, transport → queue → read → entry. One `allow` entry: `env.runtime?.sendMessage` where TypeScript lost narrowing. Config `scripts/split-equivalence/message-cache-client.json`.
 
 ---
 
