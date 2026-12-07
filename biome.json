@@ -22,6 +22,7 @@
       "!extension/post-menu-dom.js",
       "!extension/removal-model.js",
       "!extension/removal-store.js",
+      "!extension/removal-broker.js",
       "!extension/archive-memo.js",
       "!extension/chat-cache-read.js",
       "!extension/message-store.js",

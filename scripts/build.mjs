@@ -131,6 +131,7 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/posts/post-menu-dom.ts', outfile: 'extension/post-menu-dom.js', fixture: true },
   { entry: 'src/posts/removal-model.ts', outfile: 'extension/removal-model.js', fixture: true },
   { entry: 'src/posts/removal-store.ts', outfile: 'extension/removal-store.js', fixture: true },
+  { entry: 'src/posts/removal-broker.ts', outfile: 'extension/removal-broker.js', fixture: true },
   { entry: 'src/posts/archive-memo.ts', outfile: 'extension/archive-memo.js', fixture: true },
   { entry: 'src/posts/archive-query.ts', outfile: 'extension/archive-query.js', fixture: true },
   { entry: 'src/posts/archive-view.ts', outfile: 'extension/archive-view.js', fixture: true },

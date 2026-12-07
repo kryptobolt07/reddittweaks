@@ -11,7 +11,7 @@ import './cache-broker';
 import '../feeds/feed-filters';
 import '../posts/removal-model';
 import '../posts/removal-store';
-import '../../extension/removal-broker.js';
+import '../posts/removal-broker';
 import '../posts/archive-memo';
 import '../../extension/post-broker.js';
 import '../posts/viewed-store';

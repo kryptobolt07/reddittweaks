@@ -154,3 +154,4 @@ store-listing/
 /extension/post-menu-dom.js
 /extension/removal-model.js
 /extension/removal-store.js
+/extension/removal-broker.js

@@ -1,34 +1,112 @@
+import type {
+  FollowUpItem,
+  RemovalAccountKey,
+  RemovalObservation,
+  RemovalStoredChange,
+  RemovalStoredView,
+  RemovedPageCursor,
+  RemovedSnapshot
+} from './removal-store-types';
+
+interface RemovalBrokerMessage {
+  scope?: string;
+  action: string;
+  owner?: string;
+  tabId?: number;
+  username?: string;
+  purpose?: string;
+  items?: RemovedSnapshot[] | FollowUpItem[];
+  records?: RemovalObservation[];
+  after?: RemovedPageCursor | null;
+  historyAt?: number;
+  params?: string;
+  fullnames?: string[];
+  removed?: boolean;
+  leaseId?: string;
+  requests?: number;
+  refused?: boolean;
+  success?: boolean;
+  shownSubs?: string[];
+  done?: string[];
+  end?: boolean | null;
+  skipAnchor?: string;
+  kind?: 'own-window' | 'visitor-window' | 'fragment';
+  fullname?: string;
+  template?: string;
+}
+
+type InjectedResult =
+  | { error: string }
+  | { proof: RTNativePublicItemProof }
+  | RTNativePublicListing
+  | RTNativeRemovalListing;
+
+interface RemovalBrowserApi extends RTExtensionAPI {
+  action?: { setBadgeText?(details: { tabId: number; text: string }): Promise<void> };
+  tabs?: {
+    sendMessage(
+      tabId: number,
+      message: { scope: string; action: 'context' | 'cleared'; owner?: string },
+      options: { frameId: number }
+    ): Promise<RemovalAccountKey>;
+    query(filter: { url: string[] }): Promise<{ id?: number }[]>;
+    create(options: { url: string }): Promise<unknown>;
+    onRemoved?: RTBrowserEvent<(id: number) => void>;
+  };
+  permissions?: { onAdded?: RTBrowserEvent<(permissions: { permissions?: string[] }) => void> };
+  notifications?: {
+    create(
+      id: string,
+      options: { type: string; iconUrl: string; title: string; message: string; priority: number }
+    ): Promise<string>;
+    clear(id: string): Promise<boolean>;
+    onClicked?: RTBrowserEvent<(id: string) => void>;
+  };
+  scripting?: {
+    executeScript(options: {
+      target: { tabId: number; frameIds: number[] };
+      world: string;
+      args: unknown[];
+      func: (...args: never[]) => Promise<InjectedResult>;
+    }): Promise<{ result?: InjectedResult & { error?: string } }[]>;
+  };
+}
+
+declare global {
+  var RTRemovalBroker: object | undefined;
+}
+
 /* Own-removal worker broker (docs/own-removal-detection-spec.md §35). Account identity is rechecked in the sending
    Reddit tab; the store keeps metadata only. It grants one run at a time per account (the lease), keeps the request
    budget and backoff, records results and changes, and shows the toolbar count and the optional notifications. */
 (() => {
   'use strict';
   if (globalThis.RTRemovalBroker) return;
-  const R = globalThis.RTRemovalModel,
-    store = globalThis.RTRemovalStore.create({ storage: chrome.storage.local }),
-    bindings = new Map(); // tabId -> {owner,username}; dropped with the tab
-  let cachedSettings = null;
-  const settings = async () =>
+  const R = globalThis.RTRemovalModel!,
+    store = globalThis.RTRemovalStore!.create({ storage: chrome.storage.local }),
+    bindings = new Map<number, RemovalAccountKey>(); // tabId -> {owner,username}; dropped with the tab
+  let cachedSettings: Partial<RTSettings> | null = null;
+  const settings = async (): Promise<Partial<RTSettings>> =>
     globalThis.RTWorkerSettings?.get() ||
     (cachedSettings ||=
       (await chrome.storage.local.get(globalThis.RTRuntime.SETTINGS_STORAGE_KEY))?.[
         globalThis.RTRuntime.SETTINGS_STORAGE_KEY
       ] || {});
-  const purposeSetting = {
+  const purposeSetting: Record<string, string> = {
     open: 'removalCheckOnOpen',
     item: 'removalCheckBrowsing',
     scroll: 'removalCheckOnScroll',
     'follow-up': 'removalFollowUps'
   };
-  function allowed(cfg, purpose) {
+  function allowed(cfg: Partial<RTSettings>, purpose?: string | null) {
     if (purpose === 'manual') return true;
     if (purpose === 'recent')
       return R.checkEnabled(cfg, 'removalCheckRecent') || R.checkEnabled(cfg, 'removalCheckOlder');
-    return Object.hasOwn(purposeSetting, purpose) && R.checkEnabled(cfg, purposeSetting[purpose]);
+    return Object.hasOwn(purposeSetting, purpose!) && R.checkEnabled(cfg, purposeSetting[purpose!]);
   }
-  const reddit = (sender) => {
+  const reddit = (sender: RTMessageSender) => {
     try {
-      const u = new URL(sender.url);
+      const u = new URL(sender.url!);
       return (
         sender.id === chrome.runtime.id &&
         (sender.frameId == null || sender.frameId === 0) &&
@@ -41,16 +119,16 @@
       return false;
     }
   };
-  const badgeText = new Map();
-  const badge = async (tabId, text) => {
+  const badgeText = new Map<number, string>();
+  const badge = async (tabId: number, text: string) => {
     if (badgeText.get(tabId) === text) return;
-    await chrome.action?.setBadgeText?.({ tabId, text });
+    await (chrome as RemovalBrowserApi).action?.setBadgeText?.({ tabId, text });
     if (bindings.has(tabId)) badgeText.set(tabId, text);
     else badgeText.delete(tabId);
   };
-  async function context(tabId) {
-    const me = await chrome.tabs
-      .sendMessage(tabId, { scope: 'rt-removal', action: 'context' }, { frameId: 0 })
+  async function context(tabId: number) {
+    const me = await (chrome as RemovalBrowserApi)
+      .tabs!.sendMessage(tabId, { scope: 'rt-removal', action: 'context' }, { frameId: 0 })
       .catch(() => null);
     if (!/^t2_[a-z0-9]{1,13}$/i.test(me?.owner || '') || !/^[\w-]{1,20}$/.test(me?.username || '')) {
       const previous = bindings.get(tabId);
@@ -60,19 +138,19 @@
       throw Error('Open a signed-in Reddit tab to view your removal checks.');
     }
     const previous = bindings.get(tabId);
-    if (previous?.owner !== me.owner) {
+    if (previous?.owner !== me!.owner) {
       if (previous) await store.release({ ...previous, tabId });
       await badge(tabId, '');
     }
-    bindings.set(tabId, { owner: me.owner, username: me.username });
-    return me;
+    bindings.set(tabId, { owner: me!.owner, username: me!.username });
+    return me!;
   }
-  async function verify(sender, username) {
+  async function verify(sender: RTMessageSender, username?: string) {
     if (!reddit(sender)) return null;
-    const me = await context(sender.tab.id);
+    const me = await context(sender.tab!.id!);
     return me.username.toLowerCase() === username?.toLowerCase() ? me : null;
   }
-  async function update(owner, value) {
+  async function update(owner: string, value: Pick<RemovalStoredView, 'unread'>) {
     const cfg = await settings(),
       text =
         cfg.ownRemoval === true && cfg.removalNotifications === true && value.unread
@@ -91,14 +169,14 @@
   /* One notification per run, summarising what changed: "Your comment in r/X was removed by moderators (likely)" or
     "3 removals". Clicking it opens Removed on your profile. Never for the seeding run or for individual scroll checks while you look
     at Removed. */
-  const phrase = {
+  const phrase: Record<string, string> = {
     'removed-admin': 'removed by Reddit',
     'removed-filter': 'removed by Reddit’s filters',
     'removed-auto': 'removed automatically',
     'removed-mod': 'removed by moderators',
     'removed-unknown': 'removed (moderators or automatic)'
   };
-  function notificationText(changes) {
+  function notificationText(changes: RemovalStoredChange[]) {
     if (changes.length === 1) {
       const c = changes[0],
         what = (c.kind === 'post' ? 'post' : 'comment') + (c.sub ? ' in r/' + c.sub : '');
@@ -114,9 +192,9 @@
         'Your ' + what + ' was ' + (c.type === 'approved' ? 'approved: others can see it again' : c.type)
       );
     }
-    const counts = {};
+    const counts: Record<string, number> = {};
     for (const c of changes) counts[c.type] = (counts[c.type] || 0) + 1;
-    const name = {
+    const name: Record<string, string[]> = {
       removed: ['removal', 'removals'],
       approved: ['approval', 'approvals'],
       locked: ['lock', 'locks'],
@@ -126,19 +204,23 @@
       .map(([type, n]) => n + ' ' + name[type][n === 1 ? 0 : 1])
       .join(', ');
   }
-  async function notify(me, fresh, cfg) {
+  async function notify(
+    me: RemovalAccountKey,
+    fresh: RemovalStoredChange[] | undefined,
+    cfg: Partial<RTSettings>
+  ) {
     if (
       !fresh?.length ||
       cfg.ownRemoval !== true ||
       cfg.removalNotify !== true ||
-      typeof chrome.notifications?.create !== 'function'
+      typeof (chrome as RemovalBrowserApi).notifications?.create !== 'function'
     )
       return false;
     fresh = fresh.filter((change) => change.type === 'removed' || change.type === 'approved');
     if (!fresh.length) return false;
     const id = 'rt-removal:' + me.username + ':' + Date.now().toString(36);
     try {
-      await chrome.notifications.create(id, {
+      await (chrome as RemovalBrowserApi).notifications!.create(id, {
         type: 'basic',
         iconUrl: chrome.runtime.getURL('icons/128.png'),
         title: 'Reddit Tweaks',
@@ -150,27 +232,31 @@
       return false;
     }
   }
-  function openNotification(id) {
+  function openNotification(id: string) {
     const name = /^rt-removal:([\w-]{1,20}):[a-z0-9]+$/.exec(id)?.[1];
     if (!name) return;
-    chrome.notifications?.clear(id);
-    chrome.tabs.create({
+    (chrome as RemovalBrowserApi).notifications?.clear(id);
+    (chrome as RemovalBrowserApi).tabs!.create({
       url: 'https://www.reddit.com/user/' + encodeURIComponent(name) + '/hidden/?rt_view=removed'
     });
   }
   const listenForNotifications = () => {
-    const clicked = chrome.notifications?.onClicked;
+    const clicked = (chrome as RemovalBrowserApi).notifications?.onClicked;
     if (clicked && !clicked.hasListener?.(openNotification)) clicked.addListener(openNotification);
   };
   listenForNotifications();
-  chrome.permissions?.onAdded?.addListener((permissions) => {
+  (chrome as RemovalBrowserApi).permissions?.onAdded?.addListener((permissions) => {
     if (permissions.permissions?.includes('notifications')) listenForNotifications();
   });
-  async function recordAndTell(me, records, { view = false, browser = !view } = {}) {
+  async function recordAndTell(
+    me: RemovalAccountKey,
+    records?: RemovalObservation[],
+    { view = false, browser = !view }: { view?: boolean; browser?: boolean } = {}
+  ) {
     const cfg = await settings(),
       value = await store.record({
         ...me,
-        records,
+        records: records!,
         includeItems: false,
         notify: !view && cfg.removalNotifications === true,
         queueFollowUps: R.checkEnabled(cfg, 'removalFollowUps')
@@ -181,13 +267,13 @@
   }
   // Only this worker path accepts a stored cursor or stored fragment. Page events can request native items
   // the bridge has observed, but cannot vouch for an arbitrary fullname with a caller-supplied boolean.
-  async function readStored(message, sender, me) {
-    const tabId = sender.tab.id,
+  async function readStored(message: RemovalBrokerMessage, sender: RTMessageSender, me: RemovalAccountKey) {
+    const tabId = sender.tab!.id!,
       ticket = { ...me, tabId, leaseId: message.leaseId };
     const kind = message.kind,
       fullname = message.fullname;
     if (
-      !['own-window', 'visitor-window', 'fragment'].includes(kind) ||
+      !['own-window', 'visitor-window', 'fragment'].includes(kind!) ||
       typeof fullname !== 'string' ||
       !/^t[13]_[a-z0-9]{1,32}$/.test(fullname)
     )
@@ -222,7 +308,13 @@
         typeof message.template === 'string' ? message.template.slice(0, 4096) : '',
         message.leaseId
       ],
-      func: async (me, kind, fullname, template, leaseId) => {
+      func: async (
+        me: RemovalAccountKey,
+        kind: string,
+        fullname: string,
+        template: string,
+        leaseId?: string
+      ): Promise<InjectedResult> => {
         const native = globalThis.RTNativeRemoval,
           path = location.href;
         const current = () => {
@@ -231,15 +323,15 @@
             document.visibilityState !== 'hidden' &&
             location.href === path &&
             user?.owner === me.owner &&
-            user.username.toLowerCase() === me.username.toLowerCase()
+            user!.username.toLowerCase() === me.username.toLowerCase()
           );
         };
         if (!current()) return { error: 'The signed-in account or page changed.' };
         const controller = new AbortController();
         const stop = () => controller.abort(),
           timer = setTimeout(stop, 20000),
-          cancel = (event) => {
-            if (event.detail === leaseId) stop();
+          cancel = (event: Event) => {
+            if ((event as CustomEvent<string>).detail === leaseId) stop();
           };
         document.addEventListener('rt-removal-stored-cancel', cancel);
         addEventListener('pagehide', stop, { once: true });
@@ -310,12 +402,12 @@
           const doc = new DOMParser().parseFromString(html, 'text/html');
           if (kind === 'fragment')
             return {
-              proof: native.publicItem(doc, { ...me, fullname, expectsBody: fullname.startsWith('t1_') })
+              proof: native!.publicItem(doc, { ...me, fullname, expectsBody: fullname.startsWith('t1_') })
             };
-          if (kind === 'visitor-window') return native.publicListing(doc, me, { continuation: true });
-          return native.listing(doc, me, 'overview', { continuation: true });
+          if (kind === 'visitor-window') return native!.publicListing(doc, me, { continuation: true });
+          return native!.listing(doc, me, 'overview', { continuation: true });
         } catch (error) {
-          return { error: error.message || 'Reddit removal check failed.' };
+          return { error: (error as Error).message || 'Reddit removal check failed.' };
         } finally {
           clearTimeout(timer);
           document.removeEventListener('rt-removal-stored-cancel', cancel);
@@ -324,17 +416,17 @@
         }
       }
     };
-    const [injected] = await chrome.scripting.executeScript(options);
+    const [injected] = await (chrome as RemovalBrowserApi).scripting!.executeScript(options);
     if (injected?.result?.error) throw Error(injected.result.error);
     if (!injected?.result) throw Error('Reddit removal check did not finish.');
     return { ok: true, ...injected.result };
   }
-  async function handle(message, sender) {
+  async function handle(message: RemovalBrokerMessage, sender: RTMessageSender) {
     if (sender.id !== chrome.runtime.id) throw Error('Invalid extension sender.');
     // The popup is a panel on desktop and a tab on phones; its extension URL identifies it either way.
     const popup = (() => {
       try {
-        const u = new URL(sender.url),
+        const u = new URL(sender.url!),
           own = new URL(chrome.runtime.getURL('popup.html'));
         return u.origin === own.origin && u.pathname === own.pathname;
       } catch {
@@ -346,14 +438,14 @@
       if (!popup) throw Error('Open Reddit Tweaks to manage removal history.');
       if (message.action === 'stats') return { ok: true, accounts: await store.accounts() };
       if (!/^t2_[a-z0-9]{1,13}$/i.test(message.owner || '')) throw Error('Invalid account.');
-      const owner = message.owner.toLowerCase();
+      const owner = message.owner!.toLowerCase();
       await store.clear(owner);
-      for (const tab of await chrome.tabs
-        .query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })
+      for (const tab of await (chrome as RemovalBrowserApi)
+        .tabs!.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] })
         .catch(() => []))
         if (Number.isInteger(tab.id))
-          await chrome.tabs
-            .sendMessage(tab.id, { scope: 'rt-removal', action: 'cleared', owner }, { frameId: 0 })
+          await (chrome as RemovalBrowserApi)
+            .tabs!.sendMessage(tab.id!, { scope: 'rt-removal', action: 'cleared', owner }, { frameId: 0 })
             .catch(() => {});
       await update(owner, { unread: 0 });
       return { ok: true, cleared: true };
@@ -361,9 +453,9 @@
     if (['identity', 'summary', 'seen', 'clear'].includes(message.action)) {
       if (!popup || !Number.isInteger(message.tabId))
         throw Error('Open Reddit Tweaks to manage removal history.');
-      const me = await context(message.tabId);
+      const me = await context(message.tabId!);
       if (message.action === 'identity')
-        return { ok: true, value: { owner: me.owner, username: me.username } };
+        return { ok: true, value: { owner: me!.owner, username: me!.username } };
       if (message.action !== 'summary' && message.owner !== me.owner)
         throw Error('The signed-in account changed. Reopen Reddit Tweaks.');
       let value;
@@ -372,8 +464,12 @@
         value = await store.read(me.owner, me.username);
         for (const [id, bound] of bindings)
           if (bound.owner === me.owner)
-            await chrome.tabs
-              .sendMessage(id, { scope: 'rt-removal', action: 'cleared', owner: me.owner }, { frameId: 0 })
+            await (chrome as RemovalBrowserApi)
+              .tabs!.sendMessage(
+                id,
+                { scope: 'rt-removal', action: 'cleared', owner: me.owner },
+                { frameId: 0 }
+              )
               .catch(() => {});
       } else
         value =
@@ -381,12 +477,12 @@
             ? await store.seen(me.owner, me.username)
             : await store.read(me.owner, me.username);
       await update(me.owner, value);
-      if ((await context(message.tabId)).owner !== me.owner)
+      if ((await context(message.tabId!)).owner !== me.owner)
         throw Error('The signed-in account changed. Reopen Reddit Tweaks.');
       return { ok: true, value };
     }
     if (!reddit(sender)) throw Error('Monitoring requires a top-level Reddit page.');
-    const tabId = sender.tab.id;
+    const tabId = sender.tab!.id!;
     if (message.action === 'reset') {
       const bound = bindings.get(tabId);
       if (bound) await store.release({ ...bound, tabId }).catch(() => {});
@@ -411,7 +507,11 @@
         }))
       };
     if (message.action === 'list-save') {
-      await store.saveList({ ...me, items: message.items, historyAt: message.historyAt });
+      await store.saveList({
+        ...me,
+        items: message.items as RemovedSnapshot[],
+        historyAt: message.historyAt
+      });
       return { ok: true };
     }
     // Opening Removed on your profile is where you review removals, so it acknowledges new changes and clears the toolbar count.
@@ -479,7 +579,7 @@
     }
     if (message.action === 'enqueue') {
       if (!R.checkEnabled(cfg, 'removalFollowUps')) return { ok: true, queued: 0, nextFollowUp: 0 };
-      return { ok: true, ...(await store.enqueue({ ...me, items: message.items })) };
+      return { ok: true, ...(await store.enqueue({ ...me, items: message.items as FollowUpItem[] })) };
     }
     if (message.action === 'record') {
       if (!R.checkEnabled(cfg, 'removalCheckBrowsing')) throw Error('Removal checks while browsing are off.');
@@ -493,10 +593,14 @@
     }
     throw Error('Unknown monitoring action.');
   }
-  const onMessage = (message, sender, respond) => {
+  const onMessage = (
+    message: RemovalBrokerMessage | null | undefined,
+    sender: RTMessageSender,
+    respond: (result: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-removal' || ['context', 'cleared'].includes(message.action)) return;
     handle(message, sender).then(respond, (error) =>
-      respond({ ok: false, error: error.message || 'Removal history is unavailable.' })
+      respond({ ok: false, error: (error as Error).message || 'Removal history is unavailable.' })
     );
     return true;
   };
@@ -506,7 +610,7 @@
     if (area !== 'local' || !changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
     const cfg = (cachedSettings = changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue || {});
     if (cfg.ownRemoval === true && cfg.removalNotifications === true) return;
-    for (const tab of await chrome.tabs.query({
+    for (const tab of await (chrome as RemovalBrowserApi).tabs!.query({
       url: [
         'https://reddit.com/*',
         'https://www.reddit.com/*',
@@ -514,10 +618,10 @@
         'https://sh.reddit.com/*'
       ]
     }))
-      if (Number.isInteger(tab.id)) await badge(tab.id, '');
+      if (Number.isInteger(tab.id)) await badge(tab.id!, '');
   });
   // A closed tab frees the account's lease at once instead of after its 2 minutes.
-  chrome.tabs?.onRemoved?.addListener((id) => {
+  (chrome as RemovalBrowserApi).tabs?.onRemoved?.addListener((id) => {
     const bound = bindings.get(id);
     bindings.delete(id);
     badgeText.delete(id);
