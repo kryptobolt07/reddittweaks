@@ -38,6 +38,10 @@ node_modules/
 /extension/unified-search-styles.js
 /extension/visual-search-styles.js
 /extension/chat-cache-read.js
+/extension/data-client.js
+/extension/history-store.js
+/extension/directory-model.js
+/extension/global-search-model.js
 /extension/message-store-shared.js
 /extension/native-labels.js
 /extension/access-broker.js

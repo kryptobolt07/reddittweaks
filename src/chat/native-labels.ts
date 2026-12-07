@@ -51,13 +51,6 @@ interface LabelIndex {
   rooms: ReadonlyMap<string, ReadonlyMap<string, { sender?: string }>>;
 }
 
-interface AccountMarker {
-  kind: string;
-  label: string;
-  title: string;
-  path: string;
-}
-
 interface TextPatch {
   node: Text;
   original: string;
@@ -93,12 +86,6 @@ type LabelDirectory = NonNullable<typeof RCSDirectory> & {
 };
 
 declare var RCSAdapter: NativeLabelsAdapter;
-declare var RCSDirectoryModel:
-  | { accountMarker?(state?: string, historical?: boolean): AccountMarker }
-  | undefined;
-declare var RCSData:
-  | { request(action: 'native-bindings', payload: BindingsPayload): { promise: Promise<{ owner?: string }> } }
-  | undefined;
 declare var RCSNativeLabels:
   | Readonly<{
       update(
@@ -211,7 +198,7 @@ declare var RCSNativeLabels:
     iconSize = 14;
   const svgNS = 'http://www.w3.org/2000/svg';
   // Deleted, banned or merely unavailable: one compact, labelled icon. Wording and glyphs live in the directory model.
-  function describe(person: DirectoryPerson) {
+  function describe(person: DirectoryPerson): Pick<RCSDirectoryMarker, 'kind' | 'label' | 'title' | 'path'> {
     return (
       globalThis.RCSDirectoryModel?.accountMarker?.(person.accountState, person.historicalName) || {
         kind: 'unavailable',
@@ -538,7 +525,7 @@ declare var RCSNativeLabels:
         };
         const signature = JSON.stringify(payload);
         if (boundPayload !== signature || needsBinding || !nativeRoots) {
-          const bindings = await RCSData!.request('native-bindings', payload).promise;
+          const bindings = await RCSData!.request<{ owner?: string }>('native-bindings', payload).promise;
           if (epoch !== generation || (owner && bindings.owner !== owner)) return;
           boundPayload = signature;
         }

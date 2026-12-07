@@ -1,7 +1,7 @@
 import '../../extension/room-header-actions.js';
 import '../chat/native-labels';
 import '../../extension/date-picker.js';
-import '../../extension/global-search-model.js';
+import '../chat/global-search-model';
 import '../../extension/media-preview.js';
 import '../chat/unified-search-styles';
 import '../../extension/chat-filter-rail.js';

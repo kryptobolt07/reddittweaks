@@ -924,6 +924,280 @@ declare var RTUnapprovedFilter:
 declare var RTLiveSubredditFilters: object | undefined;
 declare var RTLiveSubredditFiltersDebug: object | undefined;
 
+// Page-side bridge to the directory worker (src/chat/data-client.ts). The task is generic so callers can
+// describe the reply they await without redeclaring the global.
+interface RCSDirectoryTrafficRequest {
+  id: string;
+  action: 'traffic-acquire' | 'traffic-renew' | 'traffic-release' | 'traffic-cooldown';
+}
+interface RCSDirectoryReply {
+  ok?: boolean;
+  unsupported?: boolean;
+}
+interface RCSDataResponse {
+  channel?: string;
+  id?: string;
+  progress?: unknown;
+  historyMeta?: unknown;
+  result?: unknown;
+  error?: string;
+}
+interface RCSDataPending {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  onProgress?: (progress: unknown) => void;
+  timeout: ReturnType<typeof setTimeout>;
+  expire(): void;
+}
+interface RCSDataTask<T = unknown> {
+  promise: Promise<T>;
+  setDates(dates: unknown): void;
+  retarget(plan: unknown): void;
+  cancel(): void;
+}
+interface RCSDataApi {
+  request<T = unknown>(
+    method: string,
+    parameters?: object,
+    onProgress?: (progress: unknown) => void
+  ): RCSDataTask<T>;
+}
+declare var RCSData: RCSDataApi | undefined;
+
+// Matrix event cache used by the page bridge and the chat store (src/chat/history-store.ts).
+interface RCSHistoryRelatesTo {
+  rel_type?: string;
+  event_id?: string;
+}
+interface RCSHistoryContent {
+  body?: string;
+  redacts?: string;
+  'm.relates_to'?: RCSHistoryRelatesTo;
+  'm.new_content'?: RCSHistoryContent;
+  [key: string]: unknown;
+}
+interface RCSHistoryEvent {
+  event_id: string;
+  type: string;
+  sender: string;
+  origin_server_ts?: number;
+  seq_id?: number;
+  redacts?: string;
+  content?: RCSHistoryContent;
+  unsigned?: {
+    redacted_because?: unknown;
+    'm.relations'?: { 'm.thread'?: { count?: number } };
+  };
+}
+interface RCSHistoryPerson {
+  name?: string;
+  self?: boolean;
+  historical?: boolean;
+  unavailable?: boolean;
+  avatar?: string;
+}
+interface RCSHistoryMedia {
+  attachmentType?: string;
+  [key: string]: unknown;
+}
+interface RCSHistoryScope {
+  cursor: string | null;
+  done: boolean;
+  verifiedIds: Set<string>;
+  headVerified: boolean;
+  coveredStart: number;
+  dateOrderSafe: boolean;
+}
+interface RCSHistoryRoot {
+  id: string;
+  count: number;
+}
+interface RCSHistoryRoom {
+  owner: string;
+  roomId: string;
+  events: Map<string, RCSHistoryEvent>;
+  scopes: Map<string, RCSHistoryScope>;
+  removed: Set<string>;
+  edits: Map<string, Map<string, RCSHistoryEvent>>;
+  roots: Map<string, RCSHistoryRoot>;
+  threadParents: Map<string, Set<string>>;
+  unfinishedThreads: number;
+  threadReplies: Map<string, Set<string>>;
+  dirtyThreads: Set<string>;
+  loading: unknown;
+  complete: boolean;
+}
+interface RCSHistoryMessage {
+  id: string;
+  text: string;
+  author: string;
+  authorSelf: boolean;
+  authorHistorical: boolean;
+  authorUnavailable: boolean;
+  avatar: string;
+  sender: string;
+  timestamp: string;
+  thread: boolean;
+  roomId: string;
+  attachmentType?: string;
+  [key: string]: unknown;
+}
+interface RCSHistoryStoreApi {
+  get(owner: string, roomId: string, create?: boolean): RCSHistoryRoom | undefined;
+  trim(): void;
+  scope(room: RCSHistoryRoom, parent?: string): RCSHistoryScope;
+  finishScope(room: RCSHistoryRoom, parent: string): void;
+  rememberThread(room: RCSHistoryRoom, parent: string, id: string, count: number): void;
+  accept(room: RCSHistoryRoom, event: RCSHistoryEvent): string[];
+  readiness(room: RCSHistoryRoom): boolean;
+  project(
+    room: RCSHistoryRoom,
+    resolve: (sender: string) => RCSHistoryPerson,
+    ids?: string[] | null,
+    media?: (content: RCSHistoryContent, type: string) => RCSHistoryMedia
+  ): RCSHistoryMessage[];
+  clear(): void;
+}
+interface RCSHistoryStoreConstructor {
+  new (limit?: number, onEvict?: (room: RCSHistoryRoom) => void): RCSHistoryStoreApi;
+}
+
+// Chat directory cache schema and its rendered view (src/chat/directory-model.ts).
+type RCSAccountState = '' | 'deleted' | 'banned';
+type RCSDirectoryMarkerKind = Exclude<RCSAccountState, ''> | 'unavailable';
+interface RCSDirectoryIdentity {
+  id: string;
+  name: string;
+  avatar: string;
+  aliases: string[];
+  historicalName: boolean;
+  accountUnavailable: boolean;
+  availabilityKnown: boolean;
+  verifiedAt: number;
+  observedAt: number;
+  recoveryCheckedAt: number;
+  recoveryStatus: string;
+  profileRetryAt: number;
+  pending: boolean;
+  accountState: RCSAccountState;
+  accountStateCheckedAt: number;
+  provenance: string;
+}
+interface RCSDirectoryIdentitySource {
+  id?: string;
+  name?: unknown;
+  avatar?: unknown;
+  aliases?: unknown;
+  historicalName?: unknown;
+  accountUnavailable?: unknown;
+  availabilityKnown?: unknown;
+  verifiedAt?: unknown;
+  observedAt?: unknown;
+  recoveryCheckedAt?: unknown;
+  recoveryStatus?: unknown;
+  profileRetryAt?: unknown;
+  pending?: unknown;
+  accountState?: unknown;
+  accountStateCheckedAt?: unknown;
+  provenance?: unknown;
+}
+interface RCSDirectoryMarker {
+  kind: RCSDirectoryMarkerKind;
+  label: string;
+  path: string;
+  title: string;
+  detail: string;
+}
+interface RCSDirectoryConversation {
+  id: string;
+  type: string;
+  participantIds: string[];
+  name: string;
+  avatar: string;
+  aliases: string[];
+  timestamp: number;
+  unreadCount?: unknown;
+  membership: string;
+  hidden: boolean;
+  status: string;
+  lastSeq: string;
+  identityPending: boolean;
+}
+interface RCSDirectoryConversationSource {
+  id?: string;
+  type?: unknown;
+  participantIds?: unknown;
+  name?: unknown;
+  avatar?: unknown;
+  aliases?: unknown;
+  timestamp?: unknown;
+  unreadCount?: unknown;
+  membership?: unknown;
+  hidden?: unknown;
+  status?: unknown;
+  lastSeq?: unknown;
+  identityPending?: unknown;
+  identities?: unknown;
+  historicalName?: unknown;
+  accountUnavailable?: unknown;
+  identityVerifiedAt?: unknown;
+}
+interface RCSDirectoryAccountState {
+  state: RCSAccountState;
+  checkedAt: number;
+}
+interface RCSDirectorySource {
+  identities?: unknown;
+  conversations?: unknown;
+  records?: unknown;
+  accountStates?: Record<string, { state?: unknown; checkedAt?: unknown }> | null;
+  directoryComplete?: unknown;
+  activityComplete?: unknown;
+  directoryCursor?: unknown;
+  activityCursor?: unknown;
+  revision?: unknown;
+  directoryVerifiedAt?: unknown;
+  nativeRevision?: unknown;
+  fetchedAt?: unknown;
+}
+interface RCSDirectoryView {
+  schema: number;
+  owner: string;
+  conversations: RCSDirectoryConversation[];
+  identities: Record<string, RCSDirectoryIdentity>;
+  accountStates: Record<string, RCSDirectoryAccountState>;
+  directoryComplete: boolean;
+  activityComplete: boolean;
+  directoryCursor: string | null;
+  activityCursor: string | null;
+  revision: string;
+  directoryVerifiedAt: number;
+  nativeRevision: string;
+  fetchedAt: number;
+}
+interface RCSDirectoryRenderedRecord extends RCSDirectoryConversation {
+  participants: string[];
+  identities: RCSDirectoryIdentity[];
+  historicalName: boolean;
+  accountUnavailable: boolean;
+  accountState: RCSAccountState;
+}
+interface RCSDirectoryRendered extends RCSDirectoryView {
+  records: RCSDirectoryRenderedRecord[];
+}
+interface RCSDirectoryModelApi {
+  identity(value: RCSDirectoryIdentitySource | null | undefined): RCSDirectoryIdentity | null;
+  mergeIdentity(
+    before: RCSDirectoryIdentity | null | undefined,
+    after: RCSDirectoryIdentitySource | null | undefined
+  ): RCSDirectoryIdentity | null | undefined;
+  normalise(value: RCSDirectorySource, owner: string): RCSDirectoryView;
+  view(entry: RCSDirectoryView | null | undefined): RCSDirectoryRendered | null;
+  accountMarker?(state: unknown, historical?: boolean): RCSDirectoryMarker;
+  accountState(value: unknown): RCSAccountState;
+}
+declare var RCSDirectoryModel: RCSDirectoryModelApi | undefined;
+
 // CSS text built by the standalone style entries and read by the modules that adopt it.
 declare var RCSUnifiedStyles: string;
 declare var RCSUnifiedToolStyles: string;

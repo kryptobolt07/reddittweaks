@@ -42,9 +42,52 @@ interface RCSSearchTip {
   example: string;
 }
 
+// Chat-directory records read by the global search model (src/chat/global-search-model.ts).
+interface RCSGlobalSearchRecord {
+  name?: string;
+  type?: string;
+  timestamp?: number | string;
+  membership?: string;
+  status?: string;
+  unread?: boolean;
+  isUnread?: boolean;
+  unreadCount?: unknown;
+  participantIds?: string[];
+  participants?: string[];
+  aliases?: string[];
+  accountUnavailable?: boolean;
+  accountState?: string;
+}
+interface RCSGlobalSearchFilter {
+  key: string;
+  kind: string;
+  value: string;
+  label: string;
+  token: string;
+}
+type RCSRecordSource<T> =
+  | readonly T[]
+  | Map<string, T>
+  | { values(): IterableIterator<T> }
+  | null
+  | undefined;
+
 declare var RCSCore:
   | {
       parseQuery(query?: string, options?: { scopes?: string[]; fields?: readonly string[] }): RCSParsedQuery;
+      normalize(value?: unknown): string;
+      dateBounds(options?: { from?: string; to?: string }): {
+        start: number;
+        end: number;
+        active: boolean;
+        invalid: boolean;
+      };
+      dayLabel(timestamp: number | string, now?: number): string;
+      prepareQuery(
+        parsed: RCSParsedQuery | string | null,
+        options?: { wholeWord?: boolean; shortTermsWholeWord?: boolean },
+        conversation?: object
+      ): (record: { text?: string }) => boolean;
       matchRecord(parsed: RCSParsedQuery | string | null, record?: RTSearchRecord, options?: object): boolean;
       splitQuery(
         parsed: RCSParsedQuery | string | null,

@@ -1,6 +1,6 @@
 import './router-registration';
 import '../core/rt-runtime';
-import '../../extension/directory-model.js';
+import '../chat/directory-model';
 import '../entries/post-model';
 import './worker-settings';
 import '../../extension/search-core.js';

@@ -70,6 +70,10 @@ export const ENTRIES = Object.freeze([
     outfile: 'extension/visual-search-styles.js',
     fixture: true
   },
+  { entry: 'src/chat/data-client.ts', outfile: 'extension/data-client.js', fixture: true },
+  { entry: 'src/chat/history-store.ts', outfile: 'extension/history-store.js', fixture: true },
+  { entry: 'src/chat/directory-model.ts', outfile: 'extension/directory-model.js', fixture: true },
+  { entry: 'src/chat/global-search-model.ts', outfile: 'extension/global-search-model.js', fixture: true },
   { entry: 'src/chat/chat-cache-read.ts', outfile: 'extension/chat-cache-read.js', fixture: true },
   { entry: 'src/chat/message-store-shared.ts', outfile: 'extension/message-store-shared.js', fixture: true },
   { entry: 'src/chat/native-labels.ts', outfile: 'extension/native-labels.js', fixture: true },

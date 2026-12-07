@@ -1,12 +1,18 @@
 /* Raw events and cursors live only in this page, never in extension storage. */
+declare var RCSHistoryStore: RCSHistoryStoreConstructor;
+
 (() => {
   class HistoryStore {
-    constructor(limit = 20, onEvict = () => {}) {
+    declare limit: number;
+    declare onEvict: (room: RCSHistoryRoom) => void;
+    declare rooms: Map<string, RCSHistoryRoom>;
+
+    constructor(limit = 20, onEvict: (room: RCSHistoryRoom) => void = () => {}) {
       this.limit = limit;
       this.onEvict = onEvict;
       this.rooms = new Map();
     }
-    get(owner, roomId, create = true) {
+    get(owner: string, roomId: string, create = true) {
       const key = owner + '\n' + roomId;
       let room = this.rooms.get(key);
       if (!room && create)
@@ -41,7 +47,7 @@
         this.onEvict(candidate[1]);
       }
     }
-    scope(room, parent = '') {
+    scope(room: RCSHistoryRoom, parent = '') {
       if (!room.scopes.has(parent))
         room.scopes.set(parent, {
           cursor: null,
@@ -51,28 +57,28 @@
           coveredStart: Infinity,
           dateOrderSafe: true
         });
-      return room.scopes.get(parent);
+      return room.scopes.get(parent)!;
     }
-    finishScope(room, parent) {
+    finishScope(room: RCSHistoryRoom, parent: string) {
       const scope = this.scope(room, parent);
       if (!scope.done && room.roots.has(parent)) room.unfinishedThreads--;
       scope.done = true;
     }
-    rememberThread(room, parent, id, count) {
+    rememberThread(room: RCSHistoryRoom, parent: string, id: string, count: number) {
       const before = room.roots.get(parent);
       if (!before && !room.scopes.get(parent)?.done) room.unfinishedThreads++;
       if (!before || before.id !== id) {
         if (before) {
-          const parents = room.threadParents.get(before.id);
+          const parents = room.threadParents.get(before.id)!;
           parents.delete(parent);
           if (!parents.size) room.threadParents.delete(before.id);
         }
         if (!room.threadParents.has(id)) room.threadParents.set(id, new Set());
-        room.threadParents.get(id).add(parent);
+        room.threadParents.get(id)!.add(parent);
       }
       room.roots.set(parent, { id, count });
     }
-    accept(room, event) {
+    accept(room: RCSHistoryRoom, event: RCSHistoryEvent) {
       if (!event?.event_id || event.event_id.startsWith('~')) return [];
       room.events.set(event.event_id, event);
       const changed = new Set([event.event_id]);
@@ -86,35 +92,42 @@
       const relation = event.content?.['m.relates_to'];
       if (relation?.rel_type === 'm.thread' && relation.event_id) {
         if (!room.threadReplies.has(relation.event_id)) room.threadReplies.set(relation.event_id, new Set());
-        room.threadReplies.get(relation.event_id).add(event.event_id);
+        room.threadReplies.get(relation.event_id)!.add(event.event_id);
       }
       if (relation?.rel_type === 'm.replace' && relation.event_id) {
         if (!room.edits.has(relation.event_id)) room.edits.set(relation.event_id, new Map());
-        room.edits.get(relation.event_id).set(event.event_id, event);
+        room.edits.get(relation.event_id)!.set(event.event_id, event);
         changed.add(relation.event_id);
       }
       const count = event.unsigned?.['m.relations']?.['m.thread']?.count;
-      if (count > 0 && event.seq_id !== undefined) {
+      if (count! > 0 && event.seq_id !== undefined) {
         const parent = String(event.seq_id);
-        this.rememberThread(room, parent, event.event_id, count);
+        this.rememberThread(room, parent, event.event_id, count!);
         const replies = room.threadReplies.get(event.event_id)?.size || 0;
-        if (replies < count) room.dirtyThreads.add(parent);
+        if (replies < count!) room.dirtyThreads.add(parent);
       }
       if (relation?.rel_type === 'm.thread')
-        for (const parent of room.threadParents.get(relation.event_id) || []) {
-          const replies = room.threadReplies.get(relation.event_id)?.size || 0;
-          if (replies >= room.roots.get(parent).count) room.dirtyThreads.delete(parent);
+        for (const parent of room.threadParents.get(relation.event_id!) || []) {
+          const replies = room.threadReplies.get(relation.event_id!)?.size || 0;
+          if (replies >= room.roots.get(parent)!.count) room.dirtyThreads.delete(parent);
         }
       this.readiness(room);
       return [...changed];
     }
-    readiness(room) {
+    readiness(room: RCSHistoryRoom) {
       room.complete =
         Boolean(room.scopes.get('')?.done) && !room.unfinishedThreads && !room.dirtyThreads.size;
       return room.complete;
     }
-    project(room, resolve, ids, media = () => ({})) {
-      const events = ids ? ids.map((id) => room.events.get(id)).filter(Boolean) : [...room.events.values()];
+    project(
+      room: RCSHistoryRoom,
+      resolve: (sender: string) => RCSHistoryPerson,
+      ids?: string[] | null,
+      media: (content: RCSHistoryContent, type: string) => RCSHistoryMedia = () => ({})
+    ) {
+      const events = (
+        ids ? ids.map((id) => room.events.get(id)).filter(Boolean) : [...room.events.values()]
+      ) as RCSHistoryEvent[];
       return events
         .filter(
           (event) =>
@@ -124,7 +137,7 @@
             event.content?.['m.relates_to']?.rel_type !== 'm.replace'
         )
         .map((event) => {
-          let edit;
+          let edit: RCSHistoryEvent | undefined;
           for (const candidate of room.edits.get(event.event_id)?.values() || [])
             if (
               !room.removed.has(candidate.event_id) &&

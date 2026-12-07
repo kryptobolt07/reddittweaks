@@ -2,9 +2,9 @@
 (() => {
   'use strict';
   const alphaCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
-  const core = () => globalThis.RCSCore;
-  const mediaTypes = Object.freeze(['image', 'file', 'video', 'gif', 'audio', 'link']);
-  const mediaLabels = {
+  const core = () => globalThis.RCSCore!;
+  const mediaTypes: readonly string[] = Object.freeze(['image', 'file', 'video', 'gif', 'audio', 'link']);
+  const mediaLabels: Record<string, string> = {
     image: 'Images',
     file: 'Files',
     video: 'Videos',
@@ -12,21 +12,22 @@
     audio: 'Audio',
     link: 'Links'
   };
-  const senderValue = (value) => {
+  const senderValue = (value: string) => {
     value = String(value ?? '').trim();
     if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
     return value && !/[":\r\n]/.test(value) ? value : '';
   };
-  const senderToken = (value) => 'from:' + (/[\s()]/.test(value) ? '"' + value + '"' : value);
+  const senderToken = (value: string) => 'from:' + (/[\s()]/.test(value) ? '"' + value + '"' : value);
 
   class QueryState {
+    declare applied: Map<string, RCSGlobalSearchFilter>;
     constructor() {
       this.applied = new Map();
     }
     get filters() {
       return [...this.applied.values()].map((item) => ({ ...item }));
     }
-    apply(kind, value) {
+    apply(kind: string, value: string) {
       kind = String(kind).toLowerCase();
       if (kind === 'from') {
         value = senderValue(value);
@@ -62,13 +63,13 @@
       }
       return null;
     }
-    remove(key) {
+    remove(key: string) {
       return this.applied.delete(key);
     }
     clear() {
       this.applied.clear();
     }
-    ingestDraft(draft, { commit = false } = {}) {
+    ingestDraft(draft: string, { commit = false }: { commit?: boolean } = {}) {
       draft = String(draft ?? '');
       // Keep typed fields in place until Enter: a later OR/NOT may make their
       // position significant. Boolean expressions always remain editable text.
@@ -147,21 +148,26 @@
       return tokens ? tokens + (text ? ' ' + text : '') : text;
     }
   }
-  const timestamp = (record) =>
-    typeof record?.timestamp === 'number' ? record.timestamp : Date.parse(record?.timestamp || '') || 0;
-  const direct = (record) =>
-    ['direct', 'reddit_titled_direct'].includes(record.type) ||
+  const timestamp = (record: RCSGlobalSearchRecord | null | undefined) =>
+    typeof record?.timestamp === 'number'
+      ? record.timestamp
+      : Date.parse((record?.timestamp as string) || '') || 0;
+  const direct = (record: RCSGlobalSearchRecord) =>
+    ['direct', 'reddit_titled_direct'].includes(record.type!) ||
     ((!record.type || record.type === 'request') &&
       (record.participantIds?.length || record.participants?.length || 0) <= 1);
-  const request = (record) =>
+  const request = (record: RCSGlobalSearchRecord) =>
     record.membership === 'invite' ||
     /request|invite|pending/i.test(record.status || '') ||
     record.type === 'request';
-  const unread = (record) =>
+  const unread = (record: RCSGlobalSearchRecord) =>
     record.unread === true || record.isUnread === true || Number(record.unreadCount) > 0;
-  function legacyRoomAllowed(record, filter) {
+  function legacyRoomAllowed(
+    record: RCSGlobalSearchRecord,
+    filter: string | ((record: RCSGlobalSearchRecord) => boolean)
+  ) {
     if (typeof filter === 'function') return filter(record);
-    const nativeDirect = ['direct', 'reddit_titled_direct'].includes(record.type);
+    const nativeDirect = ['direct', 'reddit_titled_direct'].includes(record.type!);
     return (
       !filter ||
       filter === 'all' ||
@@ -172,7 +178,10 @@
       (filter === 'unavailable' && record.accountUnavailable)
     );
   }
-  function roomAllowed(record, { chatType = 'all', status = 'all' } = {}) {
+  function roomAllowed(
+    record: RCSGlobalSearchRecord,
+    { chatType = 'all', status = 'all' }: { chatType?: string; status?: string } = {}
+  ) {
     return (
       (chatType === 'all' ||
         (chatType === 'direct' && direct(record)) ||
@@ -183,15 +192,15 @@
         (status === 'unavailable' && Boolean(record.accountUnavailable)))
     );
   }
-  const recordList = (records) =>
-    records && typeof records.values === 'function' && !Array.isArray(records)
-      ? [...records.values()]
-      : [...(records || [])];
-  function queryFeedback(parsed) {
+  const recordList = <T>(records: RCSRecordSource<T>): T[] =>
+    records && typeof (records as { values?: unknown }).values === 'function' && !Array.isArray(records)
+      ? [...(records as Map<string, T>).values()]
+      : [...((records as T[] | null | undefined) || [])];
+  function queryFeedback(parsed: RCSParsedQuery) {
     const feedback = parsed.errors.join(' · '),
-      hasField = (node) =>
+      hasField = (node: RCSQueryNode): boolean =>
         node.type === 'field' ||
-        (node.type === 'not' && hasField(node.child)) ||
+        (node.type === 'not' && hasField(node.child!)) ||
         (node.children || []).some(hasField);
     return (
       feedback +
@@ -200,11 +209,14 @@
         : '')
     );
   }
-  function peoplePredicate(draft, { wholeWord = false, ignoreFields = false } = {}) {
+  function peoplePredicate(
+    draft: string,
+    { wholeWord = false, ignoreFields = false }: { wholeWord?: boolean; ignoreFields?: boolean } = {}
+  ) {
     const parsed = core().parseQuery(draft);
-    const hasField = (node) =>
+    const hasField = (node: RCSQueryNode): boolean =>
       node.type === 'field' ||
-      (node.type === 'not' && hasField(node.child)) ||
+      (node.type === 'not' && hasField(node.child!)) ||
       (node.children || []).some(hasField);
     if (parsed.invalid) return () => false;
     // Message operators (from:, has:, before:, after:) describe messages. In All they leave the people rows empty; the
@@ -214,7 +226,7 @@
       ? core().splitQuery(parsed, ['and', 'or', 'not', 'term', 'phrase']).server
       : parsed;
     const predicate = core().prepareQuery(names, { wholeWord, shortTermsWholeWord: false });
-    return (record) =>
+    return (record: RCSGlobalSearchRecord) =>
       predicate({
         text: [
           record.name,
@@ -231,9 +243,14 @@
       });
   }
   function chatFilterCounts(
-    records,
+    records: RCSRecordSource<RCSGlobalSearchRecord>,
     draft = '',
-    { chatType = 'all', status = 'all', wholeWord = false, ignoreFields = false } = {}
+    {
+      chatType = 'all',
+      status = 'all',
+      wholeWord = false,
+      ignoreFields = false
+    }: { chatType?: string; status?: string; wholeWord?: boolean; ignoreFields?: boolean } = {}
   ) {
     const counts = {
       types: { all: 0, direct: 0, groups: 0 },
@@ -243,30 +260,44 @@
     for (const record of recordList(records)) {
       if (!matches(record)) continue;
       for (const type of Object.keys(counts.types))
-        if (roomAllowed(record, { chatType: type, status })) counts.types[type]++;
+        if (roomAllowed(record, { chatType: type, status }))
+          counts.types[type as keyof typeof counts.types]++;
       for (const state of Object.keys(counts.statuses))
-        if (roomAllowed(record, { chatType, status: state })) counts.statuses[state]++;
+        if (roomAllowed(record, { chatType, status: state }))
+          counts.statuses[state as keyof typeof counts.statuses]++;
     }
     return counts;
   }
   function countPeople(
-    records,
+    records: RCSRecordSource<RCSGlobalSearchRecord>,
     draft = '',
-    { filter = 'all', chatType = 'all', status = 'all', wholeWord = false, ignoreFields = false } = {}
+    {
+      filter = 'all',
+      chatType = 'all',
+      status = 'all',
+      wholeWord = false,
+      ignoreFields = false
+    }: {
+      filter?: string | ((record: RCSGlobalSearchRecord) => boolean);
+      chatType?: string;
+      status?: string;
+      wholeWord?: boolean;
+      ignoreFields?: boolean;
+    } = {}
   ) {
     const matches = peoplePredicate(draft, { wholeWord, ignoreFields });
     let total = 0;
-    const iterable =
-      records && typeof records.values === 'function' && !Array.isArray(records)
-        ? records.values()
-        : records || [];
+    const iterable: Iterable<RCSGlobalSearchRecord> =
+      records && typeof (records as { values?: unknown }).values === 'function' && !Array.isArray(records)
+        ? (records as Map<string, RCSGlobalSearchRecord>).values()
+        : (records as RCSGlobalSearchRecord[] | null | undefined) || [];
     for (const record of iterable)
       if (legacyRoomAllowed(record, filter) && roomAllowed(record, { chatType, status }) && matches(record))
         total++;
     return total;
   }
-  function matchPeople(
-    records,
+  function matchPeople<T extends RCSGlobalSearchRecord>(
+    records: RCSRecordSource<T>,
     draft = '',
     {
       filter = 'all',
@@ -275,28 +306,38 @@
       sort = 'newest',
       wholeWord = false,
       ignoreFields = false
+    }: {
+      filter?: string | ((record: T) => boolean);
+      chatType?: string;
+      status?: string;
+      sort?: string | ((a: T, b: T) => number);
+      wholeWord?: boolean;
+      ignoreFields?: boolean;
     } = {}
   ) {
     const matches = peoplePredicate(draft, { wholeWord, ignoreFields });
-    const newest = (a, b) => timestamp(b) - timestamp(a);
+    const newest = (a: RCSGlobalSearchRecord, b: RCSGlobalSearchRecord) => timestamp(b) - timestamp(a);
     const compare =
       typeof sort === 'function'
         ? sort
         : sort === 'oldest'
-          ? (a, b) => timestamp(a) - timestamp(b)
+          ? (a: T, b: T) => timestamp(a) - timestamp(b)
           : sort === 'alphabetical'
-            ? (a, b) => alphaCollator.compare(String(a.name || ''), String(b.name || '')) || newest(a, b)
+            ? (a: T, b: T) =>
+                alphaCollator.compare(String(a.name || ''), String(b.name || '')) || newest(a, b)
             : sort === 'unread'
-              ? (a, b) => Number(unread(b)) - Number(unread(a)) || newest(a, b)
+              ? (a: T, b: T) => Number(unread(b)) - Number(unread(a)) || newest(a, b)
               : newest;
     return recordList(records)
       .filter(
         (record) =>
-          legacyRoomAllowed(record, filter) && roomAllowed(record, { chatType, status }) && matches(record)
+          legacyRoomAllowed(record, filter as string) &&
+          roomAllowed(record, { chatType, status }) &&
+          matches(record)
       )
       .sort(compare);
   }
-  globalThis.RCSGlobalSearchModel = Object.freeze({
+  (globalThis as unknown as { RCSGlobalSearchModel?: unknown }).RCSGlobalSearchModel = Object.freeze({
     QueryState,
     matchPeople,
     countPeople,

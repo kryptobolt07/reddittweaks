@@ -1,14 +1,14 @@
 # Strict TypeScript Source Migration
 
 - **Status:** `in-progress`
-- **Progress:** `6 / 11` items complete
+- **Progress:** `7 / 13` items complete
 - **Branch:** `codex/complete-typescript-migration`
 - **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/FEATURE-MAP.md`
 
 ## Goal
 
-Convert authored extension JavaScript to strict TypeScript and keep the existing browser entry points and build outputs. The archived overhaul converted five controllers and established the strict TypeScript rule for new sources. All `src/` sources are now TypeScript; `extension/` inputs and the older loose TypeScript files remain.
+Convert authored extension JavaScript to strict TypeScript and keep the existing browser entry points and build outputs. The archived overhaul converted five controllers and established the strict TypeScript rule for new sources. All `src/` sources are now TypeScript; the remaining authored `extension/` inputs are being moved batch by batch into `src/`.
 
 ## Method
 
@@ -43,9 +43,15 @@ Update the checklist and progress count with each completed item. Archive this p
 - [x] **TS05b** Move the shared chat, media, archive and Visual Search modules out of `extension/`.
   - *Files:* `src/chat/chat-cache-read.ts`, `src/chat/message-store-shared.ts`, `src/chat/native-labels.ts`, `src/media/access-broker.ts`, `src/media/download-broker.ts`, `src/media/embed-player-hosts.ts`, `src/media/embed-poster-broker.ts`, `src/media/video-overlay.ts`, `src/posts/archive-memo.ts`, `src/posts/recent-searches.ts`, `src/posts/share-links-page.ts`, `src/visual-search/reverse-sites.ts`, `src/visual-search/visual-player.ts`.
   - *Verify:* `check:types-only`, strict typecheck, chat/media/archive/visual fixture suites.
-- [ ] **TS05c** Move chat, accounts and popup inputs out of `extension/`.
-  - *Files:* `account-broker.js`, `adapter.js`, `chat-filter-rail.js`, `chat-ownership.js`, `content.js`, `data-client.js`, `date-picker.js`, `directory-model.js`, `directory-store.js`, `global-search-model.js`, `history-store.js`, `media-preview.js`, `message-accounts.js`, `message-cache-client.js`, `message-store.js`, `native-identities.js`, `page-bridge.js`, `room-header-actions.js`, `search-core.js`, `unified-search.js`, `popup-accounts.js`, `popup-mutes.js`, `popup.js`.
-  - *Verify:* `check:types-only`, strict typecheck, chat/search/popup suites.
+- [x] **TS05c1** Move the chat data models out of `extension/`.
+  - *Files:* `src/chat/data-client.ts`, `src/chat/history-store.ts`, `src/chat/directory-model.ts`, `src/chat/global-search-model.ts`, plus the shared directory/search globals in `types/`.
+  - *Verify:* `check:types-only`, strict typecheck, directory/history/global-search suites.
+- [ ] **TS05c2** Move the chat UI, controllers and search core out of `extension/`.
+  - *Files:* `adapter.js`, `chat-filter-rail.js`, `chat-ownership.js`, `content.js`, `date-picker.js`, `directory-store.js`, `media-preview.js`, `message-accounts.js`, `message-cache-client.js`, `message-store.js`, `native-identities.js`, `page-bridge.js`, `room-header-actions.js`, `search-core.js`, `unified-search.js`.
+  - *Verify:* `check:types-only`, strict typecheck, chat/search/date-picker/native-label suites.
+- [ ] **TS05c3** Move the accounts and popup inputs out of `extension/`.
+  - *Files:* `account-broker.js`, `popup-accounts.js`, `popup-mutes.js`, `popup.js`.
+  - *Verify:* `check:types-only`, strict typecheck, popup/account/removal-popup suites.
 - [ ] **TS05d** Move feeds, posts, archives and removal inputs out of `extension/`.
   - *Files:* `archive-query.js`, `archive-view.js`, `comment-ergonomics-model.js`, `comment-ergonomics.js`, `community-icons.js`, `content-mute.js`, `feed-filters.js`, `feed-sheet.js`, `list-filters.js`, `markdown-lite.js`, `own-removal.js`, `post-broker.js`, `post-menu-dom.js`, `profile-search.js`, `public-browser.js`, `raffle-model.js`, `raffler-broker.js`, `redaction-model.js`, `redaction-ui.js`, `removal-broker.js`, `removal-model.js`, `removal-store.js`, `smooth-scroll.js`, `text-select.js`, `unread-comments.js`.
   - *Verify:* `check:types-only`, strict typecheck, feed/archive/removal/raffle suites.
