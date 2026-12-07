@@ -1,3 +1,10 @@
+# 0.73.2 preview
+
+- **Feeds.** Held feed media stays on its card when Reddit inserts rows above it.
+- **Module splits (second pass).** Nine large source files split into focused modules: post broker, visual search broker, runtime core, message cache client, message accounts, mute model, archive view, profile notice, and account broker. All splits verified behaviour-equivalent.
+- **Repo quality.** Shared `adoptCss` helper replaces seven independent copies. Shared `serial` promise queue replaces four. Style blobs renamed `*.css.ts` so tooling excludes them from logic searches. `npm run check` now verifies every `src/` file is listed in the feature map. The `globalThis` namespace contract is documented in `docs/guides/module-structure.md`.
+- **Patch increment.** One user-facing fix; all other changes are internal with no behaviour difference.
+
 # 0.73.1 preview
 
 - **TypeScript migration completed.** All remaining source files — chat content controller, chat page bridge, removal checker and monitor, redaction dialog, and feed filter controls — are now strict TypeScript modules. Every `src/` file is covered; no loose JS or non-strict TS files remain.
