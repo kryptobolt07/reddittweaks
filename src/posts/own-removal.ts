@@ -19,4 +19,4 @@ import { authorVerdict, checkedAgo } from './own-removal/facts';
   globalThis.RTOwnRemoval = Object.freeze({ Monitor, Checker, checkedAgo, authorVerdict });
   if (window.top === window && globalThis.chrome?.runtime?.id && location.hostname !== 'old.reddit.com')
     globalThis.RTOwnRemovalInstance = new Monitor();
-  })();
+})();

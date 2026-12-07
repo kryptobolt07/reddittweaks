@@ -224,9 +224,7 @@ export const previewMethods = {
     this.syncPrimary();
     state.status.textContent = sel.matches.length
       ? ''
-      : 'No selected items can be ' +
-        (value === 'delete' ? 'deleted' : 'overwritten') +
-        ' with this action.';
+      : 'No selected items can be ' + (value === 'delete' ? 'deleted' : 'overwritten') + ' with this action.';
     state.controls.confirmationOperation?.button.focus({ preventScroll: true });
   },
   // A menu control's leading icon follows its chosen value.
@@ -325,11 +323,7 @@ export const previewMethods = {
     children.push(state.confirmWrap);
     state.confirmation.replaceChildren(...children);
     state.primary.textContent =
-      (operation === 'overwrite'
-        ? 'Overwrite'
-        : operation === 'delete'
-          ? 'Delete'
-          : 'Overwrite and delete') +
+      (operation === 'overwrite' ? 'Overwrite' : operation === 'delete' ? 'Delete' : 'Overwrite and delete') +
       ' ' +
       n(count) +
       ' ' +

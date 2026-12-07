@@ -22,7 +22,10 @@ export type ReadReply = Record<string, unknown> & {
   retryAfterMs?: number;
   reason?: string;
 };
-export type RedactionRead = (parameters: { action: string; [key: string]: unknown }, options?: ReadOptions) => Promise<ReadReply>;
+export type RedactionRead = (
+  parameters: { action: string; [key: string]: unknown },
+  options?: ReadOptions
+) => Promise<ReadReply>;
 export type RedactionSleep = (ms: number, signal?: AbortSignal | null) => Promise<void>;
 export type AggregateReply = { ok?: boolean; buckets?: { key: string; count: number }[] };
 export interface RedactionOptions {
@@ -150,4 +153,3 @@ export interface RedactionModelApi {
   ): Promise<RedactionRunResult>;
   minutesLeft(items: RedactionItem[], operation?: string): number;
 }
-

@@ -136,7 +136,10 @@
   const ownArchiveWaiting: OwnArchiveJob[] = [];
   // One paced queue for your own archive reads. Item lookups decide what Removed shows now, so they go ahead of
   // waiting author-history pages (low); each kind keeps its own order.
-  function ownArchiveQueue(run: () => Promise<BrokerResponse>, { low = false } = {}): Promise<BrokerResponse> {
+  function ownArchiveQueue(
+    run: () => Promise<BrokerResponse>,
+    { low = false } = {}
+  ): Promise<BrokerResponse> {
     if (ownArchivePending >= 50) return Promise.resolve(fail('Too many archive requests.', 'busy'));
     ownArchivePending++;
     return new Promise<BrokerResponse>((resolve, reject) => {
@@ -173,7 +176,10 @@
     // heavy author query with 422 at times), so it doesn't stop item lookups or a retry.
     const value = await run(),
       refused = value.code === 'http-error' && value.status! >= 400 && value.status! < 500;
-    if (!refused && ['timeout', 'network-error', 'http-error', 'invalid-response'].includes(value.code as string))
+    if (
+      !refused &&
+      ['timeout', 'network-error', 'http-error', 'invalid-response'].includes(value.code as string)
+    )
       ownArchiveFailure = { ...(value as BrokerFail), retryAt: Date.now() + 60000 };
     else if (value.ok) ownArchiveFailure = null;
     return value;
@@ -250,7 +256,12 @@
     try {
       const stored = await chrome.storage?.session?.get?.(backoffKey),
         saved = stored?.[backoffKey] as
-          | { cooldownUntil?: unknown; unavailableUntil?: unknown; unavailableCount?: unknown; unavailableMaintenance?: unknown }
+          | {
+              cooldownUntil?: unknown;
+              unavailableUntil?: unknown;
+              unavailableCount?: unknown;
+              unavailableMaintenance?: unknown;
+            }
           | undefined,
         now = Date.now();
       if (!saved || typeof saved !== 'object') return;
@@ -262,11 +273,18 @@
         unavailableMaintenance = saved.unavailableMaintenance === true;
       }
       if (Number.isInteger(saved.unavailableCount as number))
-        unavailableCount = Math.max(unavailableCount, Math.min(Math.max(0, saved.unavailableCount as number), 20));
+        unavailableCount = Math.max(
+          unavailableCount,
+          Math.min(Math.max(0, saved.unavailableCount as number), 20)
+        );
     } catch {}
   }
   backoffLoaded = loadBackoff();
-  function fail(message: string, code = 'archive-error', extra: { retryAt?: number; status?: number } = {}): BrokerFail {
+  function fail(
+    message: string,
+    code = 'archive-error',
+    extra: { retryAt?: number; status?: number } = {}
+  ): BrokerFail {
     return { ok: false, error: message, code, incomplete: true, ...extra };
   }
   async function enabled(requireRestoration = false, monitor = false) {
@@ -634,7 +652,10 @@
     const operation = request('', null, ids, 'comment', { titles: false }).then(async (value) => {
       if (!(await enabled(true))) return disabled();
       if (value.ok) {
-        value = { ...value, posts: value.posts!.filter((post) => (post as RTNormalizedComment).linkId === postId) };
+        value = {
+          ...value,
+          posts: value.posts!.filter((post) => (post as RTNormalizedComment).linkId === postId)
+        };
         rememberCached(key, value, ttl);
       }
       return value;
@@ -648,7 +669,10 @@
   }
   // Browsing a banned/private community's archived thread. Only the current
   // post is allowed; every returned comment is checked against that identity.
-  async function archiveThreadComments(message: BrokerMessage, sender: BrokerSender): Promise<BrokerResponse> {
+  async function archiveThreadComments(
+    message: BrokerMessage,
+    sender: BrokerSender
+  ): Promise<BrokerResponse> {
     const sort = (message.sort == null ? 'desc' : message.sort) as string,
       query = message.query;
     if (
@@ -733,14 +757,22 @@
         if (extra?.ok)
           value = {
             ...value,
-            posts: [...value.posts!, ...extra.posts!.filter((post) => (post as RTNormalizedComment).linkId === id)]
+            posts: [
+              ...value.posts!,
+              ...extra.posts!.filter((post) => (post as RTNormalizedComment).linkId === id)
+            ]
           };
       }
       return value;
     });
   }
-  const contextKey = (sender: BrokerSender, username: string) => sender.tab!.id + ':' + username.toLowerCase();
-  function rememberCommentContexts(message: BrokerMessage, sender: BrokerSender, value: BrokerResponse | undefined) {
+  const contextKey = (sender: BrokerSender, username: string) =>
+    sender.tab!.id + ':' + username.toLowerCase();
+  function rememberCommentContexts(
+    message: BrokerMessage,
+    sender: BrokerSender,
+    value: BrokerResponse | undefined
+  ) {
     if (
       message.action !== 'archive-profile' ||
       message.kind !== 'comment' ||
@@ -828,7 +860,9 @@
     const username = (message.username as string).toLowerCase(),
       ids = [
         ...new Set(
-          (message.ids as string[]).map((id) => id.toLowerCase().replace(kind === 'comment' ? /^t1_/ : /^t3_/, ''))
+          (message.ids as string[]).map((id) =>
+            id.toLowerCase().replace(kind === 'comment' ? /^t1_/ : /^t3_/, '')
+          )
         )
       ].sort();
     if (!authorized(sender, username, null))
@@ -874,7 +908,9 @@
     const username = (message.username as string).toLowerCase(),
       ids = [
         ...new Set(
-          (message.ids as string[]).map((id) => id.toLowerCase().replace(kind === 'comment' ? /^t1_/ : /^t3_/, ''))
+          (message.ids as string[]).map((id) =>
+            id.toLowerCase().replace(kind === 'comment' ? /^t1_/ : /^t3_/, '')
+          )
         )
       ].sort();
     if (message.monitor === true) {
@@ -1348,7 +1384,9 @@
     )
       return fail('Invalid post IDs.', 'invalid-request');
     if (!(await enabled(true))) return disabled();
-    const ids = [...new Set((message.ids as string[]).map((id) => id.toLowerCase().replace(/^t3_/, '')))].sort();
+    const ids = [
+      ...new Set((message.ids as string[]).map((id) => id.toLowerCase().replace(/^t3_/, '')))
+    ].sort();
     const result = await cachedSearch('feed-authors:' + subreddit + ':' + ids.join(','), () =>
       archiveFetch(
         'posts/ids',
@@ -1373,7 +1411,10 @@
     );
     return (await enabled(true)) ? result : disabled();
   }
-  async function handle(message: BrokerMessage | undefined, sender: BrokerSender): Promise<BrokerResponse | undefined> {
+  async function handle(
+    message: BrokerMessage | undefined,
+    sender: BrokerSender
+  ): Promise<BrokerResponse | undefined> {
     if (message?.scope !== 'rt-posts') return;
     if (message.action === 'get-settings') {
       let u: URL | undefined;
@@ -1533,7 +1574,10 @@
           if (
             message.action !== 'get-settings' &&
             value?.ok &&
-            !(await enabled(['archive-recover', 'archive-comments'].includes(message.action as string), monitor))
+            !(await enabled(
+              ['archive-recover', 'archive-comments'].includes(message.action as string),
+              monitor
+            ))
           )
             value = disabled();
           if (monitor && value?.ok) {

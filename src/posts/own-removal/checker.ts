@@ -74,7 +74,8 @@ export class Checker implements RemovalChecker {
     send = (message) => runtime({ scope: 'rt-removal', ...message }),
     reddit = bridge,
     storedRead,
-    archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
+    archive = (message) =>
+      runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
     now = () => Date.now(),
     identity = () => env.N.identity(doc),
     settings = () => ({}),
@@ -94,7 +95,10 @@ export class Checker implements RemovalChecker {
             if (signal?.aborted) throw new Stop('cancelled');
             signal?.addEventListener('abort', cancel, { once: true });
             try {
-              const response = (await this.send({ action: 'stored-read', ...params })) as unknown as RedditResponse;
+              const response = (await this.send({
+                action: 'stored-read',
+                ...params
+              })) as unknown as RedditResponse;
               if (!response?.ok) throw Error(response?.error || 'Couldn’t check the saved item.');
               return response;
             } finally {
@@ -176,8 +180,7 @@ export class Checker implements RemovalChecker {
   resume(delay: number) {
     this.schedule(delay);
     // When only follow-ups are on, ask about the saved queue even without a periodic plan.
-    if (this.followUps)
-      this.scheduleFollowUp(this.nextFollowUp || (!this.periodic ? this.now() + delay : 0));
+    if (this.followUps) this.scheduleFollowUp(this.nextFollowUp || (!this.periodic ? this.now() + delay : 0));
   }
   enable(on: boolean, { periodic = on, followUps = on } = {}) {
     if (this.auto !== on) {
@@ -249,7 +252,10 @@ export class Checker implements RemovalChecker {
   }
   /* One run. purpose 'recent' (automatic, every 15 min at most) or 'open' (Removed opened). Returns the records sent,
    or null when no run was granted. */
-  async runNow(purpose = 'recent', { signal }: { view?: boolean; signal?: AbortSignal } = {}): Promise<RemovalRun | null> {
+  async runNow(
+    purpose = 'recent',
+    { signal }: { view?: boolean; signal?: AbortSignal } = {}
+  ): Promise<RemovalRun | null> {
     if (this.running) {
       if (purpose === 'follow-up') this.scheduleFollowUp(this.now() + 2000);
       if (purpose === 'recent') this.schedule(2000);
@@ -366,7 +372,13 @@ export class Checker implements RemovalChecker {
       unchecked: out.unchecked || 0
     } as RemovalRun;
   }
-  async run(me: RTNativeIdentity, generation: number, lease: BrokerReply, signal: AbortSignal, purpose: string) {
+  async run(
+    me: RTNativeIdentity,
+    generation: number,
+    lease: BrokerReply,
+    signal: AbortSignal,
+    purpose: string
+  ) {
     const plan = lease.plan || {},
       budget = Math.max(0, Math.min(5, lease.allow || 0)),
       records: RemovalRecord[] = [],
@@ -422,7 +434,11 @@ export class Checker implements RemovalChecker {
       const before = known(p.fullname);
       return before?.state === 'deleted' || before?.restricted || (before && env.R.uncheckable(before));
     };
-    const push = (p: CheckItemInput, verdict: Pick<RemovalVerdict, 'state' | 'confidence' | 'why' | 'flags'>, proof: string) => {
+    const push = (
+      p: CheckItemInput,
+      verdict: Pick<RemovalVerdict, 'state' | 'confidence' | 'why' | 'flags'>,
+      proof: string
+    ) => {
       if (checked.has(p.fullname) && proof !== 'fragment') return;
       checked.add(p.fullname);
       records.push(record(p, verdict, proof, t()));
@@ -455,8 +471,7 @@ export class Checker implements RemovalChecker {
       ) {
         const v = fragmentVerdict(p, proof);
         push(p, v, 'fragment');
-        if (v.removed && !String(known(p.fullname)?.state || '').startsWith('removed-'))
-          newlyRemoved.push(p);
+        if (v.removed && !String(known(p.fullname)?.state || '').startsWith('removed-')) newlyRemoved.push(p);
         return v;
       }
       if (REFUSED.test(proof?.why || '')) refused = true;
@@ -567,8 +582,7 @@ export class Checker implements RemovalChecker {
         const follow: CheckItemInput[] = (plan.followUps || [])
           .filter((f) => !f.known?.restricted && f.known?.state !== 'deleted' && !checked.has(f.fullname))
           .map((f) => ({
-            ...((own?.posts || []).find((p) => p.fullname === f.fullname) ||
-              minimal(f.fullname, f.created)),
+            ...((own?.posts || []).find((p) => p.fullname === f.fullname) || minimal(f.fullname, f.created)),
             stored: !(own?.posts || []).some((p) => p.fullname === f.fullname)
           }));
         const queue = [
@@ -737,8 +751,7 @@ export class Checker implements RemovalChecker {
             (r) => r.fullname === p.fullname && r.proof === 'fragment'
           );
         if (i < 0) continue;
-        const body =
-            raw?.archiveStatus === 'removed' || raw?.status === 'removed' ? '[removed]' : raw?.body,
+        const body = raw?.archiveStatus === 'removed' || raw?.status === 'removed' ? '[removed]' : raw?.body,
           archive: RTRemovalEvidenceInput | null = raw
             ? {
                 kind,
@@ -776,9 +789,7 @@ export class Checker implements RemovalChecker {
     if (!env.R || restrictedSub(p) || env.R.uncheckable({ state: p.knownState, flags: p.flags }))
       return { denied: { reason: 'restricted' } };
     if (stored) {
-      const result = await this.send({ action: 'lookup', ...me, fullnames: [p.fullname] }).catch(
-        () => null
-      );
+      const result = await this.send({ action: 'lookup', ...me, fullnames: [p.fullname] }).catch(() => null);
       const item = result?.items?.[p.fullname];
       if (!item || env.R.uncheckable(item)) return { denied: { reason: 'restricted' } };
     }
@@ -938,7 +949,9 @@ export class Checker implements RemovalChecker {
       const result = await read({ ...parameters, ...me } as Parameters<RedditRead>[0], controller.signal);
       if ((result as RedditResponse)?.deferred) used = 0;
       refused = REFUSED.test((result as RedditResponse)?.proof?.why || '');
-      success = !(result as RedditResponse)?.deferred && (!(result as RedditResponse)?.proof || (result as RedditResponse).proof!.verified === true);
+      success =
+        !(result as RedditResponse)?.deferred &&
+        (!(result as RedditResponse)?.proof || (result as RedditResponse).proof!.verified === true);
       return result;
     } catch (error) {
       refused = REFUSED.test((error as Error).message || '');

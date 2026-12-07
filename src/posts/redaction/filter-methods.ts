@@ -177,9 +177,7 @@ export const filterMethods = {
         merge(discovery!.subredditCounts?.().entries);
       if (settings.archiveDiscovery && base.username) {
         const answers = await Promise.allSettled(
-          ['post', 'comment'].map((kind) =>
-            this.aggregate({ kind, author: base.username!, by: 'subreddit' })
-          )
+          ['post', 'comment'].map((kind) => this.aggregate({ kind, author: base.username!, by: 'subreddit' }))
         );
         if (this.state !== s) return;
         const counts = new Map<string, number>();

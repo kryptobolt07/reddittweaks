@@ -75,10 +75,7 @@ interface RemovalBrowserApi extends RTExtensionAPI {
 declare global {
   var RTRemovalBroker:
     | {
-        verify(
-          sender: RTMessageSender | undefined,
-          username?: string
-        ): Promise<RemovalAccountKey | null>;
+        verify(sender: RTMessageSender | undefined, username?: string): Promise<RemovalAccountKey | null>;
         notificationText(changes: RemovalStoredChange[]): string;
       }
     | undefined;

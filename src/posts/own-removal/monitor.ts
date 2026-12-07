@@ -53,7 +53,11 @@ export class Monitor {
   declare noted: Set<string>;
   declare observeCard: (card: Element) => boolean;
   declare schedule: () => void;
-  declare message: (m: Record<string, unknown>, sender: RTMessageSender, respond: (res: unknown) => void) => boolean | void;
+  declare message: (
+    m: Record<string, unknown>,
+    sender: RTMessageSender,
+    respond: (res: unknown) => void
+  ) => boolean | void;
   declare observer: MutationObserver;
   declare ready: Promise<void>;
   declare io: IntersectionObserver | null | undefined;
@@ -81,7 +85,8 @@ export class Monitor {
     },
     send = (message) => runtime({ scope: 'rt-removal', ...message }),
     reddit = bridge,
-    archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
+    archive = (message) =>
+      runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
     now = () => Date.now(),
     visible,
     observe = true,
@@ -362,7 +367,8 @@ export class Monitor {
   async configure(cfg: Partial<RTSettings>) {
     const previous = this.settings;
     this.settings = { ...cfg };
-    const on = (key: string, config: Partial<RTSettings> = cfg) => env.R.checkEnabled(config as RTSettings, key),
+    const on = (key: string, config: Partial<RTSettings> = cfg) =>
+        env.R.checkEnabled(config as RTSettings, key),
       changed = (key: string) => on(key, previous) !== on(key);
     const periodic = on('removalCheckRecent') || on('removalCheckOlder'),
       followUps = on('removalFollowUps');
@@ -467,7 +473,8 @@ export class Monitor {
       showStatus = env.R.checkEnabled(this.settings as RTSettings, 'removalShowCardStatus');
     const followUps = env.R.checkEnabled(this.settings as RTSettings, 'removalFollowUps'),
       t = this.now(),
-      fresh = (p: CardFacts) => p.created > 0 && t - p.created * 1000 < 10 * MINUTE && p.created * 1000 <= t + 5000;
+      fresh = (p: CardFacts) =>
+        p.created > 0 && t - p.created * 1000 < 10 * MINUTE && p.created * 1000 <= t + 5000;
     const hosts = new Map<string, Element[]>(),
       observations = new Map<string, CardFacts>(),
       strength = (p: CardFacts) =>

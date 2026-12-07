@@ -36,7 +36,8 @@ export const observedAttributes = [
   'collapsed',
   'data-rt-recovered-text'
 ];
-export const inRemoved = (card: Element) => card.closest('[data-rt-ui="removed-feed"],[data-rt-ui="search-feed"]');
+export const inRemoved = (card: Element) =>
+  card.closest('[data-rt-ui="removed-feed"],[data-rt-ui="search-feed"]');
 export const confirmedVisible = (p: CheckItemInput, proof: PublicProofPayload) =>
   proof.status === 'visible'
     ? { ...author(p), visibilityKnown: false, nativeRemoved: false, removed_by_category: null }
