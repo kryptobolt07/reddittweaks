@@ -1,11 +1,165 @@
 /* Bulk redaction dialog (docs/redaction-spec.md): find (dry run) → typed confirmation → overwrite, then delete.
    Opened by the address fragment #rt-redact (the popup's "Redact my posts and comments…"). Reads and writes go
    through the page bridge, which holds the modhash and only writes to items it read from your own lists. */
+import type { bridgeRead } from './page-tool-request';
+import type {
+  RedactionItem,
+  RedactionRules,
+  RedactionRunOptions,
+  RedactionRunResult,
+  RedactionSelection
+} from './redaction-types';
+
 (() => {
   'use strict';
   if (globalThis.RTRedaction) return;
-  const X = globalThis.RTRedactionModel,
-    F = globalThis.RTFeedFilters;
+
+  type ReadOptions = { signal?: AbortSignal; timeout?: number };
+  type ReadReply = Record<string, unknown> & {
+    canWrite?: boolean;
+    username?: string;
+    unread?: number;
+    items?: RedactionItem[];
+    hasMore?: boolean;
+    after?: string | null;
+    unavailable?: boolean;
+    entries?: RTSubredditCount[];
+    written?: boolean;
+    rateLimited?: boolean;
+    retryAfterMs?: number;
+    reason?: string;
+  };
+  type RedactionRead = (parameters: { action: string; [key: string]: unknown }, options?: ReadOptions) => Promise<ReadReply>;
+  type RedactionSleep = (ms: number, signal?: AbortSignal | null) => Promise<void>;
+  type AggregateReply = { ok?: boolean; buckets?: { key: string; count: number }[] };
+  interface RedactionOptions {
+    read?: RedactionRead;
+    sleep?: RedactionSleep;
+    readSettings?: () => Promise<Partial<RTSettings>>;
+    aggregate?: (args: {
+      kind: string;
+      author: string;
+      by: string;
+    }) => Promise<AggregateReply | undefined> | undefined;
+    observe?: boolean;
+  }
+  interface RedactionControl {
+    button: HTMLButtonElement;
+    caption: HTMLSpanElement;
+    input: HTMLInputElement;
+  }
+  interface FilterMenuElement extends HTMLDivElement {
+    rtRemote?: RTSubredditCount[];
+    rtSearching?: boolean;
+    rtCommunityPanel?: RTSubredditPanel;
+    rtNote?: HTMLParagraphElement;
+    rtRefresh?: () => void;
+  }
+  interface FilterChoiceRow {
+    label: string;
+    icon: string;
+    value: string;
+    choose: () => void;
+  }
+  interface RedactionPopup {
+    name: string;
+    el: HTMLElement & { rtRefresh?: () => void };
+    button: HTMLButtonElement;
+    place?: () => void;
+    outside?: (event: Event) => void;
+    focus?: (event: Event) => void;
+    follow?: () => void;
+    searchTimer?: ReturnType<typeof setTimeout>;
+    queryGeneration?: number;
+    sheet?: RTFeedSheetHandle;
+  }
+  interface PreviewGroup {
+    kind: string;
+    items: RedactionItem[];
+    list: HTMLUListElement;
+    tail: HTMLLIElement;
+    selected: HTMLSpanElement;
+    visible: number;
+    observer?: IntersectionObserver;
+  }
+  type RedactionForm = HTMLFormElement & {
+    elements: HTMLFormControlsCollection & { text: HTMLTextAreaElement; operation: HTMLInputElement };
+  };
+  interface RedactionState {
+    media: MediaQueryList | undefined;
+    onMedia: () => void;
+    dialog: HTMLDialogElement;
+    h2: HTMLHeadingElement;
+    step: HTMLParagraphElement;
+    steps: HTMLSpanElement;
+    intro: HTMLParagraphElement;
+    form: RedactionForm;
+    messageField: HTMLLabelElement;
+    controls: Record<string, RedactionControl>;
+    dateButton: HTMLButtonElement;
+    from: HTMLInputElement;
+    to: HTMLInputElement;
+    status: HTMLParagraphElement;
+    preview: HTMLElement;
+    confirmation: HTMLElement;
+    confirm: HTMLInputElement;
+    confirmWrap: HTMLLabelElement;
+    confirmLabel: HTMLSpanElement;
+    results: HTMLElement;
+    primary: HTMLButtonElement;
+    cancel: HTMLButtonElement;
+    username: string;
+    items: Map<string, RedactionItem>;
+    selection: RedactionSelection | null;
+    phase: string;
+    controller: AbortController;
+    stopController?: AbortController;
+    finding: Promise<void> | null;
+    running: Promise<void> | null;
+    closeAsked: boolean;
+    popup?: RedactionPopup | null;
+    picker?: ReturnType<NonNullable<typeof globalThis.RCSDatePicker>['hosted']>;
+    rowObserver?: { disconnect(): void };
+    historyPromise?: Promise<void> | null;
+    historyEntries?: Map<string, RTSubredditCount>;
+    suggestionUsername?: string;
+    historyReady?: boolean;
+    historyFailed?: boolean;
+    limited?: boolean;
+    failures?: string[];
+    unread?: number;
+    candidates?: RedactionItem[];
+    selected?: Set<string>;
+    visibleRows?: number;
+    groups?: PreviewGroup[];
+    list?: HTMLUListElement;
+    tail?: HTMLLIElement;
+    selectionCount?: HTMLParagraphElement;
+    selectAll?: HTMLButtonElement;
+    replacementEditor?: HTMLTextAreaElement | null;
+  }
+  interface RedactionModelApi {
+    DEFAULT_TEXT: string;
+    normalizeRules(raw?: Record<string, unknown>): RedactionRules;
+    keepIds(value: unknown): Set<string>;
+    select(
+      items: RedactionItem[],
+      rawRules?: RedactionRules | Record<string, unknown>,
+      options?: { now?: number }
+    ): RedactionSelection;
+    overwritable(item: RedactionItem): boolean;
+    confirmation(count: number, operation?: string): string;
+    confirmed(typed: unknown, count: number, operation?: string): boolean;
+    run(
+      items: RedactionItem[],
+      rules: RedactionRules,
+      options?: RedactionRunOptions
+    ): Promise<RedactionRunResult>;
+    minutesLeft(items: RedactionItem[], operation?: string): number;
+  }
+
+  const X = globalThis.RTRedactionModel as RedactionModelApi,
+    F = globalThis.RTFeedFilters as RTFeedFiltersApi;
   if (!X || !F) return;
   const FRAGMENT = '#rt-redact',
     PAGES_PER_LIST = 10,
@@ -16,30 +170,35 @@
     ['submitted', 'controversial'],
     ['comments', 'top'],
     ['comments', 'controversial']
-  ];
-  const operations = {
+  ] as const;
+  const operations: Record<string, string> = {
     'overwrite-delete': 'Overwrite, then delete',
     overwrite: 'Overwrite text',
     delete: 'Delete'
   };
-  const operationIcons = { 'overwrite-delete': 'collection', overwrite: 'text-post', delete: 'close' };
-  const settingsRead = async () => {
+  const operationIcons: Record<string, string> = {
+    'overwrite-delete': 'collection',
+    overwrite: 'text-post',
+    delete: 'close'
+  };
+  const settingsRead = async (): Promise<Partial<RTSettings>> => {
     const result = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
-    return result?.ok ? result.settings : {};
+    return result?.ok ? result.settings! : {};
   };
-  const make = (tag, cls, text) => {
-    let el;
+  type Made<K extends string> = K extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[K] : HTMLElement;
+  const make = <K extends string>(tag: K, cls?: string, text?: string): Made<K> => {
+    let el: Element;
     if (tag.includes('-')) {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
+      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>')!);
     } else el = document.createElement(tag);
-    if (cls) el.className = cls;
+    if (cls) (el as HTMLElement).className = cls;
     if (text != null && text !== '') el.textContent = text;
-    return el;
+    return el as Made<K>;
   };
-  const n = (value) => Number(value).toLocaleString('en-US');
-  const dateText = (seconds) =>
+  const n = (value: unknown) => Number(value).toLocaleString('en-US');
+  const dateText = (seconds: number) =>
     new Date(seconds * 1000).toLocaleDateString(undefined, {
       year: 'numeric',
       month: 'short',
@@ -62,8 +221,8 @@
     svg.append(p);
     return svg;
   }
-  const sleepFor = (ms, signal) =>
-    new Promise((resolve, reject) => {
+  const sleepFor = (ms: number, signal?: AbortSignal | null) =>
+    new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         signal?.removeEventListener('abort', stop);
         resolve();
@@ -77,13 +236,27 @@
     });
 
   class Redaction {
+    declare read: RedactionRead;
+    declare sleep: RedactionSleep;
+    declare readSettings: () => Promise<Partial<RTSettings>>;
+    declare aggregate: (args: {
+      kind: string;
+      author: string;
+      by: string;
+    }) => Promise<AggregateReply | undefined> | undefined;
+    declare state: RedactionState | null;
+    declare dead: boolean;
+    declare onHash: (() => void) | undefined;
+    declare onMessage: RTMessageListener | undefined;
+
     constructor({
-      read = (...args) => globalThis.RTRaffle.bridgeRead(...args),
+      read = (...args) => (globalThis.RTRaffle as { bridgeRead: typeof bridgeRead }).bridgeRead(...args),
       sleep = sleepFor,
       readSettings = settingsRead,
-      aggregate = (args) => globalThis.RTArchiveQuery?.aggregate(args),
+      aggregate = (args) =>
+        globalThis.RTArchiveQuery?.aggregate(args) as Promise<AggregateReply | undefined> | undefined,
       observe = true
-    } = {}) {
+    }: RedactionOptions = {}) {
       this.read = read;
       this.sleep = sleep;
       this.readSettings = readSettings;
@@ -115,7 +288,7 @@
       this.dead = true;
       if (this.onHash) removeEventListener('hashchange', this.onHash);
       try {
-        if (this.onMessage) chrome.runtime?.onMessage?.removeListener(this.onMessage);
+        if (this.onMessage) chrome.runtime?.onMessage?.removeListener!(this.onMessage);
       } catch {}
       this.close(true);
     }
@@ -129,7 +302,7 @@
     }
     open() {
       if (this.state) {
-        this.state.dialog.querySelector('input,select,textarea')?.focus();
+        this.state.dialog.querySelector<HTMLElement>('input,select,textarea')?.focus();
         return this.state;
       }
       const dialog = make('dialog', 'rt-raffle-dialog rt-redact-dialog');
@@ -172,15 +345,15 @@
         'text-14 text-neutral-content-weak m-0',
         'Overwrites the text of the items you choose, then deletes them. This can’t be undone, and archives that already saved an item keep their copy.'
       );
-      const form = make('form', 'rt-raffle-form');
+      const form = make('form', 'rt-raffle-form') as RedactionForm;
       form.noValidate = true;
-      const field = (label, input, hint) => {
+      const field = (label: string, input: HTMLElement, hint?: string) => {
         const wrap = make('label', 'rt-raffle-field');
         wrap.append(make('span', 'rt-raffle-label', label), input);
         if (hint) wrap.append(make('span', 'rt-raffle-hint', hint));
         return wrap;
       };
-      const input = (name, type, placeholder = '') => {
+      const input = (name: string, type: string, placeholder = '') => {
         const el = make('input');
         el.type = type;
         el.name = name;
@@ -188,7 +361,7 @@
         if (type === 'number') el.inputMode = 'numeric';
         return el;
       };
-      const area = (name, value = '', placeholder = '') => {
+      const area = (name: string, value = '', placeholder = '') => {
         const el = make('textarea', 'rt-redact-area');
         el.name = name;
         el.value = value;
@@ -196,13 +369,13 @@
         el.rows = 2;
         return el;
       };
-      const group = (title, ...fields) => {
+      const group = (title: string, ...fields: HTMLElement[]) => {
         const box = make('fieldset', 'rt-redact-group');
         box.append(make('legend', 'text-14 font-semibold', title), ...fields);
         return box;
       };
-      const controls = {};
-      const choice = (name, label, icon, value, initial) => {
+      const controls: Record<string, RedactionControl> = {};
+      const choice = (name: string, label: string, icon: string, value: string, initial: string) => {
         const hidden = input(name, 'hidden');
         hidden.value = value;
         const button = make('button', 'rt-redact-control');
@@ -212,7 +385,7 @@
         button.setAttribute('aria-haspopup', name === 'date' ? 'dialog' : 'menu');
         button.setAttribute('aria-expanded', 'false');
         const caption = make('span', 'rt-redact-control-value', initial);
-        button.append(F.svgIcon(icon, 20), caption, F.svgIcon('caret-down', 16));
+        button.append(F.svgIcon(icon, 20)!, caption, F.svgIcon('caret-down', 16)!);
         button.addEventListener('click', () =>
           name === 'date' ? this.openCalendar() : this.openFilter(name)
         );
@@ -222,11 +395,11 @@
         return wrap;
       };
       const kindsField = choice('kinds', 'Content type', 'collection', 'both', 'Posts and comments'),
-        kinds = controls.kinds.input;
+        kinds = controls.kinds!.input;
       const from = input('from', 'hidden'),
         to = input('to', 'hidden');
       const dateField = choice('date', 'Date range', 'calendar', '', 'Any date'),
-        dateButton = controls.date.button;
+        dateButton = controls.date!.button;
       dateField.append(from, to);
       const includeField = choice('onlyIn', 'Include communities', 'community', '', 'All communities');
       const excludeField = choice('neverIn', 'Exclude communities', 'community', '', 'None excluded');
@@ -235,15 +408,15 @@
         'Action',
         'collection',
         'overwrite-delete',
-        operations['overwrite-delete']
+        operations['overwrite-delete']!
       );
       const messageField = field(
         'Replacement message',
         area('text', X.DEFAULT_TEXT),
         'Edit this message before finding matches. Items without editable text can only be deleted.'
       );
-      messageField.querySelector('textarea').maxLength = 1000;
-      const full = (el) => {
+      messageField.querySelector('textarea')!.maxLength = 1000;
+      const full = (el: HTMLElement) => {
         el.classList.add('rt-redact-full');
         return el;
       };
@@ -318,7 +491,7 @@
         };
       footer();
       media?.addEventListener?.('change', footer);
-      const state = (this.state = {
+      const state: RedactionState = (this.state = {
         media,
         onMedia: footer,
         dialog,
@@ -360,7 +533,7 @@
           this.syncSelection();
         } else if (state.phase === 'previewed') this.clearPreview();
         else if (state.phase === 'running') {
-          state.stopController.abort();
+          state.stopController!.abort();
           state.status.textContent = 'Stopping after the current request…';
         } else requestClose();
       });
@@ -414,7 +587,7 @@
       state.dialog.remove();
     }
     syncOperation() {
-      const s = this.state,
+      const s = this.state!,
         operation = this.rules().operation;
       s.messageField.hidden = operation === 'delete';
       s.intro.textContent =
@@ -454,20 +627,20 @@
       p.el.remove();
       if (restore && p.button.isConnected) p.button.focus({ preventScroll: true });
     }
-    attachFilter(name, el) {
-      const s = this.state,
-        button = s.controls[name].button;
+    attachFilter(name: string, el: HTMLElement) {
+      const s = this.state!,
+        button = s.controls[name]!.button;
       el.hidden = false;
       el.id = 'rt-redact-filter-' + name;
       button.setAttribute('aria-controls', el.id);
       button.setAttribute('aria-expanded', 'true');
-      const p = (s.popup = { name, el, button });
+      const p: RedactionPopup = (s.popup = { name, el, button });
       p.place = () => this.positionFilter();
-      p.outside = (event) => {
+      p.outside = (event: Event) => {
         const path = event.composedPath();
         if (!path.includes(el) && !path.includes(button)) this.closeFilter(false);
       };
-      p.focus = (event) => {
+      p.focus = (event: Event) => {
         const path = event.composedPath();
         if (!path.includes(el) && !path.includes(button)) this.closeFilter(false);
       };
@@ -476,7 +649,7 @@
       window.addEventListener('resize', p.place);
       window.addEventListener('scroll', p.place, true);
       // The card scrolls inside Reddit's scrollbox (a shadow root), whose scroll events don't reach the page.
-      p.follow = () => requestAnimationFrame(p.place);
+      p.follow = () => requestAnimationFrame(p.place!);
       s.dialog.addEventListener('wheel', p.follow, { passive: true });
       s.dialog.addEventListener('touchmove', p.follow, { passive: true });
       el.addEventListener(
@@ -488,20 +661,20 @@
             this.closeFilter();
             return;
           }
-          if (event.key === 'Enter' && event.target.matches('input[type=search]')) {
+          if (event.key === 'Enter' && (event.target as Element).matches('input[type=search]')) {
             this.pickTyped(event, el);
             return;
           }
           if (
             !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
-            (event.target.matches('input') && !['ArrowDown', 'ArrowUp'].includes(event.key))
+            ((event.target as Element).matches('input') && !['ArrowDown', 'ArrowUp'].includes(event.key))
           )
             return;
-          const rows = [...el.querySelectorAll('[role^=menuitem]:not([aria-disabled=true])')];
+          const rows = [...el.querySelectorAll<HTMLElement>('[role^=menuitem]:not([aria-disabled=true])')];
           if (!rows.length) return;
           event.preventDefault();
           event.stopPropagation();
-          const at = rows.indexOf(document.activeElement),
+          const at = rows.indexOf(document.activeElement as HTMLElement),
             next =
               event.key === 'Home'
                 ? 0
@@ -513,21 +686,21 @@
                       : 0
                     : (at + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length;
           for (const row of rows) row.tabIndex = -1;
-          rows[next].tabIndex = 0;
-          rows[next].focus({ preventScroll: true });
+          rows[next]!.tabIndex = 0;
+          rows[next]!.focus({ preventScroll: true });
         },
         true
       );
       this.positionFilter();
     }
     // Enter (a phone keyboard's Go) picks the community whose name was typed.
-    pickTyped(event, el) {
-      const term = event.target.value
+    pickTyped(event: KeyboardEvent, el: Element) {
+      const term = (event.target as HTMLInputElement).value
           .trim()
           .replace(/^\/?r\//i, '')
           .toLowerCase(),
-        row = [...el.querySelectorAll('[data-rt-sub-row]')].find(
-          (row) => row.dataset.rtSubRow.toLowerCase() === term
+        row = [...el.querySelectorAll<HTMLElement>('[data-rt-sub-row]')].find(
+          (row) => row.dataset.rtSubRow!.toLowerCase() === term
         );
       if (row) {
         event.preventDefault();
@@ -558,15 +731,15 @@
           ? Math.max(8, a.top - Math.min(p.el.getBoundingClientRect().height || size, size) - 4)
           : a.bottom + 4) + 'px';
     }
-    loadCommunityHistory(s) {
+    loadCommunityHistory(s: RedactionState) {
       if (s.historyPromise) return s.historyPromise;
       const refresh = () => {
-        if (this.state === s) s.popup?.el.rtRefresh?.();
+        if (this.state === s) s.popup?.el!.rtRefresh?.();
       };
-      const merge = (entries) => {
+      const merge = (entries: RTSubredditCount[] | undefined) => {
         s.historyEntries ||= new Map();
         for (const entry of entries || []) {
-          const name = X.normalizeRules({ onlyIn: entry.key }).onlyIn[0];
+          const name = X!.normalizeRules({ onlyIn: entry.key }).onlyIn[0];
           if (!name) continue;
           const old = s.historyEntries.get(name);
           s.historyEntries.set(name, {
@@ -582,24 +755,26 @@
             { action: 'community-suggestions', query: '' },
             { signal: s.controller.signal, timeout: 12000 }
           ),
-          this.readSettings().catch(() => ({}))
+          this.readSettings().catch(() => ({}) as Partial<RTSettings>)
         ]);
         if (this.state !== s) return;
         s.suggestionUsername = base.username;
         s.historyReady = true;
         s.historyFailed = Boolean(base.unavailable);
         merge(base.entries);
-        const discovery = globalThis.RTDiscoveryDebug;
+        const discovery = globalThis.RTDiscoveryDebug as
+          | { context?: { username?: string }; subredditCounts?: () => { entries?: RTSubredditCount[] } }
+          | undefined;
         if (discovery?.context?.username?.toLowerCase() === base.username?.toLowerCase())
-          merge(discovery.subredditCounts?.().entries);
+          merge(discovery!.subredditCounts?.().entries);
         if (settings.archiveDiscovery && base.username) {
           const answers = await Promise.allSettled(
             ['post', 'comment'].map((kind) =>
-              this.aggregate({ kind, author: base.username, by: 'subreddit' })
+              this.aggregate({ kind, author: base.username!, by: 'subreddit' })
             )
           );
           if (this.state !== s) return;
-          const counts = new Map();
+          const counts = new Map<string, number>();
           for (const answer of answers)
             if (answer.status === 'fulfilled' && answer.value?.ok)
               for (const bucket of answer.value.buckets || [])
@@ -615,7 +790,7 @@
       });
       return s.historyPromise;
     }
-    openFilter(name) {
+    openFilter(name: string) {
       const s = this.state;
       if (!s) return;
       if (s.popup?.name === name) {
@@ -623,19 +798,19 @@
         return;
       }
       this.closeFilter(false);
-      const menu = make('div', 'rt-redact-popover');
+      const menu = make('div', 'rt-redact-popover') as FilterMenuElement;
       menu.setAttribute('data-rt-feed-options', '');
       menu.setAttribute('role', 'menu');
-      menu.setAttribute('aria-label', s.controls[name].button.getAttribute('aria-label'));
+      menu.setAttribute('aria-label', s.controls[name]!.button.getAttribute('aria-label')!);
       const phone = this.phone(),
-        rows = [],
+        rows: FilterChoiceRow[] = [],
         radio = ['kinds', 'operation', 'confirmationOperation'].includes(name),
-        ctx = F.plainContext((kind) => F.svgIcon(kind), {
+        ctx = F!.plainContext((kind) => F!.svgIcon(kind), {
           role: radio ? 'menuitemradio' : 'menuitemcheckbox'
         });
-      const change = (value) => {
-        s.controls[name].input.value = value;
-        s.controls[name].input.dispatchEvent(new Event('input', { bubbles: true }));
+      const change = (value: string) => {
+        s.controls[name]!.input.value = value;
+        s.controls[name]!.input.dispatchEvent(new Event('input', { bubbles: true }));
       };
       if (radio) {
         const choices =
@@ -645,42 +820,42 @@
                 ['posts', 'Posts only', 'text-post'],
                 ['comments', 'Comments only', 'comment']
               ]
-            : Object.keys(operations).map((value) => [value, operations[value], operationIcons[value]]);
+            : Object.keys(operations).map((value) => [value, operations[value]!, operationIcons[value]!]);
         for (const [value, label, icon] of choices) {
           const choose = () => {
             // Step 3: switch the action in place (the selection stays reviewed); the control is rebuilt, so focus the new one.
             if (name === 'confirmationOperation') {
               this.closeFilter(false);
-              this.changeConfirmationOperation(value);
+              this.changeConfirmationOperation(value!);
               return;
             }
-            change(value);
-            s.controls[name].caption.textContent = label;
-            this.syncControlIcon(name, icon);
+            change(value!);
+            s.controls[name]!.caption.textContent = label!;
+            this.syncControlIcon(name, icon!);
             this.closeFilter();
           };
-          rows.push({ label, icon, value, choose });
+          rows.push({ label: label!, icon: icon!, value: value!, choose });
           menu.append(
-            F.menuOption(ctx, {
-              label,
-              icon,
-              value,
-              checked: s.controls[name].input.value === value,
+            F!.menuOption(ctx, {
+              label: label!,
+              icon: icon!,
+              value: value!,
+              checked: s.controls[name]!.input.value === value,
               onSelect: choose
             })
           );
         }
       } else {
-        const picked = () => X.normalizeRules({ onlyIn: s.controls[name].input.value }).onlyIn;
+        const picked = () => X!.normalizeRules({ onlyIn: s.controls[name]!.input.value }).onlyIn;
         const note = make('p', 'rt-redact-suggestion-status text-12 text-neutral-content-weak');
         note.setAttribute('role', 'status');
         const sync = () => {
-          const counts = new Map();
+          const counts = new Map<string, number>();
           for (const item of s.items.values())
             if (item.subreddit) counts.set(item.subreddit, (counts.get(item.subreddit) || 0) + 1);
           for (const entry of s.historyEntries?.values() || [])
             counts.set(entry.key, Math.max(counts.get(entry.key) || 0, entry.count));
-          const entries = [...counts]
+          const entries: (RTSubredditCount & { matched?: boolean })[] = [...counts]
             .map(([key, count]) => ({ key, count }))
             .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
           for (const entry of menu.rtRemote || []) {
@@ -705,17 +880,17 @@
                 ? 'Activity suggestions unavailable. Search Reddit or enter a name.'
                 : '';
           note.hidden = !note.textContent;
-          s.controls[name].caption.textContent = picked().length
+          s.controls[name]!.caption.textContent = picked().length
             ? picked().length === 1
-              ? F.subLabel(picked()[0])
+              ? F!.subLabel(picked()[0]!)
               : n(picked().length) + ' communities'
             : name === 'onlyIn'
               ? 'All communities'
               : 'None excluded';
-          const row = panel.list.querySelector('[role^=menuitem]');
+          const row = panel.list.querySelector<HTMLElement>('[role^=menuitem]');
           if (row) row.tabIndex = 0;
         };
-        const panel = F.subredditPanel({
+        const panel = F!.subredditPanel({
           ctx,
           nativeHeader: true,
           clearLabel: name === 'neverIn' ? 'None excluded' : 'All communities',
@@ -779,8 +954,8 @@
       this.attachFilter(name, menu);
       const focus =
         menu.rtCommunityPanel?.input ||
-        menu.querySelector('[aria-checked=true]') ||
-        menu.querySelector('[role^=menuitem]');
+        menu.querySelector<HTMLElement>('[aria-checked=true]') ||
+        menu.querySelector<HTMLElement>('[role^=menuitem]');
       if (focus) {
         focus.tabIndex = 0;
         focus.focus({ preventScroll: true });
@@ -791,14 +966,14 @@
     phone() {
       return Boolean(globalThis.RTFeedSheet && globalThis.matchMedia?.('(max-width: 767.98px)')?.matches);
     }
-    openSheet(name, menu, rows) {
-      const s = this.state,
-        button = s.controls[name].button,
-        p = (s.popup = { name, el: menu, button }),
+    openSheet(name: string, menu: FilterMenuElement, rows: FilterChoiceRow[]) {
+      const s = this.state!,
+        button = s.controls[name]!.button,
+        p: RedactionPopup = (s.popup = { name, el: menu, button }),
         panel = menu.rtCommunityPanel;
       button.setAttribute('aria-expanded', 'true');
-      p.sheet = globalThis.RTFeedSheet.open({
-        title: button.getAttribute('aria-label'),
+      p.sheet = globalThis.RTFeedSheet!.open({
+        title: button.getAttribute('aria-label')!,
         modal: true,
         returnFocus: button,
         className: panel ? 'rt-redact-sheet-tall' : '',
@@ -807,8 +982,8 @@
             for (const row of rows)
               ui.row({
                 label: row.label,
-                icon: F.svgIcon(row.icon, 20),
-                selected: s.controls[name].input.value === row.value,
+                icon: F!.svgIcon(row.icon, 20),
+                selected: s.controls[name]!.input.value === row.value,
                 onSelect: row.choose
               });
             return;
@@ -822,7 +997,7 @@
           });
           panel.el.setAttribute('data-rt-feed-options', ''); // The menu's own row styles; the menu element stays behind.
           ui.lend(panel.el, () => {});
-          body.append(menu.rtNote, done);
+          body.append(menu.rtNote!, done);
         },
         onClose: () => {
           button.setAttribute('aria-expanded', 'false');
@@ -846,8 +1021,8 @@
         toggles: true,
         parent: () => state.dialog,
         onChange: (bounds) => {
-          state.from.value = bounds.from || '';
-          state.to.value = bounds.to || '';
+          state.from.value = bounds!.from || '';
+          state.to.value = bounds!.to || '';
           state.controls.date.caption.textContent = picker.applied.start ? picker.summary() : 'Any date';
           state.from.dispatchEvent(new Event('input', { bubbles: true }));
         },
@@ -856,12 +1031,12 @@
           if (state.popup?.name === 'date') state.popup = null;
         }
       }));
-      state.popup = { name: 'date', el: picker.host, button: state.dateButton };
+      state.popup = { name: 'date', el: picker.host!, button: state.dateButton };
       state.dateButton.setAttribute('aria-expanded', 'true');
       picker.show();
     }
-    showStep(view) {
-      const s = this.state;
+    showStep(view: 'filters' | 'review' | 'confirm' | 'results') {
+      const s = this.state!;
       s.form.hidden = view !== 'filters';
       s.intro.hidden = view !== 'filters';
       s.preview.hidden = view !== 'review';
@@ -881,7 +1056,7 @@
       }[view];
       const at = { filters: 0, review: 1, confirm: 2, results: 3 }[view];
       [...s.steps.children].forEach((bar, i) => {
-        bar.dataset.state = i < at ? 'done' : i === at ? 'current' : 'todo';
+        (bar as HTMLElement).dataset.state = i < at ? 'done' : i === at ? 'current' : 'todo';
       });
       s.cancel.textContent = {
         filters: 'Cancel',
@@ -893,11 +1068,11 @@
       s.h2.focus({ preventScroll: true });
     }
     rules() {
-      const state = this.state;
-      return X.normalizeRules(Object.fromEntries(new FormData(state.form).entries()));
+      const state = this.state!;
+      return X!.normalizeRules(Object.fromEntries(new FormData(state.form).entries()));
     }
     clearPreview() {
-      const state = this.state;
+      const state = this.state!;
       state.rowObserver?.disconnect();
       state.phase = 'idle';
       state.selection = null;
@@ -913,13 +1088,13 @@
     syncPrimary() {
       const state = this.state;
       if (!state) return;
-      if (state.phase === 'previewed') state.primary.disabled = !state.selection.matches.length;
+      if (state.phase === 'previewed') state.primary.disabled = !state.selection!.matches.length;
       else if (state.phase === 'confirming') {
-        const count = state.selection.matches.length,
-          text = state.selection.rules.text,
-          invalid = state.selection.rules.operation !== 'delete' && (!text.trim() || text.length > 1000);
+        const count = state.selection!.matches.length,
+          text = state.selection!.rules.text,
+          invalid = state.selection!.rules.operation !== 'delete' && (!text.trim() || text.length > 1000);
         state.primary.disabled =
-          !count || invalid || !X.confirmed(state.confirm.value, count, state.selection.rules.operation);
+          !count || invalid || !X!.confirmed(state.confirm.value, count, state.selection!.rules.operation);
       } else state.primary.disabled = ['finding', 'running'].includes(state.phase);
     }
     // B2/B3: confirm the account, read your own lists (several sorts, union by ID), then select.
@@ -961,16 +1136,16 @@
         state.limited = false;
         state.failures = [];
         state.unread = 0;
-        state.username = me.username;
+        state.username = me.username!;
         state.status.textContent = 'Finding your posts and comments…';
         const bounded = rules.from != null || rules.to != null;
         const sources = bounded
-          ? [
+          ? ([
               [
                 rules.kinds === 'comments' ? 'comments' : rules.kinds === 'posts' ? 'submitted' : 'overview',
                 'new'
               ]
-            ]
+            ] as const)
           : SOURCES;
         let successful = 0;
         for (const [source, sort] of sources) {
@@ -979,8 +1154,8 @@
             (rules.kinds === 'comments' && source === 'submitted')
           )
             continue;
-          let after = null;
-          const cursors = new Set();
+          let after: string | null = null;
+          const cursors = new Set<string>();
           try {
             for (let page = 0; page < PAGES_PER_LIST; page++) {
               const result = await this.read(
@@ -996,7 +1171,7 @@
               );
               if (!current()) return;
               successful++;
-              state.unread += Number(result.unread) || 0;
+              state.unread! += Number(result.unread) || 0;
               for (const item of result.items || [])
                 if (!state.items.has(item.fullname)) state.items.set(item.fullname, item);
               state.status.textContent = 'Finding your posts and comments… ' + n(state.items.size) + ' found';
@@ -1004,28 +1179,28 @@
               if (
                 sort === 'new' &&
                 rules.from != null &&
-                result.items?.some((item) => !item.pinned && item.created < rules.from)
+                result.items?.some((item) => !item.pinned && item.created < rules.from!)
               )
                 break;
-              after = result.hasMore ? result.after : null;
+              after = result.hasMore ? result.after! : null;
               if (!after || cursors.has(after)) break;
               cursors.add(after);
               if (page === PAGES_PER_LIST - 1) state.limited = true;
             }
           } catch (error) {
             if (!current()) return;
-            state.failures.push(String(error.message).replace(/\.$/, ''));
+            state.failures!.push(String((error as Error).message).replace(/\.$/, ''));
           }
         }
-        if (!successful && state.failures.length) throw Error(state.failures.join('; '));
-        state.selection = X.select([...state.items.values()], rules);
+        if (!successful && state.failures!.length) throw Error(state.failures!.join('; '));
+        state.selection = X!.select([...state.items.values()], rules);
         state.phase = 'previewed';
         this.renderPreview();
       } catch (error) {
         if (current()) {
           state.phase = 'error';
           state.status.textContent =
-            'Couldn’t find your items: ' + String(error.message).replace(/\.$/, '') + '.';
+            'Couldn’t find your items: ' + String((error as Error).message).replace(/\.$/, '') + '.';
           state.status.dataset.error = 'true';
         }
       } finally {
@@ -1040,8 +1215,8 @@
       }
     }
     renderPreview() {
-      const state = this.state,
-        sel = state.selection,
+      const state = this.state!,
+        sel = state.selection!,
         count = sel.matches.length;
       state.status.textContent =
         n(count) +
@@ -1086,12 +1261,12 @@
       state.rowObserver?.disconnect();
       const sections = make('div', 'rt-redact-sections');
       state.groups = [];
-      const observers = [];
+      const observers: IntersectionObserver[] = [];
       state.rowObserver = { disconnect: () => observers.forEach((observer) => observer.disconnect()) };
       for (const [kind, label] of [
         ['post', 'Posts'],
         ['comment', 'Comments']
-      ]) {
+      ] as const) {
         const items = state.candidates.filter((item) => item.kind === kind);
         if (!items.length) continue;
         const section = make('section', 'rt-redact-section');
@@ -1107,7 +1282,7 @@
         const tail = make('li', 'rt-redact-tail');
         tail.setAttribute('aria-hidden', 'true');
         list.append(tail);
-        const group = { kind, items, list, tail, selected, visible: 0 };
+        const group: PreviewGroup = { kind, items, list, tail, selected, visible: 0 };
         state.groups.push(group);
         section.append(head, list);
         sections.append(section);
@@ -1130,10 +1305,10 @@
       );
       state.selectAll.type = 'button';
       state.selectAll.addEventListener('click', () => {
-        if (state.selected.size === state.candidates.length) state.selected.clear();
-        else for (const item of state.candidates) state.selected.add(item.fullname);
-        for (const box of sections.querySelectorAll('input[type=checkbox]'))
-          box.checked = state.selected.has(box.value);
+        if (state.selected!.size === state.candidates!.length) state.selected!.clear();
+        else for (const item of state.candidates!) state.selected!.add(item.fullname);
+        for (const box of sections.querySelectorAll<HTMLInputElement>('input[type=checkbox]'))
+          box.checked = state.selected!.has(box.value);
         this.syncSelection();
       });
       const tools = make('div', 'rt-redact-review-tools');
@@ -1156,8 +1331,8 @@
                 if (entry.isIntersecting) {
                   if (entry.target === group.tail) this.appendRows(group);
                   else {
-                    group.observer.unobserve(entry.target);
-                    F.loadIcon(entry.target);
+                    group.observer!.unobserve(entry.target);
+                    F!.loadIcon(entry.target);
                   }
                 }
             },
@@ -1180,7 +1355,7 @@
       if (
         !state ||
         !group ||
-        !state.groups.includes(group) ||
+        !state.groups!.includes(group) ||
         state.phase !== 'previewed' ||
         group.visible >= group.items.length
       )
@@ -1193,11 +1368,11 @@
         const checkbox = make('input');
         checkbox.type = 'checkbox';
         checkbox.value = item.fullname;
-        checkbox.checked = state.selected.has(item.fullname);
+        checkbox.checked = state.selected!.has(item.fullname);
         checkbox.setAttribute('aria-label', 'Select ' + item.kind + ': ' + text.slice(0, 100));
         checkbox.addEventListener('change', () => {
-          if (checkbox.checked) state.selected.add(item.fullname);
-          else state.selected.delete(item.fullname);
+          if (checkbox.checked) state.selected!.add(item.fullname);
+          else state.selected!.delete(item.fullname);
           this.syncSelection();
         });
         const meta = make(
@@ -1205,13 +1380,13 @@
           'text-12 text-neutral-content-weak',
           (item.kind === 'post' ? 'Post' : 'Comment') +
             ' · ' +
-            F.subLabel(item.subreddit) +
+            F!.subLabel(item.subreddit!) +
             ' · ' +
             dateText(item.created) +
             ' · ' +
             n(item.score) +
             ' votes' +
-            (X.overwritable(item) ? '' : ' · delete only')
+            (X!.overwritable(item) ? '' : ' · delete only')
         );
         const title = make('label', 'rt-redact-excerpt', text.length > 220 ? text.slice(0, 219) + '…' : text);
         checkbox.id = 'rt-redact-select-' + item.fullname;
@@ -1220,12 +1395,12 @@
         link.href = item.permalink || '#';
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        const icon = F.communityIcon(item.subreddit, 24),
+        const icon = F!.communityIcon(item.subreddit!, 24),
           metaRow = make('div', 'rt-redact-meta');
         metaRow.append(icon, meta);
         content.append(metaRow, title);
         if (group.observer) group.observer.observe(icon);
-        else if (typeof IntersectionObserver !== 'function') F.loadIcon(icon);
+        else if (typeof IntersectionObserver !== 'function') F!.loadIcon(icon);
         const fullText =
           item.kind === 'post' ? [item.title, item.body].filter(Boolean).join('\n\n') : item.body;
         if (fullText && fullText !== title.textContent) {
@@ -1250,26 +1425,26 @@
         group.list.insertBefore(li, group.tail);
       }
       group.visible = end;
-      state.visibleRows = state.groups.reduce((sum, entry) => sum + entry.visible, 0);
+      state.visibleRows = state.groups!.reduce((sum, entry) => sum + entry.visible, 0);
       group.tail.hidden = end >= group.items.length;
       if (group.tail.hidden) group.observer?.unobserve(group.tail);
     }
     syncSelection() {
-      const state = this.state,
-        sel = state.selection;
-      sel.matches = state.candidates.filter((item) => state.selected.has(item.fullname));
+      const state = this.state!,
+        sel = state.selection!;
+      sel.matches = state.candidates!.filter((item) => state.selected!.has(item.fullname));
       sel.posts = sel.matches.filter((item) => item.kind === 'post').length;
       sel.comments = sel.matches.length - sel.posts;
       for (const group of state.groups || [])
         group.selected.textContent =
-          n(group.items.filter((item) => state.selected.has(item.fullname)).length) +
+          n(group.items.filter((item) => state.selected!.has(item.fullname)).length) +
           ' of ' +
           n(group.items.length) +
           ' selected';
-      state.selectionCount.textContent =
-        n(sel.matches.length) + ' of ' + n(state.candidates.length) + ' selected';
-      state.selectAll.textContent =
-        state.selected.size === state.candidates.length ? 'Deselect all' : 'Select all';
+      state.selectionCount!.textContent =
+        n(sel.matches.length) + ' of ' + n(state.candidates!.length) + ' selected';
+      state.selectAll!.textContent =
+        state.selected!.size === state.candidates!.length ? 'Deselect all' : 'Select all';
       state.confirm.value = '';
       state.primary.textContent =
         'Review ' + n(sel.matches.length) + ' selected ' + (sel.matches.length === 1 ? 'item' : 'items');
@@ -1278,7 +1453,7 @@
     }
     showConfirmation() {
       const state = this.state;
-      if (!state || !state.selection.matches.length) return;
+      if (!state || !state.selection!.matches.length) return;
       state.phase = 'confirming';
       state.confirmWrap.hidden = false;
       state.confirm.value = '';
@@ -1288,7 +1463,7 @@
       state.confirm.focus({ preventScroll: true });
     }
     // The action and message stay editable on the confirmation screen; the reviewed selection is kept.
-    changeConfirmationOperation(value) {
+    changeConfirmationOperation(value: string) {
       const state = this.state,
         sel = state?.selection;
       if (!state || !sel || state.phase !== 'confirming') return;
@@ -1301,8 +1476,8 @@
         this.syncControlIcon('operation', operationIcons[value]);
       }
       this.syncOperation();
-      sel.matches = state.candidates.filter(
-        (item) => state.selected.has(item.fullname) && (value !== 'overwrite' || X.overwritable(item))
+      sel.matches = state.candidates!.filter(
+        (item) => state.selected!.has(item.fullname) && (value !== 'overwrite' || X!.overwritable(item))
       );
       sel.posts = sel.matches.filter((item) => item.kind === 'post').length;
       sel.comments = sel.matches.length - sel.posts;
@@ -1317,19 +1492,19 @@
       state.controls.confirmationOperation?.button.focus({ preventScroll: true });
     }
     // A menu control's leading icon follows its chosen value.
-    syncControlIcon(name, icon) {
+    syncControlIcon(name: string, icon: string | undefined) {
       const button = this.state?.controls[name]?.button,
         lead = button?.firstElementChild,
-        next = icon && F.svgIcon(icon, 20);
+        next = icon && F!.svgIcon(icon, 20);
       if (lead?.tagName?.toLowerCase() === 'svg' && next) lead.replaceWith(next);
     }
     renderConfirmation() {
-      const state = this.state,
-        sel = state.selection,
+      const state = this.state!,
+        sel = state.selection!,
         count = sel.matches.length,
         operation = sel.rules.operation;
-      state.confirmLabel.textContent = 'Type “' + X.confirmation(count, operation) + '” to confirm';
-      state.confirm.placeholder = X.confirmation(count, operation);
+      state.confirmLabel.textContent = 'Type “' + X!.confirmation(count, operation) + '” to confirm';
+      state.confirm.placeholder = X!.confirmation(count, operation);
       const action =
         operation === 'overwrite'
           ? 'Their text will be replaced; the items will remain on Reddit.'
@@ -1366,9 +1541,9 @@
       button.setAttribute('aria-haspopup', 'menu');
       button.setAttribute('aria-expanded', 'false');
       button.append(
-        F.svgIcon(operationIcons[operation] || 'collection', 20),
+        F!.svgIcon(operationIcons[operation] || 'collection', 20)!,
         caption,
-        F.svgIcon('caret-down', 16)
+        F!.svgIcon('caret-down', 16)!
       );
       hidden.type = 'hidden';
       hidden.name = 'confirmationOperation';
@@ -1376,7 +1551,7 @@
       button.addEventListener('click', () => this.openFilter('confirmationOperation'));
       state.controls.confirmationOperation = { button, caption, input: hidden };
       operationField.append(make('span', 'rt-raffle-label', 'Action'), button, hidden);
-      const children = [summary, operationField];
+      const children: HTMLElement[] = [summary, operationField];
       if (operation !== 'delete') {
         const replacement = make('label', 'rt-raffle-field'),
           editor = make('textarea', 'rt-redact-area rt-redact-replacement-editor'),
@@ -1459,10 +1634,10 @@
     async runRedaction() {
       const state = this.state;
       if (!state || state.phase !== 'confirming') return;
-      const items = [...state.selection.matches],
-        rules = state.selection.rules;
+      const items = [...state.selection!.matches],
+        rules = state.selection!.rules;
       if (
-        !X.confirmed(state.confirm.value, items.length, rules.operation) ||
+        !X!.confirmed(state.confirm.value, items.length, rules.operation) ||
         (rules.operation !== 'delete' && (!rules.text.trim() || rules.text.length > 1000))
       )
         return;
@@ -1476,10 +1651,10 @@
       if (state.replacementEditor) state.replacementEditor.disabled = true;
       const signal = state.controller.signal;
       state.stopController = new AbortController();
-      const stopOnClose = () => state.stopController.abort();
+      const stopOnClose = () => state.stopController!.abort();
       signal.addEventListener('abort', stopOnClose, { once: true });
       const combined = state.stopController.signal;
-      const write = async (item, step, text) => {
+      const write = async (item: RedactionItem, step: string, text: string) => {
         // No abort signal: Stop and Close take effect after the current request, so Reddit's answer is never lost.
         const r = await this.read(
           { action: 'redact-item', fullname: item.fullname, step, text, username: state.username },
@@ -1492,8 +1667,8 @@
           error: r.reason
         };
       };
-      state.status.textContent = 'Starting… about ' + X.minutesLeft(items, rules.operation) + ' min';
-      const result = await X.run(items, rules, {
+      state.status.textContent = 'Starting… about ' + X!.minutesLeft(items, rules.operation) + ' min';
+      const result = await X!.run(items, rules, {
         write,
         sleep: this.sleep,
         signal: combined,
@@ -1507,7 +1682,7 @@
               ' · ' +
               n(failed) +
               ' failed · about ' +
-              X.minutesLeft(items.slice(done + failed), rules.operation) +
+              X!.minutesLeft(items.slice(done + failed), rules.operation) +
               ' min left';
         }
       });
@@ -1527,12 +1702,12 @@
       state.primary.classList.remove('rt-redact-danger');
       state.confirmWrap.hidden = true;
     }
-    renderResults(result, total) {
-      const state = this.state,
+    renderResults(result: RedactionRunResult, total: number) {
+      const state = this.state!,
         box = state.results;
       box.replaceChildren();
       box.hidden = false;
-      const verb = state.selection.rules.operation === 'overwrite' ? 'Overwritten' : 'Deleted';
+      const verb = state.selection!.rules.operation === 'overwrite' ? 'Overwritten' : 'Deleted';
       state.status.textContent =
         verb +
         ' ' +
@@ -1544,7 +1719,7 @@
         ' failed.' +
         (result.stopped ? ' ' + result.stopped : '') +
         (result.remaining ? ' ' + n(result.remaining) + ' not processed.' : '');
-      const group = (title, entries) => {
+      const group = (title: string, entries: { item: RedactionItem; error: string | undefined }[]) => {
         if (!entries.length) return;
         box.append(make('h3', 'text-14 font-semibold m-0 text-neutral-content-strong', title));
         const ul = make('ul', 'rt-redact-rows');
@@ -1553,7 +1728,7 @@
             a = make(
               'a',
               'rt-redact-link',
-              (item.kind === 'post' ? item.title : item.body.split('\n')[0]) || item.fullname
+              (item.kind === 'post' ? item.title : item.body!.split('\n')[0]) || item.fullname
             );
           a.href = item.permalink || '#';
           a.target = '_blank';

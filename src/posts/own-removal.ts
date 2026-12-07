@@ -4,15 +4,164 @@
    older window (the sweep). Every request goes through the worker's budget (5 a run, 40 an hour, one in flight).
    Monitor: badges your own cards on any Reddit page from the stored results and rechecks the ones on screen whose result
    is due under the freshness policy, one a second, through the same budget. No legacy JSON endpoints. */
+import type {
+  RemovalCheckResult,
+  RemovalChecker,
+  RemovalRun,
+  RemovalVerdict,
+  StoredRemoval,
+  WalkPause
+} from './discovery/removal-types';
+import type { ReadResponse, RedditRead } from './discovery/types';
+
 (() => {
   'use strict';
   if (globalThis.RTOwnRemoval) return;
-  const N = globalThis.RTNativeRemoval,
-    R = globalThis.RTRemovalModel,
+
+  interface CheckModeration {
+    authorBody?: string;
+    category?: string | null;
+    removalReason?: string | boolean | null;
+    locked?: boolean;
+    subredditType?: string;
+    quarantined?: boolean;
+    visibilityKnown?: boolean;
+    nativeRemoved?: boolean;
+    native?: boolean;
+  }
+  interface LastIndexSearch<T> {
+    findLastIndex(predicate: (value: T) => boolean): number;
+  }
+  interface CheckItemInput {
+    fullname: string;
+    kind: string;
+    created: number;
+    subreddit?: string;
+    permalink?: string;
+    title?: string;
+    body?: string;
+    sig?: string;
+    knownState?: string;
+    flags?: string[];
+    stored?: boolean;
+    moderation?: CheckModeration;
+  }
+  interface CardFacts {
+    fullname: string;
+    kind: 'comment' | 'post';
+    created: number;
+    subreddit: string;
+    permalink: string;
+    sig: string;
+    settled: RemovalVerdict | null;
+    moderation: CheckModeration;
+  }
+  interface RemovalRecord {
+    fullname: string;
+    kind: 'comment' | 'post';
+    sub?: string;
+    created?: number;
+    permalink?: string;
+    state: string;
+    confidence: string;
+    why: string;
+    flags: string[];
+    checkedAt: number;
+    sig: string;
+    proof: string;
+  }
+  interface PublicProofPayload {
+    fullname?: string;
+    status: string;
+    verified?: boolean;
+    moderation?: string;
+    why?: string;
+  }
+  interface RedditResponse {
+    deferred?: boolean;
+    retryAfterMs?: number;
+    proof?: PublicProofPayload;
+    posts?: CheckItemInput[];
+    items?: { fullname: string; created: number; subreddit?: string }[];
+    after?: string | null;
+    hasMore?: boolean;
+    ok?: boolean;
+    error?: string;
+  }
+  type KnownItem = StoredRemoval & { restricted?: boolean; sig?: string };
+  interface LeasePlan {
+    checkRecent?: boolean;
+    recent?: Record<string, KnownItem>;
+    followUps?: { fullname: string; created: number; known?: KnownItem }[];
+    shownSubs?: string[];
+    sweep?: { anchor: string; extend?: boolean; ids?: string[] };
+  }
+  interface BrokerReply {
+    ok?: boolean;
+    granted?: boolean;
+    reason?: string;
+    retryAt?: number;
+    leaseId?: string;
+    allow?: number;
+    plan?: LeasePlan;
+    nextFollowUp?: number;
+    backoffUntil?: number;
+    items?: Record<string, KnownItem>;
+    settings?: Partial<RTSettings>;
+    error?: string;
+  }
+  type SendFn = (message: Record<string, unknown>) => Promise<BrokerReply>;
+  type RedditFn = (params: Record<string, unknown>, signal?: AbortSignal) => Promise<RedditResponse>;
+  type StoredReadFn = (params: Record<string, unknown>, signal?: AbortSignal) => Promise<RedditResponse>;
+  interface ArchiveReply {
+    ok?: boolean;
+    posts?: {
+      fullname?: string;
+      id?: string;
+      author?: string;
+      archiveStatus?: string;
+      status?: string;
+      body?: string;
+      title?: string;
+      created?: number;
+      created_utc?: number;
+      retrieved?: number;
+      retrieved_on?: number;
+    }[];
+  }
+  type ArchiveFn = (message: Record<string, unknown>) => Promise<ArchiveReply>;
+  interface CheckerOptions {
+    doc?: Document;
+    send?: SendFn;
+    reddit?: RedditFn;
+    storedRead?: StoredReadFn | null;
+    archive?: ArchiveFn;
+    now?: () => number;
+    identity?: () => RTNativeIdentity | null;
+    settings?: () => Partial<RTSettings>;
+    idle?: (run: () => void) => () => void;
+    quietMs?: number;
+    gapMs?: number;
+  }
+  interface MonitorOptions {
+    doc?: Document;
+    readSettings?: () => Promise<Partial<RTSettings> | null>;
+    send?: SendFn;
+    reddit?: RedditFn;
+    archive?: ArchiveFn;
+    now?: () => number;
+    visible?: (node?: Element) => boolean;
+    observe?: boolean;
+    checker?: Checker;
+    gapMs?: number;
+  }
+
+  const N = globalThis.RTNativeRemoval!,
+    R = globalThis.RTRemovalModel!,
     SCAN_GAP = 300,
     IDENTITY_TTL = 2000,
     MINUTE = 60000;
-  const runtime = (message) =>
+  const runtime = (message: Record<string, unknown>): Promise<BrokerReply> =>
     new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(Error('Removal checks timed out. Refresh this tab.')),
@@ -27,8 +176,8 @@
         reject(e);
       }
     });
-  const bridge = (params, signal) => {
-    const read = globalThis.RTPostDiscovery?.redditRead;
+  const bridge: RedditFn = (params, signal) => {
+    const read = globalThis.RTPostDiscovery?.redditRead as unknown as RedditFn | undefined;
     if (!read) return Promise.reject(Error('Refresh this Reddit tab to connect removal checks.'));
     return read(params, signal);
   };
@@ -61,16 +210,16 @@
     'collapsed',
     'data-rt-recovered-text'
   ];
-  const inRemoved = (card) => card.closest('[data-rt-ui="removed-feed"],[data-rt-ui="search-feed"]');
-  const confirmedVisible = (p, proof) =>
+  const inRemoved = (card: Element) => card.closest('[data-rt-ui="removed-feed"],[data-rt-ui="search-feed"]');
+  const confirmedVisible = (p: CheckItemInput, proof: PublicProofPayload) =>
     proof.status === 'visible'
       ? { ...author(p), visibilityKnown: false, nativeRemoved: false, removed_by_category: null }
       : { ...author(p), visibilityKnown: false };
-  const restrictedSub = (p) =>
+  const restrictedSub = (p: CheckItemInput | null | undefined) =>
     ['private', 'employees_only', 'gold_restricted'].includes(
       String(p?.moderation?.subredditType || '').toLowerCase()
     ) || p?.moderation?.quarantined === true;
-  function revisionHash(value) {
+  function revisionHash(value: string) {
     let h = 0x811c9dc5;
     for (let i = 0; i < value.length; i++) {
       h ^= value.charCodeAt(i);
@@ -78,7 +227,7 @@
     }
     return value.length.toString(36) + ':' + (h >>> 0).toString(36);
   }
-  const sigOf = (p) =>
+  const sigOf = (p: CheckItemInput | null | undefined) =>
     p?.moderation
       ? revisionHash(
           JSON.stringify([
@@ -89,7 +238,7 @@
           ])
         )
       : '';
-  const author = (p) => {
+  const author = (p: CheckItemInput): RTRemovalEvidenceInput => {
     const m = p.moderation || {};
     return {
       kind: p.kind,
@@ -104,15 +253,15 @@
       nativeRemoved: m.nativeRemoved
     };
   };
-  const pathOf = (raw) => {
+  const pathOf = (raw: string | undefined) => {
     try {
-      const path = new URL(raw, 'https://www.reddit.com').pathname;
+      const path = new URL(raw!, 'https://www.reddit.com').pathname;
       return /^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+\//i.test(path) && path.length <= 300 ? path : '';
     } catch {
       return '';
     }
   };
-  const minimal = (fullname, created = 0) => ({
+  const minimal = (fullname: string, created = 0): CheckItemInput => ({
     fullname,
     kind: fullname.startsWith('t1_') ? 'comment' : 'post',
     created,
@@ -121,7 +270,7 @@
   // What the signed-in author view settles without a request: posts carry Reddit's removal category (no category means
   // others see it); a deleted item or a private or quarantined community is settled for both kinds. Comments otherwise
   // need a signed-out read.
-  function authorVerdict(p) {
+  function authorVerdict(p: CheckItemInput | null | undefined) {
     if (!p?.moderation || !R) return null;
     const v = R.classify({ author: author(p), archiveStatus: 'off' });
     if (v.state === 'deleted') return v;
@@ -140,7 +289,12 @@
       };
     return p.kind === 'post' && v.state !== 'unknown' ? v : null;
   }
-  function record(p, verdict, proof, checkedAt) {
+  function record(
+    p: CheckItemInput,
+    verdict: Pick<RemovalVerdict, 'state' | 'confidence' | 'why' | 'flags'>,
+    proof: string,
+    checkedAt: number
+  ): RemovalRecord {
     return {
       fullname: p.fullname,
       kind: p.kind === 'comment' ? 'comment' : 'post',
@@ -156,7 +310,12 @@
       proof
     };
   }
-  function fragmentVerdict(p, proof, archive = null, archiveStatus = 'off') {
+  function fragmentVerdict(
+    p: CheckItemInput,
+    proof: PublicProofPayload,
+    archive: RTRemovalEvidenceInput | null = null,
+    archiveStatus = 'off'
+  ) {
     return R.classify({
       author: confirmedVisible(p, proof),
       publicView: { verified: true, visibility: proof.status, moderation: proof.moderation },
@@ -165,20 +324,51 @@
     });
   }
   class Stop extends Error {}
-  class Checker {
+  class Checker implements RemovalChecker {
+    declare doc: Document;
+    declare send: SendFn;
+    declare reddit: RedditFn;
+    declare storedRead: StoredReadFn | null;
+    declare archive: ArchiveFn;
+    declare now: () => number;
+    declare identity: () => RTNativeIdentity | null;
+    declare settings: () => Partial<RTSettings>;
+    declare idle: (run: () => void) => () => void;
+    declare quietMs: number;
+    declare gapMs: number;
+    declare generation: number;
+    declare timer: ReturnType<typeof setTimeout> | 0;
+    declare lastNav: number;
+    declare auto: boolean;
+    declare dead: boolean;
+    declare onNav: () => void;
+    declare onVisibility: () => void;
+    declare onHide: () => void;
+    declare cancelIdle: (() => void) | null | undefined;
+    declare followUpTimer: ReturnType<typeof setTimeout> | 0 | undefined;
+    declare nextFollowUp: number | undefined;
+    declare periodic: boolean | undefined;
+    declare followUps: boolean | undefined;
+    declare runningPurpose: string | null | undefined;
+    declare runController: AbortController | null | undefined;
+    declare controller: AbortController | null | undefined;
+    declare leaseHolder: (RTNativeIdentity & { leaseId: string }) | null | undefined;
+    declare running: Promise<RemovalRun | null> | null | undefined;
+    declare used: number | undefined;
+
     constructor({
       doc = globalThis.document,
       send = (message) => runtime({ scope: 'rt-removal', ...message }),
       reddit = bridge,
       storedRead,
-      archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }),
+      archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
       now = () => Date.now(),
       identity = () => N.identity(doc),
       settings = () => ({}),
       idle,
       quietMs = 3000,
       gapMs = 1000
-    } = {}) {
+    }: CheckerOptions = {}) {
       Object.assign(this, { doc, send, reddit, archive, now, identity, settings, quietMs, gapMs });
       this.storedRead =
         storedRead ||
@@ -186,12 +376,12 @@
           ? async (params, signal) => {
               const cancel = () =>
                 this.doc.dispatchEvent(
-                  new this.doc.defaultView.CustomEvent('rt-removal-stored-cancel', { detail: params.leaseId })
+                  new this.doc.defaultView!.CustomEvent('rt-removal-stored-cancel', { detail: params.leaseId })
                 );
               if (signal?.aborted) throw new Stop('cancelled');
               signal?.addEventListener('abort', cancel, { once: true });
               try {
-                const response = await this.send({ action: 'stored-read', ...params });
+                const response = (await this.send({ action: 'stored-read', ...params })) as unknown as RedditResponse;
                 if (!response?.ok) throw Error(response?.error || 'Couldn’t check the saved item.');
                 return response;
               } finally {
@@ -230,7 +420,7 @@
         this.reset();
       };
     }
-    current(me, generation) {
+    current(me: RTNativeIdentity, generation: number) {
       const now = this.identity();
       return (
         !this.dead &&
@@ -257,7 +447,7 @@
       clearTimeout(this.followUpTimer);
       this.followUpTimer = 0;
     }
-    scheduleFollowUp(at) {
+    scheduleFollowUp(at: number | undefined) {
       if (at === undefined) return;
       this.nextFollowUp = at;
       this.pauseFollowUps();
@@ -270,23 +460,23 @@
         Math.max(1000, at - this.now())
       );
     }
-    resume(delay) {
+    resume(delay: number) {
       this.schedule(delay);
       // When only follow-ups are on, ask about the saved queue even without a periodic plan.
       if (this.followUps)
         this.scheduleFollowUp(this.nextFollowUp || (!this.periodic ? this.now() + delay : 0));
     }
-    enable(on, { periodic = on, followUps = on } = {}) {
+    enable(on: boolean, { periodic = on, followUps = on } = {}) {
       if (this.auto !== on) {
         this.auto = on;
-        const w = this.doc.defaultView;
+        const w = this.doc.defaultView!;
         for (const [event, fn] of [
           ['rt-route-change', this.onNav],
           ['popstate', this.onNav],
           ['pageshow', this.onNav],
           ['visibilitychange', this.onVisibility],
           ['pagehide', this.onHide]
-        ])
+        ] as [string, EventListener][])
           (event === 'visibilitychange' ? this.doc : w)[on ? 'addEventListener' : 'removeEventListener'](
             event,
             fn
@@ -301,7 +491,7 @@
       }
       this.resume(5000);
     }
-    schedule(delay) {
+    schedule(delay: number) {
       this.clearTimer();
       if (!this.periodic || this.dead || !this.visible()) return;
       this.timer = setTimeout(
@@ -315,12 +505,12 @@
         Math.max(1000, delay)
       );
     }
-    cancelRun(purpose) {
+    cancelRun(purpose: string) {
       if (this.runningPurpose === purpose) this.runController?.abort();
     }
     // In-flight checks also need these stops when periodic scheduling is off.
-    stopOnLeave(controller, signal) {
-      const w = this.doc.defaultView,
+    stopOnLeave(controller: AbortController, signal?: AbortSignal) {
+      const w = this.doc.defaultView!,
         stop = () => controller.abort(),
         events = ['pagehide', 'popstate', 'rt-route-change', 'pageshow'];
       for (const event of events) w.addEventListener(event, stop, { once: true });
@@ -346,13 +536,13 @@
     }
     /* One run. purpose 'recent' (automatic, every 15 min at most) or 'open' (Removed opened). Returns the records sent,
      or null when no run was granted. */
-    async runNow(purpose = 'recent', { signal } = {}) {
+    async runNow(purpose = 'recent', { signal }: { view?: boolean; signal?: AbortSignal } = {}): Promise<RemovalRun | null> {
       if (this.running) {
         if (purpose === 'follow-up') this.scheduleFollowUp(this.now() + 2000);
         if (purpose === 'recent') this.schedule(2000);
         if (purpose !== 'open') return null;
         await this.running.catch(() => {});
-        if (signal?.aborted || this.running) return null;
+        if (signal?.aborted || (this.running as Promise<RemovalRun | null> | null)) return null;
       }
       const controller = (this.runController = new AbortController()),
         clean = this.stopOnLeave(controller, signal);
@@ -368,7 +558,7 @@
         this.runController = null;
       }
     }
-    async runOnce(purpose, signal) {
+    async runOnce(purpose: string, signal: AbortSignal): Promise<RemovalRun | null> {
       const me = this.identity(),
         generation = this.generation;
       if (!me) {
@@ -393,7 +583,7 @@
         }
         if (!this.quiet() || !this.current(me, generation) || signal?.aborted || !this.visible()) return null;
       }
-      let lease;
+      let lease: BrokerReply;
       try {
         lease = await this.send({ action: 'lease', purpose, ...me });
       } catch {
@@ -413,8 +603,19 @@
           );
         return { granted: false, reason: lease.reason, retryAt: lease.retryAt, records: [] };
       }
-      const holder = (this.leaseHolder = { ...me, leaseId: lease.leaseId });
-      let out;
+      const holder = (this.leaseHolder = { ...me, leaseId: lease.leaseId! });
+      let out: {
+        records: RemovalRecord[];
+        used: number;
+        refused: boolean;
+        success?: boolean;
+        shownSubs?: string[];
+        skipAnchor?: string;
+        done?: string[];
+        end?: boolean;
+        unchecked?: number;
+        error?: unknown;
+      };
       try {
         out = await this.run(me, generation, lease, signal, purpose);
       } catch (error) {
@@ -450,38 +651,41 @@
         used: out.used,
         refused: out.refused,
         unchecked: out.unchecked || 0
-      };
+      } as RemovalRun;
     }
-    async run(me, generation, lease, signal, purpose) {
+    async run(me: RTNativeIdentity, generation: number, lease: BrokerReply, signal: AbortSignal, purpose: string) {
       const plan = lease.plan || {},
         budget = Math.max(0, Math.min(5, lease.allow || 0)),
-        records = [],
-        done = [],
-        shownSubs = new Set(plan.shownSubs || []),
-        newSubs = new Set(),
-        checked = new Set();
+        records: RemovalRecord[] = [],
+        done: string[] = [],
+        shownSubs = new Set<string>(plan.shownSubs || []),
+        newSubs = new Set<string>(),
+        checked = new Set<string>();
       let used = 0,
         refused = false,
         success = false,
         unchecked = 0,
-        end,
-        skipAnchor;
+        end: boolean | undefined,
+        skipAnchor: string | undefined;
       this.used = 0;
       const t = () => this.now();
-      const request = async (params, stored = null) => {
+      const request = async (
+        params: Record<string, unknown>,
+        stored: Record<string, unknown> | null = null
+      ): Promise<RedditResponse> => {
         if (refused || used >= budget) throw new Stop('budget');
         if (!this.current(me, generation) || signal.aborted || !this.visible()) throw new Stop('cancelled');
         used++;
         this.used = used;
         for (let attempt = 0; attempt < 40; attempt++) {
-          let result;
+          let result: RedditResponse;
           try {
             result =
               stored && this.storedRead
                 ? await this.storedRead({ ...me, leaseId: lease.leaseId, ...stored }, signal)
                 : await this.reddit(params, signal);
           } catch (error) {
-            if (REFUSED.test(error.message || '')) refused = true;
+            if (REFUSED.test((error as Error).message || '')) refused = true;
             throw error;
           }
           if (!result?.deferred) {
@@ -493,27 +697,27 @@
         }
         throw Error('Reddit stayed busy.');
       };
-      const knownItems = { ...plan.recent };
-      const known = (fullname) => knownItems[fullname] || null;
-      const readKnown = async (posts) => {
+      const knownItems: Record<string, KnownItem> = { ...plan.recent };
+      const known = (fullname: string) => knownItems[fullname] || null;
+      const readKnown = async (posts: CheckItemInput[]) => {
         const fullnames = posts.map((p) => p.fullname).filter((id) => !Object.hasOwn(knownItems, id));
         if (!fullnames.length) return;
         const result = await this.send({ action: 'lookup', ...me, fullnames }).catch(() => null);
         Object.assign(knownItems, result?.items);
       };
-      const excluded = (p) => {
+      const excluded = (p: CheckItemInput) => {
         const before = known(p.fullname);
         return before?.state === 'deleted' || before?.restricted || (before && R.uncheckable(before));
       };
-      const push = (p, verdict, proof) => {
+      const push = (p: CheckItemInput, verdict: Pick<RemovalVerdict, 'state' | 'confidence' | 'why' | 'flags'>, proof: string) => {
         if (checked.has(p.fullname) && proof !== 'fragment') return;
         checked.add(p.fullname);
         records.push(record(p, verdict, proof, t()));
       };
-      const newlyRemoved = [];
+      const newlyRemoved: CheckItemInput[] = [];
       // One signed-out item read; a removal needs this positive proof. A refusal stops the run (and backs off).
-      const fragment = async (p, { stored = false } = {}) => {
-        let result;
+      const fragment = async (p: CheckItemInput, { stored = false } = {}) => {
+        let result: RedditResponse;
         try {
           result = await request(
             {
@@ -528,7 +732,7 @@
           );
         } catch (error) {
           if (error instanceof Stop) throw error;
-          result = { proof: { status: 'unknown', verified: false, why: error.message } };
+          result = { proof: { status: 'unknown', verified: false, why: (error as Error).message } };
         }
         const proof = result?.proof;
         if (
@@ -581,8 +785,8 @@
             await this.label(me, newlyRemoved, records);
           return { records, used, refused, success, done };
         }
-        let own = null,
-          visitor = null,
+        let own: RedditResponse | null = null,
+          visitor: RedditResponse | null = null,
           singles = 0;
         if (plan.checkRecent !== false) {
           // 1. Your newest page, signed in and as a signed-out visitor.
@@ -603,7 +807,7 @@
               shownSubs.add(item.subreddit);
               newSubs.add(item.subreddit);
             }
-          const fresh = [];
+          const fresh: CheckItemInput[] = [];
           for (const p of own?.posts || []) {
             if (excluded(p)) continue;
             const settled = authorVerdict(p),
@@ -647,7 +851,7 @@
             fresh.push(p);
           }
           // 2. Follow-ups of new items (~2 and ~60 min after posting), then the newest differences: at most 3 single reads.
-          const follow = (plan.followUps || [])
+          const follow: CheckItemInput[] = (plan.followUps || [])
             .filter((f) => !f.known?.restricted && f.known?.state !== 'deleted' && !checked.has(f.fullname))
             .map((f) => ({
               ...((own?.posts || []).find((p) => p.fullname === f.fullname) ||
@@ -683,7 +887,7 @@
           );
           await readKnown(window?.posts || []);
           if (sweep.extend && (!window?.posts?.length || !window.hasMore)) end = true;
-          let out = null;
+          let out: RedditResponse | null = null;
           try {
             out = await request(
               {
@@ -707,9 +911,9 @@
               newSubs.add(item.subreddit);
             }
           // Coverage: the visitor page is trusted only over the time span it actually listed; outside it nothing is known.
-          const covered = (p) =>
+          const covered = (p: CheckItemInput) =>
             times.length > 0 && p.created >= Math.min(...times) && p.created <= Math.max(...times);
-          const differ = [];
+          const differ: CheckItemInput[] = [];
           for (const p of window?.posts || []) {
             if (excluded(p)) continue;
             const settled = authorVerdict(p);
@@ -769,7 +973,7 @@
         // Out of budget or refused: keep what was settled. Cancelled (account, page or visibility change): report nothing.
         if (
           (error instanceof Stop && error.message === 'cancelled') ||
-          (/cancel/i.test(error.message || '') && !this.current(me, generation))
+          (/cancel/i.test((error as Error).message || '') && !this.current(me, generation))
         )
           return { records: [], used, refused, done: [] };
       }
@@ -793,13 +997,13 @@
         unchecked
       };
     }
-    async label(me, posts, records) {
-      for (const kind of ['comment']) {
+    async label(me: RTNativeIdentity, posts: CheckItemInput[], records: RemovalRecord[]) {
+      for (const kind of ['comment'] as const) {
         const group = [
           ...new Map(posts.filter((p) => p.kind === kind).map((p) => [p.fullname, p])).values()
         ].slice(0, 100);
         if (!group.length) continue;
-        let response = null;
+        let response: ArchiveReply | null = null;
         try {
           response = await this.archive({
             action: 'archive-removal',
@@ -813,17 +1017,19 @@
         for (const p of group) {
           const raw = response?.posts?.find(
               (a) =>
-                (a.fullname || (kind === 'post' ? 't3_' : 't1_') + a.id) === p.fullname &&
+                (a.fullname || ((kind as string) === 'post' ? 't3_' : 't1_') + a.id) === p.fullname &&
                 a.author?.toLowerCase() === me.username.toLowerCase()
             ),
-            i = records.findLastIndex((r) => r.fullname === p.fullname && r.proof === 'fragment');
+            i = (records as RemovalRecord[] & LastIndexSearch<RemovalRecord>).findLastIndex(
+              (r) => r.fullname === p.fullname && r.proof === 'fragment'
+            );
           if (i < 0) continue;
           const body =
               raw?.archiveStatus === 'removed' || raw?.status === 'removed' ? '[removed]' : raw?.body,
-            archive = raw
+            archive: RTRemovalEvidenceInput | null = raw
               ? {
                   kind,
-                  ...(kind === 'post' ? { title: raw.title || '', selftext: body } : { body }),
+                  ...((kind as string) === 'post' ? { title: raw.title || '', selftext: body } : { body }),
                   created_utc: raw.created || raw.created_utc,
                   retrieved_on: raw.retrieved || raw.retrieved_on
                 }
@@ -836,7 +1042,7 @@
           );
           if (v.removed)
             records[i] = {
-              ...records[i],
+              ...records[i]!,
               state: v.state,
               confidence: v.confidence,
               why: v.why,
@@ -847,7 +1053,10 @@
     }
     /* One signed-out check outside a run (on-screen cards, Removed's scroll rechecks): no 15-minute wait, but the same
      budget, single lease and backoff. Returns {record} or {denied:{reason,retryAt}}. */
-    async checkItem(p, { view = false, stored = false, signal } = {}) {
+    async checkItem(
+      p: CheckItemInput,
+      { view = false, stored = false, signal }: { view?: boolean; stored?: boolean; signal?: AbortSignal } = {}
+    ): Promise<RemovalCheckResult> {
       const me = this.identity(),
         generation = this.generation;
       if (!me || !this.visible() || signal?.aborted) return { denied: { reason: 'hidden' } };
@@ -860,18 +1069,18 @@
         const item = result?.items?.[p.fullname];
         if (!item || R.uncheckable(item)) return { denied: { reason: 'restricted' } };
       }
-      let grant;
+      let grant: BrokerReply;
       try {
         grant = await this.send({ action: 'lease', purpose: view ? 'scroll' : 'item', ...me });
       } catch (error) {
-        return { denied: { reason: 'error', why: error.message } };
+        return { denied: { reason: 'error', why: (error as Error).message } as { reason: string } };
       }
       if (!grant?.ok || !grant.granted)
         return { denied: { reason: grant?.reason || 'off', retryAt: grant?.retryAt } };
-      const holder = (this.leaseHolder = { ...me, leaseId: grant.leaseId });
+      const holder = (this.leaseHolder = { ...me, leaseId: grant.leaseId! });
       const controller = (this.controller = new AbortController());
       const clean = this.stopOnLeave(controller, signal);
-      let proof = null,
+      let proof: PublicProofPayload | null | undefined = null,
         used = 0,
         refused = false;
       try {
@@ -894,7 +1103,7 @@
         proof = result?.deferred ? null : result?.proof;
         if (result?.deferred) used = 0;
       } catch (error) {
-        if (REFUSED.test(error.message || '')) refused = true;
+        if (REFUSED.test((error as Error).message || '')) refused = true;
       }
       if (REFUSED.test(proof?.why || '')) refused = true;
       const ok =
@@ -904,7 +1113,7 @@
       let rec = record(
         p,
         ok
-          ? fragmentVerdict(p, proof)
+          ? fragmentVerdict(p, proof!)
           : {
               state: 'unknown',
               confidence: 'unknown',
@@ -924,7 +1133,7 @@
       ) {
         const records = [rec];
         await this.label(me, [p], records);
-        rec = records[0];
+        rec = records[0]!;
       }
       clean();
       if (this.controller === controller) this.controller = null;
@@ -947,7 +1156,7 @@
         : { record: rec, refused, retryAt: report.backoffUntil };
     }
     // A signed-out read of your profile's newest page, for several stale comments on screen at once (one request).
-    async visitorPage(signal) {
+    async visitorPage(signal: AbortSignal) {
       try {
         return await this.itemRead({ action: 'removal-public-profile' }, { signal });
       } catch {
@@ -955,13 +1164,28 @@
       }
     }
     // Manual walks and a shared on-screen visitor read use one grant for each Reddit request.
-    async itemRead(parameters, { signal, manual = false, wait = false, read = this.reddit, onPause } = {}) {
+    async itemRead(
+      parameters: object,
+      {
+        signal,
+        manual = false,
+        wait = false,
+        read = this.reddit as unknown as RedditRead,
+        onPause
+      }: {
+        signal?: AbortSignal;
+        manual?: boolean;
+        wait?: boolean;
+        read?: RedditRead;
+        onPause?: (grant?: WalkPause) => void;
+      } = {}
+    ): Promise<ReadResponse> {
       const me = this.identity(),
         generation = this.generation;
       if (!me) throw Error('The signed-in account changed.');
       const controller = new AbortController(),
         clean = this.stopOnLeave(controller, signal);
-      let holder,
+      let holder: (RTNativeIdentity & { leaseId: string }) | undefined,
         used = 0,
         refused = false,
         success = false;
@@ -972,19 +1196,19 @@
           if (!live()) throw Error('Post request cancelled.');
           const grant = await this.send({ action: 'lease', purpose: manual ? 'manual' : 'item', ...me });
           if (grant?.granted) {
-            holder = this.leaseHolder = { ...me, leaseId: grant.leaseId };
+            holder = this.leaseHolder = { ...me, leaseId: grant.leaseId! };
             break;
           }
           if (wait && grant?.reason === 'busy') {
             await this.delay(1000, controller.signal);
             continue;
           }
-          if (wait && ['budget', 'backoff'].includes(grant?.reason) && grant.retryAt > this.now()) {
-            onPause?.(grant);
+          if (wait && ['budget', 'backoff'].includes(grant?.reason!) && grant.retryAt! > this.now()) {
+            onPause?.(grant as WalkPause);
             try {
-              await this.delay(grant.retryAt - this.now(), controller.signal);
+              await this.delay(grant.retryAt! - this.now(), controller.signal);
             } finally {
-              onPause?.(null);
+              onPause?.(null as unknown as WalkPause);
             }
             continue;
           }
@@ -998,13 +1222,13 @@
         }
         if (!live()) throw Error('Post request cancelled.');
         used = 1;
-        const result = await read({ ...parameters, ...me }, controller.signal);
-        if (result?.deferred) used = 0;
-        refused = REFUSED.test(result?.proof?.why || '');
-        success = !result?.deferred && (!result?.proof || result.proof.verified === true);
+        const result = await read({ ...parameters, ...me } as Parameters<RedditRead>[0], controller.signal);
+        if ((result as RedditResponse)?.deferred) used = 0;
+        refused = REFUSED.test((result as RedditResponse)?.proof?.why || '');
+        success = !(result as RedditResponse)?.deferred && (!(result as RedditResponse)?.proof || (result as RedditResponse).proof!.verified === true);
         return result;
       } catch (error) {
-        refused = REFUSED.test(error.message || '');
+        refused = REFUSED.test((error as Error).message || '');
         throw error;
       } finally {
         clean();
@@ -1013,8 +1237,8 @@
           await this.send({ action: 'report', ...holder, requests: used, refused, success }).catch(() => {});
       }
     }
-    delay(ms, signal) {
-      return new Promise((resolve, reject) => {
+    delay(ms: number, signal?: AbortSignal) {
+      return new Promise<void>((resolve, reject) => {
         const cancel = () => {
           clearTimeout(timer);
           reject(Error('Post request cancelled.'));
@@ -1028,7 +1252,7 @@
       });
     }
     // Your own new comment (unread-comments' self-reply credit): follow it up at about 2 and 60 minutes.
-    note(items) {
+    note(items: { fullname: string; created: number }[]) {
       const me = this.identity();
       if (!me || !this.followUps || !items.length) return;
       return Promise.resolve(this.send({ action: 'enqueue', ...me, items }))
@@ -1045,24 +1269,68 @@
       this.reset();
     }
   }
+  interface QueueEntry {
+    p: CheckItemInput;
+    hosts: WeakRef<Element>[];
+  }
   class Monitor {
+    declare doc: Document;
+    declare readSettings: () => Promise<Partial<RTSettings> | null>;
+    declare send: SendFn;
+    declare now: () => number;
+    declare gapMs: number;
+    declare known: Map<string, KnownItem | null>;
+    declare generation: number;
+    declare me: RTNativeIdentity | null;
+    declare settings: Partial<RTSettings>;
+    declare dead: boolean;
+    declare observe: boolean;
+    declare queue: Map<string, QueueEntry>;
+    declare checker: Checker;
+    declare visible: (node?: Element) => boolean;
+    declare onScreen: Set<Element>;
+    declare observed: WeakMap<Element, number>;
+    declare observedRefs: Map<number, WeakRef<Element>>;
+    declare cardFacts: WeakMap<Element, CardFacts | null>;
+    declare observedSeq: number;
+    declare noted: Set<string>;
+    declare observeCard: (card: Element) => boolean;
+    declare schedule: () => void;
+    declare message: (m: Record<string, unknown>, sender: RTMessageSender, respond: (res: unknown) => void) => boolean | void;
+    declare observer: MutationObserver;
+    declare ready: Promise<void>;
+    declare io: IntersectionObserver | null | undefined;
+    declare watching: boolean | undefined;
+    declare lastScan: number | undefined;
+    declare queued: number | undefined;
+    declare scanTimer: number | undefined;
+    declare error: string | undefined;
+    declare badged: boolean | undefined;
+    declare idCache: { key: string; value: RTNativeIdentity | null; at: number } | undefined;
+    declare pausedUntil: number | undefined;
+    declare visitorTried: string | null | undefined;
+    declare pumpController: AbortController | null | undefined;
+    declare key: string | null | undefined;
+    declare busy: Promise<void> | null | undefined;
+    declare rescan: boolean | undefined;
+
     constructor({
       doc = globalThis.document,
       readSettings = async () => {
         if (globalThis.RTCore) return RTCore.settings.get();
         const r = await runtime({ scope: 'rt-posts', action: 'get-settings' });
         if (!r?.ok) throw Error('Settings unavailable.');
-        return r.settings;
+        return r.settings!;
       },
       send = (message) => runtime({ scope: 'rt-removal', ...message }),
       reddit = bridge,
-      archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }),
+      archive = (message) => runtime({ scope: 'rt-posts', ...message, pageUrl: location.href }) as Promise<ArchiveReply>,
       now = () => Date.now(),
       visible,
       observe = true,
       checker,
       gapMs = 1000
-    } = {}) {
+    }: MonitorOptions = {}) {
       Object.assign(this, { doc, readSettings, send, now, gapMs });
       this.known = new Map(); // fullname -> stored result; at most 500 (the cards a page shows), oldest dropped
       this.generation = 0;
@@ -1088,7 +1356,7 @@
           if (doc.visibilityState === 'hidden') return false;
           if (!node) return true;
           const r = node.getBoundingClientRect();
-          return r.height > 0 && r.bottom >= 0 && r.top <= doc.defaultView.innerHeight + 200;
+          return r.height > 0 && r.bottom >= 0 && r.top <= doc.defaultView!.innerHeight + 200;
         });
       this.onScreen = new Set();
       this.observed = new WeakMap();
@@ -1108,7 +1376,7 @@
           return false;
         if (!this.me || (!id && !name && !this.readCard(card, this.me))) return false;
         if (this.observedRefs.size >= 500) {
-          const [old, ref] = this.observedRefs.entries().next().value;
+          const [old, ref] = this.observedRefs.entries().next().value!;
           const node = ref.deref();
           if (node) this.unobserveCard(node);
           else this.observedRefs.delete(old);
@@ -1124,7 +1392,7 @@
         if (!this.watching || this.queued || this.dead) return;
         const wait = Math.max(0, (this.lastScan || -Infinity) + SCAN_GAP - performance.now());
         const run = () => {
-          this.queued = doc.defaultView.requestAnimationFrame(() => {
+          this.queued = doc.defaultView!.requestAnimationFrame(() => {
             this.queued = 0;
             this.lastScan = performance.now();
             this.scan().catch(() => {});
@@ -1132,7 +1400,7 @@
         };
         if (wait > 0) {
           this.queued = -1;
-          this.scanTimer = doc.defaultView.setTimeout(() => {
+          this.scanTimer = doc.defaultView!.setTimeout(() => {
             this.scanTimer = 0;
             this.queued = 0;
             run();
@@ -1151,19 +1419,19 @@
           this.schedule();
         }
         if (m?.scope === 'rt-posts' && m.action === 'settings-changed')
-          this.configure(m.settings).catch(() => {});
+          this.configure(m.settings as Partial<RTSettings>).catch(() => {});
       };
-      globalThis.chrome?.runtime?.onMessage?.addListener(this.message);
+      globalThis.chrome?.runtime?.onMessage?.addListener(this.message as RTMessageListener);
       if (observe)
         this.observer = new MutationObserver((records) => {
           let changed = false;
           for (const r of records) {
-            const target = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+            const target = (r.target.nodeType === 1 ? r.target : r.target.parentElement) as Element | null;
             if (
               target?.closest('[data-rt-own-removal]') ||
               (r.type === 'childList' &&
                 [...r.addedNodes, ...r.removedNodes].every(
-                  (node) => node.nodeType === 1 && node.matches('[data-rt-own-removal]')
+                  (node) => node.nodeType === 1 && (node as Element).matches('[data-rt-own-removal]')
                 ))
             )
               continue;
@@ -1178,14 +1446,14 @@
               else if (!this.io || this.onScreen.has(card)) changed = true;
             }
             for (const node of r.addedNodes) {
-              if (node.nodeType !== 1 || node.matches('[data-rt-own-removal]')) continue;
-              this.visitCards(node, (c) => {
+              if (node.nodeType !== 1 || (node as Element).matches('[data-rt-own-removal]')) continue;
+              this.visitCards(node as Element, (c) => {
                 changed = this.observeCard(c) || changed;
               });
             }
             for (const node of r.removedNodes) {
               if (node.nodeType !== 1 || node.isConnected) continue;
-              this.visitCards(node, (c) => this.unobserveCard(c));
+              this.visitCards(node as Element, (c) => this.unobserveCard(c));
             }
           }
           if (changed || !this.me) this.schedule();
@@ -1196,15 +1464,15 @@
           this.error = 'Could not load removal settings. Refresh this tab.';
         });
     }
-    visitCards(root, callback) {
-      if (root.matches?.(cards)) callback(root);
+    visitCards(root: Document | Element, callback: (card: Element) => void) {
+      if ((root as Element).matches?.(cards)) callback(root as Element);
       for (const card of root.querySelectorAll?.(cards) || []) callback(card);
     }
-    unobserveCard(card) {
+    unobserveCard(card: Element) {
       if (!this.observed.has(card)) return;
       this.io?.unobserve(card);
       this.onScreen.delete(card);
-      this.observedRefs.delete(this.observed.get(card));
+      this.observedRefs.delete(this.observed.get(card)!);
       this.observed.delete(card);
       this.cardFacts.delete(card);
     }
@@ -1216,10 +1484,10 @@
       this.observedRefs.clear();
       if (this.watching && this.observe && this.me) this.visitCards(this.doc, this.observeCard);
     }
-    readCard(card, me) {
+    readCard(card: Element, me: RTNativeIdentity): CardFacts | null | undefined {
       if (this.observe && this.cardFacts.has(card)) return this.cardFacts.get(card);
       const item = N.item(card, me);
-      let facts = null;
+      let facts: CardFacts | null = null;
       if (item) {
         const {
           fullname,
@@ -1280,10 +1548,10 @@
       return value;
     }
     // Watching costs nothing while the setting is off: no observers, listeners or timers.
-    watch(on) {
+    watch(on: boolean) {
       if (this.watching === on) return;
       this.watching = on;
-      const w = this.doc.defaultView,
+      const w = this.doc.defaultView!,
         hadObserver = Boolean(this.io);
       if (this.observe) {
         if (on)
@@ -1297,7 +1565,7 @@
         else this.observer.disconnect();
       }
       if (!on) {
-        if (this.queued > 0) w.cancelAnimationFrame(this.queued);
+        if (this.queued! > 0) w.cancelAnimationFrame(this.queued!);
         this.queued = 0;
         if (this.scanTimer) {
           w.clearTimeout(this.scanTimer);
@@ -1334,11 +1602,11 @@
       ])
         w[on ? 'addEventListener' : 'removeEventListener'](event, this.schedule, { passive: true });
     }
-    async configure(cfg) {
+    async configure(cfg: Partial<RTSettings>) {
       const previous = this.settings;
       this.settings = { ...cfg };
-      const on = (key, config = cfg) => R.checkEnabled(config, key),
-        changed = (key) => on(key, previous) !== on(key);
+      const on = (key: string, config: Partial<RTSettings> = cfg) => R.checkEnabled(config as RTSettings, key),
+        changed = (key: string) => on(key, previous) !== on(key);
       const periodic = on('removalCheckRecent') || on('removalCheckOlder'),
         followUps = on('removalFollowUps');
       this.checker.enable(periodic || followUps, { periodic, followUps });
@@ -1378,7 +1646,7 @@
         if (key.startsWith('rt_') && key !== 'rt_list') url.searchParams.delete(key);
       return url.pathname + url.search;
     }
-    current(me, generation) {
+    current(me: RTNativeIdentity, generation: number) {
       const current = this.identity();
       return (
         !this.dead &&
@@ -1388,10 +1656,10 @@
         current?.username.toLowerCase() === me.username.toLowerCase()
       );
     }
-    onCard(card) {
+    onCard(card: Element) {
       return this.io ? this.onScreen.has(card) : this.visible(card);
     }
-    async scan() {
+    async scan(): Promise<void> {
       if (this.dead || !this.watching) return;
       const me = this.identity(),
         key = me ? me.owner + ':' + me.username.toLowerCase() : '';
@@ -1437,15 +1705,15 @@
         }
       }
     }
-    async run(me, generation) {
-      const browsing = R.checkEnabled(this.settings, 'removalCheckBrowsing'),
-        showStatus = R.checkEnabled(this.settings, 'removalShowCardStatus');
-      const followUps = R.checkEnabled(this.settings, 'removalFollowUps'),
+    async run(me: RTNativeIdentity, generation: number) {
+      const browsing = R.checkEnabled(this.settings as RTSettings, 'removalCheckBrowsing'),
+        showStatus = R.checkEnabled(this.settings as RTSettings, 'removalShowCardStatus');
+      const followUps = R.checkEnabled(this.settings as RTSettings, 'removalFollowUps'),
         t = this.now(),
-        fresh = (p) => p.created > 0 && t - p.created * 1000 < 10 * MINUTE && p.created * 1000 <= t + 5000;
-      const hosts = new Map(),
-        observations = new Map(),
-        strength = (p) =>
+        fresh = (p: CardFacts) => p.created > 0 && t - p.created * 1000 < 10 * MINUTE && p.created * 1000 <= t + 5000;
+      const hosts = new Map<string, Element[]>(),
+        observations = new Map<string, CardFacts>(),
+        strength = (p: CardFacts) =>
           p.moderation.category ? 3 : p.moderation.nativeRemoved ? 2 : p.moderation.visibilityKnown ? 1 : 0;
       // Cards in the Removed views carry that view's own icon and checks.
       let visibleCount = 0;
@@ -1456,7 +1724,7 @@
         if (!p || (!browsing && !showStatus && (!followUps || this.noted.has(p.fullname) || !fresh(p))))
           continue;
         if (!hosts.has(p.fullname)) hosts.set(p.fullname, []);
-        hosts.get(p.fullname).push(card);
+        hosts.get(p.fullname)!.push(card);
         const previous = observations.get(p.fullname);
         if (!previous || strength(p) > strength(previous)) observations.set(p.fullname, p);
       }
@@ -1471,16 +1739,16 @@
           for (const id of missing) this.known.set(id, null);
         }
       }
-      while (this.known.size > 500) this.known.delete(this.known.keys().next().value);
-      const settle = [],
-        newItems = [];
+      while (this.known.size > 500) this.known.delete(this.known.keys().next().value!);
+      const settle: RemovalRecord[] = [],
+        newItems: { fullname: string; created: number }[] = [];
       for (const p of observations.values()) {
         const stored = this.known.get(p.fullname),
           settled = p.settled,
           needsApproval = stored?.state?.startsWith('removed-') && settled?.state === 'visible';
         let shown = stored;
         if (stored?.state === 'deleted') {
-          for (const host of hosts.get(p.fullname)) {
+          for (const host of hosts.get(p.fullname)!) {
             this.paint(host, stored);
             if (this.io) this.unobserveCard(host);
           }
@@ -1501,7 +1769,7 @@
             this.known.set(p.fullname, { ...stored, ...rec });
           }
         }
-        for (const host of hosts.get(p.fullname)) this.paint(host, shown);
+        for (const host of hosts.get(p.fullname)!) this.paint(host, shown);
         if (
           followUps &&
           !stored &&
@@ -1541,9 +1809,9 @@
               sig: p.sig,
               moderation: { category, nativeRemoved, locked, subredditType, quarantined }
             },
-            hosts: hosts.get(fullname).map((node) => new WeakRef(node))
+            hosts: hosts.get(fullname)!.map((node) => new WeakRef(node))
           });
-          while (this.queue.size > 100) this.queue.delete(this.queue.keys().next().value);
+          while (this.queue.size > 100) this.queue.delete(this.queue.keys().next().value!);
         }
       }
       if (newItems.length) {
@@ -1551,7 +1819,7 @@
         if (!this.current(me, generation)) return;
         if (result?.ok) {
           for (const p of newItems) this.noted.add(p.fullname);
-          while (this.noted.size > 100) this.noted.delete(this.noted.values().next().value);
+          while (this.noted.size > 100) this.noted.delete(this.noted.values().next().value!);
         }
       }
       if (settle.length) {
@@ -1559,7 +1827,7 @@
           const result = await this.send({ action: 'record', ...me, records: settle });
           if (this.current(me, generation)) this.checker.scheduleFollowUp(result?.nextFollowUp);
         } catch (e) {
-          this.error = e.message;
+          this.error = (e as Error).message;
         }
       }
       if (this.queue.size) this.pump().catch(() => {});
@@ -1571,7 +1839,7 @@
       const controller = (this.pumpController = new AbortController()),
         signal = controller.signal,
         generation = this.generation,
-        me = this.me;
+        me = this.me!;
       try {
         while (
           !signal.aborted &&
@@ -1600,7 +1868,7 @@
             const page = await this.checker.visitorPage(signal);
             if (!this.current(me, generation)) return;
             const listed = new Set((page?.items || []).map((i) => i.fullname)),
-              records = [];
+              records: RemovalRecord[] = [];
             for (const [id, e] of recent)
               if (listed.has(id) && !String(e.p.knownState || '').startsWith('removed-')) {
                 const rec = record(
@@ -1623,12 +1891,12 @@
             if (records.length) await this.send({ action: 'record', ...me, records }).catch(() => {});
             continue;
           }
-          const [id, e] = ready[0];
+          const [id, e] = ready[0]!;
           this.queue.delete(id);
           const result = await this.checker.checkItem(e.p, { signal });
           if (!this.current(me, generation)) return;
           if (result.denied) {
-            if (['busy'].includes(result.denied.reason)) {
+            if (['busy'].includes(result.denied.reason!)) {
               this.queue.set(id, e);
               await this.checker.delay(2000, signal);
               continue;
@@ -1636,7 +1904,7 @@
             if (result.denied.retryAt) this.pausedUntil = result.denied.retryAt;
             break;
           }
-          const rec = result.record;
+          const rec = result.record!;
           if (rec.state !== 'unknown') {
             this.known.set(id, { ...this.known.get(id), ...rec });
             for (const ref of e.hosts) {
@@ -1657,8 +1925,8 @@
         if (signal.aborted && this.queue.size) this.pump().catch(() => {});
       }
     }
-    paint(card, record) {
-      if (!R.checkEnabled(this.settings, 'removalShowCardStatus')) return;
+    paint(card: Element, record: KnownItem | null | undefined) {
+      if (!R.checkEnabled(this.settings as RTSettings, 'removalShowCardStatus')) return;
       const existing = [...card.querySelectorAll('[data-rt-own-removal]')].filter(
         (n) => n.closest('shreddit-post,shreddit-profile-comment,shreddit-comment') === card
       );
@@ -1668,7 +1936,7 @@
       }
       this.badged = true;
       // One red ban icon after the time, as in the Removed view; the wording and the check's age are in its tooltip.
-      let pill = existing.shift();
+      let pill = existing.shift() as HTMLElement | undefined;
       for (const n of existing) n.remove();
       if (!pill) {
         pill = this.doc.createElement('span');
@@ -1709,9 +1977,9 @@
         else if (meta) meta.append(pill);
       }
     }
-    noteOwnItem(item) {
+    noteOwnItem(item: { fullname: string; created: number }) {
       if (
-        R.checkEnabled(this.settings, 'removalFollowUps') &&
+        R.checkEnabled(this.settings as RTSettings, 'removalFollowUps') &&
         /^t1_[a-z0-9]{1,32}$/.test(item?.fullname || '') &&
         item.created > 0
       )
@@ -1723,13 +1991,13 @@
       this.watch(false);
       this.pumpController?.abort();
       this.checker.destroy();
-      globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.message);
+      globalThis.chrome?.runtime?.onMessage?.removeListener?.(this.message as RTMessageListener);
       this.clearBadges();
       this.known.clear();
       this.queue.clear();
     }
   }
-  const checkedAgo = (at, now) => R.checkedAgo(at, now);
+  const checkedAgo = (at: number, now?: number) => R.checkedAgo(at, now);
   globalThis.RTOwnRemoval = Object.freeze({ Monitor, Checker, checkedAgo, authorVerdict });
   if (window.top === window && globalThis.chrome?.runtime?.id && location.hostname !== 'old.reddit.com')
     globalThis.RTOwnRemovalInstance = new Monitor();

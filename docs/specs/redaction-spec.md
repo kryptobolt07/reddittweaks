@@ -1,8 +1,8 @@
 # Spec: bulk redaction of your own posts and comments
 
-Updated: 2026-12-07
+Updated: 2026-12-08
 
-Status: implemented 2026-11-14 from logic and synthetic tests only (`src/posts/redaction-model.ts`, `extension/redaction-ui.js`, bridge actions `redact-identity`, `redact-list`, `redact-item`). **Never run against a real account by the agent** (user instruction, 2026-11-13); the user tests it (§8). Follows the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
+Status: implemented 2026-11-14 from logic and synthetic tests only (`src/posts/redaction-model.ts`, `src/posts/redaction-ui.ts`, bridge actions `redact-identity`, `redact-list`, `redact-item`). **Never run against a real account by the agent** (user instruction, 2026-11-13); the user tests it (§8). Follows the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
 
 ## 1. The problem
 

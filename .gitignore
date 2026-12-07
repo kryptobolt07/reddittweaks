@@ -36,6 +36,9 @@ node_modules/
 /extension/profile-notice.js
 /extension/account-switcher.js
 /extension/unapproved-filter.js
+/extension/own-removal.js
+/extension/post-broker.js
+/extension/redaction-ui.js
 /extension/page-arrival.js
 /extension/page-scrollbar.js
 /extension/embed-player-main.js

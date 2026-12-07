@@ -1,5 +1,5 @@
 import '../posts/redaction-model';
-import '../../extension/redaction-ui.js';
+import '../posts/redaction-ui';
 import { bridgeRead } from '../posts/page-tool-request';
 
 let controller: InstanceType<NonNullable<typeof globalThis.RTRedaction>['Redaction']> | undefined;

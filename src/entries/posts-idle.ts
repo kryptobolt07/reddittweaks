@@ -14,7 +14,7 @@ import '../media/download-ui.js';
 import '../feeds/subreddit-archive-styles';
 import '../feeds/subreddit-archive.js';
 import '../posts/thread-restore.js';
-import '../../extension/own-removal.js';
+import '../posts/own-removal';
 import '../posts/viewed-history.js';
 import '../posts/recent-posts';
 import '../feeds/smooth-scroll';
