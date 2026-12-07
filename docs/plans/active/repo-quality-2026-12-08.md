@@ -1,7 +1,7 @@
 # Repo Quality — Code Health Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `2 / 6` items complete
+- **Progress:** `3 / 6` items complete
 - **Branch:** `chore/repo-quality-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/guides/development.md`
@@ -39,11 +39,12 @@ Address the structural and tooling weaknesses a senior outside contributor would
   - *Verify:* `npm run check && npm run test:quiet`
   - *Outcome:* All seven copies behaved identically (only input typing differed), so all were replaced by `src/core/adopt-css.ts`, the lenient signature (`doc` may be null; empty `cssText` removes the sheet). The IIFE caveat does not apply: esbuild bundles every `src/` module, so files wrapped in an internal IIFE can still import. Four importers of the old helper exports now import from core.
 
-- [ ] **Q02** Consolidate the four independent `serial` promise-queue implementations.
+- [x] **Q02** Consolidate the four independent `serial` promise-queue implementations.
   - *Context:* `src/accounts/account-broker.ts`, `src/posts/archive-memo.ts`, `src/posts/recent-searches.ts`, and `src/posts/removal-store.ts` each implement the same "chain onto a tail promise, suppress rejection on the tail" pattern with minor signature variations.
   - *Suggested approach:* Extract to `src/core/serial-queue.ts` with a generic `serial<T>(key, run)` and a `SerialQueue` class for the keyed variant. Update callers. Same IIFE caveat as Q01 applies.
   - *Files:* `src/core/serial-queue.ts` (new), the four source files above, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check && npm run test:quiet`
+  - *Outcome:* `src/core/serial-queue.ts` exports `createSerialQueue<K>()` (the `recent-searches` implementation moved verbatim); `account-broker` now delegates to it with one constant key. `removal-store` (returns `job.finally(cleanup)`, one microtask later, with an unsuppressed tail) and `archive-memo` (an unkeyed chain awaiting `load()` first) behave differently and keep their own code with a one-line comment. `account-broker.json` allows the changed `queue`/`serial`.
 
 ---
 

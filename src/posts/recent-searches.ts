@@ -1,4 +1,6 @@
 /* Recent searches for profile and subreddit search, kept per signed-in account. Callers save only on submit. */
+import { createSerialQueue } from '../core/serial-queue';
+
 interface RecentSearchEntry {
   q: string;
   at: number;
@@ -6,12 +8,14 @@ interface RecentSearchEntry {
 
 type RecentSearchScopes = Map<string, RecentSearchEntry[]>;
 
-declare var RTRecentSearches: Readonly<{
-  list(owner: unknown, scope: unknown): Promise<RecentSearchEntry[]>;
-  add(owner: unknown, scope: unknown, query: unknown): Promise<RecentSearchEntry[]>;
-  remove(owner: unknown, scope: unknown, query: unknown): Promise<RecentSearchEntry[]>;
-  clear(owner: unknown, scope?: unknown): Promise<RecentSearchEntry[]>;
-}>;
+declare global {
+  var RTRecentSearches: Readonly<{
+    list(owner: unknown, scope: unknown): Promise<RecentSearchEntry[]>;
+    add(owner: unknown, scope: unknown, query: unknown): Promise<RecentSearchEntry[]>;
+    remove(owner: unknown, scope: unknown, query: unknown): Promise<RecentSearchEntry[]>;
+    clear(owner: unknown, scope?: unknown): Promise<RecentSearchEntry[]>;
+  }>;
+}
 
 (() => {
   'use strict';
@@ -28,17 +32,8 @@ declare var RTRecentSearches: Readonly<{
     const q = typeof query === 'string' ? query.trim() : '';
     return q && q.length <= maxQuery ? q : '';
   };
-  const queues = new Map<string, Promise<unknown>>();
   // Writes for one account run in order, so two quick submits cannot overwrite each other.
-  function serial<T>(owner: string, task: () => T) {
-    const run = (queues.get(owner) || Promise.resolve()).then(task),
-      tail = run.catch(() => {});
-    queues.set(owner, tail);
-    tail.then(() => {
-      if (queues.get(owner) === tail) queues.delete(owner);
-    });
-    return run;
-  }
+  const serial = createSerialQueue();
   function clean(value: unknown): RecentSearchEntry[] {
     if (!Array.isArray(value)) return [];
     return (value as RecentSearchEntry[])

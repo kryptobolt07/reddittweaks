@@ -88,6 +88,7 @@ declare var RTArchiveMemo:
           entries.clear();
         }
       })());
+    // Not createSerialQueue: one unkeyed chain whose every task first awaits load(), and the tail keeps its rejection.
     // The async callback flattens run()'s promise at runtime; Awaited<> keeps the declared type honest.
     const serial = <T>(run: () => T): Promise<Awaited<T>> => {
       const task = tail

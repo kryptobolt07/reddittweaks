@@ -2,10 +2,18 @@
   "base": "2f82c46",
   "original": "src/accounts/account-broker.ts",
   "entry": "src/accounts/account-broker.ts",
-  "files": [
-    "src/accounts/account-broker/*.ts"
-  ],
-  "aliases": [
-    "env"
+  "files": ["src/accounts/account-broker/*.ts"],
+  "aliases": ["env"],
+  "allow": [
+    {
+      "name": "queue",
+      "kind": "variable",
+      "reason": "Q02: the promise queue moved to src/core/serial-queue.ts (createSerialQueue)"
+    },
+    {
+      "name": "serial",
+      "kind": "function",
+      "reason": "Q02: serial() now delegates to the shared serial queue under a fixed key"
+    }
   ]
 }

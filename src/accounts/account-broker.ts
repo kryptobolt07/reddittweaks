@@ -3,6 +3,7 @@
    choice this stores Reddit sessions on this device (recorded as an exception in AGENTS.md).
    Private (incognito) windows have their own cookie store: everything acts on the store of the tab or window that asked,
    and accounts first saved in a private window live in session storage only (gone when the browser closes). */
+import { createSerialQueue } from '../core/serial-queue';
 import { cookieStores, jarOf, scoped } from './account-broker/jar';
 import {
   ensureAddingTabs,
@@ -428,12 +429,8 @@ import {
     }
     throw Error('Unknown account action.');
   }
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = queue.then(work);
-    queue = next.catch(() => {});
-    return next;
-  };
+  const queue = createSerialQueue();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => queue('broker', work);
   const onMessage = (
     message: BrokerMessage | undefined,
     sender: BrokerSender,

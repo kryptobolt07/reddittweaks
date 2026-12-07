@@ -158,6 +158,7 @@ declare global {
   }: RemovalStoreOptions = {}): RemovalStoreApi {
     const locks = new Map<string, Promise<unknown>>(),
       cache = new Map<string, StoreValue>(); // cache: at most 4 accounts (one per signed-in profile in use)
+    // Not createSerialQueue: the caller gets job.finally(...), so cleanup runs before callers resume and the tail is job itself.
     const serial = <Result>(key: string, run: () => Result | Promise<Result>) => {
       const previous = locks.get(key) || Promise.resolve(),
         job = previous.catch(() => {}).then(run);
