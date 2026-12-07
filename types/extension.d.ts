@@ -648,7 +648,6 @@ declare var RTDownloadModel: {
   mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
 } | undefined;
 declare var RTRaffle: object | undefined;
-declare var RTUnapprovedFilter: object | undefined;
 declare var RTRedaction: {
   Redaction: new (options: {
     observe: boolean;
@@ -660,10 +659,181 @@ declare var RTPostModel: RTPostModel;
 declare var RTPublicBrowser: any;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
-declare var RTFeedFilters: {
-  inferType?(item: any): any;
-  svgIcon?(name: string, size?: number): SVGElement | null;
-} | undefined;
+interface RTFeedMenuContext {
+  row(label: string, icon?: Node | string | null): HTMLElement;
+  activate(el: HTMLElement, fn: (event: Event) => void): void;
+  glyph(name: string): Element | null;
+}
+interface RTFeedMenuOption {
+  label: string;
+  subtitle?: string;
+  icon?: Node | string | false | null;
+  checked?: boolean;
+  onSelect?: (event: Event) => void;
+  value?: string;
+  tail?: string;
+  slot?: boolean;
+}
+interface RTFeedPillChip {
+  id: string;
+  label: string;
+  icon?: string;
+  community?: string;
+}
+interface RTFeedPillOptions {
+  make: (tag: string, name?: string, text?: string) => HTMLElement;
+  glyph: (name: string) => Element | null;
+  onRemove: () => void;
+}
+interface RTFeedTypeOptionsOptions {
+  append: (el: HTMLElement) => void;
+  onToggle: (type: string) => void;
+  onClear: () => void;
+  iconSize?: number;
+  allIcon?: string | false;
+  outline?: boolean;
+}
+interface RTFeedFilterState {
+  date: { preset: string } | { from: string; to: string } | null;
+  types: string[];
+  subreddits: string[];
+  sort: string | null;
+}
+interface RTFeedPagerPacer {
+  page(): void;
+  sync(): void;
+  readonly left: number;
+  destroy(): void;
+}
+
+interface RTFeedSheetRowOptions {
+  label: string;
+  subtitle?: string | Node;
+  icon?: Node | null;
+  avatar?: string | Node | null;
+  selected?: boolean;
+  chevron?: boolean;
+  href?: string;
+  onSelect?: ((event: Event) => unknown) | null;
+  keepOpen?: boolean;
+  toggle?: boolean;
+  role?: string;
+  confirm?: boolean;
+  busy?: string;
+  action?: { label: string; icon?: Node | null; onSelect: (event: Event) => unknown; confirm?: boolean; busy?: string };
+}
+interface RTFeedSheetUi {
+  row(options: RTFeedSheetRowOptions): HTMLElement;
+  title(text: string): void;
+  divider(): void;
+  push(page: RTFeedSheetPage): void;
+  pop(): void;
+  refresh(focus?: string): void;
+  close(): void;
+  lend(node: Node, restore: () => void): void;
+  panel(
+    content: Node | ((wrap: HTMLElement, ui: RTFeedSheetUi) => void) | null,
+    options?: { onLeave?: (() => void) | null; flush?: boolean; fill?: boolean }
+  ): HTMLElement;
+}
+interface RTFeedSheetPage {
+  title: string;
+  build(body: HTMLElement, ui: RTFeedSheetUi): unknown;
+}
+interface RTFeedSheetHandle {
+  close(): void;
+  refresh(focus?: string): void;
+  root: HTMLElement;
+}
+declare var RTFeedSheet:
+  | {
+      open(options: {
+        title: string;
+        build: RTFeedSheetPage['build'];
+        returnFocus?: HTMLElement | null;
+        onClose?: (() => void) | null;
+        modal?: boolean;
+        className?: string;
+      }): RTFeedSheetHandle;
+      close(): void;
+      postTypeRows(
+        ui: RTFeedSheetUi,
+        options: { selected: string[]; onClear: () => void; onToggle: (type: string) => void }
+      ): void;
+      isOpen(): boolean;
+    }
+  | undefined;
+
+declare var RTFeedFilters:
+  | {
+      readonly typeLabels: Readonly<Record<string, string>>;
+      readonly typeIcons: Readonly<Record<string, string>>;
+      readonly typeSections: readonly { label: string; types: readonly string[] }[];
+      parse(search: string): RTFeedFilterState;
+      dateRange(state: Pick<RTFeedFilterState, 'date'>, now?: number): { after: number; before: number | null } | null;
+      inferType(item: Element | Partial<RTNormalizedPost>): string;
+      svgIcon(name: string, size?: number): SVGElement | null;
+      createPagerPacer(options: {
+        scope: () => Element | null;
+        active: () => boolean;
+        win?: Window;
+        budget?: number;
+        gapMs?: number;
+        attr?: string;
+        near?: number;
+        idleRefills?: number;
+        idleMs?: number;
+      }): RTFeedPagerPacer;
+      fitRail(container: Element | null | undefined, options?: { badgeFor?: Element | null }): void;
+      releaseRail(container: Element | null | undefined): void;
+      appliedRow(ui: RTFeedSheetUi, container: Element | null | undefined): HTMLElement | null;
+      pill(chip: RTFeedPillChip, options: RTFeedPillOptions): HTMLElement;
+      menuOption(ctx: RTFeedMenuContext, options: RTFeedMenuOption): HTMLElement;
+      plainContext(glyph: (name: string) => Element | null, options?: { role?: string }): RTFeedMenuContext;
+      sectionLabel(text: string): HTMLElement;
+      typeOptions(
+        ctx: RTFeedMenuContext,
+        options: RTFeedTypeOptionsOptions
+      ): {
+        all: HTMLElement;
+        rows: Map<string, HTMLElement>;
+        elements: HTMLElement[];
+        sync(selected: readonly string[]): void;
+      };
+      submenuHeader(label: string, onBack: () => void): { head: HTMLElement; back: HTMLButtonElement };
+      communityIcon(name: string, size?: number, placeholder?: string): HTMLElement;
+      pastFeedStart(start: Element | null | undefined): boolean;
+      toFeedStart(start: Element | null | undefined): boolean;
+      keepFeedStart(start: Element | null | undefined, change: () => unknown): unknown;
+    }
+  | undefined;
+
+// Content-script globals that the live feed filters read.
+declare var RTPageArrival: { note(force?: boolean): void; leaving(again?: () => void): boolean } | undefined;
+declare var RTPostDiscovery:
+  | { archiveCard?(item: RTNormalizedPost, options?: { viewType?: string; thread?: boolean }): HTMLElement | null }
+  | undefined;
+interface RTUnapprovedState {
+  subreddit?: string;
+  available?: boolean;
+  active?: boolean;
+  source?: string | null;
+  reason?: string;
+}
+declare var RTUnapprovedFilter:
+  | {
+      useMenu?(on?: boolean): void;
+      setActive(on: boolean): Promise<boolean>;
+      active(): boolean;
+      availability(subreddit: string): Promise<RTUnapprovedState>;
+      onChange(fn: (state: RTUnapprovedState) => void): () => void;
+    }
+  | undefined;
+declare var RTLiveSubredditFilters: object | undefined;
+declare var RTLiveSubredditFiltersDebug: object | undefined;
+interface DocumentEventMap {
+  'rt-leaving-page': CustomEvent<{ href?: string }>;
+}
 
 // --- Minimal Node Builtin Ambient Declarations (for scripts/*.mjs) ---
 

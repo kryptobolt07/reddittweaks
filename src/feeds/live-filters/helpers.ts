@@ -1,7 +1,9 @@
 export const hidden = 'data-rt-community-filtered';
+import type { FlairMap, FlairPaint, SortChoice, Timer } from './types';
 import { fold, scopePath } from '../feed-routes';
 import { flairName } from '../feed-url-filters';
 import { env } from './env';
+import type { FeedScope } from '../feed-routes';
 export const releasedAttr = 'data-rt-community-released';
 export const paused = 'data-rt-community-paused';
 export const restoring = 'data-rt-community-restoring';
@@ -11,7 +13,11 @@ export const feedCards = 'shreddit-post,shreddit-ad-post';
 export const feedUnits = feedCards + ',article';
 export const feedBatches = 'faceplate-batch,faceplate-partial';
 export const feedPagerSelector = 'faceplate-partial[slot="load-after"]';
-export function* scopedElements(scope, selector, roots) {
+export function* scopedElements(
+  scope: ParentNode,
+  selector: string,
+  roots?: Iterable<Element> | null
+): Generator<Element> {
   if (!roots) {
     yield* scope.querySelectorAll(selector);
     return;
@@ -66,12 +72,12 @@ export const menuLabel = 'Sort & filter';
 export const subParam = 'rt_sub',
   hideParam = 'rt_hide';
 export const nativeView = 'shreddit-sort-dropdown[sort-event="layout-view-change"]';
-export const viewLabels = { cardView: 'Card', compactView: 'Compact' };
+export const viewLabels: Record<string, string> = { cardView: 'Card', compactView: 'Compact' };
 // Signed out, Reddit serves its popular feed at / (reload-url /svc/shreddit/feeds/popular-feed).
 export const signedOut = () => Boolean(document.querySelector('#login-button,#open-app-header-cta'));
-export const shown = (node) =>
+export const shown = (node: Element | null | undefined) =>
   node?.isConnected && (typeof node.checkVisibility !== 'function' || node.checkVisibility());
-export const subList = (value) =>
+export const subList = (value: string | null | undefined) =>
   [
     ...new Set(
       String(value || '')
@@ -89,11 +95,15 @@ export const parkLimit = 15,
   maxReleasedCommunities = 200;
 export const revealNow = 40,
   revealPerFrame = 16;
-export const nextFrame = (fn) =>
-  globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn, 16);
-export const cancelFrame = (id) =>
-  globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id);
-export const feedSortIcons = {
+export const nextFrame = (fn: () => void): Timer =>
+  (globalThis.requestAnimationFrame as typeof requestAnimationFrame | undefined)
+    ? requestAnimationFrame(fn)
+    : setTimeout(fn, 16);
+export const cancelFrame = (id: Timer) =>
+  (globalThis.cancelAnimationFrame as typeof cancelAnimationFrame | undefined)
+    ? cancelAnimationFrame(id as number)
+    : clearTimeout(id);
+export const feedSortIcons: Record<string, string> = {
   best: 'best',
   hot: 'hot',
   new: 'new',
@@ -102,15 +112,15 @@ export const feedSortIcons = {
   controversial: 'sort'
 };
 // Reddit shows the selected sort with the filled variant of its icon.
-export const sortGlyph = (choice, size) =>
+export const sortGlyph = (choice: Pick<SortChoice, 'selected' | 'icon'>, size: number) =>
   (choice.selected && env.filters.svgIcon(choice.icon + '-fill', size)) ||
-  env.filters.svgIcon(choice.icon, size);
+  env.filters.svgIcon(choice.icon, size)!;
 export const nativeSearchSort =
   'search-sort-dropdown-menu:not([hidden]),shreddit-sort-dropdown:not([hidden]),filter-drawer[id*="sort"]:not([hidden]),[data-testid="search-sort"]';
 export const nativeSearchTime =
   'search-time-dropdown-menu:not([hidden]),shreddit-time-dropdown:not([hidden]),filter-drawer[id*="time"]:not([hidden]),[data-testid="search-time"]';
 
-export const postId = (path) =>
+export const postId = (path: string) =>
   /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/([a-z0-9]{1,10})(?:\/|$)/i.exec(path)?.[1].toLowerCase();
 export const historyEntry = () => window.navigation?.currentEntry?.key || location.href;
 
@@ -147,8 +157,10 @@ export const isArchiveActive = () =>
     archiveRootAttrs.some((attr) => document.documentElement?.hasAttribute(attr)) ||
       document.querySelector(archiveSelectors)
   );
-export const isArchiveNode = (node) =>
-  node?.nodeType === 1 && (node.matches(archiveSelectors) || Boolean(node.querySelector?.(archiveSelectors)));
+export const isArchiveNode = (node: Node | null | undefined) =>
+  node?.nodeType === 1 &&
+  ((node as Element).matches(archiveSelectors) ||
+    Boolean((node as Element).querySelector?.(archiveSelectors)));
 
 export const flairTones = ['text-global-white', 'text-global-black', 'text-secondary'];
 export const flairImages = new Set([
@@ -157,26 +169,26 @@ export const flairImages = new Set([
   'i.redd.it',
   'preview.redd.it'
 ]);
-export function flairImage(value) {
+export function flairImage(value: string | null | undefined) {
   try {
-    const url = new URL(value, location.href);
+    const url = new URL(value!, location.href);
     if (url.protocol === 'https:' && flairImages.has(url.hostname) && !url.username && !url.password)
       return url.href;
   } catch {}
   return '';
 }
 
-export function flairPaint(content) {
+export function flairPaint(content: Element | null | undefined): FlairPaint | null {
   if (!content) return null;
-  const pill = content.matches('.flair-content') ? content.parentElement : content;
-  const parts = [];
-  const read = (node) => {
+  const pill = (content.matches('.flair-content') ? content.parentElement : content) as HTMLElement;
+  const parts: FlairPaint['parts'] = [];
+  const read = (node: Node): void => {
     if (parts.length >= 16) return;
     if (node.nodeType === Node.TEXT_NODE && node.textContent) parts.push(node.textContent.slice(0, 100));
     else if (node.nodeName === 'IMG') {
-      const image = flairImage(node.getAttribute('src'));
-      if (image) parts.push({ image, alt: (node.getAttribute('alt') || '').slice(0, 100) });
-    } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches('script,style,template'))
+      const image = flairImage((node as Element).getAttribute('src'));
+      if (image) parts.push({ image, alt: ((node as Element).getAttribute('alt') || '').slice(0, 100) });
+    } else if (node.nodeType === Node.ELEMENT_NODE && !(node as Element).matches('script,style,template'))
       for (const child of node.childNodes) read(child);
   };
   read(content);
@@ -188,7 +200,7 @@ export function flairPaint(content) {
     : null;
 }
 
-export function flairPill(label, paint) {
+export function flairPill(label: string, paint: FlairPaint) {
   const pill = make(
     'span',
     'rt-community-flair-pill bg-tone-4 inline-block max-w-full text-12 font-normal box-border px-[6px] rounded-5 leading-4'
@@ -213,12 +225,12 @@ export function flairPill(label, paint) {
     image.alt = String(part.alt || '').slice(0, 100);
     content.append(image);
   }
-  if (!content.textContent.trim() && !content.childElementCount) content.textContent = label;
+  if (!content.textContent!.trim() && !content.childElementCount) content.textContent = label;
   pill.append(content);
   return pill;
 }
 
-export function navigate(url) {
+export function navigate(url: URL): void {
   const link = document.createElement('a');
   link.href = url.href;
   link.hidden = true;
@@ -230,15 +242,22 @@ export function navigate(url) {
   }
 }
 
-export function make(tag: string, name?: string, text?: string): any {
+export function make<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  name?: string,
+  text?: string
+): HTMLElementTagNameMap[K];
+export function make(tag: string, name?: string, text?: string): HTMLElement;
+export function make(tag: string, name?: string, text?: string): HTMLElement {
   const node = document.createElement(tag);
   if (name) node.className = name;
   if (text) node.textContent = text;
   return node;
 }
 
-export function scopedField(event, scope) {
-  const path = event.composedPath();
+export function scopedField(event: Event, scope: FeedScope): HTMLInputElement | HTMLTextAreaElement | null {
+  // The composed path holds elements, plus the document and window, which lack matches().
+  const path = event.composedPath() as Element[];
   const input = path[0];
   const host = path.find((node) => node.matches?.('reddit-search-large,reddit-search-small'));
   const field = path.find((node) => node.matches?.('faceplate-search-input[name="q"]'));
@@ -253,7 +272,11 @@ export function scopedField(event, scope) {
   )
     return null;
   try {
-    const value = JSON.parse(host.getAttribute('scope'));
+    const value = JSON.parse(host.getAttribute('scope')!) as {
+      path?: string;
+      type?: string;
+      name?: string;
+    } | null;
     const pathMatches = fold(value?.path).replace(/\/$/, '') === fold(scopePath(scope)).replace(/\/$/, '');
     if (
       pathMatches &&
@@ -261,24 +284,25 @@ export function scopedField(event, scope) {
         ? value?.type === 'custom_feed'
         : value?.type === 'community' && fold(value.name) === fold(scope.name))
     )
-      return input;
+      return input as HTMLInputElement | HTMLTextAreaElement;
   } catch {}
   return null;
 }
 
-export function loadFlairs() {
+type StoredFlairs = Array<[string, Array<[string, FlairPaint | null] | string>]>;
+export function loadFlairs(): FlairMap {
   try {
-    const values = JSON.parse(sessionStorage.getItem(flairKey) || '[]');
+    const values = JSON.parse(sessionStorage.getItem(flairKey) || '[]') as StoredFlairs;
     return new Map(
       values
         .filter((entry) => Array.isArray(entry) && Array.isArray(entry[1]))
         .slice(-8)
-        .map(([name, entries]) => [
+        .map(([name, entries]): [string, Map<string, FlairPaint | null>] => [
           name,
           new Map(
             entries
               .slice(0, 40)
-              .map((entry) => (Array.isArray(entry) ? entry : [entry, null]))
+              .map((entry): [string, FlairPaint | null] => (Array.isArray(entry) ? entry : [entry, null]))
               .filter(([label]) => typeof label === 'string' && flairName(label))
           )
         ])
