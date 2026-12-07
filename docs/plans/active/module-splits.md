@@ -1,9 +1,9 @@
 # Cohesive Module Splits (post-migration)
 
 - **Status:** `in-progress`
-- **Progress:** `11 / 17` items complete
+- **Progress:** `13 / 17` items complete
 - **Branch:** `codex/complete-typescript-migration`
-- **Last Updated:** `2026-12-07`
+- **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/plans/archive/repo-overhaul-and-agent-workflow-plan.md` (O22)
 
 ---
@@ -55,9 +55,10 @@ state), and left alone when it is one cohesive unit.
 - [x] **M05** Split `src/accounts/account-switcher.ts` (1,133 lines) into controller and panel modules.
   - *Files:* `src/accounts/account-switcher.ts`, `src/accounts/account-switcher/*.ts`, `scripts/split-equivalence/account-switcher.json`, `tsconfig.strict.json`.
   - *Verify:* split-equivalence config, account-switcher/account-state suites, strict typecheck.
-- [ ] **M06** Review `src/posts/unapproved-filter.ts` (1,019 lines); split only if a concern boundary is clear.
+- [x] **M06** Review `src/posts/unapproved-filter.ts` (1,019 lines); split only if a concern boundary is clear.
   - *Files:* `src/posts/unapproved-filter.ts`, optional `src/posts/unapproved-filter/*.ts`, `scripts/split-equivalence/unapproved-filter.json`.
   - *Verify:* decision recorded in this item; if split, split-equivalence config and moderation suites.
+  - *Decision:* split. Routing, list loading and the approval view are separate concerns; 8 files, largest `controller.ts` (402 lines).
 - [x] **M07** Split `message-store` (4,191 lines; `Store`, `AccountProjection`, `LegacyV1Bridge`) into `src/chat/message-store/`.
   - *Verify:* split-equivalence config against the conversion commit, message-store/cache suites, strict typecheck.
 - [x] **M08** Split `unified-search` (5,220 lines; `UnifiedSearch`) into `src/chat/unified-search/`.
@@ -72,12 +73,18 @@ state), and left alone when it is one cohesive unit.
   - *Verify:* split-equivalence config, content-mute suites, strict typecheck.
 - [x] **M13** Split `unread-comments` (2,735 lines) into `src/posts/unread-comments/`.
   - *Verify:* split-equivalence config, unread/thread-visits suites, strict typecheck.
-- [ ] **M14** Split `own-removal` (1,736 lines) and `redaction-ui` (1,577 lines) where their concerns separate.
+- [x] **M14** Split `own-removal` (1,736 lines) and `redaction-ui` (1,577 lines) where their concerns separate.
+  - *Files:* `src/posts/own-removal.ts`, `src/posts/own-removal/*.ts`, `src/posts/redaction-ui.ts`, `src/posts/redaction/*.ts`, `scripts/split-equivalence/own-removal.json`, `scripts/split-equivalence/redaction-ui.json`.
   - *Verify:* split-equivalence configs, removal/redaction suites, strict typecheck.
+  - *Result:* `own-removal` → 7 files, largest `checker.ts` (985 lines); `redaction-ui` → 7 files, largest `redaction-ui.ts` (530 lines).
 - [x] **M15** Split `feed-filters` (1,575 lines) where its concerns separate.
   - *Verify:* split-equivalence config, feed-filter suites, strict typecheck.
 - [ ] **M16** Review the 1,000–1,500 line scripts (`search-core`, `post-broker`, `date-picker`, `removal-store`, `embed-player`, `popup-mutes`); split only on a clear concern boundary and record each decision here.
   - *Verify:* decision recorded per file; split-equivalence configs for any split.
+  - *Decision — `post-broker`:* keep. One archive request broker: authorization, pacing, backoff, the shared budget and the request queue are a single invariant, and every action handler is a thin adapter over that state.
+  - *Decision — `removal-store`:* keep. One account-scoped store facade: sharded item writes, the dirty/rewrite bookkeeping, migration and retention limits are one persistence invariant.
+  - *Decision — `embed-player`:* keep. One player state machine (hosts, poster, controls and fullscreen state move together).
+  - *Decision — `popup-mutes`:* keep. One mute-rules settings screen; its "Thread Visit History" heading is stale wording, not a second concern.
 - [ ] **M17** Integration verification for all splits.
   - *Files:* `docs/FEATURE-MAP.md`, `docs/plans/active/strict-typescript-migration.md`, `.gitignore`, `biome.json`.
   - *Verify:* `npm run check`, `npm run typecheck`, `npm run build:check`, `npm run test:quiet`, `npm run package`, `npm run verify:package`.

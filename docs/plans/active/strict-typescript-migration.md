@@ -1,9 +1,9 @@
 # Strict TypeScript Source Migration
 
 - **Status:** `in-progress`
-- **Progress:** `11 / 13` items complete
+- **Progress:** `12 / 13` items complete
 - **Branch:** `codex/complete-typescript-migration`
-- **Last Updated:** `2026-12-07`
+- **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/FEATURE-MAP.md`
 
 ## Goal
@@ -52,7 +52,7 @@ Update the checklist and progress count with each completed item. Archive this p
 - [x] **TS05c3** Move the accounts and popup inputs out of `extension/`.
   - *Files:* `account-broker.js`, `popup-accounts.js`, `popup-mutes.js`, `popup.js`.
   - *Verify:* `check:types-only`, strict typecheck, popup/account/removal-popup suites.
-- [ ] **TS05d** Move feeds, posts, archives and removal inputs out of `extension/`.
+- [x] **TS05d** Move feeds, posts, archives and removal inputs out of `extension/`.
   - *Files:* `archive-query.js`, `archive-view.js`, `comment-ergonomics-model.js`, `comment-ergonomics.js`, `community-icons.js`, `content-mute.js`, `feed-filters.js`, `feed-sheet.js`, `list-filters.js`, `markdown-lite.js`, `own-removal.js`, `post-broker.js`, `post-menu-dom.js`, `profile-search.js`, `public-browser.js`, `raffle-model.js`, `raffler-broker.js`, `redaction-model.js`, `redaction-ui.js`, `removal-broker.js`, `removal-model.js`, `removal-store.js`, `smooth-scroll.js`, `text-select.js`, `unread-comments.js`. `profile-search.js` is a one-line no-op: delete it once no manifest or entry loads it.
   - *Verify:* `check:types-only`, strict typecheck, feed/archive/removal/raffle suites.
 - [x] **TS05e** Move the worker, store, media and search remainder out of `extension/`.
