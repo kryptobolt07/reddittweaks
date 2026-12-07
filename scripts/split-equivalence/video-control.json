@@ -7,5 +7,17 @@
   ],
   "aliases": [
     "env"
+  ],
+  "allow": [
+    {
+      "kind": "member",
+      "name": "Videos.originGranted",
+      "reason": "f6ad887 handles a missing optional embed host helper."
+    },
+    {
+      "kind": "member",
+      "name": "Videos.readyPostMedia",
+      "reason": "f6ad887 represents a skipped post lookup as undefined so the remaining lookup handles a DOM element or absence."
+    }
   ]
 }

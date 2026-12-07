@@ -13,6 +13,31 @@
       "kind": "function",
       "name": "unavailableAvatar",
       "reason": "Post-split cleanup: unavailableAvatarUrl takes no parameters, so the ignored (state, notice) arguments were dropped; the URL is unchanged."
+    },
+    {
+      "kind": "member",
+      "name": "Discovery.scheduleRecovery",
+      "reason": "f6ad887 preserves the native row when recovering a virtualized activity entry."
+    },
+    {
+      "kind": "member",
+      "name": "Discovery.renderFlairPill",
+      "reason": "f6ad887 uses empty alt text for normalized flair emoji, which have no alt-text field."
+    },
+    {
+      "kind": "member",
+      "name": "Discovery.renderSubredditArchivePost",
+      "reason": "f6ad887 renders the normalized crosspost comment count and oEmbed provider."
+    },
+    {
+      "kind": "member",
+      "name": "Discovery.archiveActionRow",
+      "reason": "f6ad887 drops a call to the nonexistent RTDownloadUI.sync method."
+    },
+    {
+      "kind": "member",
+      "name": "Discovery.repairReplyInfo",
+      "reason": "f6ad887 guards a missing parent when a recovered reply has no link ID."
     }
   ]
 }

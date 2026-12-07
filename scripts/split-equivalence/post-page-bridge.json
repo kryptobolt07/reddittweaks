@@ -8,5 +8,17 @@
   "aliases": [
     "env"
   ],
-  "statementsInEntry": false
+  "statementsInEntry": false,
+  "allow": [
+    {
+      "kind": "function",
+      "name": "userAvatar",
+      "reason": "f6ad887 removes an unused catch binding without changing error handling."
+    },
+    {
+      "kind": "function",
+      "name": "raffleUser",
+      "reason": "f6ad887 handles requests that have no abort signal."
+    }
+  ]
 }
