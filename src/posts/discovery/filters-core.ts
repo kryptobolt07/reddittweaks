@@ -108,7 +108,7 @@ export const filtersCoreMethods = {
     if (!f || this.context?.kind !== 'profile' || this.rtSearch === location.search) return;
     this.rtSearch = location.search;
     const next = this.readFilters();
-    if (!f.equal(next, this.rtFilters || f.empty()))
+    if (!f.equal(next!, this.rtFilters || f.empty()))
       this.setFilters(next as FeedFilterState, { write: false });
   },
 

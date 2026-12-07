@@ -15,7 +15,22 @@ type ChipRemover = Pick<RTFeedFilterChip, 'remove'>;
 type E = Element;
 type H = HTMLElement;
 
-export const headerFiltersMethods = {
+interface HeaderFiltersMethods {
+  relabelTrigger(this: Discovery, dropdown?: HTMLElement | null): void;
+  placeFilterChips(this: Discovery): void;
+  renderFilterChips(this: Discovery): void;
+  headerFilterChips(this: Discovery): HeaderChip[];
+  syncHeaderFilters(this: Discovery): void;
+  fitHeaderChips(this: Discovery): void;
+  removeHeaderChip(this: Discovery, chip: ChipRemover, shown: FeedFilterState): void;
+  headerPillsCrowd(this: Discovery, items: HeaderChip[], host: HTMLElement | null): boolean;
+  toggleHeaderFilterCard(this: Discovery, anchor: HTMLElement, all: HeaderChip[]): void;
+  openHeaderFilterCard(this: Discovery, anchor: HTMLElement, all: HeaderChip[]): void;
+  closeHeaderFilterCard(this: Discovery, focus?: boolean): void;
+  clearHeaderFilters(this: Discovery, options?: { keepRow?: boolean; keepElements?: boolean }): void;
+}
+
+export const headerFiltersMethods: HeaderFiltersMethods = {
   // Pills sit on the Sort & filter row, right of the button (like the chat search filter rail).
   // The button can be wrapped in a narrow box (Comments tab), so climb to the full-width row first.
   relabelTrigger(this: Discovery, dropdown: HTMLElement | null = this.activityDropdown) {

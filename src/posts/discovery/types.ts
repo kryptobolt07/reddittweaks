@@ -229,7 +229,7 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-// TEMP(o22t): placeholder shapes until the owning method group types them. Replace each with real members.
+// Shared controller types.
 export type ArchiveRead = (parameters: RequestParameters) => Promise<ReadResponse>;
 export type DatePickerHost = RCSDatePickerInstance;
 // The time found inside a comment card, kept so the search inside it runs once.
@@ -401,14 +401,42 @@ export interface OwnHeader {
   onNativeRemove?: () => void;
 }
 export type PagerPacer = RTPagerPacer;
+// Snapshot of one view's own fields, parked alongside its detached feed while the reader navigates away.
 export interface ParkedViewState {
-  [key: string]: any;
+  parkedAt?: number;
+  scrollY?: number;
+  scrollAnchor?: FeedViewport | null;
+  handoffScrollY?: number;
+  handoffAnchor?: FeedViewport | null;
+  context?: Context | null;
+  host?: HTMLElement | null;
+  feed?: FeedNode | null;
+  archiveOnly?: boolean;
+  blockedProfile?: boolean;
+  archiveNotice?: HTMLElement | null;
+  archiveShell?: HTMLElement | null;
+  archiveMain?: HTMLElement | null;
+  archiveEmpty?: HTMLElement;
+  rtSearch?: string | null;
+  sourcePending?: Set<string>;
+  sourceRetries?: Map<string, SourceRetry>;
+  listState?: ListState | null;
+  loaded?: boolean;
+  archiveLoaded?: boolean;
+  nodes?: Map<string, CardNode>;
+  verifyQueue?: DiscoveryPost[];
+  verifyQueued?: Set<string>;
+  verifyInFlight?: DiscoveryPost[] | null;
+  controllers?: Set<AbortController>;
 }
 export type ParsedQuery = RCSParsedQuery;
 // Reddit's current verdict on an item, as the render-card reply gave it.
 export type PostStatus = 'available' | 'deleted' | 'removed';
 export interface ProfileArrival {
-  [key: string]: any;
+  href: string;
+  show: Timer | 0;
+  retry: Timer | 0;
+  loader: HTMLElement | null;
 }
 export interface ProfileBatch {
   generation: number;
@@ -417,7 +445,10 @@ export interface ProfileBatch {
   enriching: boolean;
 }
 export interface ProfileClickScroll {
-  [key: string]: any;
+  key: string;
+  y: number;
+  anchor: FeedViewport | null;
+  at: number;
 }
 export interface ProfileHandoff {
   key: string;
@@ -450,9 +481,7 @@ export interface ReplyContext {
   linkId: string;
 }
 export type ReplyPatch = ChildNode[];
-export interface RouteEvent {
-  [key: string]: any;
-}
+export type RouteEvent = Partial<RTRouteDetail> & { type?: string };
 export interface SearchSplit {
   server: RCSParsedQuery;
   residual: boolean;
@@ -526,7 +555,9 @@ export interface ViewedHistoryResponse {
 
 export type ViewedHistoryRequest = (message: ViewedHistoryMessage) => Promise<ViewedHistoryResponse>;
 export interface WorkerSettingsMessage {
-  [key: string]: any;
+  scope?: string;
+  action?: string;
+  settings?: Partial<RTSettings> | null;
 }
 export type FeedPredicate = (item: RTFeedFilterItem) => boolean;
 

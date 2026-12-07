@@ -1,6 +1,13 @@
 // Removed-list, removal-check and search-view types (type-only: no runtime code).
 
-import type { DiscoveryPost, ParkedViewState, ReadResponse, RedditRead, RemovalProofReply } from './types';
+import type {
+  DiscoveryPost,
+  FeedNode,
+  ParkedViewState,
+  ReadResponse,
+  RedditRead,
+  RemovalProofReply
+} from './types';
 
 // One verdict of RTRemovalModel.classify (extension/removal-model.js).
 export interface RemovalVerdict {
@@ -276,7 +283,7 @@ export interface RemovedListState {
   fullWalk?: boolean;
   walkPaused?: WalkPause | null;
   pausedReads?: number;
-  rechecks?: RecheckState;
+  rechecks?: RecheckState | null;
 }
 
 export interface TabPages {
@@ -295,7 +302,7 @@ export interface SelectedTabState {
 
 export interface SearchPark {
   state: ParkedViewState;
-  feed: HTMLElement | null;
+  feed: FeedNode | null;
 }
 
 export interface BlockedProbeInFlight {

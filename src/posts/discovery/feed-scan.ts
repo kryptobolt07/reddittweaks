@@ -331,7 +331,7 @@ export const feedScanMethods = {
               notFound.before(state.archiveShell!);
               notFound.setAttribute('data-rt-archive-notice', 'true');
               if (loaded) this.clearProfileHandoff();
-              else this.showProfileHandoff(state.archiveMain);
+              else this.showProfileHandoff(state.archiveMain!);
               this.adopt(...parked);
               if (this.profileReturnKey === context.key) {
                 this.profileReturnKey = null;

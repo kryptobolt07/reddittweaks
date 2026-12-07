@@ -54,7 +54,7 @@ declare var RCSCore:
         supported?: readonly string[]
       ): { server: RCSParsedQuery; residual: boolean };
       toRedditQuery(parsed: RCSParsedQuery | string | null): string;
-      searchTips(options?: { fields?: readonly string[] }): { tips: RCSSearchTip[] } | null;
+      searchTips(options?: { fields?: readonly string[] }): { tips: RCSSearchTip[]; note: string } | null;
     }
   | undefined;
 
@@ -598,10 +598,3 @@ declare var RTMarkdown:
       renderComment(text: string, html?: string, media?: RTMediaItem[], options?: object): Node | null;
     }>
   | undefined;
-
-interface Window {
-  navigation?: {
-    entries(): { url?: string }[];
-    currentEntry?: { index: number } | null;
-  };
-}

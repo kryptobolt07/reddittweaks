@@ -211,7 +211,7 @@ export class Discovery {
   declare searchInlineGap: number | undefined;
   declare runtimeId: string | undefined;
   declare navigationLease: string;
-  declare parked: Map<HTMLElement, ParkedViewState>;
+  declare parked: Map<FeedNode, ParkedViewState>;
   declare profileOwner: string;
   declare nativeRenderer: NativeRenderer | null;
   declare autoDiscover: boolean;
@@ -423,8 +423,8 @@ export class Discovery {
   declare searchInlineSheet: boolean;
 
   // Search view and the list tabs.
-  declare searchFeed: HTMLElement | null;
-  declare searchHidden: RTWeakElementMap<Element, boolean>;
+  declare searchFeed: FeedNode | null;
+  declare searchHidden: RTWeakElementMap<HTMLElement, HTMLElement['hidden']>;
   declare searchParsed: ParsedQuery | null;
   declare searchReddit: SearchSplit | null;
   declare searchArchiveLocal: boolean;
@@ -432,10 +432,10 @@ export class Discovery {
   declare searchParkAt: string | undefined;
   declare searchResumeMenu: { key: string | undefined; height: string } | null;
   declare searchRestoringMenu: boolean;
-  declare sectionNative: HTMLElement | undefined;
+  declare sectionNative: HTMLElement | null | undefined;
   declare scopeSwitcher: HTMLElement | null;
   declare removedViewPill: HTMLElement | null;
-  declare leaveHidden: RTWeakElementMap<Element, boolean> | null;
+  declare leaveHidden: RTWeakElementMap<HTMLElement, HTMLElement['hidden']> | null;
   declare leaveRestoreTimer: Timer | null;
   declare leaveRestoreMs: number | undefined;
   declare parkingVisible: boolean;

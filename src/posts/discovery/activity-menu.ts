@@ -4,7 +4,7 @@ import { FEED_TRIGGER } from './constants';
 import { button, make } from './dom-helpers';
 import { glyph, nativeMenuIcons, redditIcon } from './icons';
 import { listLabel, pageRoute } from './route-identity';
-import type { MenuRow, NativeMenuGroup, SubmenuRow } from './types';
+import type { MenuRow, NativeMenuGroup, ProfileRoute, SubmenuRow } from './types';
 
 type E = Element;
 type H = HTMLElement;
@@ -388,7 +388,7 @@ export const activityMenuMethods = {
             const route = pageRoute();
             if (route)
               this.navigateProfileSearch(
-                { ...route, list: value || undefined },
+                { ...route, list: value || undefined } as ProfileRoute,
                 route.q || '',
                 Boolean(value)
               );

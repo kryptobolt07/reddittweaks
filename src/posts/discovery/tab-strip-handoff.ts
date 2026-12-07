@@ -1,17 +1,24 @@
 import type { Discovery } from './controller';
+import type { DiscoveryRoute, FeedViewport, ProfileHandoff, ProfileRoute, Timer } from './types';
 import { profileHandoffMs, publishedProfileCard } from './constants';
 import { make, pageMain } from './dom-helpers';
 import { selectProfileTab } from './profile-tabs';
 import { pageRoute } from './route-identity';
 
+type H = HTMLElement;
+
+interface StripList extends HTMLElement {
+  rtStrip?: boolean;
+}
+
 export const tabStripHandoffMethods = {
   // Between your own tabs Reddit changes the address first and keeps the old tab on screen until the new one has
   // arrived (docs/interaction-lifecycle-contract.md, F1). Leaving early hid or emptied what was still on screen:
   // History drew itself into Overview's page, and Back to Overview then found its feed hidden and its cards gone.
-  holdsOutgoingTab(this: Discovery, context?) {
+  holdsOutgoingTab(this: Discovery, context: DiscoveryRoute | null) {
     const at = this.context,
       stop = () => {
-        clearTimeout(this.holdTimer);
+        clearTimeout(this.holdTimer!);
         this.holdTimer = null;
         this.holdKey = '';
         return false;
@@ -42,7 +49,7 @@ export const tabStripHandoffMethods = {
     }
     const remaining = (this.outgoingHoldMs ?? 6000) - (now - this.holdSince);
     if (remaining <= 0) {
-      clearTimeout(this.holdTimer);
+      clearTimeout(this.holdTimer!);
       this.holdTimer = null;
       return false;
     }
@@ -57,7 +64,7 @@ export const tabStripHandoffMethods = {
 
   // The same from a list Reddit draws itself (Saved, Upvoted…): its page is not the new tab's, so nothing is mounted on
   // it or hidden in it.
-  holdsListTab(this: Discovery, context?) {
+  holdsListTab(this: Discovery, context: DiscoveryRoute | null) {
     const at = this.listTab;
     if (
       !at?.feed ||
@@ -105,7 +112,7 @@ export const tabStripHandoffMethods = {
     // selected tab and nobody touches the strip.
     let frames = 0,
       touched = false;
-    const keep = (list?) => {
+    const keep = (list: StripList) => {
       if (touched || this.dead || this.stripGroup !== group || !list.isConnected || frames++ > 18) return;
       if (Math.abs(list.scrollLeft - left) > 1) {
         const was = list.scrollLeft;
@@ -125,20 +132,22 @@ export const tabStripHandoffMethods = {
     // Scrolled along, the new strip would first be drawn from its start: the tabs before the arrow showed for a frame.
     // It stays unseen until it is where the old one was, a few frames at most.
     const shown = () => {
-      clearTimeout(this.stripShowTimer);
+      clearTimeout(this.stripShowTimer!);
       group.removeAttribute('data-rt-strip-placing');
     };
     if (left > 0) {
       group.setAttribute('data-rt-strip-placing', '');
-      clearTimeout(this.stripShowTimer);
+      clearTimeout(this.stripShowTimer!);
       this.stripShowTimer = setTimeout(shown, 400);
     }
     const attach = () => {
       const list =
-        group.isConnected && this.stripGroup === group ? group.shadowRoot?.querySelector('.tablist') : null;
+        group.isConnected && this.stripGroup === group
+          ? group.shadowRoot?.querySelector<StripList>('.tablist')
+          : null;
       if (!list) return false;
-      if ((list as any).rtStrip) return true;
-      (list as any).rtStrip = true;
+      if (list.rtStrip) return true;
+      list.rtStrip = true;
       if (left > 0) {
         if (typeof list.scrollTo === 'function') list.scrollTo({ left, behavior: 'instant' });
         else list.scrollLeft = left;
@@ -210,22 +219,22 @@ export const tabStripHandoffMethods = {
     if (!this.isOwnList() || !list?.interrupted) return;
     list.interrupted = false;
     list.loading = false;
-    this.loadOwnList({ resume: this.context.list !== 'history' });
+    this.loadOwnList({ resume: this.context!.list !== 'history' });
   },
 
   // Reddit keeps the pages it takes out and puts them back on Back. Nothing of ours may stay hidden in one.
-  releaseStrayHidden(this: Discovery, context?) {
+  releaseStrayHidden(this: Discovery, context: DiscoveryRoute | null) {
     if (context?.kind === 'profile' && context.view === 'search') return;
     const main = pageMain(),
       held = new WeakSet(this.leaveHidden?.keys() || []);
-    for (const node of main?.querySelectorAll('[data-rt-search-hidden]') || [])
+    for (const node of main?.querySelectorAll<H>('[data-rt-search-hidden]') || [])
       if (!held.has(node) && !this.searchHidden?.has(node)) {
-        (node as any).hidden = false;
+        node.hidden = false;
         node.removeAttribute('data-rt-search-hidden');
       }
   },
 
-  outgoingProfileVisible(this: Discovery, context?) {
+  outgoingProfileVisible(this: Discovery, context: DiscoveryRoute | null) {
     if (
       this.context?.view === 'search' ||
       context?.view === 'search' ||
@@ -242,8 +251,8 @@ export const tabStripHandoffMethods = {
       if (!this.host?.isConnected || !this.feed?.isConnected) return false;
       const main = pageMain();
       if (main?.querySelector('shreddit-feed') !== this.feed) return false;
-      const empty = main.querySelector('#empty-feed-content');
-      if (empty && empty !== this.emptyFeed && !(empty as any).hidden) return false;
+      const empty = main.querySelector<H>('#empty-feed-content');
+      if (empty && empty !== this.emptyFeed && !empty.hidden) return false;
       // A discovery-only profile still has a visible outgoing feed. Hold
       // its published cards until Reddit supplies the next profile's view.
       return Boolean(this.feed.querySelector(publishedProfileCard));
@@ -252,23 +261,27 @@ export const tabStripHandoffMethods = {
     return Boolean(tabs && !tabs.closest('[data-rt-ui]') && this.presentedProfileVisible());
   },
 
-  rememberProfileHandoff(this: Discovery, context?, { blocked = false }: any = {}) {
+  rememberProfileHandoff(
+    this: Discovery,
+    context: DiscoveryRoute,
+    { blocked = false }: { blocked?: boolean } = {}
+  ) {
     if (
       this.profileHandoff ||
-      (!blocked && context.username.toLowerCase() === this.context.username.toLowerCase()) ||
-      (!this.feed.querySelector(publishedProfileCard) && !(blocked && this.archiveEmpty?.hidden === false))
+      (!blocked && context.username!.toLowerCase() === this.context!.username!.toLowerCase()) ||
+      (!this.feed!.querySelector(publishedProfileCard) && !(blocked && this.archiveEmpty?.hidden === false))
     )
       return;
-    const main = this.feed.closest('main'),
+    const main = this.feed!.closest<H>('main'),
       previousY = this.profileScrollY ?? scrollY;
     if (blocked) {
-      const activity = this.feed.closest('[data-rt-profile-activity]');
-      const fromTab = main.querySelector('.rt-profile-tabs [aria-current="page"]')?.id;
+      const activity = this.feed!.closest<H>('[data-rt-profile-activity]');
+      const fromTab = main!.querySelector('.rt-profile-tabs [aria-current="page"]')?.id;
       if (activity)
         this.profileHandoff = {
           key: context.key,
-          sourceKey: this.context.key,
-          main,
+          sourceKey: this.context!.key!,
+          main: main!,
           activity,
           fromTab,
           archiveParent: activity.parentNode,
@@ -280,17 +293,17 @@ export const tabStripHandoffMethods = {
     if (!rect?.width || !rect.height) return;
     this.profileHandoff = {
       key: context.key,
-      sourceKey: this.context.key,
-      main,
+      sourceKey: this.context!.key!,
+      main: main!,
       rect: { left: rect.left, width: rect.width, top: rect.top + scrollY - previousY },
       scrollY: previousY
     };
   },
 
-  showProfileHandoff(this: Discovery, main?) {
+  showProfileHandoff(this: Discovery, main: HTMLElement) {
     const handoff = this.profileHandoff;
     if (!handoff || (handoff.main.isConnected && !handoff.stage)) return;
-    const incoming = handoff.activity ? main.querySelector('[data-rt-profile-activity]') : main;
+    const incoming = handoff.activity ? main.querySelector<H>('[data-rt-profile-activity]') : main;
     if (!incoming || handoff.incoming === incoming) return;
     if (!handoff.stage) {
       const stage = (handoff.stage = make('div'));
@@ -302,7 +315,7 @@ export const tabStripHandoffMethods = {
       else {
         // For a different profile, keep the detached main at its previous
         // viewport position while Reddit supplies the new layout.
-        const { left, top, width } = handoff.rect,
+        const { left, top, width } = handoff.rect!,
           visibleTop = Math.max(0, top);
         Object.assign(stage.style, { left: left + 'px', top: visibleTop + 'px', width: width + 'px' });
         stage.style.setProperty('--rt-profile-offset', top - visibleTop + 'px');
@@ -319,8 +332,8 @@ export const tabStripHandoffMethods = {
       // tabs and controls stay visible while its activity loads behind it.
       incoming.setAttribute('inert', '');
       incoming.after(handoff.stage);
-      const previous = handoff.fromTab && main.querySelector('#' + handoff.fromTab);
-      const next = main.querySelector('.rt-profile-tabs [aria-current="page"]');
+      const previous = handoff.fromTab && main.querySelector<H>('#' + handoff.fromTab);
+      const next = main.querySelector<H>('.rt-profile-tabs [aria-current="page"]');
       if (previous && next && previous !== next) {
         selectProfileTab(previous);
         next.setAttribute('data-rt-profile-tab-pending', '');
@@ -329,7 +342,7 @@ export const tabStripHandoffMethods = {
     }
   },
 
-  revealProfileHandoff(this: Discovery, handoff?) {
+  revealProfileHandoff(this: Discovery, handoff: ProfileHandoff) {
     handoff.incoming?.removeAttribute('data-rt-profile-incoming');
     if (handoff.activity) handoff.incoming?.removeAttribute('inert');
     if (handoff.pendingTab) {
@@ -345,33 +358,37 @@ export const tabStripHandoffMethods = {
     this.profileHandoff = null;
     clearTimeout(handoff.timer);
     this.revealProfileHandoff(handoff);
-    if (handoff.stage && handoff.activity) handoff.archiveParent.prepend(handoff.activity);
+    if (handoff.stage && handoff.activity) handoff.archiveParent!.prepend(handoff.activity);
     handoff.stage?.remove();
   },
 
-  updateProfileHandoff(this: Discovery, { settled = false, ready = false }: any = {}) {
+  updateProfileHandoff(
+    this: Discovery,
+    { settled = false, ready = false }: { settled?: boolean; ready?: boolean } = {}
+  ) {
     const handoff = this.profileHandoff;
     if (!handoff?.stage || this.context?.key !== handoff.key || pageRoute()?.key !== handoff.key) return;
     if (settled || (ready && this.hasProfileActivity())) this.clearProfileHandoff();
   },
 
   hasProfileActivity(this: Discovery) {
-    const visible = (node?) => !node.closest('[hidden],[data-rt-order-pending],[data-rt-filter-hidden]');
+    const visible = (node: Element) =>
+      !node.closest('[hidden],[data-rt-order-pending],[data-rt-filter-hidden]');
     return (
-      [...this.feed.querySelectorAll(publishedProfileCard)].some(visible) ||
+      [...this.feed!.querySelectorAll(publishedProfileCard)].some(visible) ||
       this.nativeEntries().some(({ node }) => visible(node))
     );
   },
 
-  restoreProfileScroll(this: Discovery, y?, anchor = null) {
+  restoreProfileScroll(this: Discovery, y: number | undefined, anchor: FeedViewport | null = null) {
     if (y === undefined && !anchor) return;
     this.profileScrollRestore?.abort();
     const controller = (this.profileScrollRestore = new AbortController()),
       { signal } = controller;
-    const key = this.context.key,
-      feed = this.feed;
+    const key = this.context!.key,
+      feed = this.feed!;
     const cancel = () => controller.abort();
-    const timers = [];
+    const timers: Timer[] = [];
     signal.addEventListener(
       'abort',
       () => {

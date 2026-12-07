@@ -1,11 +1,12 @@
 import type { Discovery } from './controller';
+import type { DiscoveryPost, ProfileBatch, SourceRetry } from './types';
 import { env } from './env';
 import { profileBatchSize } from './constants';
 import { button, itemKey, make } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
 export const profileBatchesMethods = {
-  render(this: Discovery, { reuseCards = false }: any = {}) {
+  render(this: Discovery, { reuseCards = false }: { reuseCards?: boolean } = {}) {
     if (this.isOwnList()) {
       this.renderOwnList();
       return;
@@ -19,8 +20,8 @@ export const profileBatchesMethods = {
         : Infinity;
       // Hot and Top keep Reddit's ranking: archive items only add to the views that merge the archive.
       const mergesArchive =
-        this.context.sort === 'new' || this.freeMerge() || this.activityFilter !== 'all' || this.archiveOnly;
-      const archivedForView = [];
+        this.context!.sort === 'new' || this.freeMerge() || this.activityFilter !== 'all' || this.archiveOnly;
+      const archivedForView: DiscoveryPost[] = [];
       for (const archived of this.archived.values()) {
         const key = itemKey(archived),
           mergedWithLive = this.live.has(key) || this.live.has(archived.fullname);
@@ -31,16 +32,16 @@ export const profileBatchesMethods = {
         ? env.M.mergePosts(
             [],
             archivedForView.filter((post) => (Number(post.created) || 0) <= oldCeiling),
-            { username: this.context.username, visibleIds: [], sort: 'new' }
+            { username: this.context!.username, visibleIds: [], sort: 'new' }
           ).reverse()
         : env.M.mergePosts(
             this.isSearch() && !this.clientSearchOn() ? [] : [...this.live.values()],
             archivedForView,
             {
-              username: this.context.username,
+              username: this.context!.username,
               visibleIds: this.visibleIds(),
               sort: this.effectiveSort(),
-              range: this.isSearch() ? 'all' : this.context.range
+              range: this.isSearch() ? 'all' : this.context!.range
             }
           );
       this.renderedPosts = [];
@@ -89,7 +90,7 @@ export const profileBatchesMethods = {
         this.eligibleProfilePost(post, node) &&
         this.canPublishProfilePost(post, floor) &&
         (!this.publishedCards.has(itemKey(post)) ||
-          !['ready', 'failed'].includes(node.getAttribute('data-rt-native-state'))) &&
+          !['ready', 'failed'].includes(node.getAttribute('data-rt-native-state')!)) &&
         !visible.has(post.fullname) &&
         node.getAttribute('data-deferred') !== 'older'
       );
@@ -99,9 +100,9 @@ export const profileBatchesMethods = {
   // The observer can miss a change (e.g. a filter collapsing the feed in an
   // unfocused window); a measurable loader on screen counts as visible too.
   profileTailVisible(this: Discovery) {
-    const rect = this.loading.getBoundingClientRect();
+    const rect = this.loading!.getBoundingClientRect();
     return (
-      (this.batchInView || (rect.height > 0 && !this.loading.hidden)) &&
+      (this.batchInView || (rect.height > 0 && !this.loading!.hidden)) &&
       rect.top <= innerHeight * 3 &&
       rect.bottom >= 0
     );
@@ -165,7 +166,7 @@ export const profileBatchesMethods = {
   updateProfileLoading(this: Discovery) {
     // The loader follows the page kind (search skeleton or profile halo) once the route is known.
     if (this.loading && this.context && !this.isOwnList()) {
-      const halo = this.loading.querySelector('.rt-native-loading'),
+      const halo = this.loading.querySelector<HTMLElement>('.rt-native-loading'),
         want = this.isSearch() ? 'search' : 'feed';
       if (halo && (halo.dataset.rtLoader || 'feed') !== want) {
         const next = this.feedLoader();
@@ -177,7 +178,7 @@ export const profileBatchesMethods = {
       // The tail owns the next saved page. Native cards still use the renderer's bounded slots.
       const page = this.listState?.localPage;
       const drawing =
-        Boolean(this.context.section) &&
+        Boolean(this.context!.section) &&
         !this.nativeBatch.blocked &&
         Boolean(this.nativeBatch.active || this.nativeBatch.queue.length) &&
         (page
@@ -186,7 +187,7 @@ export const profileBatchesMethods = {
               (node) =>
                 !node.hidden &&
                 !node.hasAttribute('data-rt-order-pending') &&
-                ['ready', 'failed'].includes(node.dataset.rtNativeState)
+                ['ready', 'failed'].includes(node.dataset.rtNativeState!)
             ));
       const canAuto = page?.next && !page.error && typeof IntersectionObserver === 'function';
       const top = this.syncRemovedTopLoader(),
@@ -197,16 +198,16 @@ export const profileBatchesMethods = {
             !drawing &&
             !page?.pending &&
             !canAuto);
-      if (this.loading && this.loading.hidden !== hidden) this.loading.hidden = hidden;
+      if (this.loading && this.loading.hidden !== hidden) this.loading.hidden = hidden as boolean;
       if (page && this.more) {
         const hide =
-          !(page.error || ((page.next || this.listState.hiddenHistory) && !this.historyObserver)) ||
+          !(page.error || ((page.next || this.listState!.hiddenHistory) && !this.historyObserver)) ||
           page.pending;
         const label = page.error ? 'Retry loading' : 'Load more';
-        if (this.more.hidden !== hide) this.more.hidden = hide;
+        if (this.more.hidden !== hide) this.more.hidden = hide as boolean;
         if (this.more.textContent !== label) this.more.textContent = label;
         if (!this.more.hasAttribute('data-rt-ui')) this.more.dataset.rtUi = 'profile-page-more';
-        if (!this.more.hidden && this.more.parentElement !== this.feed) this.loading.after(this.more);
+        if (!this.more.hidden && this.more.parentElement !== this.feed) this.loading!.after(this.more);
       }
       return;
     }
@@ -231,7 +232,7 @@ export const profileBatchesMethods = {
       );
     const nativeLoading = this.nativeFeedLoading(),
       owner = nativeLoading ? 'native' : 'extension',
-      halo = this.loading.querySelector('.rt-native-loading'),
+      halo = this.loading.querySelector<HTMLElement>('.rt-native-loading'),
       quiet = nativeLoading || ((paused || retrying.length > 0) && !work);
     const archiveView = this.activityFilter === 'deleted' && this.settings.archiveDiscovery,
       failedArchive = this.kinds().filter((kind) => this.sourceErrors['archive-' + kind]),
@@ -239,7 +240,7 @@ export const profileBatchesMethods = {
         !archiveView &&
         ['post', 'comment', 'comment-public', 'overview'].some((key) => this.sourceErrors[key]);
     let message = '',
-      action = null,
+      action: (() => unknown) | null = null,
       label = '';
     if (paused && !work) {
       if (archiveView && failedArchive.length) {
@@ -265,9 +266,9 @@ export const profileBatchesMethods = {
         action = () => this.discover.click();
       }
     } else if (retrying.length && !work) {
-      const soonest = new Map();
+      const soonest = new Map<string | undefined, SourceRetry>();
       for (const entry of retrying)
-        if (!soonest.has(entry.provider) || entry.at < soonest.get(entry.provider).at)
+        if (!soonest.has(entry.provider) || entry.at < soonest.get(entry.provider)!.at)
           soonest.set(entry.provider, entry);
       message = [...soonest.values()].map((entry) => entry.note).join(' ');
       label = 'Retry now';
@@ -280,29 +281,29 @@ export const profileBatchesMethods = {
     this.noteAction = action;
     // Most calls change nothing; only a real change pays for the viewport
     // transaction (which reads layout to keep the reading position).
-    const note = this.loading.querySelector('[data-rt-continuation-note]');
+    const note = this.loading.querySelector<HTMLElement>('[data-rt-continuation-note]');
     const dirty =
       this.loading.parentElement !== this.feed ||
       this.loading !== this.feed.lastElementChild ||
       this.loading.hidden === continuation ||
       this.feed.dataset.rtLoadingOwner !== owner ||
-      (Boolean(halo) && halo.hidden !== quiet) ||
+      (Boolean(halo) && halo!.hidden !== quiet) ||
       Boolean(message) !== Boolean(note) ||
-      (Boolean(note) && note.dataset.message !== message);
+      (Boolean(note) && note!.dataset.message !== message);
     if (dirty)
       this.withFeedViewport(() => {
-        if (this.loading.parentElement !== this.feed || this.loading !== this.feed.lastElementChild)
-          this.feed.append(this.loading);
-        if (this.loading.hidden === continuation) this.loading.hidden = !continuation;
-        if (this.feed.dataset.rtLoadingOwner !== owner) this.feed.dataset.rtLoadingOwner = owner;
+        if (this.loading!.parentElement !== this.feed || this.loading !== this.feed!.lastElementChild)
+          this.feed!.append(this.loading!);
+        if (this.loading!.hidden === continuation) this.loading!.hidden = !continuation;
+        if (this.feed!.dataset.rtLoadingOwner !== owner) this.feed!.dataset.rtLoadingOwner = owner;
         if (halo && halo.hidden !== quiet) halo.hidden = quiet;
-        let current = this.loading.querySelector('[data-rt-continuation-note]');
+        let current = this.loading!.querySelector<HTMLElement>('[data-rt-continuation-note]');
         if (message) {
           if (!current) {
             current = make('div', 'rt-feed-note');
             current.dataset.rtContinuationNote = 'true';
             current.setAttribute('role', 'status');
-            this.loading.append(current);
+            this.loading!.append(current);
           }
           if (current.dataset.message !== message) {
             current.dataset.message = message;
@@ -331,11 +332,11 @@ export const profileBatchesMethods = {
         (!work && (Boolean(message) || (initialReady && !continuation && !nativeLoading)));
       if (staging)
         this.updateProfileHandoff({
-          ready: Boolean(this.profileHandoff.activity) || initialReady,
+          ready: Boolean(this.profileHandoff!.activity) || initialReady,
           settled
         });
-      if (firstBlocked && pageRoute()?.key === this.context.key && (settled || this.hasProfileActivity()))
-        globalThis.RTProfileNoticeGuard?.completeBlockedProfile(this.context.username);
+      if (firstBlocked && pageRoute()?.key === this.context!.key && (settled || this.hasProfileActivity()))
+        globalThis.RTProfileNoticeGuard?.completeBlockedProfile(this.context!.username!);
     }
     if (pending && !this.activeProfileBatch && !paused && this.shownPublished() < profileBatchSize) {
       this.advanceProfileBatch();
@@ -407,13 +408,13 @@ export const profileBatchesMethods = {
     }
     const group = (this.activeProfileBatch = {
       generation: this.generation,
-      nodes: posts.map((p) => this.nodes.get(itemKey(p))),
+      nodes: posts.map((p) => this.nodes.get(itemKey(p))!),
       posts,
       enriching: false
     });
-    this.loading.hidden = false;
+    this.loading!.hidden = false;
     for (const node of group.nodes)
-      if (!['ready', 'failed'].includes(node.dataset.rtNativeState)) this.queueNative(node);
+      if (!['ready', 'failed'].includes(node.dataset.rtNativeState!)) this.queueNative(node);
     this.settleProfileBatch();
   },
 
@@ -431,9 +432,9 @@ export const profileBatchesMethods = {
     let ready = 0;
     while (
       ready < group.nodes.length &&
-      this.canPublishProfilePost(this.postMetadata.get(group.nodes[ready].dataset.key), floor) &&
-      (['ready', 'failed'].includes(group.nodes[ready].dataset.rtNativeState) ||
-        visible.has(group.nodes[ready].dataset.fullname))
+      this.canPublishProfilePost(this.postMetadata.get(group.nodes[ready].dataset.key!)!, floor) &&
+      (['ready', 'failed'].includes(group.nodes[ready].dataset.rtNativeState!) ||
+        visible.has(group.nodes[ready].dataset.fullname!))
     )
       ready++;
     if (!ready) return;
@@ -452,7 +453,7 @@ export const profileBatchesMethods = {
         .map((e) => e.top)
     );
     const entering = group.nodes.splice(0, ready);
-    for (const node of entering) this.publishedCards.add(node.dataset.key);
+    for (const node of entering) this.publishedCards.add(node.dataset.key!);
     if (!group.nodes.length) this.finishProfileBatch(group);
     const staging = this.profileHandoff?.stage;
     this.deduplicate();
@@ -461,7 +462,7 @@ export const profileBatchesMethods = {
     return true;
   },
 
-  finishProfileBatch(this: Discovery, group?) {
+  finishProfileBatch(this: Discovery, group: ProfileBatch) {
     group.enriching = true;
     this.activeProfileBatch = null;
     const current = () =>

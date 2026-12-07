@@ -1,10 +1,32 @@
 import { watchDocumentChildren } from '../../core/document-observer';
 import type { Discovery } from './controller';
+import type { DiscoveryRoute } from './types';
 import { env } from './env';
 import { make, pageMain } from './dom-helpers';
 import { ownHistoryKey, pageRoute, signedOutReads } from './route-identity';
 
-export const settingsArrivalMethods = {
+type K = keyof RTSettings;
+type H = HTMLElement;
+
+interface SettingsArrivalMethods {
+  loadSettings(this: Discovery): Promise<void>;
+  syncSmoothFeed(this: Discovery): void;
+  applySettings(this: Discovery, next: RTSettings): void;
+  signedOutOn(this: Discovery, settings?: RTSettings | null): boolean;
+  restoreSettingChanged(this: Discovery): void;
+  orphaned(this: Discovery): boolean;
+  syncDiscoveryWatch(this: Discovery, route?: DiscoveryRoute | null): void;
+  idleRoute(this: Discovery): boolean;
+  watchProfileArrival(this: Discovery, route: DiscoveryRoute | null): void;
+  blankProfileArrival(this: Discovery): boolean;
+  syncProfileArrival(this: Discovery): void;
+  clearProfileArrival(this: Discovery): void;
+  syncProfileNotice(this: Discovery, fromMutation?: boolean): void;
+  ownsMutation(this: Discovery, record: MutationRecord): boolean;
+  schedule(this: Discovery, cheap?: boolean): void;
+}
+
+export const settingsArrivalMethods: SettingsArrivalMethods = {
   async loadSettings(this: Discovery) {
     const revision = this.settingsRevision;
     try {
@@ -37,7 +59,7 @@ export const settingsArrivalMethods = {
     document.documentElement.toggleAttribute('data-rt-smooth-feed', on);
   },
 
-  applySettings(this: Discovery, next?) {
+  applySettings(this: Discovery, next: RTSettings) {
     if (this.dead) return;
     document.documentElement.toggleAttribute(
       'data-rt-smooth-feed',
@@ -48,9 +70,9 @@ export const settingsArrivalMethods = {
       names = ['postDiscovery', 'archiveDiscovery', 'restoreDeletedContent', 'blockedProfiles'],
       historyChanged = ownHistoryKey(previous) !== ownHistoryKey(next),
       signedOut = ['signedOutSearch', 'signedOutOverview', 'signedOutComments'].some(
-        (name) => previous?.[name] !== next?.[name]
+        (name) => previous?.[name as K] !== next?.[name as K]
       );
-    if (!fresh && !historyChanged && names.every((name) => previous[name] === next[name])) {
+    if (!fresh && !historyChanged && names.every((name) => previous[name as K] === next[name as K])) {
       const beforeOpen = this.removedCheckOn('removalCheckOnOpen', previous),
         beforeScroll = this.removedCheckOn('removalCheckOnScroll', previous);
       this.settings = next;
@@ -107,7 +129,7 @@ export const settingsArrivalMethods = {
   },
 
   // Comments read as a signed-out visitor (docs/popup-settings-spec.md §6): a choice of its own for each profile tab.
-  signedOutOn(this: Discovery, settings: any = (this as any).settings) {
+  signedOutOn(this: Discovery, settings: RTSettings | null | undefined = this.settings) {
     return (
       signedOutReads() &&
       settings?.signedOutSearch === true &&
@@ -125,7 +147,7 @@ export const settingsArrivalMethods = {
     }
     // Off: stop pending work, drop the text fetched only for recovery and put
     // Reddit's notices back, without rebuilding the view.
-    clearTimeout(this.recoveryTimer);
+    clearTimeout(this.recoveryTimer!);
     this.recoveryTimer = null;
     this.recoveryObserver?.disconnect();
     this.recoveryObserver = null;
@@ -153,7 +175,7 @@ export const settingsArrivalMethods = {
   },
 
   // Nothing is mounted and the page is not one discovery acts on.
-  syncDiscoveryWatch(this: Discovery, route: any = pageRoute()) {
+  syncDiscoveryWatch(this: Discovery, route: DiscoveryRoute | null = pageRoute()) {
     if (!this.onDocumentRecords) return;
     const active =
       !this.dead &&
@@ -190,7 +212,7 @@ export const settingsArrivalMethods = {
     return route?.kind !== 'profile' && !(route?.kind === 'post' && !globalThis.RTThreadRestore);
   },
 
-  watchProfileArrival(this: Discovery, route?) {
+  watchProfileArrival(this: Discovery, route: DiscoveryRoute | null) {
     if (this.profileArrival?.href === location.href) return;
     this.clearProfileArrival();
     if (
@@ -295,22 +317,24 @@ export const settingsArrivalMethods = {
       'data-rt-profile-discovery',
       pageRoute()?.kind === 'profile' &&
         location.hostname !== 'old.reddit.com' &&
-        (this.settingsPending ||
+        ((this.settingsPending ||
           (this.settings.postDiscovery &&
-            (pageRoute()?.view !== 'search' || pageRoute()?.list || this.settings.archiveDiscovery)))
+            (pageRoute()?.view !== 'search' ||
+              pageRoute()?.list ||
+              this.settings.archiveDiscovery))) as boolean)
     );
   },
 
-  ownsMutation(this: Discovery, record?) {
+  ownsMutation(this: Discovery, record: MutationRecord) {
     if (
       this.host?.contains(record.target) ||
-      record.target.closest?.(
+      (record.target as Element).closest?.(
         '[data-rt-ui=activity-item],[data-rt-ui=activity-slot],[data-rt-profile-handoff]'
       )
     )
       return true;
     const nodes = [...record.addedNodes, ...record.removedNodes];
-    return nodes.length > 0 && nodes.every((n) => n.nodeType === 1 && Boolean(n.dataset?.rtUi));
+    return nodes.length > 0 && nodes.every((n) => n.nodeType === 1 && Boolean((n as H).dataset?.rtUi));
   },
 
   // cheap: a page-level mutation, which only needs a full pass if the mounted page changed.
