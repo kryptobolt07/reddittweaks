@@ -1,0 +1,12 @@
+{
+  "base": "2f82c46",
+  "original": "src/visual-search/visual-search-broker.ts",
+  "entry": "src/visual-search/visual-search-broker.ts",
+  "files": [
+    "src/visual-search/visual-search-http.ts",
+    "src/visual-search/visual-search-handlers.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}

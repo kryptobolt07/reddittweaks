@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `1 / 10` items complete
+- **Progress:** `2 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -40,11 +40,12 @@ These files have clearly independent concerns sharing almost no private state.
   - *Verify:* `npm run check:split && node --test tests/post-broker.test.cjs`
   - *Outcome:* Split verbatim into `archive-http.ts` (env, caches, pacing queue, backoff, `slot`/`cooldown`/`request`/`readBounded`, plus `archiveFetch`/`lookupTitles`/`fillCommentTitles` to avoid a cycle), `archive-comments.ts` (comments, parents, recover, removal) and `archive-search.ts` (search, aggregate, subreddit, feed authors); `post-broker.ts` keeps the router. Config `scripts/split-equivalence/post-broker.json`.
 
-- [ ] **S02** Split `src/visual-search/visual-search-broker.ts` (1,054 lines) into HTTP infrastructure and handlers.
+- [x] **S02** Split `src/visual-search/visual-search-broker.ts` (1,054 lines) into HTTP infrastructure and handlers.
   - *Suggested modules:* `src/visual-search/visual-search-http.ts` (cache, slot/cooldown, backoff, `readBounded`), handlers stay in `visual-search-broker.ts`.
   - *Agent note:* Coordinate with S01 — if a shared HTTP layer was extracted there, use it here instead of creating a second copy.
   - *Files:* `src/visual-search/visual-search-broker.ts`, `tests/visual-search-broker.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/visual-search-broker.test.cjs`
+  - *Outcome:* Split verbatim into `visual-search-http.ts` (env, gates, cache/backoff, `withSlot`, bounded readers, `fetchInfini`) and `visual-search-handlers.ts` (query through download); the broker stays the fixture entry. Config `scripts/split-equivalence/visual-search-broker.json`. No shared module with S01: the two HTTP layers share a shape but differ in concurrency (2 slots/50 waiters vs 3/6 with a 10 s queue timeout), size caps, rate-limit headers, backoff curve (60 s→600 s vs 30 s→300 s), cache limits and error shape, so merging them is a behaviour change, logged in `docs/TODO.md`.
 
 - [ ] **S03** Split `src/core/rt-core.ts` (761 lines) into three independent sub-systems.
   - *Suggested modules:* `src/core/rt-settings.ts` (settings mirror + IPC), `src/core/rt-observer.ts` (pooled MutationObserver), `src/core/rt-routes.ts` (SPA route bus + traverse bar). `rt-core.ts` becomes the assembly that exposes `RTCore`.
