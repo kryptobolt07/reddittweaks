@@ -49,7 +49,7 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/feeds/mobile-home-header.ts', outfile: 'extension/mobile-home-header.js', fixture: true },
   { entry: 'src/media/video-control.ts', outfile: 'extension/video-control.js', fixture: true },
   { entry: 'src/visual-search/visual-search.ts', outfile: 'extension/visual-search.js', fixture: true },
-  { entry: 'src/posts/post-page-bridge.js', outfile: 'extension/post-page-bridge.js', fixture: true },
+  { entry: 'src/posts/post-page-bridge.ts', outfile: 'extension/post-page-bridge.js', fixture: true },
   { entry: 'src/posts/post-discovery.js', outfile: 'extension/post-discovery.js', fixture: true },
   { entry: 'src/posts/raffle-ui.js', outfile: 'extension/raffle-ui.js', fixture: true },
   { entry: 'src/posts/unapproved-filter.js', outfile: 'extension/unapproved-filter.js', fixture: true },
