@@ -149,7 +149,7 @@ export function readNativeRedactAnswer(
     const result = doc?.querySelector('div[data-edit-post-result]');
     const verdict = result?.getAttribute('data-edit-post-result');
     if (verdict === 'success') return { written: true };
-    if (verdict === 'error') return refusedWith(step, result.textContent?.replace(/\s+/g, ' ').trim());
+    if (verdict === 'error') return refusedWith(step, result!.textContent?.replace(/\s+/g, ' ').trim());
     return UNEXPECTED;
   }
   let data: GraphqlAnswer;

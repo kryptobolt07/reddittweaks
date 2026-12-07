@@ -2,12 +2,13 @@
 
 import { env } from './env';
 import { route } from './page-reads';
+import type { FeedEntry, FeedRow as Row, FeedVirtualization, RedditFeed } from './types';
 
-export const managed = new WeakSet();
+export const managed = new WeakSet<FeedVirtualization>();
 
-export const nativeMethods = new WeakMap();
+export const nativeMethods = new WeakMap<FeedVirtualization, (distance: number) => unknown>();
 
-export function ownedFeed(feed) {
+export function ownedFeed(feed: RedditFeed | null | undefined) {
   return Boolean(
     feed?.isConnected &&
       feed.hasAttribute('data-rt-loading-owner') &&
@@ -16,21 +17,21 @@ export function ownedFeed(feed) {
   );
 }
 
-export function currentFeed() {
+export function currentFeed(): RedditFeed | null {
   return (
-    document.querySelector('main shreddit-feed[data-rt-loading-owner]') ||
+    document.querySelector<RedditFeed>('main shreddit-feed[data-rt-loading-owner]') ||
     (env.observedFeed?.isConnected ? env.observedFeed : null)
   );
 }
 
-export function manageFeed(feed) {
+export function manageFeed(feed: RedditFeed | null | undefined) {
   const controller = feed?.virtualization;
   if (!controller || !Array.isArray(controller.topStack) || typeof controller._virtualizeTop !== 'function')
     return null;
   if (!nativeMethods.has(controller)) {
     const native = controller._virtualizeTop;
     nativeMethods.set(controller, native);
-    controller._virtualizeTop = function (distance) {
+    controller._virtualizeTop = function (this: FeedVirtualization, distance: number) {
       if (ownedFeed(this.host)) {
         scheduleFeedSync();
         return;
@@ -50,15 +51,15 @@ export function manageFeed(feed) {
   return controller;
 }
 
-export function observeFeed(feed) {
+export function observeFeed(feed: RedditFeed) {
   if (env.observedFeed === feed) return;
   stopObservingFeed();
   env.observedFeed = feed;
   env.feedObserver?.observe(feed, { childList: true });
-  for (const child of feed.children) watchPlaceholder(child);
+  for (const child of feed.children as HTMLCollectionOf<HTMLElement>) watchPlaceholder(child);
 }
 
-export function restoreEntry(feed, entry) {
+export function restoreEntry(feed: RedditFeed, entry: FeedEntry) {
   const { node, placeholder } = entry;
   if (!placeholder?.isConnected) return false;
   if (node?.nodeType === 1 && !node.isConnected && !node.contains(placeholder)) placeholder.replaceWith(node);
@@ -66,7 +67,7 @@ export function restoreEntry(feed, entry) {
   return true;
 }
 
-export function releaseFeed(controller) {
+export function releaseFeed(controller: FeedVirtualization) {
   const stack = Array.isArray(controller.topStack) ? controller.topStack : [];
   for (let pass = 0; pass < 4 && stack.length; pass++) {
     const entries = stack.splice(0);
@@ -93,7 +94,7 @@ export function releaseFeed(controller) {
 // embeds (shreddit-embed drops its content on disconnect: a new lite-youtube, thumbnail loaded again, a playing
 // YouTube video lost). Keeping every card mounted instead grew a phone feed to ~73,000 elements (2026-11-19), so
 // Reddit still swaps cards out, but only beyond about ten screens.
-export const keptFeeds = new WeakSet();
+export const keptFeeds = new WeakSet<FeedVirtualization>();
 
 export const typeFiltered = () => {
   const q = new URLSearchParams(location.search);
@@ -103,8 +104,8 @@ export const typeFiltered = () => {
 export const FILTERED_SCREENS = 9;
 
 export function keepFilteredFeeds() {
-  for (const feed of document.querySelectorAll('shreddit-feed')) {
-    const controller = (feed as any).virtualization;
+  for (const feed of document.querySelectorAll<RedditFeed>('shreddit-feed')) {
+    const controller = feed.virtualization;
     if (
       !controller ||
       keptFeeds.has(controller) ||
@@ -114,7 +115,7 @@ export function keepFilteredFeeds() {
       continue;
     keptFeeds.add(controller);
     const native = controller._virtualizeTop;
-    controller._virtualizeTop = function (distance) {
+    controller._virtualizeTop = function (this: FeedVirtualization, distance: number) {
       if (typeFiltered() && !ownedFeed(this.host))
         return native.call(this, distance - FILTERED_SCREENS * (window.innerHeight || 800));
       return native.call(this, distance);
@@ -138,14 +139,14 @@ export function syncFeed() {
   const controller = manageFeed(feed);
   if (!controller) return;
   try {
-    reconcileFeed(feed, controller);
+    reconcileFeed(feed!, controller);
   } finally {
     // Our own changes must not wake the observer into another pass.
     updateFeedTargets(env.feedObserver?.takeRecords());
   }
 }
 
-export function reconcileFeed(feed, controller) {
+export function reconcileFeed(feed: RedditFeed, controller: FeedVirtualization) {
   // Restore within 4 screens either way (the observer's margin); virtualize only beyond 5, so nothing thrashes.
   // Smooth long feeds keeps posts mounted (the browser skips drawing far ones) and swaps out only very distant ones.
   const smooth = smoothFeed(),
@@ -154,9 +155,13 @@ export function reconcileFeed(feed, controller) {
     restoreBelow = 4 * height,
     virtualizeAbove = smooth ? -Math.max(40 * height, 20000) : -Math.max(5 * height, height + 2000);
   // Read phase.
-  const rows = [];
-  let anchor = null;
-  for (let child = feed.firstElementChild; child; child = child.nextElementSibling) {
+  const rows: Row[] = [];
+  let anchor: { child: HTMLElement; top: number } | null = null;
+  for (
+    let child = feed.firstElementChild as HTMLElement | null;
+    child;
+    child = child.nextElementSibling as HTMLElement | null
+  ) {
     observeForSkip(child, smooth);
     const rect = child.getBoundingClientRect(),
       row = {
@@ -172,7 +177,7 @@ export function reconcileFeed(feed, controller) {
   }
   // Virtualize candidates: only cards far above the viewport, the same distance
   // Reddit uses. Our status/loader UI and empty elements stay mounted.
-  const pending = [];
+  const pending: Row[] = [];
   for (const row of rows) {
     if (row.placeholder || (row.child.dataset.rtUi && row.child.dataset.rtUi !== 'activity-item')) continue;
     if (row.height > 0 && row.top >= virtualizeAbove) break;
@@ -184,7 +189,7 @@ export function reconcileFeed(feed, controller) {
     nearRows = rows.filter((row) => row.placeholder && row.bottom > restoreAbove && row.top < restoreBelow);
   for (let pass = 0; pass < 8; pass++) {
     const stack = controller.topStack,
-      byPlaceholder = new Map();
+      byPlaceholder = new Map<Element, FeedEntry>();
     for (const entry of stack) if (entry?.placeholder) byPlaceholder.set(entry.placeholder, entry);
     // Entries whose placeholder left the document can never be restored by
     // Reddit either (its replaceChild would throw); drop them.
@@ -208,9 +213,9 @@ export function reconcileFeed(feed, controller) {
     }
     if (!again) break;
     nearRows = [];
-    for (const placeholder of feed.querySelectorAll(':scope > .virtualized-placeholder')) {
+    for (const placeholder of feed.querySelectorAll<HTMLElement>(':scope > .virtualized-placeholder')) {
       const rect = placeholder.getBoundingClientRect();
-      if (rect.bottom > restoreAbove && rect.top < restoreBelow) nearRows.push({ child: placeholder });
+      if (rect.bottom > restoreAbove && rect.top < restoreBelow) nearRows.push({ child: placeholder } as Row);
     }
   }
   for (const { child: node, height: size } of pending) {
@@ -236,13 +241,13 @@ export function reconcileFeed(feed, controller) {
   }
 }
 
-export const pendingRestore = new Set<any>();
+export const pendingRestore = new Set<Element>();
 
-export const observedPlaceholders = new Set<any>();
+export const observedPlaceholders = new Set<Element>();
 
-export const idleMs = () => Number((window as any).__rtFeedIdleMs) || 200;
+export const idleMs = () => Number((window as Window & { __rtFeedIdleMs?: number }).__rtFeedIdleMs) || 200;
 
-export function watchPlaceholder(node) {
+export function watchPlaceholder(node: Element) {
   if (
     !env.restoreObserver ||
     !node.classList?.contains('virtualized-placeholder') ||
@@ -254,7 +259,7 @@ export function watchPlaceholder(node) {
 }
 
 export function stopObservingFeed() {
-  clearTimeout(env.idleTimer);
+  clearTimeout(env.idleTimer!);
   env.idleTimer = null;
   if (env.syncFrame !== null) {
     window.cancelAnimationFrame?.(env.syncFrame);
@@ -273,9 +278,9 @@ export function stopObservingFeed() {
   observedPlaceholders.clear();
   // Cards this feed skipped while offscreen get no further intersection entries: draw them again.
   for (const node of skipObserved)
-    if ((node as any).isConnected && (node as any).hasAttribute('data-rt-skip')) {
-      (node as any).removeAttribute('data-rt-skip');
-      (node as any).style.removeProperty('contain-intrinsic-size');
+    if (node.isConnected && node.hasAttribute('data-rt-skip')) {
+      node.removeAttribute('data-rt-skip');
+      node.style.removeProperty('contain-intrinsic-size');
     }
   skipObserved.clear();
   pendingRestore.clear();
@@ -283,22 +288,22 @@ export function stopObservingFeed() {
 }
 
 // Native virtualization and our own replacements both change direct children.
-export function updateFeedTargets(records) {
+export function updateFeedTargets(records: MutationRecord[] | undefined) {
   if (!env.observedFeed || !records?.length) return;
   for (const record of records)
     if (record.target === env.observedFeed) {
-      for (const node of record.removedNodes)
+      for (const node of record.removedNodes as NodeListOf<Element>)
         if (node.parentElement !== env.observedFeed) {
           if (observedPlaceholders.delete(node)) env.restoreObserver?.unobserve(node);
-          if (skipObserved.delete(node)) env.skipObserver?.unobserve(node);
+          if (skipObserved.delete(node as HTMLElement)) env.skipObserver?.unobserve(node);
           pendingRestore.delete(node);
         }
-      for (const node of record.addedNodes)
+      for (const node of record.addedNodes as NodeListOf<Element>)
         if (node.parentElement === env.observedFeed) watchPlaceholder(node);
     }
 }
 
-export function queueRestore(list) {
+export function queueRestore(list: Element[]) {
   for (const placeholder of list) pendingRestore.add(placeholder);
   if (env.restoreFrame !== null || typeof requestAnimationFrame !== 'function') return;
   env.restoreFrame = requestAnimationFrame(() => {
@@ -319,17 +324,17 @@ export function restorePlaceholders() {
   const controller = manageFeed(feed);
   if (!controller) return;
   const stack = controller.topStack,
-    byPlaceholder = new Map();
+    byPlaceholder = new Map<Element, FeedEntry>();
   for (const entry of stack) if (entry?.placeholder) byPlaceholder.set(entry.placeholder, entry);
-  const done = new Set();
+  const done = new Set<FeedEntry>();
   let changed = false;
   for (const placeholder of list) {
     if (!placeholder.isConnected || placeholder.parentElement !== feed) continue;
-    env.restoreObserver.unobserve(placeholder);
+    env.restoreObserver!.unobserve(placeholder);
     observedPlaceholders.delete(placeholder);
     const entry = byPlaceholder.get(placeholder);
     if (entry) {
-      restoreEntry(feed, entry);
+      restoreEntry(feed!, entry);
       done.add(entry);
     } else placeholder.remove();
     changed = true;
@@ -357,9 +362,9 @@ export const smoothFeed = () =>
   document.documentElement.hasAttribute('data-rt-smooth-feed') &&
   !window.matchMedia?.('(hover: none), (pointer: coarse)')?.matches;
 
-export const skipObserved = new Set();
+export const skipObserved = new Set<HTMLElement>();
 
-export function observeForSkip(child, smooth) {
+export function observeForSkip(child: HTMLElement, smooth: boolean) {
   if (!env.skipObserver) return;
   if (!smooth) {
     if (skipObserved.delete(child)) env.skipObserver.unobserve(child);
@@ -379,7 +384,7 @@ export function observeForSkip(child, smooth) {
   env.skipObserver.observe(child);
 }
 
-export function scheduleFeedSync(discover = false) {
+export function scheduleFeedSync(discover: boolean | Event = false) {
   // Only profile feeds are managed: elsewhere (subreddits, home) every scroll event returned here after a document
   // search (measured 2026-11-19: ~1.3 s of a 46 s phone scroll). A feed managed earlier still gets its release pass.
   if (!env.observedFeed && !route()?.username) return;
@@ -387,7 +392,7 @@ export function scheduleFeedSync(discover = false) {
   if (env.restoreObserver && quiet < idleMs()) {
     if (discover === true || !env.observedFeed) {
       const feed = currentFeed();
-      if (ownedFeed(feed)) observeFeed(feed);
+      if (ownedFeed(feed)) observeFeed(feed!);
     } else updateFeedTargets(env.feedObserver?.takeRecords());
     if (!env.idleTimer)
       env.idleTimer = setTimeout(
@@ -436,7 +441,7 @@ export function installFeedScheduling() {
     { passive: true }
   );
 
-  window.addEventListener('resize', scheduleFeedSync as any, { passive: true });
+  window.addEventListener('resize', scheduleFeedSync, { passive: true });
 
   // Take over as soon as discovery marks a feed, before Reddit's next native
   // pass can virtualize around inserted cards.

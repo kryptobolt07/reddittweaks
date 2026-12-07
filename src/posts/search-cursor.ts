@@ -10,7 +10,7 @@ export function searchCursor(
 ) {
   for (const part of doc.querySelectorAll('faceplate-partial[loading="lazy"][src]'))
     try {
-      const url = new URL(part.getAttribute('src'), location.origin),
+      const url = new URL(part.getAttribute('src')!, location.origin),
         cursor = url.searchParams.get('cursor');
       if (
         url.origin === location.origin &&

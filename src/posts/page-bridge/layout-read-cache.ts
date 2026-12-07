@@ -9,13 +9,13 @@ export const fastPage = () => Boolean(document.documentElement?.hasAttribute('da
 export function installLayoutReadCache() {
   (() => {
     const keys = ['innerWidth', 'innerHeight'],
-      real = {};
+      real: Record<string, PropertyDescriptor> = {};
     for (const key of keys) {
       const d = Object.getOwnPropertyDescriptor(window, key);
       if (!d?.get || !d.configurable) return;
       real[key] = d;
     }
-    const cache = {};
+    const cache: Record<string, unknown> = {};
     let stale = true;
     const on = fastPage;
     addEventListener(
@@ -33,16 +33,16 @@ export function installLayoutReadCache() {
         configurable: true,
         enumerable: real[key].enumerable,
         get() {
-          if (!on()) return real[key].get.call(window);
+          if (!on()) return real[key].get!.call(window);
           if (stale) {
-            for (const k of keys) cache[k] = real[k].get.call(window);
+            for (const k of keys) cache[k] = real[k].get!.call(window);
             stale = false;
           }
           return cache[key];
         },
         set: real[key].set
-          ? function (value) {
-              real[key].set.call(window, value);
+          ? function (value: unknown) {
+              real[key].set!.call(window, value);
             }
           : undefined
       });
@@ -55,19 +55,19 @@ export function installLayoutReadCache() {
   (() => {
     const real = window.getComputedStyle;
     if (typeof real !== 'function') return;
-    let header = { value: null, at: -Infinity };
-    window.getComputedStyle = function (element, pseudo) {
+    let header: { value: string | null; at: number } = { value: null, at: -Infinity };
+    window.getComputedStyle = function (element: Element, pseudo?: string | null) {
       const style = real.call(window, element, pseudo);
       if (pseudo || element?.localName !== 'shreddit-app' || !fastPage()) return style;
       return new Proxy(style, {
         get(target, prop) {
           if (prop === 'getPropertyValue')
-            return (name) => {
+            return (name: string) => {
               if (name !== '--shreddit-header-height') return target.getPropertyValue(name);
               const now = performance.now();
               if (header.value === null || now - header.at > 1000)
                 header = { value: target.getPropertyValue(name), at: now };
-              return header.value;
+              return header.value as string;
             };
           const value = Reflect.get(target, prop, target);
           return typeof value === 'function' ? value.bind(target) : value;

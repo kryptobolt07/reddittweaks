@@ -1,29 +1,31 @@
 /* Shared mutable state and runtime-computed values of the page bridge. */
+import type { HeldEmbed, HeldVideo, MiniMedia, RedditEmbed, RedditFeed } from './types';
+
 export interface BridgeEnv {
-  M: any;
+  M: RTPostModel;
   active: number;
   cardActive: number;
   postCardActive: number;
   cooldown: number;
-  heldVideo: any;
-  heldEmbed: any;
+  heldVideo: HeldVideo | null | undefined;
+  heldEmbed: HeldEmbed | null;
   userScrollAt: number;
-  playingEmbeds: any;
-  miniMedia: any;
+  playingEmbeds: RTWeakElementMap<RedditEmbed, boolean>;
+  miniMedia: MiniMedia | null;
   streamWrapped: boolean;
-  profileNavObserver: any;
-  syncFrame: any;
-  observedFeed: any;
-  feedObserver: any;
+  profileNavObserver: MutationObserver;
+  syncFrame: number | null;
+  observedFeed: RedditFeed | null;
+  feedObserver: MutationObserver | null;
   keepQueued: boolean;
   lastScroll: number;
-  idleTimer: any;
-  restoreFrame: any;
-  restoreObserver: any;
-  skipObserver: any;
+  idleTimer: number | null;
+  restoreFrame: number | null;
+  restoreObserver: IntersectionObserver | null;
+  skipObserver: IntersectionObserver | null;
   signedOutOwner: string;
   removalOwner: string;
-  removalQueue: any;
+  removalQueue: Promise<unknown>;
   ownListOwner: string;
   modOwner: string;
   raffleChatOwner: any;

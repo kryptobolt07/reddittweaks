@@ -3,6 +3,7 @@
 import { filterStreamManifest, streamManifestUrl } from '../stream-manifest';
 import { env } from './env';
 import { route } from './page-reads';
+import type { HeldMuted, RedditPlayer } from './types';
 import { releaseVideo, videoPlayers } from './video-hold';
 
 // Stream quality (Beta): passive when html[data-rt-stream-quality] is absent ('auto').
@@ -19,7 +20,7 @@ export function wrapStreams() {
     window.fetch = function (input, init) {
       const mode = activeStreamQuality();
       if (!mode) return nativeFetch.call(window, input, init);
-      const url = typeof input === 'string' ? input : (input as any)?.url;
+      const url = typeof input === 'string' ? input : (input as Request)?.url;
       const path = streamManifestUrl(url);
       if (!path) return nativeFetch.call(window, input, init);
       return nativeFetch.call(window, input, init).then(async (response) => {
@@ -33,13 +34,13 @@ export function wrapStreams() {
                 statusText: response.statusText,
                 headers: response.headers
               })
-            : {
+            : ({
                 ok: response.ok,
                 status: response.status,
                 statusText: response.statusText,
                 headers: response.headers,
                 text: async () => filtered
-              };
+              } as Response);
         const resolvedUrl = response.url || (typeof url === 'string' ? url : '');
         if (resolvedUrl)
           try {
@@ -50,13 +51,23 @@ export function wrapStreams() {
     };
   }
   const XHR = window.XMLHttpRequest;
-  const open = XHR?.prototype?.open;
+  const open: (
+    this: XMLHttpRequest,
+    method: string,
+    url: string | URL,
+    ...rest: [boolean?, (string | null)?, (string | null)?]
+  ) => void = XHR?.prototype?.open;
   if (typeof open === 'function') {
-    const xhrMeta = new WeakMap();
-    XHR.prototype.open = function (method, url, ...rest) {
+    const xhrMeta = new WeakMap<XMLHttpRequest, { path: string; mode: 'max' | 'saver' }>();
+    XHR.prototype.open = function (
+      this: XMLHttpRequest,
+      method: string,
+      url: string | URL,
+      ...rest: [boolean?, (string | null)?, (string | null)?]
+    ) {
       const mode = activeStreamQuality(),
         path = mode ? streamManifestUrl(url) : '';
-      if (path) xhrMeta.set(this, { path, mode });
+      if (path) xhrMeta.set(this, { path, mode: mode as 'max' | 'saver' });
       else xhrMeta.delete(this);
       return open.call(this, method, url, ...rest);
     };
@@ -66,8 +77,8 @@ export function wrapStreams() {
       Object.defineProperty(XHR.prototype, prop, {
         configurable: true,
         enumerable: desc.enumerable,
-        get() {
-          const raw = desc.get.call(this),
+        get(this: XMLHttpRequest) {
+          const raw = desc.get!.call(this),
             meta = xhrMeta.get(this);
           if (
             meta &&
@@ -87,7 +98,7 @@ export function wrapStreams() {
 
 export const mirroredQuality = () => {
   try {
-    return ['max', 'saver'].includes(JSON.parse(localStorage.getItem('rt-boot-cfg-v1'))?.streamQuality);
+    return ['max', 'saver'].includes(JSON.parse(localStorage.getItem('rt-boot-cfg-v1')!)?.streamQuality);
   } catch {
     return false;
   }
@@ -104,7 +115,7 @@ export const mirroredQuality = () => {
 // its real level, muted: the remembered one (Remember volume), else Reddit's saved level, else Reddit's default (never
 // the element's own 1.0 before Reddit has set it up). Changes go round
 // Reddit's volume sync the way its own muteForAutoplayRetry does, so no other player follows (measured 2026-12-02).
-export const heldMuted = new WeakMap();
+export const heldMuted = new WeakMap<RedditPlayer, HeldMuted>();
 
 export const redditLevel = () => {
   try {
@@ -115,7 +126,7 @@ export const redditLevel = () => {
   }
 };
 
-export function quietly(player, change) {
+export function quietly(player: RedditPlayer, change: () => void) {
   const sync = player.mediaSyncController;
   try {
     if (sync) sync._suppressVolumeSync = true;
@@ -129,24 +140,24 @@ export function quietly(player, change) {
   }
 }
 
-export function keepLevel(player, video, level) {
+export function keepLevel(player: RedditPlayer, video: HTMLVideoElement | null | undefined, level: number) {
   if (video && level > 0 && video.volume !== level)
     quietly(player, () => {
       video.volume = level;
     });
 }
 
-export function holdMuted(player) {
+export function holdMuted(player: RedditPlayer) {
   if (player.forceMuted || heldMuted.has(player)) return;
-  const video = player.shadowRoot?.querySelector('video'),
+  const video = player.shadowRoot?.querySelector<HTMLVideoElement>('video'),
     hint = Number(player.dataset?.rtHoldLevel);
   if (player.dataset) delete player.dataset.rtHoldLevel;
   const level = (hint > 0 && hint <= 1 ? hint : null) ?? redditLevel() ?? 0.25;
-  const held = {
+  const held: HeldMuted = {
     level,
     onVolume: (event) => {
-      if (heldMuted.get(player) === held && event.target?.matches?.('video'))
-        keepLevel(player, event.target, held.level);
+      if (heldMuted.get(player) === held && (event.target as HTMLVideoElement | null)?.matches?.('video'))
+        keepLevel(player, event.target as HTMLVideoElement, held.level);
     }
   };
   heldMuted.set(player, held);
@@ -161,7 +172,7 @@ export function holdMuted(player) {
   keepLevel(player, video, held.level);
 }
 
-export function releaseMuted(player) {
+export function releaseMuted(player: RedditPlayer) {
   const held = heldMuted.get(player);
   if (!held) return;
   heldMuted.delete(player);
@@ -169,7 +180,7 @@ export function releaseMuted(player) {
   try {
     player.forceMuted = false;
   } catch {}
-  keepLevel(player, player.shadowRoot?.querySelector('video'), held.level);
+  keepLevel(player, player.shadowRoot?.querySelector<HTMLVideoElement>('video'), held.level);
 }
 
 export function installStreamQuality() {
@@ -200,21 +211,23 @@ export function installStreamQuality() {
   document.addEventListener('rt-release-feed-video', releaseVideo);
 
   document.addEventListener('rt-release-feed-preview', (event) => {
-    if ((event.target as any)?.matches?.(videoPlayers)) releaseMuted(event.target);
+    if ((event.target as RedditPlayer)?.matches?.(videoPlayers)) releaseMuted(event.target as RedditPlayer);
   });
 
   document.addEventListener(
     'pointerdown',
     (event) => {
       if (!event.isTrusted) return;
-      const player = event.composedPath().find((node: any) => node?.matches?.(videoPlayers));
+      const player = event
+        .composedPath()
+        .find((node) => (node as RedditPlayer | null)?.matches?.(videoPlayers)) as RedditPlayer | undefined;
       if (player) releaseMuted(player);
     },
     true
   );
 
   document.addEventListener('rt-prepare-feed-preview', (event) => {
-    const player: any = event.target;
+    const player = event.target as RedditPlayer;
     if (!player.matches?.(videoPlayers)) return;
     const comment = player.closest('shreddit-comment'),
       id = route()?.id;
@@ -229,7 +242,7 @@ export function installStreamQuality() {
     if (!allowed) return;
     holdMuted(player);
     player.mediaSyncController?.muteForAutoplayRetry?.();
-    const video = player.shadowRoot?.querySelector('video');
+    const video = player.shadowRoot?.querySelector<HTMLVideoElement>('video');
     if (video) {
       video.muted = true;
       if (video.readyState === 0) player.load?.('metadata')?.catch?.(() => {});
@@ -238,7 +251,7 @@ export function installStreamQuality() {
 
   // A lazy native player needs Reddit's own media loader before its <video> has metadata.
   document.addEventListener('rt-prepare-detail-video', (event) => {
-    const player: any = event.target,
+    const player = event.target as RedditPlayer,
       id = route()?.id;
     if (
       !id ||
