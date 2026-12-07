@@ -3,11 +3,12 @@ import { env } from './env';
 import { archiveIdBatch, removedItemBound } from './constants';
 import { itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type { ArchiveLookupResult, DiscoveryPost, ListState, NativeIdentity, ProfileRoute } from './types';
 
 export const ownListLoadMethods = {
-  async loadOwnList(this: Discovery, { resume = false }: any = {}) {
+  async loadOwnList(this: Discovery, { resume = false }: { resume?: boolean } = {}) {
     if (!this.isOwnList() || !this.listState || this.listState.loading) return;
-    if (this.searchParsed.invalid) {
+    if (this.searchParsed!.invalid) {
       this.summarizeOwnList();
       return;
     }
@@ -17,7 +18,7 @@ export const ownListLoadMethods = {
       this.nodes.clear();
     }
     const state = this.listState,
-      context = this.context,
+      context = this.context as ProfileRoute,
       generation = this.generation;
     const current = () =>
       !this.dead &&
@@ -56,7 +57,7 @@ export const ownListLoadMethods = {
       this.listEmpty.hidden = true;
       this.listEmpty.rtNativeEmptyFailed = false;
     }
-    this.discover.disabled = true;
+    this.discover!.disabled = true;
     this.summarizeOwnList();
     this.updateProfileLoading();
     const cursors = new Set(resume && state.after ? [state.after] : []);
@@ -64,14 +65,14 @@ export const ownListLoadMethods = {
     const removed = context.list === 'removed',
       cap = this.ownListCap ?? (removed ? removedItemBound : 1000);
     if (!resume) state.window = removed && this.isSearch() ? this.ownListDateRange() : null;
-    const inWindow = (post?) =>
+    const inWindow = (post: DiscoveryPost) =>
       !state.window ||
       (post.created >= state.window.after &&
         (state.window.before == null || post.created < state.window.before) &&
         (context.type === 'comments' ? post.kind === 'comment' : post.kind !== 'comment'));
     // Removed checks each page signed out while the next page loads: one chain keeps checks in order and paced.
     let checks = Promise.resolve();
-    const check = (items?, source?) => {
+    const check = (items: DiscoveryPost[], source: string) => {
       checks = checks
         .then(() => (current() ? this.classifyRemoved(items, context, source, { pool: true }) : undefined))
         .then(() => {
@@ -110,8 +111,8 @@ export const ownListLoadMethods = {
         if (
           !Array.isArray(result.posts) ||
           !Number.isInteger(result.scanned) ||
-          result.scanned < 0 ||
-          result.scanned > 100 ||
+          result.scanned! < 0 ||
+          result.scanned! > 100 ||
           result.posts.length > 100 ||
           (result.hasMore && result.scanned === 0)
         )
@@ -119,7 +120,7 @@ export const ownListLoadMethods = {
         state.native = result.transport === 'native';
         // Live evidence replaces an archive record that history recovery added first for the same item.
         // A saved entry keeps its card and verdict until this item's fresh check replaces it.
-        const added = [];
+        const added: DiscoveryPost[] = [];
         for (const post of result.posts) {
           if (!post?.fullname || !inWindow(post)) continue;
           const key = itemKey(post),
@@ -131,8 +132,8 @@ export const ownListLoadMethods = {
           added.push(post);
         }
         // A confirming re-read counts only items it adds.
-        const counted = reread ? added.length : result.scanned;
-        if (source === 'posts') state.postsScanned += counted;
+        const counted = reread ? added.length : result.scanned!;
+        if (source === 'posts') state.postsScanned! += counted;
         else state.scanned += Math.min(counted, cap - state.scanned);
         // How far back this walk has read: a page's last item is its oldest (pinned posts come first on page 1).
         const last = result.posts.at(-1);
@@ -146,12 +147,12 @@ export const ownListLoadMethods = {
         if (result.hasMore && (!state.after || cursors.has(state.after)))
           throw Error('Reddit repeated a list cursor. List search is incomplete.');
         if (state.after) cursors.add(state.after);
-        const pastWindow = Boolean(state.window && result.posts.at(-1)?.created < state.window.after),
+        const pastWindow = Boolean(state.window && result.posts.at(-1)?.created! < state.window.after),
           ended =
             pastWindow ||
             !result.hasMore ||
             context.list === 'history' ||
-            (source === 'posts' ? state.postsScanned >= cap : state.capped);
+            (source === 'posts' ? state.postsScanned! >= cap : state.capped);
         // Reddit sometimes ends the feed early with a short last page and no next link (measured 2026-11-16: once at
         // 1,283 of 2,094 items). A continuation that claims to be last is read once more before it is believed.
         if (
@@ -194,8 +195,8 @@ export const ownListLoadMethods = {
       if (removed && state.liveDone && !state.error) this.settleSavedRemoved(state);
     } catch (error) {
       if (current()) {
-        state.error = 'Could not search your ' + context.list + ': ' + error.message;
-        if (/signed-in account changed|Sign in to Reddit/i.test(error.message)) {
+        state.error = 'Could not search your ' + context.list + ': ' + (error as Error).message;
+        if (/signed-in account changed|Sign in to Reddit/i.test((error as Error).message)) {
           state.items.clear();
           for (const node of this.nodes.values()) node.remove();
           this.nodes.clear();
@@ -210,7 +211,7 @@ export const ownListLoadMethods = {
     } finally {
       if (current()) {
         state.loading = false;
-        this.discover.disabled = false;
+        this.discover!.disabled = false;
         this.renderOwnList();
       } else if (this.listState === state && generation === this.generation) state.interrupted = true;
     }
@@ -221,7 +222,12 @@ export const ownListLoadMethods = {
   // removal (§9.1: Reddit blocks every logged-out check). Unknown is never shown as visible (R2).
   // Pooled archive removal lookups for the current list (spec §31): queued per kind, sent in requests of up to 100 IDs
   // once 100 are waiting, after a short window, or when the walk ends. Each caller gets the records for its items.
-  archiveLookup(this: Discovery, posts?, context?, me?) {
+  archiveLookup(
+    this: Discovery,
+    posts: DiscoveryPost[],
+    context: ProfileRoute,
+    me?: NativeIdentity | null
+  ): Promise<ArchiveLookupResult> {
     const state = this.listState;
     if (!state) return Promise.resolve({ archives: new Map(), failed: new Set() });
     const pool = (state.archivePool ||= { queue: [], timer: null });
@@ -240,14 +246,14 @@ export const ownListLoadMethods = {
     });
   },
 
-  async flushArchiveLookups(this: Discovery, state?) {
+  async flushArchiveLookups(this: Discovery, state?: ListState | null) {
     const pool = state?.archivePool;
     if (!pool?.queue.length) return;
-    clearTimeout(pool.timer);
+    clearTimeout(pool.timer!);
     pool.timer = null;
     const entries = pool.queue.splice(0),
-      archives = new Map(),
-      failed = new Set(),
+      archives = new Map<string, DiscoveryPost>(),
+      failed = new Set<string>(),
       { context, me } = entries[0],
       current = () => this.listState === state && !this.dead;
     for (const kind of ['post', 'comment']) {
@@ -269,7 +275,7 @@ export const ownListLoadMethods = {
             ids: ids.slice(index, index + archiveIdBatch)
           });
           for (const raw of result.posts || []) {
-            const archived = env.M.normalizeItem(raw, { source: 'arctic-shift' });
+            const archived = env.M.normalizeItem(raw, { source: 'arctic-shift' }) as DiscoveryPost | null;
             if (
               archived &&
               (archived.kind === 'comment') === (kind === 'comment') &&
@@ -279,9 +285,9 @@ export const ownListLoadMethods = {
           }
         } catch (error) {
           failed.add(kind);
-          state.removalNotes?.add(
+          state!.removalNotes?.add(
             'The archive didn’t answer (' +
-              error.message.replace(/\.$/, '') +
+              (error as Error).message.replace(/\.$/, '') +
               '); some ' +
               (kind === 'comment' ? 'comments' : 'posts') +
               ' couldn’t be checked'

@@ -120,7 +120,9 @@ import { closeTips, openTips, tipsTarget } from './discovery/search-tips';
       )
         return;
       const path = event.composedPath(),
-        card = path.find((n) => (n as any).classList?.contains('rt-native-card'));
+        card = path.find((n) => (n as Element).classList?.contains('rt-native-card')) as
+          | HTMLElement
+          | undefined;
       if (!card) return;
       // Only what was clicked inside the card counts (the card's own containers are ours too).
       // A click on a blurred NSFW or spoiler area reveals it; that is not a click meant to open the post.
@@ -128,20 +130,20 @@ import { closeTips, openTips, tipsTarget } from './discovery/search-tips';
         path
           .slice(0, path.indexOf(card))
           .some((n) =>
-            (n as any).matches?.(
+            (n as Element).matches?.(
               'a[href],button,input,textarea,select,label,summary,[role="button"],[role="menuitem"],faceplate-dropdown-menu,shreddit-post-overflow-menu,shreddit-comment-action-row,shreddit-blurred-container,shreddit-spoiler,[blurred],.rt-sensitive'
             )
           )
       )
         return;
       if (String(globalThis.getSelection?.() || '')) return;
-      const target = (card as any).querySelector(
+      const target = card.querySelector<HTMLAnchorElement>(
         'a.absolute.inset-0[href],a[slot="full-post-link"][href],a[data-testid="post-title"][href],a[slot="title"][href],a[href*="/comments/"]'
       );
       if (!target) return;
       const from = location.href;
       setTimeout(() => {
-        if (location.href === from && (card as any).isConnected) target.click();
+        if (location.href === from && card.isConnected) target.click();
       }, 0);
     });
   }
@@ -187,7 +189,7 @@ import { closeTips, openTips, tipsTarget } from './discovery/search-tips';
     clipFade,
     navSkeleton,
     PROFILE_REDDIT_SEARCH_CAPABILITIES,
-    avatarHint: (name?) => avatarHints.get(String(name || '').toLowerCase())?.url || ''
+    avatarHint: (name?: string) => avatarHints.get(String(name || '').toLowerCase())?.url || ''
   });
 
   // Debug handle in the extension's isolated world only (not visible to Reddit's page).

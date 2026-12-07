@@ -4,6 +4,11 @@ import { FEED_TRIGGER } from './constants';
 import { button, make } from './dom-helpers';
 import { glyph, nativeMenuIcons, redditIcon } from './icons';
 import { listLabel, pageRoute } from './route-identity';
+import type { MenuRow, NativeMenuGroup, ProfileRoute, SubmenuRow } from './types';
+
+type E = Element;
+type H = HTMLElement;
+type K = KeyboardEvent;
 
 export const activityMenuMethods = {
   ensureActivityMenu(this: Discovery) {
@@ -14,9 +19,9 @@ export const activityMenuMethods = {
       this.syncSectionFilters();
       return;
     }
-    const main = this.feed?.closest('main'),
+    const main = this.feed?.closest<H>('main'),
       dropdown = this.findDropdown(main);
-    const menu = dropdown?.querySelector('.main-menu-container') || dropdown?.querySelector('rpl-menu');
+    const menu = dropdown?.querySelector<H>('.main-menu-container') || dropdown?.querySelector<H>('rpl-menu');
     if (dropdown && this.controlsTarget?.isConnected && !this.controlsTarget.contains(dropdown)) {
       this.controlsTarget.remove();
       this.controlsTarget = null;
@@ -39,7 +44,7 @@ export const activityMenuMethods = {
       } else if (view && !view.closest('shreddit-feed')) {
         target.className = 'contents';
         view.after(target);
-      } else this.host.before(target);
+      } else this.host!.before(target);
       const generation = this.generation;
       this.request({ action: 'render-controls', username: this.context.username, target: target.id })
         .then((result) => {
@@ -61,7 +66,7 @@ export const activityMenuMethods = {
     }
     this.syncSearchLayout();
     if (this.context.view === 'comments') {
-      const sort = main?.querySelector('shreddit-sort-dropdown');
+      const sort = main?.querySelector<H>('shreddit-sort-dropdown');
       if (this.commentSort && this.commentSort.node !== sort) {
         this.commentSort.node.hidden = this.commentSort.hidden;
         this.commentSort.node.removeAttribute('data-rt-comment-sort-suppressed');
@@ -77,18 +82,18 @@ export const activityMenuMethods = {
     // doesn't get Reddit's popover positioning, so the open menu painted
     // under the feed. Lift it, keeping its static position.
     if (
-      this.controlsTarget?.contains(dropdown) &&
-      dropdown.shadowRoot &&
-      ![...this.nativeLoadingStyles].some((style) => style.parentNode === dropdown.shadowRoot)
+      this.controlsTarget?.contains(dropdown!) &&
+      dropdown!.shadowRoot &&
+      ![...this.nativeLoadingStyles].some((style) => style.parentNode === dropdown!.shadowRoot)
     ) {
       const style = make('style');
       style.dataset.rtUi = 'controls-style';
       style.textContent = '#hovercard{position:absolute!important;z-index:20!important}';
-      dropdown.shadowRoot.append(style);
+      dropdown!.shadowRoot.append(style);
       this.nativeLoadingStyles.add(style);
     }
     // Reddit's dropdown popup sits at z-index 1, so card buttons (z-10) and our chips painted over the open menu. Lift it.
-    const popper = dropdown.shadowRoot?.querySelector('rpl-popper')?.shadowRoot;
+    const popper = dropdown!.shadowRoot?.querySelector('rpl-popper')?.shadowRoot;
     if (popper && ![...this.nativeLoadingStyles].some((style) => style.parentNode === popper)) {
       const style = make('style');
       style.dataset.rtUi = 'popup-style';
@@ -99,8 +104,8 @@ export const activityMenuMethods = {
     }
     // Phones: Sort & filter on the profile feed opens as Reddit's bottom sheet (search builds its own sheets).
     if (popper) popper.host.toggleAttribute('data-rt-sheet', !this.isSearch());
-    this.syncFeedSheet(dropdown);
-    this.hookPhoneSheet(dropdown);
+    this.syncFeedSheet(dropdown!);
+    this.hookPhoneSheet(dropdown!);
     const nativeOwner =
       !this.archiveOnly &&
       !this.blockedProfile &&
@@ -114,22 +119,22 @@ export const activityMenuMethods = {
     if (this.activityMain !== menu) {
       this.clearActivityMenu();
       this.activityMain = menu;
-      this.activityDropdown = dropdown;
-      this.relabelTrigger(dropdown);
+      this.activityDropdown = dropdown!;
+      this.relabelTrigger(dropdown!);
       // Chips drawn before this button existed had no badge to put the count on (filters from the address, Back).
       queueMicrotask(() => {
         if (this.rtChips) this.renderFilterChips();
         else this.placeFilterChips();
       });
-      const content = menu.parentElement,
-        subs = [],
+      const content = menu.parentElement!,
+        subs: SubmenuRow[] = [],
         polished = true;
       if (polished) {
         menu.dataset.rtFeedOptions = 'true';
         content.dataset.rtFeedOptionsHost = 'true';
       }
-      const row = (label?, icon?, tail?) => {
-        const el = make('rpl-menu-item', 'cursor-pointer'),
+      const row = (label: string, icon: string | Node | null, tail?: string) => {
+        const el: MenuRow = make('rpl-menu-item', 'cursor-pointer'),
           body = make('div', 'flex justify-between items-center w-full'),
           caption = make('div', 'flex items-center gap-xs rt-menu-caption');
         for (const [k, v] of Object.entries({
@@ -141,15 +146,15 @@ export const activityMenuMethods = {
         }))
           el.setAttribute(k, v);
         const lead = typeof icon === 'string' ? glyph(icon) : icon;
-        lead?.classList?.add('rt-menu-lead');
-        caption.append(lead, document.createTextNode(label));
+        (lead as E)?.classList?.add('rt-menu-lead');
+        caption.append(lead!, document.createTextNode(label));
         body.append(caption);
         if (tail) body.append(glyph(tail));
         el.tabIndex = -1;
         el.append(body);
         return el;
       };
-      const activate = (el?, fn?) => {
+      const activate = (el: HTMLElement, fn: (event: Event) => void) => {
         el.addEventListener('click', fn);
         el.addEventListener(
           'keydown',
@@ -163,8 +168,8 @@ export const activityMenuMethods = {
           true
         );
       };
-      const submenu = (key?) => {
-        const el = make('rpl-menu', 'rt-activity-submenu hidden');
+      const submenu = (key?: string) => {
+        const el: SubmenuRow = make('rpl-menu', 'rt-activity-submenu hidden');
         el.dataset.rtUi = 'activity-filter-option';
         if (key) el.dataset.rtSubKey = key;
         if (polished) el.dataset.rtFeedOptions = 'true';
@@ -175,7 +180,7 @@ export const activityMenuMethods = {
       };
       // Top-style navigation: one submenu open at a time, inside the same dropdown.
       // Search-page submenus keep the main menu's height; profile Sort & filter submenus size to their own content (see CSS).
-      const open = (target?, focus?) => {
+      const open = (target: SubmenuRow | null, focus?: HTMLElement | null) => {
         if (target && !menu.classList.contains('hidden')) {
           const height = menu.getBoundingClientRect().height;
           if (height > 0) target.style.setProperty('--rt-menu-height', Math.round(height) + 'px');
@@ -190,27 +195,27 @@ export const activityMenuMethods = {
         (
           focus ||
           (target
-            ? target.querySelector(polished ? '.rt-sub-back,rpl-menu-item' : 'rpl-menu-item')
+            ? target.querySelector<H>(polished ? '.rt-sub-back,rpl-menu-item' : 'rpl-menu-item')
             : this.lastSubmenuRow)
         )?.focus({ preventScroll: true });
       };
       this.openFeedSubmenu = open;
-      const entry = (label?, icon?, sub?, { back = true } = {}) => {
+      const entry = (label: string, icon: string | Node | null, sub: SubmenuRow, { back = true } = {}) => {
         const el = row(label, icon, 'chevron-right');
         el.setAttribute('aria-haspopup', 'menu');
         el.rtSubmenu = sub;
         el.rtLabel = label;
         const value = make('span', 'rt-menu-value text-12 text-neutral-content-weak ms-auto me-xs');
         value.dataset.rtMenuValue = 'true';
-        el.firstElementChild.insertBefore(value, el.firstElementChild.lastElementChild);
+        el.firstElementChild!.insertBefore(value, el.firstElementChild!.lastElementChild);
         activate(el, () => {
           this.lastSubmenuRow = el;
           open(sub);
           el.rtOnOpen?.();
         });
         if (back) {
-          if (polished && (globalThis as any).RTFeedFilters?.submenuHeader) {
-            const header = (globalThis as any).RTFeedFilters.submenuHeader(label, () => open(null));
+          if (polished && globalThis.RTFeedFilters?.submenuHeader) {
+            const header = globalThis.RTFeedFilters.submenuHeader(label, () => open(null));
             header.head.dataset.rtUi = 'submenu-back';
             sub.append(header.head);
           } else {
@@ -226,9 +231,9 @@ export const activityMenuMethods = {
       this.purgeStaleMenu(content, menu);
       // Group Reddit's own sections (sort, view) into Top-style submenus so the
       // menu stays short. Its rows move (keeping their handlers) and are put back on teardown.
-      const groups = [];
-      let current = null;
-      for (const node of [...menu.children]) {
+      const groups: NativeMenuGroup[] = [];
+      let current: NativeMenuGroup | null = null;
+      for (const node of [...menu.children] as MenuRow[]) {
         if (node.dataset?.rtUi) continue;
         if (node.matches('rpl-menu-item')) {
           if (!current) groups.push((current = { header: null, items: [] }));
@@ -239,7 +244,7 @@ export const activityMenuMethods = {
       // Comments has no View section, so its single Sort group is grouped too.
       if (native.length >= (this.context.view === 'comments' || this.isSearch() ? 1 : 2))
         for (const [index, group] of native.entries()) {
-          const label = index === 0 ? 'Sort' : group.header?.textContent.trim() || 'View',
+          const label = index === 0 ? 'Sort' : group.header?.textContent!.trim() || 'View',
             sub = submenu(index === 0 ? 'sort' : 'view'),
             anchor = document.createComment('rt-menu-group');
           group.items[0].before(anchor);
@@ -248,7 +253,7 @@ export const activityMenuMethods = {
             for (const item of group.items) {
               const original = item.querySelector('svg[icon-name]:not([icon-name="checkmark"])'),
                 name = original?.getAttribute('icon-name'),
-                label = (item.getAttribute('aria-label') || item.textContent).trim().toLowerCase(),
+                label = (item.getAttribute('aria-label') || item.textContent!).trim().toLowerCase(),
                 fallback = index === 0 ? 'sort' : 'classic';
               const icon = globalThis.RTFeedFilters?.svgIcon?.(
                 nativeMenuIcons[label] || name?.replace(/-fill$/, '') || fallback,
@@ -299,22 +304,21 @@ export const activityMenuMethods = {
               const time = submenu('top'),
                 back = () => open(sub, top);
               const header =
-                (globalThis as any).RTFeedFilters?.submenuHeader?.('Time range', back)?.head ||
-                button('Back', back);
+                globalThis.RTFeedFilters?.submenuHeader?.('Time range', back)?.head || button('Back', back);
               header.dataset.rtUi = 'submenu-back';
               time.append(header, ...times.map((item) => item.cloneNode(true)));
               content.append(time);
               this.activityMenuRows.push(time);
-              const openTime = (event?) => {
-                if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+              const openTime = (event: Event) => {
+                if (event.type === 'keydown' && !['Enter', ' '].includes((event as K).key)) return;
                 if (!event.composedPath().includes(top)) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 open(time);
               };
-              for (const type of ['click', 'keydown']) dropdown.addEventListener(type, openTime, true);
-              group.rtIconRestores.push(() => {
-                for (const type of ['click', 'keydown']) dropdown.removeEventListener(type, openTime, true);
+              for (const type of ['click', 'keydown']) dropdown!.addEventListener(type, openTime, true);
+              group.rtIconRestores!.push(() => {
+                for (const type of ['click', 'keydown']) dropdown!.removeEventListener(type, openTime, true);
               });
               time.rtBack = back;
             }
@@ -324,7 +328,7 @@ export const activityMenuMethods = {
         activity = entry(this.isOwnList() ? 'List' : 'Activity', 'activity', sub);
       activity.dataset.rtActivity = 'true';
       activity.dataset.rtUi = 'activity-filter-option';
-      activity.querySelector('[data-rt-menu-value]').dataset.rtActivityValue = 'true';
+      activity.querySelector<H>('[data-rt-menu-value]')!.dataset.rtActivityValue = 'true';
       menu.append(activity);
       for (const [value, label, icon] of this.isOwnList()
         ? []
@@ -335,7 +339,7 @@ export const activityMenuMethods = {
           ]) {
         const option = row(label, icon);
         option.dataset.rtActivityFilter = value;
-        activate(option, () => this.setActivityFilter(value, () => this.closeFeedMenu(dropdown, open)));
+        activate(option, () => this.setActivityFilter(value, () => this.closeFeedMenu(dropdown!, open)));
         sub.append(option);
       }
       sub.dataset.rtRemovalOwner = removalOwner;
@@ -376,15 +380,15 @@ export const activityMenuMethods = {
           if (value === current) {
             const mark = glyph('checkmark');
             mark.dataset.rtCheck = 'true';
-            option.firstElementChild.append(mark);
+            option.firstElementChild!.append(mark);
           }
           activate(option, () => {
-            this.closeFeedMenu(dropdown, open);
+            this.closeFeedMenu(dropdown!, open);
             if (value === current) return;
             const route = pageRoute();
             if (route)
               this.navigateProfileSearch(
-                { ...route, list: value || undefined },
+                { ...route, list: value || undefined } as ProfileRoute,
                 route.q || '',
                 Boolean(value)
               );
@@ -400,13 +404,13 @@ export const activityMenuMethods = {
       const refresh = row(this.isOwnList() ? 'Refresh list' : 'Refresh activity', 'refresh');
       refresh.dataset.rtUi = 'activity-refresh';
       activate(refresh, () => {
-        this.closeFeedMenu(dropdown, open);
-        if (!this.discover.disabled) this.discover.click();
+        this.closeFeedMenu(dropdown!, open);
+        if (!this.discover!.disabled) this.discover!.click();
       });
       sub.append(divider, refresh);
       content.append(sub);
       this.activityMenuRows.push(activity, sub);
-      this.buildFilterMenu({ row, activate, submenu, entry, open, content, menu, dropdown });
+      this.buildFilterMenu({ row, activate, submenu, entry, open, content, menu, dropdown: dropdown! });
       if (polished)
         for (const sub of subs) {
           if (sub.hasAttribute('data-rt-panel')) continue;
@@ -417,7 +421,7 @@ export const activityMenuMethods = {
         }
       this.host?.setAttribute('data-rt-menu-ready', '');
       menu.setAttribute('data-rt-menu-ready', '');
-      this.activityKeydown = (event?) => {
+      this.activityKeydown = (event: KeyboardEvent) => {
         if (event.key === 'Escape' && this.openSubmenu) {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -430,15 +434,15 @@ export const activityMenuMethods = {
         if (
           !polished ||
           !this.openSubmenu ||
-          event.target.matches('input') ||
+          (event.target as E).matches('input') ||
           !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)
         )
           return;
-        const choices = [...this.openSubmenu.querySelectorAll('.rt-sub-back,rpl-menu-item')].filter(
+        const choices = [...this.openSubmenu.querySelectorAll<H>('.rt-sub-back,rpl-menu-item')].filter(
           (el) => !el.hidden && el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled')
         );
         if (!choices.length) return;
-        const at = choices.indexOf(event.target.closest('.rt-sub-back,rpl-menu-item')),
+        const at = choices.indexOf((event.target as E).closest<H>('.rt-sub-back,rpl-menu-item')!),
           next =
             event.key === 'Home'
               ? 0
@@ -457,16 +461,16 @@ export const activityMenuMethods = {
           else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
         }
       };
-      dropdown.addEventListener('keydown', this.activityKeydown, true);
+      dropdown!.addEventListener('keydown', this.activityKeydown, true);
       // Opening Sort & filter always starts at the main menu; closing it resets too.
-      this.activityTriggerClick = (event?) => {
-        if (event.target?.closest?.(FEED_TRIGGER)) open(null);
+      this.activityTriggerClick = (event: Event) => {
+        if ((event.target as E)?.closest?.(FEED_TRIGGER)) open(null);
       };
-      dropdown.addEventListener('click', this.activityTriggerClick, true);
+      dropdown!.addEventListener('click', this.activityTriggerClick, true);
       // Close ours when the dropdown closes, or when Reddit opens its own submenu (Top) from ours.
-      let wasOpen = dropdown.hasAttribute('open');
+      let wasOpen = dropdown!.hasAttribute('open');
       this.activityMenuObserver = new MutationObserver(() => {
-        const isOpen = dropdown.hasAttribute('open');
+        const isOpen = dropdown!.hasAttribute('open');
         if (isOpen !== wasOpen) {
           wasOpen = isOpen;
           if (isOpen && this.searchRestoringMenu) {
@@ -484,7 +488,7 @@ export const activityMenuMethods = {
         const nativeOpen = [...content.children].some(
           (node) =>
             node !== menu &&
-            !subs.includes(node) &&
+            !subs.includes(node as SubmenuRow) &&
             node.matches('rpl-menu') &&
             !node.classList.contains('hidden')
         );
@@ -494,7 +498,7 @@ export const activityMenuMethods = {
           this.activityOpen = false;
         }
       });
-      this.activityMenuObserver.observe(dropdown, {
+      this.activityMenuObserver.observe(dropdown!, {
         attributes: true,
         attributeFilter: ['open', 'class'],
         subtree: true
@@ -502,7 +506,7 @@ export const activityMenuMethods = {
       // Reddit re-rendering its menu while ours was open (a filter just changed): come back to the same submenu.
       const resume = this.resumeSubmenu;
       this.resumeSubmenu = null;
-      if (resume && Date.now() - resume.at < 2000 && dropdown.hasAttribute('open')) {
+      if (resume && Date.now() - resume.at < 2000 && dropdown!.hasAttribute('open')) {
         const target = subs.find((el) => el.dataset.rtSubKey === resume.key);
         if (target) open(target);
       }
@@ -516,36 +520,36 @@ export const activityMenuMethods = {
           item.matches('[aria-current="true"],[aria-current="page"]')
       );
       const label = checked?.getAttribute('aria-label') || '';
-      const value = group.row.querySelector('[data-rt-menu-value]');
+      const value = group.row.querySelector('[data-rt-menu-value]')!;
       if (value.textContent !== label) value.textContent = label;
     }
     if (this.searchResumeMenu && this.isSearch()) {
       const saved = this.searchResumeMenu,
-        sub = [...this.activityDropdown.querySelectorAll('[data-rt-sub-key]')].find(
+        sub = [...this.activityDropdown!.querySelectorAll<SubmenuRow>('[data-rt-sub-key]')].find(
           (el) => el.dataset.rtSubKey === saved.key
         );
       this.searchResumeMenu = null;
       if (sub) {
-        this.searchRestoringMenu = !this.activityDropdown.hasAttribute('open');
-        this.activityDropdown.setAttribute('open', '');
-        this.activityMain.classList.remove('hidden');
-        this.openFeedSubmenu(sub);
+        this.searchRestoringMenu = !this.activityDropdown!.hasAttribute('open');
+        this.activityDropdown!.setAttribute('open', '');
+        this.activityMain!.classList.remove('hidden');
+        this.openFeedSubmenu!(sub);
         if (saved.height) sub.style.setProperty('--rt-menu-height', saved.height);
       }
     }
     const value = this.activityMain?.querySelector('[data-rt-activity-value]'),
-      labels = { all: 'All', hidden: 'Hidden', deleted: 'Deleted' };
+      labels: Record<string, string> = { all: 'All', hidden: 'Hidden', deleted: 'Deleted' };
     if (value && value.textContent !== labels[this.activityFilter])
       value.textContent = labels[this.activityFilter];
-    for (const row of this.activityMenu.querySelectorAll('[data-rt-activity-filter]')) {
+    for (const row of this.activityMenu!.querySelectorAll<H>('[data-rt-activity-filter]')) {
       const checked = row.dataset.rtActivityFilter === this.activityFilter;
       if (row.getAttribute('aria-current') !== String(checked))
         row.setAttribute('aria-current', String(checked));
       let mark = row.querySelector('[data-rt-check]');
       if (checked && !mark) {
         mark = glyph('checkmark');
-        mark.dataset.rtCheck = 'true';
-        row.firstElementChild.append(mark);
+        (mark as H).dataset.rtCheck = 'true';
+        row.firstElementChild!.append(mark);
       } else if (!checked) mark?.remove();
     }
     this.syncFilterMenu();

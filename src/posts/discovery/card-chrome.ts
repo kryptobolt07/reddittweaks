@@ -3,16 +3,20 @@ import { env } from './env';
 import { avatarHints } from './constants';
 import { itemKey, make } from './dom-helpers';
 import { glyph } from './icons';
+import type { CardNode, DiscoveryPost, NativeEntry } from './types';
+import type { RemovalVerdict } from './removal-types';
+
+type FlairPart = RTFlairRichtextItem & { a?: string };
 
 export const cardChromeMethods = {
   // Animate only cards that land between cards Reddit had already shown;
   // cards at the feed end or alongside a new native page just appear.
-  animateEntrance(this: Discovery, nodes?, shown?) {
-    const entering = new Set(nodes);
+  animateEntrance(this: Discovery, nodes: Iterable<CardNode>, shown: Set<Element>) {
+    const entering = new Set<Element>(nodes);
     for (const node of nodes) {
       const slot = this.feedSlot(node);
       if (slot !== node || node.hidden || node.parentElement !== this.feed) continue;
-      let next = node.nextElementSibling;
+      let next = node.nextElementSibling as HTMLElement | null;
       while (
         next &&
         (entering.has(next) ||
@@ -20,10 +24,10 @@ export const cardChromeMethods = {
           next.hasAttribute('data-rt-order-pending') ||
           next.hasAttribute('data-rt-filter-hidden'))
       )
-        next = next.nextElementSibling;
+        next = next.nextElementSibling as HTMLElement | null;
       if (!next || !shown.has(next)) continue;
       node.classList.add('rt-native-enter', 'rt-native-inserted');
-      clearTimeout(node.rtEnterTimer);
+      clearTimeout(node.rtEnterTimer!);
       node.rtEnterTimer = setTimeout(() => {
         node.rtEnterTimer = null;
         node.classList.remove('rt-native-enter', 'rt-native-inserted');
@@ -34,10 +38,10 @@ export const cardChromeMethods = {
   // Reddit separates feed cards with one native rule after each card. Post
   // fragments bring theirs; comment fragments and our own fallbacks do not,
   // so add exactly one with Reddit's classes when the card has none.
-  ensureCardRule(this: Discovery, node?) {
+  ensureCardRule(this: Discovery, node?: HTMLElement | null) {
     if (!node?.matches?.('.rt-native-card')) return;
     const own = node.querySelector(':scope > hr[data-rt-card-rule]'),
-      native = [...node.querySelectorAll('hr')].filter(
+      native = [...node.querySelectorAll<HTMLElement>('hr')].filter(
         (rule) => rule !== own && !rule.closest('shreddit-post,shreddit-profile-comment')
       );
     if (this.blockedProfile) {
@@ -60,7 +64,7 @@ export const cardChromeMethods = {
 
   // One compact state pill with its evidence as the tooltip (spec §3, U1/U2).
   // A removal is one red ban icon, like the status icons of profile search; its wording is in the tooltip (spec §27).
-  removalPill(this: Discovery, removal?, post = null) {
+  removalPill(this: Discovery, removal: RemovalVerdict, post: DiscoveryPost | null = null) {
     const pill = make('span', 'rt-removal-pill rt-post-indicator');
     pill.dataset.rtRemoval = post?.approved ? 'approved' : removal.state;
     pill.dataset.rtConfidence = removal.confidence;
@@ -88,7 +92,7 @@ export const cardChromeMethods = {
       age = post?.checking
         ? 'Checking now…'
         : post?.checkedAt && ago
-          ? ago(post.checkedAt) + (post.checkFailedAt > post.checkedAt ? ' (the latest check failed)' : '')
+          ? ago(post.checkedAt) + (post.checkFailedAt! > post.checkedAt ? ' (the latest check failed)' : '')
           : '';
     if (post?.checking) {
       pill.dataset.rtChecking = '';
@@ -105,7 +109,7 @@ export const cardChromeMethods = {
 
   // How far down Reddit's own New feed has paged: the oldest native date while a next page exists, -Infinity once
   // it ended. A pager swap can leave no continuation for a moment, so its loss counts only after 1.5 s.
-  updateNativeReach(this: Discovery, continuation?, normal?) {
+  updateNativeReach(this: Discovery, continuation: Element | null, normal: NativeEntry[]) {
     if (this.context?.sort !== 'new' || this.isSearch() || this.context.section) {
       this.nativeReach = -Infinity;
       return;
@@ -130,7 +134,7 @@ export const cardChromeMethods = {
 
   // With a filter on New, archive and search matches show before Reddit's own feed has paged down to their date.
   // Until it has, nothing says the profile leaves them out, so they get a source label, not "Not shown" (eye-slash).
-  notReachedYet(this: Discovery, post?) {
+  notReachedYet(this: Discovery, post: DiscoveryPost) {
     return (
       !['deleted', 'removed'].includes(post.status) &&
       (post.source !== 'arctic-shift' || post.status === 'available') &&
@@ -141,7 +145,7 @@ export const cardChromeMethods = {
     );
   },
 
-  indicator(this: Discovery, post?) {
+  indicator(this: Discovery, post: DiscoveryPost) {
     if (this.notReachedYet(post)) {
       const label =
           (post.source === 'arctic-shift' ? 'Arctic Shift snapshot' : 'Found through public Reddit search') +
@@ -185,18 +189,18 @@ export const cardChromeMethods = {
   },
 
   // Archive text for this exact item and author, never a placeholder.
-  snapshotText(this: Discovery, post?) {
+  snapshotText(this: Discovery, post: DiscoveryPost) {
     const archive = this.archived.get(itemKey(post)),
       own =
         archive?.source === 'arctic-shift' &&
         archive.fullname === post.fullname &&
         archive.author?.toLowerCase() === this.context?.username?.toLowerCase();
     const text =
-      post.archivedBody || (post.source === 'arctic-shift' ? post.body : '') || (own ? archive.body : '');
+      post.archivedBody || (post.source === 'arctic-shift' ? post.body : '') || (own ? archive!.body : '');
     return text && !['[deleted]', '[removed]'].includes(text) ? text : '';
   },
 
-  snapshot(this: Discovery, text?) {
+  snapshot(this: Discovery, text: string) {
     const details = make('details', 'rt-post-snapshot');
     details.title = 'Text recovered from Arctic Shift · May differ from the current post';
     details.open = this.settings.restoreDeletedContent === true;
@@ -206,7 +210,7 @@ export const cardChromeMethods = {
 
   // The page is searched once per community. A miss is kept while the page's links
   // and images are unchanged (and for at most half a minute).
-  communityAvatarUrl(this: Discovery, subreddit?) {
+  communityAvatarUrl(this: Discovery, subreddit: string) {
     const name = subreddit.toLowerCase(),
       cached = avatarHints.get(name),
       shape = document.links.length + ':' + document.images.length;
@@ -222,7 +226,7 @@ export const cardChromeMethods = {
           .find((a) => {
             try {
               return (
-                new URL(a.getAttribute('href'), location.origin).pathname.toLowerCase() === href &&
+                new URL(a.getAttribute('href')!, location.origin).pathname.toLowerCase() === href &&
                 a.querySelector('img[src]')
               );
             } catch {
@@ -231,16 +235,16 @@ export const cardChromeMethods = {
           })
           ?.querySelector('img[src]'),
       url = env.M.avatarUrl(hint?.getAttribute('src')) || '';
-    if (avatarHints.size >= 300) avatarHints.delete(avatarHints.keys().next().value);
+    if (avatarHints.size >= 300) avatarHints.delete(avatarHints.keys().next().value!);
     avatarHints.set(name, { url, shape, at: Date.now() });
     return url;
   },
 
-  communityAvatar(this: Discovery, subreddit?) {
+  communityAvatar(this: Discovery, subreddit: string) {
     const avatar = make('span', 'inline-flex items-center justify-center w-lg h-lg relative shrink-0');
     avatar.setAttribute('avatar', '');
     const url = this.communityAvatarUrl(subreddit);
-    const show = (src?) => {
+    const show = (src: string) => {
       const image = make('img', 'mb-0 rounded-full overflow-hidden w-full h-full');
       image.src = src;
       image.alt = '';
@@ -280,7 +284,7 @@ export const cardChromeMethods = {
     return avatar;
   },
 
-  renderFlairPill(this: Discovery, post?) {
+  renderFlairPill(this: Discovery, post?: DiscoveryPost | null) {
     const rich = Array.isArray(post?.flairRichtext) ? post.flairRichtext : [];
     if (!post?.flair && !rich.length) return null;
     const flair = make('span', 'rt-archive-flair');
@@ -289,22 +293,22 @@ export const cardChromeMethods = {
       'span',
       'bg-tone-4 inline-block truncate max-w-full text-12 font-normal align-text-bottom box-border px-[6px] rounded-5 leading-4 text-secondary relative -top-2xs xs:top-[-2px] my-2xs xs:mb-sm py-0 rt-archive-flair-pill'
     );
-    if (post.flair) pill.dataset.rtFlair = post.flair;
-    if (post.flairBg && /^#[0-9a-f]{3,8}$/i.test(post.flairBg)) {
-      pill.style.backgroundColor = post.flairBg;
+    if (post!.flair) pill.dataset.rtFlair = post!.flair;
+    if (post!.flairBg && /^#[0-9a-f]{3,8}$/i.test(post!.flairBg)) {
+      pill.style.backgroundColor = post!.flairBg;
       pill.classList.add('rt-flair-colored');
     }
-    if (post.flairTextColor === 'light' || post.flairTextColor === 'dark')
-      pill.classList.add('rt-flair-' + post.flairTextColor);
+    if (post!.flairTextColor === 'light' || post!.flairTextColor === 'dark')
+      pill.classList.add('rt-flair-' + post!.flairTextColor);
     const text = make('div', 'flair-content max-w-full overflow-hidden whitespace-nowrap text-ellipsis');
-    if (post.flair) text.setAttribute('aria-label', 'Flair: ' + post.flair);
+    if (post!.flair) text.setAttribute('aria-label', 'Flair: ' + post!.flair);
     text.dir = 'auto';
     if (rich.length && rich.some((p) => p.e === 'emoji' && p.u)) {
       for (const part of rich) {
         if (part.e === 'emoji' && env.M.mediaUrl(part.u)) {
           const em = make('img', 'rt-flair-emoji');
           em.src = env.M.mediaUrl(part.u);
-          em.alt = part.a || '';
+          em.alt = (part as FlairPart).a || '';
           em.width = em.height = 16;
           em.loading = 'lazy';
           em.decoding = 'async';
@@ -312,7 +316,7 @@ export const cardChromeMethods = {
           text.append(em);
         } else if (part.t) text.append(document.createTextNode(part.t));
       }
-    } else text.textContent = post.flair || '';
+    } else text.textContent = post!.flair || '';
     pill.append(text);
     flair.append(pill);
     return flair;

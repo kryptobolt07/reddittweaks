@@ -1,10 +1,38 @@
 import { searchSorts } from '../discovery-route';
 import type { Discovery } from './controller';
+import type { BlockedProbe, Context, FeedFilterState, FeedNode, ProfileRoute } from './types';
 import { env } from './env';
 import { button, make, replaceUrl } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
-export const searchViewMethods = {
+type E = Element;
+type H = HTMLElement;
+
+interface SearchViewMethods {
+  isOwnList(this: Discovery): boolean;
+  isSearch(this: Discovery): boolean;
+  searchKind(this: Discovery): 'comment' | 'post';
+  effectiveSort(this: Discovery): string | undefined;
+  clientSearchOn(this: Discovery): boolean;
+  readFilters(this: Discovery, context?: Context | null): FeedFilterState | null;
+  reattachSearchView(this: Discovery): boolean;
+  syncRemovedChrome(this: Discovery): void;
+  buildViewPill(this: Discovery): HTMLElement | null;
+  mountRemovedFeed(this: Discovery, main: Element): FeedNode | null;
+  mountSearchFeed(this: Discovery, main: Element): FeedNode | null;
+  suppressSearchPage(this: Discovery): void;
+  restartSearch(this: Discovery, next: FeedFilterState, options?: { write?: boolean }): void;
+  probeBlockedProfile(this: Discovery, context: ProfileRoute): Promise<void>;
+  probeArchivedProfile(this: Discovery, context: ProfileRoute): Promise<void>;
+  renderBlockedUnsupportedNote(
+    this: Discovery,
+    context: ProfileRoute,
+    notice: Element | null | undefined,
+    cached?: Partial<BlockedProbe>
+  ): void;
+}
+
+export const searchViewMethods: SearchViewMethods = {
   isOwnList(this: Discovery) {
     return Boolean(this.context?.list && this.context.view === 'search');
   },
@@ -19,7 +47,7 @@ export const searchViewMethods = {
 
   effectiveSort(this: Discovery) {
     return this.isSearch() || this.isOwnList()
-      ? this.rtFilters?.sort || this.context.sort
+      ? this.rtFilters?.sort || this.context!.sort
       : this.context?.sort;
   },
 
@@ -27,10 +55,10 @@ export const searchViewMethods = {
     return !this.archiveOnly && !this.oldSort() && !this.searchParsed?.invalid;
   },
 
-  readFilters(this: Discovery, context: any = (this as any).context) {
+  readFilters(this: Discovery, context: Context | null = this.context) {
     const f = globalThis.RTFeedFilters;
     if (!f) return null;
-    const state = (f as any).read(location);
+    const state = f.read(location);
     // Removed and History filter the list they have read; they have no sort of ours.
     if (context?.section) {
       state.sort = null;
@@ -40,19 +68,19 @@ export const searchViewMethods = {
     const p = new URLSearchParams(location.search),
       sort = p.get('rt_sort');
     state.sort =
-      (context.list ? ['list', 'new', 'old'] : searchSorts).includes(sort) &&
+      (context.list ? ['list', 'new', 'old'] : searchSorts).includes(sort!) &&
       (sort !== 'relevance' || context.q)
         ? sort
         : null;
     if (!p.has('rt_date') && context.range !== 'all')
-      state.date = { preset: context.range === 'day' ? '24h' : context.range };
+      state.date = { preset: (context.range === 'day' ? '24h' : context.range)! };
     return state;
   },
 
   reattachSearchView(this: Discovery) {
     const main = document.querySelector('main#main-content,main[role="main"],main');
-    if (!main || this.host.contains(this.feed)) return false;
-    if (this.context.section) {
+    if (!main || this.host!.contains(this.feed)) return false;
+    if (this.context!.section) {
       for (const [node, hidden] of this.searchHidden || [])
         if (!main.contains(node)) {
           node.hidden = hidden;
@@ -62,44 +90,44 @@ export const searchViewMethods = {
       const fresh = this.mountRemovedFeed(main);
       if (!fresh) return false;
       queueMicrotask(() => this.resumeOwnList());
-      fresh.replaceWith(this.feed);
+      fresh.replaceWith(this.feed!);
       this.searchFeed = this.feed;
-      this.feed.before(this.host);
+      this.feed!.before(this.host!);
       return true;
     }
     const results = [...main.children].find(
         (el) => el.matches('div.bg-neutral-background') && !el.querySelector('#search-results-page-tabgroup')
       ),
       tabs = main.querySelector('#search-results-page-tabgroup');
-    if (results) results.before(this.feed);
+    if (results) results.before(this.feed!);
     else if (tabs) {
       let row = tabs;
-      while (row.parentElement !== main) row = row.parentElement;
-      row.after(this.feed);
-    } else main.append(this.feed);
-    this.feed.before(this.host);
+      while (row.parentElement !== main) row = row.parentElement!;
+      row.after(this.feed!);
+    } else main.append(this.feed!);
+    this.feed!.before(this.host!);
     this.scopeSwitcher?.remove();
     this.scopeSwitcher = null;
     this.searchHidden ||= new env.M.WeakElementMap();
     if (this.controlsTarget && !this.controlsTarget.isConnected) {
       this.clearActivityMenu();
     }
-    return this.feed.isConnected && this.host.isConnected;
+    return this.feed!.isConnected && this.host!.isConnected;
   },
 
   syncRemovedChrome(this: Discovery) {
     if (!this.context?.section) return;
     const main = this.feed?.closest('main');
     if (!main) return;
-    const protectedNode = (node?) =>
+    const protectedNode = (node: Element) =>
       node === main ||
       node.matches('aside,#right-sidebar-container') ||
       node.closest('shreddit-feed,aside,[data-rt-ui]') ||
       node.contains(this.feed) ||
       node.contains(this.host) ||
       node.querySelector('#profile-feed-tabgroup,h1,[data-testid="profile-display-name"]');
-    const hidden = new Set(),
-      hide = (node?) => {
+    const hidden = new Set<H>(),
+      hide = (node: H | null) => {
         if (!node || protectedNode(node)) return false;
         this.searchHidden ||= new env.M.WeakElementMap();
         if (!this.searchHidden.has(node)) this.searchHidden.set(node, node.hidden);
@@ -108,25 +136,25 @@ export const searchViewMethods = {
         hidden.add(node);
         return true;
       };
-    for (const node of main.querySelectorAll(
+    for (const node of main.querySelectorAll<H>(
       'create-post-entry-point-wrapper,shreddit-composer,[data-testid="create-post"],a[href$="/submit"],a[href$="/submit/"],a[href*="/submit?"],button[aria-label="Create post" i],rpl-dropdown:has(button[aria-label="Feed options"]),rpl-dropdown:has(button[data-rt-feed-trigger]),shreddit-sort-dropdown:not([sort-event="layout-view-change"]),shreddit-layout-switcher,[data-testid="feed-view-toggle"]'
     ))
       hide(node);
     // Remove empty wrapper space as well, without touching the profile heading, tab strip, sidebar or card actions.
     for (const start of [...hidden])
       for (
-        let parent = (start as any).parentElement;
+        let parent = start.parentElement;
         parent && !protectedNode(parent);
         parent = parent.parentElement
       ) {
-        const text = [...parent.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        const text = [...parent.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim());
         if (
           text ||
           ![...parent.children].every(
             (child) =>
-              child.hidden ||
+              (child as H).hidden ||
               child.matches('script,style') ||
-              (!child.childElementCount && !child.textContent.trim())
+              (!child.childElementCount && !child.textContent!.trim())
           )
         )
           break;
@@ -139,7 +167,7 @@ export const searchViewMethods = {
     // the pill parts, hide the empty row instead.
     if (this.context.list !== 'removed') return;
     const row = [
-      ...main.querySelectorAll('shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl')
+      ...main.querySelectorAll<H>('shreddit-async-loader[bundlename="shreddit_sort_dropdown"]>div.flex.h-xl')
     ].find((node) => !protectedNode(node) && !node.closest('[data-rt-search-hidden]'));
     if (!row) return;
     let pill = row.querySelector('shreddit-sort-dropdown[sort-event="layout-view-change"]');
@@ -149,10 +177,10 @@ export const searchViewMethods = {
         row.append(setter);
         this.removedViewPill = setter;
         pill = setter.firstElementChild;
-      } else if (!this.removedViewPill?.isConnected) hide(row.closest('div.my-xs') || row);
+      } else if (!this.removedViewPill?.isConnected) hide(row.closest<H>('div.my-xs') || row);
     }
     for (const link of pill?.querySelectorAll('a[href]') || []) {
-      const url = new URL(link.getAttribute('href'), location.href);
+      const url = new URL(link.getAttribute('href')!, location.href);
       if (url.searchParams.get('rt_view') === 'removed') continue;
       url.searchParams.set('rt_view', 'removed');
       link.setAttribute('href', url.pathname + url.search);
@@ -162,11 +190,11 @@ export const searchViewMethods = {
   // Reddit's View dropdown, in the markup Reddit serves on Saved (2026-12-03), for a list row Reddit left empty.
   buildViewPill(this: Discovery) {
     const F = globalThis.RTFeedFilters;
-    if (!(F as any)?.parsedElement || !F.svgIcon) return null;
+    if (!F?.parsedElement || !F.svgIcon) return null;
     const current =
       new URLSearchParams(location.search).get('feedViewType') === 'compactView' ? 'compactView' : 'cardView';
-    const setter = (F as any).parsedElement('shreddit-layout-event-setter'),
-      dropdown = (F as any).parsedElement(
+    const setter = F.parsedElement('shreddit-layout-event-setter'),
+      dropdown = F.parsedElement(
         'shreddit-sort-dropdown',
         'nd:block nd:max-h-[32px] nd:h-xl nd:invisible nd:w-[54px]'
       );
@@ -183,7 +211,7 @@ export const searchViewMethods = {
       dropdown.setAttribute(k, v);
     const selected = make('div');
     selected.slot = 'selected-item';
-    selected.append(F.svgIcon(current === 'compactView' ? 'classic' : 'card', 16));
+    selected.append(F.svgIcon(current === 'compactView' ? 'classic' : 'card', 16)!);
     const tip = make('div', '', 'Change post view');
     tip.slot = 'tooltip-content';
     const items = make('div');
@@ -213,7 +241,7 @@ export const searchViewMethods = {
         box = make('span', 'flex shrink-0 items-center justify-center h-xl w-xl text-20 leading-4'),
         text = make('span', 'flex flex-col justify-center min-w-0 shrink py-[0.375rem]'),
         tail = make('span', 'flex items-center shrink-0');
-      box.append(F.svgIcon(icon, 16));
+      box.append(F.svgIcon(icon, 16)!);
       text.append(
         make('span', 'text-body-2', label),
         make('span', 'text-caption-1 text-secondary-plain-weak')
@@ -230,15 +258,15 @@ export const searchViewMethods = {
     return setter;
   },
 
-  mountRemovedFeed(this: Discovery, main?) {
-    const native = main.querySelector('shreddit-feed:not([data-rt-ui])');
+  mountRemovedFeed(this: Discovery, main: Element) {
+    const native = main.querySelector<H>('shreddit-feed:not([data-rt-ui])');
     if (!native && !document.querySelector('#profile-feed-tabgroup')) return null;
     this.searchHidden ||= new env.M.WeakElementMap();
     this.sectionNative = native;
     for (const node of [
       native,
-      ...main.querySelectorAll('#empty-feed-content,[data-testid="empty-state"]')
-    ].filter(Boolean)) {
+      ...main.querySelectorAll<H>('#empty-feed-content,[data-testid="empty-state"]')
+    ].filter(Boolean) as H[]) {
       if (!this.searchHidden.has(node))
         this.searchHidden.set(node, node.hasAttribute('data-rt-search-hidden') ? false : node.hidden);
       node.hidden = true;
@@ -251,10 +279,10 @@ export const searchViewMethods = {
     return feed;
   },
 
-  mountSearchFeed(this: Discovery, main?) {
+  mountSearchFeed(this: Discovery, main: Element) {
     // A native feed lets the profile renderer own cards, hydration, virtualization
     // and the continuation sentinel, while Reddit retains its SPA search tabs.
-    const existing = main.querySelector('[data-rt-archive-feed]');
+    const existing = main.querySelector<FeedNode>('[data-rt-archive-feed]');
     if (existing) return existing;
     // Tabs can be outside main, and an empty-query page may never render a
     // result unit. Keep requiring native search evidence so outgoing profile
@@ -276,7 +304,7 @@ export const searchViewMethods = {
     if (results) results.before(feed);
     else if (tabs) {
       let row = tabs;
-      while (row.parentElement !== main) row = row.parentElement;
+      while (row.parentElement !== main) row = row.parentElement!;
       row.after(feed);
     } else main.append(feed);
     return feed;
@@ -290,7 +318,7 @@ export const searchViewMethods = {
         node.removeAttribute('data-rt-search-hidden');
         this.searchHidden.delete(node);
       }
-    const hide = (node?) => {
+    const hide = (node: H | null) => {
       if (
         !node ||
         node.matches('main,body,html,#search-results-page-tabgroup') ||
@@ -304,13 +332,13 @@ export const searchViewMethods = {
       node.setAttribute('data-rt-search-hidden', '');
     };
     const main = this.feed.closest('main');
-    for (const el of main?.children || []) if (el.matches('div.bg-neutral-background')) hide(el);
+    for (const el of main?.children || []) if (el.matches('div.bg-neutral-background')) hide(el as H);
     // Reddit's "Show results from all of Reddit" sits inside its hidden results block; show a copy above ours.
     const switcher = main?.querySelector(
       '[data-search-hidden] [data-testid="search-scope-switcher"],[data-rt-search-hidden] [data-testid="search-scope-switcher"]'
     );
     if (switcher && !this.scopeSwitcher?.isConnected) {
-      const copy = switcher.cloneNode(true);
+      const copy = switcher.cloneNode(true) as H;
       copy.dataset.rtUi = 'search-scope-switcher';
       copy.removeAttribute('data-testid');
       this.feed.before(copy);
@@ -321,20 +349,20 @@ export const searchViewMethods = {
     const feedbackNodes =
       main &&
       document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-        acceptNode: (node?) => {
+        acceptNode: (node: Node) => {
           if (node.nodeType === 1)
-            return (node as any).matches('[data-rt-ui],[data-rt-search-hidden],#search-results-page-tabgroup')
+            return (node as E).matches('[data-rt-ui],[data-rt-search-hidden],#search-results-page-tabgroup')
               ? NodeFilter.FILTER_REJECT
               : NodeFilter.FILTER_SKIP;
-          return /did you find what you were looking for\?/i.test((node as any).data)
+          return /did you find what you were looking for\?/i.test((node as Text).data)
             ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_SKIP;
         }
       });
-    const feedback = [];
-    while (feedbackNodes?.nextNode()) feedback.push(feedbackNodes.currentNode.parentElement);
+    const feedback: H[] = [];
+    while (feedbackNodes?.nextNode()) feedback.push(feedbackNodes.currentNode.parentElement!);
     for (const el of feedback) {
-      let box = el.closest('div,section,aside') || el;
+      let box: H = (el.closest('div,section,aside') || el) as H;
       while (box.parentElement && box.parentElement !== main) {
         const parent = box.parentElement;
         if (
@@ -348,7 +376,7 @@ export const searchViewMethods = {
           [...parent.children].some(
             (child) =>
               child !== box &&
-              child.textContent.trim() &&
+              child.textContent!.trim() &&
               !child.matches('button,[role="button"]') &&
               !child.querySelector('button,[role="button"]')
           )
@@ -358,7 +386,7 @@ export const searchViewMethods = {
       }
       hide(box);
     }
-    for (const unit of main?.querySelectorAll(
+    for (const unit of main?.querySelectorAll<H>(
       '[data-testid="search-sdui-post"],[data-testid="search-post-unit"],[data-testid="search-sdui-comment-unit"],[data-testid="search-error-message"],#empty-search-results,shreddit-search-load-more,faceplate-partial[loading],shreddit-feed-load-more-observer'
     ) || [])
       hide(unit);
@@ -366,7 +394,7 @@ export const searchViewMethods = {
     for (const spacer of document.querySelectorAll(
       '[data-testid="search-results-filter-spacer-desktop"],[data-testid="search-results-filter-spacer-mobile"]'
     )) {
-      for (const child of spacer.children) hide(child);
+      for (const child of spacer.children) hide(child as H);
     }
     // Some layouts have neither filter spacers nor sort links. Locate the
     // smallest shared row of native dropdown triggers in a sibling branch of
@@ -374,12 +402,12 @@ export const searchViewMethods = {
     // present) and stop at protected content.
     const tabs = document.getElementById('search-results-page-tabgroup');
     const triggers = 'button,[role="button"],[aria-haspopup],[slot="trigger"]';
-    const kinds = (node?) =>
+    const kinds = (node: Element) =>
       new Set(
         [...node.querySelectorAll(triggers)]
           .filter((el) => !el.closest('[data-rt-ui]'))
           .map((el) => {
-            const label = (el.getAttribute('aria-label') || el.textContent).trim();
+            const label = (el.getAttribute('aria-label') || el.textContent!).trim();
             if (/^(?:relevance|hot|top|new|most comments)(?:\s|$)/i.test(label)) return 'sort';
             if (/^(?:all time|past (?:hour|24 hours|day|week|month|year))(?:\s|$)/i.test(label))
               return 'time';
@@ -387,7 +415,7 @@ export const searchViewMethods = {
           })
           .filter(Boolean)
       );
-    const checkedRows = new WeakSet();
+    const checkedRows = new WeakSet<Element>();
     for (let branch = tabs; branch?.parentElement && !branch.matches('body'); branch = branch.parentElement) {
       for (const sibling of branch.parentElement.children) {
         if (sibling === branch || sibling.matches('[data-rt-ui]')) continue;
@@ -418,21 +446,21 @@ export const searchViewMethods = {
       'a[href*="/search/"][href*="sort="],a[href*="/search/"][href*="t="]'
     )) {
       if (anchor.closest('[data-rt-ui],#search-results-page-tabgroup')) continue;
-      hide(anchor.closest('faceplate-dropdown-menu,rpl-dropdown,faceplate-menu,shreddit-sort-dropdown'));
+      hide(anchor.closest<H>('faceplate-dropdown-menu,rpl-dropdown,faceplate-menu,shreddit-sort-dropdown'));
     }
   },
 
-  restartSearch(this: Discovery, next?, { write = true }: any = {}) {
+  restartSearch(this: Discovery, next: FeedFilterState, { write = true }: { write?: boolean } = {}) {
     const f = globalThis.RTFeedFilters,
       activity = this.activityFilter,
-      submenu = ['type', 'sub'].includes(this.openSubmenu?.dataset.rtSubKey)
+      submenu = ['type', 'sub'].includes(this.openSubmenu?.dataset.rtSubKey!)
         ? {
-            key: this.openSubmenu.dataset.rtSubKey,
-            height: this.openSubmenu.style.getPropertyValue('--rt-menu-height')
+            key: this.openSubmenu!.dataset.rtSubKey,
+            height: this.openSubmenu!.style.getPropertyValue('--rt-menu-height')
           }
         : null;
     if (write) {
-      (f as any).write(next);
+      f!.write(next);
       const url = new URL(location.href);
       // Explicit Any time must override an incoming Reddit t without deleting it.
       if (!next.date && url.searchParams.has('t')) url.searchParams.set('rt_date', 'all');
@@ -448,7 +476,7 @@ export const searchViewMethods = {
     this.renderFilterChips();
   },
 
-  async probeBlockedProfile(this: Discovery, context?) {
+  async probeBlockedProfile(this: Discovery, context: ProfileRoute) {
     const key = context.username.toLowerCase(),
       path = location.pathname,
       owner = env.loggedInOwner(),
@@ -486,7 +514,7 @@ export const searchViewMethods = {
 
   // Without signed-out sessions a block can't be told from a missing account: the archive is asked whether it knows the
   // name, and only then is its profile opened (S10, S11).
-  async probeArchivedProfile(this: Discovery, context?) {
+  async probeArchivedProfile(this: Discovery, context: ProfileRoute) {
     const key = context.username.toLowerCase(),
       path = location.pathname,
       owner = env.loggedInOwner(),
@@ -516,7 +544,7 @@ export const searchViewMethods = {
           )
         );
         result.archived = replies.some(
-          (reply) => reply.status === 'fulfilled' && reply.value?.posts?.length > 0
+          (reply) => reply.status === 'fulfilled' && reply.value?.posts?.length! > 0
         );
         result.checked = result.archived || replies.every((reply) => reply.status === 'fulfilled');
       }
@@ -529,7 +557,12 @@ export const searchViewMethods = {
     }
   },
 
-  renderBlockedUnsupportedNote(this: Discovery, context?, notice?, cached: any = {}) {
+  renderBlockedUnsupportedNote(
+    this: Discovery,
+    context: ProfileRoute,
+    notice: Element | null | undefined,
+    cached: Partial<BlockedProbe> = {}
+  ) {
     const old = notice?.querySelector('[data-rt-ui="blocked-unsupported"]');
     const text = !this.settings.archiveDiscovery
       ? 'If this account has blocked you, this browser can’t show it. With “Use the archive” on, its archived activity would open here.'

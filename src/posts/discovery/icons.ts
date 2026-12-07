@@ -1,7 +1,7 @@
 import { env } from './env';
 import { make } from './dom-helpers';
 
-export const nativeStatusPaths = {
+export const nativeStatusPaths: Record<string, string> = {
   hidden:
     'M3.497 3.503a.9.9 0 10-1.273 1.273l.909.909A10.141 10.141 0 00.92 8.472a3.225 3.225 0 000 3.058A10.296 10.296 0 0010 16.973a10.13 10.13 0 003.709-.712l1.457 1.457a.897.897 0 001.274 0 .9.9 0 000-1.273L3.497 3.503ZM10 15.172a8.497 8.497 0 01-7.495-4.494 1.448 1.448 0 010-1.354 8.436 8.436 0 011.9-2.365l2.069 2.068c-.062.271-.105.55-.105.84a3.77 3.77 0 003.767 3.767c.29 0 .569-.043.84-.106l1.31 1.31a8.284 8.284 0 01-2.284.335L10 15.172Zm.476-7.237L8.874 6.333a3.722 3.722 0 011.26-.233 3.77 3.77 0 013.767 3.767c0 .444-.091.864-.233 1.26l-1.603-1.603a1.963 1.963 0 00-1.59-1.589Zm8.605 3.595a10.297 10.297 0 01-2.22 2.792L15.59 13.05a8.512 8.512 0 001.905-2.372 1.448 1.448 0 000-1.354A8.496 8.496 0 007.69 5.15L6.282 3.742A10.249 10.249 0 0110 3.028c3.8 0 7.28 2.087 9.08 5.444a3.225 3.225 0 010 3.058Z',
   deleted:
@@ -9,7 +9,7 @@ export const nativeStatusPaths = {
 };
 
 // Native labels and our search options share one semantic mapping, even without native SVGs.
-export const sortIcons = {
+export const sortIcons: Record<string, string> = {
   relevance: 'search',
   hot: 'hot',
   top: 'top',
@@ -19,7 +19,7 @@ export const sortIcons = {
   comments: 'comment'
 };
 
-export const nativeMenuIcons = {
+export const nativeMenuIcons: Record<string, string> = {
   ...sortIcons,
   'most comments': 'comment',
   'most commented': 'comment',
@@ -80,7 +80,7 @@ export function glyph(kind = 'search') {
 export const unavailableAvatarUrl = () => 'https://www.redditstatic.com/shreddit/assets/suspended-snoo.png';
 
 // One clear line under the name, in Reddit's own words when its notice has them.
-export function accountStateLine(state?, notice?) {
+export function accountStateLine(state: string, notice?: Element | null) {
   if (state === 'blocked') {
     const line = make(
       'p',
@@ -133,7 +133,7 @@ export function accountStateLine(state?, notice?) {
   return line;
 }
 
-export function unavailableAvatar(state?, size = 64, notice = null) {
+export function unavailableAvatar(state?: string, size = 64, notice: Element | null = null) {
   const image = make('img', 'rt-unavailable-avatar');
   image.src = unavailableAvatarUrl();
   image.width = image.height = size;
@@ -143,7 +143,7 @@ export function unavailableAvatar(state?, size = 64, notice = null) {
   return image;
 }
 
-export function redditIcon(name?, size = 16) {
+export function redditIcon(name: string, size = 16) {
   if (name === 'nsfw') {
     const icon = globalThis.RTFeedFilters?.svgIcon('nsfw-fill-12', size);
     if (icon) {
@@ -173,7 +173,7 @@ export function redditIcon(name?, size = 16) {
 }
 
 // Reddit shows one of eight default avatars when a user has none; archives carry no avatar.
-export function defaultAvatar(name?, size?) {
+export function defaultAvatar(name: string | null | undefined, size: number) {
   // Reddit draws deleted authors as a grey silhouette on its avatar gradient, not a random default avatar.
   if (!env.M.validateUsername(name)) {
     const img = make('img', 'rounded-full shrink-0 rt-avatar-img rt-avatar-deleted');
@@ -195,6 +195,6 @@ export function defaultAvatar(name?, size?) {
   img.decoding = 'async';
   img.referrerPolicy = 'no-referrer';
   img.style.width = img.style.height = size + 'px';
-  if (env.M.validateUsername(name)) img.dataset.rtAvatarUser = name;
+  if (env.M.validateUsername(name)) img.dataset.rtAvatarUser = name!;
   return img;
 }

@@ -3,9 +3,12 @@ import { commentFieldsAll, postFieldsAll } from './constants';
 import { make } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
-export function tipsTarget(event?) {
-  const path = event.composedPath(),
-    field = path[0];
+type Field = HTMLInputElement | HTMLTextAreaElement;
+type E = Element;
+
+export function tipsTarget(event: Event): { input: Field; fields: readonly string[] } | null {
+  const path = event.composedPath() as E[],
+    field = path[0] as Field | undefined;
   if (!field?.matches?.('input,textarea')) return null;
   if (path.some((node) => node.matches?.('.rt-sra-cs-field')))
     return { input: field, fields: commentFieldsAll };
@@ -18,7 +21,7 @@ export function tipsTarget(event?) {
   return null;
 }
 
-export function closeTips(focus?) {
+export function closeTips(focus?: boolean) {
   if (!env.tipsCard) return;
   const { card, input, cleanup } = env.tipsCard;
   env.tipsCard = null;
@@ -27,7 +30,7 @@ export function closeTips(focus?) {
   if (focus) input.focus({ preventScroll: true });
 }
 
-export function openTips({ input, fields }) {
+export function openTips({ input, fields }: { input: Field; fields: readonly string[] }) {
   closeTips(false);
   const data = globalThis.RCSCore?.searchTips?.({ fields });
   if (!data) return;
@@ -68,23 +71,23 @@ export function openTips({ input, fields }) {
   card.style.left = Math.max(8, Math.min(box.left, innerWidth - width - 8)) + 'px';
   card.style.top =
     Math.min(box.bottom + 8, Math.max(8, innerHeight - card.getBoundingClientRect().height - 8)) + 'px';
-  const rows = () => [...list.querySelectorAll('.rt-tips-row')];
-  const keys = (event?) => {
+  const rows = () => [...list.querySelectorAll<HTMLButtonElement>('.rt-tips-row')];
+  const keys = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       closeTips(true);
       return;
     }
-    if (!card.contains(event.composedPath()[0])) return;
+    if (!card.contains(event.composedPath()[0] as Node)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const all = rows(),
-        at = all.indexOf(document.activeElement);
+        at = all.indexOf(document.activeElement as HTMLButtonElement);
       all[(at + (event.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
     }
   };
-  const outside = (event?) => {
+  const outside = (event: PointerEvent) => {
     if (!event.composedPath().includes(card)) closeTips(false);
   };
   const away = () => closeTips(false);

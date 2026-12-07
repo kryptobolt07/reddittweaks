@@ -1,15 +1,16 @@
 import { env } from './env';
+import type { ReadResponse, RequestParameters } from './types';
 
-export function redditRead(parameters?, signal?) {
+export function redditRead(parameters: RequestParameters, signal?: AbortSignal) {
   const channel = crypto.randomUUID(),
     id = crypto.randomUUID();
-  let timer;
-  return new Promise((resolve, reject) => {
-    const finish = (error?, result?) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<ReadResponse>((resolve, reject) => {
+    const finish = (error: Error | null, result?: ReadResponse) => {
       clearTimeout(timer);
       document.removeEventListener('rt-post-response', receive);
       signal?.removeEventListener('abort', cancel);
-      error ? reject(error) : resolve(result);
+      error ? reject(error) : resolve(result!);
     };
     const cancel = () => {
       document.dispatchEvent(
@@ -17,10 +18,10 @@ export function redditRead(parameters?, signal?) {
       );
       finish(Error('Post request cancelled.'));
     };
-    const receive = (event?) => {
-      let response;
+    const receive = (event: Event) => {
+      let response: ReadResponse;
       try {
-        response = JSON.parse(event.detail);
+        response = JSON.parse((event as CustomEvent<string>).detail);
       } catch {
         return;
       }
@@ -56,8 +57,8 @@ export function redditRead(parameters?, signal?) {
   });
 }
 
-export async function archiveRead(parameters?) {
-  let timer;
+export async function archiveRead(parameters: RequestParameters): Promise<ReadResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const response = await Promise.race([
       chrome.runtime.sendMessage({ scope: 'rt-posts', ...parameters, pageUrl: location.href }),
@@ -72,7 +73,7 @@ export async function archiveRead(parameters?) {
       });
     return response;
   } catch (error) {
-    if (/took too long/.test(error.message)) error.code = 'timeout';
+    if (/took too long/.test((error as Error).message)) (error as Error & { code?: string }).code = 'timeout';
     throw error;
   } finally {
     clearTimeout(timer);

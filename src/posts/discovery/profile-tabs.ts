@@ -1,4 +1,4 @@
-export function styleProfileTab(tab?, selected?) {
+export function styleProfileTab(tab: HTMLElement, selected: boolean) {
   tab.toggleAttribute('faceplate-tab-selected', selected);
   for (const name of ['bg-secondary-background-selected', '!text-neutral-content-strong', 'tab-selected'])
     tab.classList.toggle(name, selected);
@@ -15,10 +15,10 @@ export function styleProfileTab(tab?, selected?) {
   tab.tabIndex = selected ? 0 : -1;
 }
 
-export function selectProfileTab(tab?) {
-  const group = tab.parentElement,
+export function selectProfileTab(tab: HTMLElement) {
+  const group = tab.parentElement!,
     index = tab.slot.slice(5);
-  for (const link of group.querySelectorAll(':scope > a')) styleProfileTab(link, link === tab);
+  for (const link of group.querySelectorAll<HTMLElement>(':scope > a')) styleProfileTab(link, link === tab);
   group.setAttribute('pageindex', index);
   const panel = group.nextElementSibling;
   if (panel?.matches('faceplate-tabpanel')) panel.setAttribute('pageindex', index);

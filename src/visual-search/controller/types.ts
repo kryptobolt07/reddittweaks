@@ -337,23 +337,9 @@ export interface VisualSearchModelApi {
 
 export type FeedSheetApi = NonNullable<typeof RTFeedSheet>;
 
-export interface PostMenuDomApi {
-  inline: string;
-  holds(menu: Element, selector: string): boolean;
-  glyph(name: string): Element | null;
-  isMenuMutation(record: MutationRecord): boolean;
-  onlyMenuChanges(records: MutationRecord[]): boolean;
-  retainAction(portal: Element | null, selector: string): void;
-  reconcile(slot: Element): void;
-  closeSubmenu(immediate: boolean): void;
-}
+export type PostMenuDomApi = NonNullable<typeof RTPostMenuDOM>;
 
-export interface CommunityIconsApi {
-  color(sub: string | undefined): string | undefined;
-  peek(sub: string | undefined): string | null | undefined;
-  get(sub: string | undefined): Promise<string | null>;
-  prime(sub: string | undefined, url: string): void;
-}
+export type CommunityIconsApi = NonNullable<typeof RTCommunityIcons>;
 
 export interface ReverseProvider {
   key: string;
@@ -381,8 +367,6 @@ export interface ReverseSearchApi {
 
 declare global {
   var RTVisualSearchModel: VisualSearchModelApi | undefined;
-  var RTPostMenuDOM: PostMenuDomApi | undefined;
-  var RTCommunityIcons: CommunityIconsApi | undefined;
   var RTReverseSites: ReverseSitesApi | undefined;
   var RTSearchIcons: Record<string, string> | undefined;
   var RTVisualSearchStyles: string | undefined;

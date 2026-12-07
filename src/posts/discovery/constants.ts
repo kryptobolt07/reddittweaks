@@ -14,7 +14,7 @@ export const historyFullMs = 7 * 86400000;
 // list search can show its pill with Reddit's first header; every list request still re-confirms the account.
 export const identityKey = 'rt-own-identity-v1';
 
-export const mediaTypes = ['image', 'gif', 'video', 'gallery'];
+export const mediaTypes: string[] = ['image', 'gif', 'video', 'gallery'];
 
 // Widen only after live verification against native post AND comment search.
 // Each capability must preserve a superset; unsupported predicates stay local.
@@ -53,9 +53,9 @@ export const cardSelector =
   'shreddit-post[id],shreddit-profile-comment[comment-id],[data-testid="post-container"][data-fullname]';
 
 // Community artwork found on the page, kept per subreddit (a miss expires quickly).
-export const avatarHints = new Map();
+export const avatarHints = new Map<string, { url: string; shape: string; at: number }>();
 
-export const commentFades = new WeakMap();
+export const commentFades = new WeakMap<Element, HTMLElement>();
 
 // Search tips: Ctrl+/ (⌘/ on Mac) in a search box that uses our query language opens one compact card
 // under it, limited to the fields that box supports. Clicking a tip puts its example into the box.
@@ -162,7 +162,7 @@ export const parkLimit = 4;
 export const publishedProfileCard =
   ':scope > [data-rt-ui="activity-item"][data-rt-native-state="ready"]:not([hidden])';
 
-export const searchProofs = new WeakMap();
+export const searchProofs = new WeakMap<Element, RTSearchNativeFacts>();
 
 export const nativeQueueLimit = 64;
 

@@ -1,13 +1,23 @@
 import type { Discovery } from './controller';
+import type { ParkedViewState } from './types';
 import { env } from './env';
 import { sharedKeys } from './constants';
 import { nativeBatchState } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
+type H = HTMLElement;
+type Bag = Record<string, unknown>;
+type R = {
+  retainNavigation?: boolean;
+  detach?: boolean;
+  keepCards?: boolean;
+  restoreImmediately?: boolean;
+};
+
 export const viewResetMethods = {
   reset(
     this: Discovery,
-    { retainNavigation = false, detach = false, keepCards = false, restoreImmediately = false }: any = {}
+    { retainNavigation = false, detach = false, keepCards = false, restoreImmediately = false }: R = {}
   ) {
     this.stopRemovedRechecks();
     this.flushVirtualization();
@@ -19,13 +29,13 @@ export const viewResetMethods = {
       for (const controller of oldBatch.requests.values()) controller.abort();
       oldBatch.requests.clear();
     }
-    clearTimeout(this.scrollDeferTimer);
+    clearTimeout(this.scrollDeferTimer!);
     this.scrollDeferTimer = null;
     this.scrollDeferred?.clear();
-    clearTimeout(this.holdTimer);
+    clearTimeout(this.holdTimer!);
     this.holdTimer = null;
     this.holdKey = '';
-    clearTimeout(this.stripShowTimer);
+    clearTimeout(this.stripShowTimer!);
     this.stripShowTimer = null;
     this.stripGroup?.removeAttribute('data-rt-strip-placing');
     if (this.removedTabWrites?.frame) {
@@ -35,7 +45,7 @@ export const viewResetMethods = {
     }
     this.pagerPacer?.destroy();
     this.pagerPacer = null;
-    if (this.rtChips) (globalThis as any).RTFeedFilters?.releaseRail?.(this.rtChips);
+    if (this.rtChips) globalThis.RTFeedFilters?.releaseRail?.(this.rtChips);
     for (const node of this.nodes.values())
       if (node.rtEnterTimer) {
         clearTimeout(node.rtEnterTimer);
@@ -44,7 +54,7 @@ export const viewResetMethods = {
       }
     this.clearHeaderFilters({ keepElements: this.keepSearchControls() });
     this.listState = null;
-    clearTimeout(this.topLoaderTimer);
+    clearTimeout(this.topLoaderTimer!);
     this.topLoaderTimer = null;
     this.nativeReach = undefined;
     this.continuationSeenAt = undefined;
@@ -60,7 +70,7 @@ export const viewResetMethods = {
       tabShell = this.listTabsShell;
     const undoTabs = () => {
       for (const [tab, state] of tabs || []) {
-        tab.setAttribute('href', state.href);
+        tab.setAttribute('href', state.href!);
         tab.toggleAttribute('faceplate-tab-selected', state.selected);
         if (state.current == null) tab.removeAttribute('aria-current');
         else tab.setAttribute('aria-current', state.current);
@@ -86,14 +96,14 @@ export const viewResetMethods = {
         !this.dead &&
         this.settings?.postDiscovery !== false &&
         !(route?.kind === 'profile' && route.view === 'search');
-    const restore = (entries?) => {
+    const restore = (entries: Iterable<[HTMLElement, HTMLElement['hidden']]>) => {
       for (const [node, hidden] of entries)
         if (node.hasAttribute('data-rt-search-hidden')) {
           node.hidden = hidden;
           node.removeAttribute('data-rt-search-hidden');
         }
     };
-    clearTimeout(this.leaveRestoreTimer);
+    clearTimeout(this.leaveRestoreTimer!);
     this.leaveRestoreTimer = null;
     const pendingLeave = this.leaveHidden || [];
     this.leaveHidden = null;
@@ -107,7 +117,7 @@ export const viewResetMethods = {
         }
     if (leavingSearch && this.searchHidden?.size && this.leaveRestoreMs !== 0) {
       // Anything Reddit didn't replace comes back once its page has had time to load.
-      const entries = new env.M.WeakElementMap();
+      const entries = new env.M.WeakElementMap<HTMLElement, HTMLElement['hidden']>();
       for (const [node, hidden] of [...pendingLeave, ...this.searchHidden])
         if (!entries.has(node)) entries.set(node, hidden);
       this.leaveHidden = entries;
@@ -156,12 +166,12 @@ export const viewResetMethods = {
     this.nativeLoadingStyles = new Set();
     if (undo)
       for (const [node, hidden] of this.filteredNative || []) {
-        node.hidden = hidden;
+        (node as H).hidden = hidden;
         node.removeAttribute('data-rt-filter-hidden');
         node.removeAttribute('data-rt-activity-match');
         const original = this.virtualOriginal(node);
         if (original !== node) {
-          original.hidden = hidden;
+          (original as H).hidden = hidden;
           original.removeAttribute('data-rt-filter-hidden');
           original.removeAttribute('data-rt-activity-match');
         }
@@ -223,9 +233,9 @@ export const viewResetMethods = {
     this.recoveryObserver?.disconnect();
     this.recoveryObserver = null;
     this.recoveryObserved = new WeakSet();
-    clearTimeout(this.recoveryTimer);
+    clearTimeout(this.recoveryTimer!);
     this.recoveryTimer = null;
-    clearTimeout(this.nativeResumeTimer);
+    clearTimeout(this.nativeResumeTimer!);
     this.nativeResumeTimer = null;
     this.nativeObserver?.disconnect();
     this.nativeObserver = null;
@@ -251,7 +261,7 @@ export const viewResetMethods = {
     for (const c of this.controllers) c.abort();
     this.controllers.clear();
     if (this.emptyFeed && undo) {
-      this.emptyFeed.hidden = this.emptyWasHidden;
+      this.emptyFeed.hidden = this.emptyWasHidden!;
       this.emptyFeed.removeAttribute('data-rt-empty-suppressed');
     }
     this.emptyFeed = null;
@@ -289,7 +299,7 @@ export const viewResetMethods = {
     this.moreReddit = this.moreArchive = false;
     this.sourceErrors = {};
     this.sourceNotices = {};
-    for (const entry of this.sourceRetries?.values() || []) clearTimeout(entry.timer);
+    for (const entry of this.sourceRetries?.values() || []) clearTimeout(entry.timer!);
     this.sourceRetries = new Map();
     this.metadataPending = 0;
     this.recoveryChecked = new Set();
@@ -303,7 +313,7 @@ export const viewResetMethods = {
     this.sourceStartedAt = new Map();
     this.nativeSeenAt = new WeakMap();
     this.initialNative = new WeakSet();
-    clearTimeout(this.gateTimer);
+    clearTimeout(this.gateTimer!);
     this.gateTimer = null;
     this.gateAt = Infinity;
     this.redditRun = null;
@@ -336,19 +346,21 @@ export const viewResetMethods = {
   // work stops, every change stays in the retained feed, and the state is
   // adopted again when that feed returns. Up to parkLimit profiles are kept;
   // older ones are torn down properly.
-  viewState(this: Discovery) {
-    const state = {};
-    for (const key of Object.keys(this)) if (!sharedKeys.has(key)) state[key] = this[key];
-    (state as any).nodes = new Map(this.nodes);
+  viewState(this: Discovery): ParkedViewState {
+    const state: ParkedViewState = {};
+    // Dynamic property snapshot of everything not in sharedKeys.
+    // biome-ignore format: keep single line for check-types-only
+    for (const key of Object.keys(this)) if (!sharedKeys.has(key)) (state as unknown as Bag)[key] = (this as unknown as Bag)[key];
+    state.nodes = new Map(this.nodes);
     if (this.verifyInFlight) {
-      (state as any).verifyQueue = [...this.verifyInFlight, ...this.verifyQueue];
-      (state as any).verifyQueued = new Set((state as any).verifyQueue.map((post) => post.fullname));
-      (state as any).verifyInFlight = null;
+      state.verifyQueue = [...this.verifyInFlight, ...this.verifyQueue];
+      state.verifyQueued = new Set(state.verifyQueue.map((post) => post.fullname));
+      state.verifyInFlight = null;
     }
     return state;
   },
 
-  parkedViewState(this: Discovery) {
+  parkedViewState(this: Discovery): ParkedViewState {
     const state = this.viewState();
     // Timers, observers and request closures belong to the running view.
     // Back reuses the cards, cursors and unfinished publication batch.
@@ -372,9 +384,9 @@ export const viewResetMethods = {
       'archiveRun',
       'replyEnrichment'
     ])
-      state[key] = null;
-    (state as any).controllers = new Set();
-    (state as any).sourceRetries = new Map(
+      (state as unknown as Bag)[key] = null;
+    state.controllers = new Set();
+    state.sourceRetries = new Map(
       [...this.sourceRetries].map(([key, entry]) => [key, { ...entry, timer: null }])
     );
     return state;
@@ -398,9 +410,10 @@ export const viewResetMethods = {
 
   // Reddit replaced the feed of the profile being viewed: keep what was
   // loaded and move the same rendered cards into the new feed.
-  carryOver(this: Discovery, state?) {
+  carryOver(this: Discovery, state: ParkedViewState | null | undefined) {
     if (!state || state.archiveOnly !== this.archiveOnly || state.blockedProfile !== this.blockedProfile)
       return false;
+    // Dynamic property carry-over from parked view snapshot.
     for (const name of [
       'live',
       'archived',
@@ -433,10 +446,10 @@ export const viewResetMethods = {
       'blockedUseSearch',
       'blockedListed'
     ])
-      if (name in state) this[name] = state[name];
+      if (name in state) (this as unknown as Bag)[name] = (state as unknown as Bag)[name];
     for (const node of this.nodes.values()) {
       node.classList.remove('rt-native-enter', 'rt-native-inserted');
-      if (['loading', 'queued'].includes(node.dataset.rtNativeState)) node.dataset.rtNativeState = 'idle';
+      if (['loading', 'queued'].includes(node.dataset.rtNativeState!)) node.dataset.rtNativeState = 'idle';
       this.results.append(node);
     }
     const generation = this.generation;

@@ -1,17 +1,18 @@
 import type { Discovery } from './controller';
 import { env } from './env';
 import { deletionNotice, itemKey, link, make, sensitive } from './dom-helpers';
+import type { DiscoveryPost } from './types';
 
 export const archivedNativeMethods = {
-  renderArchivedNative(this: Discovery, post?, node?) {
+  renderArchivedNative(this: Discovery, post: DiscoveryPost, node: HTMLElement): HTMLElement {
     // Reddit may no longer serve a fragment for this identity. Reuse its own
     // card components, layout classes and action row with historical values.
     // Archive strings are always text, never server HTML or executable markup.
     const archived = this.archived.get(itemKey(post)),
       owned =
         archived?.author?.toLowerCase() === this.context?.username?.toLowerCase() &&
-        archived.fullname === post.fullname,
-      media = post.archivedMedia || (post.media?.length ? post.media : owned ? archived.media : []) || [];
+        archived!.fullname === post.fullname,
+      media = post.archivedMedia || (post.media?.length ? post.media : owned ? archived!.media : []) || [];
     const viewType = post.rtViewType === 'compactView' ? 'compactView' : 'cardView';
     // Compare the original text strings without serializing a second copy of every body.
     const signature = [
@@ -31,7 +32,7 @@ export const archivedNativeMethods = {
       post.flairBg
     ];
     this.archiveRenderSignatures ||= new WeakMap();
-    const existing = node.querySelector('shreddit-post,shreddit-profile-comment'),
+    const existing = node.querySelector<HTMLElement>('shreddit-post,shreddit-profile-comment'),
       previous = this.archiveRenderSignatures.get(node);
     if (existing && previous && signature.every((value, index) => Object.is(value, previous[index])))
       return existing;
@@ -81,7 +82,7 @@ export const archivedNativeMethods = {
           : '/r/' +
               encodeURIComponent(post.subreddit) +
               '/' +
-              (this.context.kind === 'archive' ? '?rt_view=archive' : ''),
+              (this.context!.kind === 'archive' ? '?rt_view=archive' : ''),
         'font-semibold text-12 text-neutral-content-strong no-underline hover:underline'
       );
     community.classList.add('inline-flex', 'items-center', 'gap-xs');
@@ -89,7 +90,7 @@ export const archivedNativeMethods = {
       profileName ? this.profilePostAvatar(profileName) : this.communityAvatar(post.subreddit)
     );
     native.setAttribute('data-feed-element-id', post.fullname);
-    if (!isComment && this.context.kind === 'archive') {
+    if (!isComment && this.context!.kind === 'archive') {
       this.renderSubredditArchivePost(post, native, {
         date,
         media,
@@ -126,7 +127,7 @@ export const archivedNativeMethods = {
       const info = make('span');
       info.id = 'poster-info-' + post.fullname;
       info.dataset.rtReplyInfo = 'true';
-      if (this.context.kind === 'archive') {
+      if (this.context!.kind === 'archive') {
         info.append(archiveAuthor(), document.createTextNode(' commented'));
       }
       identity.append(info, document.createTextNode(' '), date);
@@ -205,7 +206,7 @@ export const archivedNativeMethods = {
         /^https:\/\/(?:www\.|old\.|new\.)?reddit\.com\/(?:r\/[^/]+\/)?comments\//i.test(post.url)
           ? ''
           : post.url;
-      const primaryHref = media.find((m) => m?.url)?.url || linkUrl;
+      const primaryHref = (media as RTMediaImageItem[]).find((m) => m?.url)?.url || linkUrl;
       for (const [key, value] of Object.entries({
         permalink: post.permalink,
         'view-context': 'ProfileFeed2',
@@ -226,7 +227,7 @@ export const archivedNativeMethods = {
       credit.slot = 'credit-bar';
       const identity = make('span', 'flex items-center gap-xs');
       identity.append(community, document.createTextNode(' · '), date);
-      if (this.context.kind === 'archive') {
+      if (this.context!.kind === 'archive') {
         identity.classList.add('flex-wrap');
         identity.append(document.createTextNode(' · '), archiveAuthor());
       }
@@ -278,7 +279,7 @@ export const archivedNativeMethods = {
       // avoids even a frame of actionable voting on unverified snapshots.
       native.setAttribute('inert', '');
       const disable = () => {
-        const bar = native.shadowRoot?.querySelector('rpl-action-bar');
+        const bar = native.shadowRoot?.querySelector<HTMLElement>('rpl-action-bar');
         if (!bar) return false;
         bar.setAttribute('inert', '');
         bar.setAttribute('aria-disabled', 'true');
@@ -288,7 +289,7 @@ export const archivedNativeMethods = {
         native.removeAttribute('inert');
         return true;
       };
-      if (this.context.kind === 'archive') native.removeAttribute('inert');
+      if (this.context!.kind === 'archive') native.removeAttribute('inert');
       else if (!listSnapshot && !disable())
         requestAnimationFrame(() => {
           if (!disable()) requestAnimationFrame(disable);

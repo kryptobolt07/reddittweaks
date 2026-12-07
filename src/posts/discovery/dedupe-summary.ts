@@ -1,11 +1,12 @@
 import type { Discovery } from './controller';
 import { publicBlockedNote } from './constants';
 import { itemKey } from './dom-helpers';
+import type { CardNode, NativeEntry } from './types';
 
 export const dedupeSummaryMethods = {
-  deduplicate(this: Discovery) {
+  deduplicate(this: Discovery): void {
     if (this.isOwnList()) return;
-    if (!this.host || this.context.kind !== 'profile') return;
+    if (!this.host || this.context!.kind !== 'profile') return;
     if (this.deferWhileScrolling('deduplicate', () => this.deduplicate())) return;
     return this.withFeedViewport(() => {
       this.syncActivityPresentation();
@@ -44,8 +45,8 @@ export const dedupeSummaryMethods = {
       // cards past it on every scan, then moved the sentinel back again. Those
       // remove/reinsert cycles disrupt native virtualization and scroll anchors.
       const tail = nativeTail || (this.loading?.parentElement === this.feed ? this.loading : null);
-      const buckets = new Map(),
-        entriesByName = new Map(),
+      const buckets = new Map<Element | null, CardNode[]>(),
+        entriesByName = new Map<string, NativeEntry[]>(),
         oldMode = this.oldSort();
       let count = 0,
         deferred = 0;
@@ -56,11 +57,11 @@ export const dedupeSummaryMethods = {
       }
       // Keep only entries that could be the first match in native DOM order. Their descending keys
       // allow a binary search even if Reddit's cards don't arrive in strict score/date order.
-      const insertionPoints = [];
+      const insertionPoints: { node: HTMLElement; value: number }[] = [];
       if (!oldMode)
         for (const entry of normal) {
           const value =
-            sort === 'top' ? entry.score : sort === 'hot' ? -rank.get(entry.fullname) : entry.timestamp;
+            sort === 'top' ? entry.score : sort === 'hot' ? -rank.get(entry.fullname)! : entry.timestamp;
           if (value < (insertionPoints.at(-1)?.value ?? Infinity))
             insertionPoints.push({ node: entry.top, value });
         }
@@ -91,7 +92,7 @@ export const dedupeSummaryMethods = {
         const staged =
           this.batchedProfile &&
           (!this.publishedCards.has(itemKey(post)) ||
-            !['ready', 'failed'].includes(node.dataset.rtNativeState));
+            !['ready', 'failed'].includes(node.dataset.rtNativeState!));
         const matches = this.matchesActivity(post, node, visible),
           hide = duplicate || older || staged || !matches;
         if (node.hidden !== hide) node.hidden = hide;
@@ -101,17 +102,17 @@ export const dedupeSummaryMethods = {
         if (node.hidden) {
           if (duplicate) {
             const entry = entriesByName.get(post.fullname)?.[0],
-              original = this.virtualOriginal(entry?.node),
+              original = this.virtualOriginal(entry?.node!),
               native = original?.matches('shreddit-post,shreddit-profile-comment')
                 ? original
-                : original?.querySelector('shreddit-post,shreddit-profile-comment');
+                : original?.querySelector<HTMLElement>('shreddit-post,shreddit-profile-comment');
             if (native) {
               const archive = this.archived.get(itemKey(post)),
                 status = this.verifiedStatus(post, native),
                 owned =
                   archive?.source === 'arctic-shift' &&
                   archive.fullname === post.fullname &&
-                  archive.author.toLowerCase() === this.context.username.toLowerCase();
+                  archive.author.toLowerCase() === this.context!.username!.toLowerCase();
               if ((owned && ['deleted', 'removed'].includes(status)) || this.recoverBody(post, native)) {
                 this.nativeDecorations.set(native, true);
                 this.decorateNative(post, native);
@@ -121,16 +122,16 @@ export const dedupeSummaryMethods = {
           this.nativeObserver?.unobserve(node);
           if (older) deferred++;
           if (!virtualized && !this.publishedCards.has(itemKey(post)) && node.parentElement !== this.results)
-            this.results.append(node);
+            this.results!.append(node);
           continue;
         }
-        if (!node.firstChild && !['ready', 'failed'].includes(node.dataset.rtNativeState))
+        if (!node.firstChild && !['ready', 'failed'].includes(node.dataset.rtNativeState!))
           node.append(this.placeholder());
         count++;
         // A newly fetched native duplicate may still be behind the merge gate.
         // Retain its displayed peer in the same slot until native handoff.
         if (pendingDuplicate && slot.parentElement === this.feed) continue;
-        const value = sort === 'top' ? post.score : sort === 'hot' ? -rank.get(post.fullname) : post.created;
+        const value = sort === 'top' ? post.score : sort === 'hot' ? -rank.get(post.fullname)! : post.created;
         let lo = 0,
           hi = insertionPoints.length;
         while (lo < hi) {
@@ -141,7 +142,7 @@ export const dedupeSummaryMethods = {
         }
         const target = insertionPoints[lo]?.node || tail;
         if (!buckets.has(target)) buckets.set(target, []);
-        buckets.get(target).push(slot);
+        buckets.get(target)!.push(slot);
       }
       // Reconcile only extension-owned cards. Reddit retains ownership and order of its nodes.
       for (const [target, nodes] of buckets) {
@@ -152,7 +153,7 @@ export const dedupeSummaryMethods = {
             !this.virtualNodes.has(node) &&
             (node.parentElement !== this.feed || node.nextElementSibling !== anchor)
           )
-            this.feed.insertBefore(node, anchor);
+            this.feed!.insertBefore(node, anchor);
           anchor = node;
         }
       }
@@ -169,10 +170,10 @@ export const dedupeSummaryMethods = {
       this.scheduleRecovery();
       if (this.emptyFeed) {
         this.emptyFeed.hidden =
-          this.activityFilter !== 'all' || this.rtActive() || count > 0 || this.emptyWasHidden;
+          this.activityFilter !== 'all' || this.rtActive() || count > 0 || this.emptyWasHidden!;
         this.emptyFeed.toggleAttribute('data-rt-empty-suppressed', count > 0);
       }
-      if (!this.busy && this.status.dataset.error !== 'true') this.summarize();
+      if (!this.busy && this.status!.dataset.error !== 'true') this.summarize();
       this.updateProfileLoading();
       this.capturePresentedFeed();
     });
@@ -184,7 +185,7 @@ export const dedupeSummaryMethods = {
   /* Reddit's faceplate-timeago renders <time datetime title>6mo ago</time> into itself once Reddit has loaded its script,
        which some search pages (Removed comments, Media) never do. An element still empty shortly after drawing gets
        the same markup, so a row always shows its time. */
-  timeFallback(this: Discovery, element?, ts?) {
+  timeFallback(this: Discovery, element: HTMLElement, ts: number) {
     setTimeout(() => {
       if (element.querySelector('time') || !element.parentNode || !Number.isFinite(ts)) return;
       const date = new Date(ts * 1000),
@@ -228,11 +229,11 @@ export const dedupeSummaryMethods = {
     }
     const { count = 0, deferred = 0 } = this.summaryCounts || {},
       noun =
-        this.context.view === 'comments'
+        this.context!.view === 'comments'
           ? count === 1
             ? 'comment'
             : 'comments'
-          : this.context.view === 'overview'
+          : this.context!.view === 'overview'
             ? count === 1
               ? 'item'
               : 'items'
@@ -266,15 +267,15 @@ export const dedupeSummaryMethods = {
     );
     if (this.isSearch() && !errors.length && !this.nativeBatch.blocked)
       this.setStatus(
-        this.searchParsed.invalid
-          ? this.searchParsed.errors.join('. ')
+        this.searchParsed!.invalid
+          ? this.searchParsed!.errors.join('. ')
           : count
             ? count + ' results · Search and archive coverage may be incomplete'
             : 'Search and archive coverage may be incomplete',
-        Boolean(this.searchParsed.invalid)
+        Boolean(this.searchParsed!.invalid)
       );
     if (this.isSearch()) {
-      if (this.searchParsed.invalid) this.sourceNotices.query = this.searchParsed.errors.join('. ');
+      if (this.searchParsed!.invalid) this.sourceNotices.query = this.searchParsed!.errors.join('. ');
       // Local filtering stays in the status for assistive tech; search shows no banner above Reddit's first result.
       else delete this.sourceNotices.query;
     }
@@ -290,24 +291,24 @@ export const dedupeSummaryMethods = {
     }
     if (this.archiveOnly || this.blockedProfile) this.updateArchiveSummary();
     if (this.archiveOnly && this.settings.archiveDiscovery) {
-      this.archiveEmpty.hidden =
+      this.archiveEmpty!.hidden =
         this.isSearch() ||
         this.activityFilter !== 'all' ||
         !this.archiveLoaded ||
         count > 0 ||
         this.renderedPosts.length > 0;
-      this.archiveEmpty.textContent =
+      this.archiveEmpty!.textContent =
         'No archived activity found for this username. Archive coverage may be incomplete.';
     } else if (this.blockedProfile) {
-      this.archiveEmpty.hidden =
+      this.archiveEmpty!.hidden =
         this.isSearch() ||
         this.activityFilter !== 'all' ||
         (!this.loaded && !this.archiveLoaded) ||
         count > 0 ||
         this.renderedPosts.length > 0;
-      this.archiveEmpty.textContent = 'No public activity found for this username.';
+      this.archiveEmpty!.textContent = 'No public activity found for this username.';
     }
-    this.status.title =
+    this.status!.title =
       (deferred
         ? `${deferred} older discoveries will appear when Reddit loads that part of the feed. `
         : '') +
@@ -321,7 +322,7 @@ export const dedupeSummaryMethods = {
       ].join(' ');
   },
 
-  setStatus(this: Discovery, text?, error = false) {
+  setStatus(this: Discovery, text: string, error = false) {
     if (
       this.isSearch() &&
       !this.isOwnList() &&
@@ -333,7 +334,7 @@ export const dedupeSummaryMethods = {
       text +=
         ' · Some matches filtered locally' +
         (text.includes('may be incomplete') ? '' : ' · Results may be incomplete');
-    this.status.textContent = text;
-    this.status.dataset.error = String(error);
+    this.status!.textContent = text;
+    this.status!.dataset.error = String(error);
   }
 };

@@ -2,6 +2,9 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { deletionNotice, itemKey, link, make } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type { Current, DiscoveryPost, ReplyAuthor, SourceError } from './types';
+
+type H = HTMLElement;
 
 export const recoveryMethods = {
   forgetRecoveredBodies(this: Discovery) {
@@ -16,8 +19,8 @@ export const recoveryMethods = {
     for (const [info, original] of this.replyPatches || [])
       if (info.hasAttribute('data-rt-reply-info')) {
         info.replaceChildren(...original);
-        delete info.dataset.rtReplyInfo;
-        delete info.dataset.rtReplySignature;
+        delete (info as H).dataset.rtReplyInfo;
+        delete (info as H).dataset.rtReplySignature;
       }
     this.replyPatches = new env.M.WeakElementMap();
     for (const [body, patch] of this.recoveredBodies || [])
@@ -43,7 +46,7 @@ export const recoveryMethods = {
   // Reddit's rich-text block, a plain notice paragraph (current comments) or
   // missing entirely (removed posts), in which case Reddit's own text-body
   // slot receives it. Live text is never replaced.
-  recoverBody(this: Discovery, post?, native?) {
+  recoverBody(this: Discovery, post: DiscoveryPost, native?: HTMLElement | null) {
     const text = post.archivedBody || (post.source === 'arctic-shift' ? post.body : ''),
       html = post.archivedBody
         ? post.archivedBodyHtml || ''
@@ -62,9 +65,9 @@ export const recoveryMethods = {
     )
       return false;
     // An earlier restore in this card: keep it (the notice it replaced is gone).
-    for (const prior of native.querySelectorAll('[data-rt-recovered-text]')) {
+    for (const prior of native.querySelectorAll<H>('[data-rt-recovered-text]')) {
       if (prior.closest('[slot="title"]')) continue;
-      const patch = this.recoveredBodies.get(prior.parentElement);
+      const patch = this.recoveredBodies.get(prior.parentElement!);
       if (patch?.recovered === prior) {
         if (prior.dataset.rtSourceText !== text || prior.dataset.rtSourceMedia !== mediaKey) {
           const next = this.archivedText(text, html, media);
@@ -75,7 +78,7 @@ export const recoveryMethods = {
         return true;
       }
     }
-    let body = native.querySelector(
+    let body = native.querySelector<H>(
         post.kind === 'comment' ? '[id$="-post-rtjson-content"],.md' : '[slot="text-body"]'
       ),
       created = false;
@@ -83,24 +86,24 @@ export const recoveryMethods = {
       (p) =>
         !p.closest(
           '[data-rt-recovered-text],summary,[slot="commentMeta"],[slot="post-removed-banner"],[slot="title"]'
-        ) && deletionNotice(p.textContent.trim())
+        ) && deletionNotice(p.textContent!.trim())
     );
-    if (noticeParagraph && (!body || !body.textContent.trim())) body = noticeParagraph.parentElement;
+    if (noticeParagraph && (!body || !body.textContent!.trim())) body = noticeParagraph.parentElement;
     if (!body && post.kind !== 'comment' && ['deleted', 'removed'].includes(post.status)) {
       body = make('div', 'md text-14 pb-xs');
       body.slot = 'text-body';
       created = true;
     }
     if (!body) return false;
-    const copied = body.querySelector('[data-rt-recovered-text][data-rt-original-text]');
+    const copied = body.querySelector<H>('[data-rt-recovered-text][data-rt-original-text]');
     if (copied && !this.recoveredBodies.has(body))
       this.recoveredBodies.set(body, {
-        original: [document.createTextNode(copied.dataset.rtOriginalText)],
+        original: [document.createTextNode(copied.dataset.rtOriginalText!)],
         recovered: copied
       });
     const existing = this.recoveredBodies.get(body);
     if (existing && body.contains(existing.recovered)) return true;
-    const current = body.textContent.trim();
+    const current = body.textContent!.trim();
     if (
       !created &&
       !deletionNotice(current) &&
@@ -125,7 +128,7 @@ export const recoveryMethods = {
 
   // Archived markdown rendered like Reddit's body text (DOM nodes only).
   // Prefer the archive's server-rendered markdown (sanitized), then local rendering, then plain text.
-  archivedText(this: Discovery, text?, html = '', media?) {
+  archivedText(this: Discovery, text: string, html = '', media?: RTMediaItem[]) {
     const el = make('div', 'rt-recovered-md');
     el.dataset.rtRecoveredText = 'true';
     el.dataset.rtSourceText = text;
@@ -140,12 +143,16 @@ export const recoveryMethods = {
 
   // Removed image posts lose their media in the card; Reddit-hosted images
   // usually remain, so show them where Reddit puts post media.
-  trackRecoveredMedia(this: Discovery, figure?) {
+  trackRecoveredMedia(this: Discovery, figure: HTMLElement) {
     figure.dataset.rtRecoveredMedia = '';
     (this.recoveredMedia ||= new env.M.WeakElementMap()).set(figure, true);
   },
 
-  recoverImage(this: Discovery, value?, native?) {
+  recoverImage(
+    this: Discovery,
+    value: DiscoveryPost | string | null | undefined,
+    native?: HTMLElement | null
+  ) {
     if (
       !native ||
       this.nativeRestrictions(native).restricted ||
@@ -155,7 +162,9 @@ export const recoveryMethods = {
     )
       return false;
     const post = typeof value === 'object' ? value : null,
-      items = post?.media || (env.M.mediaUrl(value) ? [{ kind: 'image', url: env.M.mediaUrl(value) }] : []);
+      items: RTMediaItem[] =
+        post?.media ||
+        (env.M.mediaUrl(value) ? [{ kind: 'image' as const, url: env.M.mediaUrl(value) }] : []);
     if (!items.length) return false;
     // Modern profile link cards render their thumbnail in a light-DOM grid,
     // not a named shadow slot. Put the archive preview in that existing cell.
@@ -175,7 +184,9 @@ export const recoveryMethods = {
       href: post?.url || post?.permalink || ''
     });
     if (!figure) {
-      const image = items.find((item) => item.kind === 'image' && env.M.mediaUrl(item.url));
+      const image = items.find((item) => item.kind === 'image' && env.M.mediaUrl(item.url)) as
+        | RTMediaImageItem
+        | undefined;
       if (!image) return false;
       figure = make('figure', 'rt-archived-media');
       figure.dataset.rtRecoveredText = 'true';
@@ -203,9 +214,9 @@ export const recoveryMethods = {
   },
 
   // Removed posts show "[ Removed by moderator ]" as their title.
-  recoverTitle(this: Discovery, title?, native?) {
+  recoverTitle(this: Discovery, title: string, native?: HTMLElement | null) {
     const node = native?.querySelector('[slot="title"]');
-    if (!node || !title || deletionNotice(title.trim()) || !deletionNotice(node.textContent.trim()))
+    if (!node || !title || deletionNotice(title.trim()) || !deletionNotice(node.textContent!.trim()))
       return false;
     this.recoveredTitles ||= new env.M.WeakElementMap();
     if (!this.recoveredTitles.has(node)) this.recoveredTitles.set(node, [...node.childNodes]);
@@ -215,20 +226,20 @@ export const recoveryMethods = {
     return true;
   },
 
-  replyAuthor(this: Discovery, id?) {
-    const archived = this.archived.get(id);
+  replyAuthor(this: Discovery, id?: string): DiscoveryPost | ReplyAuthor | undefined {
+    const archived = this.archived.get(id!);
     if (archived?.kind === 'comment' && env.M.validateUsername(archived.author)) return archived;
-    const live = this.live?.get(id);
+    const live = this.live?.get(id!);
     return live?.kind === 'comment' && env.M.validateUsername(live.author)
       ? live
-      : this.replyAuthors?.get(id);
+      : this.replyAuthors?.get(id!);
   },
 
-  async enrichReplyContexts(this: Discovery, posts?, current: any = () => true) {
+  async enrichReplyContexts(this: Discovery, posts: DiscoveryPost[], current: Current = () => true) {
     const comments = posts.filter((p) => {
       if (p.kind !== 'comment') return false;
       const info = this.nodes.get(itemKey(p))?.querySelector('[id^="poster-info-"]');
-      return !info?.textContent.trim() || info.hasAttribute('data-rt-reply-info');
+      return !info?.textContent!.trim() || info.hasAttribute('data-rt-reply-info');
     });
     if (!comments.length) return;
     const missing = comments.filter((p) => !p.parentId && !this.replyContexts.has(p.fullname));
@@ -243,16 +254,16 @@ export const recoveryMethods = {
         for (const raw of result.posts || []) {
           const p = env.M.normalizeComment(raw),
             original = missing.find((c) => c.fullname === p?.fullname && c.linkId === p.linkId);
-          if (original) this.replyContexts.set(p.fullname, { parentId: p.parentId, linkId: p.linkId });
+          if (original) this.replyContexts.set(p!.fullname, { parentId: p!.parentId, linkId: p!.linkId });
         }
       } catch {
         if (!current()) return;
       }
     }
-    const parents = new Set();
+    const parents = new Set<string>();
     for (const p of comments) {
       const parentId = p.parentId || this.replyContexts.get(p.fullname)?.parentId;
-      if (/^t1_[a-z0-9]{1,32}$/i.test(parentId || '') && !this.replyAuthor(parentId)) parents.add(parentId);
+      if (/^t1_[a-z0-9]{1,32}$/i.test(parentId || '') && !this.replyAuthor(parentId)) parents.add(parentId!);
     }
     if (parents.size) {
       try {
@@ -277,19 +288,19 @@ export const recoveryMethods = {
         return (
           /^t1_[a-z0-9]{1,32}$/.test(id || '') &&
           !env.M.validateUsername(this.replyAuthor(id)?.author) &&
-          !this.replyArchiveChecked.has(id)
+          !this.replyArchiveChecked.has(id!)
         );
       });
       if (unresolved.length) {
         const asked = unresolved.slice(0, 25),
-          parentOf = (p?) => p.parentId || this.replyContexts.get(p.fullname)?.parentId,
+          parentOf = (p: DiscoveryPost) => p.parentId || this.replyContexts.get(p.fullname)?.parentId,
           markChecked = () => {
-            for (const p of asked) this.replyArchiveChecked.add(parentOf(p));
+            for (const p of asked) this.replyArchiveChecked.add(parentOf(p)!);
           };
         try {
           const result = await this.archive({
             action: 'archive-parents',
-            username: this.context.username,
+            username: this.context!.username,
             children: asked.map((p) => p.id)
           });
           if (!current()) return;
@@ -313,7 +324,8 @@ export const recoveryMethods = {
           // Unanswered requests stay unchecked while a quiet retry is pending.
           if (
             !(
-              this.transientFailure(error, 'archive') && this.scheduleSourceRetry('replies', error, 'archive')
+              this.transientFailure(error as SourceError, 'archive') &&
+              this.scheduleSourceRetry('replies', error as SourceError, 'archive')
             )
           )
             markChecked();
@@ -323,7 +335,7 @@ export const recoveryMethods = {
     if (current())
       for (const p of comments) {
         const node = this.nodes.get(itemKey(p));
-        if (node) this.repairReplyInfo(p, node.querySelector('shreddit-profile-comment'));
+        if (node) this.repairReplyInfo(p, node.querySelector<H>('shreddit-profile-comment'));
       }
   },
 
@@ -339,20 +351,20 @@ export const recoveryMethods = {
       .then(() => (current() ? this.enrichReplyContexts(comments, current) : undefined)));
   },
 
-  repairReplyInfo(this: Discovery, post?, native?) {
+  repairReplyInfo(this: Discovery, post: DiscoveryPost, native?: HTMLElement | null) {
     if (post.kind !== 'comment' || !native) return;
-    const info = native.querySelector('[id^="poster-info-"]');
-    if (!info || (info.textContent.trim() && !info.hasAttribute('data-rt-reply-info'))) return;
+    const info = native.querySelector<H>('[id^="poster-info-"]');
+    if (!info || (info.textContent!.trim() && !info.hasAttribute('data-rt-reply-info'))) return;
     const parentId = post.parentId || this.replyContexts.get(post.fullname)?.parentId,
       parent = this.replyAuthor(parentId),
-      replyTo = parent?.linkId === post.linkId ? parent.author : '',
+      replyTo = parent?.linkId === post.linkId ? parent!.author : '',
       author = post.archiveAuthor || post.author;
     if (!env.M.validateUsername(author) && author !== '[deleted]') return;
     const signature = [author, parentId, replyTo].join(':');
     if (info.dataset.rtReplySignature === signature) return;
     this.replyPatches ||= new env.M.WeakElementMap();
     if (!this.replyPatches.has(info)) this.replyPatches.set(info, [...info.childNodes]);
-    const identity = (username?) =>
+    const identity = (username: string) =>
       env.M.validateUsername(username)
         ? link(
             username,

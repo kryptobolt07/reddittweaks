@@ -2,6 +2,7 @@ import type { Discovery } from './controller';
 import { profileBatchSize } from './constants';
 import { itemKey } from './dom-helpers';
 import { pageRoute, signedOutReads } from './route-identity';
+import type { ArchiveOptions, DiscoveryPost, PostStatus, SourceError } from './types';
 
 export const verificationMethods = {
   // A blocked profile's Overview reads Reddit's signed-out overview tab as one
@@ -25,7 +26,7 @@ export const verificationMethods = {
 
   // An item the listing has not reached yet is not hidden. New is date ordered, so the listing covers
   // everything at or after its oldest loaded item; other sorts prove it only once the listing is read in full.
-  blockedListingCovers(this: Discovery, post?) {
+  blockedListingCovers(this: Discovery, post: DiscoveryPost) {
     if (this.blockedUseSearch) return true;
     const keys = this.blockedOverviewStream() ? ['overview'] : this.kinds();
     if (keys.every((key) => key in this.redMore && !this.redMore[key])) return true;
@@ -33,7 +34,7 @@ export const verificationMethods = {
     const floors = keys.map((key) => this.sourceFrontiers.get(key)?.floor);
     return (
       !floors.some((floor) => typeof floor !== 'number' || Number.isNaN(floor)) &&
-      post.created >= Math.max(...floors)
+      post.created >= Math.max(...(floors as number[]))
     );
   },
 
@@ -75,7 +76,11 @@ export const verificationMethods = {
   // current status. One queue serves every page. Batches use 25 IDs while the
   // bridge answers them in a single read, and drop to native-fragment pairs
   // (published as each pair finishes) once it reports per-card fallback.
-  verifyArchiveStatuses(this: Discovery, page?, { force = false }: any = {}) {
+  verifyArchiveStatuses(
+    this: Discovery,
+    page: Iterable<DiscoveryPost>,
+    { force = false }: { force?: boolean } = {}
+  ) {
     // Refresh re-checks known items; continuation pages skip them.
     for (const post of page)
       if (
@@ -105,20 +110,20 @@ export const verificationMethods = {
     this.verifyActive = true;
     this.metadataPending++;
     this.updateProfileLoading();
-    const unresolved = new Set();
+    const unresolved = new Set<string>();
     try {
       while (this.verifyQueue.length && current() && this.checkArchiveStatusInFilter()) {
         const nativeOnly = this.activityFilter === 'deleted',
           anonymous = nativeOnly && this.blockedProfile && signedOutReads();
         const kind = this.verifyQueue[0].kind === 'comment' ? 'comment' : 'post',
           size = nativeOnly || anonymous ? 2 : this.statusBatch || profileBatchSize,
-          batch = [];
+          batch: DiscoveryPost[] = [];
         while (
           batch.length < size &&
           this.verifyQueue.length &&
           (this.verifyQueue[0].kind === 'comment' ? 'comment' : 'post') === kind
         ) {
-          const next = this.verifyQueue.shift();
+          const next = this.verifyQueue.shift()!;
           this.verifyQueued.delete(next.fullname);
           batch.push(next);
         }
@@ -138,7 +143,10 @@ export const verificationMethods = {
           this.verifyInFlight = null;
           if (!this.checkArchiveStatusInFilter()) return;
           // A busy Reddit is retried quietly; the batch goes back in the queue.
-          if (this.transientFailure(error, 'reddit') && this.scheduleSourceRetry('verify', error, 'reddit')) {
+          if (
+            this.transientFailure(error as SourceError, 'reddit') &&
+            this.scheduleSourceRetry('verify', error as SourceError, 'reddit')
+          ) {
             this.verifyRetry.push(...batch);
             return;
           }
@@ -153,15 +161,15 @@ export const verificationMethods = {
         this.clearSourceRetries((name) => name === 'verify');
         this.statusBatch = result.via === 'info' ? profileBatchSize : 2;
         const requested = new Map(batch.map((p) => [p.fullname, p])),
-          verified = new Set();
+          verified = new Set<string>();
         for (const evidence of result.statuses || []) {
           const post = requested.get(evidence.fullname);
           if (!post || !['available', 'deleted', 'removed'].includes(evidence.status)) continue;
           verified.add(post.fullname);
-          this.postStatuses.set(post.fullname, evidence.status);
+          this.postStatuses.set(post.fullname, evidence.status as PostStatus);
           if (evidence.over18 || evidence.spoiler)
             this.archived.set(itemKey(post), {
-              ...this.archived.get(itemKey(post)),
+              ...this.archived.get(itemKey(post))!,
               over18: post.over18 || evidence.over18 === true,
               spoiler: post.spoiler || evidence.spoiler === true
             });
@@ -192,9 +200,9 @@ export const verificationMethods = {
     }
   },
 
-  loadArchive(this: Discovery, options?) {
+  loadArchive(this: Discovery, options?: ArchiveOptions) {
     if (this.isOwnList()) return;
-    if (!this.settings.archiveDiscovery || (this.isSearch() && this.searchParsed.invalid)) return;
+    if (!this.settings.archiveDiscovery || (this.isSearch() && this.searchParsed!.invalid)) return;
     if (this.archiveBusy) return this.archiveRun;
     return (this.archiveRun = this.archivePage(options));
   }

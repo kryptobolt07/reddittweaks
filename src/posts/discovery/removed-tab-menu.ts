@@ -2,6 +2,27 @@ import type { Discovery } from './controller';
 import { FEED_TRIGGER } from './constants';
 import { make } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type {
+  DiscoveryRoute,
+  DropdownHost,
+  MenuRow,
+  NativeIdentity,
+  RemovedTabObserver,
+  SelectedTabState,
+  SubmenuRow
+} from './types';
+
+type E = Element;
+type H = HTMLElement;
+type A = HTMLAnchorElement;
+type K = KeyboardEvent;
+type M = MouseEvent;
+type MaybeIdentity = NativeIdentity | string | null | undefined;
+interface TabGroupEl extends HTMLElement {
+  pages?: number | string;
+  pageIndex?: number;
+  updateComplete?: Promise<unknown>;
+}
 
 export const removedTabMenuMethods = {
   keepSearchControls(this: Discovery) {
@@ -11,8 +32,8 @@ export const removedTabMenuMethods = {
       this.settings.postDiscovery &&
       this.isSearch() &&
       next?.view === 'search' &&
-      !(next as any).section &&
-      next.username.toLowerCase() === this.context.username.toLowerCase()
+      !next.section &&
+      next.username.toLowerCase() === this.context!.username!.toLowerCase()
     );
   },
 
@@ -39,7 +60,7 @@ export const removedTabMenuMethods = {
         }
         group.anchor.before(item);
       }
-      if (group.header) group.header.hidden = group.headerHidden;
+      if (group.header) group.header.hidden = group.headerHidden!;
       group.anchor.remove();
     }
     this.menuGroups = [];
@@ -48,9 +69,9 @@ export const removedTabMenuMethods = {
       this.searchInlineBar = null;
       this.searchInlineButtons = null;
     }
-    for (const b of document.querySelectorAll('button.rt-feed-trigger-anchor')) {
+    for (const b of document.querySelectorAll<H>('button.rt-feed-trigger-anchor')) {
       b.classList.remove('rt-feed-trigger-anchor');
-      for (const k of ['left', 'top', 'width', 'height']) (b as any).style[k] = '';
+      for (const k of ['left', 'top', 'width', 'height'] as const) b.style[k] = '';
     }
     for (const row of this.activityMenuRows || []) row.remove();
     this.activityMenuRows = [];
@@ -84,7 +105,11 @@ export const removedTabMenuMethods = {
   },
 
   // Choosing an option closes Reddit's whole dropdown, whichever way it keeps its open state.
-  closeFeedMenu(this: Discovery, dropdown?, open?) {
+  closeFeedMenu(
+    this: Discovery,
+    dropdown: DropdownHost,
+    open?: (target: SubmenuRow | null, focus?: HTMLElement | null) => void
+  ) {
     open?.(null);
     const shut = () => {
       try {
@@ -100,12 +125,12 @@ export const removedTabMenuMethods = {
     setTimeout(() => {
       if (dropdown.isConnected && dropdown.hasAttribute('open')) shut();
     }, 0);
-    dropdown.querySelector(FEED_TRIGGER)?.focus({ preventScroll: true });
+    dropdown.querySelector<H>(FEED_TRIGGER)?.focus({ preventScroll: true });
   },
 
   // A previous build (parked view, re-rendered menu) can leave our rows and submenus behind: put Reddit's rows back and remove them all.
-  purgeStaleMenu(this: Discovery, content?, menu?) {
-    for (const el of [...menu.querySelectorAll('[data-rt-ui="menu-group"]')]) {
+  purgeStaleMenu(this: Discovery, content: HTMLElement, menu: HTMLElement) {
+    for (const el of [...menu.querySelectorAll<MenuRow>('[data-rt-ui="menu-group"]')]) {
       const group = el.rtGroup;
       if (group) {
         for (const restore of group.group.rtIconRestores || []) restore();
@@ -122,20 +147,20 @@ export const removedTabMenuMethods = {
        It copies Reddit's last tab (unselected) and opens the Removed list; a stale tab never navigates. */
   syncRemovedTab(
     this: Discovery,
-    owner?,
-    route: any = pageRoute(),
-    me: any = owner && globalThis.RTNativeRemoval?.identity(document)
+    owner?: string,
+    route: DiscoveryRoute | null = pageRoute(),
+    me: MaybeIdentity = owner && globalThis.RTNativeRemoval?.identity(document)
   ) {
-    const group = document.querySelector('#profile-feed-tabgroup');
-    let tab = document.querySelector('[data-rt-ui="removed-tab"]');
+    const group = document.querySelector<TabGroupEl>('#profile-feed-tabgroup');
+    let tab = document.querySelector<A>('[data-rt-ui="removed-tab"]');
     const allowed =
       !this.dead &&
       this.settings.postDiscovery &&
       owner &&
-      me?.owner === owner &&
+      (me as NativeIdentity | null)?.owner === owner &&
       route?.kind === 'profile' &&
-      me.username.toLowerCase() === route.username.toLowerCase();
-    const restoreTab = (node?, state?) => {
+      (me as NativeIdentity).username.toLowerCase() === route.username.toLowerCase();
+    const restoreTab = (node: HTMLElement, state: SelectedTabState) => {
       node.className = state.cls;
       node.tabIndex = state.index;
       node.toggleAttribute('faceplate-tab-selected', state.selected);
@@ -161,36 +186,36 @@ export const removedTabMenuMethods = {
       restore();
       return;
     }
-    if (tab?.parentElement !== group || (tab as any).dataset.rtOwner !== owner) {
+    if (tab?.parentElement !== group || tab.dataset.rtOwner !== owner) {
       restore();
-      const tabs = [...group.querySelectorAll(':scope > a[slot^="page-"]')],
+      const tabs = [...group.querySelectorAll<A>(':scope > a[slot^="page-"]')],
         last = tabs.at(-1);
       if (!last) return;
-      tab = last.cloneNode(true) as Element;
+      tab = last.cloneNode(true) as A;
       tab.id = 'profile-tab-removed_tab';
       tab.removeAttribute('style');
       tab.removeAttribute('aria-current');
       tab.setAttribute(
         'slot',
-        'page-' + (Math.max(...tabs.map((a) => Number(a.getAttribute('slot').split('-')[1]) || 0)) + 1)
+        'page-' + (Math.max(...tabs.map((a) => Number(a.getAttribute('slot')!.split('-')[1]) || 0)) + 1)
       );
       const label = tab.querySelector('[actioned]') || [...tab.querySelectorAll('span')].pop() || tab;
       label.textContent = 'Removed';
-      (tab as any).dataset.rtUi = 'removed-tab';
-      (tab as any).dataset.rtOwner = owner;
+      tab.dataset.rtUi = 'removed-tab';
+      tab.dataset.rtOwner = owner;
       last.after(tab);
       this.tabPages = {
         group,
-        native: Number(group.getAttribute('pages')) || Number((group as any).pages) || tabs.length,
-        index: Number(group.getAttribute('pageindex')) || (group as any).pageIndex || 1
+        native: Number(group.getAttribute('pages')) || Number(group.pages) || tabs.length,
+        index: Number(group.getAttribute('pageindex')) || group.pageIndex || 1
       };
     }
-    const href = '/user/' + encodeURIComponent(route.username) + '/hidden/?rt_view=removed';
+    const href = '/user/' + encodeURIComponent(route!.username!) + '/hidden/?rt_view=removed';
     if (tab.getAttribute('href') !== href) tab.setAttribute('href', href);
-    const selected = Boolean(route.section) && route.list === 'removed',
+    const selected = Boolean(route!.section) && route!.list === 'removed',
       classes = ['bg-secondary-background-selected', '!text-neutral-content-strong', 'tab-selected'];
     // Reddit paints the selected tab with an inline background as well as classes, and only from its own page index.
-    const paintTab = (node?, on?) => {
+    const paintTab = (node: HTMLElement, on: boolean) => {
       for (const name of classes) if (node.classList.contains(name) !== on) node.classList.toggle(name, on);
       node.toggleAttribute('faceplate-tab-selected', on);
       const index = on ? 0 : -1;
@@ -200,11 +225,11 @@ export const removedTabMenuMethods = {
     };
     if (selected) {
       this.removedTabSelection ||= new Map();
-      for (const node of group.querySelectorAll(':scope > a:not([data-rt-ui="removed-tab"])')) {
+      for (const node of group.querySelectorAll<A>(':scope > a:not([data-rt-ui="removed-tab"])')) {
         if (!this.removedTabSelection.has(node))
           this.removedTabSelection.set(node, {
             cls: node.className,
-            index: (node as any).tabIndex,
+            index: node.tabIndex,
             selected: node.hasAttribute('faceplate-tab-selected'),
             current: node.getAttribute('aria-current'),
             style: node.getAttribute('style')
@@ -219,14 +244,14 @@ export const removedTabMenuMethods = {
       // leaving Removed selects the tab whose address this is. What Reddit had painted when Removed was opened is
       // Hidden, whose address Removed uses: putting that back lit Hidden up and scrolled the strip to it.
       const here = location.pathname.replace(/\/$/, '').toLowerCase(),
-        now = [...group.querySelectorAll(':scope > a[href]:not([data-rt-ui="removed-tab"])')].find(
-          (node) => (node as any).pathname.replace(/\/$/, '').toLowerCase() === here
+        now = [...group.querySelectorAll<A>(':scope > a[href]:not([data-rt-ui="removed-tab"])')].find(
+          (node) => node.pathname.replace(/\/$/, '').toLowerCase() === here
         );
       if (now) {
-        for (const node of group.querySelectorAll(':scope > a:not([data-rt-ui="removed-tab"])'))
+        for (const node of group.querySelectorAll<A>(':scope > a:not([data-rt-ui="removed-tab"])'))
           paintTab(node, node === now);
         const page = Number(now.getAttribute('slot')?.split('-')[1]);
-        if (page) this.tabPages.index = page;
+        if (page) this.tabPages!.index = page;
       }
     }
     paintTab(tab, selected);
@@ -238,10 +263,10 @@ export const removedTabMenuMethods = {
     if (!selected) this.removedTabShown = null;
     else if (this.removedTabShown !== tab) {
       this.removedTabShown = tab;
-      Promise.resolve((group as any).updateComplete).then(() =>
+      Promise.resolve(group.updateComplete).then(() =>
         setTimeout(() => {
           const list = group.shadowRoot?.querySelector('.tablist');
-          if (!list || !tab.isConnected || this.removedTabShown !== tab) return;
+          if (!list || !tab!.isConnected || this.removedTabShown !== tab) return;
           if (typeof list.scrollTo === 'function')
             list.scrollTo({ left: list.scrollWidth, behavior: 'instant' });
           else list.scrollLeft = list.scrollWidth;
@@ -249,27 +274,27 @@ export const removedTabMenuMethods = {
         }, 0)
       );
     }
-    const slot = Number(tab.getAttribute('slot').split('-')[1]),
-      linked = document.getElementById(group.getAttribute('for')),
+    const slot = Number(tab.getAttribute('slot')!.split('-')[1]),
+      linked = document.getElementById(group.getAttribute('for')!),
       nativeFeed = document.querySelector('main shreddit-feed:not([data-rt-ui])'),
       linkedFeed = nativeFeed && linked?.contains(nativeFeed);
     // Native pagination synchronizes through `for`. Selecting a ninth panel would hide a feed hosted in
     // one of Reddit's real panels. Keep that panel, selecting only our header tab and its accessible wrapper.
     this.setTabgroupPages(group, slot, selected && !linkedFeed ? slot : 0);
     if (!selected && Number(group.getAttribute('pageindex')) === slot)
-      this.setTabgroupPages(group, slot, this.tabPages.index);
+      this.setTabgroupPages(group, slot, this.tabPages!.index);
     if (selected && linkedFeed)
-      Promise.resolve((group as any).updateComplete).then(() => {
-        if (!tab.isConnected || !this.removedTabSelection || this.dead) return;
-        for (const node of group.querySelectorAll(':scope > a')) paintTab(node, node === tab);
-        for (const wrapper of group.shadowRoot?.querySelectorAll('.tablist > [data-i][role="tab"]') || [])
-          wrapper.setAttribute('aria-selected', String(Number((wrapper as any).dataset.i) === slot));
+      Promise.resolve(group.updateComplete).then(() => {
+        if (!tab!.isConnected || !this.removedTabSelection || this.dead) return;
+        for (const node of group.querySelectorAll<H>(':scope > a')) paintTab(node, node === tab);
+        for (const wrapper of group.shadowRoot?.querySelectorAll<H>('.tablist > [data-i][role="tab"]') || [])
+          wrapper.setAttribute('aria-selected', String(Number(wrapper.dataset.i) === slot));
       });
     // A native repaint or a reset tab count re-runs this sync; records from our own writes are dropped below.
     this.removedTabOwner = owner;
     if (this.removedTabObserver?.group !== group) {
       this.removedTabObserver?.disconnect();
-      const observer = (this.removedTabObserver = new MutationObserver((records) => {
+      const observer: RemovedTabObserver = (this.removedTabObserver = new MutationObserver((records) => {
         if (
           this.removedTabObserver !== observer ||
           this.dead ||
@@ -300,7 +325,7 @@ export const removedTabMenuMethods = {
           });
         this.syncRemovedTab(this.removedTabOwner);
       }));
-      (observer as any).group = group;
+      observer.group = group;
       // Reddit can replace the light-DOM tab children on navigation. Restore
       // Removed in the same mutation checkpoint so the strip keeps its width.
       observer.observe(group, {
@@ -316,16 +341,16 @@ export const removedTabMenuMethods = {
     }
     this.removedTabObserver.takeRecords();
     if (!this.onRemovedTab) {
-      this.onRemovedTab = (event?) => {
-        const tab = event.target?.closest?.('[data-rt-ui="removed-tab"]');
+      this.onRemovedTab = (event: Event) => {
+        const tab = (event.target as E)?.closest?.<A>('[data-rt-ui="removed-tab"]');
         if (
           !tab ||
-          (event.type === 'keydown' && (!['Enter', ' '].includes(event.key) || event.repeat)) ||
-          (event.type === 'click' && event.button !== 0) ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey
+          (event.type === 'keydown' && (!['Enter', ' '].includes((event as K).key) || (event as K).repeat)) ||
+          (event.type === 'click' && (event as M).button !== 0) ||
+          (event as M).metaKey ||
+          (event as M).ctrlKey ||
+          (event as M).shiftKey ||
+          (event as M).altKey
         )
           return;
         event.preventDefault();
@@ -335,7 +360,7 @@ export const removedTabMenuMethods = {
         if (
           me?.owner !== tab.dataset.rtOwner ||
           !route?.username ||
-          me.username.toLowerCase() !== route.username.toLowerCase()
+          me!.username.toLowerCase() !== route.username.toLowerCase()
         )
           return;
         const anchor = make('a');

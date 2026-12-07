@@ -1,12 +1,53 @@
 import type { Discovery } from './controller';
+import type { Current, DiscoveryPost, ListState, NativeIdentity, ProfileRoute } from './types';
+import type { RemovalRun, SavedRemoved, StoredRemoval } from './removal-types';
 import { env } from './env';
 import { button, itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
 
-export const removedStoreMethods = {
+interface RemovedStoreMethods {
+  openRemovedFromStore(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    live: Current,
+    options?: { resume?: boolean }
+  ): Promise<void>;
+  refreshLoadedRemoved(
+    this: Discovery,
+    state: ListState,
+    me: NativeIdentity,
+    current: Current
+  ): Promise<void>;
+  loadNextOwnPage(this: Discovery): Promise<void> | void;
+  loadRemovedPage(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    options?: { replace?: boolean }
+  ): Promise<void>;
+  storedRemovalPost(
+    this: Discovery,
+    known: StoredRemoval | undefined,
+    context: ProfileRoute
+  ): DiscoveryPost | null;
+  applyStoredRemoval(this: Discovery, post: DiscoveryPost, known: StoredRemoval): void;
+  applyRemovalRecords(this: Discovery, records: StoredRemoval[], context?: ProfileRoute): void;
+  refreshRemovalPill(this: Discovery, post: DiscoveryPost): void;
+  syncCheckAll(this: Discovery, state?: ListState | null): void;
+  checkEverything(this: Discovery): Promise<void> | void;
+}
+
+export const removedStoreMethods: RemovedStoreMethods = {
   /* Removed opens from a saved page without starting a profile walk. A recent check can run on open, and stale
        results are rechecked as their cards approach the viewport. */
-  async openRemovedFromStore(this: Discovery, state?, context?, live?, { resume = false }: any = {}) {
+  async openRemovedFromStore(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    live: Current,
+    { resume = false }: { resume?: boolean } = {}
+  ): Promise<void> {
     // Leaving mid-open (Back, another tab) parks the view; returning resumes it from the store without a new run.
     const current = () => {
       const ok = live();
@@ -50,7 +91,7 @@ export const removedStoreMethods = {
     state.checking = true;
     this.summarizeOwnList();
     const checker = this.removalChecker?.();
-    let run = null;
+    let run: RemovalRun | null = null;
     const controller = (state.openCheck = new AbortController());
     this.controllers.add(controller);
     try {
@@ -65,23 +106,28 @@ export const removedStoreMethods = {
     if (controller.signal.aborted) return this.startRemovedRechecks(state, context);
     state.storeEmpty = state.storeEmpty && !run?.records?.length;
     if (run?.granted === false && run.reason !== 'off')
-      state.removalNotes.add(
+      state.removalNotes!.add(
         run.reason === 'backoff'
           ? 'Reddit paused signed-out checks; showing stored results until ' +
-              new Date(run.retryAt).toLocaleTimeString() +
+              new Date(run.retryAt!).toLocaleTimeString() +
               '.'
           : run.reason === 'budget'
             ? 'This hour’s checks are used up; showing stored results.'
             : 'Another tab is checking; showing stored results.'
       );
-    if (run?.refused) state.removalNotes.add('Reddit paused checks. Showing the results we already have.');
+    if (run?.refused) state.removalNotes!.add('Reddit paused checks. Showing the results we already have.');
     if (run?.unchecked)
-      state.removalNotes.add(run.unchecked + ' items read in this check still need verification.');
+      state.removalNotes!.add(run.unchecked + ' items read in this check still need verification.');
     this.applyRemovalRecords(run?.records || [], context);
     this.startRemovedRechecks(state, context);
   },
 
-  async refreshLoadedRemoved(this: Discovery, state?, me?, current?) {
+  async refreshLoadedRemoved(
+    this: Discovery,
+    state: ListState,
+    me: NativeIdentity,
+    current: Current
+  ): Promise<void> {
     const posts = [...state.items.values()].filter((post) => post.source !== 'arctic-shift');
     let changed = false;
     for (let i = 0; i < posts.length; i += 200) {
@@ -115,19 +161,24 @@ export const removedStoreMethods = {
     if (changed) this.renderOwnList();
   },
 
-  loadNextOwnPage(this: Discovery) {
+  loadNextOwnPage(this: Discovery): Promise<void> | void {
     const state = this.listState,
       context = this.context;
     if (!state?.localPage || !context?.section) return;
     if (context.list === 'removed')
-      return this.loadRemovedPage(state, context, { replace: !state.localPage.ready });
+      return this.loadRemovedPage(state, context as ProfileRoute, { replace: !state.localPage.ready });
     if (context.list === 'history')
       return state.localPage.ready
         ? this.revealMoreHistory()
-        : this.loadViewedPage(state, context, { replace: true });
+        : this.loadViewedPage(state, context as ProfileRoute, { replace: true });
   },
 
-  async loadRemovedPage(this: Discovery, state?, context?, { replace = false }: any = {}) {
+  async loadRemovedPage(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    { replace = false }: { replace?: boolean } = {}
+  ): Promise<void> {
     const me = globalThis.RTNativeRemoval?.identity(document);
     if (!me || me.username.toLowerCase() !== context.username.toLowerCase()) return;
     if (replace) state.localPage = { next: null, ready: false };
@@ -146,9 +197,9 @@ export const removedStoreMethods = {
     state.error = '';
     this.updateProfileLoading();
     try {
-      const params = (globalThis as any).RTFeedFilters.applyToSearch(
+      const params = globalThis.RTFeedFilters!.applyToSearch(
         '',
-        this.rtFilters || (globalThis as any).RTFeedFilters.empty()
+        this.rtFilters || globalThis.RTFeedFilters!.empty()
       );
       const result = await this.removalCache({
         action: 'list-page',
@@ -161,9 +212,9 @@ export const removedStoreMethods = {
       if (!result?.ok || !Array.isArray(result.items))
         throw Error(result?.error || 'Saved removals are unavailable.');
       const apply = () => {
-        const items = replace ? new Map() : state.items,
-          added = [];
-        for (const { snapshot, verdict } of result.items) {
+        const items = replace ? new Map<string, DiscoveryPost>() : state.items,
+          added: DiscoveryPost[] = [];
+        for (const { snapshot, verdict } of result.items!) {
           const post = snapshot
             ? this.savedRemovedPost(snapshot, context)
             : this.storedRemovalPost(verdict, context);
@@ -178,8 +229,8 @@ export const removedStoreMethods = {
         }
         state.storeSince = Number(result.since) || 0;
         state.storeEmpty = !state.storeSince;
-        state.scanned = result.total;
-        page.next = result.next;
+        state.scanned = result.total!;
+        page.next = result.next!;
         page.ready = true;
         if (replace) page.communities = result.communities || [];
         if (replace) this.renderOwnList();
@@ -189,7 +240,7 @@ export const removedStoreMethods = {
       if (replace) this.withFeedViewport(apply);
       else apply();
     } catch (error) {
-      if (current()) state.error = page.error = error.message;
+      if (current()) state.error = page.error = (error as Error).message;
     } finally {
       page.pending = false;
       if (current()) {
@@ -199,7 +250,11 @@ export const removedStoreMethods = {
     }
   },
 
-  storedRemovalPost(this: Discovery, known?, context?) {
+  storedRemovalPost(
+    this: Discovery,
+    known: StoredRemoval | undefined,
+    context: ProfileRoute
+  ): DiscoveryPost | null {
     const R = globalThis.RTRemovalModel;
     if (!known?.fullname || !String(known.state).startsWith('removed-') || !R?.STATES[known.state])
       return null;
@@ -211,14 +266,15 @@ export const removedStoreMethods = {
         created_utc: known.created || 0,
         permalink: known.permalink || ''
       };
-    const post =
+    const post = (
       known.kind === 'comment' || known.fullname.startsWith('t1_')
         ? env.M.normalizeComment({
             ...base,
             body: '',
             link_id: 't3_' + (String(known.permalink || '').match(/\/comments\/([a-z0-9]+)\//i)?.[1] || '')
           })
-        : env.M.normalizePost({ ...base, title: '', selftext: '', is_self: true });
+        : env.M.normalizePost({ ...base, title: '', selftext: '', is_self: true })
+    ) as DiscoveryPost | null;
     if (!post) return null;
     post.factsUnknown = true;
     post.fromStore = true;
@@ -226,8 +282,8 @@ export const removedStoreMethods = {
     return post;
   },
 
-  applyStoredRemoval(this: Discovery, post?, known?) {
-    const R = globalThis.RTRemovalModel;
+  applyStoredRemoval(this: Discovery, post: DiscoveryPost, known: StoredRemoval): void {
+    const R = globalThis.RTRemovalModel!;
     if (!String(known.state).startsWith('removed-')) return;
     post.removal = {
       state: known.state,
@@ -244,7 +300,11 @@ export const removedStoreMethods = {
 
   // Fresh results from a run or a recheck: a removal updates or joins the list; an approval stays visible (with its
   // own label) until you leave; a deletion leaves; a failed check keeps the old result and its age.
-  applyRemovalRecords(this: Discovery, records?, context: any = (this as any).context) {
+  applyRemovalRecords(
+    this: Discovery,
+    records: StoredRemoval[],
+    context: ProfileRoute = this.context as ProfileRoute
+  ): void {
     const state = this.listState,
       R = globalThis.RTRemovalModel;
     if (!state || !R) return;
@@ -293,13 +353,13 @@ export const removedStoreMethods = {
     else this.summarizeOwnList();
   },
 
-  refreshRemovalPill(this: Discovery, post?) {
+  refreshRemovalPill(this: Discovery, post: DiscoveryPost): void {
     const node = this.nodes.get(itemKey(post));
     for (const pill of node?.querySelectorAll('.rt-removal-pill') || [])
-      pill.replaceWith(this.removalPill(post.removal, post));
+      pill.replaceWith(this.removalPill(post.removal!, post));
   },
 
-  syncCheckAll(this: Discovery, state?) {
+  syncCheckAll(this: Discovery, state?: ListState | null): void {
     if (!this.context?.section || this.context.list !== 'removed' || !this.toolbar) return;
     if (!this.checkAll) {
       this.checkAll = button('Check everything', () => this.checkEverything());
@@ -313,7 +373,7 @@ export const removedStoreMethods = {
   },
 
   // Check everything: today's full paced walk, on request only (spec §26-§33).
-  checkEverything(this: Discovery) {
+  checkEverything(this: Discovery): Promise<void> | void {
     const state = this.listState;
     if (!state || state.loading || !this.context?.section) return;
     this.stopRemovedRechecks();

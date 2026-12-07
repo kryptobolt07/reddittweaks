@@ -1,4 +1,5 @@
 import type { Discovery } from './controller';
+import type { CardNode, DiscoveryPost } from './types';
 import { env } from './env';
 import { searchProofs } from './constants';
 import { clipFade, itemKey, link, make, sensitive } from './dom-helpers';
@@ -8,11 +9,11 @@ export const searchUnitMethods = {
   // Search pages show results as Reddit's own search rows (copied from its profile search page):
   // community · time, title, votes · comments and a thumbnail for posts; the post title, a grey comment
   // box and Go To Thread for comments. Every source (Reddit search, archive, own lists) uses the same row.
-  searchUnit(this: Discovery, post?) {
+  searchUnit(this: Discovery, post: DiscoveryPost) {
     const wrap = make('div', 'rt-search-unit');
     wrap.dataset.rtSearchUnit = post.kind === 'comment' ? 'comment' : 'post';
     // Plain text: Reddit's faceplate-number would add its own copy of the number.
-    const count = (n?, one?, many?) =>
+    const count = (n: number | undefined, one: string, many: string) =>
       make(
         'span',
         '',
@@ -23,7 +24,7 @@ export const searchUnitMethods = {
           (Number(n) === 1 ? one : many)
       );
     const dot = () => make('span', 'mx-2xs', '·');
-    const time = (ts?, format?) => {
+    const time = (ts: number, format?: string) => {
       const t = make('faceplate-timeago');
       t.setAttribute('ts', new Date(ts * 1000).toISOString());
       if (format) t.setAttribute('format', format);
@@ -46,7 +47,7 @@ export const searchUnitMethods = {
         return outer;
       }
       const url = post.subredditIcon || this.communityAvatarUrl(post.subreddit || '');
-      const show = (src?) => {
+      const show = (src: string) => {
         const img = make('img', 'mb-0 w-full h-full rounded-full');
         if (post.subredditColor && src === post.subredditIcon) img.style.background = post.subredditColor;
         img.src = src;
@@ -70,7 +71,7 @@ export const searchUnitMethods = {
       return outer;
     };
     const tags = () => {
-      const out = [];
+      const out: Node[] = [];
       if (post.over18) {
         const tag = make('span', 'rt-search-tag inline-flex items-center gap-2xs font-semibold');
         tag.style.color = 'var(--color-tags-nsfw-content,#b2007f)';
@@ -271,16 +272,16 @@ export const searchUnitMethods = {
   },
 
   // A native card supplies status and facts for the filters Reddit's search cannot apply.
-  needsTypeProof(this: Discovery, post?) {
+  needsTypeProof(this: Discovery, post: DiscoveryPost | null | undefined) {
     if (!post || this.isOwnList()) return false;
     if (post.source === 'arctic-shift') return true;
     return (
-      (post.kind !== 'comment' && (this.rtFilters?.types?.length > 0 || this.context?.type === 'media')) ||
+      (post.kind !== 'comment' && (this.rtFilters?.types?.length! > 0 || this.context?.type === 'media')) ||
       Boolean(this.searchReddit?.residual)
     );
   },
 
-  showSearchUnit(this: Discovery, post?, node?) {
+  showSearchUnit(this: Discovery, post: DiscoveryPost, node: HTMLElement) {
     const native = node.querySelector('shreddit-post,shreddit-profile-comment');
     if (native) searchProofs.set(node, env.M.searchNativeFacts(native));
     const status =
@@ -293,8 +294,8 @@ export const searchUnitMethods = {
     node.removeAttribute('aria-busy');
   },
 
-  card(this: Discovery, post?, { staged = false }: any = {}) {
-    const card = make('div', 'rt-native-card');
+  card(this: Discovery, post: DiscoveryPost, { staged = false }: { staged?: boolean } = {}): CardNode {
+    const card: CardNode = make('div', 'rt-native-card');
     card.id = 'rt-native-' + crypto.randomUUID();
     card.dataset.rtUi = 'activity-item';
     card.dataset.postId = post.id;
@@ -302,7 +303,7 @@ export const searchUnitMethods = {
     card.dataset.rtNativeFullname = post.fullname;
     card.dataset.rtNativeState = 'idle';
     card.dataset.key = itemKey(post);
-    card.hidden = post.visible;
+    card.hidden = post.visible!;
     card.setAttribute('aria-busy', 'true');
     if (!staged) card.append(this.placeholder());
     return card;
@@ -314,7 +315,7 @@ export const searchUnitMethods = {
     const article = make('div', 'rt-search-skeleton');
     article.setAttribute('role', 'article');
     article.setAttribute('aria-hidden', 'true');
-    const shim = (cls?) => make('div', 'shimmer-placeholder bg-shimmer rounded-2 ' + cls),
+    const shim = (cls: string) => make('div', 'shimmer-placeholder bg-shimmer rounded-2 ' + cls),
       body = make('div', 'flex flex-col p-md');
     const top = make('div', 'flex items-center mb-xs');
     top.append(shim('h-[21px] w-[112px] me-2xs'), shim('h-[21px] w-[90px]'));
