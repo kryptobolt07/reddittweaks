@@ -362,3 +362,40 @@ export interface KeyShadowRoot extends ShadowRoot {
 export interface ComposedRoot {
   getRootNode(): { host?: HTMLElement } | undefined;
 }
+
+export interface ActivityPayload {
+  owner?: string;
+  roomMeta?: Record<string, { unreadCount?: number }>;
+}
+
+export interface HistoryChangedPayload {
+  owner?: string;
+  roomId?: string;
+  evicted?: boolean;
+  records?: ChatRecord[];
+  redacted?: string[];
+  complete?: boolean;
+  dateInvalidated?: boolean;
+  identityOnly?: boolean;
+}
+
+export interface ChatSettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: { chatSearch?: boolean; fasterChatSync?: boolean };
+}
+
+export interface DataProgress {
+  records?: ChatRecord[];
+  redacted?: string[];
+  label: string;
+  loaded: number;
+}
+
+export type SvgPartAttributes = [string, string][];
+export type SvgPart = [string, SvgPartAttributes];
+
+export interface CollapsedControl {
+  host: HTMLElement;
+  restore: HTMLElement;
+}

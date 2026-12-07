@@ -1,0 +1,12 @@
+{
+  "base": "195ac55",
+  "original": "src/chat/content.ts",
+  "entry": "src/chat/content.ts",
+  "files": [
+    "src/chat/content/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "statementsInEntry": false
+}

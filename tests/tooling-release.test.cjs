@@ -261,7 +261,7 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   // Preserve inline array formatting in manifest.json.
   assert.ok(manifestRaw.includes('["https://reddit.com/*", "https://*.reddit.com/*"]'));
 
-  const content = fs.readFileSync(path.join(s.root, 'src/chat/content.ts'), 'utf8');
+  const content = fs.readFileSync(path.join(s.root, 'src/chat/content/control.ts'), 'utf8');
   assert.ok(content.includes(`setAttribute('data-rcs-version', '${version}')`));
 
   const changelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');

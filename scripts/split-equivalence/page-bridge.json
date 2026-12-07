@@ -1,0 +1,12 @@
+{
+  "base": "c738368",
+  "original": "src/chat/page-bridge.ts",
+  "entry": "src/chat/page-bridge.ts",
+  "files": [
+    "src/chat/page-bridge/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "statementsInEntry": false
+}
