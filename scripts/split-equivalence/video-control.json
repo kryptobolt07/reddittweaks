@@ -1,0 +1,7 @@
+{
+  "base": "29db016",
+  "original": "src/media/video-control.js",
+  "entry": "src/media/video-control.ts",
+  "files": ["src/media/video/*.ts"],
+  "aliases": ["env"]
+}
