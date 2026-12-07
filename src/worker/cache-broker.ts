@@ -1,5 +1,17 @@
 /* Directory coordination and saved-message storage. Reddit credentials stay in the page. */
-const Model = RCSDirectoryModel;
+import type {
+  CacheMessage,
+  CacheReply,
+  MessageNotice,
+  MessageStats,
+  MessageStatsDelta,
+  MessageStatsLedger,
+  SearchState,
+  TrafficEntry,
+  TrafficPermit
+} from './cache-broker-types';
+
+const Model = RCSDirectoryModel!;
 const cachePrefix = 'rcs-directory-v2:';
 const oldPrefix = 'rcs-directory-v1:';
 const leasePrefix = 'rcs-directory-lease:';
@@ -11,40 +23,42 @@ const recentPrefix = 'rcs-unified-recent:';
 const scopedRecentPrefix = 'rt-recent-v1:';
 // A server hint or a page script can never block directory requests for longer than this.
 const maxCooldownMs = 3600000;
-let queue = Promise.resolve();
-let backfillLeaseQueue = Promise.resolve();
-function withBackfillLeases(work) {
+let queue: Promise<unknown> = Promise.resolve();
+let backfillLeaseQueue: Promise<unknown> = Promise.resolve();
+function withBackfillLeases<T>(work: () => Promise<T>): Promise<T> {
   const result = backfillLeaseQueue.then(work);
   backfillLeaseQueue = result.catch(() => {});
   return result;
 }
-let trafficQueue = Promise.resolve();
-function withTraffic(work) {
+let trafficQueue: Promise<unknown> = Promise.resolve();
+function withTraffic<T>(work: () => Promise<T>): Promise<T> {
   const result = trafficQueue.then(work);
   trafficQueue = result.catch(() => {});
   return result;
 }
-const trafficState = new Map();
+const trafficState = new Map<string, TrafficEntry>();
 const maxTrafficOwners = 20;
-function cacheTraffic(owner, entry) {
+function cacheTraffic(owner: string, entry: TrafficEntry) {
   trafficState.delete(owner);
   trafficState.set(owner, entry);
-  while (trafficState.size > maxTrafficOwners) trafficState.delete(trafficState.keys().next().value);
+  while (trafficState.size > maxTrafficOwners) trafficState.delete(trafficState.keys().next().value!);
 }
-const validOwner = (owner) => typeof owner === 'string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(owner);
-const holderKey = (sender) => sender.tab?.id + ':' + (sender.documentId || sender.frameId || 0);
-const boundedCooldown = (value, now) =>
-  Number.isFinite(value) && value > now ? Math.min(value, now + maxCooldownMs) : 0;
-async function syncTrafficSession(owner, entry) {
+const validOwner = (owner: unknown): owner is string =>
+  typeof owner === 'string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(owner);
+const holderKey = (sender: RTMessageSender) =>
+  sender.tab?.id + ':' + (sender.documentId || sender.frameId || 0);
+const boundedCooldown = (value: number | undefined, now: number) =>
+  Number.isFinite(value) && value! > now ? Math.min(value!, now + maxCooldownMs) : 0;
+async function syncTrafficSession(owner: string, entry: TrafficEntry) {
   try {
-    await chrome.storage.session.set({ [trafficPrefix + owner]: entry });
+    await chrome.storage.session!.set({ [trafficPrefix + owner]: entry });
   } catch (error) {
     trafficState.delete(owner);
     throw error;
   }
   cacheTraffic(owner, entry);
 }
-async function loadTraffic(owner, now) {
+async function loadTraffic(owner: string, now: number): Promise<TrafficEntry> {
   const cached = trafficState.get(owner);
   if (cached) {
     cacheTraffic(owner, cached);
@@ -53,7 +67,7 @@ async function loadTraffic(owner, now) {
   const key = trafficPrefix + owner,
     cooldownKey = cooldownPrefix + owner;
   const [sessionStored, localStored] = await Promise.all([
-    chrome.storage.session.get(key),
+    chrome.storage.session!.get(key),
     chrome.storage.local.get(cooldownKey)
   ]);
   const saved = sessionStored?.[key],
@@ -61,13 +75,15 @@ async function loadTraffic(owner, now) {
   const localCooldown = boundedCooldown(cooldown?.until, now);
   if (cooldown && !localCooldown) await chrome.storage.local.remove(cooldownKey);
   const entry = {
-    permits: Array.isArray(saved?.permits) ? saved.permits.filter((permit) => permit?.expires > now) : [],
+    permits: Array.isArray(saved?.permits)
+      ? saved.permits.filter((permit: TrafficPermit) => permit?.expires > now)
+      : [],
     cooldownUntil: Math.max(boundedCooldown(saved?.cooldownUntil, now), localCooldown)
   };
   cacheTraffic(owner, entry);
   return entry;
 }
-async function handleTraffic(message, sender) {
+async function handleTraffic(message: CacheMessage, sender: RTMessageSender): Promise<CacheReply> {
   if (sender.id !== chrome.runtime.id || !validOwner(message.owner)) throw Error('Invalid account');
   const { owner } = message,
     holder = holderKey(sender),
@@ -112,9 +128,9 @@ async function handleTraffic(message, sender) {
 }
 chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 // The action opens as a tab in some phone browsers. Match the actual popup document in either host.
-const isPopup = (sender) =>
+const isPopup = (sender: RTMessageSender) =>
   (sender.frameId ?? 0) === 0 && sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html');
-async function chatSearchEnabled() {
+async function chatSearchEnabled(): Promise<boolean> {
   try {
     return (await RTWorkerSettings.get()).chatSearch !== false;
   } catch {
@@ -122,16 +138,16 @@ async function chatSearchEnabled() {
   }
 }
 // Firefox and older Chromium builds may not expose getKeys.
-async function storageKeys(storage = chrome.storage.local) {
+async function storageKeys(storage: RTStorageArea = chrome.storage.local): Promise<string[]> {
   return storage.getKeys ? storage.getKeys() : Object.keys((await storage.get(null)) || {});
 }
-const directoryCache = new Map();
-function cacheDirectory(owner, entry) {
+const directoryCache = new Map<string, RCSDirectoryView | undefined>();
+function cacheDirectory(owner: string, entry: RCSDirectoryView | undefined) {
   directoryCache.delete(owner);
   directoryCache.set(owner, entry);
-  while (directoryCache.size > 10) directoryCache.delete(directoryCache.keys().next().value);
+  while (directoryCache.size > 10) directoryCache.delete(directoryCache.keys().next().value!);
 }
-chrome.storage?.onChanged?.addListener?.((changes, area) => {
+chrome.storage?.onChanged?.addListener?.((changes: Record<string, RTStorageChange>, area: string) => {
   if (area !== 'local') return;
   for (const key of Object.keys(changes)) {
     if (key.startsWith(cachePrefix)) {
@@ -144,7 +160,10 @@ chrome.storage?.onChanged?.addListener?.((changes, area) => {
     }
   }
 });
-async function entryFor(owner, { cached = false } = {}) {
+async function entryFor(
+  owner: string,
+  { cached = false }: { cached?: boolean } = {}
+): Promise<RCSDirectoryView | undefined> {
   if (cached && directoryCache.has(owner)) return directoryCache.get(owner);
   const key = cachePrefix + owner;
   const stored = await chrome.storage.local.get([key, oldPrefix + owner]);
@@ -161,25 +180,26 @@ async function entryFor(owner, { cached = false } = {}) {
   }
   cacheDirectory(owner, undefined);
 }
-function mergeRecords(previous, additions) {
-  const records = new Map((previous || []).map((record) => [record.id, record]));
+function mergeRecords<T extends { id: string }>(previous: T[] | undefined, additions: T[] | undefined) {
+  const records = new Map((previous || []).map((record): [string, T] => [record.id, record]));
   for (const record of additions || []) records.set(record.id, record);
   return [...records.values()];
 }
-async function handle(message, sender) {
+async function handle(message: CacheMessage, sender: RTMessageSender): Promise<CacheReply | undefined> {
   if (sender.id !== chrome.runtime.id || message?.scope !== 'rcs-directory') return;
   if (message.action === 'clear') {
     if (!isPopup(sender)) throw Error('Open the extension popup to clear the cache.');
     const only = message.owner;
     if (only !== undefined && !validOwner(only)) throw Error('Invalid account');
-    const keyOf = (prefix) => (key) => (only ? key === prefix + only : key.startsWith(prefix));
+    const keyOf = (prefix: string) => (key: string) =>
+      only ? key === prefix + only : key.startsWith(prefix);
     const keys = await storageKeys();
     await chrome.storage.local.remove(keys.filter((key) => keyOf(cachePrefix)(key) || keyOf(oldPrefix)(key)));
     if (only) directoryCache.delete(only);
     else directoryCache.clear();
     await withBackfillLeases(async () => {
-      const keys = await storageKeys(chrome.storage.session);
-      await chrome.storage.session.remove(
+      const keys = await storageKeys(chrome.storage.session!);
+      await chrome.storage.session!.remove(
         keys.filter((key) =>
           [leasePrefix, backfillLeasePrefix, sessionPrefix].some((prefix) => keyOf(prefix)(key))
         )
@@ -187,11 +207,11 @@ async function handle(message, sender) {
     });
     // Clear the cooldown under the traffic lock without dropping live grants.
     await withTraffic(async () => {
-      const [local, session] = await Promise.all([storageKeys(), storageKeys(chrome.storage.session)]);
+      const [local, session] = await Promise.all([storageKeys(), storageKeys(chrome.storage.session!)]);
       await chrome.storage.local.remove(local.filter(keyOf(cooldownPrefix)));
       for (const key of session.filter(keyOf(trafficPrefix))) {
         const owner = key.slice(trafficPrefix.length);
-        const value = trafficState.get(owner) || (await chrome.storage.session.get(key))[key];
+        const value = trafficState.get(owner) || (await chrome.storage.session!.get(key))[key];
         if (value) await syncTrafficSession(owner, { ...value, cooldownUntil: 0 });
       }
       for (const [owner, value] of trafficState)
@@ -208,11 +228,11 @@ async function handle(message, sender) {
       backfillKey = backfillLeasePrefix + owner,
       trafficKey = trafficPrefix + owner;
     const saved = await withBackfillLeases(async () => {
-      const current = await chrome.storage.session.get([leaseKey, backfillKey]);
-      if (current[backfillKey]?.holder === holder) await chrome.storage.session.remove(backfillKey);
+      const current = await chrome.storage.session!.get([leaseKey, backfillKey]);
+      if (current[backfillKey]?.holder === holder) await chrome.storage.session!.remove(backfillKey);
       return current;
     });
-    if (saved[leaseKey]?.holder === holder) await chrome.storage.session.remove(leaseKey);
+    if (saved[leaseKey]?.holder === holder) await chrome.storage.session!.remove(leaseKey);
     await withTraffic(async () => {
       const cached = trafficState.get(owner);
       if (cached) {
@@ -220,10 +240,13 @@ async function handle(message, sender) {
         cached.permits = cached.permits.filter((p) => p.holder !== holder);
         if (cached.permits.length !== before) await syncTrafficSession(owner, cached);
       } else {
-        const current = (await chrome.storage.session.get(trafficKey))[trafficKey];
+        const current = (await chrome.storage.session!.get(trafficKey))[trafficKey];
         if (current?.permits)
-          await chrome.storage.session.set({
-            [trafficKey]: { ...current, permits: current.permits.filter((p) => p.holder !== holder) }
+          await chrome.storage.session!.set({
+            [trafficKey]: {
+              ...current,
+              permits: current.permits.filter((p: TrafficPermit) => p.holder !== holder)
+            }
           });
       }
     });
@@ -233,24 +256,24 @@ async function handle(message, sender) {
     leaseKey = leasePrefix + owner,
     sessionKey = sessionPrefix + owner;
   if (message.action === 'renew' || message.action === 'release') {
-    const lease = (await chrome.storage.session.get(leaseKey))[leaseKey];
+    const lease = (await chrome.storage.session!.get(leaseKey))[leaseKey];
     if (!lease || lease.token !== message.token || lease.holder !== holder || !(lease.expires > now))
       throw Error('Directory update expired. Please retry.');
     if (message.action === 'release') {
-      await chrome.storage.session.remove(leaseKey);
+      await chrome.storage.session!.remove(leaseKey);
       return { released: true };
     }
-    await chrome.storage.session.set({ [leaseKey]: { ...lease, expires: now + 90000 } });
+    await chrome.storage.session!.set({ [leaseKey]: { ...lease, expires: now + 90000 } });
     return { renewed: true };
   }
-  const stored = await chrome.storage.session.get([leaseKey, sessionKey]);
+  const stored = await chrome.storage.session!.get([leaseKey, sessionKey]);
   const lease = stored[leaseKey],
     session = stored[sessionKey] || {};
   const entry = await entryFor(owner);
   const reply = { entry: Model.view(entry), verifiedAt: session.verifiedAt || 0 };
   if (message.action === 'read') return reply;
   if (message.action === 'invalidate') {
-    await chrome.storage.session.remove(sessionKey);
+    await chrome.storage.session!.remove(sessionKey);
     return { ...reply, verifiedAt: 0 };
   }
   if (message.action === 'identity-state') {
@@ -276,7 +299,7 @@ async function handle(message, sender) {
         ...saved,
         accountState: kind || known?.state || saved.accountState,
         accountStateCheckedAt: state.accountStateCheckedAt
-      });
+      })!;
       changed = true;
     }
     if (!changed) return { changed: false };
@@ -291,13 +314,13 @@ async function handle(message, sender) {
   if (message.action === 'acquire') {
     if (lease && lease.expires > now) return { ...reply, busy: true };
     const token = crypto.randomUUID();
-    await chrome.storage.session.set({ [leaseKey]: { token, holder, expires: now + 90000 } });
+    await chrome.storage.session!.set({ [leaseKey]: { token, holder, expires: now + 90000 } });
     return { ...reply, token };
   }
   if (!owns) throw Error('Directory update expired. Please retry.');
   if (message.action === 'publish' || message.action === 'checkpoint') {
     if (!(await chatSearchEnabled())) {
-      if (message.action === 'publish') await chrome.storage.session.remove(leaseKey);
+      if (message.action === 'publish') await chrome.storage.session!.remove(leaseKey);
       return { ...reply, disabled: true };
     }
     if (!Array.isArray(message.records)) throw Error('Invalid directory');
@@ -305,7 +328,7 @@ async function handle(message, sender) {
       identityMap = { ...(entry?.identities || {}) };
     for (const person of message.identities || []) {
       const incoming = Model.identity(person);
-      if (incoming) identityMap[incoming.id] = Model.mergeIdentity(identityMap[incoming.id], incoming);
+      if (incoming) identityMap[incoming.id] = Model.mergeIdentity(identityMap[incoming.id], incoming)!;
     }
     // Absence from a scan is not evidence of permanent conversation deletion.
     const records = mergeRecords(previous?.records, message.records);
@@ -338,13 +361,17 @@ async function handle(message, sender) {
     );
     await chrome.storage.local.set({ [key]: saved });
     cacheDirectory(owner, saved);
-    if (complete) await chrome.storage.session.set({ [sessionKey]: { verifiedAt: now } });
-    if (message.action === 'publish') await chrome.storage.session.remove(leaseKey);
+    if (complete) await chrome.storage.session!.set({ [sessionKey]: { verifiedAt: now } });
+    if (message.action === 'publish') await chrome.storage.session!.remove(leaseKey);
     return { entry: Model.view(saved), verifiedAt: complete ? now : reply.verifiedAt };
   }
   throw Error('Unknown cache operation');
 }
-const onDirectoryMessage = (message, sender, respond) => {
+const onDirectoryMessage = (
+  message: CacheMessage,
+  sender: RTMessageSender,
+  respond: (response?: unknown) => void
+) => {
   if (message?.scope !== 'rcs-directory') return;
   const traffic = typeof message.action === 'string' && message.action.startsWith('traffic-');
   const result = traffic
@@ -368,13 +395,13 @@ const messageStatsKey = 'rcs-message-stats-v2';
 const oldMessageStatsKey = 'rcs-message-stats-v1';
 const messageStatsDirtyKey = 'rcs-message-stats-dirty';
 let messageStatsTimer = 0;
-let messageStatsCache = undefined;
-let messageStatsWork = Promise.resolve();
-let pendingGlobalStats = null;
-const emptyMessageStats = () => ({ messages: 0, rooms: 0, completeRooms: 0, approxBytes: 0 });
-const messageStatNames = Object.keys(emptyMessageStats());
+let messageStatsCache: MessageStatsLedger | null | undefined = undefined;
+let messageStatsWork: Promise<unknown> = Promise.resolve();
+let pendingGlobalStats: Promise<CacheReply> | null = null;
+const emptyMessageStats = (): MessageStats => ({ messages: 0, rooms: 0, completeRooms: 0, approxBytes: 0 });
+const messageStatNames = Object.keys(emptyMessageStats()) as (keyof MessageStats)[];
 // Per account: {owner:{name,stats}}.
-function validMessageStats(entry) {
+function validMessageStats(entry: MessageStatsLedger | undefined): boolean {
   return Boolean(
     entry &&
       entry.accounts &&
@@ -387,7 +414,7 @@ function validMessageStats(entry) {
       )
   );
 }
-async function readMessageStatsCache() {
+async function readMessageStatsCache(): Promise<MessageStatsLedger | null | undefined> {
   if (messageStatsCache !== undefined) return messageStatsCache;
   try {
     const stored = await chrome.storage?.local?.get?.([messageStatsKey, messageStatsDirtyKey]);
@@ -407,7 +434,7 @@ async function persistMessageStats() {
   if (!messageStatsCache) return;
   await chrome.storage.local.set({ [messageStatsKey]: messageStatsCache, [messageStatsDirtyKey]: false });
 }
-function updateMessageStatsCache(delta) {
+function updateMessageStatsCache(delta: MessageStatsDelta) {
   messageStatsWork = messageStatsWork
     .then(async () => {
       if (delta.clearAll) {
@@ -420,14 +447,14 @@ function updateMessageStatsCache(delta) {
       const current = await readMessageStatsCache();
       if (!current) return;
       const accounts = { ...current.accounts };
-      if (delta.removed) delete accounts[delta.owner];
+      if (delta.removed) delete accounts[delta.owner!];
       else {
-        const before = accounts[delta.owner] || { stats: emptyMessageStats() };
-        accounts[delta.owner] = {
+        const before = accounts[delta.owner!] || { stats: emptyMessageStats() };
+        accounts[delta.owner!] = {
           ...before,
           stats: Object.fromEntries(
             messageStatNames.map((name) => [name, Math.max(0, before.stats[name] + (delta[name] || 0))])
-          )
+          ) as unknown as MessageStats
         };
       }
       messageStatsCache = { accounts };
@@ -441,15 +468,15 @@ function updateMessageStatsCache(delta) {
     .catch(() => {});
 }
 // The saved account's current name and picture first, then what chat itself has recorded for the account.
-async function messageAccountList(accounts) {
-  let saved = [];
+async function messageAccountList(accounts: MessageStatsLedger['accounts']) {
+  let saved: Array<{ owner?: string; username?: string; avatar?: unknown }> = [];
   try {
     saved = (await chrome.storage?.local?.get?.('rt-accounts-v1'))?.['rt-accounts-v1']?.accounts || [];
   } catch {}
   const list = await Promise.all(
     Object.entries(accounts).map(async ([owner, account]) => {
       const known = saved.find((item) => '@' + item?.owner === owner.split(':')[0]);
-      const picture = (value) => globalThis.RTPostModel?.avatarUrl?.(value) || '';
+      const picture = (value: unknown) => globalThis.RTPostModel?.avatarUrl?.(value) || '';
       const savedPicture = picture(known?.avatar),
         person =
           known?.username && savedPicture
@@ -470,8 +497,8 @@ async function messageAccountList(accounts) {
       b.stats.messages - a.stats.messages || a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner)
   );
 }
-async function globalMessageStats() {
-  const total = async (accounts) => {
+async function globalMessageStats(): Promise<CacheReply> {
+  const total = async (accounts: MessageStatsLedger['accounts']) => {
     const stats = emptyMessageStats();
     for (const account of Object.values(accounts))
       for (const name of messageStatNames) stats[name] += account.stats[name];
@@ -533,12 +560,17 @@ chrome.runtime.onInstalled?.addListener(() => {
 chrome.runtime.onStartup?.addListener(() => {
   messages.resume().catch(() => {});
 });
-let messageQueue = Promise.resolve();
-async function notifyMessageTabs(owner, cleared = false, roomIds, coverageChanged = false) {
-  const tabs = await chrome.tabs.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] });
+let messageQueue: Promise<unknown> = Promise.resolve();
+async function notifyMessageTabs(
+  owner: string | null,
+  cleared = false,
+  roomIds?: string[],
+  coverageChanged = false
+) {
+  const tabs = await chrome.tabs!.query({ url: ['https://reddit.com/*', 'https://*.reddit.com/*'] });
   for (const tab of tabs)
-    void chrome.tabs
-      .sendMessage(tab.id, {
+    void chrome
+      .tabs!.sendMessage(tab.id, {
         scope: 'rcs-messages-changed',
         owner,
         cleared,
@@ -548,9 +580,9 @@ async function notifyMessageTabs(owner, cleared = false, roomIds, coverageChange
       .catch(() => {});
 }
 // A burst of native events shares one broadcast. An unspecified room list means refresh the account.
-const pendingMessageNotices = new Map();
+const pendingMessageNotices = new Map<string, MessageNotice>();
 let messageNoticeTimer = 0,
-  messageNoticeWork = Promise.resolve();
+  messageNoticeWork: Promise<unknown> = Promise.resolve();
 function flushMessageNotices() {
   if (messageNoticeTimer) clearTimeout(messageNoticeTimer);
   messageNoticeTimer = 0;
@@ -573,24 +605,24 @@ function flushMessageNotices() {
 }
 // A short worker-local history proves which rooms can change an ordered
 // prefix. A restart, identity change, or expired revision uses a full read.
-const searchChanges = new Map();
-function searchState(owner) {
+const searchChanges = new Map<string, SearchState>();
+function searchState(owner: string) {
   let state = searchChanges.get(owner);
   if (!state) state = { epoch: crypto.randomUUID(), sequence: 0, writes: [], identities: undefined };
   searchChanges.delete(owner);
   searchChanges.set(owner, state);
-  if (searchChanges.size > 8) searchChanges.delete(searchChanges.keys().next().value);
+  if (searchChanges.size > 8) searchChanges.delete(searchChanges.keys().next().value!);
   return state;
 }
-function noteSearchWrite(owner, roomIds) {
+function noteSearchWrite(owner: string, roomIds: unknown) {
   const state = searchState(owner);
   state.writes.push({
     sequence: ++state.sequence,
-    rooms: Array.isArray(roomIds) && roomIds.length <= 64 ? roomIds : null
+    rooms: Array.isArray(roomIds) && roomIds.length <= 64 ? (roomIds as string[]) : null
   });
   if (state.writes.length > 64) state.writes.shift();
 }
-async function searchSavedMessages(message) {
+async function searchSavedMessages(message: CacheMessage & { owner: string }) {
   const { owner, searchSince } = message,
     directory = await entryFor(owner, { cached: true }),
     state = searchState(owner);
@@ -635,12 +667,12 @@ async function searchSavedMessages(message) {
   }
   return { ...page, searchRevision, ...(searchSince !== undefined ? { searchRooms } : {}) };
 }
-function queueMessageNotice(owner, roomIds, coverageChanged) {
+function queueMessageNotice(owner: string, roomIds: string[] | undefined, coverageChanged: boolean) {
   noteSearchWrite(owner, roomIds);
   const notice = pendingMessageNotices.get(owner) || { rooms: new Set(), coverageChanged: false };
   if (!roomIds) notice.rooms = null;
   if (notice.rooms)
-    for (const id of roomIds) {
+    for (const id of roomIds!) {
       notice.rooms.add(id);
       if (notice.rooms.size > 100) {
         notice.rooms = null;
@@ -652,33 +684,37 @@ function queueMessageNotice(owner, roomIds, coverageChanged) {
   if (pendingMessageNotices.size >= 20) void flushMessageNotices();
   else messageNoticeTimer ||= setTimeout(flushMessageNotices, 100);
 }
-async function handleBackfillLease(message, sender) {
+async function handleBackfillLease(message: CacheMessage, sender: RTMessageSender) {
   const owner = message.owner;
   if (!RCSMessageStore.ownerOK(owner)) throw Error('Invalid account');
   const holder = sender.tab?.id + ':' + (sender.documentId || sender.frameId || 0);
   const key = backfillLeasePrefix + owner,
     now = Date.now();
-  const lease = (await chrome.storage.session.get(key))[key];
+  const lease = (await chrome.storage.session!.get(key))[key];
   const active = Boolean(lease && lease.expires > now);
   if (message.op === 'acquire') {
     if (active && lease.holder !== holder) return { busy: true };
     const token = crypto.randomUUID();
-    await chrome.storage.session.set({ [key]: { token, holder, expires: now + 90000 } });
+    await chrome.storage.session!.set({ [key]: { token, holder, expires: now + 90000 } });
     return { token };
   }
   if (message.op === 'renew') {
     if (!active || lease.token !== message.token || lease.holder !== holder) return { expired: true };
-    await chrome.storage.session.set({ [key]: { ...lease, expires: now + 90000 } });
+    await chrome.storage.session!.set({ [key]: { ...lease, expires: now + 90000 } });
     return { renewed: true };
   }
   if (message.op === 'release') {
     if (lease && lease.holder === holder && (!message.token || lease.token === message.token))
-      await chrome.storage.session.remove(key);
+      await chrome.storage.session!.remove(key);
     return { released: true };
   }
   throw Error('Unknown backfill lease operation');
 }
-async function handleMessages(message, sender, sendRoomRecords) {
+async function handleMessages(
+  message: CacheMessage,
+  sender: RTMessageSender,
+  sendRoomRecords?: (records: unknown) => void
+): Promise<CacheReply> {
   if (sender.id !== chrome.runtime.id) throw Error('Invalid sender');
   const popup = isPopup(sender);
   if (!popup && !/^https:\/\/([a-z0-9-]+\.)*reddit\.com\//i.test(sender.url || sender.tab?.url || ''))
@@ -717,7 +753,7 @@ async function handleMessages(message, sender, sendRoomRecords) {
   if (message.action === 'mark-inaccessible') {
     if (!(await chatSearchEnabled())) return { disabled: true };
     const result = await messages.markInaccessible(message.owner, message.roomId, message.status);
-    queueMessageNotice(message.owner, [message.roomId], true);
+    queueMessageNotice(message.owner, [message.roomId!], true);
     return result;
   }
   if (message.action === 'update-heads') {
@@ -745,7 +781,7 @@ async function handleMessages(message, sender, sendRoomRecords) {
   }
   if (message.action === 'stats') return messages.stats(message.owner, { committed: true });
   if (message.action === 'summaries') return messages.summaries(message.owner, { committed: true });
-  if (message.action === 'search') return searchSavedMessages(message);
+  if (message.action === 'search') return searchSavedMessages(message as CacheMessage & { owner: string });
   if (message.action === 'search-count') {
     const needsDir = Boolean(
       (message.from && message.from !== 'all') ||
@@ -768,13 +804,21 @@ async function handleMessages(message, sender, sendRoomRecords) {
   }
   throw Error('Unknown message operation');
 }
-const onHealthMessage = (message, sender, respond) => {
+const onHealthMessage = (
+  message: CacheMessage,
+  sender: RTMessageSender,
+  respond: (response?: unknown) => void
+) => {
   // Answer without opening storage or joining any queue. A timeout probe must
   // distinguish a slow database read from a worker that cannot receive work.
   if (message?.scope !== 'rcs-cache-health') return;
   respond({ ok: sender.id === chrome.runtime.id });
 };
-const onMessagesMessage = (message, sender, respond) => {
+const onMessagesMessage = (
+  message: CacheMessage,
+  sender: RTMessageSender,
+  respond: (response?: unknown) => void
+) => {
   if (message?.scope !== 'rcs-messages') return;
   // Reads see committed data without joining the capture/clear mutation queue.
   // Mutations retain their order and native producers still wait for their ack.
@@ -787,7 +831,7 @@ const onMessagesMessage = (message, sender, respond) => {
     'summaries',
     'coverage',
     'backfill-lease'
-  ].includes(message.action);
+  ].includes(message.action!);
   const result = reading
     ? handleMessages(message, sender)
     : messageQueue.then(() => handleMessages(message, sender));
@@ -802,7 +846,7 @@ if (globalThis.RTBackground) {
   globalThis.RTBackground.register('rcs-cache-health', onHealthMessage);
   globalThis.RTBackground.register('rcs-messages', onMessagesMessage);
 } else {
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  chrome.runtime.onMessage.addListener((message: CacheMessage, sender, respond) => {
     if (message?.scope === 'rcs-cache-health') {
       onHealthMessage(message, sender, respond);
       return;
@@ -811,19 +855,19 @@ if (globalThis.RTBackground) {
   });
 }
 
-chrome.runtime.onConnect?.addListener((port) => {
+chrome.runtime.onConnect?.addListener((port: RTPort) => {
   if (port.name !== 'rcs-room-snapshot') return;
   let closed = false;
   port.onDisconnect.addListener(() => {
     closed = true;
   });
-  const send = (value) => {
+  const send = (value: unknown) => {
     if (closed) throw Error('Room snapshot reader disconnected');
     port.postMessage(value);
   };
-  const read = ({ owner, roomId } = {}) => {
+  const read = ({ owner, roomId }: { owner?: string; roomId?: string } = {}) => {
     port.onMessage.removeListener(read);
-    handleMessages({ action: 'room', owner, roomId }, port.sender, (records) => send({ records }))
+    handleMessages({ action: 'room', owner, roomId }, port.sender!, (records) => send({ records }))
       .then(
         (result) => send({ ok: true, result }),
         (error) => {

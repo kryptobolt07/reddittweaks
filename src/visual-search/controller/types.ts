@@ -366,7 +366,6 @@ export interface ReverseSearchApi {
 }
 
 declare global {
-  var RTVisualSearchModel: VisualSearchModelApi | undefined;
   var RTReverseSites: ReverseSitesApi | undefined;
   var RTSearchIcons: Record<string, string> | undefined;
   var RTVisualLens: VisualLensApi | undefined;

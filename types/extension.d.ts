@@ -12,6 +12,7 @@ interface RTMessageSender {
   tab?: {
     id?: number;
     url?: string;
+    index?: number;
     windowId?: number;
     incognito?: boolean;
     active?: boolean;
@@ -24,6 +25,8 @@ interface RTStorageChange {
 }
 
 interface RTStorageArea {
+  getKeys?(): Promise<string[]>;
+  setAccessLevel?(options: { accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }): Promise<void> | void;
   get(keys?: string | string[] | Record<string, any> | null): Promise<Record<string, any>>;
   set(items: Record<string, any>): Promise<void>;
   remove(keys: string | string[]): Promise<void>;
@@ -42,9 +45,21 @@ type RTMessageListener = (
   sendResponse: (response?: any) => void
 ) => boolean | Promise<any> | void;
 
+interface RTPort {
+  name: string;
+  sender?: RTMessageSender;
+  postMessage(value: unknown): void;
+  onMessage: RTBrowserEvent<(message: any) => void> & { removeListener(callback: (message: any) => void): void };
+  onDisconnect: RTBrowserEvent<() => void>;
+}
+
 interface RTExtensionAPI {
   runtime: {
     id?: string;
+    getPlatformInfo?(callback: () => void): void;
+    onInstalled?: RTBrowserEvent<() => void>;
+    onStartup?: RTBrowserEvent<() => void>;
+    onConnect?: RTBrowserEvent<(port: RTPort) => void>;
     lastError?: { message?: string };
     getURL(path: string): string;
     getManifest(): Record<string, any>;
@@ -317,7 +332,7 @@ interface RTCore {
   readonly BOOT_KEY: string;
   readonly settings: Readonly<{
     readSync(): Partial<RTSettings> | null;
-    writeSync(raw: Record<string, any> | null | undefined): boolean;
+    writeSync(raw: unknown): boolean;
     getResponse(): Promise<RTSettingsResponse>;
     get(): Promise<RTSettings | null>;
     subscribe(fn: (settings: Partial<RTSettings> | null, meta: RTSettingsMeta) => void): () => void;
@@ -687,11 +702,6 @@ declare var RTVideoControl:
   | undefined;
 declare var RTVideoControlInstance: RTVideoControlInstance | null | undefined;
 declare var __rtVideoControlTest: boolean | undefined;
-declare var RTDownloadModel: {
-  galleryCurrent?(post?: Element | null): { url: string; index: number } | null;
-  mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
-  hasMediaSource?(post: Element, type: string): boolean;
-} | undefined;
 declare var RTRedaction: {
   Redaction: new (options: {
     observe: boolean;

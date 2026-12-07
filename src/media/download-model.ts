@@ -1,3 +1,5 @@
+import type { ArchiveSource, DownloadItem, ImageDimensions, SizedImage } from './download-model-types';
+
 (() => {
   'use strict';
   const MAX_FILES = 20;
@@ -13,7 +15,7 @@
     'sh.reddit.com',
     'm.reddit.com'
   ]);
-  function urlOf(value) {
+  function urlOf(value: unknown): URL | null {
     if (typeof value !== 'string' || value.length > 4096) return null;
     try {
       return new URL(value.replace(/&amp;/gi, '&'));
@@ -21,7 +23,7 @@
       return null;
     }
   }
-  function safeDownloadUrl(value) {
+  function safeDownloadUrl(value: unknown): string {
     const url = urlOf(value);
     if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return '';
     const host = url.hostname.toLowerCase();
@@ -29,18 +31,18 @@
     if (VIDEO_HOSTS.has(host) && VIDEO_EXT.test(url.pathname)) return url.href;
     return '';
   }
-  function kindOf(value) {
+  function kindOf(value: unknown): 'video' | 'image' {
     const url = urlOf(value);
     return url && VIDEO_HOSTS.has(url.hostname.toLowerCase()) && VIDEO_EXT.test(url.pathname)
       ? 'video'
       : 'image';
   }
-  function extensionOf(value) {
+  function extensionOf(value: unknown): string {
     const url = urlOf(value);
     const match = url?.pathname.match(/\.([a-z0-9]{1,5})$/i);
     return match ? match[1].toLowerCase() : '';
   }
-  function isRedditPage(value) {
+  function isRedditPage(value: unknown): boolean {
     const url = urlOf(value);
     return Boolean(
       url &&
@@ -51,7 +53,7 @@
         REDDIT_HOSTS.has(url.hostname.toLowerCase())
     );
   }
-  function safeFilename(value, fallback = 'reddit-media') {
+  function safeFilename(value: unknown, fallback = 'reddit-media'): string {
     let name = String(value ?? '');
     try {
       name = name.normalize('NFKC');
@@ -66,24 +68,24 @@
     if (!name) name = fallback;
     return name.slice(0, 160).replace(/[. ]+$/, '') || fallback;
   }
-  function baseName(title, id) {
+  function baseName(title: unknown, id: unknown): string {
     const raw = safeFilename(
       String(title || '').trim() || 'reddit-' + String(id || 'media').replace(/^t3_/i, ''),
       'reddit-media'
     ).replace(/\.[a-z0-9]{1,5}$/i, '');
     return raw.slice(0, 80).replace(/[. ]+$/, '') || 'reddit-media';
   }
-  function dimension(value) {
+  function dimension(value: unknown): number {
     const number = Number(value);
     return Number.isInteger(number) && number > 0 && number <= 20000 ? number : 0;
   }
-  function dimensionsOf(node) {
+  function dimensionsOf(node: SizedImage | null | undefined): ImageDimensions {
     const width = dimension(node?.getAttribute?.('width') || node?.naturalWidth),
       height = dimension(node?.getAttribute?.('height') || node?.naturalHeight);
     return width && height ? { width, height } : {};
   }
-  function safeSources(image) {
-    const urls = [];
+  function safeSources(image: SizedImage | null | undefined): string[] {
+    const urls: string[] = [];
     for (const source of [
       image?.currentSrc,
       image?.getAttribute?.('src'),
@@ -95,7 +97,7 @@
     }
     return urls;
   }
-  function scoreImage(image, url) {
+  function scoreImage(image: SizedImage, url: string): number {
     let score = 0;
     try {
       if (new URL(url).hostname === 'i.redd.it') score += 20;
@@ -107,7 +109,7 @@
     if (dims.width && dims.height) score += Math.min(4, Math.round((dims.width * dims.height) / 1000000));
     return score;
   }
-  function bestSource(image) {
+  function bestSource(image: SizedImage): string {
     let best = '',
       bestScore = -1;
     for (const url of safeSources(image)) {
@@ -120,7 +122,7 @@
     }
     return best;
   }
-  function bestImage(root) {
+  function bestImage(root: Element | null | undefined): ({ url: string } & ImageDimensions) | null {
     let best = null,
       bestScore = -1;
     for (const image of root?.querySelectorAll?.('img') || []) {
@@ -135,13 +137,13 @@
     }
     return best;
   }
-  function imageItems(post) {
+  function imageItems(post: Element | null | undefined): DownloadItem[] {
     const href = safeDownloadUrl(post?.getAttribute?.('content-href'));
-    let image = null;
+    let image: Element | null = null;
     if (href) {
       const path = urlOf(href)?.pathname;
       image =
-        [...post.querySelectorAll('img')].find(
+        [...post!.querySelectorAll('img')].find(
           (candidate) =>
             !candidate.classList?.contains('rt-media-backdrop') &&
             safeSources(candidate).some((source) => {
@@ -153,9 +155,9 @@
     if (href) return kindOf(href) === 'image' ? [{ kind: 'image', url: href, ...dimensionsOf(image) }] : [];
     const best = bestImage(post?.querySelector?.('[slot="post-media-container"]') || post);
     if (best) return [{ kind: 'image', ...best }];
-    const registered = (globalThis.RTArchiveView?.mediaSources?.(post) || []).find(
-      (item) => item.kind === 'image' && safeDownloadUrl(item.url)
-    );
+    const registered = (
+      (globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) || []
+    ).find((item) => item.kind === 'image' && safeDownloadUrl(item.url));
     return registered
       ? [
           {
@@ -168,17 +170,17 @@
         ]
       : [];
   }
-  function galleryItems(post) {
+  function galleryItems(post: Element | null | undefined): DownloadItem[] {
     const carousel = post?.querySelector?.('gallery-carousel');
     if (carousel) {
       const pages = [...carousel.querySelectorAll('li[slot^="page-"]')].map((page, index) => ({
         page,
-        index: Number(page.getAttribute('slot').split('-')[1]) || index
+        index: Number(page.getAttribute('slot')!.split('-')[1]) || index
       }));
       pages.sort((a, b) => a.index - b.index);
       const roots = pages.length ? pages.map((entry) => entry.page) : [carousel];
-      const seen = new Set(),
-        items = [];
+      const seen = new Set<string>(),
+        items: DownloadItem[] = [];
       for (const root of roots) {
         const image = bestImage(root);
         if (!image || seen.has(image.url)) continue;
@@ -193,8 +195,8 @@
       return items;
     }
     const group = post?.querySelector?.('.rt-archive-media-group');
-    const seen = new Set(),
-      items = [];
+    const seen = new Set<string>(),
+      items: DownloadItem[] = [];
     if (group) {
       const slides = [...group.querySelectorAll('.rt-gallery-slide,.rt-archived-media')];
       const roots = slides.length ? slides : [group];
@@ -207,7 +209,8 @@
       }
     }
     if (!items.length) {
-      for (const entry of globalThis.RTArchiveView?.mediaSources?.(post) || []) {
+      for (const entry of (globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) ||
+        []) {
         const url = safeDownloadUrl(entry?.url);
         if (!url || kindOf(url) !== 'image' || seen.has(url)) continue;
         seen.add(url);
@@ -221,7 +224,7 @@
   }
   // Which page of a gallery is on screen, counting from 0. Reddit's carousel announces it ("Item 2 of 9"); the pages
   // themselves say it by visibility. The archive's own gallery hides every slide but the current one.
-  function galleryIndex(post) {
+  function galleryIndex(post: Element | null | undefined): number {
     const carousel = post?.querySelector?.('gallery-carousel');
     if (carousel) {
       const said = /\d+/.exec(
@@ -233,17 +236,17 @@
       let best = 0,
         most = 0;
       for (const page of carousel.querySelectorAll('li[slot^="page-"]')) {
-        if (view.getComputedStyle(page).visibility === 'hidden') continue;
+        if (view!.getComputedStyle(page).visibility === 'hidden') continue;
         const box = page.getBoundingClientRect(),
           seen = Math.min(box.right, frame.right) - Math.max(box.left, frame.left);
         if (seen > most) {
           most = seen;
-          best = (Number(page.getAttribute('slot').split('-')[1]) || 1) - 1;
+          best = (Number(page.getAttribute('slot')!.split('-')[1]) || 1) - 1;
         }
       }
       return best;
     }
-    const slides = [...(post?.querySelectorAll?.('.rt-gallery-slide') || [])];
+    const slides = [...(post?.querySelectorAll?.<HTMLElement>('.rt-gallery-slide') || [])];
     return slides.length > 1
       ? Math.max(
           0,
@@ -252,7 +255,7 @@
       : 0;
   }
   // The gallery image on screen. Its page is read directly: the item list leaves out pages it can't use, so positions differ.
-  function galleryCurrent(post) {
+  function galleryCurrent(post: Element | null | undefined) {
     const index = galleryIndex(post);
     const page =
       post?.querySelector?.('gallery-carousel li[slot="page-' + (index + 1) + '"]') ||
@@ -260,18 +263,18 @@
     const image = page && bestImage(page);
     return image ? { index, ...image } : null;
   }
-  function bitrateText(value) {
+  function bitrateText(value: unknown): string {
     const bitrate = Number(value);
     if (!Number.isFinite(bitrate) || bitrate <= 0) return '';
     return bitrate >= 1000000
       ? (Math.round(bitrate / 100000) / 10).toFixed(1) + ' Mbps'
       : Math.round(bitrate / 1000) + ' kbps';
   }
-  function videoItems(post) {
+  function videoItems(post: Element | null | undefined): DownloadItem[] {
     const player = post?.querySelector?.('shreddit-player,shreddit-player-2');
     const raw = player?.getAttribute?.('packaged-media-json');
-    const seen = new Set(),
-      items = [];
+    const seen = new Set<string>(),
+      items: DownloadItem[] = [];
     if (raw) {
       let parsed;
       try {
@@ -305,7 +308,8 @@
       }
     }
     if (!items.length) {
-      for (const entry of globalThis.RTArchiveView?.mediaSources?.(post) || []) {
+      for (const entry of (globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) ||
+        []) {
         const url = safeDownloadUrl(entry?.url);
         if (!url || kindOf(url) !== 'video' || seen.has(url)) continue;
         seen.add(url);
@@ -326,7 +330,7 @@
       .slice(0, MAX_FILES);
   }
   const imageSource = 'img[src],img[srcset],img[data-lazy-src],img[data-src],picture:has(source[srcset]) img';
-  function hasMediaSource(post, type) {
+  function hasMediaSource(post: Element, type: string): boolean {
     if (type === 'image' || type === 'gif') {
       const url = safeDownloadUrl(post.getAttribute('content-href'));
       if (url && kindOf(url) === 'image') return true;
@@ -339,32 +343,38 @@
       )
         return true;
       if (
-        (globalThis.RTArchiveView?.mediaSources?.(post) || []).some((entry) => {
-          const url = safeDownloadUrl(entry?.url);
-          return Boolean(url && kindOf(url) === 'video');
-        })
+        ((globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) || []).some(
+          (entry) => {
+            const url = safeDownloadUrl(entry?.url);
+            return Boolean(url && kindOf(url) === 'video');
+          }
+        )
       )
         return true;
     }
     if (type === 'gallery') {
       if (post.querySelector('gallery-carousel')?.querySelector(imageSource)) return true;
       if (post.querySelector('.rt-archive-media-group')?.querySelector(imageSource)) return true;
-      return (globalThis.RTArchiveView?.mediaSources?.(post) || []).some((entry) => {
-        const url = safeDownloadUrl(entry?.url);
-        return Boolean(url && kindOf(url) === 'image');
-      });
+      return ((globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) || []).some(
+        (entry) => {
+          const url = safeDownloadUrl(entry?.url);
+          return Boolean(url && kindOf(url) === 'image');
+        }
+      );
     }
     if (type === 'image' || type === 'gif')
       return (
         Boolean((post.querySelector('[slot="post-media-container"]') || post).querySelector(imageSource)) ||
-        (globalThis.RTArchiveView?.mediaSources?.(post) || []).some((entry) => {
-          const url = safeDownloadUrl(entry?.url);
-          return Boolean(url && kindOf(url) === 'image');
-        })
+        ((globalThis.RTArchiveView?.mediaSources?.(post) as ArchiveSource[] | undefined) || []).some(
+          (entry) => {
+            const url = safeDownloadUrl(entry?.url);
+            return Boolean(url && kindOf(url) === 'image');
+          }
+        )
       );
     return false;
   }
-  function mediaFor(post) {
+  function mediaFor(post: Element | null | undefined) {
     const type = String(post?.getAttribute?.('post-type') || '').toLowerCase();
     if (type === 'video') return { type, items: videoItems(post) };
     if (type === 'gif') {
@@ -375,11 +385,11 @@
     if (type === 'image') return { type, items: imageItems(post) };
     return null;
   }
-  function labelFor(item, index, total) {
+  function labelFor(item: DownloadItem, index: number, total: number): string {
     if (item.kind === 'video') return item.height ? item.height + 'p' : 'Video';
     return total > 1 ? 'Image ' + (index + 1) : 'Original image';
   }
-  function captionFor(item) {
+  function captionFor(item: DownloadItem): string {
     if (item.kind === 'video') {
       const dimensions = item.width && item.height ? item.width + ' × ' + item.height : 'MP4';
       return [dimensions, bitrateText(item.bitrate)].filter(Boolean).join(' · ');
@@ -392,7 +402,12 @@
       .filter(Boolean)
       .join(' · ');
   }
-  function filenameFor(post, item, index, total) {
+  function filenameFor(
+    post: Element | null | undefined,
+    item: DownloadItem,
+    index: number,
+    total: number
+  ): string {
     const base = baseName(
       post?.getAttribute?.('post-title'),
       post?.getAttribute?.('id') || post?.getAttribute?.('post-id')
@@ -408,7 +423,7 @@
     const extension = extensionOf(item.url) || (item.kind === 'video' ? 'mp4' : 'jpg');
     return safeFilename(base + '-' + suffix + '.' + extension, 'reddit-media-' + suffix + '.' + extension);
   }
-  function filesFor(post, items) {
+  function filesFor(post: Element | null | undefined, items: unknown) {
     const list = Array.isArray(items) ? items.slice(0, MAX_FILES) : [];
     return {
       files: list

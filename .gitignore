@@ -97,6 +97,12 @@ node_modules/
 /extension/share-links-page.js
 /extension/reverse-sites.js
 /extension/visual-player.js
+/extension/cache-broker.js
+/extension/download-model.js
+/extension/visual-search-broker.js
+/extension/visual-search-model.js
+/extension/rt-core.js
+/extension/embed-player.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

@@ -46,6 +46,20 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/core/rt-runtime.ts', outfile: 'extension/rt-runtime.js', fixture: true },
   { entry: 'src/core/page-arrival.ts', outfile: 'extension/page-arrival.js', fixture: true },
   { entry: 'src/feeds/page-scrollbar.ts', outfile: 'extension/page-scrollbar.js', fixture: true },
+  { entry: 'src/worker/cache-broker.ts', outfile: 'extension/cache-broker.js', fixture: true },
+  { entry: 'src/media/download-model.ts', outfile: 'extension/download-model.js', fixture: true },
+  {
+    entry: 'src/visual-search/visual-search-broker.ts',
+    outfile: 'extension/visual-search-broker.js',
+    fixture: true
+  },
+  {
+    entry: 'src/visual-search/visual-search-model.ts',
+    outfile: 'extension/visual-search-model.js',
+    fixture: true
+  },
+  { entry: 'src/core/rt-core.ts', outfile: 'extension/rt-core.js', fixture: true },
+  { entry: 'src/media/embed-player.ts', outfile: 'extension/embed-player.js' },
   { entry: 'src/media/embed-player-main.ts', outfile: 'extension/embed-player-main.js' },
   { entry: 'src/visual-search/search-icons.ts', outfile: 'extension/search-icons.js', fixture: true },
   { entry: 'src/posts/share-links-settings.ts', outfile: 'extension/share-links-settings.js', fixture: true },

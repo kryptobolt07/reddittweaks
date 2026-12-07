@@ -1,6 +1,21 @@
 /* Pure URL builders, filter normalization, and defensive Turbo Stream parsing for Visual Search (infini.wtf).
    Shared by the worker broker and page UI. Never constructs or runs DOM HTML sinks, never uses gay/trans filters,
    and keeps 18+ results off by default. */
+import type {
+  NormalizedQuery,
+  NormalizedVisualFilters,
+  VisualEndpointSpec,
+  VisualGridItem,
+  VisualGridPage,
+  VisualPermalink,
+  VisualSearchScope,
+  VisualSuggestion,
+  VisualTag,
+  VisualTagVisitor,
+  VisualUrlParse
+} from './model-types';
+import type { VisualFilters, VisualUrlUpdates } from './controller/types';
+
 (() => {
   'use strict';
   if (globalThis.RTVisualSearchModel) return;
@@ -23,31 +38,34 @@
   const POST_ID_RE = /^[a-z0-9]{1,12}$/i;
   const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,180}$/i;
 
-  const str = (value, max = 500) =>
+  const str = (value: unknown, max = 500): string =>
     typeof value === 'string'
       ? value.slice(0, max).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
       : '';
 
-  function decodeEntities(text) {
-    return String(text || '').replace(/&(#\d+|#x[0-9a-f]+|quot|apos|amp|lt|gt|nbsp|#39);/gi, (full, code) => {
-      const lower = code.toLowerCase();
-      if (lower === 'quot') return '"';
-      if (lower === 'apos' || lower === '#39') return "'";
-      if (lower === 'amp') return '&';
-      if (lower === 'lt') return '<';
-      if (lower === 'gt') return '>';
-      if (lower === 'nbsp') return ' ';
-      const point = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
-      if (!Number.isInteger(point) || point <= 0 || point > 0x10ffff) return '';
-      try {
-        return String.fromCodePoint(point);
-      } catch {
-        return '';
+  function decodeEntities(text: unknown): string {
+    return String(text || '').replace(
+      /&(#\d+|#x[0-9a-f]+|quot|apos|amp|lt|gt|nbsp|#39);/gi,
+      (full: string, code: string) => {
+        const lower = code.toLowerCase();
+        if (lower === 'quot') return '"';
+        if (lower === 'apos' || lower === '#39') return "'";
+        if (lower === 'amp') return '&';
+        if (lower === 'lt') return '<';
+        if (lower === 'gt') return '>';
+        if (lower === 'nbsp') return ' ';
+        const point = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
+        if (!Number.isInteger(point) || point <= 0 || point > 0x10ffff) return '';
+        try {
+          return String.fromCodePoint(point);
+        } catch {
+          return '';
+        }
       }
-    });
+    );
   }
 
-  function slugifyQuery(text) {
+  function slugifyQuery(text: unknown): string {
     const cleaned = decodeEntities(str(text, 300))
       .trim()
       .toLowerCase()
@@ -61,9 +79,9 @@
 
   // Strip Reddit-only query operators (subreddit:, r/, flair:, nsfw:, author:, self:, site:, url:, title:, body:)
   // before building a keyword slug, surfacing what was scoped or stripped honestly.
-  function normalizeQuery(raw) {
+  function normalizeQuery(raw: unknown): NormalizedQuery {
     let text = str(raw, 300).trim();
-    const stripped = [];
+    const stripped: string[] = [];
     let scopedSubreddit = '';
     let scopedAuthor = '';
     if (text) {
@@ -79,7 +97,7 @@
         { re: /(?:^|\s)-?(?:site|url):\S+/gi, kind: 'site' }
       ];
       for (const { re, kind } of patterns) {
-        text = text.replace(re, (match, cap) => {
+        text = text.replace(re, (match: string, cap: string) => {
           const token = match.trim();
           if (token) stripped.push(token);
           if (kind === 'subreddit' && cap && SUB_RE.test(cap) && !scopedSubreddit) scopedSubreddit = cap;
@@ -104,9 +122,9 @@
 
   // Strictly permit only nsfw (default false), mediaType, and time.
   // Never store, accept, or emit gay or trans subcategories.
-  function normalizeFilters(raw) {
-    const mediaType = MEDIA_TYPES.includes(raw?.mediaType) ? raw.mediaType : '';
-    const time = TIMES.includes(raw?.time) ? raw.time : '';
+  function normalizeFilters(raw: VisualFilters | null | undefined): NormalizedVisualFilters {
+    const mediaType = MEDIA_TYPES.includes(raw?.mediaType!) ? raw!.mediaType! : '';
+    const time = TIMES.includes(raw?.time!) ? raw!.time! : '';
     return {
       nsfw: raw?.nsfw === true,
       mediaType,
@@ -114,12 +132,20 @@
     };
   }
 
-  function normalizePage(value) {
-    const num = Number.parseInt(value, 10);
+  function normalizePage(value: unknown): number {
+    const num = Number.parseInt(value as string, 10);
     return Number.isInteger(num) && num >= 1 && num <= MAX_PAGE ? num : 1;
   }
 
-  function applyFilterParams(url, rawFilters, { includePage = true, allowFilters = true, page = 1 } = {}) {
+  function applyFilterParams(
+    url: URL,
+    rawFilters: VisualFilters | null | undefined,
+    {
+      includePage = true,
+      allowFilters = true,
+      page = 1
+    }: { includePage?: boolean; allowFilters?: boolean; page?: unknown } = {}
+  ): URL {
     if (includePage) url.searchParams.set('page', String(normalizePage(page)));
     if (!allowFilters) return url;
     const filters = normalizeFilters(rawFilters);
@@ -130,13 +156,13 @@
     return url;
   }
 
-  function buildEndpoint(spec) {
+  function buildEndpoint(spec: VisualEndpointSpec | null | undefined): string {
     if (!spec || typeof spec !== 'object') return '';
     const kind = spec.kind;
     const page = normalizePage(spec.page);
     if (kind === 'search') {
       const slug = SLUG_RE.test(spec.slug || '')
-        ? spec.slug.toLowerCase()
+        ? spec.slug!.toLowerCase()
         : slugifyQuery(spec.target || spec.query || '');
       if (!slug || !SLUG_RE.test(slug)) return '';
       const url = new URL(BASE + '/search/' + encodeURIComponent(slug) + '.turbo_stream');
@@ -212,7 +238,7 @@
   }
 
   // Cache keys always include every filter parameter and page (especially nsfw) so safe/18+ and pages never collide.
-  function cacheKey(spec) {
+  function cacheKey(spec: VisualEndpointSpec | null | undefined): string {
     if (!spec || typeof spec !== 'object') return '';
     const kind = String(spec.kind || '');
     const filters =
@@ -231,7 +257,7 @@
     ].join('|');
   }
 
-  function safeImageUrl(value) {
+  function safeImageUrl(value: unknown): string {
     const raw = decodeEntities(str(value, 2048)).trim();
     if (!raw || raw.length > 2048) return '';
     try {
@@ -246,10 +272,10 @@
     }
   }
 
-  function safeSrcset(value) {
+  function safeSrcset(value: unknown): string {
     const raw = decodeEntities(str(value, 4096)).trim();
     if (!raw) return '';
-    const entries = [];
+    const entries: string[] = [];
     for (const part of raw.split(',').slice(0, 12)) {
       const trimmed = part.trim();
       if (!trimmed) continue;
@@ -263,7 +289,7 @@
     return entries.join(', ');
   }
 
-  function safeVideoUrl(value) {
+  function safeVideoUrl(value: unknown): string {
     const raw = decodeEntities(str(value, 2048)).trim();
     if (!raw || raw.length > 2048) return '';
     try {
@@ -277,7 +303,7 @@
     }
   }
 
-  function safeDownloadUrl(value, uuid = '') {
+  function safeDownloadUrl(value: unknown, uuid = ''): string {
     const raw = decodeEntities(str(value, 1024)).trim();
     if (raw) {
       try {
@@ -298,7 +324,7 @@
     return '';
   }
 
-  function safeRedditPermalink(value) {
+  function safeRedditPermalink(value: unknown): VisualPermalink | null {
     const raw = decodeEntities(str(value, 4096));
     if (!raw) return null;
     const match = raw.match(
@@ -341,7 +367,7 @@
     }
   }
 
-  function parseViewUrl(value) {
+  function parseViewUrl(value: unknown): string {
     const raw = str(value, 1024).trim();
     if (!raw) return '';
     try {
@@ -363,7 +389,11 @@
 
   // Linear, quote-aware opening tag scanner: avoids regex backtracking and prevents '>' inside quoted
   // attributes like data-sub-html="<div ...>" from splitting an element tag early.
-  function scanTags(html, onTag, wantsTag = null) {
+  function scanTags(
+    html: unknown,
+    onTag: VisualTagVisitor,
+    wantsTag: ((rawTag: string) => boolean) | null = null
+  ) {
     const text = String(html || '');
     const len = text.length;
     let i = 0;
@@ -402,10 +432,10 @@
     }
   }
 
-  function parseAttributes(rawTag) {
+  function parseAttributes(rawTag: string): VisualTag {
     const space = rawTag.search(/[\s/]/);
     const tag = (space < 0 ? rawTag : rawTag.slice(0, space)).toLowerCase();
-    const attrs = Object.create(null);
+    const attrs: Record<string, string> = Object.create(null);
     let i = space < 0 ? rawTag.length : space;
     const len = rawTag.length;
     while (i < len) {
@@ -440,7 +470,7 @@
     return { tag, attrs };
   }
 
-  function extractVideoFromAttr(raw) {
+  function extractVideoFromAttr(raw: unknown) {
     const empty = { url: '', hasControls: false, isMuted: false };
     const decoded = decodeEntities(str(raw, 8192)).trim();
     if (!decoded) return empty;
@@ -466,7 +496,7 @@
     return empty;
   }
 
-  function extractDimensions(attrs) {
+  function extractDimensions(attrs: Record<string, string>) {
     let width = 0;
     let height = 0;
     let ratio = 0;
@@ -495,11 +525,12 @@
     return { width, height, aspectRatio };
   }
 
-  const pagingTag = (raw) => /data-infinite-scroll-url-value/i.test(raw);
-  const gridTag = (raw) => /grid-cell|data-uuid/i.test(raw) || (raw.includes('&') && /class\s*=/i.test(raw));
-  const gridAndPagingTag = (raw) => gridTag(raw) || pagingTag(raw);
+  const pagingTag = (raw: string) => /data-infinite-scroll-url-value/i.test(raw);
+  const gridTag = (raw: string) =>
+    /grid-cell|data-uuid/i.test(raw) || (raw.includes('&') && /class\s*=/i.test(raw));
+  const gridAndPagingTag = (raw: string) => gridTag(raw) || pagingTag(raw);
 
-  function nextPageIn(attrs, current) {
+  function nextPageIn(attrs: Record<string, string>, current: number): number {
     const value = attrs['data-infinite-scroll-url-value'];
     if (!value) return 0;
     try {
@@ -510,7 +541,7 @@
     return 0;
   }
 
-  function parseNextPage(html, currentPage = 1) {
+  function parseNextPage(html: unknown, currentPage: unknown = 1) {
     const current = normalizePage(currentPage);
     let nextPage = 0;
     scanTags(
@@ -524,11 +555,11 @@
     return { hasMore: nextPage > current, nextPage };
   }
 
-  function parseGridCells(html, currentPage) {
+  function parseGridCells(html: unknown, currentPage?: unknown): VisualGridPage {
     const raw = String(html || '');
     const current = currentPage === undefined ? null : normalizePage(currentPage);
     let nextPage = 0;
-    const cells = [];
+    const cells: Array<{ attrs: Record<string, string>; start: number; tagStart: number }> = [];
     scanTags(
       raw,
       ({ attrs }, afterTag, tagStart) => {
@@ -546,8 +577,8 @@
       current === null ? gridTag : gridAndPagingTag
     );
 
-    const items = [];
-    const seen = new Set();
+    const items: VisualGridItem[] = [];
+    const seen = new Set<string>();
     let skippedCount = 0;
 
     for (let idx = 0; idx < cells.length && items.length < MAX_PAGE_ITEMS; idx++) {
@@ -624,21 +655,21 @@
     return { items, skippedCount, ...(current === null ? {} : { hasMore: nextPage > current, nextPage }) };
   }
 
-  function cleanSuggestionLabel(value) {
+  function cleanSuggestionLabel(value: unknown): string {
     const clean = decodeEntities(String(value || '').replace(/<[^>]*>/g, ' '))
       .replace(/\s+/g, ' ')
       .trim();
     return clean.length >= 2 && clean.length <= 80 && !/[\u0000-\u001f]/.test(clean) ? clean : '';
   }
 
-  function parseSuggestions(raw, currentQuery = '', max = 12) {
+  function parseSuggestions(raw: unknown, currentQuery: unknown = '', max = 12): VisualSuggestion[] {
     const text = str(raw, 200000).trim();
     if (!text) return [];
-    const seen = new Set();
+    const seen = new Set<string>();
     const curFold = str(currentQuery, 200).trim().toLowerCase();
     const curSlug = slugifyQuery(currentQuery);
-    const results = [];
-    const push = (candidate) => {
+    const results: VisualSuggestion[] = [];
+    const push = (candidate: unknown) => {
       if (results.length >= max) return;
       const label = cleanSuggestionLabel(candidate);
       if (!label) return;
@@ -689,8 +720,10 @@
   }
 
   // Page route helpers for Reddit search pages + Visual Search URL parameters.
-  function searchScopeFromUrl(urlLike = globalThis.location?.href) {
-    let url;
+  function searchScopeFromUrl(
+    urlLike: string | URL | undefined = globalThis.location?.href
+  ): VisualSearchScope | null {
+    let url: URL;
     try {
       url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com');
     } catch {
@@ -720,12 +753,14 @@
   // The reader's default for NSFW results (popup: Visual search › NSFW results). A Visual URL names NSFW only when it
   // differs from that default (rt_vnsfw=1 or rt_vnsfw=0), so every entry point follows it.
   let nsfwDefault = false;
-  function setNsfwDefault(value) {
+  function setNsfwDefault(value: unknown): void {
     nsfwDefault = value === true;
   }
 
-  function parseVisualUrl(urlLike = globalThis.location?.href) {
-    let url;
+  function parseVisualUrl(
+    urlLike: string | URL | undefined = globalThis.location?.href
+  ): VisualUrlParse | null {
+    let url: URL;
     try {
       url = urlLike instanceof URL ? urlLike : new URL(String(urlLike || ''), 'https://www.reddit.com');
     } catch {
@@ -746,7 +781,7 @@
     const postMatch = /^([A-Za-z0-9_]{2,24})\/([A-Za-z0-9]{1,12})(?:\/([0-9]{1,2}|f[a-z0-9]{1,10}))?$/.exec(
       vpost
     );
-    const vscope = ['sub', 'user', 'all'].includes(params.get('rt_vscope')) ? params.get('rt_vscope') : '';
+    const vscope = ['sub', 'user', 'all'].includes(params.get('rt_vscope')!) ? params.get('rt_vscope')! : '';
     const vpopular = params.get('rt_vpopular') === '1';
     const filters = normalizeFilters({
       nsfw: params.get('rt_vnsfw') === '1' || (params.get('rt_vnsfw') !== '0' && nsfwDefault),
@@ -773,19 +808,19 @@
       kind = 'popular';
     } else if (scope.surface === 'subreddit' && !queryInfo.slug && vscope !== 'all') {
       kind = 'subreddit';
-      target = scope.name.toLowerCase();
+      target = scope.name!.toLowerCase();
     } else if (scope.surface === 'user' && !queryInfo.slug && vscope !== 'all') {
       kind = 'user';
-      target = scope.username;
+      target = scope.username!;
     } else if (queryInfo.slug) {
       kind = 'search';
       target = queryInfo.slug;
     } else if (scope.surface === 'subreddit' && vscope !== 'all') {
       kind = 'subreddit';
-      target = scope.name.toLowerCase();
+      target = scope.name!.toLowerCase();
     } else if (scope.surface === 'user' && vscope !== 'all') {
       kind = 'user';
-      target = scope.username;
+      target = scope.username!;
     } else {
       kind = 'popular';
     }
@@ -817,7 +852,7 @@
     };
   }
 
-  function stripVisualParams(urlLike) {
+  function stripVisualParams(urlLike: string | URL): URL {
     const url =
       urlLike instanceof URL
         ? new URL(urlLike.href)
@@ -839,7 +874,7 @@
     return url;
   }
 
-  function buildVisualUrl(baseUrl, updates = {}) {
+  function buildVisualUrl(baseUrl: string | URL, updates: VisualUrlUpdates = {}): URL {
     const current = stripVisualParams(baseUrl);
     const base = stripVisualParams(updates.basePath ? new URL(updates.basePath, current.origin) : current);
     if (Object.hasOwn(updates, 'q')) {
@@ -873,7 +908,7 @@
         : '';
       if (SUB_RE.test(sub) && POST_ID_RE.test(id)) base.searchParams.set('rt_vpost', sub + '/' + id + part);
     } else if (updates.popular) base.searchParams.set('rt_vpopular', '1');
-    if (['sub', 'user', 'all'].includes(updates.vscope)) base.searchParams.set('rt_vscope', updates.vscope);
+    if (['sub', 'user', 'all'].includes(updates.vscope!)) base.searchParams.set('rt_vscope', updates.vscope!);
     return base;
   }
 

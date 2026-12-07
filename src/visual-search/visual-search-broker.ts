@@ -1,9 +1,63 @@
 /* Credential-free Visual Search broker for infini.wtf (worker-side transport, bounds, backoff, and cache). */
+import type { VisualFilters } from './controller/types';
+
+// A request from the page: every field is validated where it is read.
+interface VisualMessage {
+  scope?: string;
+  action?: string;
+  kind?: string;
+  page?: unknown;
+  filters?: VisualFilters | null;
+  target?: string;
+  slug?: string;
+  viewId?: string;
+  uuid?: string;
+  force?: boolean;
+  nsfwOnly?: boolean;
+  query?: unknown;
+  subreddit?: unknown;
+  postId?: unknown;
+  hash?: unknown;
+  url?: unknown;
+  filename?: unknown;
+  dataBase64?: unknown;
+  mimeType?: unknown;
+  site?: unknown;
+  image?: unknown;
+}
+
+interface VisualResult {
+  ok: boolean;
+  [key: string]: unknown;
+}
+
+interface CacheEntry {
+  expiresAt: number;
+  value: VisualResult;
+  bytes: number;
+}
+
+interface SlotWaiter {
+  finish(admitted: boolean): void;
+}
+
+type CacheResult = (key: string, value: VisualResult, ttlMs?: number) => void;
+
+type InfiniOutcome =
+  | { early: VisualResult; response?: undefined; text?: undefined }
+  | { early?: undefined; response: Response; text: string | null };
+
+interface BackoffState {
+  cooldownUntil?: number;
+  unavailableUntil?: number;
+  unavailableCount?: number;
+}
+
 (() => {
   'use strict';
   if (globalThis.RTVisualSearchBroker) return;
 
-  const Model = globalThis.RTVisualSearchModel;
+  const Model = globalThis.RTVisualSearchModel!;
   const PostModel = globalThis.RTPostModel;
   const DownloadModel = globalThis.RTDownloadModel;
   if (!Model) return;
@@ -46,9 +100,9 @@
     ['image/gif', 'gif']
   ]);
 
-  const cache = new Map();
-  const pendingReads = new Map();
-  const waiters = [];
+  const cache = new Map<string, CacheEntry>();
+  const pendingReads = new Map<string, Promise<VisualResult>>();
+  const waiters: SlotWaiter[] = [];
   let cacheBytes = 0;
   let cacheGeneration = 0;
   let nsfwGeneration = 0;
@@ -56,12 +110,17 @@
   let cooldownUntil = 0;
   let unavailableUntil = 0;
   let unavailableCount = 0;
-  let backoffLoaded = null;
+  let backoffLoaded: Promise<void> | null = null;
 
   const api = () => globalThis.browser || globalThis.chrome;
-  const fail = (error, code = 'visual-error', extra = {}) => ({ ok: false, error, code, ...extra });
+  const fail = (error: string, code = 'visual-error', extra: Record<string, unknown> = {}): VisualResult => ({
+    ok: false,
+    error,
+    code,
+    ...extra
+  });
 
-  function senderAuthorized(sender) {
+  function senderAuthorized(sender: RTMessageSender | undefined): boolean {
     const extId = api()?.runtime?.id;
     if (!sender || (extId && sender.id !== extId) || (sender.frameId != null && sender.frameId !== 0))
       return false;
@@ -73,7 +132,7 @@
     }
   }
 
-  async function featureEnabled() {
+  async function featureEnabled(): Promise<boolean> {
     try {
       if (globalThis.RTWorkerSettings) return (await RTWorkerSettings.get()).visualSearch;
       const stored = await api()?.storage?.local?.get?.(globalThis.RTRuntime.SETTINGS_STORAGE_KEY);
@@ -85,7 +144,7 @@
     }
   }
 
-  function clearCache({ nsfwOnly = false } = {}) {
+  function clearCache({ nsfwOnly = false }: { nsfwOnly?: boolean } = {}) {
     if (!nsfwOnly) {
       cacheGeneration++;
       cache.clear();
@@ -105,7 +164,7 @@
   }
 
   try {
-    api()?.storage?.onChanged?.addListener((changes, area) => {
+    api()?.storage?.onChanged?.addListener((changes: Record<string, RTStorageChange>, area: string) => {
       if (area !== 'local' || !changes?.[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) return;
       const raw = changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY].newValue;
       const enabled = PostModel?.normalizeSettings
@@ -128,25 +187,26 @@
   async function loadBackoff() {
     try {
       const stored = await api()?.storage?.session?.get?.(BACKOFF_KEY);
-      const saved = stored?.[BACKOFF_KEY];
+      const saved: BackoffState | undefined = stored?.[BACKOFF_KEY];
       const now = Date.now();
       if (!saved || typeof saved !== 'object') return;
-      const clamp = (v) => (Number.isFinite(v) ? Math.min(Math.max(0, v), now + MAX_COOLDOWN_MS) : 0);
+      const clamp = (v: number | undefined) =>
+        Number.isFinite(v) ? Math.min(Math.max(0, v!), now + MAX_COOLDOWN_MS) : 0;
       cooldownUntil = Math.max(cooldownUntil, clamp(saved.cooldownUntil));
       unavailableUntil = Math.max(unavailableUntil, clamp(saved.unavailableUntil));
       if (Number.isInteger(saved.unavailableCount)) {
-        unavailableCount = Math.max(unavailableCount, Math.min(Math.max(0, saved.unavailableCount), 20));
+        unavailableCount = Math.max(unavailableCount, Math.min(Math.max(0, saved.unavailableCount!), 20));
       }
     } catch {}
   }
   backoffLoaded = loadBackoff();
 
-  async function withSlot(fn) {
+  async function withSlot(fn: () => Promise<VisualResult>): Promise<VisualResult> {
     if (activeCount >= MAX_CONCURRENT) {
       if (waiters.length >= MAX_WAITERS) return fail('Visual Search is busy. Try again shortly.', 'busy');
-      const admitted = await new Promise((resolve) => {
-        const waiter = {
-          finish: (value) => {
+      const admitted = await new Promise<boolean>((resolve) => {
+        const waiter: SlotWaiter = {
+          finish: (value: boolean) => {
             clearTimeout(timer);
             resolve(value);
           }
@@ -169,7 +229,7 @@
     }
   }
 
-  function getCached(key) {
+  function getCached(key: string): VisualResult | null {
     const entry = cache.get(key);
     if (!entry) return null;
     if (Date.now() >= entry.expiresAt) {
@@ -181,14 +241,14 @@
     return entry.value;
   }
 
-  function deleteCached(key) {
+  function deleteCached(key: string) {
     const entry = cache.get(key);
     if (!entry) return;
     cacheBytes -= entry.bytes;
     cache.delete(key);
   }
 
-  function setCached(key, value, ttlMs = CACHE_TTL_MS) {
+  function setCached(key: string, value: VisualResult, ttlMs = CACHE_TTL_MS) {
     if (!key) return;
     deleteCached(key);
     // Two bytes per serialized code unit, with room for entry bookkeeping. This is a payload budget, not a heap reading.
@@ -197,11 +257,11 @@
     cache.set(key, { expiresAt: Date.now() + ttlMs, value, bytes });
     cacheBytes += bytes;
     while (cache.size > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
-      deleteCached(cache.keys().next().value);
+      deleteCached(cache.keys().next().value!);
     }
   }
 
-  function recordCooldown(response) {
+  function recordCooldown(response: Response) {
     const now = Date.now();
     const retry = response.headers?.get?.('Retry-After');
     let until = 0;
@@ -234,7 +294,11 @@
     }
   }
 
-  async function readBoundedText(response, controller, maxBytes = MAX_HTML_BYTES) {
+  async function readBoundedText(
+    response: Response,
+    controller: AbortController,
+    maxBytes = MAX_HTML_BYTES
+  ): Promise<string | null> {
     if (Number(response.headers?.get?.('Content-Length')) > maxBytes) return null;
     let text = '';
     if (response.body?.getReader && typeof TextDecoder !== 'undefined') {
@@ -263,11 +327,15 @@
     return text.length > maxBytes ? null : text;
   }
 
-  async function readBoundedBytes(response, controller, maxBytes) {
+  async function readBoundedBytes(
+    response: Response,
+    controller: AbortController,
+    maxBytes: number
+  ): Promise<Uint8Array<ArrayBuffer> | null> {
     if (Number(response.headers?.get?.('Content-Length')) > maxBytes) return null;
     if (response.body?.getReader) {
       const reader = response.body.getReader();
-      const chunks = [];
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
       let total = 0;
       try {
         while (true) {
@@ -296,7 +364,7 @@
     return buf.byteLength > maxBytes ? null : buf;
   }
 
-  function bytesToBase64(bytes) {
+  function bytesToBase64(bytes: Uint8Array<ArrayBuffer>): string {
     if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
     const chunk = 0x8000;
     let binary = '';
@@ -306,7 +374,7 @@
     return btoa(binary);
   }
 
-  function base64ToBytes(b64) {
+  function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> | null {
     if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(b64);
     const clean = String(b64 || '')
       .replace(/^data:[^;]+;base64,/, '')
@@ -319,12 +387,20 @@
     return bytes;
   }
 
-  async function sha256Hex(bytes) {
+  async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  async function fetchInfini(url, init = {}, { timeoutMs = QUERY_TIMEOUT_MS, force = false, maxBytes } = {}) {
+  async function fetchInfini(
+    url: string,
+    init: RequestInit = {},
+    {
+      timeoutMs = QUERY_TIMEOUT_MS,
+      force = false,
+      maxBytes
+    }: { timeoutMs?: number; force?: boolean; maxBytes?: number } = {}
+  ): Promise<InfiniOutcome> {
     await backoffLoaded;
 
     const now = Date.now();
@@ -341,7 +417,7 @@
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
+    let response: Response | undefined;
     try {
       response = await fetch(url, {
         credentials: 'omit',
@@ -381,28 +457,28 @@
     }
   }
 
-  function dedupeRead(dedupeKey, run) {
-    if (pendingReads.has(dedupeKey)) return pendingReads.get(dedupeKey);
+  function dedupeRead(dedupeKey: string, run: (cacheResult: CacheResult) => Promise<VisualResult>) {
+    if (pendingReads.has(dedupeKey)) return pendingReads.get(dedupeKey)!;
     const generation = cacheGeneration;
     const nsfw = nsfwGeneration;
-    const cacheResult = (key, value, ttlMs) => {
+    const cacheResult: CacheResult = (key, value, ttlMs) => {
       if (generation === cacheGeneration && (nsfw === nsfwGeneration || !key.includes('|1|'))) {
         setCached(key, value, ttlMs);
       }
     };
-    const promise = withSlot(() => run(cacheResult)).finally(() => {
+    const promise: Promise<VisualResult> = withSlot(() => run(cacheResult)).finally(() => {
       if (pendingReads.get(dedupeKey) === promise) pendingReads.delete(dedupeKey);
     });
     pendingReads.set(dedupeKey, promise);
     return promise;
   }
 
-  async function runQuery(message) {
-    const kind = ['search', 'subreddit', 'user', 'popular', 'view', 'upload'].includes(message.kind)
-      ? message.kind
+  async function runQuery(message: VisualMessage): Promise<VisualResult> {
+    const kind = ['search', 'subreddit', 'user', 'popular', 'view', 'upload'].includes(message.kind!)
+      ? message.kind!
       : '';
     if (!kind) return fail('Unsupported visual search mode.', 'invalid-request');
-    const pageRaw = Number.parseInt(message.page, 10);
+    const pageRaw = Number.parseInt(message.page as string, 10);
     const page = Number.isInteger(pageRaw) && pageRaw >= 1 && pageRaw <= Model.MAX_PAGE ? pageRaw : 1;
     const filters = kind === 'view' ? Model.normalizeFilters(null) : Model.normalizeFilters(message.filters);
     const spec = {
@@ -491,7 +567,7 @@
     });
   }
 
-  async function runRelated(message) {
+  async function runRelated(message: VisualMessage): Promise<VisualResult> {
     const query = String(message.query || '')
       .trim()
       .slice(0, 200);
@@ -518,7 +594,7 @@
     });
   }
 
-  async function runAutocomplete(message) {
+  async function runAutocomplete(message: VisualMessage): Promise<VisualResult> {
     const query = String(message.query || '')
       .trim()
       .slice(0, 200);
@@ -545,7 +621,7 @@
     });
   }
 
-  async function resolvePost(message) {
+  async function resolvePost(message: VisualMessage): Promise<VisualResult> {
     const sub = String(message.subreddit || '')
       .replace(/^r\//i, '')
       .trim()
@@ -591,7 +667,7 @@
     });
   }
 
-  async function checkImageQuery(message) {
+  async function checkImageQuery(message: VisualMessage): Promise<VisualResult> {
     const hash = String(message.hash || '')
       .trim()
       .toLowerCase();
@@ -629,7 +705,7 @@
     });
   }
 
-  function safePostStill(value) {
+  function safePostStill(value: unknown): URL | null {
     try {
       const url = new URL(String(value || '').replace(/&amp;/gi, '&'));
       if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
@@ -641,7 +717,7 @@
     }
   }
 
-  async function fetchStill(message) {
+  async function fetchStill(message: VisualMessage): Promise<VisualResult> {
     const url = safePostStill(message.url);
     const error = 'Couldn’t read this post’s picture. Save it and search with the file instead.';
     if (!url) return fail(error, 'invalid-request');
@@ -685,14 +761,14 @@
   // minutes on its storage. Reverse search sites are given it so they can search a video's frame.
   const ADDRESS_POLLS = 20;
   const UPLOAD_STORE = /^https:\/\/ai-scroller-user-uploads\.s3\.[a-z0-9-]+\.amazonaws\.com\//;
-  async function uploadAddress(message) {
+  async function uploadAddress(message: VisualMessage): Promise<VisualResult> {
     const uuid = String(message.uuid || ''),
       hash = String(message.hash || '').toLowerCase();
     if (!Model.UUID_RE.test(uuid)) return fail('Invalid upload.', 'invalid-request');
     return dedupeRead('upload-address:' + uuid + ':' + hash, () => readUploadAddress(uuid, hash));
   }
 
-  async function readUploadAddress(uuid, hash) {
+  async function readUploadAddress(uuid: string, hash: string): Promise<VisualResult> {
     // The page exists once infini.wtf has analysed the picture (measured: 4 to 10 s); until then it sends you home.
     if (Model.HASH_RE.test(hash)) {
       for (let i = 0; i < ADDRESS_POLLS; i++) {
@@ -731,22 +807,24 @@
 
   // A site the reader picked, opened by the worker: a page may open a tab only within a few seconds of a press. Only the
   // sites on the list, on an https address.
-  async function openSite(message, sender) {
-    const href = globalThis.RTReverseSites?.siteUrl?.(
-      String(message.site || ''),
-      String(message.image || '')
-    );
+  async function openSite(
+    message: VisualMessage,
+    sender: RTMessageSender | undefined
+  ): Promise<VisualResult> {
+    const href = (
+      globalThis.RTReverseSites as { siteUrl?(key: string, image: unknown): string } | undefined
+    )?.siteUrl?.(String(message.site || ''), String(message.image || ''));
     if (!href) return fail('Unknown site.', 'invalid-request');
     const tab = sender?.tab;
-    await api().tabs.create({
+    await api().tabs!.create({
       url: href,
-      ...(Number.isInteger(tab?.index) ? { index: tab.index + 1 } : {}),
-      ...(Number.isInteger(tab?.windowId) ? { windowId: tab.windowId } : {})
+      ...(Number.isInteger(tab?.index) ? { index: tab!.index! + 1 } : {}),
+      ...(Number.isInteger(tab?.windowId) ? { windowId: tab!.windowId } : {})
     });
     return { ok: true };
   }
 
-  async function uploadImage(message) {
+  async function uploadImage(message: VisualMessage): Promise<VisualResult> {
     if (typeof message.dataBase64 !== 'string' || !message.dataBase64) {
       return fail('Provide an image file to search.', 'invalid-request');
     }
@@ -754,7 +832,7 @@
     const ext = ALLOWED_IMAGE_TYPES.get(type);
     if (!ext) return fail('Unsupported image format.', 'invalid-request');
     const mimeType = type === 'image/jpg' ? 'image/jpeg' : type;
-    let bytes;
+    let bytes: Uint8Array<ArrayBuffer> | null;
     try {
       bytes = base64ToBytes(message.dataBase64);
     } catch {
@@ -835,7 +913,7 @@
     });
   }
 
-  async function fetchVideo(message) {
+  async function fetchVideo(message: VisualMessage): Promise<VisualResult> {
     const videoUrl = Model.safeVideoUrl(message.url);
     if (!videoUrl) return fail('Invalid visual video URL.', 'invalid-request');
     return dedupeRead('vid|' + videoUrl, async () => {
@@ -863,7 +941,7 @@
     });
   }
 
-  function cleanDownloadFilename(value, fallback = 'visual-result.webp') {
+  function cleanDownloadFilename(value: unknown, fallback = 'visual-result.webp'): string {
     if (DownloadModel?.safeFilename) {
       const base = String(value || '').replace(/[\\/]/g, '-');
       return DownloadModel.safeFilename(base, fallback);
@@ -875,7 +953,7 @@
     return clean || fallback;
   }
 
-  async function downloadMedia(message) {
+  async function downloadMedia(message: VisualMessage): Promise<VisualResult> {
     const rawUrl = message.url;
     const safeUrl = Model.safeDownloadUrl(rawUrl) || Model.safeImageUrl(rawUrl) || Model.safeVideoUrl(rawUrl);
     if (!safeUrl) return fail('Invalid visual media download URL.', 'invalid-request');
@@ -895,11 +973,11 @@
       if (!Number.isInteger(id) || id <= 0) throw Error('Download did not start.');
       return { ok: true };
     } catch (error) {
-      return fail(error?.message || 'Unable to download visual media.', 'download-error');
+      return fail((error as Error)?.message || 'Unable to download visual media.', 'download-error');
     }
   }
 
-  async function hostAccess(origin) {
+  async function hostAccess(origin: string): Promise<boolean> {
     const perms = api()?.permissions;
     if (!perms?.contains) return true;
     try {
@@ -909,7 +987,7 @@
     }
   }
 
-  async function handle(message, sender) {
+  async function handle(message: VisualMessage, sender: RTMessageSender): Promise<VisualResult> {
     if (!senderAuthorized(sender)) return fail('Visual search must start from a Reddit page.', 'forbidden');
     if (message?.action === 'clear-cache') {
       clearCache({ nsfwOnly: message.nsfwOnly === true });
@@ -955,7 +1033,11 @@
     }
   }
 
-  const onMessage = (message, sender, sendResponse) => {
+  const onMessage = (
+    message: VisualMessage,
+    sender: RTMessageSender,
+    sendResponse: (response?: unknown) => void
+  ) => {
     if (message?.scope !== 'rt-visual-search') return;
     handle(message, sender).then(
       (result) => sendResponse(result),

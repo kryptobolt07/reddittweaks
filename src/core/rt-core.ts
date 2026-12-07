@@ -1,4 +1,3 @@
-// @ts-check
 /* Shared Reddit Tweaks isolated-world runtime core: 0ms settings mirror + single IPC,
    pooled document MutationObserver, unified SPA route bus, and adoptedStyleSheets helper. */
 (() => {
@@ -9,15 +8,18 @@
   const BOOT_SETTING_KEYS = globalThis.RTRuntime.BOOT_SETTING_KEYS;
 
   const api = () => globalThis.browser || globalThis.chrome;
-  const raf = (callback) => (globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 16)))(callback);
+  const raf = (callback: FrameRequestCallback) =>
+    (globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 16)))(callback);
 
-  function allowlistedPrimitives(raw) {
+  type BootPrimitive = boolean | number | string;
+
+  function allowlistedPrimitives(raw: unknown): Record<string, BootPrimitive> | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const out = {};
+    const out: Record<string, BootPrimitive> = {};
     let count = 0;
     for (const key of Object.keys(raw)) {
       if (!BOOT_SETTING_KEYS.has(key)) continue;
-      const value = raw[key];
+      const value = (raw as Record<string, unknown>)[key];
       if (
         typeof value === 'boolean' ||
         (typeof value === 'number' && Number.isFinite(value)) ||
@@ -30,21 +32,16 @@
     return count ? out : null;
   }
 
-  /** @returns {Partial<RTSettings> | null} */
-  function readSync() {
+  function readSync(): Partial<RTSettings> | null {
     try {
       const parsed = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null');
-      return allowlistedPrimitives(parsed);
+      return allowlistedPrimitives(parsed) as Partial<RTSettings> | null;
     } catch {
       return null;
     }
   }
 
-  /**
-   * @param {Record<string, any> | null | undefined} raw
-   * @returns {boolean}
-   */
-  function writeSync(raw) {
+  function writeSync(raw: unknown): boolean {
     const clean = allowlistedPrimitives(raw);
     if (!clean) return false;
     try {
@@ -56,14 +53,15 @@
   }
 
   // Shared single-IPC settings client + live cross-tab subscription.
-  const settingsListeners = new Set();
-  let currentSettings = null;
+  type SettingsListener = (settings: Partial<RTSettings> | null, meta: RTSettingsMeta) => void;
+  const settingsListeners = new Set<SettingsListener>();
+  let currentSettings: RTSettings | null = null;
   let workerLoaded = false;
   let settingsRevision = 0;
-  let settingsPromise = null;
+  let settingsPromise: Promise<RTSettingsResponse> | null = null;
   let settingsEventsBound = false;
 
-  function sameSettings(left, right) {
+  function sameSettings(left: object | null, right: object): boolean {
     if (left === right) return true;
     if (!left) return false;
     const keys = Object.keys(right);
@@ -71,8 +69,8 @@
       keys.length === Object.keys(left).length &&
       keys.every((key) => {
         if (!Object.hasOwn(left, key)) return false;
-        const a = left[key],
-          b = right[key];
+        const a = (left as Record<string, unknown>)[key],
+          b = (right as Record<string, unknown>)[key];
         return (
           a === b ||
           (a &&
@@ -85,7 +83,7 @@
     );
   }
 
-  function applyIncomingSettings(next, meta) {
+  function applyIncomingSettings(next: RTSettings | null | undefined, meta: RTSettingsMeta) {
     if (!next || typeof next !== 'object' || Array.isArray(next)) return;
     if (sameSettings(currentSettings, next)) return;
     settingsRevision++;
@@ -122,8 +120,7 @@
     } catch {}
   }
 
-  /** @returns {Promise<RTSettingsResponse>} */
-  function getResponse() {
+  function getResponse(): Promise<RTSettingsResponse> {
     if (currentSettings) return Promise.resolve({ ok: true, settings: currentSettings });
     if (settingsPromise) return settingsPromise;
     bindSettingsEvents();
@@ -132,7 +129,7 @@
       return Promise.resolve({ ok: false, settings: null });
     }
     const initialRev = settingsRevision;
-    let req;
+    let req: Promise<RTSettingsResponse | undefined>;
     try {
       req = Promise.resolve(ext.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     } catch {
@@ -161,11 +158,7 @@
 
   const getSettings = () => getResponse().then((res) => (res?.ok ? res.settings : null));
 
-  /**
-   * @param {(settings: Partial<RTSettings> | null, meta: RTSettingsMeta) => void} fn
-   * @returns {() => void}
-   */
-  function subscribeSettings(fn) {
+  function subscribeSettings(fn: SettingsListener): () => void {
     if (typeof fn !== 'function') return () => {};
     bindSettingsEvents();
     settingsListeners.add(fn);
@@ -216,13 +209,12 @@
   });
 
   // Pooled MutationObserver hub with per-frame batching.
-  const observerSubscribers = new Set();
-  /** @type {Map<(records: MutationRecord[]) => void, Set<string>>} */
-  const recordSubscribers = new Map();
-  const pendingAdded = new Set();
-  const pendingRemoved = new Set();
-  let rootObserver = null;
-  let rootAttributeKey = null;
+  const observerSubscribers = new Set<(batch: RTObserverBatch) => void>();
+  const recordSubscribers = new Map<(records: MutationRecord[]) => void, Set<string>>();
+  const pendingAdded = new Set<Node>();
+  const pendingRemoved = new Set<Node>();
+  let rootObserver: MutationObserver | null = null;
+  let rootAttributeKey: string | null = null;
   let flushFrame = 0;
   let hiddenFlush = 0;
 
@@ -231,10 +223,11 @@
     flushFrame = 0;
     clearTimeout(hiddenFlush);
     hiddenFlush = 0;
-    const added = [];
-    for (const node of pendingAdded) if (node.nodeType === 1 && node.isConnected) added.push(node);
-    const removed = [];
-    for (const node of pendingRemoved) if (node.nodeType === 1 && !node.isConnected) removed.push(node);
+    const added: Element[] = [];
+    for (const node of pendingAdded) if (node.nodeType === 1 && node.isConnected) added.push(node as Element);
+    const removed: Element[] = [];
+    for (const node of pendingRemoved)
+      if (node.nodeType === 1 && !node.isConnected) removed.push(node as Element);
     pendingAdded.clear();
     pendingRemoved.clear();
 
@@ -267,7 +260,7 @@
         if (!recordSubscribers.has(fn)) continue;
         const matching =
           attributes.size && children !== records
-            ? records.filter((record) => record.type === 'childList' || attributes.has(record.attributeName))
+            ? records.filter((record) => record.type === 'childList' || attributes.has(record.attributeName!))
             : children;
         if (matching.length) {
           try {
@@ -321,11 +314,7 @@
     hiddenFlush = 0;
   }
 
-  /**
-   * @param {(batch: RTObserverBatch) => void} fn
-   * @returns {() => void}
-   */
-  function subscribeObserver(fn) {
+  function subscribeObserver(fn: (batch: RTObserverBatch) => void): () => void {
     if (typeof fn !== 'function') return () => {};
     observerSubscribers.add(fn);
     ensureRootObserver();
@@ -335,12 +324,10 @@
     };
   }
 
-  /**
-   * @param {(records: MutationRecord[]) => void} fn
-   * @param {readonly string[]} [attributeFilter]
-   * @returns {() => void}
-   */
-  function subscribeRecords(fn, attributeFilter = []) {
+  function subscribeRecords(
+    fn: (records: MutationRecord[]) => void,
+    attributeFilter: readonly string[] = []
+  ): () => void {
     recordSubscribers.set(fn, new Set(attributeFilter));
     ensureRootObserver();
     return () => {
@@ -349,15 +336,13 @@
     };
   }
 
-  /**
-   * @param {string} selector
-   * @param {RTWatchSelectorOptions} [options]
-   * @returns {() => void}
-   */
-  function watchSelector(selector, { onAdd, onRemove, existing = true } = {}) {
+  function watchSelector(
+    selector: string,
+    { onAdd, onRemove, existing = true }: RTWatchSelectorOptions = {}
+  ): () => void {
     if (typeof selector !== 'string' || !selector) return () => {};
-    const seen = new WeakSet();
-    const visitAdd = (el) => {
+    const seen = new WeakSet<Element>();
+    const visitAdd = (el: Element) => {
       if (!el?.isConnected || seen.has(el)) return;
       seen.add(el);
       if (typeof onAdd === 'function') {
@@ -366,7 +351,7 @@
         } catch {}
       }
     };
-    const visitRemove = (el) => {
+    const visitRemove = (el: Element) => {
       if (!seen.has(el)) return;
       seen.delete(el);
       if (typeof onRemove === 'function') {
@@ -402,10 +387,19 @@
 
   // Unified SPA route bus layered over Baseline Navigation API + popstate + reddit:route,
   // plus a native-style 2px orange top progress bar during Back/Forward (traverse) SPA swaps.
-  const routeSubscribers = new Set();
+  const routeSubscribers = new Set<(detail: RTRouteDetail) => void>();
   let lastHref = location.href;
   let routeEventsBound = false;
-  let navBar = null;
+  interface NavBar {
+    element: HTMLElement;
+    destination: string;
+    awaiting: boolean;
+    started: number;
+    outgoing: WeakRef<Element> | null;
+    finishTimer: number;
+    capTimer: number;
+  }
+  let navBar: NavBar | null = null;
   const NAV_UNITS =
     'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
   const NAV_SURFACE = 'main, shreddit-feed, ' + NAV_UNITS;
@@ -416,7 +410,7 @@
   const NAV_FAILSAFE_MS = 6000;
   const NAV_INTENT_MS = 250;
 
-  function pathAndSearch(href) {
+  function pathAndSearch(href: string | null | undefined): string {
     if (!href) return '';
     try {
       const u = new URL(href, location.origin);
@@ -437,7 +431,7 @@
     return true;
   }
 
-  function startTraverseBar(destination, awaiting = false) {
+  function startTraverseBar(destination: string, awaiting = false) {
     if (!destination || !isTraverseBarEnabled() || !document.documentElement) return;
     if (navBar?.destination === destination) {
       if (!awaiting && navBar.awaiting) {
@@ -502,7 +496,7 @@
     userAt = 0,
     userY = 0;
   const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
-  function showHistoryShortcut(event) {
+  function showHistoryShortcut(event: KeyboardEvent) {
     const back = event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft');
     const forward = event.key === 'BrowserForward' || (event.altKey && event.key === 'ArrowRight');
     if (
@@ -522,7 +516,9 @@
       event
         .composedPath()
         .some((node) =>
-          node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+          (node as Element).matches?.(
+            'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+          )
         )
     )
       return;
@@ -530,12 +526,13 @@
     const destination = target?.sameDocument ? pathAndSearch(target.url) : '';
     if (destination !== pathAndSearch(location.href)) startTraverseBar(destination, true);
   }
-  const onUserInput = (event) => {
+  const onUserInput = (event: KeyboardEvent) => {
     if (event.type === 'keydown') showHistoryShortcut(event);
     if (!navPushAt) return;
     if (
       event.type === 'keydown' &&
-      (!KEYS.has(event.key) || event.target?.closest?.('input, textarea, [contenteditable="true"]'))
+      (!KEYS.has(event.key) ||
+        (event.target as Element | null)?.closest?.('input, textarea, [contenteditable="true"]'))
     )
       return;
     userAt = performance.now();
@@ -554,7 +551,7 @@
     navPushAt = 0;
   }
 
-  const onNavStart = (event) => {
+  const onNavStart = (event: RTNavigationEvent) => {
     const type = event?.navigationType;
     // Back and Forward restore their own positions: only a new page is looked after.
     navPushAt = type === 'push' || type === 'replace' ? performance.now() : 0;
@@ -566,7 +563,7 @@
       clearTraverseBar();
     }
   };
-  const onNavEvent = (event) => {
+  const onNavEvent = (event: RTNavigationEvent) => {
     const destination = pathAndSearch(location.href);
     if (event?.navigationType === 'traverse' && destination !== pathAndSearch(event.from?.url || lastHref)) {
       startTraverseBar(destination);
@@ -598,7 +595,7 @@
     if (destination !== pathAndSearch(lastHref)) startTraverseBar(destination);
     notifyRoute({ navType: 'traverse' });
   };
-  const onPageShow = (event) => {
+  const onPageShow = (event: PageTransitionEvent) => {
     if (event?.persisted) clearTraverseBar();
     notifyRoute({ force: Boolean(event?.persisted), navType: 'pageshow' });
   };
@@ -640,7 +637,7 @@
     window.addEventListener('pagehide', clearTraverseBar);
     window.addEventListener('pageshow', onPageShow);
     for (const type of ['wheel', 'touchmove', 'keydown'])
-      window.addEventListener(type, onUserInput, { capture: true, passive: true });
+      window.addEventListener(type, onUserInput as EventListener, { capture: true, passive: true });
     window.addEventListener('scroll', onUserScroll, { capture: true, passive: true });
     document.addEventListener('reddit:route', onRedditRoute);
   }
@@ -658,7 +655,7 @@
         window?.removeEventListener?.('pagehide', clearTraverseBar);
         window?.removeEventListener?.('pageshow', onPageShow);
         for (const type of ['wheel', 'touchmove', 'keydown'])
-          window?.removeEventListener?.(type, onUserInput, { capture: true });
+          window?.removeEventListener?.(type, onUserInput as EventListener, { capture: true });
         window?.removeEventListener?.('scroll', onUserScroll, { capture: true });
       }
       if (typeof document !== 'undefined') {
@@ -669,11 +666,7 @@
     teardownRootObserverIfIdle();
   }
 
-  /**
-   * @param {(detail: RTRouteDetail) => void} fn
-   * @returns {() => void}
-   */
-  function subscribeRoutes(fn) {
+  function subscribeRoutes(fn: (detail: RTRouteDetail) => void): () => void {
     if (typeof fn !== 'function') return () => {};
     if (!routeSubscribers.size) lastHref = location.href;
     routeSubscribers.add(fn);
@@ -690,15 +683,14 @@
   });
 
   // Toggleable adoptedStyleSheets with automatic <style> element fallback.
-  const docSheets = new WeakMap();
+  type SheetEntry = { type: 'sheet'; node: CSSStyleSheet } | { type: 'style'; node: HTMLStyleElement };
+  const docSheets = new WeakMap<Document, Map<string, SheetEntry>>();
 
-  /**
-   * @param {Document | null | undefined} doc
-   * @param {string} id
-   * @param {string | null | undefined} cssText
-   * @returns {CSSStyleSheet | HTMLStyleElement | null}
-   */
-  function adoptStyles(doc, id, cssText) {
+  function adoptStyles(
+    doc: Document | null | undefined,
+    id: string,
+    cssText: string | null | undefined
+  ): CSSStyleSheet | HTMLStyleElement | null {
     const targetDoc = doc || document;
     if (!targetDoc || !id) return null;
     let map = docSheets.get(targetDoc);

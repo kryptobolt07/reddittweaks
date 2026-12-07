@@ -1,5 +1,5 @@
 import '../core/rt-runtime';
-import '../../extension/rt-core.js';
+import '../core/rt-core';
 import '../chat/adapter';
 import '../chat/chat-startup';
 import '../chat/directory-model';

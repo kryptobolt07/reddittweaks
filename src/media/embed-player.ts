@@ -1,7 +1,47 @@
 /* Runs in allowlisted player frames after the user grants optional host access. */
+import type { EmbedHostApi } from './embed-player-hosts';
+
+interface EmbedAuth {
+  authorized: boolean;
+  holdFeed: boolean;
+}
+
+interface ResumeRequest {
+  time: number;
+  muted: boolean;
+}
+
+interface SeekRequest {
+  time: number;
+  paused?: boolean;
+  muted?: boolean | null;
+  restore?: boolean;
+}
+
+interface SeekHold {
+  time: number;
+  paused: boolean;
+  until: number;
+}
+
+interface VideoLevel {
+  volume: number;
+  muted: boolean;
+}
+
+interface Hold2x {
+  video: HTMLVideoElement;
+  x: number;
+  y: number;
+  rate: number;
+  engaged: boolean;
+  pill: HTMLElement | null;
+  timer: number | null;
+}
+
 (() => {
   'use strict';
-  const { redditOrigins, wrapperOrigin, playerOrigin } = globalThis.RTEmbedHosts;
+  const { redditOrigins, wrapperOrigin, playerOrigin } = globalThis.RTEmbedHosts as EmbedHostApi;
   const ancestors = location.ancestorOrigins,
     top = ancestors?.length ? ancestors[ancestors.length - 1] : '';
   if (
@@ -13,7 +53,7 @@
   const wrapper = location.origin === wrapperOrigin;
   const parents = window.parent === window.top ? redditOrigins : [wrapperOrigin];
   // The worker checks the browser-supplied tab URL and returns {authorized, holdFeed} (or bare true in unit tests).
-  const authorize = () =>
+  const authorize = (): Promise<EmbedAuth> =>
     (globalThis.browser || globalThis.chrome).runtime.sendMessage({ scope: 'rt-embed-player' }).then(
       (res) => {
         if (res === true) return { authorized: true, holdFeed: true };
@@ -24,33 +64,33 @@
       () => ({ authorized: false, holdFeed: false })
     );
   let ready = authorize();
-  let discoveryObserver = null,
-    discoveryTimer = null;
+  let discoveryObserver: MutationObserver | null = null,
+    discoveryTimer: number | null = null;
   let allowed = false,
     parentOrigin = '',
     block = false,
-    child = null,
+    child: Window | null = null,
     childOrigin = '',
-    childState = {},
+    childState: { playing?: boolean; rendered?: boolean } = {},
     playback = '',
     sound = '',
     announced = false;
   let waitingForVideo = false,
-    pendingResume = null,
-    pendingSeek = null,
-    childResume = null,
-    childSeek = null,
-    seekHold = null,
+    pendingResume: ResumeRequest | null = null,
+    pendingSeek: SeekRequest | null = null,
+    childResume: ResumeRequest | null = null,
+    childSeek: SeekRequest | null = null,
+    seekHold: SeekHold | null = null,
     restoreUntil = -Infinity;
-  let targetVolume = null,
+  let targetVolume: number | null = null,
     targetMuted = false,
-    applied = null,
+    applied: HTMLVideoElement | null = null,
     commandAt = -Infinity,
-    levelTimer = null,
+    levelTimer: number | null = null,
     baseline = '',
     loopPolicy = 'default',
     hold2xEnabled = false,
-    activeHold2x = null,
+    activeHold2x: Hold2x | null = null,
     suppressClickUntil = -Infinity;
   // While the Reddit page previews this player (preview on), a click on the video surface is reported as a tap instead
   // of toggling playback, and a click on the player's own controls as the viewer taking the player.
@@ -60,7 +100,7 @@
     lastKept = -Infinity;
   // YouTube's mute and volume are its own (see embed-player-main.js): never its element, never a button.
   const ownSound = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
-  const own = (command) =>
+  const own = (command: string) =>
     !document.dispatchEvent(new CustomEvent('rt-player-own', { detail: command, cancelable: true }));
   const viewerActing = () => pressed || performance.now() - lastInput < 1500;
   // Muted by the page until the viewer, or the page, turns the sound on.
@@ -76,7 +116,7 @@
   // the player, never a tap on the video.
   const CHROME =
     '.ytp-chrome-bottom,.ytp-chrome-top,.ytp-popup,.ytp-ce-element,.ytp-cards-teaser,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-large-play-button,.ytp-watermark,.vjs-control-bar,.vjs-menu,.vjs-big-play-button,.plyr__controls,.plyr__menu,.jw-controls-backdrop~.jw-controlbar,.jw-controlbar,.jw-settings-menu,.jw-display-icon-container';
-  const media = () => document?.querySelector?.('video') || null;
+  const media = (): HTMLVideoElement | null => document?.querySelector?.('video') || null;
   // A player that starts by itself (RedGIFs) waits on its first frame until the Reddit page says play or pause, so an
   // idle feed card shows the real first frame instead of an image or a blank box. Without an answer within 3 s — or
   // immediately when holdFeed is false (passive default) — it plays as it would have; viewer input is never held back.
@@ -111,7 +151,7 @@
     if (document.documentElement) delete document.documentElement.dataset.rtYtMuted;
     document.querySelector('style[data-rt-yt-mute-icon]')?.remove();
   }
-  function syncMutedIcon(video = media()) {
+  function syncMutedIcon(video: HTMLVideoElement | null = media()) {
     if (!ownSound) return;
     const root = document.documentElement;
     if (!root) return;
@@ -133,7 +173,7 @@
   const holdUntil = performance.now() + 3000;
   const holding = () =>
     eligible && !acted && (instructed ? playback === 'pause' : performance.now() < holdUntil);
-  function hold(video) {
+  function hold(video: HTMLVideoElement) {
     if (!holding()) return;
     video.pause();
     if (!heldOnce) {
@@ -143,21 +183,21 @@
       } catch {}
     }
   }
-  function desiredLoop(video) {
+  function desiredLoop(video: HTMLVideoElement): boolean | null {
     if (loopPolicy === 'always') return true;
     if (loopPolicy === 'never') return false;
     if (loopPolicy === 'short')
       return Number.isFinite(video.duration) && video.duration > 0 && video.duration < 30;
     return null;
   }
-  const loopOriginal = new WeakMap();
-  function applyLoop(video = media()) {
+  const loopOriginal = new WeakMap<HTMLVideoElement, boolean>();
+  function applyLoop(video: HTMLVideoElement | null = media()) {
     if (!video) return;
     const want = desiredLoop(video);
     // Back to the player's own loop setting when the policy returns to Default.
     if (want === null) {
       if (loopOriginal.has(video)) {
-        video.loop = loopOriginal.get(video);
+        video.loop = loopOriginal.get(video)!;
         loopOriginal.delete(video);
       }
       return;
@@ -165,21 +205,21 @@
     if (!loopOriginal.has(video)) loopOriginal.set(video, video.loop);
     video.loop = want;
   }
-  function applyVolume(video = media()) {
-    if (!video || !(targetVolume > 0) || keptMuted()) return;
+  function applyVolume(video: HTMLVideoElement | null = media()) {
+    if (!video || !(targetVolume! > 0) || keptMuted()) return;
     // Once for each player and remembered level: from then on the viewer's own change on it stays.
     if (applied === video) return;
     commandAt = performance.now();
     // Not ready: at its next start.
-    if (ownSound ? !own('volume ' + targetVolume) : ((video.volume = targetVolume), false)) return;
+    if (ownSound ? !own('volume ' + targetVolume) : ((video.volume = targetVolume!), false)) return;
     applied = video;
     if (targetMuted && sound !== 'unmute' && !owned) setSound(video, true);
   }
-  function levelNow(video = media()) {
+  function levelNow(video: HTMLVideoElement | null = media()): VideoLevel | null {
     if (!video) return null;
     if (!ownSound) return { volume: video.volume, muted: video.muted };
     try {
-      return own('level') ? JSON.parse(document.documentElement.dataset.rtOwnLevel) : null;
+      return own('level') ? JSON.parse(document.documentElement.dataset.rtOwnLevel!) : null;
     } catch {
       return null;
     } finally {
@@ -198,7 +238,7 @@
     const video = media();
     if (!video || !parentOrigin || previewOn || !viewerActing() || performance.now() - commandAt < 400)
       return;
-    clearTimeout(levelTimer);
+    clearTimeout(levelTimer!);
     levelTimer = setTimeout(() => {
       if (!allowed || previewOn || media() !== video) return;
       levelTimer = null;
@@ -216,7 +256,7 @@
     if (!activeHold2x) return;
     const h = activeHold2x;
     activeHold2x = null;
-    clearTimeout(h.timer);
+    clearTimeout(h.timer!);
     if (h.engaged) {
       try {
         h.video.playbackRate = h.rate;
@@ -225,13 +265,15 @@
       if (swallowClick) suppressClickUntil = performance.now() + 120;
     }
   }
-  function startHold2x(event) {
+  function startHold2x(event: PointerEvent) {
     if (!hold2xEnabled || (!event.isTrusted && !globalThis.__rtEmbedHold2xTest) || event.button > 0) return;
     const path = event.composedPath(),
       video = media();
     if (!video || video.paused || video.ended || !path.includes(video)) return;
     if (
-      path.some((node) => node.matches?.('button,input,select,[role="button"]:not(a[href]),[role="slider"]'))
+      path.some((node) =>
+        (node as Element).matches?.('button,input,select,[role="button"]:not(a[href]),[role="slider"]')
+      )
     )
       return;
     const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
@@ -239,7 +281,7 @@
     if (video.controls && rect.height > 0 && rect.bottom - event.clientY < 52) return;
     if (isTouch && rect.width > 0 && event.clientX - rect.left < rect.width * 0.6) return;
     endHold2x(false);
-    const state = {
+    const state: Hold2x = {
       video,
       x: event.clientX,
       y: event.clientY,
@@ -340,7 +382,7 @@
       },
       true
     );
-  function enforceSeekHold(video) {
+  function enforceSeekHold(video: HTMLVideoElement): boolean {
     if (!seekHold || video !== media()) return false;
     if (viewerActing() || performance.now() > seekHold.until) {
       seekHold = null;
@@ -361,9 +403,9 @@
   document.addEventListener(
     'loadstart',
     (event) => {
-      if (event.target.matches?.('video')) {
-        keepMuted(event.target);
-        syncMutedIcon(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video')) {
+        keepMuted(event.target as HTMLVideoElement);
+        syncMutedIcon(event.target as HTMLVideoElement);
       }
     },
     true
@@ -371,12 +413,12 @@
   document.addEventListener(
     'play',
     (event) => {
-      if (event.target.matches?.('video')) {
-        if (!enforceSeekHold(event.target)) hold(event.target);
-        applyLoop(event.target);
-        keepMuted(event.target);
-        applyVolume(event.target);
-        syncMutedIcon(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video')) {
+        if (!enforceSeekHold(event.target as HTMLVideoElement)) hold(event.target as HTMLVideoElement);
+        applyLoop(event.target as HTMLVideoElement);
+        keepMuted(event.target as HTMLVideoElement);
+        applyVolume(event.target as HTMLVideoElement);
+        syncMutedIcon(event.target as HTMLVideoElement);
       }
     },
     true
@@ -384,19 +426,20 @@
   document.addEventListener(
     'playing',
     (event) => {
-      if (event.target.matches?.('video')) syncMutedIcon(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video'))
+        syncMutedIcon(event.target as HTMLVideoElement);
     },
     true
   );
   document.addEventListener(
     'loadedmetadata',
     (event) => {
-      if (event.target.matches?.('video')) {
-        enforceSeekHold(event.target);
-        applyLoop(event.target);
-        keepMuted(event.target);
-        applyVolume(event.target);
-        syncMutedIcon(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video')) {
+        enforceSeekHold(event.target as HTMLVideoElement);
+        applyLoop(event.target as HTMLVideoElement);
+        keepMuted(event.target as HTMLVideoElement);
+        applyVolume(event.target as HTMLVideoElement);
+        syncMutedIcon(event.target as HTMLVideoElement);
       }
     },
     true
@@ -404,10 +447,10 @@
   document.addEventListener(
     'volumechange',
     (event) => {
-      if (event.target.matches?.('video')) {
-        keepMuted(event.target);
-        syncMutedIcon(event.target);
-        if (event.target === media()) noteLevel();
+      if ((event.target as HTMLVideoElement).matches?.('video')) {
+        keepMuted(event.target as HTMLVideoElement);
+        syncMutedIcon(event.target as HTMLVideoElement);
+        if ((event.target as HTMLVideoElement) === media()) noteLevel();
       }
     },
     true
@@ -415,14 +458,14 @@
   document.addEventListener(
     'durationchange',
     (event) => {
-      if (event.target.matches?.('video')) applyLoop(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video')) applyLoop(event.target as HTMLVideoElement);
     },
     true
   );
   document.addEventListener(
     'ended',
     (event) => {
-      const video = event.target;
+      const video = event.target as HTMLVideoElement;
       if (!video.matches?.('video')) return;
       if (desiredLoop(video) === true) {
         video.currentTime = 0;
@@ -434,7 +477,7 @@
   document.addEventListener(
     'loadeddata',
     (event) => {
-      const video = event.target;
+      const video = event.target as HTMLVideoElement;
       if (!video.matches?.('video')) return;
       enforceSeekHold(video);
       syncMutedIcon(video);
@@ -448,9 +491,9 @@
   document.addEventListener(
     'canplay',
     (event) => {
-      if (event.target.matches?.('video')) {
-        enforceSeekHold(event.target);
-        syncMutedIcon(event.target);
+      if ((event.target as HTMLVideoElement).matches?.('video')) {
+        enforceSeekHold(event.target as HTMLVideoElement);
+        syncMutedIcon(event.target as HTMLVideoElement);
       }
     },
     true
@@ -462,7 +505,7 @@
         ?.catch(() => {});
   }, 3050);
   // At most 960 px, as a JPEG. Always returns currentTime/paused/muted when a video exists, even if its picture can't be read.
-  function frameOf(video) {
+  function frameOf(video: HTMLVideoElement | null) {
     if (!video) return {};
     const time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     const meta = { time, paused: Boolean(video.paused), muted: Boolean(video.muted) };
@@ -472,27 +515,27 @@
         canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
       const url = canvas.toDataURL('image/jpeg', 0.86);
       return url.startsWith('data:image/jpeg;base64,') ? { url, ...meta } : meta;
     } catch {
       return meta;
     }
   }
-  const up = (rtMedia, fields) => {
+  const up = (rtMedia: string, fields?: object) => {
     if (!allowed) return;
     if (parentOrigin) window.parent.postMessage({ rtMedia, ...fields }, parentOrigin);
     else for (const origin of parents) window.parent.postMessage({ rtMedia, ...fields }, origin);
   };
-  const down = (rtMedia, fields) => child?.postMessage({ rtMedia, ...fields }, childOrigin);
+  const down = (rtMedia: string, fields?: object) => child?.postMessage({ rtMedia, ...fields }, childOrigin);
   function stopDiscovery() {
-    clearTimeout(discoveryTimer);
+    clearTimeout(discoveryTimer!);
     discoveryTimer = null;
     discoveryObserver?.disconnect();
     discoveryObserver = null;
   }
   window.addEventListener('pagehide', stopDiscovery);
-  function flushPending(video) {
+  function flushPending(video: HTMLVideoElement | null) {
     if (!video) return;
     if (waitingForVideo) {
       waitingForVideo = false;
@@ -522,7 +565,7 @@
       else flushPending(video);
     });
     discoveryObserver.observe(document, { childList: true, subtree: true });
-    clearTimeout(discoveryTimer);
+    clearTimeout(discoveryTimer!);
     discoveryTimer = setTimeout(stopDiscovery, 15000);
   }
   const hello = () => {
@@ -538,7 +581,7 @@
     }
   };
   // An advert, a new source or the player itself turned the sound on: off again. The viewer's own choice stays.
-  function keepMuted(video) {
+  function keepMuted(video: HTMLVideoElement | null) {
     if (!video || !keptMuted() || video !== media()) return;
     if (viewerActing()) {
       if (!video.muted) sound = '';
@@ -553,7 +596,7 @@
   }
   // The player's own sound button, so its icon and its own sound state follow (it re-mutes a video changed behind it).
   const soundButton = () =>
-    [...document.querySelectorAll('button,[role="button"]')].find((node) =>
+    [...document.querySelectorAll<HTMLElement>('button,[role="button"]')].find((node) =>
       /\b(mute|unmute|sound|volume|audio)\b/i.test(
         [
           node.getAttribute('aria-label'),
@@ -563,7 +606,7 @@
         ].join(' ')
       )
     );
-  function setSound(video, muted) {
+  function setSound(video: HTMLVideoElement, muted: boolean) {
     commandAt = performance.now();
     const revision = ++soundRevision,
       keepPlaying = !video.paused && !video.ended;
@@ -575,12 +618,12 @@
     }
     const force = () => {
       if (revision !== soundRevision || media() !== video) return;
-      if (ownSound) own(muted ? 'mute' : 'unmute ' + (targetVolume > 0 ? targetVolume : 0.5));
+      if (ownSound) own(muted ? 'mute' : 'unmute ' + (targetVolume! > 0 ? targetVolume : 0.5));
       else if (video.muted !== muted) {
         video.muted = muted;
         if (!muted) {
           video.defaultMuted = false;
-          if (video.volume === 0) video.volume = targetVolume > 0 ? targetVolume : 0.5;
+          if (video.volume === 0) video.volume = targetVolume! > 0 ? targetVolume! : 0.5;
         }
       }
       if (!muted) applyVolume(video);
@@ -590,14 +633,14 @@
     force();
     for (const delay of ownSound ? [120, 600, 1500] : [120, 600]) setTimeout(force, delay);
   }
-  function apply(method, video = media()) {
+  function apply(method: string, video: HTMLVideoElement | null = media()) {
     if (!video) return;
     if (method === 'mute') setSound(video, true);
     if (method === 'unmute') setSound(video, false);
     if (method === 'play') video.play()?.catch(() => {});
     if (method === 'pause') video.pause();
   }
-  function resumeAt({ time, muted }) {
+  function resumeAt({ time, muted }: ResumeRequest) {
     if (!Number.isFinite(time) || time < 0 || time > 86400 || typeof muted !== 'boolean') return;
     const video = media();
     if (!video) {
@@ -619,7 +662,7 @@
     if (video.readyState) resume();
     else video.addEventListener('loadedmetadata', resume, { once: true });
   }
-  function seekAt({ time, paused = true, muted = null, restore = false }) {
+  function seekAt({ time, paused = true, muted = null, restore = false }: SeekRequest) {
     if (!Number.isFinite(time) || time < 0 || time > 86400) return;
     const video = media();
     if (!video) {
@@ -851,12 +894,12 @@
       !['hello', 'play', 'pause', 'rendered', 'progress', 'tap', 'take', 'level'].includes(method)
     )
       return;
-    const frame = [...document.querySelectorAll('iframe[src]')].find(
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe[src]')].find(
       (frame) => frame.contentWindow === event.source && playerOrigin(frame.src) === event.origin
     );
     if (!frame) return;
     if (method === 'hello') {
-      child = event.source;
+      child = event.source as Window | null;
       childOrigin = event.origin;
       childState = { playing: event.data.playing === true, rendered: event.data.rendered === true };
       down('policy', { block });
@@ -888,7 +931,7 @@
       );
     }
   });
-  function intercept(event) {
+  function intercept(event: MouseEvent) {
     if (event.type === 'click' && performance.now() < suppressClickUntil) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -896,18 +939,22 @@
     }
     if (event.defaultPrevented) return;
     const path = event.composedPath(),
-      target = path[0],
-      link = path.find((node) => node.matches?.('a[href],area[href]'));
-    const video = target?.matches?.('video') ? target : link?.querySelector('video');
+      target = path[0] as Element | undefined,
+      link = path.find((node) => (node as Element).matches?.('a[href],area[href]')) as
+        | HTMLAnchorElement
+        | undefined;
+    const video = target?.matches?.('video') ? (target as HTMLVideoElement) : link?.querySelector('video');
     // The bottom 52 px of a player is its control strip, whether native controls or the provider's own overlay.
-    const inStrip = (node) => {
+    const inStrip = (node: HTMLVideoElement | null | undefined) => {
       if (!node) return false;
       const box = node.getBoundingClientRect();
       return (
         (node.controls || box.height > 80) && box.bottom - event.clientY < 52 && event.clientY <= box.bottom
       );
     };
-    const control = path.some((node) => node.matches?.(CONTROLS) || node.matches?.(CHROME)) || inStrip(video);
+    const control =
+      path.some((node) => (node as Element).matches?.(CONTROLS) || (node as Element).matches?.(CHROME)) ||
+      inStrip(video);
     // Preview: the video surface is the Reddit page's (tap); the player's own controls or links hand it the player (take).
     if (
       previewOn &&
@@ -933,7 +980,7 @@
       event.type === 'click' &&
       event.button === 0 &&
       (event.isTrusted || globalThis.__rtEmbedPreviewTest) &&
-      path.some((node) => node.matches?.('.ytdVolumeControlsMuteIconButton'))
+      path.some((node) => (node as Element).matches?.('.ytdVolumeControlsMuteIconButton'))
     ) {
       const current = media(),
         before = current ? levelNow(current) : null;
@@ -942,7 +989,7 @@
         setTimeout(() => {
           if (!allowed || rev !== soundRevision || media() !== current) return;
           if (levelNow(current)?.muted === true) {
-            own('unmute ' + (targetVolume > 0 ? targetVolume : 0.5));
+            own('unmute ' + (targetVolume! > 0 ? targetVolume : 0.5));
             syncMutedIcon(current);
           }
         }, 80);
@@ -959,7 +1006,7 @@
       else video.pause();
     }
   }
-  for (const type of ['click', 'auxclick']) window.addEventListener(type, intercept, true);
+  for (const type of ['click', 'auxclick']) window.addEventListener(type, intercept as EventListener, true);
   // Access was taken away while this player is on the page: everything the page set goes, and the script stays silent.
   function detach() {
     down('detach');
@@ -977,7 +1024,7 @@
     targetVolume = null;
     targetMuted = false;
     applied = null;
-    clearTimeout(levelTimer);
+    clearTimeout(levelTimer!);
     levelTimer = null;
     baseline = '';
     sound = '';
@@ -1015,7 +1062,7 @@
       document.addEventListener(
         type,
         (event) => {
-          if (event.target.matches?.('video') && parentOrigin)
+          if ((event.target as HTMLVideoElement).matches?.('video') && parentOrigin)
             up(
               type === 'ended' ? 'pause' : type,
               type === 'play'
@@ -1031,7 +1078,7 @@
     document.addEventListener(
       'loadeddata',
       (event) => {
-        if (event.target === media()) up('rendered');
+        if ((event.target as HTMLVideoElement) === media()) up('rendered');
       },
       true
     );
@@ -1039,7 +1086,7 @@
     document.addEventListener(
       'timeupdate',
       (event) => {
-        const video = event.target,
+        const video = event.target as HTMLVideoElement,
           now = performance.now();
         if (!parentOrigin || video.paused || now - lastProgress < 750 || video !== media()) return;
         lastProgress = now;

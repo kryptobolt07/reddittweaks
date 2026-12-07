@@ -1,5 +1,5 @@
 import './post-model';
-import '../../extension/download-model.js';
+import '../media/download-model';
 import '../../extension/markdown-lite.js';
 import '../posts/archive-view';
 import '../posts/archive-query';
@@ -28,7 +28,7 @@ import '../posts/unread-comments';
 import '../media/embed-player-hosts';
 import '../media/video-overlay';
 import '../media/video-control.js';
-import '../../extension/visual-search-model.js';
+import '../visual-search/visual-search-model';
 import '../visual-search/visual-search-styles';
 import '../visual-search/visual-search.js';
 import '../visual-search/search-icons';
