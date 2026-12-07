@@ -49,13 +49,7 @@ function setup(
     calls = [],
     queries = [],
     aggregates = [];
-  for (const file of [
-    'search-core.js',
-    'post-model.js',
-    'feed-filters.js',
-    'post-discovery.js',
-    'profile-search.js'
-  ])
+  for (const file of ['search-core.js', 'post-model.js', 'feed-filters.js', 'post-discovery.js'])
     W.eval(withRuntime(read(file)));
   W.RTArchiveQuery = {
     async *search(args) {

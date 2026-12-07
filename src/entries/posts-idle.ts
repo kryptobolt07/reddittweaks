@@ -11,7 +11,6 @@ import '../feeds/list-filters';
 import '../posts/post-discovery.js';
 import '../media/download-media-styles';
 import '../media/download-ui.js';
-import '../../extension/profile-search.js';
 import '../feeds/subreddit-archive-styles';
 import '../feeds/subreddit-archive.js';
 import '../posts/thread-restore.js';
