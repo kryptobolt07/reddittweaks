@@ -96,7 +96,8 @@ export function routeMutation(record: MutationRecord) {
     [...record.addedNodes, ...record.removedNodes].some(
       (node) =>
         !extensionNode(node) &&
-        ((node as Element).matches?.(env.routeSelector) || (node as Element).querySelector?.(env.routeSelector))
+        ((node as Element).matches?.(env.routeSelector) ||
+          (node as Element).querySelector?.(env.routeSelector))
     )
   )
     return true;
@@ -141,9 +142,7 @@ export function mutationsChanged(records: MutationRecord[]) {
   if (env.stopped || !env.chatEnabled || !globalThis.document?.documentElement) return;
   if (env.idle && Date.now() < env.probeAt) {
     // No chat on this page: only a node that could be chat (or its shell) is worth a scan.
-    if (
-      !records.some((record) => record.type === 'childList' && [...record.addedNodes].some(chatCandidate))
-    )
+    if (!records.some((record) => record.type === 'childList' && [...record.addedNodes].some(chatCandidate)))
       return;
     wakeProbe();
   }
@@ -185,7 +184,13 @@ export function refresh() {
   const restoreSelector = 'button[aria-label="Maximize chat view"]';
   const chatSelector = 'rs-app, rs-rooms-nav, [data-testid="chat-room-list"], rs-room, ' + restoreSelector;
   const hasChat = roots.some((root) => root.matches?.(chatSelector) || root.querySelector?.(chatSelector));
-  if (!hasChat && !env.controls.size && !env.observed.size && !env.collapsedControl && !env.openListRequested) {
+  if (
+    !hasChat &&
+    !env.controls.size &&
+    !env.observed.size &&
+    !env.collapsedControl &&
+    !env.openListRequested
+  ) {
     if (env.hydrateUntil > Date.now()) startHeartbeat();
     else stopHeartbeat();
     env.idle = true;

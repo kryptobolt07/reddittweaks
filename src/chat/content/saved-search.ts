@@ -312,7 +312,11 @@ export const savedSearchMethods = {
               (Date.parse(b.timestamp as string) || 0) - (Date.parse(a.timestamp as string) || 0) ||
               a.id.localeCompare(b.id)
           );
-          env.index.upsert(room, buffer, { authoritative: true, redacted: result.redacted || [], saved: true });
+          env.index.upsert(room, buffer, {
+            authoritative: true,
+            redacted: result.redacted || [],
+            saved: true
+          });
         }
         if (!this.panel.hidden) this.render();
       } catch {
@@ -345,7 +349,12 @@ export const savedSearchMethods = {
     })();
     return this.roomSavedPromise;
   },
-  roomSearchHits(this: SearchControl, parsed: import('./types').ParsedChatQuery, dates: import('./types').DateRange, searchKey: string) {
+  roomSearchHits(
+    this: SearchControl,
+    parsed: import('./types').ParsedChatQuery,
+    dates: import('./types').DateRange,
+    searchKey: string
+  ) {
     const native = env.index.search(this.room, parsed, dates, this.queryOptions || {});
     if (!this.roomDiskMode) return env.C.sortRoomHits(native, parsed, this.queryOptions);
     const snapshot = this.roomDiskSnapshot;

@@ -1,6 +1,14 @@
 import type { SearchControl } from './control';
 import { env } from './env';
-import { highlight, knownAvatar, listMatch, node, rememberAvatar, sameRoomMeasurement, svgIcon } from './helpers';
+import {
+  highlight,
+  knownAvatar,
+  listMatch,
+  node,
+  rememberAvatar,
+  sameRoomMeasurement,
+  svgIcon
+} from './helpers';
 import type { ResultRow, RoomItem } from './types';
 
 export const renderResultsMethods = {
@@ -33,8 +41,7 @@ export const renderResultsMethods = {
       this.dateChipLabel.setAttribute('aria-label', `Edit date filter: ${this.dateLabel || ''}`);
       this.dateChipLabel.setAttribute('aria-haspopup', 'dialog');
       this.dateChipLabel.setAttribute('aria-expanded', String(this.datePicker.open));
-      if (this.appliedFilters && !this.tools)
-        this.appliedFilters.hidden = !bounds.active || this.bar.hidden;
+      if (this.appliedFilters && !this.tools) this.appliedFilters.hidden = !bounds.active || this.bar.hidden;
     }
     if (this.kind === 'list') {
       const available =
@@ -92,9 +99,7 @@ export const renderResultsMethods = {
       this.kind === 'list'
         ? this.isGlobal || this.browseOpen
         : Boolean(
-            query ||
-              bounds.active ||
-              (this.kind === 'messages' && !this.bar.hidden && !this.resultsDismissed)
+            query || bounds.active || (this.kind === 'messages' && !this.bar.hidden && !this.resultsDismissed)
           );
     this.input.setAttribute('aria-expanded', String(showing));
     // The calendar overlays the global view. Hiding its opaque panel would
@@ -188,7 +193,8 @@ export const renderResultsMethods = {
     const chronological = this.messageMode && this.queryOptions?.sort !== 'relevant';
     const partner = this.kind === 'messages' ? this.cache.get(this.room) : null;
     const partnerName =
-      partner?.name || (this.kind === 'messages' ? env.A.text(env.A.query('.room-name', this.container)) : '');
+      partner?.name ||
+      (this.kind === 'messages' ? env.A.text(env.A.query('.room-name', this.container)) : '');
     const resultWidth =
       this.results.getBoundingClientRect().width || this.container.getBoundingClientRect().width || 320;
     const excerptMax = Math.max(
@@ -196,8 +202,7 @@ export const renderResultsMethods = {
       Math.min(
         240,
         Math.floor(
-          ((resultWidth - (this.kind === 'messages' ? 76 : 90)) / 6) * (this.kind === 'messages' ? 3 : 2) -
-            8
+          ((resultWidth - (this.kind === 'messages' ? 76 : 90)) / 6) * (this.kind === 'messages' ? 3 : 2) - 8
         )
       )
     );

@@ -205,30 +205,30 @@ export const navigationMethods = {
     this.updateLoad();
     const room = this.room;
     const task: Pick<RCSDataTask<HistoryRecords>, 'promise' | 'cancel'> = this.kind === 'list' &&
-      globalThis.RCSDirectory
-        ? RCSDirectory!.load!(force, (progress) => {
+    globalThis.RCSDirectory
+      ? RCSDirectory!.load!(force, (progress) => {
+          if (this.dataTask !== task) return;
+          if (progress.records) {
+            for (const record of progress.records)
+              this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
+          }
+          this.progress = `${progress.label} (${progress.loaded})`;
+          if (!this.panel.hidden) this.scheduleResultsUpdate();
+        })
+      : RCSData!.request<HistoryRecords, DataProgress>(
+          this.kind === 'list' ? 'conversations' : 'history',
+          this.kind === 'list' ? {} : { roomId: room, refresh: force, dates: this.dates },
+          (progress) => {
             if (this.dataTask !== task) return;
-            if (progress.records) {
-              for (const record of progress.records)
-                this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
-            }
+            if (this.kind === 'messages' && progress.records)
+              env.index.upsert(room, progress.records, {
+                authoritative: true,
+                redacted: progress.redacted || []
+              });
             this.progress = `${progress.label} (${progress.loaded})`;
             if (!this.panel.hidden) this.scheduleResultsUpdate();
-          })
-        : RCSData!.request<HistoryRecords, DataProgress>(
-            this.kind === 'list' ? 'conversations' : 'history',
-            this.kind === 'list' ? {} : { roomId: room, refresh: force, dates: this.dates },
-            (progress) => {
-              if (this.dataTask !== task) return;
-              if (this.kind === 'messages' && progress.records)
-                env.index.upsert(room, progress.records, {
-                  authoritative: true,
-                  redacted: progress.redacted || []
-                });
-              this.progress = `${progress.label} (${progress.loaded})`;
-              if (!this.panel.hidden) this.scheduleResultsUpdate();
-            }
-          );
+          }
+        );
     this.dataTask = task;
     this.render();
     try {

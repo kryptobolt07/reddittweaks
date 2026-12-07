@@ -173,7 +173,9 @@ export function listMatch(text: string, query: string) {
     (node.type === 'not' && hasField(node.child!)) ||
     (node.children || []).some(hasField);
   return (
-    !parsed.invalid && !hasField(parsed.expr) && env.C.matchesText(parsed, text, { shortTermsWholeWord: false })
+    !parsed.invalid &&
+    !hasField(parsed.expr) &&
+    env.C.matchesText(parsed, text, { shortTermsWholeWord: false })
   );
 }
 
