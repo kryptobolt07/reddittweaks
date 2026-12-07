@@ -4401,6 +4401,38 @@ test('scrolling stays free while an embed is held in document coordinates, track
   assert.equal(frame.style.zIndex, '', 'temporary flight z-index is cleaned up');
 });
 
+test('a held stage stays on its card when scroll anchoring scrolls the page for rows Reddit adds above it', async (t) => {
+  const { W } = setup(t, {
+    url: 'https://www.reddit.com/r/soccer/',
+    before: (W) => {
+      W.Element.prototype.moveBefore = function (node, ref) {
+        return this.insertBefore(node, ref);
+      };
+    }
+  });
+  const d = W.document;
+  d.body.innerHTML = '<shreddit-feed><shreddit-post id="t3_abc"></shreddit-post></shreddit-feed>';
+  const embed = d.createElement('shreddit-embed');
+  d.querySelector('shreddit-post').append(embed);
+  const frame = embed.attachShadow({ mode: 'open' }).appendChild(d.createElement('iframe'));
+  frame.src = 'https://streamable.com/e/abc';
+  Object.defineProperty(W, 'scrollY', { value: 3664, writable: true, configurable: true });
+  frame.getBoundingClientRect = () => ({ left: 312, top: 168, width: 588, height: 331 });
+  embed.dispatchEvent(new W.Event('rt-hold-feed-embed', { bubbles: true, cancelable: true }));
+  const stage = frame.parentElement;
+  assert.equal(stage.style.top, '3832px');
+  // 16 px of rows appear above the card; scroll anchoring scrolls 16 px so the card stays at 168, while the
+  // document-anchored stage rose with the scroll (measured in Brave 2026-12-08).
+  W.scrollY = 3680;
+  const slot = embed.shadowRoot.querySelector('div[aria-hidden="true"]');
+  slot.getBoundingClientRect = () => ({ left: 312, top: 168, width: 588, height: 331 });
+  stage.getBoundingClientRect = () => ({ left: 312, top: 152, width: 588, height: 331 });
+  W.dispatchEvent(new W.Event('scroll'));
+  assert.equal(stage.style.top, '3848px', 'moved down 16 px, back onto the card');
+  assert.equal(stage.style.left, '312px', 'no sideways move');
+  assert.equal(stage.style.position, 'absolute', 'still in document coordinates');
+});
+
 test('feed removal pins the stage at its last on-screen rect, and user scrolling while pinned conceals it without pausing', async (t) => {
   const { W } = setup(t, {
     url: 'https://www.reddit.com/r/soccer/',

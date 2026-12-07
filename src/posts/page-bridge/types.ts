@@ -106,6 +106,8 @@ interface HeldBase {
   id: string;
   stage: HTMLElement;
   rect: Box;
+  // Where the stage sits relative to the box left in the card (its anchor), measured once at hold.
+  offset: { left: number; top: number };
   corner: number;
   scrollY: number;
   pinned: boolean;

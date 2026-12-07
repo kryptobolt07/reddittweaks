@@ -2,7 +2,7 @@
 
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
-- **Updated:** 2026-12-07
+- **Updated:** 2026-12-08
 - **Files:** `src/media/video-control.ts`, `src/media/video/`, `src/media/video-overlay.ts`, `extension/embed-player.js`, `src/media/embed-player-main.ts`, `src/media/embed-player-hosts.ts`, `src/media/embed-poster-broker.ts`, `src/media/access-broker.ts`, `src/posts/page-bridge/`, `src/posts/post-model.ts`
 - **Tests:** `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/embed-poster-broker.test.cjs`, `tests/access-broker.test.cjs`
 - **History Archive:** `docs/archive/video-control-history.md`
@@ -52,7 +52,7 @@ All media settings default to passive Reddit/provider behavior. When `isPassive(
 
 ## 4. Seamless Feed-to-Post Transition & Direct Open
 
-- **Feed → Post (`videoOpenPost`: `position` / `start`):** Moves same `<video>` or embed iframe via `moveBefore` without seek/reload. Outgoing feed stays visible (`html[data-rt-media-moving]`). Held player sits in document-anchored `position: absolute` stage (scrolls natively with card, pins across swap, conceals if off-screen/blur-gated/scrolled while pinned). Once post slot lays out, flies in over **220 ms** ease-out on compositor (uniform scale, `clip-path`, temporarily unclipping `shreddit-post` `overflow: hidden`; skipped under `prefers-reduced-motion`). Feed NSFW reveal clicks post's native reveal button before landing. 12 s timeout (or Back/route/control) returns player to card.
+- **Feed → Post (`videoOpenPost`: `position` / `start`):** Moves same `<video>` or embed iframe via `moveBefore` without seek/reload. Outgoing feed stays visible (`html[data-rt-media-moving]`). Held player sits in document-anchored `position: absolute` stage (scrolls natively with card and re-glues to it when scroll anchoring scrolls the page for rows Reddit adds above, pins across swap, conceals if off-screen/blur-gated/scrolled while pinned). Once post slot lays out, flies in over **220 ms** ease-out on compositor (uniform scale, `clip-path`, temporarily unclipping `shreddit-post` `overflow: hidden`; skipped under `prefers-reduced-motion`). Feed NSFW reveal clicks post's native reveal button before landing. 12 s timeout (or Back/route/control) returns player to card.
 - **Visual Search hand-off:** `rt-visual-continue` `{id, time, source: media|title|viewer, muted}` feeds continuation when `videoOpenPost !== 'default'` (`start` → `0`); viewer keeps own sound, media click uses `clickAudio`, title uses `cardClickAudio`.
 - **Post opened directly (`videoDirectOpen`):** Applies once per direct tab landing (`landingPost`, no saved hand-off) and posts opened from Media/Visual search tiles. Covers post's own `post_detail_screen` video & `shreddit-embed` (excludes GIFs/comments); ends when reader uses controls.
   - `muted`: plays muted even if Reddit autoplay is off or session had sound.

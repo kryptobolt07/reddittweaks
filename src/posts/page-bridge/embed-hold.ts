@@ -6,6 +6,7 @@ import { heldMuted, quietly } from './stream-quality';
 import type { RedditEmbed, RedditPlayer, YTPlayer } from './types';
 import {
   FLIGHT_MS,
+  anchorOffset,
   cornerOf,
   coveredMedia,
   createStage,
@@ -128,6 +129,7 @@ export function installEmbedHold() {
       next,
       restorePause: preserveEmbedPlayback(embed, true),
       rect,
+      offset: anchorOffset(slot || lite || vimeo || embed, rect),
       corner,
       id,
       scrollY: window.scrollY || 0,

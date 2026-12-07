@@ -27,10 +27,24 @@ export const FLIGHT_MS = 220;
 
 export const coveredMedia = (node: Element) => node.closest('shreddit-blurred-container[blurred]');
 
+let heldLayout: ResizeObserver | null = null;
+
 // While a video or YouTube player waits at its card and moves into its post, the page says so, so that nothing
 // hides the outgoing feed behind it (a filtered feed otherwise conceals itself during post navigation).
-export const markMove = () =>
-  document.documentElement.toggleAttribute('data-rt-media-moving', Boolean(env.heldVideo || env.heldEmbed));
+// Reddit adds 8–16 px above the card about 100 ms after the click, and scroll anchoring keeps the card still by
+// scrolling the page; the stage, in document coordinates, rose with the scroll until the post swap (measured in Brave
+// 2026-12-08). Layout changes re-glue it to its card in the same frame; scroll events cover the rest.
+export const markMove = () => {
+  const held = Boolean(env.heldVideo || env.heldEmbed);
+  document.documentElement.toggleAttribute('data-rt-media-moving', held);
+  if (held && !heldLayout && typeof ResizeObserver === 'function' && document.body) {
+    heldLayout = new ResizeObserver(syncHeldStage);
+    heldLayout.observe(document.body);
+  } else if (!held && heldLayout) {
+    heldLayout.disconnect();
+    heldLayout = null;
+  }
+};
 
 export function movePlayer(parent: ParentNode, player: Node, before: Node | null = null) {
   if (parent.moveBefore) parent.moveBefore(player, before);
@@ -83,6 +97,25 @@ export function createStage(rect: Box, corner: number) {
   return stage;
 }
 
+export const anchorOf = (held: HeldVideo | HeldEmbed) => held.slot || held.lite || held.vimeo || held.embed;
+
+export function anchorOffset(anchor: Element | null | undefined, rect: Box) {
+  const box = anchor?.getBoundingClientRect();
+  return box?.width && box.height
+    ? { left: rect.left - box.left, top: rect.top - box.top }
+    : { left: 0, top: 0 };
+}
+
+// Move the document-anchored stage so its viewport box starts at (left, top), keeping its size.
+function followAnchor(stage: HTMLElement, left: number, top: number) {
+  const live = stage.getBoundingClientRect();
+  if (!live.width || !live.height) return;
+  const dx = left - live.left,
+    dy = top - live.top;
+  if (Math.abs(dx) >= 0.5) stage.style.left = (parseFloat(stage.style.left) || 0) + dx + 'px';
+  if (Math.abs(dy) >= 0.5) stage.style.top = (parseFloat(stage.style.top) || 0) + dy + 'px';
+}
+
 export const noteUserScroll = () => {
   if (env.heldVideo || env.heldEmbed) env.userScrollAt = performance.now();
 };
@@ -118,7 +151,7 @@ export function syncHeldStage() {
     if (recentUser) concealHeldMedia();
     return;
   }
-  const anchor = held.slot || held.lite || held.vimeo || held.embed;
+  const anchor = anchorOf(held);
   const box = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
   const visible = Boolean(box && box.width && box.height);
   if (!visible || (route()?.id && (window.scrollY || 0) === 0 && !recentUser && held.scrollY > 0)) {
@@ -126,7 +159,10 @@ export function syncHeldStage() {
     return;
   }
   held.scrollY = window.scrollY || 0;
-  held.rect = { left: box!.left, top: box!.top, width: box!.width, height: box!.height };
+  const left = box!.left + held.offset.left,
+    top = box!.top + held.offset.top;
+  followAnchor(held.stage, left, top);
+  held.rect = { left, top, width: held.rect.width, height: held.rect.height };
 }
 
 export function flightOrigin(held: HeldVideo | HeldEmbed) {
@@ -462,6 +498,7 @@ export function installVideoHold() {
       controller,
       restorePause,
       rect,
+      offset: anchorOffset(slot, rect),
       corner,
       scrollY: window.scrollY || 0,
       pinned: false,
