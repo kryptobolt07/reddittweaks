@@ -11,9 +11,9 @@ export const rawFrame = (embed: Element | null | undefined) => {
 export const embedOfFrame = (frame: HTMLIFrameElement) => {
   const root = frame.getRootNode();
   const host = 'host' in root ? (root as ShadowRoot).host : undefined;
-  if (host?.matches(ANY_EMBED)) return host;
+  if (host?.matches(ANY_EMBED)) return host as HTMLElement;
   const parent = host?.getRootNode();
-  return parent && 'host' in parent ? (parent as ShadowRoot).host : undefined;
+  return parent && 'host' in parent ? ((parent as ShadowRoot).host as HTMLElement) : undefined;
 };
 // Vimeo: Reddit renders its own lite-vimeo placeholder (read from Reddit's code 2026-11-19): a click adds
 // player.vimeo.com/video/<id>?dnt=1 inside its shadow root, with autoplay=1 only when it has both autoload and autoplay.
@@ -34,7 +34,7 @@ export function controlFrame(embed: Element | null | undefined, activate: '' | '
     frame = lite.shadowRoot?.querySelector('iframe') || null;
     if (frame) {
       try {
-        const url = new URL(frame.getAttribute('src'));
+        const url = new URL(frame.getAttribute('src')!);
         url.searchParams.set('autoplay', '1');
         url.searchParams.set('muted', activate === 'muted' ? '1' : '0');
         allowAutoplay(frame);

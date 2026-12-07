@@ -35,9 +35,9 @@ export function embedPosters(embed: Element) {
 let stillsPausedUntil = 0;
 // YouTube embeds carry no picture in the partial. Their still is YouTube's standard thumbnail for the video ID in the
 // embed's own address: the same i.ytimg.com image Reddit's post data named (oembed thumbnail_url), with no request.
-const youtubeStill = (address: string | null) => {
+const youtubeStill = (address: string | null | undefined) => {
   try {
-    const url = new URL(address);
+    const url = new URL(address!);
     if (!/^(?:www\.)?youtube(?:-nocookie)?\.com$/.test(url.hostname)) return '';
     const id = /^\/embed\/([A-Za-z0-9_-]{11})$/.exec(url.pathname)?.[1];
     return id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : '';
@@ -48,7 +48,7 @@ const youtubeStill = (address: string | null) => {
 function partialPostStills(html: string) {
   if (typeof html !== 'string' || !html) return [];
   const out: string[] = [];
-  const add = (url: string | null) => {
+  const add = (url: string | null | undefined) => {
     const clean = typeof url === 'string' ? url.replace(/&amp;/gi, '&').trim() : '';
     if (
       posterOK(clean) &&
@@ -96,7 +96,7 @@ async function readPostStills(
   const queue = [...ids];
   const worker = async () => {
     while (queue.length && Date.now() >= stillsPausedUntil) {
-      const id = queue.shift(),
+      const id = queue.shift()!,
         cleanId = id.replace(/^t3_/, '');
       try {
         // Firefox content scripts fetch as the extension; content.fetch reads as the page, like Chrome's.
