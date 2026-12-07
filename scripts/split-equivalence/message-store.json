@@ -1,0 +1,11 @@
+{
+  "base": "4321c14",
+  "original": "src/chat/message-store.ts",
+  "entry": "src/chat/message-store.ts",
+  "files": [
+    "src/chat/message-store/*.ts"
+  ],
+  "aliases": [
+    "messageStoreEnv"
+  ]
+}
