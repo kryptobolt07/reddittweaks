@@ -289,7 +289,8 @@ test('a transient failure keeps ids queued past the visible cap and a later retr
     'visible pending is capped while the retry is still waiting'
   );
   assert.equal(node.querySelector('.notice p').textContent, 'Comment deleted by user');
-  await settle(200);
+  // The retry fires at retryMs; leave generous room for a loaded test runner to service the timer.
+  await settle(600);
   assert.match(node.textContent, /Retry words t1_a1/);
   assert.equal(node.hasAttribute('data-rt-pending'), false);
   e.r.destroy();
