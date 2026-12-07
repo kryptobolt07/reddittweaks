@@ -417,3 +417,24 @@ export interface DialogElement extends Element {
   hide?(): Promise<unknown> | undefined;
   close?(): void;
 }
+
+export interface BridgeError extends Error {
+  unsupported?: boolean;
+  status?: number;
+}
+
+export interface AvatarReadEntry {
+  url: string;
+  expires: number;
+}
+
+export interface SignedOutCardEntry {
+  text: string;
+  expires: number;
+}
+
+export interface ThreadMediaItem {
+  kind: string;
+  url: string;
+  poster?: string;
+}
