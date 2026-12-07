@@ -1,6 +1,8 @@
 # Filters on live subreddit feeds and searches
 
-Source layout, updated 2026-12-06. `src/feeds/feed-routes.ts` owns route scope and native feed ownership checks. `src/feeds/feed-url-filters.ts` owns native flair, NSFW, search, and sort URLs. `src/feeds/feed-card-facts.ts` reads media type, community, timestamp, NSFW, and flair from loaded cards and matches archive results. The controller in `src/feeds/live-subreddit-filters.js` applies the filters to Reddit’s existing feed and search surfaces at document start. It shares the document observer while an active native feed is present or departing. Feed attributes and text still use a scoped observer.
+Updated: 2026-12-07
+
+`src/feeds/live-subreddit-filters.ts` installs the controller and modules in `src/feeds/live-filters/` to apply filters to Reddit’s existing feed and search surfaces at document start. `src/feeds/feed-routes.ts` owns route scope and native feed ownership checks. `src/feeds/feed-url-filters.ts` owns native flair, NSFW, search, and sort URLs. `src/feeds/feed-card-facts.ts` reads media type, community, timestamp, NSFW, and flair from loaded cards and matches archive results. The controller shares the document observer while an active native feed is present or departing. Feed attributes and text use a scoped observer.
 
 In live Brave, r/AskIndia exposes links with `f=flair_name:"…"`. Visiting one showed only posts tagged with that flair and retained the flair in Reddit's native sort links. The feed contains top-level articles, separators and a `faceplate-partial[slot="load-after"]`. The native scoped search with `q=subreddit:AskIndia&type=posts&sort=new` produced post results and its own lazy continuation. Adding a quoted flair operator also returned scoped results. Compact search cards expose fewer media details than feed cards.
 

@@ -1,8 +1,8 @@
 # Repository Overhaul & Agent-Agnostic Development System Plan
 
-- **Status:** `in-progress` (Phase 5 bundles and typecheck landed, with lazy CSS shipped)
-- **Progress:** `22 / 23` items complete
-- **Branch:** `chore/repo-overhaul`
+- **Status:** `complete`
+- **Progress:** `23 / 23` items complete
+- **Branch:** `refactor/o22-split-god-files`
 - **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/guides/development.md`, `docs/guides/verify-loop.md`, `docs/guides/release-process.md`
 - **Scope:** Repo organization, agent-agnostic instructions & tracking (`TODO.md`, structured plans, living specs), automated drift & lint checks, dead-code cleanup, and staged architectural refactor.
@@ -211,18 +211,15 @@ Every plan created by any agent must live in `docs/plans/active/<slug>.md` and i
 - [x] **O21** Enable `tsc --noEmit` (starting with `checkJs: true` + JSDoc types on core runtime, worker router, and message/settings contracts) and add `npm run typecheck` to CI.
   - Pinned `typescript@7.0.2` devDependency, added `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`, `ES2022` + `DOM`/`DOM.Iterable`), ambient contracts in `types/extension.d.ts` (WebExtension `chrome`/`browser`, Navigation API, full 121-key `RTSettings`, `RTRuntime`, `RTCore`, `RTBackground`, `RTPostModel`, `RTWorkerSettings`), JSDoc-only annotations across `extension/rt-runtime.js`, `extension/rt-core.js`, `extension/background.js`, `extension/post-model.js`, `extension/worker-settings.js` (zero runtime behavior changes), plus `scripts/check-repo-health.mjs` and `scripts/prepare-release.mjs`. Wired `npm run typecheck` into `.github/workflows/build.yml` right after `npm run lint`.
   - *Verified 2026-12-06:* `npm run typecheck` passes with 0 diagnostics in ~0.50s; `tests/tooling-typecheck.test.cjs` (4/4) enforces `RTSettings` ↔ `SETTINGS_SCHEMA` parity and confirms deliberate contract mismatches fail cleanly (`TS2339`, `TS2345`, `TS2554`).
-- [ ] **O22** Split the 5 largest god files into cohesive 300–600 line modules:
-  - `visual-search.js` → triggers, masonry grid, preview controller, lightbox viewer, uploader.
-    - Extracted image preparation, native Media tile/continuation reading, and post still selection into three TypeScript modules under `src/visual-search/`. A typed masonry controller now owns tile layout and windowing, and frame capture is separate from playback and search coordination.
-  - `post-discovery.js` → feed host, native-row lifecycle, archive/history/removed views, card renderer.
-    - Extracted route ownership and stable cache keys into `src/posts/discovery-route.ts`.
-  - `video-control.js` → playback policy, hover/scroll scheduler, embed bridge, gesture/overlay controls.
-    - Extracted provider frame discovery and player protocols into `src/media/embed-frames.ts` and `src/media/embed-protocol.ts`. Native and provider poster selection and bounded partial lookups now use `src/media/embed-posters.ts`. Video playback fixtures use the same controller and modules as the shipped bundle.
-  - `post-page-bridge.js` → route/navigation bridge, feed/profile interceptors, search/archive fetchers.
-    - Extracted native search continuation validation and stream manifest filtering into `src/posts/search-cursor.ts` and `src/posts/stream-manifest.ts`. The MAIN-world bridge retains access to page credentials and hook timing.
-  - `live-subreddit-filters.js` → filter state, toolbar UI, feed coordinator.
-    - Moved native route, ownership checks, flair/NSFW and sort URL handling into `src/feeds/feed-routes.ts` and `src/feeds/feed-url-filters.ts`. The production boot bundle and test fixture use the same source controller, and route and URL unit tests import the modules directly. `src/feeds/feed-card-facts.ts` reads native card facts and matches archive results.
-  - *Verify:* No source file exceeds ~800 lines; full unit + live Playwright checks pass.
+- [x] **O22** Split the five largest controllers into cohesive strict TypeScript modules.
+  - Visual Search uses `src/visual-search/controller/` for triggers, search views, upload, and preview lifecycles, alongside the masonry and frame-capture modules.
+  - Profile Discovery uses `src/posts/discovery/` for the native feed, search, archive, removed activity, and recovery. Its largest module is the 809-line controller.
+  - Video Controls uses `src/media/video/` for playback policy, visibility, embedded players, and feed-to-post handoff.
+  - The MAIN-world Page Bridge uses `src/posts/page-bridge/` for route hooks, native reads, and request dispatch.
+  - Live Subreddit Filters uses `src/feeds/live-filters/` for filter state, feed presentation, menus, and route lifecycle.
+  - Visual Search (`5efe5aa`), Filters (`8871693`), Video (`25bda63`), and Bridge (`0a7b613`) were integrated first. Shared runtime contracts for feed sheets, video controls and overlays, and native removal live in `types/extension.d.ts`. Discovery followed in `10f552f`.
+  - `node scripts/check-types-only.mjs 6d3636e src types` proved identical emitted JavaScript for 97 changed TypeScript files at `aae36dd` and all 149 at `10f552f`. The five split-equivalence manifests passed at both revisions. The separate fix commit `f6ad887` corrected archive metadata, preserved native rows through activity recovery, and added guards around reply metadata, video handoff, and raffle lookups. The split manifests document each intentional difference from the original code.
+  - *Verified 2026-12-07.* All 3,017 unit tests and all five current split-equivalence manifests passed. Strict and regular TypeScript checks, lint, format, build parity, and repository health checks passed. Chromium and Firefox packages each verified 33 assets, Firefox lint returned zero errors, warnings, and notices, and the Firefox source ZIP reproduced the upload ZIP byte for byte offline. The signed-in Chromium smoke check covered Home, `/r/pics/`, a post detail, and `/user/reddit/` with zero uncaught page errors and zero extension console errors.
 - [x] **O23** Consolidate ad-hoc DOM observers (`47 MutationObserver`s across 28 files) onto `RTCore.observer` and lazy-adopt non-boot CSS (`visual-search.css`, `subreddit-archive.css`, `content-mute.css`, `download-media.css`) via `RTCore.adoptStyles` + dynamic `chrome.scripting` registration for heavy opt-in features (raffles, redaction, mod unapproved filter).
   - *Lazy CSS (2026-12-06):* Removed 4 opt-in `document_start` CSS files (`download-media.css`, `subreddit-archive.css`, `content-mute.css`, `visual-search.css`) in favor of `*-styles.js` modules adopted lazily via `RTCore.adoptStyles` with disable/teardown cleanup, zero-FOUC route-gated boot CSS in `visual-search-boot.js`, independent reverse-search styles, and shared primitives preserved in `post-discovery.css` — cutting unconditional `document_start` CSS by **-100,511 B (-37.4%)** (`268,681` → `168,170` B, `8` → `4` files), verified by `tests/lazy-styles.test.cjs` (6/6).
   - Raffles, Redaction, and Awaiting approval have separate on-demand bundles. The loader uses `chrome.scripting.executeScript` on the validated top frame so it can check the current route and dependencies before loading. Redaction loads from the popup or its deep link, Raffles from enabled post menus, and Awaiting approval from enabled community feeds. The 6 manifest injection groups are unchanged.

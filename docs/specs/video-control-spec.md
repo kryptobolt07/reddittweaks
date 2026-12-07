@@ -2,8 +2,8 @@
 
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
-- **Updated:** 2026-12-06
-- **Files:** `extension/video-control.js`, `extension/video-overlay.js`, `extension/embed-player.js`, `extension/embed-player-main.js`, `extension/embed-player-hosts.js`, `extension/embed-poster-broker.js`, `extension/access-broker.js`, `extension/post-page-bridge.js`, `extension/post-model.js`
+- **Updated:** 2026-12-07
+- **Files:** `src/media/video-control.ts`, `src/media/video/`, `extension/video-overlay.js`, `extension/embed-player.js`, `extension/embed-player-main.js`, `extension/embed-player-hosts.js`, `extension/embed-poster-broker.js`, `extension/access-broker.js`, `src/posts/page-bridge/`, `extension/post-model.js`
 - **Tests:** `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/embed-poster-broker.test.cjs`, `tests/access-broker.test.cjs`
 - **History Archive:** `docs/archive/video-control-history.md`
 
@@ -11,9 +11,9 @@ Controls playback start, click/audio handling, seamless feed-to-post transitions
 
 ## 1. Passive-Default Contract & Settings
 
-All media settings default to passive Reddit/provider behavior. When `isPassive()` is true, `video-control.js` attaches **zero** observers, capture listeners, embed covers/facades, autoplay blocks, or viewport overrides. Toggling any option activates live via `settings-changed`; returning to passive cleanly tears down and restores parked embeds and native state.
+All media settings default to passive Reddit/provider behavior. When `isPassive()` is true, the video controller attaches **zero** observers, capture listeners, embed covers/facades, autoplay blocks, or viewport overrides. Toggling any option activates live via `settings-changed`. Returning to passive tears down the extension controls and restores parked embeds and native state.
 
-- `post-page-bridge.js` gates `shreddit-embed.prototype.setupLoadObserver` on `html[data-rt-embed-override]` and HLS/DASH filtering on `html[data-rt-stream-quality]`.
+- The MAIN-world bridge gates `shreddit-embed.prototype.setupLoadObserver` on `html[data-rt-embed-override]` and HLS/DASH filtering on `html[data-rt-stream-quality]`.
 - `embed-player.js` receives `{ authorized, holdFeed }` from `rt-embed-player` (`holdFeed = embedStart !== 'default' || videoDirectOpen === 'paused'`), so granted permissions never stall players when passive.
 - Touch detection shares one live `(hover: none) and (pointer: coarse)` query.
 
