@@ -388,7 +388,7 @@
       this.pendingAvatarSources = new Map();
       this.host = node('div');
       this.host.setAttribute('data-rcs-ui', kind);
-      this.host.setAttribute('data-rcs-version', '0.72.8');
+      this.host.setAttribute('data-rcs-version', '0.73.0');
       const shadow = this.host.attachShadow({ mode: 'open' });
       const style = node(
         'style',

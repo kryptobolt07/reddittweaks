@@ -1,10 +1,20 @@
+# 0.73.0 preview
+
+**TypeScript Overhaul**
+
+- The five largest controllers now use strict TypeScript modules for Visual Search, Profile Discovery, Video Controls, Reddit page requests, and live subreddit filters.
+- Archive cards show the correct crosspost comment count and embed provider. Follow-up fixes improve recovery of profile rows and guard missing data during video handoff and raffle lookups.
+- The extension loads six readable content-script bundles. Optional tools load on demand, and features share document observation. Firefox AMO reviewers can rebuild the upload from the source ZIP.
+- This preview increments the minor version to mark completion of all 23 overhaul tasks.
+- The overhaul passed 3,017 tests, strict TypeScript checks, and a read-only signed-in Chromium smoke check across four Reddit routes. Live startup CPU and long-session memory remain unmeasured.
+
 # 0.72.8 preview
 
 - **Startup.** Raffles, Redaction, and Awaiting approval load on demand. Chat discovery, feeds, and active post tools reuse the document observer. Each feature releases its attribute filters when it stops observing.
 - **Redaction.** Overwrite and delete keep Reddit's classic endpoints first and switch to Reddit's current post and comment edit and delete requests when the classic ones are gone.
-- **Maintenance.** Visual Search, Profile Discovery, Video Controls, the Reddit page bridge, and live subreddit filters now use smaller modules checked by strict TypeScript. Follow-up fixes restore archive crosspost counts and embed provider labels and guard missing data during profile recovery and video handoff.
+- **Maintenance.** TypeScript modules handle Visual Search grid rendering and frame capture, native feed card facts, embedded player messages and posters, post route keys, and search resume cursors.
 - **Patch increment.** Smaller startup bundles and fewer document watchers reduce the work required by existing features. This preview includes the follow-up refactors under the same version and the unreleased 0.72.5–0.72.7 changes: profile filters and navigation, removed-comment recovery, navigation and archive loading fixes, and Reddit's current page partials for reads.
-- **Verification.** All 3,017 tests passed, along with split equivalence and strict TypeScript checks. Read-only signed-in Chromium checks found zero page or extension console errors across Home, a community feed, a post, and a profile. Earlier desktop and phone checks confirmed feature gating and observer teardown. Both packages verified, Firefox lint reported zero issues, and the Firefox source ZIP reproduced the upload ZIP byte for byte offline. Earlier signed-in checks covered all four current Redaction writes and three classic writes. Live startup CPU and long-session memory remain unmeasured.
+- **Verification.** All 2,999 tests passed. Desktop and phone-width Chromium checks confirmed feature gating and observer teardown in fixtures. On signed-in Reddit, disabled Community Archive and Visual Search stayed inactive and the Raffle bundle stayed unloaded at both widths. Firefox started the packaged popup and background. Both packages verified, Firefox lint passed, and the Firefox source ZIP reproduced the upload ZIP byte-for-byte offline. On signed-in Reddit, Redaction edited and deleted posts and comments through both the classic and the current endpoints. Live startup CPU and long-session memory remain unverified.
 
 # 0.72.7 preview
 
