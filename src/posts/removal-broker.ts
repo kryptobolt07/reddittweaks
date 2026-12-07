@@ -73,7 +73,15 @@ interface RemovalBrowserApi extends RTExtensionAPI {
 }
 
 declare global {
-  var RTRemovalBroker: object | undefined;
+  var RTRemovalBroker:
+    | {
+        verify(
+          sender: RTMessageSender | undefined,
+          username?: string
+        ): Promise<RemovalAccountKey | null>;
+        notificationText(changes: RemovalStoredChange[]): string;
+      }
+    | undefined;
 }
 
 /* Own-removal worker broker (docs/own-removal-detection-spec.md §35). Account identity is rechecked in the sending
@@ -145,9 +153,9 @@ declare global {
     bindings.set(tabId, { owner: me!.owner, username: me!.username });
     return me!;
   }
-  async function verify(sender: RTMessageSender, username?: string) {
-    if (!reddit(sender)) return null;
-    const me = await context(sender.tab!.id!);
+  async function verify(sender: RTMessageSender | undefined, username?: string) {
+    if (!reddit(sender as RTMessageSender)) return null;
+    const me = await context(sender!.tab!.id!);
     return me.username.toLowerCase() === username?.toLowerCase() ? me : null;
   }
   async function update(owner: string, value: Pick<RemovalStoredView, 'unread'>) {

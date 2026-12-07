@@ -328,16 +328,6 @@ declare var RTViewedBroker:
     }>
   | undefined;
 
-// Provisional: provided by extension/removal-broker.js (own-removal workstream)
-declare var RTRemovalBroker:
-  | {
-      verify(
-        sender: RTMessageSender | undefined,
-        username: string | undefined
-      ): Promise<{ owner: string } | null | undefined>;
-    }
-  | undefined;
-
 // --- Recent Posts (src/posts/recent-posts.ts) ---
 
 declare var __rtRecentPostsTest: boolean | undefined;
