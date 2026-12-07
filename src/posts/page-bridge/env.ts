@@ -28,7 +28,7 @@ export interface BridgeEnv {
   removalQueue: Promise<unknown>;
   ownListOwner: string;
   modOwner: string;
-  raffleChatOwner: any;
+  raffleChatOwner: string | undefined;
 }
 
 export const env = {

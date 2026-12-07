@@ -280,7 +280,7 @@ export async function renderCard(input: PostRequest, signal: AbortSignal) {
         ...(evidence ? { status: evidence.status } : {})
       };
     })();
-    const timeout = new Promise((_, reject) => {
+    const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => {
           controller.abort();

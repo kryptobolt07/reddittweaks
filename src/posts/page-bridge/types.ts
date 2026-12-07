@@ -340,6 +340,12 @@ export interface CommunitySuggestion {
   icon?: string;
 }
 
+export interface CommunitySuggestionResult {
+  username: string;
+  entries: CommunitySuggestion[];
+  source: string;
+}
+
 export interface FaceplatePartial extends HTMLElement {
   loading: string;
   src: string;
@@ -446,4 +452,79 @@ export interface NativeModuleSpec {
 
 export interface ArchiveCommentElement extends HTMLElement {
   updateChildren?(): void;
+}
+
+export interface HoverProfile {
+  username: string;
+  displayName: string;
+  avatar: string;
+  postKarma: number | null;
+  commentKarma: number | null;
+  cakeDay: string;
+}
+
+export type BlockedHoverResult =
+  | { blocked: false; reason: string }
+  | { blocked: true; reason?: undefined; profile: HoverProfile; userId?: string; created?: number };
+
+export interface RaffleRawEntry {
+  id?: string;
+  author?: unknown;
+  created_utc?: unknown;
+  parent_id?: unknown;
+  body?: unknown;
+  permalink?: unknown;
+  removed_by_category?: unknown;
+}
+
+export interface RaffleEntry {
+  id: string;
+  author: string;
+  created_utc: number;
+  parent_id: string;
+  body: string;
+  permalink: string;
+  avatar: string;
+  score: number;
+  removed_by_category: string | null;
+}
+
+export interface RaffleTreeRequest {
+  postId: string;
+  subreddit: string;
+  loader?: BridgeLoader | null;
+  url?: unknown;
+  origin?: unknown;
+  method?: unknown;
+  headers?: unknown;
+}
+
+export interface MatrixChatClient {
+  createRoom(options: Record<string, unknown>): Promise<{ room_id?: string } | null | undefined>;
+  sendTextMessage(roomId: string, threadId: string | null, text: string, txnId?: string): Promise<unknown>;
+  getUserId?(): string;
+  getSyncState?(): string;
+  getRoom(roomId: string): unknown;
+  getRoomList?(
+    options: Record<string, unknown>
+  ): Promise<{ rooms?: Array<{ room_id?: string }> } | null | undefined>;
+  invite(roomId: string, target: string): Promise<unknown>;
+  makeTxnId?(): string;
+  on?(event: string, listener: () => void): void;
+  off?(event: string, listener: () => void): void;
+}
+
+export interface MatrixClientElement extends Element {
+  client?: MatrixChatClient;
+}
+
+export interface MatrixChatError {
+  data?: {
+    errcode?: string;
+    error?: string;
+    'com.reddit.existing_room_id'?: string;
+  };
+  errcode?: string;
+  message?: string;
+  httpStatus?: number;
 }

@@ -263,7 +263,7 @@ export function signedOutCard(
   username: string | null | undefined,
   fullname: string,
   comments: boolean,
-  input?: PostRequest
+  input?: PostRequest | null
 ) {
   // Listing pages are card view; a compact post card still comes from Reddit's compact fragment.
   if (

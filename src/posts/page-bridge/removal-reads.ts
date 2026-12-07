@@ -30,7 +30,10 @@ export const removalItems = new Map<string, RemovalItem>();
 
 export const removalProofs = new Map<string, RemovalProofEntry>();
 
-export const removalPending = new Map<string, { operation: Promise<unknown>; signal?: AbortSignal }>();
+export const removalPending = new Map<
+  string,
+  { operation: Promise<{ proof: RemovalProof }>; signal?: AbortSignal }
+>();
 
 export const removalTemplates = new Map<string, string>();
 

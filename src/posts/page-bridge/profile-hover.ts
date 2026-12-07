@@ -5,7 +5,7 @@ import { boundedText } from './listings';
 import { publicBrowserSupported } from './native-reads';
 import { pageKey, parseHtml, publicBrowserRead, route } from './page-reads';
 import { hoverChatId } from './raffle-chat';
-import type { AvatarReadEntry, BridgeError, PostRequest } from './types';
+import type { AvatarReadEntry, BlockedHoverResult, BridgeError, PostRequest } from './types';
 
 // Comment headshot of an archived comment's original author, from native
 // markup or the signed-out-safe user hover card. Only an HTTPS
@@ -276,7 +276,11 @@ export function extractCakeDay(root: ParentNode | null | undefined) {
   return match ? match[0] : '';
 }
 
-export function parseBlockedHoverCard(html: string, expectedUsername: string, { raffle = false } = {}) {
+export function parseBlockedHoverCard(
+  html: string,
+  expectedUsername: string,
+  { raffle = false } = {}
+): BlockedHoverResult {
   const doc = parseHtml(html);
   const card = doc.querySelector('[data-testid="user-hover-card"]');
   if (!card) {

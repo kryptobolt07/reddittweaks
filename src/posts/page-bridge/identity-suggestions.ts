@@ -4,7 +4,7 @@ import { env } from './env';
 import { boundedText } from './listings';
 import { parseHtml, route } from './page-reads';
 import { nativePostRaw, redditRateLimited } from './post-reads';
-import type { CommunitySuggestion, PostRequest } from './types';
+import type { CommunitySuggestion, CommunitySuggestionResult, PostRequest } from './types';
 
 export const ownLists = new Set(['saved', 'history', 'hidden', 'upvoted', 'downvoted', 'removed']);
 
@@ -82,7 +82,7 @@ export async function signedInUsername(signal: AbortSignal) {
   return identity.username;
 }
 
-export const communitySuggestions = new Map<string, { expires: number; value: unknown }>();
+export const communitySuggestions = new Map<string, { expires: number; value: CommunitySuggestionResult }>();
 
 export function safeSuggestionIcon(raw: unknown) {
   if (typeof raw !== 'string' || !raw) return '';

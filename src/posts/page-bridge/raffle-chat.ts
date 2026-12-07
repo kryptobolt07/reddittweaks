@@ -4,11 +4,12 @@ import { env } from './env';
 import { boundedText } from './listings';
 import { redditAccountScope, redditRateLimited, shredditGraphql } from './post-reads';
 import { parseBlockedHoverCard } from './profile-hover';
+import type { MatrixChatClient, MatrixChatError, MatrixClientElement as MatEl, PostRequest } from './types';
 
 // Messaging raffle winners (docs/raffle-spec.md §B7) through Reddit's own chat client, which Reddit preloads
 // (hidden) on every page: the same calls its composer makes (FINDINGS.md, 2026-11-15). Only accounts this page
 // resolved for a raffle (raffle-user) can be messaged, at most 100 per send; the chat token stays in Reddit's client.
-export const chatRecipients = new Set();
+export const chatRecipients = new Set<string>();
 
 export function raffleChatRecipients() {
   const owner = redditAccountScope();
@@ -19,9 +20,9 @@ export function raffleChatRecipients() {
   return chatRecipients;
 }
 
-export function chatClient() {
-  const walk = (root, depth = 0) => {
-    for (const el of root.querySelectorAll('rs-matrix-client')) if (el.client) return el.client;
+export function chatClient(): MatrixChatClient | null {
+  const walk = (root: ParentNode, depth = 0): MatrixChatClient | null => {
+    for (const el of root.querySelectorAll<MatEl>('rs-matrix-client')) if (el.client) return el.client;
     if (depth > 6) return null;
     for (const el of root.querySelectorAll('*'))
       if (el.shadowRoot) {
@@ -39,9 +40,9 @@ export function chatClient() {
     : null;
 }
 
-export const mxid = (id) => '@t2_' + id + ':reddit.com';
+export const mxid = (id: string) => '@t2_' + id + ':reddit.com';
 
-export const chatError = (error) => {
+export const chatError = (error: MatrixChatError) => {
   const code = String(error?.data?.errcode || error?.errcode || error?.data?.error || error?.message || '');
   if (/rate\.score_room_creation_limit/.test(code) || error?.httpStatus === 429)
     return {
@@ -57,11 +58,11 @@ export const chatError = (error) => {
   };
 };
 
-export const roomReady = (client, roomId, ms = 15000) =>
+export const roomReady = (client: MatrixChatClient, roomId: string, ms = 15000) =>
   client.getRoom(roomId)
     ? Promise.resolve()
     : new Promise<void>((resolve) => {
-        let timer;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const done = () => {
           if (client.getRoom(roomId)) {
             clearTimeout(timer);
@@ -76,21 +77,22 @@ export const roomReady = (client, roomId, ms = 15000) =>
         client.on?.('Room', done);
       });
 
-export const chatText = (text) => typeof text === 'string' && text.trim().length > 0 && text.length <= 10000;
+export const chatText = (text: unknown): text is string =>
+  typeof text === 'string' && text.trim().length > 0 && text.length <= 10000;
 
 export async function chatStatus() {
   const client = chatClient();
   if (!client) return { ready: false };
   return {
     ready: true,
-    syncing: ['SYNCING', 'PREPARED'].includes(client.getSyncState?.()),
-    self: String(client.getUserId()).replace(/^@t2_|:reddit\.com$/g, '')
+    syncing: ['SYNCING', 'PREPARED'].includes(client.getSyncState?.()!),
+    self: String(client.getUserId!()).replace(/^@t2_|:reddit\.com$/g, '')
   };
 }
 
-export async function chatSend(input) {
+export async function chatSend(input: PostRequest) {
   if (
-    ['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined) ||
+    ['url', 'origin', 'method', 'headers'].some((key) => input[key as keyof PostRequest] !== undefined) ||
     typeof input.userId !== 'string' ||
     !raffleChatRecipients().has(input.userId) ||
     !chatText(input.text)
@@ -99,7 +101,7 @@ export async function chatSend(input) {
   const client = chatClient();
   if (!client) throw Error('Reddit chat isn’t available on this page. Reload the page and try again.');
   const target = mxid(input.userId);
-  if (target === client.getUserId()) throw Error('You can’t message yourself.');
+  if (target === client.getUserId!()) throw Error('You can’t message yourself.');
   let roomId = '',
     existing = false;
   try {
@@ -117,11 +119,11 @@ export async function chatSend(input) {
     try {
       roomId = (await client.createRoom({ preset: 'reddit_dm', invite: [target] }))?.room_id || '';
     } catch (error) {
-      const known = error?.data?.['com.reddit.existing_room_id'];
+      const known = (error as MatrixChatError)?.data?.['com.reddit.existing_room_id'];
       if (typeof known === 'string' && known.startsWith('!')) {
         roomId = known;
         existing = true;
-      } else return chatError(error);
+      } else return chatError(error as MatrixChatError);
     }
   }
   if (!roomId) return { sent: false, reason: 'Reddit didn’t return a chat for this user.' };
@@ -129,16 +131,16 @@ export async function chatSend(input) {
   try {
     await client.sendTextMessage(roomId, null, input.text, client.makeTxnId?.());
   } catch (error) {
-    return chatError(error);
+    return chatError(error as MatrixChatError);
   }
   return { sent: true, existing, roomId };
 }
 
-export async function chatGroup(input) {
+export async function chatGroup(input: PostRequest) {
   const ids = Array.isArray(input.userIds) ? [...new Set(input.userIds)] : [];
   const recipients = raffleChatRecipients();
   if (
-    ['url', 'origin', 'method', 'headers'].some((key) => input[key] !== undefined) ||
+    ['url', 'origin', 'method', 'headers'].some((key) => input[key as keyof PostRequest] !== undefined) ||
     !ids.length ||
     ids.length > 100 ||
     !ids.every((id) => typeof id === 'string' && recipients.has(id)) ||
@@ -149,9 +151,9 @@ export async function chatGroup(input) {
     throw Error('Invalid chat request.');
   const client = chatClient();
   if (!client) throw Error('Reddit chat isn’t available on this page. Reload the page and try again.');
-  const targets = ids.map(mxid).filter((id) => id !== client.getUserId());
+  const targets = ids.map(mxid).filter((id) => id !== client.getUserId!());
   if (!targets.length) throw Error('There is no one else to message.');
-  let roomId;
+  let roomId: string | undefined;
   try {
     roomId = (
       await client.createRoom({
@@ -162,10 +164,10 @@ export async function chatGroup(input) {
       })
     )?.room_id;
   } catch (error) {
-    return chatError(error);
+    return chatError(error as MatrixChatError);
   }
   if (!roomId) return { sent: false, reason: 'Reddit didn’t create the group chat.' };
-  const failedInvites = [];
+  const failedInvites: string[] = [];
   for (const target of targets.slice(10)) {
     try {
       await client.invite(roomId, target);
@@ -177,22 +179,22 @@ export async function chatGroup(input) {
   try {
     await client.sendTextMessage(roomId, null, input.text, client.makeTxnId?.());
   } catch (error) {
-    return { ...chatError(error), roomId, failedInvites };
+    return { ...chatError(error as MatrixChatError), roomId, failedInvites };
   }
   return { sent: true, roomId, failedInvites };
 }
 
-export function redditorId(fullname) {
+export function redditorId(fullname: unknown) {
   return typeof fullname === 'string'
     ? /^t2_([a-z0-9]{1,13})$/i.exec(fullname)?.[1]?.toLowerCase() || ''
     : '';
 }
 
-export function hoverChatId(card) {
-  const ids = new Set();
+export function hoverChatId(card: Element): string {
+  const ids = new Set<string>();
   for (const anchor of card.querySelectorAll('a[href^="https://chat.reddit.com/user/"]')) {
     const id = /^https:\/\/chat\.reddit\.com\/user\/(t2_[a-z0-9]{1,13})\/?$/i.exec(
-      anchor.getAttribute('href')
+      anchor.getAttribute('href')!
     )?.[1];
     if (id) ids.add(redditorId(id));
   }
@@ -204,10 +206,10 @@ export function hoverChatId(card) {
       if (id) ids.add(id);
     } catch {}
   }
-  return ids.size === 1 ? ids.values().next().value : '';
+  return ids.size === 1 ? ids.values().next().value! : '';
 }
 
-export async function raffleUser(input, signal) {
+export async function raffleUser(input: PostRequest, signal: AbortSignal) {
   if (!env.M.validateUsername(input.username)) throw Error('Invalid username.');
   if (Date.now() < env.cooldown) throw Error('Reddit asked us to wait. Try again shortly.');
   const account = redditAccountScope();
@@ -247,7 +249,7 @@ export async function raffleUser(input, signal) {
     const recipients = raffleChatRecipients();
     recipients.delete(userId);
     recipients.add(userId);
-    if (recipients.size > 25000) recipients.delete(recipients.values().next().value);
+    if (recipients.size > 25000) recipients.delete(recipients.values().next().value!);
   }
   return {
     userId,
