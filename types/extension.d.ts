@@ -638,6 +638,13 @@ declare var RTEmbedHosts: {
 declare var RTVideoOverlay: {
   searchPlayer: string;
   searchTile: string;
+  mark(doc: Document): HTMLElement;
+  center<T extends HTMLElement>(element: T): T;
+  button(doc: Document, isGif?: boolean): HTMLButtonElement;
+  setKind(control: Element, isGif: boolean): void;
+  loading(control: Element | null | undefined, active: boolean): void;
+  show(control: HTMLElement, visible: boolean): void;
+  bindPlayer(player: Element | false | null | undefined): void;
   redditVideo(url: unknown): string;
   gifUrl(url: unknown): boolean;
   isGif(node?: Element | null): boolean;
@@ -646,6 +653,7 @@ declare var RTVideoOverlay: {
 declare var RTDownloadModel: {
   galleryCurrent?(post?: Element | null): { url: string; index: number } | null;
   mediaFor?(post?: Element | null): { items: { url: string }[] } | null;
+  hasMediaSource?(post: Element, type: string): boolean;
 } | undefined;
 declare var RTRaffle: object | undefined;
 declare var RTUnapprovedFilter: object | undefined;

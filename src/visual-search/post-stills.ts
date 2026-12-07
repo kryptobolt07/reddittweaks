@@ -50,7 +50,7 @@ export async function postStill(postId: unknown) {
       for (const player of doc.querySelectorAll('shreddit-player[preview],shreddit-player-2[preview]'))
         urls.push(player.getAttribute('preview'));
       for (const img of doc.querySelectorAll('img[src]'))
-        if (!/(?:\/avatars\/|snoovatar|icon|\.svg(?:$|\?))/i.test(img.getAttribute('src')))
+        if (!/(?:\/avatars\/|snoovatar|icon|\.svg(?:$|\?))/i.test(img.getAttribute('src') as string))
           urls.push(img.getAttribute('src'));
       const still = pick(urls);
       if (still || !doc.querySelector('shreddit-embed')) return still;
@@ -120,7 +120,7 @@ export function extractPostMedia(post: Element | null | undefined) {
     // A gallery is searched with the image on screen, not always its first.
     const current = type === 'gallery' ? DownloadModel.galleryCurrent?.(post) : null;
     fallbackImageUrl = redditImage(current?.url);
-    if (fallbackImageUrl && current.index > 0) part = String(current.index + 1);
+    if (fallbackImageUrl && current!.index > 0) part = String(current!.index + 1);
     if (!fallbackImageUrl) fallbackImageUrl = redditImage(DownloadModel.mediaFor(post)?.items?.[0]?.url);
   }
   if (!fallbackImageUrl) {
@@ -157,7 +157,7 @@ export function extractPostMedia(post: Element | null | undefined) {
       embed.shadowRoot?.querySelector?.('lite-youtube,lite-vimeo');
     const candidates = [
       ...[
-        ...(post.querySelectorAll<HTMLImageElement>('img[slot="thumbnail"],img[data-post-media-primary]') ||
+        ...(post!.querySelectorAll<HTMLImageElement>('img[slot="thumbnail"],img[data-post-media-primary]') ||
           [])
       ].map((img) => img.currentSrc || img.getAttribute('src') || ''),
       ...['poster', 'thumbnail-url', 'thumbnail', 'preview-image', 'preview-url'].flatMap((name) => [

@@ -64,7 +64,7 @@ export function nativeMediaItem(tile: Element | null | undefined) {
   const link = tile?.querySelector<HTMLAnchorElement>('a[href*="/comments/"]');
   let url;
   try {
-    url = new URL(link?.href);
+    url = new URL(link?.href as string);
   } catch {
     return null;
   }
@@ -73,11 +73,11 @@ export function nativeMediaItem(tile: Element | null | undefined) {
   const m = /^\/(r|user)\/([A-Za-z0-9_-]{2,24})\/comments\/([a-z0-9]{1,12})(?:\/|$)/i.exec(url.pathname);
   if (!m) return null;
   const img =
-    tile.querySelector<HTMLImageElement>('img[data-post-media-primary]') ||
-    tile.querySelector<HTMLImageElement>('img:not(.post-background-image-filter)');
+    tile!.querySelector<HTMLImageElement>('img[data-post-media-primary]') ||
+    tile!.querySelector<HTMLImageElement>('img:not(.post-background-image-filter)');
   // A gallery can contain its own hidden video. Only a search-results player is the tile's video preview.
-  const player = tile.querySelector(Overlay.searchPlayer);
-  const posterVideo = player ? null : link.querySelector<HTMLElement>(POSTER_VIDEO);
+  const player = tile!.querySelector(Overlay.searchPlayer);
+  const posterVideo = player ? null : link!.querySelector<HTMLElement>(POSTER_VIDEO);
   if ((player || posterVideo || img)?.closest('shreddit-blurred-container[blurred]')) return null;
   const poster =
     redditMedia(player?.getAttribute('poster'))?.href ||
@@ -88,13 +88,13 @@ export function nativeMediaItem(tile: Element | null | undefined) {
   let context = null;
   try {
     context = JSON.parse(
-      tile
+      tile!
         .querySelector('[data-faceplate-tracking-context]')
         ?.getAttribute('data-faceplate-tracking-context') || 'null'
     );
   } catch {}
   const title = String(
-    context?.post?.title || link.querySelector('faceplate-screen-reader-content')?.textContent || ''
+    context?.post?.title || link!.querySelector('faceplate-screen-reader-content')?.textContent || ''
   )
     .trim()
     .slice(0, 300);
@@ -167,7 +167,7 @@ export function nativeMediaContinuation(feed: Element | null | undefined) {
     if (next.matches('faceplate-loader, script, style')) continue;
     if (!next.matches('faceplate-partial[loading="lazy"][src]')) return null;
     try {
-      const url = new URL(next.getAttribute('src'), location.href);
+      const url = new URL(next.getAttribute('src') as string, location.href);
       if (
         url.origin === location.origin &&
         url.pathname === '/svc/shreddit/search/' &&

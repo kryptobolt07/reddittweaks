@@ -150,7 +150,7 @@ function askEmbedFrame({ frame, origin }: EmbedFrame) {
     const timer = setTimeout(() => done(null), 2500);
     window.addEventListener('message', listen);
     try {
-      frame.contentWindow.postMessage({ rtMedia: 'frame', id }, origin);
+      frame.contentWindow!.postMessage({ rtMedia: 'frame', id }, origin);
     } catch {
       done(null);
     }
