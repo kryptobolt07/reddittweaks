@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
-- **Status:** `draft`
-- **Progress:** `0 / 10` items complete
+- **Status:** `in-progress`
+- **Progress:** `1 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -33,11 +33,12 @@ Split the remaining large source files (identified post-TypeScript-migration) in
 
 These files have clearly independent concerns sharing almost no private state.
 
-- [ ] **S01** Split `src/posts/post-broker.ts` (1,604 lines) into an HTTP infrastructure layer and feature handlers.
+- [x] **S01** Split `src/posts/post-broker.ts` (1,604 lines) into an HTTP infrastructure layer and feature handlers.
   - *Suggested modules:* `src/posts/archive-http.ts` (cache, rate-limit, slot/cooldown, backoff, `request`, `readBounded`), `src/posts/archive-comments.ts`, `src/posts/archive-removal.ts`, `src/posts/archive-search.ts`, thin router stays in `post-broker.ts`.
   - *Agent note:* The HTTP layer is duplicated almost verbatim in `visual-search-broker.ts` — if extracting it here, consider whether a single shared `src/worker/archive-http.ts` serves both. Update this item if you do.
   - *Files:* `src/posts/post-broker.ts`, `tests/post-broker.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/post-broker.test.cjs`
+  - *Outcome:* Split verbatim into `archive-http.ts` (env, caches, pacing queue, backoff, `slot`/`cooldown`/`request`/`readBounded`, plus `archiveFetch`/`lookupTitles`/`fillCommentTitles` to avoid a cycle), `archive-comments.ts` (comments, parents, recover, removal) and `archive-search.ts` (search, aggregate, subreddit, feed authors); `post-broker.ts` keeps the router. Config `scripts/split-equivalence/post-broker.json`.
 
 - [ ] **S02** Split `src/visual-search/visual-search-broker.ts` (1,054 lines) into HTTP infrastructure and handlers.
   - *Suggested modules:* `src/visual-search/visual-search-http.ts` (cache, slot/cooldown, backoff, `readBounded`), handlers stay in `visual-search-broker.ts`.
