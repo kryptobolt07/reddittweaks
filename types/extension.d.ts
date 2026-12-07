@@ -57,7 +57,7 @@ interface RTExtensionAPI {
   runtime: {
     id?: string;
     getPlatformInfo?(callback: () => void): void;
-    onInstalled?: RTBrowserEvent<() => void>;
+    onInstalled?: RTBrowserEvent<(details: { reason: string }) => void>;
     onStartup?: RTBrowserEvent<() => void>;
     onConnect?: RTBrowserEvent<(port: RTPort) => void>;
     lastError?: { message?: string };
@@ -923,6 +923,7 @@ interface RCSHistoryMessage {
   [key: string]: unknown;
 }
 interface RCSHistoryStoreApi {
+  rooms: Map<string, RCSHistoryRoom>;
   get(owner: string, roomId: string, create?: boolean): RCSHistoryRoom | undefined;
   trim(): void;
   scope(room: RCSHistoryRoom, parent?: string): RCSHistoryScope;

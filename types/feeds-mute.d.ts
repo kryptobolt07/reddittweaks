@@ -548,7 +548,6 @@ declare var RTListFilters:
   | undefined;
 
 // Provisional: provided by extension/comment-ergonomics-model.js
-declare var RTCommentErgonomicsModel: { permalinkCommentId?(pathname: string): string } | undefined;
 
 interface RTContentMuteCommunity {
   key: string;

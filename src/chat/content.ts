@@ -445,7 +445,7 @@ type SvgPart = [string, SvgPartAttributes];
     declare savedHits: ChatRecord[];
     declare savedTotal: number;
     declare savedGeneration: number;
-    declare savedOwner: string | undefined;
+    declare savedOwner: string | null | undefined;
     declare savedLoading: boolean;
     declare mediaView: RCSMediaPreviewView | null;
     declare pendingAvatarSources: Map<Element, string>;
@@ -458,7 +458,7 @@ type SvgPart = [string, SvgPartAttributes];
     declare clear: HTMLButtonElement;
     declare resultsDismissed: boolean;
     declare dates: DateRange | undefined;
-    declare datePicker: RCSDatePickerInstance & RCSDatePickerChatMethods;
+    declare datePicker: RCSDatePickerInstance;
     declare dateToggle: HTMLButtonElement;
     declare dateChip: HTMLElement;
     declare dateChipLabel: HTMLButtonElement;
@@ -521,7 +521,10 @@ type SvgPart = [string, SvgPartAttributes];
     declare progress: string;
     declare refreshing: boolean | undefined;
     declare stoppedByUser: boolean | undefined;
-    declare dataTask: RCSDataTask<unknown> | null | undefined;
+    declare dataTask:
+      | (Pick<RCSDataTask, 'promise' | 'cancel'> & Partial<Pick<RCSDataTask, 'setDates'>>)
+      | null
+      | undefined;
     declare jumpTask: RCSDataTask<unknown> | null | undefined;
     declare jumpRetry: ReturnType<typeof setTimeout> | null | undefined;
     declare stopJumpScroll: (() => void) | null | undefined;
@@ -538,8 +541,8 @@ type SvgPart = [string, SvgPartAttributes];
     constructor(container: HTMLElement, kind: ChatKind) {
       if (kind === 'list' && globalThis.RCSUnifiedSearch)
         return new RCSUnifiedSearch!(container, {
-          cache: directory,
-          adapter: A,
+          cache: directory as unknown as Map<string, RCSDirectoryRenderedRecord>,
+          adapter: A as unknown as RCSAdapterApi,
           version: '0.72.6'
         }) as unknown as SearchControl;
       this.container = container;
@@ -905,10 +908,13 @@ type SvgPart = [string, SvgPartAttributes];
       }
       this.savedUnsubscribe = globalThis.RCSMessages?.subscribe((value) => this.savedChanged(value));
       if (kind === 'messages')
-        this.tools = globalThis.RCSUnifiedSearch?.decorateMessageControl?.(this, {
-          cache: this.cache,
-          adapter: A
-        });
+        this.tools = globalThis.RCSUnifiedSearch?.decorateMessageControl?.(
+          this as unknown as Record<string, unknown>,
+          {
+            cache: this.cache as unknown as Map<string, RCSDirectoryRenderedRecord>,
+            adapter: A as unknown as RCSAdapterApi
+          }
+        ) as ChatTools | undefined;
       this.sync();
       if (kind === 'list') this.ensureData(false, true);
     }
@@ -1187,13 +1193,13 @@ type SvgPart = [string, SvgPartAttributes];
           }
           try {
             if (!globalThis.RCSMessages) throw Error('Saved message storage is unavailable.');
-            const result = await RCSMessages!.search({
+            const result = (await RCSMessages!.search({
               query: this.input.value.trim(),
               dates: { ...this.dates },
               limit: 200,
               offset,
               ...(retryWrites ? { retryWrites: true } : {})
-            });
+            })) as import('./content/types').SavedSearchResult;
             if (generation !== this.savedGeneration || !this.isGlobal || !this.host.isConnected) return;
             if (this.savedOwner !== undefined && this.savedOwner !== result.owner) {
               this.resetSaved();
@@ -1718,7 +1724,9 @@ type SvgPart = [string, SvgPartAttributes];
       }
       if (this.meta) this.meta.hidden = false;
       const parsed = C.parseQuery(query),
-        queryFeedback = globalThis.RCSGlobalSearchModel?.queryFeedback?.(parsed) || parsed.errors.join(' · ');
+        queryFeedback =
+          globalThis.RCSGlobalSearchModel?.queryFeedback?.(parsed as RCSParsedQuery) ||
+          parsed.errors.join(' · ');
       this.hits = parsed.invalid
         ? []
         : this.isGlobal
@@ -2517,35 +2525,35 @@ type SvgPart = [string, SvgPartAttributes];
       this.progress = '';
       this.updateLoad();
       const room = this.room;
-      const task: RCSDataTask<HistoryRecords> =
-        this.kind === 'list' && globalThis.RCSDirectory
-          ? RCSDirectory!.load!(force, (progress) => {
+      const task: Pick<RCSDataTask<HistoryRecords>, 'promise' | 'cancel'> = this.kind === 'list' &&
+      globalThis.RCSDirectory
+        ? RCSDirectory!.load!(force, (progress) => {
+            if (this.dataTask !== task) return;
+            if (progress.records) {
+              for (const record of progress.records)
+                this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
+            }
+            this.progress = `${progress.label} (${progress.loaded})`;
+            if (!this.panel.hidden) this.scheduleResultsUpdate();
+          })
+        : RCSData!.request<HistoryRecords, DataProgress>(
+            this.kind === 'list' ? 'conversations' : 'history',
+            this.kind === 'list' ? {} : { roomId: room, refresh: force, dates: this.dates },
+            (progress) => {
               if (this.dataTask !== task) return;
-              if (progress.records) {
-                for (const record of progress.records)
-                  this.cache.set(record.id, { ...this.cache.get(record.id), ...record });
-              }
+              if (this.kind === 'messages' && progress.records)
+                index.upsert(room, progress.records, {
+                  authoritative: true,
+                  redacted: progress.redacted || []
+                });
               this.progress = `${progress.label} (${progress.loaded})`;
               if (!this.panel.hidden) this.scheduleResultsUpdate();
-            })
-          : RCSData!.request<HistoryRecords, DataProgress>(
-              this.kind === 'list' ? 'conversations' : 'history',
-              this.kind === 'list' ? {} : { roomId: room, refresh: force, dates: this.dates },
-              (progress) => {
-                if (this.dataTask !== task) return;
-                if (this.kind === 'messages' && progress.records)
-                  index.upsert(room, progress.records, {
-                    authoritative: true,
-                    redacted: progress.redacted || []
-                  });
-                this.progress = `${progress.label} (${progress.loaded})`;
-                if (!this.panel.hidden) this.scheduleResultsUpdate();
-              }
-            );
+            }
+          );
       this.dataTask = task;
       this.render();
       try {
-        const records = await task.promise;
+        const records: HistoryRecords = await task.promise;
         if (this.dataTask !== task || !this.host.isConnected || this.room !== room) return;
         if (this.kind === 'list') {
           const previous = new Map(this.cache);

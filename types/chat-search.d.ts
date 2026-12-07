@@ -322,27 +322,6 @@ declare var RCSDatePicker: RCSDatePickerConstructor | undefined;
 
 // --- RCSMediaPreview / RCSGlobalSearchModel / RCSFilterRail / RCSAdapter / RCSMessages --
 
-interface RCSMediaPreviewView {
-  render(
-    record: RCSMessageRecord,
-    options?: { prefix?: string; compact?: boolean; owner?: string }
-  ): HTMLElement;
-  clear(): void;
-}
-
-interface RCSMediaPreviewApi {
-  View: new (options?: {
-    onResize?: (record: RCSMessageRecord) => void;
-    onBeforeResize?: (thumb: Element) => void;
-    onDimensions?: (patch: Record<string, unknown>) => unknown;
-  }) => RCSMediaPreviewView;
-  label(record: RCSMessageRecord): string;
-  sourceURL(value: unknown): string;
-  fitSize(dimensions?: { width?: number; height?: number } | null, compact?: boolean): { width: number; height: number };
-  styles?: string;
-  savedTitle(element: HTMLElement, record: RCSMessageRecord, owner: string, roomId?: string): void;
-}
-
 interface RCSGlobalSearchQueryState {
   readonly filters: RCSGlobalSearchFilter[];
   apply(kind: string, value: string): RCSGlobalSearchFilter | null;
@@ -392,15 +371,6 @@ interface RCSGlobalSearchModelApi {
 
 declare var RCSGlobalSearchModel: Readonly<RCSGlobalSearchModelApi>;
 
-interface RCSFilterRailApi {
-  fit(rail: Element): void;
-  release?(rail: Element): void;
-  close?(): void;
-  isOpen?(): boolean;
-}
-
-declare var RCSFilterRail: Readonly<RCSFilterRailApi> | undefined;
-
 interface RCSAdapterConversation {
   id: string;
   name: string;
@@ -443,7 +413,7 @@ interface RCSAdapterApi {
 
 interface RCSCacheProgress {
   scanned: number;
-  [key: string]: unknown;
+  loaded?: number;
 }
 
 interface RCSMessageSummary extends RCSMessageRecord {
@@ -454,10 +424,11 @@ interface RCSMessageSummary extends RCSMessageRecord {
 }
 
 interface RCSMessagesStateEvent {
+  changed?: boolean;
   contextInvalidated?: boolean;
   error?: string;
   chatSearchEnabled?: boolean;
-  owner?: string;
+  owner?: string | null;
   statusOnly?: boolean;
   importing?: boolean;
   cacheProgress?: RCSCacheProgress | null;
@@ -473,6 +444,9 @@ interface RCSMessagesSearchResult {
   total?: number;
   records?: RCSMessageRecord[];
   hasMore?: boolean;
+  stats?: { rooms?: number; messages?: number };
+  persistent?: boolean;
+  captureIncomplete?: boolean;
   searchRevision?: number;
   searchRooms?: string[];
   matchedRooms?: number | string[];
@@ -496,17 +470,26 @@ interface RCSMessagesSummariesResult {
 }
 
 interface RCSMessagesApi {
+  setEnabled(value: unknown): void;
+  room(
+    roomId: string,
+    options?: {
+      signal?: AbortSignal;
+      onRecords?: (records: import('../src/chat/message-store/types').MessageRecord[]) => void;
+    }
+  ): Promise<{ owner?: string; records?: import('../src/chat/message-store/types').MessageRecord[]; redacted?: string[] }>;
+
   getSelfIdentity?(): { id?: string; avatar?: string; name?: string } | null;
   search(parameters: object): Promise<RCSMessagesSearchResult>;
   summaries?(): Promise<RCSMessagesSummariesResult>;
   coverage?(roomIds?: string[]): Promise<unknown>;
   isEnabled?(): boolean;
-  subscribe(listener: (value: RCSMessagesStateEvent | null | undefined) => void): () => void;
-  messageBodies?(ids: [string, string][], options?: { signal?: AbortSignal }): Promise<{
+  subscribe(listener: (value: RCSMessagesStateEvent) => void): () => void;
+  messageBodies(ids: [string, string][], options?: { signal?: AbortSignal }): Promise<{
     owner?: string;
     bodies?: { text: string }[];
   }>;
-  rememberImageDimensions?(patch: Record<string, unknown>): unknown;
+  rememberImageDimensions?(patch: RCSImageDimensionPatch): unknown;
 }
 
 declare var RCSMessages: Readonly<RCSMessagesApi> | undefined;
@@ -536,7 +519,7 @@ interface RCSUnifiedSearchConstructor {
     options?: { cache?: Map<string, RCSDirectoryRenderedRecord>; adapter?: RCSAdapterApi; version?: string }
   ): RCSUnifiedSearchInstance;
   decorateMessageControl(control: Record<string, unknown>, options?: { cache?: Map<string, RCSDirectoryRenderedRecord>; adapter?: RCSAdapterApi }): unknown;
-  createRefreshButton(label: string, action: (event: MouseEvent) => void): HTMLButtonElement;
+  createRefreshButton(label: string, action: ((event: MouseEvent) => void) | null): HTMLButtonElement;
   createLoadingSkeleton(): HTMLDivElement;
 }
 

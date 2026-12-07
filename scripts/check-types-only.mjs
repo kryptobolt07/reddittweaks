@@ -19,14 +19,14 @@ import * as esbuild from 'esbuild';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** @param {string} source @param {string} file */
-async function compiled(source, file, renamed = false) {
+/** @param {string} source @param {string} file @param {boolean} [compact] */
+async function compiled(source, file, compact = false) {
   const result = await esbuild.transform(source, {
     loader: file.endsWith('.ts') ? 'ts' : 'js',
     format: 'esm',
     target: 'esnext',
     legalComments: 'none',
-    minifyWhitespace: renamed,
+    minifyWhitespace: compact,
     sourcefile: file
   });
   return result.code;
@@ -87,6 +87,9 @@ export async function checkTypesOnly(base, paths = ['src', 'types'], root = ROOT
     const beforeFile = renamedFrom || file;
     const before = await compiled(git('show', `${base}:${beforeFile}`), beforeFile, renamed);
     if (before !== now) {
+      // esbuild can retain a line break introduced by a type annotation or assertion.
+      if (!renamed && (await compiled(before, 'before.js', true)) === (await compiled(now, 'after.js', true)))
+        continue;
       const a = before.split('\n'),
         b = now.split('\n');
       if (a.length === b.length) {

@@ -241,7 +241,10 @@ import type {
     attribute('data-rcs-sender', sender);
     attribute('data-rcs-author-self', sender && owner ? String(sender === owner) : '');
   }
-  RCSNativeIdentities.configure(context, stampNativeEvent);
+  RCSNativeIdentities!.configure(
+    context as unknown as Parameters<NonNullable<typeof RCSNativeIdentities>['configure']>[0],
+    stampNativeEvent
+  );
   async function identityReady(job: BridgeJob): Promise<BridgeContext> {
     for (let i = 0; i < 1200; i++) {
       check(job);
@@ -276,7 +279,7 @@ import type {
     if (job.cancelled) throw new DOMException('Search cancelled', 'AbortError');
     if (
       job.owner &&
-      (watchBinding !== job.binding || !liveClient() || RCSChatOwnership.foreign(watchedClient))
+      (watchBinding !== job.binding || !liveClient() || RCSChatOwnership!.foreign(watchedClient))
     )
       throw problem('Reddit account changed. Please retry.');
   }
@@ -344,7 +347,7 @@ import type {
   // Reddit's chat cache can still hold the previous account's rooms after a switch. Nothing of a room is saved until it
   // is known to be this account's (chat-ownership.js).
   function owned(ctx: BridgeContext, roomId: string, events?: unknown[]) {
-    return RCSChatOwnership.owns(ctx.client, roomId, events);
+    return RCSChatOwnership!.owns(ctx.client, roomId, events as RCSOwnershipEvent[] | undefined);
   }
   const SERVER_SOURCES = new Set(['directory', 'navigation', 'history-page', 'backfill']);
   document.addEventListener('rcs-chat-rooms-confirmed', () => {
@@ -367,13 +370,13 @@ import type {
       ownershipTimer ||
       Date.now() < (state.askAfter || 0) ||
       !cacheConsumerReady ||
-      !RCSChatOwnership.needsCheck(state.client)
+      !RCSChatOwnership!.needsCheck(state.client)
     )
       return;
     ownershipTimer = setTimeout(async () => {
       ownershipTimer = null;
       const current = () =>
-        nativeCapture === state && liveClient() && RCSChatOwnership.needsCheck(state.client);
+        nativeCapture === state && liveClient() && RCSChatOwnership!.needsCheck(state.client);
       const client = state.client,
         job: BridgeJob = { owner: state.owner, binding: watchBinding, priority: 'background', loaded: 0 };
       if (!current() || typeof client.getRoomList !== 'function' || !client.isInitialSyncComplete?.()) return;
@@ -389,14 +392,14 @@ import type {
           const data = await retryRead(() => client.getRoomList!(options), job);
           check(job);
           if (!data || typeof data !== 'object' || (data.rooms != null && !Array.isArray(data.rooms))) return;
-          for (const raw of data.rooms || []) RCSChatOwnership.confirm(client, raw?.room_id);
+          for (const raw of data.rooms || []) RCSChatOwnership!.confirm(client, raw?.room_id);
           const next = data.next_batch;
           if (!next) break;
           if (typeof next !== 'string' || seen.has(next) || !data.rooms?.length) return;
           seen.add(next);
           cursor = next;
         }
-        RCSChatOwnership.checked(client);
+        RCSChatOwnership!.checked(client);
         state.askAfter = 0;
       } catch {
         /* Asked again after a later sync. */
@@ -415,7 +418,7 @@ import type {
     watchedHost = null;
     watchedOwner = '';
     nativeCapture = null;
-    RCSNativeIdentities.setClient(null);
+    RCSNativeIdentities!.setClient(null);
     const off = client?.off || client?.removeListener;
     if (off)
       for (const [type, handler] of nativeHandlers)
@@ -448,8 +451,8 @@ import type {
     watchedOwner = owner;
     watchedHost = matrix;
     lastWatchedClient = new WeakRef(client);
-    RCSNativeIdentities.setClient(client);
-    RCSChatOwnership.track(client);
+    RCSNativeIdentities!.setClient(client);
+    RCSChatOwnership!.track(client);
     // Retain only the native client, never the DOM discovery context and its shadow roots.
     const binding: WatchBinding = { client, owner };
     watchBinding = binding;
@@ -745,12 +748,12 @@ import type {
       !owner ||
       owner !== watchedOwner ||
       ctx.client !== watchedClient ||
-      RCSChatOwnership.foreign(ctx.client)
+      RCSChatOwnership!.foreign(ctx.client)
     )
       return;
     // A reply from the server to this account's own request is the proof; anything read from the cache needs some.
     const fromServer = SERVER_SOURCES.has(source);
-    if (fromServer) RCSChatOwnership.confirm(ctx.client, roomId!);
+    if (fromServer) RCSChatOwnership!.confirm(ctx.client, roomId!);
     else if (roomId && !owned(ctx, roomId)) return;
     const events: CompactEvent[] = [],
       ids = new Set(identityIds),
@@ -1212,7 +1215,7 @@ import type {
         );
     };
     for (const id of await roomsNamingOwner(db, ctx.client.getUserId()))
-      RCSChatOwnership.confirm(ctx.client, id);
+      RCSChatOwnership!.confirm(ctx.client, id);
     while (true) {
       guard();
       type HistoryChunk =
@@ -2126,7 +2129,10 @@ import type {
     }
   }
   function nativeBindings(ctx: BridgeContext, request: BridgeRequest) {
-    RCSNativeIdentities.update(ctx, request);
+    RCSNativeIdentities!.update(
+      ctx as unknown as Parameters<NonNullable<typeof RCSNativeIdentities>['update']>[0],
+      request as Parameters<NonNullable<typeof RCSNativeIdentities>['update']>[1]
+    );
     const attribute = (element: Element, key: string, value: string | null | undefined) => {
       if (value && element.getAttribute(key) !== value) element.setAttribute(key, value);
       else if (!value) element.removeAttribute(key);
@@ -3392,7 +3398,7 @@ import type {
           for (const raw of data.rooms) {
             if (typeof raw?.room_id !== 'string') continue;
             const timelineEvents = listOf(raw.chunk || raw.timeline);
-            RCSChatOwnership.confirm(ctx.client, raw.room_id);
+            RCSChatOwnership!.confirm(ctx.client, raw.room_id);
             if (timelineEvents.length) publishCache(ctx, raw.room_id, timelineEvents, 'directory');
             const saved = knownConversations.get(raw.room_id);
             roomRoster.set(raw.room_id, {
@@ -4299,7 +4305,10 @@ import type {
         if (request.method === 'identity-snapshot') {
           if (request.owner !== owner) throw problem('Reddit account changed. Please retry.');
           primeCache(ctx, request);
-          RCSNativeIdentities.update(ctx, request);
+          RCSNativeIdentities!.update(
+            ctx as unknown as Parameters<NonNullable<typeof RCSNativeIdentities>['update']>[0],
+            request as Parameters<NonNullable<typeof RCSNativeIdentities>['update']>[1]
+          );
         }
         // Use only profile data already present in Reddit's native client. The
         // account can have no saved messages yet, and its current avatar should

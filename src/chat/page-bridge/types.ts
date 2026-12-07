@@ -150,6 +150,7 @@ export interface MatrixClient {
   syncApi?: { savedSyncPromise?: Promise<unknown> };
   store?: { backend?: { db?: IDBDatabase } };
   http: {
+    opts?: { accessToken?: unknown };
     authedRequest<T = Record<string, unknown>>(
       method: string,
       path: string,
@@ -159,6 +160,7 @@ export interface MatrixClient {
   getRoomList?(options: Record<string, unknown>): Promise<RoomListResponse>;
   storeInactiveRoom?(raw: RawRoom): void;
   fetchRoomEvent?(roomId: string, eventId: string): Promise<unknown>;
+  on?(type: 'sync', handler: (phase: unknown, before: unknown, data?: { fromCache?: boolean }) => void): void;
   on?(type: string, handler: (...args: unknown[]) => void): void;
   off?(type: string, handler: (...args: unknown[]) => void): void;
   removeListener?(type: string, handler: (...args: unknown[]) => void): void;

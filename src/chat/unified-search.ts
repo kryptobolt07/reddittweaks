@@ -216,20 +216,20 @@
       outsidePointer = null;
     };
   }
-  function button(label: string, cls: string, action: (event: MouseEvent) => void, name?: string) {
+  function button(label: string, cls: string, action: ((event: MouseEvent) => void) | null, name?: string) {
     const el = make('button', cls, label);
     el.type = 'button';
     if (name) el.prepend(svg(name));
-    el.addEventListener('click', action);
+    el.addEventListener('click', action!);
     return el;
   }
-  function icon(label: string, name: string, action: (event: MouseEvent) => void) {
+  function icon(label: string, name: string, action: ((event: MouseEvent) => void) | null) {
     const el = button('', 'icon-button', action, name);
     el.title = label;
     el.setAttribute('aria-label', label);
     return el;
   }
-  function refreshButton(label: string, action: (event: MouseEvent) => void) {
+  function refreshButton(label: string, action: ((event: MouseEvent) => void) | null) {
     const el = icon(label, 'refresh', action),
       motion = make('span', 'refresh-motion');
     el.classList.add('rcs-refresh');
@@ -3489,7 +3489,7 @@
       while (this.imageCache.size > 160) this.imageCache.delete(this.imageCache.keys().next().value!);
       return element;
     }
-    mediaResized(record: RCSMessageRecord) {
+    mediaResized(record: RCSMediaRecord) {
       if (this.destroyed || this.suspended) return;
       this.changedMedia ||= new Set();
       this.changedMedia.add('message:' + record.roomId + ':' + record.id);

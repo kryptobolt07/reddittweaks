@@ -96,7 +96,9 @@ interface ReadParameters extends CallParameters {
   retryWrites?: boolean;
   onRecords?: (records: MessageRecord[]) => void;
 }
-interface CacheCallReply {
+interface CacheCallReply extends RCSMessagesSearchResult, RCSMessagesSummariesResult {
+  redacted?: string[];
+  bodies?: { text: string }[];
   ok?: boolean;
   owner?: string;
   error?: string;

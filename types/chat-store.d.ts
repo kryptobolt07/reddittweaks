@@ -45,6 +45,9 @@ declare var RCSChatOwnership:
 // Provisional: provided by src/chat/chat-startup.ts
 declare var RCSChatStartup:
   | {
+      check(roots: Element[]): void;
+      stop?(): void;
+      finishSettings?(): void;
       getSettings?(): Promise<{ ok?: boolean; settings?: { chatSearch?: boolean } } | undefined>;
     }
   | undefined;
@@ -98,10 +101,6 @@ declare var RCSDirectory:
       onChange(listener: (value: RCSDirectoryChange) => void): () => boolean;
     }>
   | undefined;
-
-interface Window {
-  credentialless?: boolean;
-}
 
 interface RCSMessageStoreOptions {
   indexedDB?: IDBFactory | null;
@@ -237,13 +236,3 @@ declare var RCSMessageStore: Readonly<{
   };
   MEDIA_BITS: Record<import('../src/chat/message-store/types').MediaType, number>;
 }>;
-
-declare var RCSMessageAccounts:
-  | Readonly<{
-      Accounts: unknown;
-    }>
-  | undefined;
-
-declare var RCSMessages:
-  | Readonly<Record<string, unknown>>
-  | undefined;

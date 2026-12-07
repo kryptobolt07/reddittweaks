@@ -90,9 +90,6 @@ declare var RTThreadRestore:
     }>
   | undefined;
 
-    }>
-  | undefined;
-
 // Removal verdicts (extension/removal-model.js) and the page's own-removal monitor (extension/own-removal.js).
 interface RTRemovalEvidenceInput {
   kind?: string;

@@ -17,10 +17,7 @@ interface NativeRoom {
       | {
           getContent?(): { displayname?: unknown } | undefined;
           getUnsigned?():
-            | Record<
-                string,
-                { 'com.reddit.profile'?: { username?: unknown; icon_url?: unknown } } | undefined
-              >
+            | { 'm.relations'?: { 'com.reddit.profile'?: { username?: unknown; icon_url?: unknown } } }
             | undefined;
         }
       | null

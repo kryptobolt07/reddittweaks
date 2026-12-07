@@ -15,11 +15,8 @@ declare var RTVisualSearchModel:
   | undefined;
 declare var RTVisualSearchBroker: Readonly<import('../src/visual-search/model-types').VisualSearchBroker> | undefined;
 
-// Provisional: provided by extension/message-store.js and extension/message-accounts.js (the chat-store workstream
-// converts them and replaces these declarations).
-interface RCSMessageReply {
-  [key: string]: unknown;
-}
+// Saved-message accounts exposed by src/chat/message-accounts.ts.
+type RCSMessageReply = object;
 interface RCSMessageAccountStats {
   owner: string;
   name: string;
@@ -50,7 +47,6 @@ interface RCSMessageAccountsHost {
   summaries(owner: string, options: { committed: boolean }): Promise<RCSMessageReply>;
   stats(owner: string, options: { committed: boolean }): Promise<RCSMessageReply>;
 }
-declare var RCSMessageStore: Readonly<{ ownerOK(owner: unknown): owner is string }>;
 declare var RCSMessageAccounts: Readonly<{
   Accounts: new (options: {
     onStatsDelta?: ((delta: import('../src/worker/cache-broker-types').MessageStatsDelta) => void) | null;

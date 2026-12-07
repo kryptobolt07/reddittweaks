@@ -41,7 +41,7 @@ export interface CacheMessage {
   ids?: unknown;
 }
 
-export type CacheReply = Record<string, unknown>;
+export type CacheReply = object;
 
 export interface MessageStats {
   messages: number;

@@ -7,7 +7,6 @@ export interface ChatIdentity {
   id: string;
   accountState?: string;
   accountStateCheckedAt?: number;
-  [key: string]: unknown;
 }
 
 /** A conversation row, a stored message or a search hit: the chat records are one loose, optional-field shape. */
@@ -27,7 +26,7 @@ export interface ChatRecord {
   historicalName?: boolean;
   membership?: string;
   status?: string;
-  unreadCount?: number;
+  unreadCount?: unknown;
   timestamp?: number | string;
   text?: string;
   author?: string;
@@ -306,7 +305,7 @@ export interface SavedChange {
   error?: string;
   statusOnly?: boolean;
   importing?: boolean;
-  owner?: string;
+  owner?: string | null;
   cleared?: boolean;
   changed?: boolean;
   roomIds?: string[];
@@ -342,8 +341,8 @@ export type HistoryRecords = ChatRecord[] & { historyMeta?: HistoryMeta };
 /** A node viewed the way the composed-tree walks use it: the owning shadow host sits on getRootNode(). */
 export interface ComposedNode {
   parentElement?: HTMLElement | null;
-  host?: HTMLElement;
-  getRootNode?(): { host?: HTMLElement };
+  host?: Element;
+  getRootNode?(): { host?: Element };
 }
 
 /** A shadow root whose key listeners receive KeyboardEvent, as the browser delivers them. */

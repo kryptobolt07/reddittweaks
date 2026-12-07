@@ -151,7 +151,7 @@
               owner,
               roomId: record.roomId,
               eventId: record.id,
-              preview: record.attachmentPreview,
+              preview: record.attachmentPreview as string,
               width: img.naturalWidth,
               height: img.naturalHeight
             })

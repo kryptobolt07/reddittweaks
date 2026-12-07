@@ -423,9 +423,6 @@ declare var RTCommentErgonomics:
   | Readonly<{ Controller: { new (options?: RTCommentErgonomicsOptions): RTCommentErgonomicsInstance } }>
   | undefined;
 
-// Provisional: provided by extension/smooth-scroll.js
-declare var RTSmoothScroll: { reveal?(el: Element): void } | undefined;
-
 type RTCommentComposerField = HTMLElement & { value?: string };
 
 interface RTCommentPillParts {
