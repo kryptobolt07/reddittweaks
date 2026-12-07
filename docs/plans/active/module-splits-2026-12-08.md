@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `8 / 10` items complete
+- **Progress:** `9 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -97,11 +97,12 @@ Read each file carefully before splitting; the boundary may need adjustment.
   - *Verify:* `npm run check:split && node --test tests/archive-view.test.cjs`
   - *Outcome:* Split into `src/posts/archive-view/`: `shared.ts` (URL and height helpers), `lightbox.ts` (`icon`, `openLightbox`), `unavailable.ts` (`watchUnavailable`, backdrop hydration) and `media.ts` (sources registry, gallery, HLS observer, `image`, `videoUnavailable`). `videoUnavailable` stays with media because it calls `image`; types and the public API stay in the entry. Config `scripts/split-equivalence/archive-view.json`.
 
-- [ ] **S10** Split `src/posts/profile-notice.ts` (652 lines) into blocked-profile and unavailable-notice flows.
+- [x] **S10** Split `src/posts/profile-notice.ts` (652 lines) into blocked-profile and unavailable-notice flows.
   - *Suggested modules:* `src/posts/profile-notice-blocked.ts` (`updateBlockedHold`, `resolveBlockedNotice`, `holdAlert`, `resolveCommentAlert`), `src/posts/profile-notice-unavailable.ts` (`unavailableNotice`, `notFoundNotice`, `linkSuspendedCards`). DOM helpers and the main observer stay in `profile-notice.ts`.
   - *Agent note:* Both flows share `holdModals` and `refresh` — keep those in the main file or extract to a shared helpers file, whichever is cleaner.
   - *Files:* `src/posts/profile-notice.ts`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && npm run test:quiet`
+  - *Outcome:* Split into `src/posts/profile-notice/`: `state.ts` (shared `env` with `notices` and the blocked-profile state), `blocked.ts`, `unavailable.ts` and `comment-alert.ts` (the deleted-comment toast flow, `holdAlert`/`resolveCommentAlert`, which is separate from blocked profiles). `holdModals`, `refresh` and settings stay in the entry. Config `scripts/split-equivalence/profile-notice.json`.
 
 ---
 

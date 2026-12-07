@@ -1,5 +1,21 @@
 /* Early profile presentation only; independent of the discovery/model scripts. */
 import { watchDocumentChildren } from '../core/document-observer';
+import { env } from './profile-notice/state';
+import { completeBlockedProfile, resolveBlockedNotice, updateBlockedHold } from './profile-notice/blocked';
+import {
+  heldAlert,
+  holdAlert,
+  permalinkComment,
+  releaseAlert,
+  resolveCommentAlert
+} from './profile-notice/comment-alert';
+import {
+  linkSuspendedCards,
+  notFoundNotice,
+  unavailableNotice,
+  unavailableSelector,
+  unavailableState
+} from './profile-notice/unavailable';
 
 (() => {
   'use strict';
@@ -10,104 +26,6 @@ import { watchDocumentChildren } from '../core/document-observer';
     enabledApplied = false,
     revision = 0,
     restoreRevision = 0;
-  const notices = new Map<HTMLElement, Comment>();
-  const unavailableSelector =
-    'shreddit-app > div:has(> img[alt="Deleted user"]):has(> h3),shreddit-app > #shreddit-forbidden:has(svg[icon-name="ban-fill"]):has(#shreddit-forbidden-title)';
-  const notFoundSelector =
-    'shreddit-app[user-logged-in="true"] > #shreddit-forbidden:has(#shreddit-forbidden-not_found):has(svg[icon-name="meme-fill"]):not(:has(svg[icon-name="ban-fill"],img[alt="Deleted user"]))';
-  let blockedOn = true,
-    blockedScope = '',
-    blockedResult: boolean | undefined,
-    blockedReady = false,
-    blockedTimer = 0,
-    blockedLoader: HTMLElement | null = null;
-  function updateBlockedHold(doc: Document, loc: Location) {
-    const username =
-      blockedOn &&
-      loc?.pathname
-        .match(/^\/user\/([\w-]{1,20})(?:\/(?:submitted|comments|search))?\/?$/i)?.[1]
-        .toLowerCase();
-    const app = username ? doc.querySelector('shreddit-app') : null;
-    const scope =
-      username && app?.getAttribute('user-logged-in') !== 'false'
-        ? username + ':' + (app?.getAttribute('logged-in-user-id') || '')
-        : '';
-    if (scope !== blockedScope) {
-      clearTimeout(blockedTimer);
-      blockedTimer = 0;
-      blockedScope = scope;
-      blockedResult = undefined;
-      blockedReady = false;
-      blockedLoader?.remove();
-      blockedLoader = null;
-    }
-    const hold = Boolean(scope) && blockedResult !== false;
-    doc.documentElement?.toggleAttribute('data-rt-blocked-profile-hold', hold);
-    const notice = hold ? notFoundNotice(doc) : null;
-    // The header can be streamed before the main element identifies the page.
-    // Suppress its scope briefly until Reddit supplies a normal profile or
-    // the blocked view has activity of its own.
-    const pending =
-      hold &&
-      !blockedReady &&
-      (Boolean(notice) || (doc.readyState === 'loading' && !doc.querySelector('main')));
-    doc.documentElement?.toggleAttribute('data-rt-profile-scope-pending', pending);
-    if (pending && notice) {
-      if (!blockedLoader) {
-        blockedLoader = doc.createElement('div');
-        blockedLoader.dataset.rtUi = 'blocked-profile-loader';
-        blockedLoader.className = 'rt-sra-halo-wrap';
-        blockedLoader.setAttribute('role', 'status');
-        blockedLoader.setAttribute('aria-label', 'Loading profile');
-        const halo = doc.createElement('shreddit-loading');
-        halo.className = 'rt-sra-halo';
-        halo.setAttribute('aria-hidden', 'true');
-        blockedLoader.append(halo);
-      }
-      const shell = notice.previousElementSibling;
-      const activity = shell?.matches('[data-rt-account-state="blocked"]')
-        ? shell.querySelector('[data-rt-profile-activity]')
-        : null;
-      // A restored view that already shows activity is not a first load.
-      if (activity?.querySelector('[data-rt-ui="activity-item"]')) {
-        blockedReady = true;
-        blockedLoader.remove();
-        blockedLoader = null;
-        doc.documentElement?.removeAttribute('data-rt-profile-scope-pending');
-      } else if (activity) {
-        if (blockedLoader.parentNode !== activity) activity.prepend(blockedLoader);
-      } else if (blockedLoader.nextElementSibling !== notice) notice.before(blockedLoader);
-    } else if (blockedLoader) {
-      blockedLoader.remove();
-      blockedLoader = null;
-    }
-    if (notice && blockedResult === undefined && !blockedTimer) {
-      // If discovery never starts, let Reddit explain why the profile is unavailable.
-      blockedTimer = setTimeout(() => resolveBlockedNotice(username as string, false), 30000);
-    }
-  }
-  function resolveBlockedNotice(username: string, confirmed: boolean) {
-    if (!blockedScope || !blockedScope.startsWith(username.toLowerCase() + ':')) return;
-    clearTimeout(blockedTimer);
-    blockedTimer = 0;
-    blockedResult = confirmed;
-    updateBlockedHold(document, window.location);
-  }
-  function completeBlockedProfile(username: string) {
-    if (blockedResult !== true || blockedReady || !blockedScope.startsWith(username.toLowerCase() + ':'))
-      return;
-    blockedReady = true;
-    updateBlockedHold(document, window.location);
-  }
-  function unavailableState(notice: Element) {
-    if (notice.matches('shreddit-app > div:has(> img[alt="Deleted user"]):has(> h3)')) return 'deleted';
-    return notice.matches('shreddit-app > #shreddit-forbidden:has(svg[icon-name="ban-fill"])') &&
-      /^This account (?:has been (?:banned|suspended)|is suspended)$/i.test(
-        notice.querySelector('#shreddit-forbidden-title')?.textContent!.trim()!
-      )
-      ? 'banned'
-      : '';
-  }
   // This script runs at document_start, before post-model.js exists, so it keeps one small
   // copy of the notice wording (same patterns as RTPostModel.noticeStatus). Once post-model
   // has loaded into this same isolated world, its shared test is used instead.
@@ -188,72 +106,6 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       notice.after(skeleton);
     }
-  }
-  // A deleted comment's permalink carries Reddit's own toast, <faceplate-alert message="This comment no
-  // longer exists">, which plays when Reddit's scripts start it. Hold it (it is parsed long before they
-  // load) until the restorer answers: then show Reddit's toast with our wording, or the original.
-  const permalinkComment = () =>
-    (window.location || globalThis.location)?.pathname
-      ?.match(
-        /^\/(?:r\/[^/]+\/|user\/[^/]+\/)?comments\/[a-z0-9]{1,10}\/(?:[^/]+\/)?comment\/([a-z0-9]{1,32})\/?$/i
-      )?.[1]
-      ?.toLowerCase() || '';
-  const heldAlert: {
-    node: HTMLElement | null;
-    anchor: Comment | null;
-    timer: number;
-    id: string;
-    resolved: string;
-  } = { node: null, anchor: null, timer: 0, id: '', resolved: '' };
-  function releaseAlert(node: Node) {
-    const { anchor } = heldAlert;
-    heldAlert.resolved = heldAlert.id;
-    clearTimeout(heldAlert.timer);
-    heldAlert.node = null;
-    heldAlert.anchor = null;
-    heldAlert.timer = 0;
-    if (anchor?.isConnected) anchor.replaceWith(node);
-    else anchor?.remove();
-  }
-  function holdAlert(doc: Document) {
-    if (heldAlert.node) return;
-    const id = permalinkComment();
-    if (!id || heldAlert.resolved === id) return;
-    const alert = [...doc.querySelectorAll<HTMLElement>('faceplate-alert[message]:not([data-rt-ui])')].find(
-      (node) => /no longer exists/i.test(node.getAttribute('message') || '')
-    );
-    if (!alert) return;
-    const anchor = doc.createComment('rt-comment-alert');
-    alert.replaceWith(anchor);
-    heldAlert.node = alert;
-    heldAlert.anchor = anchor;
-    heldAlert.id = id;
-    // Never lose Reddit's message: show it if no answer arrives in time.
-    heldAlert.timer = setTimeout(() => resolveCommentAlert(id, ''), 10000);
-  }
-  // status: 'deleted' or 'removed' once the archive filled in this comment; '' to show Reddit's own toast.
-  function resolveCommentAlert(id: string, status: 'deleted' | 'removed' | 'blocked' | '') {
-    if (
-      !heldAlert.node ||
-      heldAlert.id !==
-        String(id || '')
-          .toLowerCase()
-          .replace(/^t1_/, '')
-    )
-      return false;
-    const original = heldAlert.node;
-    if (status !== 'deleted' && status !== 'removed') {
-      releaseAlert(original);
-      return true;
-    }
-    const alert = original.cloneNode(false) as HTMLElement;
-    alert.dataset.rtUi = 'comment-alert';
-    alert.setAttribute(
-      'message',
-      (status === 'removed' ? 'Removed' : 'Deleted') + ' comment retrieved from Arctic Shift'
-    );
-    releaseAlert(alert);
-    return true;
   }
   function setRestoreEnabled(value?: boolean) {
     restoreRevision++;
@@ -382,18 +234,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (restoreHere) prepareComments(doc, records);
     // Notifications and other native overlays can change the URL before replacing
     // the underlying profile. Never restore its notice during that transition.
-    for (const [notice, anchor] of notices)
+    for (const [notice, anchor] of env.notices)
       if (!anchor.isConnected) {
         // Reddit may retain this detached native view for Back navigation. Put its
         // notice back into that off-document view before releasing our anchor.
         if (anchor.parentNode) anchor.replaceWith(notice);
-        notices.delete(notice);
+        env.notices.delete(notice);
       }
     const underlying =
       doc.getElementById('profile-feed-tabgroup') ||
       (doc.documentElement?.hasAttribute('data-rt-profile-discovery') &&
         doc.querySelector('[data-rt-ui="archive-profile"]'));
-    const active = enabled && Boolean(profile || underlying || notices.size);
+    const active = enabled && Boolean(profile || underlying || env.notices.size);
     doc.documentElement?.toggleAttribute('data-rt-profile-discovery', active);
     // Saved, History and the other lists are Reddit's own, with no halo of ours: their loading bars stay.
     doc.documentElement?.toggleAttribute(
@@ -406,14 +258,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       'data-rt-profile-comments',
       active && /^\/user\/[\w-]{1,20}\/comments\/?$/i.test(loc?.pathname || '')
     );
-    for (const [notice, anchor] of notices) {
+    for (const [notice, anchor] of env.notices) {
       if (!anchor.isConnected) {
-        notices.delete(notice);
+        env.notices.delete(notice);
         continue;
       }
       if (!active) {
         anchor.replaceWith(notice);
-        notices.delete(notice);
+        env.notices.delete(notice);
       }
     }
     if (!active) return;
@@ -438,86 +290,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!notice.isConnected || (notice.id === 'shreddit-forbidden' && !unavailableState(notice))) continue;
       const anchor = doc.createComment('rt-profile-notice');
       notice.replaceWith(anchor);
-      notices.set(notice, anchor);
+      env.notices.set(notice, anchor);
     }
-  }
-  /* Reddit's user hover card links a live account's name and picture to its profile (new tab) but leaves a suspended
-     account's as plain text (captured 2026-11-15). Give them the same links, with the live card's classes, so the
-     profile (and its archived activity) is one click away. Only cards Reddit marks suspended are changed. */
-  const cardSelector = '[data-testid="user-hover-card"]';
-  function linkSuspendedCards(doc: Document, records?: MutationRecord[] | Event) {
-    const cards = new Set<HTMLElement>();
-    if (Array.isArray(records)) {
-      for (const record of records) {
-        if (!record.addedNodes.length) continue;
-        for (const node of record.addedNodes)
-          if (node.nodeType === 1) {
-            if ((node as HTMLElement).matches(cardSelector)) cards.add(node as HTMLElement);
-            else if ((node as Element).firstElementChild)
-              for (const card of (node as Element).querySelectorAll<HTMLElement>(cardSelector))
-                cards.add(card);
-          }
-      }
-    } else for (const card of doc.querySelectorAll<HTMLElement>(cardSelector)) cards.add(card);
-    if (!cards.size) return;
-    for (const card of cards) {
-      if (
-        card.dataset.rtProfileLinked ||
-        !(
-          card.querySelector('img[src*="suspended-snoo"]') || /\bAccount suspended\b/i.test(card.textContent!)
-        )
-      )
-        continue;
-      const label = card.querySelector('span.font-bold.text-18'),
-        handle = card.querySelector('span.truncate[dir]')?.textContent!.trim().replace(/^u\//i, '');
-      const name = label?.textContent!.trim() || handle || '';
-      if (!label || label.closest('a') || !/^[A-Za-z0-9_-]{3,20}$/.test(name)) continue;
-      card.dataset.rtProfileLinked = 'true';
-      const href = '/user/' + name + '/';
-      const link = doc.createElement('a');
-      link.setAttribute('rpl', '');
-      link.className =
-        'inline-flex items-center font-bold text-18 text-neutral-content-strong a no-visited hover:underline cursor-pointer';
-      link.href = href;
-      link.target = '_blank';
-      const plate = doc.createElement('span');
-      plate.className = 'inline-flex items-center max-w-full whitespace-nowrap';
-      plate.dir = 'auto';
-      plate.dataset.testid = 'nameplate';
-      const text = doc.createElement('span');
-      text.className = 'truncate';
-      text.textContent = name;
-      plate.append(text);
-      link.append(plate);
-      label.replaceWith(link);
-      const picture = card.querySelector('img[src*="suspended-snoo"]');
-      if (picture && !picture.closest('a')) {
-        const wrap = doc.createElement('a');
-        wrap.setAttribute('rpl', '');
-        wrap.className = ' a no-visited hover:underline cursor-pointer';
-        wrap.href = href;
-        wrap.target = '_blank';
-        wrap.setAttribute('aria-label', 'u/' + name + '’s profile');
-        picture.replaceWith(wrap);
-        wrap.append(picture);
-      }
-    }
-  }
-  function unavailableNotice(): { notice: HTMLElement; anchor: Comment; state: 'deleted' | 'banned' } | null {
-    for (const [notice, anchor] of notices)
-      if (anchor.isConnected) {
-        const state = notice.querySelector('img[alt="Deleted user"]')
-          ? 'deleted'
-          : notice.id === 'shreddit-forbidden'
-            ? 'banned'
-            : '';
-        if (state) return { notice, anchor, state };
-      }
-    return null;
-  }
-  function notFoundNotice(doc = globalThis.document || window.document) {
-    const node = doc?.getElementById('shreddit-forbidden');
-    return node?.matches(notFoundSelector) ? node : null;
   }
   function setEnabled(value?: boolean | string, showBlocked: boolean | string | undefined = value) {
     revision++;
@@ -525,7 +299,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     const next = value === true,
       changed = next !== enabled;
     enabled = next;
-    blockedOn = showBlocked === true;
+    env.blockedOn = showBlocked === true;
     refresh(changed ? undefined : []);
   }
   function syncEnabled(value?: boolean | string, showBlocked?: boolean) {
@@ -533,13 +307,13 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (
       (settingsKnown || enabledApplied) &&
       (value === true) === enabled &&
-      (showBlocked === true) === blockedOn
+      (showBlocked === true) === env.blockedOn
     )
       return;
     setEnabled(value, showBlocked);
   }
   const emptyTemplate = () =>
-    ([...notices.keys()]
+    ([...env.notices.keys()]
       .find((n) => n.id === 'empty-feed-content' && n.querySelector('[data-testid="empty-state-creative"]'))
       ?.cloneNode(true) as Element | undefined) || null;
   let settings: Promise<RTSettingsResponse>;

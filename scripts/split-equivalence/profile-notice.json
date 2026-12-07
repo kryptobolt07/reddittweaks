@@ -1,0 +1,11 @@
+{
+  "base": "2f82c46",
+  "original": "src/posts/profile-notice.ts",
+  "entry": "src/posts/profile-notice.ts",
+  "files": [
+    "src/posts/profile-notice/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}
