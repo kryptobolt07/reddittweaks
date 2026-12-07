@@ -8,5 +8,12 @@
   "aliases": [
     "env"
   ],
-  "statementsInEntry": false
+  "statementsInEntry": false,
+  "allow": [
+    {
+      "kind": "member",
+      "name": "SearchControl.constructor",
+      "reason": "scripts/prepare-release.mjs rewrites the data-rcs-version stamp in this constructor on every release (0.73.0 at the base)."
+    }
+  ]
 }
