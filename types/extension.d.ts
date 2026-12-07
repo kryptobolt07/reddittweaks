@@ -103,6 +103,9 @@ interface RTNavigationAPI extends EventTarget {
 
 interface Window {
   navigation?: RTNavigationAPI;
+  SML?: {
+    load?(chunks: string[], prefix: string, mode: string): Promise<unknown>;
+  };
 }
 
 // --- Settings Schema & Contracts ---

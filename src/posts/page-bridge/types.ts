@@ -438,3 +438,12 @@ export interface ThreadMediaItem {
   url: string;
   poster?: string;
 }
+
+export interface NativeModuleSpec {
+  chunks: string[];
+  prefix: string;
+}
+
+export interface ArchiveCommentElement extends HTMLElement {
+  updateChildren?(): void;
+}
