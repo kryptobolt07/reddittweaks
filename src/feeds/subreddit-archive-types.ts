@@ -246,3 +246,41 @@ export interface ArchiveTabGroup extends HTMLElement {
   enablePaging?(pages: string[], index?: number): void;
   pageIndex?: number;
 }
+
+export type SearchField = HTMLElement & { value: string };
+export type ArchiveViewApi = Omit<NonNullable<typeof RTArchiveView>, 'createScrollWindow'> & {
+  createScrollWindow(
+    root: Element,
+    nodes: Map<string, HTMLElement>,
+    onChange?: (changed: HTMLElement[]) => void
+  ): ArchiveScrollWindow;
+};
+export interface ArchiveScrollWindow extends Omit<RTScrollWindow, 'track'> {
+  track(
+    node: HTMLElement,
+    key: string,
+    build: (gap: HTMLElement) => HTMLElement,
+    options?: { release?: (node: HTMLElement) => void; keep?: (node: HTMLElement) => boolean }
+  ): void;
+}
+export type ArchiveSearchCore = NonNullable<typeof RCSCore> & {
+  toArchiveQuery(parsed: RCSParsedQuery): string;
+  highlightRanges?(text: string, parsed: RCSParsedQuery): [start: number, end: number][];
+};
+
+export type ArchiveGlobal = typeof globalThis & {
+  RCSMessages?: { getSelfIdentity?(): { id?: string } | null };
+  RTSubredditArchiveStyles?: string;
+  RTSubredditArchive?: object;
+};
+export type ArchiveFeedState = ArchiveState & { want: number; paused: boolean; scanFills: number };
+export type ArchiveDropdown = {
+  wrap: HTMLElement;
+  button: HTMLButtonElement;
+  text: HTMLElement;
+  menu: HTMLElement;
+};
+export type PhoneChoice = { key: string; label: string; subtitle?: string; apply(): void };
+export type ElementFor<T extends string> = T extends keyof HTMLElementTagNameMap
+  ? HTMLElementTagNameMap[T]
+  : HTMLElement;

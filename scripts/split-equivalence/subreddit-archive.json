@@ -1,0 +1,12 @@
+{
+  "base": "4159227",
+  "original": "src/feeds/subreddit-archive.ts",
+  "entry": "src/feeds/subreddit-archive.ts",
+  "files": [
+    "src/feeds/subreddit-archive/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
+  "allow": []
+}
