@@ -53,14 +53,35 @@ Update the checklist and progress count with each completed item. Archive this p
   - *Files:* `account-broker.js`, `popup-accounts.js`, `popup-mutes.js`, `popup.js`.
   - *Verify:* `check:types-only`, strict typecheck, popup/account/removal-popup suites.
 - [ ] **TS05d** Move feeds, posts, archives and removal inputs out of `extension/`.
-  - *Files:* `archive-query.js`, `archive-view.js`, `comment-ergonomics-model.js`, `comment-ergonomics.js`, `community-icons.js`, `content-mute.js`, `feed-filters.js`, `feed-sheet.js`, `list-filters.js`, `markdown-lite.js`, `own-removal.js`, `post-broker.js`, `post-menu-dom.js`, `profile-search.js`, `public-browser.js`, `raffle-model.js`, `raffler-broker.js`, `redaction-model.js`, `redaction-ui.js`, `removal-broker.js`, `removal-model.js`, `removal-store.js`, `smooth-scroll.js`, `text-select.js`, `unread-comments.js`.
+  - *Files:* `archive-query.js`, `archive-view.js`, `comment-ergonomics-model.js`, `comment-ergonomics.js`, `community-icons.js`, `content-mute.js`, `feed-filters.js`, `feed-sheet.js`, `list-filters.js`, `markdown-lite.js`, `own-removal.js`, `post-broker.js`, `post-menu-dom.js`, `profile-search.js`, `public-browser.js`, `raffle-model.js`, `raffler-broker.js`, `redaction-model.js`, `redaction-ui.js`, `removal-broker.js`, `removal-model.js`, `removal-store.js`, `smooth-scroll.js`, `text-select.js`, `unread-comments.js`. `profile-search.js` is a one-line no-op: delete it once no manifest or entry loads it.
   - *Verify:* `check:types-only`, strict typecheck, feed/archive/removal/raffle suites.
 - [ ] **TS05e** Move the worker, store, media and search remainder out of `extension/`.
-  - *Files:* `cache-broker.js`, `download-model.js`, `mute-broker.js`, `mute-menu.js`, `mute-model.js`, `recent-posts.js`, `thread-visits-broker.js`, `thread-visits-model.js`, `thread-visits-store.js`, `viewed-broker.js`, `viewed-store.js`, `visual-search-broker.js`, `visual-search-model.js`, `rt-core.js`.
+  - *Files:* `cache-broker.js`, `download-model.js`, `mute-broker.js`, `mute-menu.js`, `mute-model.js`, `recent-posts.js`, `thread-visits-broker.js`, `thread-visits-model.js`, `thread-visits-store.js`, `viewed-broker.js`, `viewed-store.js`, `visual-search-broker.js`, `visual-search-model.js`, `rt-core.js`, `embed-player.js`.
   - *Verify:* `check:types-only`, strict typecheck, worker/store/media/search suites.
 - [ ] **TS05f** Bring the remaining loose TypeScript into the strict project.
   - *Files:* `src/core/`, `src/entries/`, `src/feeds/feed-card-facts.ts`, `src/feeds/feed-routes.ts`, `src/feeds/feed-url-filters.ts`, `src/feeds/mobile-home-header.ts`, `src/media/embed-*.ts`, `src/posts/discovery-route.ts`, `src/posts/native-removal.ts`, `src/posts/page-tool*.ts`, `src/posts/page-tools.ts`, `src/posts/redaction-writes.ts`, `src/posts/search-cursor.ts`, `src/posts/stream-manifest.ts`, `src/visual-search/frame-capture.ts`, `src/visual-search/image-preparation.ts`, `src/visual-search/masonry-grid.ts`, `src/visual-search/native-media.ts`, `src/visual-search/post-stills.ts`, `src/worker/`.
   - *Verify:* strict typecheck with an empty `LOOSE_TS_SOURCES`, full unit suite.
+
+## Execution (2026-12-07)
+
+The TS05c2–TS05e batches run in parallel with the oversized-file splits in
+[module-splits.md](module-splits.md). Each workstream converts its files first (one commit, proved with
+`check:types-only -- 8ebb661`), then splits the large ones (proved with `check:split` against that conversion
+commit). Every workstream owns a disjoint set of files:
+
+| Workstream | Converts | Splits |
+|---|---|---|
+| `ts/chat-store` | `message-store`, `message-cache-client`, `message-accounts`, `directory-store`, `chat-ownership`, `native-identities`, `adapter` | M07 |
+| `ts/chat-search` | `unified-search`, `search-core`, `date-picker` | M08, M16 (search-core, date-picker) |
+| `ts/chat-page` | `content`, `page-bridge`, `chat-filter-rail`, `room-header-actions`, `media-preview` | M09, M10 |
+| `ts/popup` | `account-broker`, `popup-accounts`, `popup-mutes`, `popup` | M05, M11, M16 (popup-mutes) |
+| `ts/feeds-mute` | `feed-filters`, `list-filters`, `feed-sheet`, `content-mute`, `mute-model`, `mute-menu`, `mute-broker`, `smooth-scroll`, `text-select`, `community-icons`, `public-browser`, `profile-search` | M12, M15 |
+| `ts/removal` | `own-removal`, `removal-broker`, `removal-model`, `removal-store`, `redaction-model`, `redaction-ui`, `post-broker`, `post-menu-dom`, `markdown-lite` | M14, M16 (post-broker, removal-store) |
+| `ts/threads` | `unread-comments`, `comment-ergonomics`, `comment-ergonomics-model`, `thread-visits-broker`, `thread-visits-model`, `thread-visits-store`, `recent-posts`, `viewed-broker`, `viewed-store` | M03, M13 |
+| `ts/archive-raffle` | `archive-query`, `archive-view`, `raffle-model`, `raffler-broker` | M01, M02 |
+| `ts/worker-media` | `cache-broker`, `download-model`, `visual-search-broker`, `visual-search-model`, `rt-core`, `embed-player` | M04, M06, M16 (embed-player) |
+
+TS05f runs after these merge, because it edits the `src/entries/` files every workstream rewires.
 
 ## Integration
 

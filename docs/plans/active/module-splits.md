@@ -1,0 +1,92 @@
+# Cohesive Module Splits (post-migration)
+
+- **Status:** `in-progress`
+- **Progress:** `0 / 17` items complete
+- **Branch:** `codex/complete-typescript-migration`
+- **Last Updated:** `2026-12-07`
+- **Related Specs:** `docs/guides/module-structure.md`, `docs/plans/archive/repo-overhaul-and-agent-workflow-plan.md` (O22)
+
+---
+
+## Goal
+
+Finish the O22 split work for the behaviour modules that are still over ~1,000 lines. The strict
+TypeScript migration moved these files verbatim, so their internal structure is unchanged; this plan
+splits them along concern boundaries without altering runtime behaviour or shipped bundles. M01–M06 are
+already TypeScript. M07–M16 cover the large `extension/` scripts, which are split right after their
+conversion in [strict-typescript-migration.md](strict-typescript-migration.md) (see its Execution table).
+
+Size is a prompt, not a rule: a module is split when it mixes concerns (rendering, paging, routing,
+state), and left alone when it is one cohesive unit.
+
+## Non-Goals
+
+- Splitting the `*-styles.ts` entries (`subreddit-archive-styles`, `visual-search-styles`,
+  `content-mute-styles`). Each is one CSS template literal adopted as a single stylesheet; line count is
+  data, not mixed concerns.
+- Splitting files below ~1,000 lines (`download-ui.ts` is 890) unless they grow or genuinely mix concerns.
+- Behaviour fixes. Any fix found during a split goes in its own commit, as required by
+  `docs/guides/module-structure.md`.
+
+---
+
+## Progress Sync Rule
+
+- Every commit that finishes an item flips `- [ ]` → `- [x]` and updates `Progress: X / Y` in the same
+  commit (`npm run check` enforces parity).
+- Keep stable IDs (`M01`, `M02`, …).
+
+---
+
+## Plan
+
+- [ ] **M01** Split `src/feeds/subreddit-archive.ts` (5,056 lines) into `src/feeds/subreddit-archive/`.
+  - *Files:* `src/feeds/subreddit-archive.ts`, `src/feeds/subreddit-archive/*.ts`, `src/feeds/subreddit-archive-types.ts`, `scripts/split-equivalence/subreddit-archive.json`, `tsconfig.strict.json`, `docs/FEATURE-MAP.md`.
+  - *Verify:* `node scripts/check-split-equivalence.mjs scripts/split-equivalence/subreddit-archive.json`, archive/feed suites, `npm run typecheck`, `npm run check:types-only -- 8ebb661`.
+- [ ] **M02** Split `src/posts/raffle-ui.ts` (3,203 lines) into `src/posts/raffle-ui/`.
+  - *Files:* `src/posts/raffle-ui.ts`, `src/posts/raffle-ui/*.ts`, `src/posts/raffle-ui-types.ts`, `scripts/split-equivalence/raffle-ui.json`, `tsconfig.strict.json`, `docs/FEATURE-MAP.md`.
+  - *Verify:* split-equivalence config, raffle suites, strict typecheck.
+- [ ] **M03** Split `src/posts/thread-restore.ts` (1,759 lines) into `src/posts/thread-restore/`.
+  - *Files:* `src/posts/thread-restore.ts`, `src/posts/thread-restore/*.ts`, `scripts/split-equivalence/thread-restore.json`, `tsconfig.strict.json`.
+  - *Verify:* split-equivalence config, thread restore/postpage suites, strict typecheck.
+- [ ] **M04** Split `src/posts/post-model.ts` (1,121 lines) into normalizer modules.
+  - *Files:* `src/posts/post-model.ts`, `src/posts/post-model/*.ts`, `scripts/split-equivalence/post-model.json`, `tsconfig.strict.json`.
+  - *Verify:* split-equivalence config, post-model/settings/worker suites, strict typecheck.
+- [ ] **M05** Split `src/accounts/account-switcher.ts` (1,133 lines) into controller and panel modules.
+  - *Files:* `src/accounts/account-switcher.ts`, `src/accounts/account-switcher/*.ts`, `scripts/split-equivalence/account-switcher.json`, `tsconfig.strict.json`.
+  - *Verify:* split-equivalence config, account-switcher/account-state suites, strict typecheck.
+- [ ] **M06** Review `src/posts/unapproved-filter.ts` (1,019 lines); split only if a concern boundary is clear.
+  - *Files:* `src/posts/unapproved-filter.ts`, optional `src/posts/unapproved-filter/*.ts`, `scripts/split-equivalence/unapproved-filter.json`.
+  - *Verify:* decision recorded in this item; if split, split-equivalence config and moderation suites.
+- [ ] **M07** Split `message-store` (4,191 lines; `Store`, `AccountProjection`, `LegacyV1Bridge`) into `src/chat/message-store/`.
+  - *Verify:* split-equivalence config against the conversion commit, message-store/cache suites, strict typecheck.
+- [ ] **M08** Split `unified-search` (5,220 lines; `UnifiedSearch`) into `src/chat/unified-search/`.
+  - *Verify:* split-equivalence config, unified-search/global-search suites, strict typecheck.
+- [ ] **M09** Split the chat `content` script (3,013 lines; `SearchControl`) into `src/chat/content/`.
+  - *Verify:* split-equivalence config, chat content/adapter suites, strict typecheck.
+- [ ] **M10** Split the chat `page-bridge` (4,100 lines, page world) into `src/chat/page-bridge/`.
+  - *Verify:* split-equivalence config, page-bridge/native-label suites, strict typecheck.
+- [ ] **M11** Split `popup` (2,212 lines, top-level script rather than an IIFE) into popup section modules.
+  - *Verify:* split-equivalence config (the checker gains a top-level original mode with its own test), popup suites, strict typecheck.
+- [ ] **M12** Split `content-mute` (2,836 lines) into `src/feeds/content-mute/`.
+  - *Verify:* split-equivalence config, content-mute suites, strict typecheck.
+- [ ] **M13** Split `unread-comments` (2,735 lines) into `src/posts/unread-comments/`.
+  - *Verify:* split-equivalence config, unread/thread-visits suites, strict typecheck.
+- [ ] **M14** Split `own-removal` (1,736 lines) and `redaction-ui` (1,577 lines) where their concerns separate.
+  - *Verify:* split-equivalence configs, removal/redaction suites, strict typecheck.
+- [ ] **M15** Split `feed-filters` (1,575 lines) where its concerns separate.
+  - *Verify:* split-equivalence config, feed-filter suites, strict typecheck.
+- [ ] **M16** Review the 1,000–1,500 line scripts (`search-core`, `post-broker`, `date-picker`, `removal-store`, `embed-player`, `popup-mutes`); split only on a clear concern boundary and record each decision here.
+  - *Verify:* decision recorded per file; split-equivalence configs for any split.
+- [ ] **M17** Integration verification for all splits.
+  - *Files:* `docs/FEATURE-MAP.md`, `docs/plans/active/strict-typescript-migration.md`, `.gitignore`, `biome.json`.
+  - *Verify:* `npm run check`, `npm run typecheck`, `npm run build:check`, `npm run test:quiet`, `npm run package`, `npm run verify:package`.
+
+## Open Decisions / Risks
+
+- `check:split` compares against a fixed revision (`8ebb661` for M01–M06, the conversion commit for
+  M07–M16); later edits to a split module must be
+  documented in the config's `allow` list or made in a separate follow-up commit.
+- Some tests read source text (grep-style assertions); their paths must move with the modules.
+- Splitting is a runtime-neutral move: `npm run check:types-only` must still pass for any file whose only
+  change is typing.
