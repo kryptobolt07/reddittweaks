@@ -1,7 +1,7 @@
 # Repo Quality — Code Health Second Pass
 
-- **Status:** `in-progress`
-- **Progress:** `4 / 6` items complete
+- **Status:** `completed`
+- **Progress:** `5 / 5` items complete
 - **Branch:** `chore/repo-quality-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/guides/development.md`
@@ -50,19 +50,15 @@ Address the structural and tooling weaknesses a senior outside contributor would
 
 ## Phase 2 — Tooling gaps
 
-- [ ] **Q03** Add a feature-map completeness check: every `src/` file must appear in at least one row of `docs/FEATURE-MAP.md`.
+- [x] **Q03** Add a feature-map completeness check: every `src/` file must appear in at least one row of `docs/FEATURE-MAP.md`.
   - *Context:* `npm run check` currently verifies that paths listed in the map exist on disk, but does not verify that all source files are listed. A new module can be added silently without being registered.
   - *Suggested approach:* Extend `scripts/check-repo-health.mjs` with a new `feature-map-coverage` check that collects all `src/**/*.ts` paths, strips them against the map rows, and fails with the unlisted paths. Add a small allowlist for intentionally unlisted paths (e.g. type-only files, index re-exports) if needed.
   - *Agent note:* The check will initially fail on any files already missing from the map — fix the map first, then add the check, so CI is green from the first commit.
   - *Files:* `scripts/check-repo-health.mjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check` passes with zero unlisted files reported.
+  - *Outcome:* Added `checkFeatureMapCoverage` (`feature-map-coverage`) to `scripts/check-repo-health.mjs`: every `src/` source file must match an exact path or `*` glob in `docs/FEATURE-MAP.md`, with no allowlist needed. While there, the integrity check's path pattern gained `src/` and `types/`; it had silently skipped them, so `src/` entries were never verified (186 → 508 checked paths, all present). The map gained 178 previously unlisted files, mostly whole split directories as globs. Test in `tests/tooling-drift.test.cjs`.
 
-- [ ] **Q04** Add a fixture-based headless browser smoke test runnable in CI.
-  - *Context:* The `npm run preview` fixture server already serves synthetic Reddit-like HTML. The Playwright setup (`scripts/live/browser.mjs`) already exists. What is missing is a headless CI step that loads the unpacked extension against the fixtures and asserts that key UI mounts (chat search control, feed filter menu, comment threadlines) appear without a live Reddit session or credentials.
-  - *Suggested approach:* Create `scripts/fixture-smoke.mjs` using Playwright with `--load-extension artifacts/reddit-chat-search` pointed at the preview server. Assert at minimum: the extension initialises without console errors, `[data-rcs-ui]` mounts in the chat fixture, and `[data-rt-ui="list-filters"]` mounts in the feeds fixture. Add an `npm run test:smoke` script and a `.github/workflows/smoke.yml` that runs it on push to `main`.
-  - *Agent note:* The workflow needs `xvfb-run` or the `ubuntu-latest` runner's virtual display for Chrome. Keep the smoke test read-only and dependency-free — no npm packages beyond Playwright (already a dev dependency if used by live tests; check first).
-  - *Files:* `scripts/fixture-smoke.mjs` (new), `.github/workflows/smoke.yml` (new), `package.json`, `docs/guides/development.md`
-  - *Verify:* `npm run test:smoke` passes locally against the preview server; CI run green on a test branch.
+Q04 (fixture-based headless smoke test in CI) was deferred on 2026-12-08 by user decision and moved to `docs/TODO.md`.
 
 ---
 
@@ -88,6 +84,5 @@ Address the structural and tooling weaknesses a senior outside contributor would
 ## Open Decisions / Risks
 
 - **IIFE vs ES module boundary (Q01, Q02):** Some source files compile as self-contained IIFEs that cannot import from other modules at build time. Before removing any local copy of a utility, confirm the consuming file is an ES module. If it is an IIFE, keep the local copy with a `// IIFE: cannot import` comment.
-- **Playwright version (Q04):** Confirm Playwright is already a dev dependency before adding the smoke workflow. If it is not, evaluate whether the dependency cost is worth it or use Puppeteer instead.
 - **CSS build approach (Q06):** Moving to real `.css` files requires verifying that esbuild can inject them into shadow DOMs via `adoptedStyleSheets` at the same point in the lifecycle as the current template-literal approach. If it cannot, the rename/move approach is the fallback.
 - **New redundancies found during Q01/Q02:** If other duplicated utilities are found during the audit (e.g. DOM factory `make()` helpers appear in 6+ files), add them as `Q07`, `Q08`, etc. and update `Progress: X / Y`.

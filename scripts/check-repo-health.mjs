@@ -7,6 +7,7 @@
  *  1. settings-parity     — unified declarative SETTINGS_SCHEMA <-> BOOT_SETTING_KEYS <-> rt-core.js <-> popup.html/popup.js
  *  2. privacy-parity      — extension/manifest.json permissions & hosts <-> PRIVACY.md
  *  3. feature-map         — every repo-relative path in docs/FEATURE-MAP.md exists on disk
+ *     feature-map-coverage — every src/ source file is listed in docs/FEATURE-MAP.md (by path or glob)
  *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
  *  5. legacy-endpoints    — guards extension and TypeScript sources against new legacy Reddit .json/.rss/oauth/old/api calls
  *  6. typescript-sources  — new src/ code is TypeScript in the strict project (shrinking allowlists for older files)
@@ -460,7 +461,7 @@ export function checkFeatureMapIntegrity(rootDir = DEFAULT_ROOT, { strict = fals
   const content = readText(mapPath);
   const errors = [];
   const checked = new Set();
-  const repoPrefixRe = /^(?:extension|tests|docs|scripts)\/[^\s`]+$/;
+  const repoPrefixRe = /^(?:extension|src|types|tests|docs|scripts)\/[^\s`]+$/;
 
   for (const match of content.matchAll(/`([^`\n]+)`/g)) {
     const raw = match[1].trim();
@@ -719,6 +720,32 @@ function includeCovers(pattern, file) {
 }
 
 /**
+ * Every src/ source file appears in docs/FEATURE-MAP.md, as an exact path or through a * glob, so a new module cannot
+ * land without being mapped to its feature.
+ */
+export function checkFeatureMapCoverage(rootDir = DEFAULT_ROOT) {
+  const name = 'feature-map-coverage';
+  const mapPath = path.join(rootDir, 'docs/FEATURE-MAP.md');
+  if (!fs.existsSync(mapPath)) {
+    return { name, ok: true, skipped: true, errors: [], summary: 'docs/FEATURE-MAP.md not present (skipped)' };
+  }
+  const patterns = [];
+  for (const match of readText(mapPath).matchAll(/`(src\/[^`\s]+)`/g)) patterns.push(...expandBraces(match[1]));
+  const files = srcFiles(rootDir);
+  const errors = files
+    .filter((file) => !patterns.some((pattern) => includeCovers(pattern, file)))
+    .map((file) => `${file}: not listed in docs/FEATURE-MAP.md; add it (or its directory glob) to its feature row`);
+  return {
+    name,
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `All ${files.length} src/ source file(s) are listed in docs/FEATURE-MAP.md`
+      : `${errors.length} src/ source file(s) missing from docs/FEATURE-MAP.md`,
+  };
+}
+
+/**
  * New source code under src/ is TypeScript and belongs to the strict project. Older files are listed in
  * shrinking allowlists; listed files that were converted or moved must be removed from the lists.
  */
@@ -801,6 +828,7 @@ export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
     checkSettingsParity(rootDir),
     checkPrivacyParity(rootDir),
     checkFeatureMapIntegrity(rootDir, options),
+    checkFeatureMapCoverage(rootDir),
     checkActivePlanProgress(rootDir, options),
     checkLegacyEndpoints(rootDir, options),
     checkTypeScriptSources(rootDir),

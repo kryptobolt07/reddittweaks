@@ -189,6 +189,34 @@ test('checkFeatureMapIntegrity skips when absent unless strict, and flags broken
   }
 });
 
+test('checkFeatureMapCoverage requires every src/ source file to be mapped by path or glob', async () => {
+  const { checkFeatureMapCoverage } = await loadChecker();
+
+  const dir = makeTempRepo({
+    'src/a.ts': '',
+    'src/b.ts': '',
+    'src/a/one.ts': '',
+    'src/a/types.d.ts': '',
+    'src/c/two.ts': '',
+    'docs/FEATURE-MAP.md': '| A | `src/{a,b}.ts`, `src/a/*.ts` | | |'
+  });
+  try {
+    const res = checkFeatureMapCoverage(dir);
+    assert.equal(res.ok, false);
+    assert.deepEqual(
+      res.errors.map((error) => error.split(':')[0]),
+      ['src/c/two.ts']
+    );
+    fs.writeFileSync(
+      path.join(dir, 'docs/FEATURE-MAP.md'),
+      '| A | `src/{a,b}.ts`, `src/a/*.ts`, `src/c/two.ts` | | |'
+    );
+    assert.equal(checkFeatureMapCoverage(dir).ok, true);
+  } finally {
+    cleanup(dir);
+  }
+});
+
 test('checkActivePlanProgress validates Progress: X / Y and ignores fenced code examples', async () => {
   const { checkActivePlanProgress } = await loadChecker();
 
