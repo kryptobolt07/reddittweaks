@@ -3,20 +3,28 @@ import { env } from './env';
 import { profileBatchSize, quietRetries, retryLimit } from './constants';
 import { elementChildren, itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type {
+  ArchiveOptions,
+  DiscoveryPost,
+  FeedViewport,
+  LoadRedditOptions,
+  SourceError,
+  SourceRetry
+} from './types';
 
 export const sourcePagingMethods = {
   // Archive and Reddit search streams load independently; neither waits for
   // the other's request to finish.
   // Archive pages are chronological, so they merge automatically only into
   // New (and Deleted); Hot/Top keep Reddit's ranking without archive filler.
-  refreshActivity(this: Discovery, { force = false }: any = {}) {
+  refreshActivity(this: Discovery, { force = false }: Pick<LoadRedditOptions, 'force'> = {}) {
     if (this.isOwnList()) return this.loadOwnList();
     if (this.isSearch()) {
-      if (this.searchParsed.invalid) {
+      if (this.searchParsed!.invalid) {
         this.summarize();
         if (this.blockedProfile) {
           this.updateProfileHandoff({ settled: true });
-          globalThis.RTProfileNoticeGuard?.completeBlockedProfile(this.context.username);
+          globalThis.RTProfileNoticeGuard?.completeBlockedProfile(this.context!.username!);
         }
         return;
       }
@@ -37,7 +45,7 @@ export const sourcePagingMethods = {
     return Promise.all([reddit, archive]);
   },
 
-  async archivePage(this: Discovery, { more = false, only = null }: any = {}) {
+  async archivePage(this: Discovery, { more = false, only = null }: ArchiveOptions = {}): Promise<void> {
     if (!more || !this.oldCeiling) this.oldCeiling = new Map();
     if (!more) {
       this.initialPrefetchDone = false;
@@ -57,7 +65,7 @@ export const sourcePagingMethods = {
             (kind) =>
               !more ||
               (this.archiveMore[kind] &&
-                (this.context.sort !== 'new' ||
+                (this.context!.sort !== 'new' ||
                   (this.sourceFrontiers.get('archive-' + kind)?.floor ?? Infinity) >= frontier))
           );
     for (const kind of kinds) {
@@ -75,14 +83,14 @@ export const sourcePagingMethods = {
     this.more.disabled = true;
     this.updateActivityEmptyState();
     try {
-      const warnings = [];
+      const warnings: string[] = [];
       await Promise.all(
         kinds.map(async (kind) => {
           this.pages++;
           try {
             const result = await this.archiveFetch(kind, more);
             if (!current()) return;
-            const page = [];
+            const page: DiscoveryPost[] = [];
             for (const raw of result.posts || []) {
               const p =
                 result.normalized && raw.fullname && raw.source
@@ -104,9 +112,9 @@ export const sourcePagingMethods = {
             // Old reads oldest first: remember how far up each kind's stream has come (all the way once it ends).
             if (this.oldSort()) {
               const top = page.reduce((max, p) => Math.max(max, Number(p.created) || 0), -Infinity);
-              this.oldCeiling.set(
+              this.oldCeiling!.set(
                 kind,
-                this.archiveMore[kind] ? Math.max(this.oldCeiling.get(kind) ?? -Infinity, top) : Infinity
+                this.archiveMore[kind] ? Math.max(this.oldCeiling!.get(kind) ?? -Infinity, top) : Infinity
               );
             }
             this.archiveLoaded = true;
@@ -128,9 +136,9 @@ export const sourcePagingMethods = {
             if (!current()) return;
             this.archiveMore[kind] = false;
             this.noteSourcePage('archive-' + kind, [], false);
-            if (this.scheduleSourceRetry('archive-' + kind, error, 'archive')) return;
-            this.sourceErrors['archive-' + kind] = error.message;
-            warnings.push(error.message);
+            if (this.scheduleSourceRetry('archive-' + kind, error as SourceError, 'archive')) return;
+            this.sourceErrors['archive-' + kind] = (error as Error).message;
+            warnings.push((error as Error).message);
           } finally {
             if (current()) {
               this.sourcePending.delete('archive-' + kind);
@@ -153,7 +161,7 @@ export const sourcePagingMethods = {
           this.batchAutoPaused = this.primaryFailure();
           this.updateProfileLoading();
           this.updateActivityEmptyState();
-        } else this.loading.hidden = true;
+        } else this.loading!.hidden = true;
       }
     }
   },
@@ -161,7 +169,7 @@ export const sourcePagingMethods = {
   // Transient failures (rate limits, timeouts, gateway errors) wait and retry
   // the same cursor with backoff, showing a quiet note instead of an error.
   // After retryLimit attempts the failure is reported normally. A 403 can be Reddit's bot check: reported once.
-  transientFailure(this: Discovery, error?, provider?) {
+  transientFailure(this: Discovery, error: SourceError | undefined, provider?: SourceRetry['provider']) {
     if (provider === 'archive')
       return [
         'rate-limited',
@@ -171,13 +179,13 @@ export const sourcePagingMethods = {
         'busy',
         'maintenance',
         'unavailable'
-      ].includes(error?.code);
+      ].includes(error?.code!);
     return /rate limit|asked us to wait|requests are paused|timed out|took too long|\(HTTP (?:5\d\d|429)\)|Failed to fetch/i.test(
       error?.message || ''
     );
   },
 
-  scheduleSourceRetry(this: Discovery, key?, error?, provider?) {
+  scheduleSourceRetry(this: Discovery, key: string, error: SourceError, provider?: SourceRetry['provider']) {
     if (!this.transientFailure(error, provider)) return false;
     const previous = this.sourceRetries.get(key),
       attempts = (previous?.attempts || 0) + 1;
@@ -191,10 +199,10 @@ export const sourcePagingMethods = {
           : /rate limit|asked us to wait|requests are paused/i.test(error.message),
       now = Date.now();
     // A service that reports itself down gets minutes, not seconds.
-    const down = provider === 'archive' && ['maintenance', 'unavailable'].includes(error.code);
+    const down = provider === 'archive' && ['maintenance', 'unavailable'].includes(error.code!);
     let delay = (down ? 60 : limited ? 15 : 4) * this.retryUnitMs * 2 ** (attempts - 1);
-    if (Number.isFinite(error.retryAt) && error.retryAt > now)
-      delay = Math.max(delay, error.retryAt - now + 500);
+    if (Number.isFinite(error.retryAt) && error.retryAt! > now)
+      delay = Math.max(delay, error.retryAt! - now + 500);
     delay = Math.min(delay, 300000);
     const name = provider === 'archive' ? 'Arctic Shift' : 'Reddit search',
       wait =
@@ -208,17 +216,17 @@ export const sourcePagingMethods = {
       : limited
         ? `${name} is limiting requests. Retrying in ${wait}.`
         : `${name} isn’t responding. Retrying in ${wait}.`;
-    clearTimeout(previous?.timer);
+    clearTimeout(previous?.timer!);
     const generation = this.generation,
-      entry = {
+      entry: SourceRetry = {
         attempts,
         at: now + delay,
         note,
         provider,
         visible: down || limited || attempts > quietRetries
       };
-    (entry as any).timer = setTimeout(() => {
-      (entry as any).timer = null;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
       if (generation !== this.generation || !this.host?.isConnected) return;
       this.retrySource(key);
     }, delay);
@@ -227,10 +235,10 @@ export const sourcePagingMethods = {
     return true;
   },
 
-  async retrySource(this: Discovery, key?) {
+  async retrySource(this: Discovery, key: string) {
     const entry = this.sourceRetries.get(key);
     if (!entry) return;
-    clearTimeout(entry.timer);
+    clearTimeout(entry.timer!);
     entry.timer = null;
     // Work that is not a paged source: the entry stays until the retry succeeds.
     if (key === 'recovery') {
@@ -254,10 +262,10 @@ export const sourcePagingMethods = {
     return this.loadReddit({ retry: true, keys: [key] });
   },
 
-  clearSourceRetries(this: Discovery, match: any = () => true) {
+  clearSourceRetries(this: Discovery, match: (key: string) => boolean = () => true) {
     for (const [key, entry] of this.sourceRetries || [])
       if (match(key)) {
-        clearTimeout(entry.timer);
+        clearTimeout(entry.timer!);
         this.sourceRetries.delete(key);
       }
   },
@@ -289,7 +297,7 @@ export const sourcePagingMethods = {
       return this.loadArchive({ more: true });
     }
     if (this.isSearch()) {
-      if (this.searchParsed.invalid) return;
+      if (this.searchParsed!.invalid) return;
       const reddit = this.moreReddit && this.clientSearchOn() && !this.busy,
         archive = this.moreArchive && !this.archiveBusy;
       if (!reddit && !archive) return;
@@ -304,14 +312,14 @@ export const sourcePagingMethods = {
       return this.loadArchive({ more: true });
     }
     const floor = this.publicationFloor(),
-      ordered = this.context.sort === 'new';
-    const atFrontier = (key?, more?) =>
+      ordered = this.context!.sort === 'new';
+    const atFrontier = (key: string, more?: boolean) =>
       Boolean(more) && (!ordered || (this.sourceFrontiers.get(key)?.floor ?? Infinity) >= floor);
     const archive =
       this.moreArchive && this.kinds().some((kind) => atFrontier('archive-' + kind, this.archiveMore[kind]));
     const reddit =
       this.moreReddit && Object.keys(this.redMore).some((key) => atFrontier(key, this.redMore[key]));
-    const tasks = [];
+    const tasks: (Promise<unknown> | null | undefined)[] = [];
     if (archive && !this.archiveBusy) tasks.push(this.loadArchive({ more: true }));
     if (reddit && !this.busy) tasks.push(this.loadReddit({ more: true }));
     if (!tasks.length && !archive && !reddit && !this.busy && !this.archiveBusy) {
@@ -323,15 +331,15 @@ export const sourcePagingMethods = {
     return tasks.length ? Promise.all(tasks) : undefined;
   },
 
-  captureFeedViewport(this: Discovery) {
+  captureFeedViewport(this: Discovery): FeedViewport | null {
     // A parked (detached) feed must never scroll the page that replaced it.
     if (!this.feed?.isConnected || window.scrollY <= 0) return null;
     // Near the feed end the reader is looking at the last card above the
     // loader, so keep that card fixed; elsewhere keep the top visible card.
     const children = elementChildren(this.feed),
       tail =
-        this.loading?.parentElement === this.feed && !this.loading.hidden
-          ? this.loading.getBoundingClientRect()
+        this.loading?.parentElement === this.feed && !this.loading!.hidden
+          ? this.loading!.getBoundingClientRect()
           : null,
       atTail = Boolean(tail && tail.top < innerHeight && tail.bottom > 0);
     for (const node of atTail ? children.reverse() : children) {
@@ -343,7 +351,7 @@ export const sourcePagingMethods = {
     return null;
   },
 
-  withFeedViewport(this: Discovery, change?) {
+  withFeedViewport<T>(this: Discovery, change: () => T): T {
     if (!this.feed || this.feedViewportUpdate || this.changingFeedFilter) return change();
     const feed = this.feed,
       anchor = this.captureFeedViewport();
@@ -355,8 +363,8 @@ export const sourcePagingMethods = {
         feed.style.getPropertyPriority(name)
       ]),
       height = feed.getBoundingClientRect().height;
-    const restore = (name?) => {
-      const [, value, priority] = styles.find((style) => style[0] === name);
+    const restore = (name: string) => {
+      const [, value, priority] = styles.find((style) => style[0] === name)!;
       if (value) feed.style.setProperty(name, value, priority);
       else feed.style.removeProperty(name);
     };
@@ -379,7 +387,7 @@ export const sourcePagingMethods = {
     }
   },
 
-  restoreFeedViewport(this: Discovery, anchor?, layoutUpdate = false) {
+  restoreFeedViewport(this: Discovery, anchor: FeedViewport | null | undefined, layoutUpdate = false) {
     if (
       !anchor ||
       anchor.node.parentElement !== this.feed ||

@@ -4,6 +4,7 @@ import { nativeQueueLimit } from './constants';
 import { button, link, make } from './dom-helpers';
 import { defaultAvatar } from './icons';
 import { pageRoute } from './route-identity';
+import type { BlockedProbe, CardNode, NativeBatch, PostStatus } from './types';
 
 export const nativeQueueMethods = {
   feedLoader(this: Discovery) {
@@ -40,7 +41,7 @@ export const nativeQueueMethods = {
     for (const root of [
       feed.shadowRoot,
       ...(own ? [...loaders, own] : loaders).map((node) => node.shadowRoot)
-    ].filter(Boolean)) {
+    ].filter(Boolean) as ShadowRoot[]) {
       if ([...this.nativeLoadingStyles].some((style) => style.parentNode === root)) continue;
       const style = make('style');
       style.dataset.rtUi = 'loading-style';
@@ -48,11 +49,14 @@ export const nativeQueueMethods = {
       root.append(style);
       this.nativeLoadingStyles.add(style);
     }
-    const roots = [feed, feed.shadowRoot, ...loaders.map((n) => n.shadowRoot)].filter(Boolean);
+    const roots = [feed, feed.shadowRoot, ...loaders.map((n) => n.shadowRoot)].filter(Boolean) as (
+      | HTMLElement
+      | ShadowRoot
+    )[];
     if (
       this.nativeLoadingRoot?.feed === feed &&
       roots.length === this.nativeLoadingRoot.roots.length &&
-      roots.every((root, i) => root === this.nativeLoadingRoot.roots[i])
+      roots.every((root, i) => root === this.nativeLoadingRoot!.roots[i])
     )
       return;
     this.nativeLoadingObserver?.disconnect();
@@ -72,7 +76,7 @@ export const nativeQueueMethods = {
         this.updateProfileLoading();
     });
     for (const root of roots)
-      this.nativeLoadingObserver.observe(root, {
+      this.nativeLoadingObserver!.observe(root, {
         childList: true,
         subtree: root !== feed,
         attributes: true,
@@ -81,7 +85,7 @@ export const nativeQueueMethods = {
   },
 
   nativeFeedLoading(this: Discovery) {
-    const visible = (node?) => {
+    const visible = (node: HTMLElement) => {
       if (
         this.loading?.contains(node) ||
         this.feed?.hasAttribute('data-rt-merge-waiting') ||
@@ -98,7 +102,13 @@ export const nativeQueueMethods = {
       // attribute, class and inline style, which is what hides them in practice.
       const style = getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden') return false;
-      for (let parent = node; parent; parent = parent.parentElement || parent.getRootNode()?.host)
+      for (
+        let parent: HTMLElement | undefined = node;
+        parent;
+        parent =
+          parent.parentElement ||
+          ((parent.getRootNode() as ShadowRoot | undefined)?.host as HTMLElement | undefined)
+      )
         if (
           parent.hidden ||
           parent.classList?.contains('hidden') ||
@@ -110,17 +120,17 @@ export const nativeQueueMethods = {
     };
     if (!this.feed) return false;
     return [
-      ...(this.feed.shadowRoot?.querySelectorAll('shreddit-loading') || []),
+      ...(this.feed.shadowRoot?.querySelectorAll<HTMLElement>('shreddit-loading') || []),
       ...this.shellQuery('shreddit-feed-page-loading,shreddit-loading', { deep: true })
     ].some(visible);
   },
 
-  profilePostAvatar(this: Discovery, username?) {
+  profilePostAvatar(this: Discovery, username: string) {
     const avatar = make('span', 'inline-flex items-center justify-center w-lg h-lg relative shrink-0');
     avatar.setAttribute('avatar', '');
     // Only profile-hosted posts use account artwork. Never modify Reddit's
     // server-rendered author/community markup or borrow another user's photo.
-    const same = username.toLowerCase() === this.context.username.toLowerCase(),
+    const same = username.toLowerCase() === this.context!.username!.toLowerCase(),
       url = same
         ? env.M.avatarUrl(
             this.avatarSlot?.querySelector('img')?.getAttribute('src') ||
@@ -140,11 +150,11 @@ export const nativeQueueMethods = {
     return avatar;
   },
 
-  rememberBlockedProbe(this: Discovery, key?, result?) {
+  rememberBlockedProbe(this: Discovery, key: string, result: BlockedProbe) {
     const probes = (this.blockedProbes ||= new Map());
     probes.delete(key);
     probes.set(key, { ...result, at: Date.now() });
-    if (probes.size > 50) probes.delete(probes.keys().next().value);
+    if (probes.size > 50) probes.delete(probes.keys().next().value!);
   },
 
   observeNativeCards(this: Discovery) {
@@ -155,14 +165,14 @@ export const nativeQueueMethods = {
         for (const entry of entries)
           if (entry.isIntersecting) {
             observer.unobserve(entry.target);
-            this.queueNative(entry.target);
+            this.queueNative(entry.target as CardNode);
           }
       },
       { rootMargin: '400px' }
     ));
   },
 
-  nativeQueueOrder(this: Discovery, a?, b?, group?) {
+  nativeQueueOrder(this: Discovery, a: CardNode, b: CardNode, group?: CardNode[]) {
     const ai = group?.indexOf(a) ?? -1,
       bi = group?.indexOf(b) ?? -1;
     if (ai !== bi && (ai >= 0 || bi >= 0)) return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi);
@@ -170,7 +180,7 @@ export const nativeQueueMethods = {
     return position & 4 ? -1 : position & 2 ? 1 : 0;
   },
 
-  enqueueNative(this: Discovery, batch?, node?) {
+  enqueueNative(this: Discovery, batch: NativeBatch, node: CardNode) {
     node.dataset.rtNativeState = 'queued';
     if (batch.queue.length < nativeQueueLimit) {
       batch.queue.push(node);
@@ -187,7 +197,7 @@ export const nativeQueueMethods = {
     if (this.nativeQueueOrder(node, batch.queue[last], group) < 0) batch.queue[last] = node;
   },
 
-  refillNativeQueue(this: Discovery, batch?) {
+  refillNativeQueue(this: Discovery, batch: NativeBatch) {
     if (!batch.overflow || batch.queue.length > nativeQueueLimit / 2) return;
     const admitted = new Set(batch.queue);
     while (batch.queue.length < nativeQueueLimit) {
@@ -206,7 +216,7 @@ export const nativeQueueMethods = {
     }
   },
 
-  queueNative(this: Discovery, node?) {
+  queueNative(this: Discovery, node: CardNode) {
     if (
       (node.hidden && !this.activeProfileBatch?.nodes.includes(node)) ||
       !node.isConnected ||
@@ -225,14 +235,14 @@ export const nativeQueueMethods = {
     }
   },
 
-  drainNative(this: Discovery, batch?) {
+  drainNative(this: Discovery, batch: NativeBatch) {
     if (batch !== this.nativeBatch || batch.blocked || pageRoute()?.key !== this.context?.key) return;
-    if (batch.resumeAt > Date.now()) {
-      clearTimeout(this.nativeResumeTimer);
+    if (batch.resumeAt! > Date.now()) {
+      clearTimeout(this.nativeResumeTimer!);
       this.nativeResumeTimer = setTimeout(() => {
         this.nativeResumeTimer = null;
         this.drainNative(batch);
-      }, batch.resumeAt - Date.now());
+      }, batch.resumeAt! - Date.now());
       return;
     }
     // Comments use four bounded slots; heavier posts keep two. Publish the
@@ -247,7 +257,7 @@ export const nativeQueueMethods = {
         sort();
       }
       // Removed draws three at once at most, leaving one of the page bridge's four request slots for its profile walk.
-      const next = this.postMetadata.get(batch.queue[0].dataset.key),
+      const next = this.postMetadata.get(batch.queue[0].dataset.key!),
         limit = this.batchedProfile
           ? next?.kind === 'comment'
             ? 4
@@ -258,8 +268,8 @@ export const nativeQueueMethods = {
               : 2
             : 1;
       if (batch.active >= limit) break;
-      const node = batch.queue.shift(),
-        post = this.postMetadata.get(node.dataset.key),
+      const node = batch.queue.shift()!,
+        post = this.postMetadata.get(node.dataset.key!),
         generation = this.generation;
       if (!post || (node.hidden && !this.activeProfileBatch?.nodes.includes(node)) || !node.isConnected) {
         node.dataset.rtNativeState = 'idle';
@@ -287,7 +297,7 @@ export const nativeQueueMethods = {
         : this.request(
             {
               action: 'render-card',
-              username: this.context.username,
+              username: this.context!.username,
               kind: post.kind === 'comment' ? 'comment' : 'post',
               postId: post.id,
               target: node.id,
@@ -333,17 +343,17 @@ export const nativeQueueMethods = {
               return;
             }
             if (
-              ['available', 'deleted', 'removed'].includes(result?.status) &&
+              ['available', 'deleted', 'removed'].includes(result?.status!) &&
               result.fullname === post.fullname
             )
-              this.postStatuses.set(post.fullname, result.status);
+              this.postStatuses.set(post.fullname, result.status as PostStatus);
             node.dataset.rtNativeState = 'ready';
             this.nativeRetries.delete(node);
             node.removeAttribute('aria-busy');
-            this.decorateNative(this.postMetadata.get(node.dataset.key) || post, node);
-            if (this.isSearch()) this.showSearchUnit(this.postMetadata.get(node.dataset.key) || post, node);
+            this.decorateNative(this.postMetadata.get(node.dataset.key!) || post, node);
+            if (this.isSearch()) this.showSearchUnit(this.postMetadata.get(node.dataset.key!) || post, node);
           },
-          (error) => {
+          (error: Error | undefined) => {
             if (
               controller.signal.aborted ||
               generation !== this.generation ||
@@ -369,7 +379,7 @@ export const nativeQueueMethods = {
             // Reddit answers a comment its author deleted with no card at all (removed ones keep a "[removed]" card).
             const gone = error?.message === 'Reddit no longer has this comment.';
             if (gone) this.postStatuses.set(post.fullname, 'deleted');
-            const latest = this.postMetadata.get(node.dataset.key) || post,
+            const latest = this.postMetadata.get(node.dataset.key!) || post,
               snapshot = this.snapshotText(latest);
             if (this.isSearch()) {
               this.showSearchUnit(gone ? { ...latest, status: 'deleted' } : latest, node);
@@ -422,10 +432,10 @@ export const nativeQueueMethods = {
             if (
               node.isConnected &&
               !node.hidden &&
-              ['ready', 'failed'].includes(node.dataset.rtNativeState)
+              ['ready', 'failed'].includes(node.dataset.rtNativeState!)
             ) {
               page.hasDrawn = true;
-              const next = node.nextElementSibling;
+              const next = node.nextElementSibling as CardNode | null;
               if (!node.rtShown && next?.rtShown) this.animateEntrance([node], new Set([next]));
               node.rtShown = true;
             }

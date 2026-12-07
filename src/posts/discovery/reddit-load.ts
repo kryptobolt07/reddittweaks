@@ -3,9 +3,26 @@ import { env } from './env';
 import { publicBlockMs, publicBlockedNote } from './constants';
 import { itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type {
+  ArchiveOptions,
+  Current,
+  DiscoveryPost,
+  LoadRedditOptions,
+  ReadResponse,
+  RequestParameters,
+  SourceError,
+  SourceStream
+} from './types';
+import type { WalkPause } from './removal-types';
+
+type E = Error;
 
 export const redditLoadMethods = {
-  async request(this: Discovery, parameters?, controller: any = new AbortController()) {
+  async request(
+    this: Discovery,
+    parameters: RequestParameters,
+    controller: AbortController = new AbortController()
+  ): Promise<ReadResponse> {
     const identity = parameters.action === 'own-list-identity';
     let started = Date.now(),
       timeoutRetries = 0,
@@ -20,17 +37,17 @@ export const redditLoadMethods = {
         ['own-list', 'removal-public', 'removal-public-profile'].includes(parameters.action);
       const checker = removalWalk ? this.removalChecker?.() : null,
         walkState = this.listState;
-      const onPause = (grant?) => {
+      const onPause = (grant?: WalkPause) => {
         if (this.listState !== walkState || controller.signal.aborted) return;
-        walkState.pausedReads = Math.max(0, (walkState.pausedReads || 0) + (grant ? 1 : -1));
-        walkState.walkPaused = walkState.pausedReads ? grant || walkState.walkPaused : null;
+        walkState!.pausedReads = Math.max(0, (walkState!.pausedReads || 0) + (grant ? 1 : -1));
+        walkState!.walkPaused = walkState!.pausedReads ? grant || walkState!.walkPaused : null;
         this.summarizeOwnList();
         this.updateProfileLoading();
       };
       for (;;) {
         if (Date.now() - started >= 10000)
           throw Error('Reddit requests are paused. Please try again shortly.');
-        let result;
+        let result: ReadResponse;
         try {
           if (checker?.itemRead) {
             result = await checker.itemRead(parameters, {
@@ -50,7 +67,7 @@ export const redditLoadMethods = {
             !controller.signal.aborted &&
             timeoutRetries < 1 &&
             /^(Reddit request timed out\. Try again\.|Public posts took too long to load\. Try again\.)$/.test(
-              error.message
+              (error as Error).message
             )
           ) {
             timeoutRetries++;
@@ -62,7 +79,7 @@ export const redditLoadMethods = {
             parameters.after &&
             !controller.signal.aborted &&
             responseRetries < 1 &&
-            /^Reddit returned an unrecognized (?:comment|post) search response\.$/.test(error.message)
+            /^Reddit returned an unrecognized (?:comment|post) search response\.$/.test((error as E).message)
           ) {
             responseRetries++;
             await new Promise<void>((resolve, reject) => {
@@ -106,12 +123,12 @@ export const redditLoadMethods = {
     }
   },
 
-  async run(this: Discovery, task?) {
+  async run(this: Discovery, task: (current: Current) => Promise<void>) {
     if (this.busy) return;
     this.batchAutoPaused = false;
     const generation = this.generation;
     this.busy = true;
-    this.host.setAttribute('aria-busy', 'true');
+    this.host!.setAttribute('aria-busy', 'true');
     this.setStatus('Checking public activity…');
     this.updateProfileLoading();
     this.discover.disabled = true;
@@ -125,19 +142,19 @@ export const redditLoadMethods = {
       );
     } catch (error) {
       if (generation === this.generation && pageRoute()?.key === this.context?.key) {
-        this.sourceErrors.request = error.message;
-        this.setStatus(error.message, true);
+        this.sourceErrors.request = (error as Error).message;
+        this.setStatus((error as Error).message, true);
       }
     } finally {
       if (generation === this.generation) {
         this.busy = false;
-        this.host.removeAttribute('aria-busy');
+        this.host!.removeAttribute('aria-busy');
         this.more.disabled = false;
         if (this.feed) {
           this.batchAutoPaused = this.primaryFailure();
           this.updateProfileLoading();
           this.updateActivityEmptyState();
-        } else this.loading.hidden = true;
+        } else this.loading!.hidden = true;
         this.discover.disabled = this.archiveBusy;
         if (this.archiveButton) this.archiveButton.disabled = this.archiveBusy;
         this.ensureActivityArchive();
@@ -145,7 +162,10 @@ export const redditLoadMethods = {
     }
   },
 
-  loadReddit(this: Discovery, { more = false, retry = false, keys = null, force = false }: any = {}) {
+  loadReddit(
+    this: Discovery,
+    { more = false, retry = false, keys = null, force = false }: LoadRedditOptions = {}
+  ): Promise<void> | null | undefined {
     if (this.isOwnList()) return;
     if (this.isSearch() && !this.clientSearchOn()) return;
     if (this.busy) return this.redditRun;
@@ -171,7 +191,7 @@ export const redditLoadMethods = {
     }
     const frontier = this.publicationFloor(),
       blockedOverview = this.blockedOverviewStream(),
-      streams = [
+      streams: SourceStream[] = [
         ...(blockedOverview ? ['overview'] : this.kinds()).flatMap((kind) =>
           this.blockedProfile
             ? [{ kind, key: kind, stream: 'blocked' }]
@@ -197,7 +217,7 @@ export const redditLoadMethods = {
               : Boolean(this.sourceErrors[key])
             : !more ||
               (this.redMore[key] &&
-                (this.context.sort !== 'new' ||
+                (this.context!.sort !== 'new' ||
                   (this.sourceFrontiers.get(key)?.floor ?? Infinity) >= frontier))
         );
     for (const { key } of streams) {
@@ -207,25 +227,25 @@ export const redditLoadMethods = {
     }
     if (streams.length) this.scheduleGate(this.sourceWaitMs);
     return (this.redditRun = this.run(async (current) => {
-      const errors = [];
+      const errors: string[] = [];
       let succeeded = false;
-      const loadStream = async ({ kind, key, stream }) => {
+      const loadStream = async ({ kind, key, stream }: SourceStream): Promise<void> => {
         if (more && !retry && !this.redMore[key]) return;
         const old = more || retry ? this.afterByKind[key] : null;
         this.pages++;
         try {
-          let result;
+          let result: ReadResponse;
           if (this.blockedProfile) {
             const searchType = kind === 'comment' ? 'comments' : 'posts';
             // Hidden activity: what signed-out author search finds that the profile page does not list.
             if (stream === 'blocked-search')
               result = await this.request({
                 action: 'blocked-profile-page',
-                username: this.context.username,
+                username: this.context!.username!,
                 mode: 'search',
                 type: searchType,
                 sort: this.effectiveSort(),
-                range: this.context.range,
+                range: this.context!.range,
                 ...(old ? { cursor: old } : {})
               });
             else if (!this.isSearch() && !this.blockedUseSearch) {
@@ -233,11 +253,11 @@ export const redditLoadMethods = {
               // interleaved stream, never posts and comments merged after the fact.
               result = await this.request({
                 action: 'blocked-profile-page',
-                username: this.context.username,
+                username: this.context!.username!,
                 mode: 'profile',
                 view: kind === 'overview' ? 'overview' : kind === 'comment' ? 'comments' : 'submitted',
                 sort: this.effectiveSort(),
-                range: this.context.range,
+                range: this.context!.range,
                 ...(old ? { after: old } : {})
               });
               if (!current()) return;
@@ -266,23 +286,23 @@ export const redditLoadMethods = {
                 }
                 result = await this.request({
                   action: 'blocked-profile-page',
-                  username: this.context.username,
+                  username: this.context!.username!,
                   mode: 'search',
                   type: searchType,
                   sort: this.effectiveSort(),
-                  range: this.context.range
+                  range: this.context!.range
                 });
               }
             } else {
               result = await this.request({
                 action: 'blocked-profile-page',
-                username: this.context.username,
+                username: this.context!.username!,
                 mode: 'search',
                 type: searchType,
                 sort: this.effectiveSort(),
-                range: this.isSearch() ? 'all' : this.context.range,
+                range: this.isSearch() ? 'all' : this.context!.range,
                 ...(this.isSearch()
-                  ? { query: globalThis.RCSCore.toRedditQuery(this.searchReddit.server) }
+                  ? { query: globalThis.RCSCore!.toRedditQuery(this.searchReddit!.server) }
                   : {}),
                 ...(old ? { cursor: old } : {})
               });
@@ -290,13 +310,13 @@ export const redditLoadMethods = {
           } else {
             result = await this.request({
               action: 'profile',
-              username: this.context.username,
+              username: this.context!.username!,
               sort: this.effectiveSort(),
-              range: this.isSearch() ? 'all' : this.context.range,
+              range: this.isSearch() ? 'all' : this.context!.range,
               kind,
               ...(force ? { refresh: true } : {}),
               ...(this.isSearch()
-                ? { query: globalThis.RCSCore.toRedditQuery(this.searchReddit.server) }
+                ? { query: globalThis.RCSCore!.toRedditQuery(this.searchReddit!.server) }
                 : {}),
               ...(stream ? { stream } : {}),
               ...(old ? { after: old } : {})
@@ -306,11 +326,11 @@ export const redditLoadMethods = {
           if (result?.unsupported && kind === 'post' && !this.blockedProfile)
             this.sourceNotices[key] = 'Posts of an account you blocked can’t be searched in this browser';
           const listed = this.blockedProfile && result?.mode === 'profile';
-          const incoming = new Map(),
-            page = [];
+          const incoming = new Map<string, DiscoveryPost>(),
+            page: DiscoveryPost[] = [];
           for (const raw of result.posts || []) {
             const p = env.M.normalizeItem(raw, { source: 'reddit' });
-            if (!p || p.author.toLowerCase() !== this.context.username.toLowerCase()) continue;
+            if (!p || p.author.toLowerCase() !== this.context!.username!.toLowerCase()) continue;
             page.push(p);
             if (listed) (this.blockedListed ||= new Set()).add(p.fullname);
             const id = itemKey(p),
@@ -336,11 +356,11 @@ export const redditLoadMethods = {
           } else if (
             !more &&
             !retry &&
-            (this.context.sort === 'hot' ||
-              (this.isSearch() && ['hot', 'relevance'].includes(this.effectiveSort()))) &&
+            (this.context!.sort === 'hot' ||
+              (this.isSearch() && ['hot', 'relevance'].includes(this.effectiveSort()!))) &&
             stream !== 'public'
           ) {
-            const belongs = (post?) => (post.kind === 'comment' ? 'comment' : 'post') === kind,
+            const belongs = (post: DiscoveryPost) => (post.kind === 'comment' ? 'comment' : 'post') === kind,
               group = new Map([
                 ...incoming,
                 ...[...this.live].filter(([id, p]) => belongs(p) && !incoming.has(id))
@@ -366,13 +386,13 @@ export const redditLoadMethods = {
           if (!current()) return;
           this.redMore[key] = false;
           this.noteSourcePage(key, [], false);
-          if (stream === 'public' && /\(HTTP 403\)/.test(error.message)) {
+          if (stream === 'public' && /\(HTTP 403\)/.test((error as Error).message)) {
             this.publicBlockedUntil = Date.now() + publicBlockMs;
             this.sourceNotices[key] = publicBlockedNote;
             return;
           }
-          if (this.scheduleSourceRetry(key, error, 'reddit')) return;
-          this.sourceErrors[key] = error.message;
+          if (this.scheduleSourceRetry(key, error as SourceError, 'reddit')) return;
+          this.sourceErrors[key] = (error as Error).message;
           errors.push(
             (stream === 'public'
               ? 'Public comments: '
@@ -380,7 +400,7 @@ export const redditLoadMethods = {
                 ? ''
                 : kind === 'comment'
                   ? 'Comments: '
-                  : 'Posts: ') + error.message
+                  : 'Posts: ') + (error as Error).message
           );
         } finally {
           if (current()) {

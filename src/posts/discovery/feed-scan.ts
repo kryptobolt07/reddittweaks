@@ -4,18 +4,19 @@ import { FEED_TRIGGER, PROFILE_REDDIT_SEARCH_CAPABILITIES, publishedProfileCard 
 import { button, make, pageMain } from './dom-helpers';
 import { glyph } from './icons';
 import { pageRoute, parseProfileSearch, signedOutReads } from './route-identity';
+import type { MountIdentity } from './types';
 
 export const feedScanMethods = {
   // What the mounted profile hangs on. While none of it is replaced, page-level
   // churn needs no reconciliation.
-  mountIdentity(this: Discovery) {
+  mountIdentity(this: Discovery): MountIdentity {
     const main = pageMain(),
       profile = this.context?.kind === 'profile';
     return {
       main,
-      feed: profile ? main?.querySelector('shreddit-feed,[data-rt-archive-feed]') || null : null,
+      feed: profile ? main?.querySelector<HTMLElement>('shreddit-feed,[data-rt-archive-feed]') || null : null,
       dropdown: profile ? this.findDropdown(main) : null,
-      tabs: main?.querySelector('#profile-feed-tabgroup') || null
+      tabs: main?.querySelector<HTMLElement>('#profile-feed-tabgroup') || null
     };
   },
 
@@ -40,15 +41,15 @@ export const feedScanMethods = {
     return tabs ? tabs.isConnected && main.contains(tabs) : !main.querySelector('#profile-feed-tabgroup');
   },
 
-  findDropdown(this: Discovery, main?) {
+  findDropdown(this: Discovery, main?: HTMLElement | null): HTMLElement | null {
     const known = this.activityDropdown;
     if (known?.isConnected && main?.contains(known)) return known;
-    for (const node of main?.querySelectorAll('rpl-dropdown') || [])
+    for (const node of main?.querySelectorAll<HTMLElement>('rpl-dropdown') || [])
       if (!node.closest('shreddit-feed') && node.querySelector(FEED_TRIGGER)) return node;
     return null;
   },
 
-  scan(this: Discovery, { cheap = false }: any = {}) {
+  scan(this: Discovery, { cheap = false }: { cheap?: boolean } = {}) {
     if (this.orphaned()) return;
     this.syncDiscoveryWatch();
     globalThis.RTPageArrival?.note();
@@ -74,7 +75,7 @@ export const feedScanMethods = {
         handoff.activity &&
         this.blockedProfile &&
         context?.kind === 'profile' &&
-        context.username.toLowerCase() === this.context.username.toLowerCase() &&
+        context.username.toLowerCase() === this.context!.username!.toLowerCase() &&
         context.key !== handoff.sourceKey
       )
         handoff.key = context.key;
@@ -105,7 +106,7 @@ export const feedScanMethods = {
     // Its filters are ours, though (docs/feed-controls-ux-plan.md §18): judged on Reddit's cards, read from nowhere.
     if (context?.view === 'list-tab') {
       if (this.context) this.leaveProfile({ always: !this.context.section });
-      const feed = pageMain()?.querySelector('shreddit-feed:not([data-rt-ui])') || null;
+      const feed = pageMain()?.querySelector<HTMLElement>('shreddit-feed:not([data-rt-ui])') || null;
       this.listTab = {
         feed,
         path: location.pathname + location.search,
@@ -166,15 +167,15 @@ export const feedScanMethods = {
       this.archiveShell?.isConnected &&
       this.archiveNotice?.isConnected &&
       context.kind === 'profile' &&
-      this.context.username.toLowerCase() === context.username.toLowerCase() &&
-      this.context.key !== context.key &&
-      (this.context.view !== context.view || context.view === 'search');
+      this.context!.username!.toLowerCase() === context.username.toLowerCase() &&
+      this.context!.key !== context.key &&
+      (this.context!.view !== context.view || context.view === 'search');
     const aboutOpen = blockedTabChange
-      ? this.archiveMain.querySelector('[data-rt-ui="mobile-about"]')?.open
+      ? this.archiveMain!.querySelector<HTMLDetailsElement>('[data-rt-ui="mobile-about"]')?.open
       : undefined;
     if (blockedTabChange) {
       this.rememberProfileHandoff(context, { blocked: true });
-      this.archiveShell.remove();
+      this.archiveShell!.remove();
     }
     if (
       !this.blockedProfile &&
@@ -209,7 +210,7 @@ export const feedScanMethods = {
       if (context.view === 'search') {
         this.suppressSearchPage();
         if (context.list) this.syncOwnListTabs();
-        if ((context as any).section) this.syncRemovedChrome();
+        if (context.section) this.syncRemovedChrome();
       }
       this.syncFiltersFromUrl();
       if (cheap && this.sameMount()) {
@@ -243,7 +244,7 @@ export const feedScanMethods = {
     if (
       this.context?.key !== context.key &&
       context.kind === 'profile' &&
-      (context.view !== 'search' || (context as any).section) &&
+      (context.view !== 'search' || context.section) &&
       !this.archiveOnly &&
       !this.blockedProfile &&
       globalThis.RTPageArrival?.leaving(
@@ -271,25 +272,25 @@ export const feedScanMethods = {
     if (!main && context.kind === 'profile') {
       // Unavailable-account pages omit both main and shreddit-feed. Require an
       // explicit native account marker; generic 404/network pages stay native.
-      const marker = document.querySelector('shreddit-app > div > img[alt="Deleted user"]');
+      const marker = document.querySelector<HTMLImageElement>('shreddit-app > div > img[alt="Deleted user"]');
       const retained = globalThis.RTProfileNoticeGuard?.unavailableNotice?.(),
         banned = document.querySelector('shreddit-app > #shreddit-forbidden:has(svg[icon-name="ban-fill"])');
       if (retained)
         main = this.mountArchiveProfile(context, retained.notice, retained.anchor, retained.state);
-      else if (marker && marker.parentElement.querySelector('h3'))
-        main = this.mountArchiveProfile(context, marker.parentElement);
+      else if (marker && marker.parentElement!.querySelector('h3'))
+        main = this.mountArchiveProfile(context, marker.parentElement!);
       else if (
         banned &&
         /^This account (?:has been (?:banned|suspended)|is suspended)$/i.test(
-          banned.querySelector('#shreddit-forbidden-title')?.textContent.trim()
+          banned.querySelector('#shreddit-forbidden-title')?.textContent!.trim()!
         )
       )
-        main = this.mountArchiveProfile(context, banned, banned, 'banned');
+        main = this.mountArchiveProfile(context, banned as HTMLElement, banned as HTMLElement, 'banned');
       else if (this.settings.postDiscovery && this.settings.blockedProfiles !== false) {
         const guard = globalThis.RTProfileNoticeGuard;
         const notFound = guard
           ? guard.notFoundNotice()
-          : document.querySelector(
+          : document.querySelector<HTMLElement>(
               'shreddit-app[user-logged-in="true"] > #shreddit-forbidden:has(#shreddit-forbidden-not_found):has(svg[icon-name="meme-fill"]):not(:has(svg[icon-name="ban-fill"],img[alt="Deleted user"]))'
             );
         if (notFound) {
@@ -312,21 +313,22 @@ export const feedScanMethods = {
                 ([feed, state]) =>
                   state.blockedProfile &&
                   state.archiveNotice === notFound &&
-                  state.archiveShell.contains(feed) &&
-                  state.context.key === context.key &&
+                  state.archiveShell!.contains(feed) &&
+                  state.context!.key === context.key &&
                   state.rtSearch === location.search
               );
             if (parked) {
               const [feed, state] = parked;
               if (aboutOpen !== undefined)
-                state.archiveMain.querySelector('[data-rt-ui="mobile-about"]').open = aboutOpen;
+                state.archiveMain!.querySelector<HTMLDetailsElement>('[data-rt-ui="mobile-about"]')!.open =
+                  aboutOpen;
               // A view returned to with its activity is already loaded: the first-load halo must not reappear
               // above it (it moved every card down by its own height under the restored scroll position).
               const loaded = Boolean(
                 feed.querySelector(publishedProfileCard) || state.archiveEmpty?.hidden === false
               );
               if (loaded) guard?.completeBlockedProfile(userKey);
-              notFound.before(state.archiveShell);
+              notFound.before(state.archiveShell!);
               notFound.setAttribute('data-rt-archive-notice', 'true');
               if (loaded) this.clearProfileHandoff();
               else this.showProfileHandoff(state.archiveMain);
@@ -340,7 +342,7 @@ export const feedScanMethods = {
             }
             main = this.mountArchiveProfile(context, notFound, notFound, 'blocked', cached.profile);
             if (aboutOpen !== undefined)
-              (main as any).querySelector('[data-rt-ui="mobile-about"]').open = aboutOpen;
+              main!.querySelector<HTMLDetailsElement>('[data-rt-ui="mobile-about"]')!.open = aboutOpen;
           } else if (cached.reason === 'unsupported') {
             if (cached.archived && this.settings.archiveDiscovery)
               main = this.mountArchiveProfile(context, notFound, notFound, 'unverified');
@@ -358,13 +360,15 @@ export const feedScanMethods = {
       this.scan();
       return;
     }
-    let target = (context as any).section
-      ? this.mountRemovedFeed(main)
-      : context.view === 'search'
-        ? this.mountSearchFeed(main)
-        : context.kind === 'profile'
-          ? main.querySelector('shreddit-feed:not([data-rt-ui="removed-feed"]),[data-rt-archive-feed]')
-          : main.querySelector('shreddit-post');
+    let target = (
+      context.section
+        ? this.mountRemovedFeed(main)
+        : context.view === 'search'
+          ? this.mountSearchFeed(main)
+          : context.kind === 'profile'
+            ? main.querySelector('shreddit-feed:not([data-rt-ui="removed-feed"]),[data-rt-archive-feed]')
+            : main.querySelector('shreddit-post')
+    ) as HTMLElement | null;
     if (!target) return;
     if (this.profileReturnKey === context.key && target.matches('shreddit-feed')) {
       this.profileReturnKey = null;
@@ -389,7 +393,7 @@ export const feedScanMethods = {
     this.searchParsed = context.view === 'search' ? parseProfileSearch(context) : null;
     this.searchParkAt = this.searchParkKey(context);
     this.searchReddit = this.searchParsed
-      ? globalThis.RCSCore.splitQuery(this.searchParsed, PROFILE_REDDIT_SEARCH_CAPABILITIES)
+      ? globalThis.RCSCore!.splitQuery(this.searchParsed, PROFILE_REDDIT_SEARCH_CAPABILITIES)
       : null;
     this.searchArchiveLocal = false;
     if (context.view === 'search') this.suppressSearchPage();
@@ -405,7 +409,7 @@ export const feedScanMethods = {
     host.dataset.rtUi = 'posts';
     host.setAttribute(
       'aria-label',
-      (context as any).section
+      context.section
         ? context.list === 'history'
           ? 'Viewed posts'
           : 'Removed posts and comments'
@@ -417,7 +421,7 @@ export const feedScanMethods = {
     );
     host.dataset.rtContext = context.kind;
     const toolbar = (this.toolbar = make('div', 'rt-posts-toolbar'));
-    if ((context as any).section) toolbar.style.minHeight = '0';
+    if (context.section) toolbar.style.minHeight = '0';
     const noun =
       context.view === 'comments' ? 'comments' : context.view === 'overview' ? 'activity' : 'posts';
     this.discover = button(
@@ -480,7 +484,7 @@ export const feedScanMethods = {
     this.notice.hidden = true;
     toolbar.append(this.status, this.notice);
     host.append(toolbar, this.loading, this.results, this.more);
-    if (context.kind === 'profile' && !(context as any).section) {
+    if (context.kind === 'profile' && !context.section) {
       this.rtChips = make('div', 'rt-filter-chips');
       this.rtChips.dataset.rtUi = 'filter-chips';
       this.rtChips.hidden = true;
@@ -497,12 +501,12 @@ export const feedScanMethods = {
     if (context.kind === 'profile') {
       this.loading.dataset.rtUi = 'profile-loading';
       this.loading.slot = 'load-after';
-      this.feed.append(this.loading);
+      this.feed!.append(this.loading);
       this.observeBatchTail();
     }
     if ((this.archiveOnly || this.blockedProfile) && this.autoDiscover) this.loadNavigation();
     // The Removed section already records the native empty notice in searchHidden before hiding it.
-    this.emptyFeed = (context as any).section ? null : main.querySelector('#empty-feed-content');
+    this.emptyFeed = context.section ? null : main.querySelector<HTMLElement>('#empty-feed-content');
     this.emptyWasHidden = this.emptyFeed?.hidden;
     const restored = context.kind === 'profile' && this.carryOver(carry);
     if (restored) this.render({ reuseCards: true });

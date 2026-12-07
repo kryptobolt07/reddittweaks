@@ -660,10 +660,7 @@ declare var RTPostModel: RTPostModel;
 declare var RTPublicBrowser: any;
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
-declare var RTFeedFilters: {
-  inferType?(item: any): any;
-  svgIcon?(name: string, size?: number): SVGElement | null;
-} | undefined;
+declare var RTFeedFilters: RTFeedFiltersApi | undefined; // interface in types/discovery-globals.d.ts
 
 // --- Minimal Node Builtin Ambient Declarations (for scripts/*.mjs) ---
 

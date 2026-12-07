@@ -1,12 +1,14 @@
 /* Route ownership and stable cache keys for profile discovery. */
 
+import type { DiscoveryRoute, ProfileRoute } from './discovery/types';
+
 const ownLists = ['saved', 'history', 'hidden', 'upvoted', 'downvoted', 'removed'];
 export const searchSorts = ['relevance', 'new', 'old', 'top', 'comments', 'hot'];
 
-function historySectionRoute(username: string, search: string, ownName: string) {
+function historySectionRoute(username: string, search: string, ownName: string): ProfileRoute | null {
   if (username.toLowerCase() !== ownName.toLowerCase()) return null;
-  const layout = ['cardView', 'compactView'].includes(new URLSearchParams(search).get('feedViewType'))
-    ? new URLSearchParams(search).get('feedViewType')
+  const layout = ['cardView', 'compactView'].includes(new URLSearchParams(search).get('feedViewType')!)
+    ? new URLSearchParams(search).get('feedViewType')!
     : '';
   return {
     kind: 'profile',
@@ -21,11 +23,11 @@ function historySectionRoute(username: string, search: string, ownName: string) 
     key: JSON.stringify(['history-section', ownName.toLowerCase(), layout])
   };
 }
-function removedSectionRoute(username: string, search: string, ownName: string) {
+function removedSectionRoute(username: string, search: string, ownName: string): ProfileRoute | null {
   if (username.toLowerCase() !== ownName.toLowerCase()) return null;
   const params = new URLSearchParams(search),
-    layout = ['cardView', 'compactView'].includes(params.get('feedViewType'))
-      ? params.get('feedViewType')
+    layout = ['cardView', 'compactView'].includes(params.get('feedViewType')!)
+      ? params.get('feedViewType')!
       : '';
   return {
     kind: 'profile',
@@ -45,29 +47,29 @@ export function discoveryRoute(
   search: string,
   ownName: string,
   { viewedHistoryOn = false, visualActive = false } = {}
-) {
+): DiscoveryRoute | null {
   const scoped = path.match(/^\/user\/([\w-]{1,20})\/search\/?$/i);
   if (scoped) {
     const params = new URLSearchParams(search);
     if (params.get('rt_visual') === '1' && visualActive) return null;
     const q = (params.get('q') || '').trim(),
-      type = ['posts', 'comments', 'media'].includes(params.get('type')) ? params.get('type') : 'posts';
+      type = ['posts', 'comments', 'media'].includes(params.get('type')!) ? params.get('type')! : 'posts';
     const list = params.get('rt_list');
     if (
       params.has('rt_list') &&
-      (!ownLists.includes(list) || scoped[1].toLowerCase() !== ownName.toLowerCase())
+      (!ownLists.includes(list!) || scoped[1].toLowerCase() !== ownName.toLowerCase())
     )
       return null;
     if (q.length > 300 || /[\u0000-\u001f]/.test(q)) return null;
-    const layout = ['cardView', 'compactView'].includes(params.get('feedViewType'))
-      ? params.get('feedViewType')
+    const layout = ['cardView', 'compactView'].includes(params.get('feedViewType')!)
+      ? params.get('feedViewType')!
       : '';
-    const sort = searchSorts.includes(params.get('sort')) ? params.get('sort') : q ? 'relevance' : 'new',
-      range = ['hour', 'day', 'week', 'month', 'year', 'all'].includes(params.get('t'))
-        ? params.get('t')
+    const sort = searchSorts.includes(params.get('sort')!) ? params.get('sort')! : q ? 'relevance' : 'new',
+      range = ['hour', 'day', 'week', 'month', 'year', 'all'].includes(params.get('t')!)
+        ? params.get('t')!
         : 'all';
     if (list) {
-      const listSort = ['new', 'old'].includes(params.get('sort')) ? params.get('sort') : 'list',
+      const listSort = ['new', 'old'].includes(params.get('sort')!) ? params.get('sort')! : 'list',
         listType = type;
       return {
         kind: 'profile',
@@ -112,13 +114,13 @@ export function discoveryRoute(
   if (profile) {
     const view = profile[2] === 'submitted' ? 'posts' : profile[2] === 'comments' ? 'comments' : 'overview',
       params = new URLSearchParams(search);
-    const sort = ['new', 'hot', 'top'].includes(params.get('sort')) ? params.get('sort') : 'new',
+    const sort = ['new', 'hot', 'top'].includes(params.get('sort')!) ? params.get('sort')! : 'new',
       range =
-        sort === 'top' && ['hour', 'day', 'week', 'month', 'year', 'all'].includes(params.get('t'))
-          ? params.get('t')
+        sort === 'top' && ['hour', 'day', 'week', 'month', 'year', 'all'].includes(params.get('t')!)
+          ? params.get('t')!
           : 'all',
-      layout = ['cardView', 'compactView'].includes(params.get('feedViewType'))
-        ? params.get('feedViewType')
+      layout = ['cardView', 'compactView'].includes(params.get('feedViewType')!)
+        ? params.get('feedViewType')!
         : '';
     if (params.get('rt_view') === 'removed') return removedSectionRoute(profile[1], search, ownName);
     return {

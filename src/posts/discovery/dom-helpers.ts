@@ -1,27 +1,30 @@
 import { env } from './env';
 import { commentFades } from './constants';
 import { glyph } from './icons';
+import type { DiscoveryPost, Make, NativeBatch } from './types';
 
 // Reddit's current deletion notices, plus the legacy bracket placeholders.
-export const deletionNotice = (text?) => Boolean(env.M.noticeStatus(text));
+export const deletionNotice = (text?: string | null) => Boolean(env.M.noticeStatus(text));
 
-export const itemKey = (post?) => (post.kind === 'comment' ? post.fullname : post.id);
+export const itemKey = (post: DiscoveryPost) => (post.kind === 'comment' ? post.fullname : post.id);
+
+type El = HTMLElement;
 
 // HTMLCollection iteration is slow in jsdom and allocates in browsers; walk siblings.
-export function elementChildren(element?) {
-  const out = [];
-  for (let node = element?.firstElementChild; node; node = node.nextElementSibling) out.push(node);
+export function elementChildren(element?: Element | null) {
+  const out: El[] = [];
+  for (let node = element?.firstElementChild; node; node = node.nextElementSibling) out.push(node as El);
   return out;
 }
 
-export const make = (tag?, cls?, text?) => {
+export const make: Make = (tag: string, cls?: string, text?: string) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
   if (text) el.textContent = text;
   return el;
 };
 
-export function button(text?, run?, icon?) {
+export function button(text: string, run: (event: MouseEvent) => void, icon?: string) {
   const b = make('button', '', text);
   b.type = 'button';
   if (icon) b.prepend(glyph(icon));
@@ -30,7 +33,7 @@ export function button(text?, run?, icon?) {
 }
 
 // Reddit's compact counts: 999, 1.2K, 12K, 1.2M.
-export function compactCount(value?) {
+export function compactCount(value?: number | string | null) {
   const n = Number(value) || 0,
     abs = Math.abs(n);
   if (abs < 1000) return String(n);
@@ -67,15 +70,15 @@ export function navSkeleton() {
   return box;
 }
 
-export function clipFade(content?, fade?) {
+export function clipFade(content: HTMLElement, fade: HTMLElement) {
   fade.hidden = content.scrollHeight <= content.clientHeight + 1;
   if (typeof ResizeObserver === 'function') {
     env.commentFadeObserver ||= new ResizeObserver((entries) => {
-      const changes = [];
+      const changes: [HTMLElement, boolean][] = [];
       for (const { target } of entries) {
         const element = commentFades.get(target);
         if (!target.isConnected || !element?.isConnected) {
-          env.commentFadeObserver.unobserve(target);
+          env.commentFadeObserver!.unobserve(target);
           continue;
         }
         changes.push([element, target.scrollHeight <= target.clientHeight + 1]);
@@ -83,12 +86,12 @@ export function clipFade(content?, fade?) {
       for (const [element, hide] of changes) if (element.hidden !== hide) element.hidden = hide;
     });
     commentFades.set(content, fade);
-    env.commentFadeObserver.observe(content);
+    env.commentFadeObserver!.observe(content);
   }
   return fade;
 }
 
-export function sensitive(content?, label?, { media = true } = {}) {
+export function sensitive(content: HTMLElement, label?: string, { media = true } = {}) {
   const box = make('div', 'relative overflow-hidden rt-sensitive' + (media ? ' rt-sensitive-media' : ''));
   content.classList.add('rt-sensitive-content');
   box.append(content);
@@ -113,7 +116,7 @@ export function sensitive(content?, label?, { media = true } = {}) {
 
 // Reddit resets the scroll when its own cards open a post; a plain link navigation keeps the feed's offset.
 // After our cards navigate in the same tab, start the new page at the top unless the reader scrolls first.
-export function startNavigatedPageAtTop(url?) {
+export function startNavigatedPageAtTop(url: URL) {
   const from = location.href,
     started = performance.now(),
     events = ['wheel', 'touchmove', 'keydown', 'mousedown'];
@@ -150,7 +153,7 @@ export function startNavigatedPageAtTop(url?) {
 }
 
 // Reddit's router reloads the page on a replaceState to the unchanged address, so only write real changes.
-export function replaceUrl(url?) {
+export function replaceUrl(url: URL) {
   const next = url.pathname + url.search + url.hash;
   if (next === location.pathname + location.search + location.hash) return false;
   try {
@@ -161,13 +164,13 @@ export function replaceUrl(url?) {
   }
 }
 
-export function link(text?, url?, cls?) {
+export function link(text: string, url: string, cls?: string) {
   const a = make('a', cls, text);
   a.href = url;
   a.rel = 'noopener noreferrer';
   return a;
 }
 
-export const nativeBatchState = () => ({ active: 0, queue: [], requests: new Map() });
+export const nativeBatchState = (): NativeBatch => ({ active: 0, queue: [], requests: new Map() });
 
-export const pageMain = () => document.querySelector('main:not([data-rt-profile-handoff] main)');
+export const pageMain = () => document.querySelector<HTMLElement>('main:not([data-rt-profile-handoff] main)');

@@ -1,12 +1,21 @@
 import type { Discovery } from './controller';
+import type { NativeIdentity } from '../native-removal';
+import type { ProfileRoute, DiscoveryPost } from './types';
+import type { PublicProof } from './removal-types';
 
 export const removedClassifyMethods = {
-  async classifyRemoved(this: Discovery, items?, context?, source = 'overview', { pool = false }: any = {}) {
+  async classifyRemoved(
+    this: Discovery,
+    items: DiscoveryPost[],
+    context: ProfileRoute,
+    source = 'overview',
+    { pool = false }: { pool?: boolean } = {}
+  ) {
     const R = globalThis.RTRemovalModel,
       state = this.listState;
     if (!R || !state) return;
     state.removalNotes ||= new Set();
-    const author = (post?) => {
+    const author = (post: DiscoveryPost) => {
       const m = post.moderation || {};
       return {
         kind: post.kind === 'comment' ? 'comment' : 'post',
@@ -24,7 +33,7 @@ export const removedClassifyMethods = {
         nativeRemoved: m.nativeRemoved === true
       };
     };
-    const publicProofs = new Map(),
+    const publicProofs = new Map<string, PublicProof>(),
       me = globalThis.RTNativeRemoval?.identity(document),
       generation = this.generation,
       current = () => this.listState === state && this.context === context && this.generation === generation;
@@ -36,8 +45,8 @@ export const removedClassifyMethods = {
       try {
         const r = await this.removalCache({
           action: 'proofs-load',
-          owner: me.owner,
-          username: me.username
+          owner: me!.owner,
+          username: me!.username
         });
         for (const [fullname, proof] of Object.entries(r?.proofs || {})) state.cache.set(fullname, proof);
       } catch {}
@@ -57,20 +66,20 @@ export const removedClassifyMethods = {
       }
     // Spec §18: compare with your profile as a signed-out visitor sees it (bulk, page by page). Only items the visitor
     // didn't see get a direct signed-out check, paced.
-    const allowed = (post?) =>
-      !['private', 'employees_only', 'gold_restricted'].includes(post.moderation?.subredditType) &&
+    const allowed = (post: DiscoveryPost) =>
+      !['private', 'employees_only', 'gold_restricted'].includes(post.moderation?.subredditType!) &&
       !post.moderation?.quarantined &&
       !/^\[deleted\]$/i.test((post.moderation?.authorBody ?? post.body ?? '').trim()) &&
-      !['deleted', 'author'].includes(post.moderation?.category);
+      !['deleted', 'author'].includes(post.moderation?.category!);
     const uncached = items.filter((post) => !publicProofs.has(post.fullname) && allowed(post));
     const visitor =
-      state.publicChecks && uncached.length ? await this.visitorPages(uncached, me, source) : null;
+      state.publicChecks && uncached.length ? await this.visitorPages(uncached, me!, source) : null;
     if (state.publicChecks && !current()) return;
     state.directChecks ||= 0;
     state.hiddenChecks ||= 0;
     // Communities a visitor never sees on your profile are hidden by your profile settings (Reddit's profile
     // curation), not removed: their items get a smaller budget of their own, after the real differences.
-    const shownSub = (post?) =>
+    const shownSub = (post: DiscoveryPost) =>
       !visitor ||
       visitor.failed ||
       !visitor.subs.size ||
@@ -90,7 +99,7 @@ export const removedClassifyMethods = {
     if (me && me.username.toLowerCase() === context.username.toLowerCase())
       for (const post of ordered) {
         if (!current()) return;
-        if (globalThis.RTNativeRemoval.identity(document)?.owner !== me.owner)
+        if (globalThis.RTNativeRemoval!.identity(document)?.owner !== me.owner)
           throw Error('The signed-in account changed.');
         const hidden = !shownSub(post);
         if (hidden)
@@ -135,8 +144,8 @@ export const removedClassifyMethods = {
         } catch (error) {
           if (!current()) return;
           if (
-            globalThis.RTNativeRemoval.identity(document)?.owner !== me.owner ||
-            /account changed/i.test(error.message)
+            globalThis.RTNativeRemoval!.identity(document)?.owner !== me.owner ||
+            /account changed/i.test((error as Error).message)
           )
             throw Error('The signed-in account changed.');
           publicProofs.set(post.fullname, { status: 'unknown', verified: false });
@@ -161,16 +170,20 @@ export const removedClassifyMethods = {
           !['visible', 'deleted', 'removed-mod', 'removed-auto', 'removed-admin', 'removed-filter'].includes(
             verdict.state
           ) &&
-          !['private', 'employees_only', 'gold_restricted'].includes(post.moderation?.subredditType) &&
+          !['private', 'employees_only', 'gold_restricted'].includes(post.moderation?.subredditType!) &&
           !post.moderation?.quarantined
         );
       }),
-      archives = new Map();
+      archives = new Map<string, DiscoveryPost>();
     let archiveStatus = this.settings.archiveDiscovery ? 'ok' : 'off';
     // Items needing archive evidence are looked up together. During a profile walk (pool) the lookups of several pages
     // share one Arctic Shift request (spec §31) and their verdicts follow when it answers; everything else is
     // classified now, exactly as before.
-    const classify = (posts?, archives?, statusOf?) => {
+    const classify = (
+      posts: DiscoveryPost[],
+      archives: Map<string, DiscoveryPost>,
+      statusOf: (post: DiscoveryPost) => string
+    ) => {
       for (const post of posts) {
         const archived = archives.get(post.fullname),
           archive = archived
@@ -216,7 +229,7 @@ export const removedClassifyMethods = {
             lookup.filter(
               (post) =>
                 publicProofs.get(post.fullname)?.verified &&
-                publicProofs.get(post.fullname).source !== 'cache'
+                publicProofs.get(post.fullname)!.source !== 'cache'
             ),
             me
           );
@@ -243,7 +256,7 @@ export const removedClassifyMethods = {
       for (const [fullname, proof] of publicProofs)
         if (fresh.has(fullname))
           state.cache?.set(fullname, {
-            status: proof.status,
+            status: proof.status!,
             checkedAt: Number(proof.checkedAt) || Date.now()
           });
       this.recordWalk(
@@ -253,7 +266,7 @@ export const removedClassifyMethods = {
     }
   },
 
-  recordWalk(this: Discovery, posts?, me?) {
+  recordWalk(this: Discovery, posts: DiscoveryPost[], me: NativeIdentity) {
     const t = Date.now(),
       records = posts
         .filter((post) => post.removal && post.removal.state !== 'unknown')
@@ -263,10 +276,10 @@ export const removedClassifyMethods = {
           sub: post.subreddit || '',
           created: Number(post.created) || 0,
           permalink: post.permalink,
-          state: post.removal.state,
-          confidence: post.removal.confidence,
-          why: post.removal.why || '',
-          flags: (post.removal.flags || []).filter((flag) => !['deleted-later', 'gone'].includes(flag)),
+          state: post.removal!.state,
+          confidence: post.removal!.confidence,
+          why: post.removal!.why || '',
+          flags: (post.removal!.flags || []).filter((flag) => !['deleted-later', 'gone'].includes(flag)),
           checkedAt: t,
           proof: 'walk'
         }));

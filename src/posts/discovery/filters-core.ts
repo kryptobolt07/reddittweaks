@@ -2,13 +2,14 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { FEED_TRIGGER, mediaTypes, searchProofs } from './constants';
 import { itemKey, replaceUrl } from './dom-helpers';
+import type { DiscoveryPost, FeedFilterState } from './types';
 
 export const filtersCoreMethods = {
   // Feed filters: date, post type, subreddit and the archive-backed Old sort. State lives in
   // rt_* URL params; context.key ignores them, so changing a filter never resets discovery.
   rtActive(this: Discovery) {
     const f = globalThis.RTFeedFilters;
-    return Boolean(f && this.rtFilters && (f as any).isActive(this.rtFilters));
+    return Boolean(f && this.rtFilters && f.isActive(this.rtFilters));
   },
 
   archiveQueryOn(this: Discovery) {
@@ -22,8 +23,9 @@ export const filtersCoreMethods = {
 
   oldSort(this: Discovery) {
     return (
-      (this.isSearch() ? this.effectiveSort() === 'old' : this.rtActive() && this.rtFilters.sort === 'old') &&
-      this.archiveQueryOn()
+      (this.isSearch()
+        ? this.effectiveSort() === 'old'
+        : this.rtActive() && this.rtFilters!.sort === 'old') && this.archiveQueryOn()
     );
   },
 
@@ -39,41 +41,41 @@ export const filtersCoreMethods = {
 
   rtPredicate(this: Discovery) {
     const f = globalThis.RTFeedFilters,
-      sig = JSON.stringify((f as any).serialize(this.rtFilters)) + ':' + Math.floor(Date.now() / 60000);
-    if (this.rtPred?.sig !== sig) this.rtPred = { sig, fn: (f as any).predicate(this.rtFilters) };
-    return this.rtPred.fn;
+      sig = JSON.stringify(f!.serialize(this.rtFilters!)) + ':' + Math.floor(Date.now() / 60000);
+    if (this.rtPred?.sig !== sig) this.rtPred = { sig, fn: f!.predicate(this.rtFilters!) };
+    return this.rtPred!.fn;
   },
 
-  filterItem(this: Discovery, post?, proof = null) {
+  filterItem(this: Discovery, post: DiscoveryPost, proof: RTSearchNativeFacts | null = null) {
     const f = globalThis.RTFeedFilters,
       key = itemKey(post),
       source = [this.archived.get(key), this.live.get(key)].find((item) => item?.postType) || post;
     const type =
-      post.kind === 'comment' ? '' : (post.source === 'reddit' && proof?.type) || f.inferType(source);
+      post.kind === 'comment' ? '' : (post.source === 'reddit' && proof?.type) || f!.inferType(source);
     return { created: post.created, kind: post.kind, subreddit: post.subreddit, postType: type };
   },
 
-  filterMatch(this: Discovery, post?, { hydrate = false }: any = {}) {
+  filterMatch(this: Discovery, post: DiscoveryPost, { hydrate = false }: { hydrate?: boolean } = {}) {
     if (this.isOwnList()) return this.ownListMatch(post);
     if (this.isSearch()) {
       const node = this.nodes.get(itemKey(post)),
-        savedProof = searchProofs.get(node),
+        savedProof = searchProofs.get(node!),
         native = savedProof ? null : node?.querySelector('shreddit-post,shreddit-profile-comment');
       const proof = savedProof || (native && env.M.searchNativeFacts(native));
       const f = globalThis.RTFeedFilters,
         pendingType = hydrate && post.source === 'reddit' && (!proof || proof.comment),
         state = {
           ...this.rtFilters,
-          types: this.searchKind() === 'comment' || pendingType ? [] : this.rtFilters.types
+          types: this.searchKind() === 'comment' || pendingType ? [] : this.rtFilters!.types
         };
       const item = this.filterItem(post, proof);
-      if (!(f as any).predicate(state)(item)) return false;
-      if (this.context.type === 'media' && !pendingType && !mediaTypes.includes(item.postType)) return false;
+      if (!f!.predicate(state as FeedFilterState)(item)) return false;
+      if (this.context!.type === 'media' && !pendingType && !mediaTypes.includes(item.postType)) return false;
       // Native cards can prove a type that search metadata did not carry.
       if (
         !pendingType &&
-        (post.source !== 'reddit' || this.searchReddit.residual) &&
-        !globalThis.RCSCore.matchRecord(this.searchParsed, env.M.searchRecord(post, proof))
+        (post.source !== 'reddit' || this.searchReddit!.residual) &&
+        !globalThis.RCSCore!.matchRecord(this.searchParsed, env.M.searchRecord(post, proof))
       )
         return false;
       return true;
@@ -81,7 +83,7 @@ export const filtersCoreMethods = {
     return !this.rtActive() || this.rtPredicate()(this.filterItem(post));
   },
 
-  nativeItem(this: Discovery, native?, entry?) {
+  nativeItem(this: Discovery, native: HTMLElement | null | undefined, entry: { timestamp: number }) {
     const kind = native?.matches?.('shreddit-profile-comment') ? 'comment' : 'post',
       href = native?.querySelector?.('a[href^="/r/"]')?.getAttribute('href') || '';
     return {
@@ -106,8 +108,8 @@ export const filtersCoreMethods = {
     if (!f || this.context?.kind !== 'profile' || this.rtSearch === location.search) return;
     this.rtSearch = location.search;
     const next = this.readFilters();
-    if (!(f as any).equal(next, this.rtFilters || (f as any).empty()))
-      this.setFilters(next, { write: false });
+    if (!f.equal(next, this.rtFilters || f.empty()))
+      this.setFilters(next as FeedFilterState, { write: false });
   },
 
   feedStart(this: Discovery) {
@@ -121,9 +123,9 @@ export const filtersCoreMethods = {
     return box && (box.width || box.height) ? button : this.feed;
   },
 
-  withFilterViewport(this: Discovery, change?) {
+  withFilterViewport(this: Discovery, change: () => void) {
     if (this.changingFeedFilter) return change();
-    const keepStart = (globalThis as any).RTFeedFilters?.keepFeedStart;
+    const keepStart = globalThis.RTFeedFilters?.keepFeedStart;
     // Apply the new list immediately and let the toolbar own scroll placement for this update.
     this.changingFeedFilter = true;
     try {
@@ -135,15 +137,15 @@ export const filtersCoreMethods = {
 
   updateFilterBatch(this: Discovery) {
     this.activeProfileBatch = null;
-    this.nativeBatch.queue = this.nativeBatch.queue.filter((node) => {
-      const post = this.postMetadata.get(node.dataset.key);
+    this.nativeBatch.queue = this.nativeBatch.queue.filter((node: HTMLElement) => {
+      const post = this.postMetadata.get(node.dataset.key!);
       if (post && this.eligibleProfilePost(post, node)) return true;
       node.dataset.rtNativeState = 'idle';
       return false;
     });
   },
 
-  setActivityFilter(this: Discovery, value?, close?) {
+  setActivityFilter(this: Discovery, value: string, close: () => void) {
     if (this.activityFilter === value) {
       close();
       return;
@@ -156,7 +158,7 @@ export const filtersCoreMethods = {
         this.verifyQueue.length = 0;
         this.verifyQueued.clear();
         this.verifyRetry = [];
-        this.clearSourceRetries((key) => key === 'verify');
+        this.clearSourceRetries((key: string) => key === 'verify');
       }
       this.syncActivityPresentation();
       this.ensureActivityMenu();
@@ -168,26 +170,26 @@ export const filtersCoreMethods = {
     });
   },
 
-  setFilters(this: Discovery, next?, { write = true }: any = {}) {
+  setFilters(this: Discovery, next: FeedFilterState, { write = true }: { write?: boolean } = {}) {
     const f = globalThis.RTFeedFilters;
     if (!f || this.context?.kind !== 'profile') return;
-    next = (f as any).clone(next);
-    next.subreddits = next.subreddits.slice(0, (f as any).maxSubreddits);
+    next = f.clone(next);
+    next.subreddits = next.subreddits.slice(0, f.maxSubreddits);
     if (this.context.section) next.sort = null;
-    const prev = this.rtFilters || (f as any).empty();
-    if ((f as any).equal(prev, next)) return;
+    const prev = this.rtFilters || f.empty();
+    if (f.equal(prev, next)) return;
     // A section only chooses among what it has read (its walk has no date window); Removed's search reads its window again.
     if (this.context.section) {
       this.withFilterViewport(() => {
         this.rtFilters = next;
         this.rtPred = null;
-        if (write) (f as any).write(next);
+        if (write) f.write(next);
         this.rtSearch = location.search;
         const state = this.listState;
-        if (state?.localPage && this.context.list === 'removed')
-          this.loadRemovedPage(state, this.context, { replace: true });
-        else if (state?.localPage && this.context.list === 'history')
-          this.loadViewedPage(state, this.context, { replace: true });
+        if (state?.localPage && this.context!.list === 'removed')
+          this.loadRemovedPage(state, this.context!, { replace: true });
+        else if (state?.localPage && this.context!.list === 'history')
+          this.loadViewedPage(state, this.context!, { replace: true });
         else this.renderOwnList();
         this.renderFilterChips();
         this.syncFilterMenu();
@@ -202,7 +204,7 @@ export const filtersCoreMethods = {
       if (write) {
         const url = new URL(location.href);
         for (const name of ['rt_date', 'rt_type', 'rt_sub', 'rt_sort']) url.searchParams.delete(name);
-        for (const [name, value] of Object.entries((f as any).serialize(next)))
+        for (const [name, value] of Object.entries(f.serialize(next)))
           url.searchParams.set(name, value as string);
         replaceUrl(url);
       }
@@ -234,7 +236,7 @@ export const filtersCoreMethods = {
     // Cards released while filtering are gone from the page; only Reddit can bring them back.
     if (this.releasedNative) {
       this.releasedNative = 0;
-      (f as any).write(next);
+      f.write(next);
       this.reloadPage();
       return;
     }
@@ -242,14 +244,14 @@ export const filtersCoreMethods = {
       this.rtFilters = next;
       this.rtPred = null;
       if (write) {
-        (f as any).write(next);
+        f.write(next);
       }
       this.rtSearch = location.search;
       this.applyFilters(prev);
     });
   },
 
-  applyFilters(this: Discovery, prev?) {
+  applyFilters(this: Discovery, prev: FeedFilterState) {
     this.renderFilterChips();
     if (this.rtAgg && this.rtAgg.key !== this.aggKey()) this.rtAgg = null;
     this.syncFilterMenu();
@@ -270,17 +272,17 @@ export const filtersCoreMethods = {
       if (
         this.archiveOnly ||
         this.freeMerge() ||
-        this.context.sort === 'new' ||
+        this.context!.sort === 'new' ||
         this.activityFilter === 'deleted'
       ) {
         const go = () => {
           if (generation === this.generation) this.loadArchive();
         };
-        if (this.archiveBusy) this.archiveRun.then(go, go);
+        if (this.archiveBusy) this.archiveRun!.then(go, go);
         else go();
       }
     }
-    if (prev.sort === 'old' && !this.rtFilters.sort && !this.loaded && !this.busy && !this.archiveOnly)
+    if (prev.sort === 'old' && !this.rtFilters!.sort && !this.loaded && !this.busy && !this.archiveOnly)
       this.loadReddit();
     this.updateFilterBatch();
     this.render({ reuseCards: true });

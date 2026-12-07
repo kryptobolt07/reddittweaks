@@ -2,13 +2,14 @@ import type { Discovery } from './controller';
 import { env } from './env';
 import { cardSelector } from './constants';
 import { elementChildren, itemKey } from './dom-helpers';
+import type { NativeEntry } from './types';
 
 export const nativeOrderMethods = {
   // Reddit's shell around its cards: the feed's children and those of its
   // faceplate-batch wrappers. Never descends into cards or our own elements;
   // pagers and loaders (the only shell nodes with content) are searched inside.
   shellNodes(this: Discovery) {
-    const out = [];
+    const out: HTMLElement[] = [];
     if (!this.feed) return out;
     for (const child of elementChildren(this.feed)) {
       if (child.localName === 'faceplate-batch') out.push(...elementChildren(child));
@@ -17,8 +18,8 @@ export const nativeOrderMethods = {
     return out;
   },
 
-  shellQuery(this: Discovery, selector?, { deep = false }: any = {}) {
-    const found = [];
+  shellQuery(this: Discovery, selector: string, { deep = false }: { deep?: boolean } = {}) {
+    const found: HTMLElement[] = [];
     for (const node of this.shellNodes()) {
       if (
         node.hasAttribute('data-rt-ui') ||
@@ -30,7 +31,7 @@ export const nativeOrderMethods = {
         deep &&
         node.matches('faceplate-partial,shreddit-feed-load-more-observer,shreddit-feed-page-loading')
       )
-        found.push(...node.querySelectorAll(selector));
+        found.push(...node.querySelectorAll<HTMLElement>(selector));
     }
     return found;
   },
@@ -42,10 +43,10 @@ export const nativeOrderMethods = {
     return candidates.filter((node) => node.matches('faceplate-partial')).at(-1) || candidates.at(-1) || null;
   },
 
-  syncNativeOrder(this: Discovery, entries?) {
+  syncNativeOrder(this: Discovery, entries: NativeEntry[]) {
     if (!this.feed) return;
     const enabled =
-        this.context.sort === 'new' &&
+        this.context!.sort === 'new' &&
         this.activityFilter === 'all' &&
         (this.autoDiscover || this.loaded || this.archiveLoaded),
       visible = new Set(entries.map((entry) => entry.fullname));
@@ -75,7 +76,7 @@ export const nativeOrderMethods = {
       if (pending) {
         // Reddit's own page never waits longer than the native budget.
         if (!this.nativeSeenAt.has(original)) this.nativeSeenAt.set(original, now);
-        const expires = this.nativeSeenAt.get(original) + this.nativeWaitMs;
+        const expires = this.nativeSeenAt.get(original)! + this.nativeWaitMs;
         if (now >= expires) pending = false;
         else release = Math.min(release, expires);
       }
@@ -96,20 +97,20 @@ export const nativeOrderMethods = {
     if (release < Infinity) this.scheduleGate(release - now);
   },
 
-  nativeEntries(this: Discovery) {
+  nativeEntries(this: Discovery): NativeEntry[] {
     if (!this.feed) return [];
     this.flushVirtualization();
     // Reddit appends each later profile page as one faceplate-batch of about 25 cards (measured 2026-12-03). Every
     // card in it is its own entry: judging a batch by its first card let a filter show 24 other cards with it, or
     // hide matching ones. `top` is the feed child that holds the card, the only valid anchor for our own nodes.
-    const entries = [],
+    const entries: NativeEntry[] = [],
       cache = (this.entryFacts ||= new WeakMap());
-    const add = (slot?, top?) => {
+    const add = (slot: HTMLElement, top: HTMLElement) => {
       const node = this.virtualOriginal(slot);
       if (node.hasAttribute('data-rt-ui')) return;
       const content = node.matches('shreddit-post,shreddit-profile-comment')
         ? node
-        : node.querySelector('shreddit-post,shreddit-profile-comment');
+        : node.querySelector<HTMLElement>('shreddit-post,shreddit-profile-comment');
       if (!content) return;
       // Attributes are cheap to read; a comment card has no date attribute, and the search inside it for its time
       // runs on every feed mutation, so the time found there is kept (WeakMap: it goes with the card).
@@ -118,7 +119,7 @@ export const nativeOrderMethods = {
         stamp = content.getAttribute('created-timestamp');
       let timestamp = stamp ? Date.parse(stamp) / 1000 : cache.get(content);
       if (timestamp === undefined) {
-        timestamp = Date.parse(content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts')) / 1000;
+        timestamp = Date.parse(content.querySelector('faceplate-timeago[ts]')?.getAttribute('ts')!) / 1000;
         if (Number.isFinite(timestamp)) cache.set(content, timestamp);
       }
       const rawScore =
@@ -145,23 +146,23 @@ export const nativeOrderMethods = {
     return entries;
   },
 
-  syncNativeRules(this: Discovery, entries?) {
+  syncNativeRules(this: Discovery, entries: NativeEntry[]) {
     if (!this.feed) return;
     // Reddit may append several rules separated only by empty pager observers.
     // Traverse its native batch, but never descend into cards or other content.
     const slots = new Set(entries.map((entry) => entry.node)),
       previous = this.collapsedNativeRules || new env.M.WeakElementSet(),
       collapsed = new env.M.WeakElementSet();
-    let rules = [],
+    let rules: HTMLElement[] = [],
       hiddenCard = false,
       leftVisible = false;
-    const finish = (rightVisible?) => {
+    const finish = (rightVisible: boolean) => {
       const keep = hiddenCard ? (leftVisible || rightVisible ? 1 : 0) : 1;
       for (const rule of rules.slice(keep)) collapsed.add(rule);
       rules = [];
       hiddenCard = false;
     };
-    const visit = (node?, batch = null) => {
+    const visit = (node: HTMLElement, batch: HTMLElement | null = null) => {
       const original = this.virtualOriginal(node);
       if (original.matches('hr.border-0.border-b-sm.border-solid.border-b-neutral-border-weak')) {
         rules.push(node);
@@ -182,7 +183,7 @@ export const nativeOrderMethods = {
                 (original.matches('shreddit-feed-load-more-observer') &&
                   original.querySelector('shreddit-post,shreddit-profile-comment')))
           ),
-        owned = ['activity-item', 'activity-slot'].includes(node.dataset.rtUi);
+        owned = ['activity-item', 'activity-slot'].includes(node.dataset.rtUi!);
       const hidden =
         (native &&
           (node.hasAttribute('data-rt-order-pending') ||
@@ -211,8 +212,8 @@ export const nativeOrderMethods = {
 
   // Cards of this profile's feed only: a matching card elsewhere on the page
   // (a sidebar, another tab) says nothing about what this feed shows.
-  visibleIds(this: Discovery, entries: any = (this as any).nativeEntries()) {
-    const ids = new Set();
+  visibleIds(this: Discovery, entries: NativeEntry[] = this.nativeEntries()) {
+    const ids = new Set<string>();
     if (!this.feed) return ids;
     for (const entry of entries) if (entry.fullname) ids.add(entry.fullname);
     for (const batch of elementChildren(this.feed)) {
@@ -230,7 +231,7 @@ export const nativeOrderMethods = {
        of the whole feed, and doing it while the reader flicks starved Reddit's own frame work, so flicks reached blank
        placeholders. While the reader scrolls away from the feed end, this work waits until scrolling pauses, merged
        into one run; near the end (new cards are needed) it runs at once. */
-  deferWhileScrolling(this: Discovery, key?, run?) {
+  deferWhileScrolling(this: Discovery, key: string, run: () => void) {
     if (this.changingFeedFilter) {
       this.scrollDeferred?.delete(key);
       return false;
