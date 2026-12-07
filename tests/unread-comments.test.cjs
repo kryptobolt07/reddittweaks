@@ -1054,6 +1054,8 @@ function openThread({ loaded = 40, visit, ...env } = {}) {
 test('a new comment costs that comment, not the thread: no pass over every loaded one, and unchanged ones are not rewritten', async () => {
   const s = openThread({ loaded: 200 });
   await tick(60);
+  // Startup hydration can rescan the thread while this test measures comment appends.
+  s.ctrl.clearHydrationRetries();
   let walks = 0,
     writes = 0;
   const all = s.document.querySelectorAll.bind(s.document);
