@@ -2,7 +2,11 @@
   "base": "29db016",
   "original": "src/posts/post-page-bridge.js",
   "entry": "src/posts/post-page-bridge.ts",
-  "files": ["src/posts/page-bridge/*.ts"],
-  "aliases": ["env"],
+  "files": [
+    "src/posts/page-bridge/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ],
   "statementsInEntry": false
 }
