@@ -1,0 +1,9 @@
+{
+  "base": "3dfc98e",
+  "original": "src/chat/unified-search.ts",
+  "entry": "src/chat/unified-search.ts",
+  "files": [
+    "src/chat/unified-search/*.ts"
+  ],
+  "statementsInEntry": false
+}
