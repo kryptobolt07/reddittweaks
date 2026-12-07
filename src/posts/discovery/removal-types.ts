@@ -9,7 +9,7 @@ import type {
   RemovalProofReply
 } from './types';
 
-// One verdict of RTRemovalModel.classify (extension/removal-model.js).
+// One verdict of RTRemovalModel.classify (src/posts/removal-model.ts).
 export interface RemovalVerdict {
   state: string;
   label: string;

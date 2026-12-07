@@ -5,7 +5,7 @@ import '../posts/archive-view';
 import '../posts/archive-query';
 import '../posts/recent-searches';
 import '../feeds/community-icons';
-import '../../extension/removal-model.js';
+import '../posts/removal-model';
 import './native-removal-isolated';
 import '../feeds/list-filters';
 import '../posts/post-discovery.js';

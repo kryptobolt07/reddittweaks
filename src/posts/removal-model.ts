@@ -1,3 +1,110 @@
+import type { RemovalVerdict } from './discovery/removal-types';
+
+interface RemovalModelInput extends RTRemovalEvidenceInput {
+  retrievedOn?: number;
+  removedByCategory?: string | null;
+  removalReason?: string | null;
+  collapsed?: boolean;
+  collapsed_because_crowd_control?: boolean;
+  collapsed_reason_code?: string;
+  collapsedByCrowdControl?: boolean;
+  subredditType?: string;
+  quarantined?: boolean;
+  author?: string;
+}
+
+interface PublicRemovalView extends RTRemovalPublicView {
+  locked?: boolean;
+  collapsed?: boolean;
+  body?: string;
+  missing?: boolean;
+}
+
+interface ClassifyRemoval {
+  author?: RemovalModelInput | null;
+  publicView?: PublicRemovalView | null;
+  archive?: RemovalModelInput | null;
+  archiveStatus?: string;
+}
+
+interface RemovalStateMeta {
+  label: string;
+  confidence?: string;
+}
+
+interface HistoricalRemoval {
+  archiveDeletedLater?: boolean;
+  archiveRemovedBy?: string | null;
+  archiveStatus?: string | null;
+}
+
+export interface RemovalFreshnessItem {
+  fullname?: string;
+  state?: string;
+  deleted?: boolean;
+  flags?: string[];
+  created?: number;
+  checkedAt?: number;
+  failedAt?: number;
+}
+
+interface CheckWindow {
+  anchor: string;
+  ids: string[];
+  newest: number;
+  extend: boolean;
+  overdue?: number;
+}
+
+type RemovalChange = 'removed' | 'approved' | 'locked' | 'unlocked';
+type RemovalChangeInput = Pick<RemovalVerdict, 'state' | 'flags' | 'removed'>;
+type EvidenceResult = ReturnType<RemovalModelApi['evidence']>;
+
+export interface RemovalModelApi {
+  checkEnabled(settings: Partial<RTSettings> | null | undefined, key: string): boolean;
+  checkedAgo(at: number, now?: number): string;
+  AUTO_LATENCY: number;
+  STATES: Readonly<Record<string, RemovalStateMeta>>;
+  classify(input?: ClassifyRemoval): RemovalVerdict;
+  change(
+    before: RemovalChangeInput | null | undefined,
+    after: RemovalChangeInput | null | undefined
+  ): RemovalChange | null;
+  evidence(raw?: RemovalModelInput | null): {
+    kind: 'post' | 'comment';
+    body?: string;
+    created: number;
+    retrievedOn: number;
+    category: string | null;
+    removalReason: string | null;
+    locked: boolean;
+    collapsed: boolean;
+    subredditType: string;
+    quarantined: boolean;
+    author: string;
+    visibilityKnown: boolean;
+    nativeRemoved: boolean;
+  } | null;
+  isRemovedBody(value: unknown): boolean;
+  afterDeletion(
+    archived?: HistoricalRemoval | null,
+    options?: { deleted?: boolean; absent?: boolean }
+  ): RemovalVerdict | null;
+  FRESHNESS: Readonly<
+    Record<'recent' | 'settled' | 'old' | 'removed' | 'onScreen' | 'viewRecent' | 'viewOld', number>
+  >;
+  uncheckable(item?: RemovalFreshnessItem | null): boolean;
+  dueAfter(item?: RemovalFreshnessItem | null, now?: number): number;
+  isDue(item?: RemovalFreshnessItem | null, now?: number): boolean;
+  screenStale(item?: RemovalFreshnessItem | null, now?: number): boolean;
+  viewStale(item?: RemovalFreshnessItem | null, now?: number): boolean;
+  chooseWindow(
+    items: (RemovalFreshnessItem & { fullname: string })[],
+    now?: number,
+    options?: { size?: number; extendDone?: boolean; skipped?: string[] }
+  ): CheckWindow | null;
+}
+
 /* Removal detection for the signed-in user's own posts and comments (docs/own-removal-detection-spec.md).
    Pure classification: no network, no DOM. Callers gather the evidence:
    - author: the item as the signed-in author sees it (Reddit listing / thread JSON);
@@ -21,7 +128,7 @@
     '[Removed by Reddit]',
     '[ Removed by moderator ]'
   ]);
-  const STATES = Object.freeze({
+  const STATES: Readonly<Record<string, RemovalStateMeta>> = Object.freeze({
     visible: { label: '', confidence: 'verified' },
     'removed-admin': { label: 'Removed by Reddit' },
     'removed-filter': { label: 'Removed by Reddit’s filters' },
@@ -31,10 +138,10 @@
     deleted: { label: 'Deleted by you' },
     unknown: { label: 'Couldn’t check' }
   });
-  const text = (value) => (typeof value === 'string' ? value.trim() : '');
-  const isRemovedBody = (value) => removedBodies.has(text(value));
-  const isDeletedBody = (value) => text(value) === '[deleted]';
-  const minutes = (seconds) => {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const isRemovedBody = (value: unknown) => removedBodies.has(text(value));
+  const isDeletedBody = (value: unknown) => text(value) === '[deleted]';
+  const minutes = (seconds: number) => {
     const m = Math.round(seconds / 60);
     return m < 1
       ? Math.max(0, Math.round(seconds)) + ' seconds'
@@ -44,7 +151,7 @@
   };
 
   // Normalise one Reddit or Arctic Shift record into the fields the rules read.
-  function evidence(raw) {
+  function evidence(raw?: RemovalModelInput | null): EvidenceResult {
     if (!raw || typeof raw !== 'object') return null;
     const kind =
       raw.kind === 'comment' || /^t1_/.test(raw.name || '') || ('body' in raw && !('title' in raw))
@@ -71,7 +178,10 @@
     };
   }
 
-  function result(state, { confidence, why, flags = [] } = {}) {
+  function result(
+    state: string,
+    { confidence, why, flags = [] }: { confidence?: string; why?: string; flags?: string[] } = {}
+  ): RemovalVerdict {
     const meta = STATES[state];
     return {
       state,
@@ -92,11 +202,11 @@
     publicView = null,
     archive = null,
     archiveStatus = archive ? 'ok' : 'off'
-  } = {}) {
+  }: ClassifyRemoval = {}) {
     const a = evidence(author),
       arc = evidence(archive);
     if (!a) return result('unknown', { confidence: 'unknown', why: 'Reddit didn’t return this item.' });
-    const flags = [];
+    const flags: string[] = [];
     if (a.locked || publicView?.locked) flags.push('locked');
     if (publicView?.collapsed || a.collapsed) flags.push('collapsed');
     if (a.quarantined) flags.push('quarantined-community');
@@ -111,14 +221,14 @@
         flags: [...flags, 'private-community']
       });
     const publicState =
-      publicView?.verified === true && ['visible', 'removed', 'deleted'].includes(publicView.visibility)
+      publicView?.verified === true && ['visible', 'removed', 'deleted'].includes(publicView.visibility!)
         ? publicView.visibility
         : '';
     const knownRemoval =
       a.nativeRemoved ||
       Boolean(a.removalReason) ||
-      ['automod_filtered', 'moderator', 'reddit', ...adminCategories].includes(a.category);
-    if (publicState === 'visible' && (!knownRemoval || publicView.moderation === 'approved'))
+      ['automod_filtered', 'moderator', 'reddit', ...adminCategories].includes(a.category!);
+    if (publicState === 'visible' && (!knownRemoval || publicView!.moderation === 'approved'))
       return result('visible', {
         confidence: 'verified',
         why: 'Visible in a fresh signed-out Reddit view.',
@@ -132,7 +242,7 @@
       });
     if (publicState === 'removed') publicView = { ...publicView, body: '[removed]' };
     // 2. Reddit itself.
-    if (a.removalReason || adminCategories.has(a.category))
+    if (a.removalReason || adminCategories.has(a.category!))
       return result('removed-admin', {
         confidence: 'verified',
         why: 'Reddit marks this ' + a.kind + ' as removed by Reddit.',
@@ -160,9 +270,9 @@
     const latency = arc && arc.retrievedOn && a.created ? arc.retrievedOn - a.created : null;
     const archiveRemoved =
       Boolean(arc) &&
-      (isRemovedBody(arc.body) ||
-        ['automod_filtered', 'moderator', 'reddit'].includes(arc.category) ||
-        adminCategories.has(arc.category));
+      (isRemovedBody(arc!.body) ||
+        ['automod_filtered', 'moderator', 'reddit'].includes(arc!.category!) ||
+        adminCategories.has(arc!.category!));
     const source = () => {
       if (archiveRemoved && latency != null && latency >= 0 && latency <= AUTO_LATENCY)
         return result('removed-auto', {
@@ -199,7 +309,7 @@
         return result('visible', {
           confidence: 'verified',
           why:
-            arc.category === 'reddit'
+            arc!.category === 'reddit'
               ? 'Reddit\u2019s filters held it at first; it\u2019s visible now, so it was approved.'
               : 'The archive saw it removed ' +
                 (latency != null ? minutes(latency) + ' after posting' : '') +
@@ -209,7 +319,7 @@
       return result('visible', { confidence: 'verified', why: '', flags });
     }
     // 5–7. A public view, when one exists.
-    if (publicView && !['failed', 'rate-limited'].includes(publicView.status)) {
+    if (publicView && !['failed', 'rate-limited'].includes(publicView.status!)) {
       if (publicView.missing || isRemovedBody(publicView.body)) return source();
       if (isDeletedBody(publicView.body))
         return result('deleted', { confidence: 'verified', why: 'You deleted this.', flags });
@@ -258,7 +368,10 @@
   }
 
   // Background-check bookkeeping: what changed between two results, for notifications (U4).
-  function change(before, after) {
+  function change(
+    before: RemovalChangeInput | null | undefined,
+    after: RemovalChangeInput | null | undefined
+  ): RemovalChange | null {
     if (
       !before ||
       !after ||
@@ -276,13 +389,19 @@
   // An item no longer on the profile that Arctic Shift recorded as removed (spec §18 P3, §27): removed, then deleted by
   // you when a deletion is on record; otherwise removed and no longer on your profile, once a profile walk has passed
   // its date without finding it (absent). Self-deletion or absence alone is not a removal and returns null.
-  function afterDeletion(archived, { deleted = false, absent = false } = {}) {
+  function afterDeletion(
+    archived: HistoricalRemoval | null | undefined,
+    { deleted = false, absent = false } = {}
+  ) {
     const later = Boolean(archived?.archiveDeletedLater || deleted);
     if (!later && !absent) return null;
     const state =
-      { moderator: 'removed-mod', reddit: 'removed-admin', automod_filtered: 'removed-auto' }[
-        archived.archiveRemovedBy
-      ] || (archived.archiveStatus === 'removed' ? 'removed-unknown' : '');
+      (
+        { moderator: 'removed-mod', reddit: 'removed-admin', automod_filtered: 'removed-auto' } as Record<
+          string,
+          string
+        >
+      )[archived!.archiveRemovedBy!] || (archived!.archiveStatus === 'removed' ? 'removed-unknown' : '');
     if (!state) return null;
     return later
       ? result(state, {
@@ -309,47 +428,56 @@
     viewRecent: HOUR,
     viewOld: DAY
   });
-  const uncheckable = (item) =>
+  const uncheckable = (item?: RemovalFreshnessItem | null) =>
     !item ||
     item.state === 'deleted' ||
     item.deleted === true ||
     (item.flags || []).some((flag) => flag === 'private-community' || flag === 'quarantined-community');
-  const ageOf = (item, now) => (Number(item?.created) > 0 ? now - item.created * 1000 : Infinity);
-  function dueAfter(item, now = Date.now()) {
+  const ageOf = (item: RemovalFreshnessItem | null | undefined, now: number) =>
+    Number(item?.created) > 0 ? now - item!.created! * 1000 : Infinity;
+  function dueAfter(item: RemovalFreshnessItem | null | undefined, now = Date.now()) {
     if (uncheckable(item)) return Infinity;
-    if (String(item.state).startsWith('removed-')) return FRESHNESS.removed;
+    if (String(item!.state).startsWith('removed-')) return FRESHNESS.removed;
     const age = ageOf(item, now);
     return age <= 7 * DAY ? FRESHNESS.recent : age <= 90 * DAY ? FRESHNESS.settled : FRESHNESS.old;
   }
-  const isDue = (item, now = Date.now()) => {
+  const isDue = (item: RemovalFreshnessItem | null | undefined, now = Date.now()) => {
     const after = dueAfter(item, now),
       last = Math.max(Number(item?.checkedAt) || 0, Number(item?.failedAt) || 0);
     return (
       after !== Infinity &&
-      !(last > 0 && now - last < (item.state === 'unknown' ? Math.min(after, HOUR) : after))
+      !(last > 0 && now - last < (item!.state === 'unknown' ? Math.min(after, HOUR) : after))
     );
   };
   // On any Reddit page, your own items on screen: a result older than 10 minutes (the old in-page TTL) is rechecked.
-  const screenStale = (item, now = Date.now()) =>
-    !uncheckable(item) && !(Number(item?.checkedAt) > 0 && now - item.checkedAt < FRESHNESS.onScreen);
+  const screenStale = (item: RemovalFreshnessItem | null | undefined, now = Date.now()) =>
+    !uncheckable(item) && !(Number(item?.checkedAt) > 0 && now - item!.checkedAt! < FRESHNESS.onScreen);
   // The Removed view rechecks removed cards as you scroll: removed within a week after 1 h, older removals after 24 h.
-  const viewStale = (item, now = Date.now()) =>
+  const viewStale = (item: RemovalFreshnessItem | null | undefined, now = Date.now()) =>
     !uncheckable(item) &&
-    String(item.state).startsWith('removed-') &&
+    String(item!.state).startsWith('removed-') &&
     !(
-      Number(item.checkedAt) > 0 &&
-      now - item.checkedAt < (ageOf(item, now) <= 7 * DAY ? FRESHNESS.viewRecent : FRESHNESS.viewOld)
+      Number(item!.checkedAt) > 0 &&
+      now - item!.checkedAt! < (ageOf(item, now) <= 7 * DAY ? FRESHNESS.viewRecent : FRESHNESS.viewOld)
     );
   /* The sweep reads one window of your profile per run: Reddit's continuation after any of your items (its fullname,
      base64) returns the next 25. items: stored items, newest first. The window holding the most due items wins (ties:
      the most overdue). The anchor is the stored item just above the window that you have not deleted (a deleted item
      is no longer listed). With nothing due, the window after the oldest stored item extends coverage until the profile
      ends (extendDone). Cost O(n x size), n <= the store bound. */
-  function chooseWindow(items, now = Date.now(), { size = 25, extendDone = false, skipped = [] } = {}) {
+  function chooseWindow(
+    items: (RemovalFreshnessItem & { fullname: string })[],
+    now = Date.now(),
+    {
+      size = 25,
+      extendDone = false,
+      skipped = []
+    }: { size?: number; extendDone?: boolean; skipped?: string[] } = {}
+  ): CheckWindow | null {
     const skip = new Set(skipped),
       due = items.map((item) => isDue(item, now)),
-      over = (item) => now - (Number(item.checkedAt) || 0) - dueAfter(item, now);
-    let best = null;
+      over = (item: RemovalFreshnessItem) => now - (Number(item!.checkedAt) || 0) - dueAfter(item, now);
+    let best: CheckWindow | null = null;
     for (let start = 1; start < items.length; start++) {
       if (!due[start]) continue;
       let anchor = start - 1;
@@ -362,7 +490,11 @@
           ids.push(items[i].fullname);
           overdue += over(items[i]);
         }
-      if (!best || ids.length > best.ids.length || (ids.length === best.ids.length && overdue > best.overdue))
+      if (
+        !best ||
+        ids.length > best.ids.length ||
+        (ids.length === best.ids.length && overdue > best.overdue!)
+      )
         best = {
           anchor: items[anchor].fullname,
           ids,
@@ -382,7 +514,7 @@
     return null;
   }
   // "Checked 3 h ago": how old a stored result is, for the tooltips of in-place badges and Removed cards.
-  function checkedAgo(at, now = Date.now()) {
+  function checkedAgo(at: number, now = Date.now()) {
     if (!(at > 0)) return '';
     const m = Math.max(0, Math.round((now - at) / 60000));
     return (
@@ -396,7 +528,8 @@
             : Math.round(m / 1440) + ' days ago')
     );
   }
-  const checkEnabled = (settings, key) => settings?.ownRemoval === true && settings[key] !== false;
+  const checkEnabled = (settings: Partial<RTSettings> | null | undefined, key: string) =>
+    settings?.ownRemoval === true && settings[key as keyof RTSettings] !== false;
   globalThis.RTRemovalModel = Object.freeze({
     checkEnabled,
     checkedAgo,

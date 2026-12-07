@@ -129,6 +129,7 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/posts/markdown-lite.ts', outfile: 'extension/markdown-lite.js', fixture: true },
   { entry: 'src/posts/redaction-model.ts', outfile: 'extension/redaction-model.js', fixture: true },
   { entry: 'src/posts/post-menu-dom.ts', outfile: 'extension/post-menu-dom.js', fixture: true },
+  { entry: 'src/posts/removal-model.ts', outfile: 'extension/removal-model.js', fixture: true },
   { entry: 'src/posts/archive-memo.ts', outfile: 'extension/archive-memo.js', fixture: true },
   { entry: 'src/posts/archive-query.ts', outfile: 'extension/archive-query.js', fixture: true },
   { entry: 'src/posts/archive-view.ts', outfile: 'extension/archive-view.js', fixture: true },

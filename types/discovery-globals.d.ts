@@ -116,33 +116,7 @@ interface RTRemovalPublicView {
   status?: string;
 }
 
-declare var RTRemovalModel:
-  | {
-      checkEnabled(settings: RTSettings | null | undefined, key: string): boolean;
-      checkedAgo(at: number, now?: number): string;
-      STATES: Readonly<Record<string, { label: string; confidence?: string }>>;
-      classify(input: {
-        author: RTRemovalEvidenceInput;
-        publicView?: RTRemovalPublicView | null;
-        archive?: RTRemovalEvidenceInput | null;
-        archiveStatus?: string;
-      }): import('../src/posts/discovery/removal-types').RemovalVerdict;
-      afterDeletion(
-        archived: import('../src/posts/discovery/types').DiscoveryPost,
-        options?: { deleted?: boolean; absent?: boolean }
-      ): import('../src/posts/discovery/removal-types').RemovalVerdict | null;
-      viewStale(
-        item: {
-          state?: string;
-          flags?: string[];
-          fullname: string;
-          created: number;
-          checkedAt: number;
-        },
-        now?: number
-      ): boolean;
-    }
-  | undefined;
+declare var RTRemovalModel: import('../src/posts/removal-model').RemovalModelApi | undefined;
 
 declare var RTOwnRemovalInstance:
   | { checker: import('../src/posts/discovery/removal-types').RemovalChecker }

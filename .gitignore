@@ -152,3 +152,4 @@ store-listing/
 /extension/markdown-lite.js
 /extension/redaction-model.js
 /extension/post-menu-dom.js
+/extension/removal-model.js
