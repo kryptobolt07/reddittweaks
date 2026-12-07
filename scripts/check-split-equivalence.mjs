@@ -124,10 +124,12 @@ function parse(code) {
 function tokensOf(code, start, end, aliases) {
   const out = [];
   const raw = [...acorn.tokenizer(code.slice(start, end), { ecmaVersion: 'latest', sourceType: 'module' })];
+  /** @param {number} at */
+  const textAt = (at) => (raw[at] ? code.slice(start + raw[at].start, start + raw[at].end) : undefined);
+  let collapsed = false;
   for (let i = 0; i < raw.length; i += 1) {
-    const text = code.slice(start + raw[i].start, start + raw[i].end);
-    const next = raw[i + 1];
-    const nextText = next && code.slice(start + next.start, start + next.end);
+    const text = textAt(i);
+    const nextText = textAt(i + 1);
     const prevText = out[out.length - 1];
     if (
       raw[i].type.label === 'name' &&
@@ -137,9 +139,23 @@ function tokensOf(code, start, end, aliases) {
       prevText !== '?.'
     ) {
       i += 1;
+      collapsed = true;
       continue;
     }
-    out.push(raw[i].type.label === 'name' ? unrenamed(text) : text);
+    const word = raw[i].type.label === 'name' ? unrenamed(text) : text;
+    // `{ key: key2 }` (esbuild renamed a shorthand value) and `{ key: env.key }` (a shorthand of a closure
+    // variable that moved to a shared object) read as the shorthand `{ key }`.
+    if (
+      (word !== text || collapsed) &&
+      out.length >= 3 &&
+      out[out.length - 1] === ':' &&
+      out[out.length - 2] === word &&
+      /^[{,]$/.test(out[out.length - 3]) &&
+      (nextText === ',' || nextText === '}')
+    )
+      out.length -= 2;
+    out.push(word);
+    collapsed = false;
   }
   return out.join(' ');
 }

@@ -288,3 +288,53 @@ test('split equivalence rejects page globals read at load and boot calls hidden 
   const hidden = await run({ ...faithful, 'src/x/panel.ts': nestedCopy }, { statementsInEntry: false });
   assert.ok(hidden.errors.some((error) => /statement panel \. render/.test(error)));
 });
+
+async function miniSplit(original, files, config) {
+  const { checkSplit } = await loadChecker();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-split-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src/a.js'), original);
+    git('add', '.');
+    git('commit', '-qm', 'original');
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(root, file), text);
+    fs.writeFileSync(
+      path.join(root, 'split.json'),
+      JSON.stringify({
+        base: 'HEAD',
+        original: 'src/a.js',
+        entry: 'src/a.ts',
+        files: ['src/a-*.ts'],
+        ...config
+      })
+    );
+    return await checkSplit(path.join(root, 'split.json'), root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('split equivalence reads a shorthand of a moved closure variable as the shorthand', async () => {
+  const original =
+    '(() => {\n  let count = 0;\n  const read = () => ({ count, at: 1 });\n  globalThis.read = read;\n})();\n';
+  const entry =
+    "import { env } from './a-env';\nimport { read } from './a-read';\n(() => {\n  env.count = 0;\n  globalThis.read = read;\n})();\n";
+  const envFile = 'export const env: { count?: number } = {};\n';
+  const moved = (body) => ({
+    'src/a.ts': entry,
+    'src/a-env.ts': envFile,
+    'src/a-read.ts': `import { env } from './a-env';\nexport const read = () => (${body});\n`
+  });
+  assert.deepEqual(
+    (await miniSplit(original, moved('{ count: env.count, at: 1 }'), { aliases: ['env'] })).errors,
+    []
+  );
+  const changed = await miniSplit(original, moved('{ count: env.count.valueOf(), at: 1 }'), {
+    aliases: ['env']
+  });
+  assert.ok(changed.errors.some((error) => /function read changed/.test(error)));
+});
