@@ -96,6 +96,7 @@
     "src/worker/cache-broker.ts",
     "src/worker/cache-broker-types.ts",
     "src/posts/post-model.ts",
+    "src/posts/post-model/*.ts",
     "src/posts/post-settings.ts",
     "src/posts/profile-notice.ts",
     "src/posts/thread-restore.ts",

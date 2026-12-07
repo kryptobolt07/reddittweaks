@@ -44,7 +44,7 @@ const CONFIG_DIR = path.join(ROOT, 'scripts', 'split-equivalence');
  * @typedef {{ name: string, kind: UnitKind, reason: string }} AllowEntry
  * @typedef {{
  *   base: string, original: string, entry: string, files: string[],
- *   aliases?: string[], allow?: AllowEntry[], statementsInEntry?: boolean
+ *   aliases?: string[], allow?: AllowEntry[], statementsInEntry?: boolean, topLevel?: boolean
  * }} SplitConfig
  * @typedef {{ name: string, kind: UnitKind, tokens: string, file: string, start: number, ordered?: boolean, owner?: string }} Unit
  */
@@ -454,9 +454,14 @@ function moduleSideEffects(program, code) {
     const statement = raw.declaration ?? raw;
     if (statement.type === 'FunctionDeclaration') continue;
     if (statement.type === 'ClassDeclaration') {
-      for (const member of statement.body.body)
-        if (member.type !== 'MethodDefinition')
+      for (const member of statement.body.body) {
+        if (member.type === 'StaticBlock' || (member.type === 'PropertyDefinition' && member.static))
           problems.push(`class ${statement.id.name} has a static block or field that runs on load`);
+        else if (member.computed) {
+          const reason = sideEffect(member.key, code, declared);
+          if (reason) problems.push(`class ${statement.id.name} computed key ${reason}`);
+        }
+      }
       continue;
     }
     if (statement.type === 'VariableDeclaration') {
@@ -563,12 +568,16 @@ export async function checkSplit(configPath, root = ROOT) {
     });
     if (seen) errors.push(`alias "${alias}" already occurs in the original; pick another name`);
   }
-  const body = iifeBody(originalProgram);
+  const body = config.topLevel ? originalProgram.body : iifeBody(originalProgram);
   const none = new Set();
   /** @type {Unit[]} */
   const original = statementUnits(body, originalCode, config.original, none);
-  for (const statement of body)
-    if (statement.type === 'ClassDeclaration') original.push(...classUnits(statement, originalCode, config.original, none));
+  for (const raw of body) {
+    const statement =
+      raw.type === 'ExportNamedDeclaration' || raw.type === 'ExportDefaultDeclaration' ? raw.declaration : raw;
+    if (statement?.type === 'ClassDeclaration')
+      original.push(...classUnits(statement, originalCode, config.original, none));
+  }
   original.sort((a, b) => a.start - b.start);
   for (const unit of original) if (unit.kind === 'statement') unit.ordered = true;
   for (const statement of body)

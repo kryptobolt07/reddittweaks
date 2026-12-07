@@ -338,3 +338,33 @@ test('split equivalence reads a shorthand of a moved closure variable as the sho
   });
   assert.ok(changed.errors.some((error) => /function read changed/.test(error)));
 });
+
+test('split equivalence supports top-level ES module originals with topLevel: true', async () => {
+  const original = [
+    'const LIMIT = 5;',
+    'function double(n) {',
+    '  return n * 2;',
+    '}',
+    'class Counter {',
+    '  inc(n) {',
+    '    return n + LIMIT;',
+    '  }',
+    '}',
+    'export { double, Counter };',
+    ''
+  ].join('\n');
+  const files = {
+    'src/a.ts': "export { double } from './a-math';\nexport { Counter } from './a-counter';\n",
+    'src/a-math.ts':
+      'export const LIMIT = 5;\nexport function double(n: number): number {\n  return n * 2;\n}\n',
+    'src/a-counter.ts':
+      "import { LIMIT } from './a-math';\nexport class Counter {\n  inc(n: number): number {\n    return n + LIMIT;\n  }\n}\n"
+  };
+  assert.deepEqual((await miniSplit(original, files, { topLevel: true })).errors, []);
+  const changed = await miniSplit(
+    original,
+    { ...files, 'src/a-math.ts': files['src/a-math.ts'].replace('n * 2', 'n * 3') },
+    { topLevel: true }
+  );
+  assert.ok(changed.errors.some((error) => /function double changed/.test(error)));
+});

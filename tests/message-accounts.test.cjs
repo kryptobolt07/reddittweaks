@@ -858,8 +858,15 @@ function worker(idb, local = {}) {
     'message-store.js',
     'message-accounts.js',
     'cache-broker.js'
-  ])
+  ]) {
+    if (file === 'cache-broker.js') {
+      vm.runInContext(
+        '(() => { const Orig = RCSMessageAccounts.Accounts; globalThis.RCSMessageAccounts = Object.freeze({ ...RCSMessageAccounts, Accounts: function Accounts(opts) { return (globalThis.messages = new Orig(opts)); } }); })();',
+        context
+      );
+    }
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension', file), 'utf8'), context);
+  }
   const send = (message, sender) =>
     new Promise((resolve) =>
       listeners.find((listener) => listener({ scope: 'rcs-messages', ...message }, sender, resolve))

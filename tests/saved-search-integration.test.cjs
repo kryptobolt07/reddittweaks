@@ -48,8 +48,15 @@ function worker(t, idb = new IDBFactory()) {
     'message-store.js',
     'message-accounts.js',
     'cache-broker.js'
-  ])
+  ]) {
+    if (file === 'cache-broker.js') {
+      vm.runInContext(
+        '(() => { const Orig = RCSMessageAccounts.Accounts; globalThis.RCSMessageAccounts = Object.freeze({ ...RCSMessageAccounts, Accounts: function Accounts(opts) { return (globalThis.messages = new Orig(opts)); } }); })();',
+        context
+      );
+    }
     vm.runInContext(source('extension/' + file), context);
+  }
   t.after(() => vm.runInContext('messages.close()', context));
   const send = (message, sender) =>
     new Promise((resolve) => {

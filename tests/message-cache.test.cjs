@@ -1450,8 +1450,15 @@ test('popup global stats are cached persistently and updated incrementally witho
       'message-store.js',
       'message-accounts.js',
       'cache-broker.js'
-    ])
+    ]) {
+      if (file === 'cache-broker.js') {
+        vm.runInContext(
+          '(() => { const Orig = RCSMessageAccounts.Accounts; globalThis.RCSMessageAccounts = Object.freeze({ ...RCSMessageAccounts, Accounts: function Accounts(opts) { return (globalThis.messages = new Orig(opts)); } }); })();',
+          ctx
+        );
+      }
       vm.runInContext(fs.readFileSync(`extension/${file}`, 'utf8'), ctx);
+    }
     const send = (message, sender) =>
       new Promise((resolve) =>
         listeners.find((listener) => listener({ scope: 'rcs-messages', ...message }, sender, resolve))

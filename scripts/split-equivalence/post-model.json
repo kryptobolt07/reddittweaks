@@ -1,0 +1,9 @@
+{
+  "base": "8ebb661",
+  "original": "src/posts/post-model.ts",
+  "entry": "src/posts/post-model.ts",
+  "files": [
+    "src/posts/post-model/*.ts"
+  ],
+  "topLevel": true
+}
