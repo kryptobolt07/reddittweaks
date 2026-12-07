@@ -100,7 +100,7 @@ declare var RTProfileNoticeGuard:
       notFoundNotice(doc?: Document): HTMLElement | null;
       resolveBlockedNotice(username: string, confirmed: boolean): void;
       completeBlockedProfile(username: string): void;
-      emptyTemplate?(): Node | null;
+      emptyTemplate?(): Element | null;
       settings: Promise<RTSettingsResponse> | undefined;
     }
   | undefined;
@@ -587,6 +587,15 @@ declare var RTArchiveView:
 declare var RTDownloadUI:
   | Readonly<{
       sync?(): void;
+    }>
+  | undefined;
+
+declare var RTMarkdown:
+  | Readonly<{
+      render(text: string): Node | null;
+      decode?(text: string): string;
+      fromHtml(html: string): Node | null;
+      renderComment(text: string, html?: string, media?: RTMediaItem[], options?: object): Node | null;
     }>
   | undefined;
 

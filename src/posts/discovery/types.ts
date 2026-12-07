@@ -295,8 +295,13 @@ export interface InlineFilterButton extends HTMLButtonElement {
 }
 export interface DropdownHost extends HTMLElement {
   open?: boolean;
+  close?(): void;
   rtPhoneSheetHook?: (event: Event) => void;
   rtSortHooked?: boolean;
+}
+export interface RemovedTabObserver extends MutationObserver {
+  group?: HTMLElement;
+  shadow?: ShadowRoot;
 }
 export interface FilterMenuBuilder {
   row: (label: string, icon: string | Node | null, tail?: string) => MenuRow;
@@ -430,21 +435,21 @@ export interface ProfileHandoff {
   timer?: Timer;
 }
 export interface RecoveredBody {
-  [key: string]: any;
+  original: ChildNode[];
+  recovered: Element;
+  created?: boolean;
 }
-export interface RecoveredTitle {
-  [key: string]: any;
-}
+export type RecoveredTitle = ChildNode[];
 export type RedditRead = (parameters: RequestParameters, signal?: AbortSignal) => Promise<ReadResponse>;
 export interface ReplyAuthor {
-  [key: string]: any;
+  author: string;
+  linkId: string;
 }
 export interface ReplyContext {
-  [key: string]: any;
+  parentId: string;
+  linkId: string;
 }
-export interface ReplyPatch {
-  [key: string]: any;
-}
+export type ReplyPatch = ChildNode[];
 export interface RouteEvent {
   [key: string]: any;
 }

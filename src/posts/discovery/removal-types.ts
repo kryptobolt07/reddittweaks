@@ -62,8 +62,8 @@ export type PublicProof = RemovalProofReply;
 export interface SavedRemovalVerdict {
   state: string;
   confidence: string;
-  why?: string;
-  flags?: string[];
+  why: string;
+  flags: string[];
 }
 
 // A removed item saved in the account's Removed list.

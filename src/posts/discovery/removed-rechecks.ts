@@ -1,18 +1,47 @@
 import type { Discovery } from './controller';
 import { env } from './env';
 import { itemKey } from './dom-helpers';
+import type { DiscoveryPost, ListState, ProfileRoute, Timer } from './types';
+import type { RemovalCheckResult, SavedRemoved } from './removal-types';
 
-export const removedRechecksMethods = {
+type H = HTMLElement;
+
+interface RemovedRechecksMethods {
+  removedCheckOn(this: Discovery, key: string, settings?: RTSettings | null): boolean;
+  startRemovedRechecks(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    posts?: Iterable<DiscoveryPost>
+  ): void;
+  stopRemovedRechecks(this: Discovery): void;
+  scheduleRemovedRechecks(this: Discovery, state: ListState, context: ProfileRoute, delay: number): void;
+  pumpRemovedRechecks(this: Discovery, state: ListState, context: ProfileRoute): Promise<void>;
+  livePassed(this: Discovery, item: DiscoveryPost): boolean;
+  mergeArchiveItem(this: Discovery, key: string): boolean;
+  showSavedRemoved(this: Discovery, state: ListState, context: ProfileRoute): Promise<void>;
+  savedRemovedPost(this: Discovery, raw: SavedRemoved, context: ProfileRoute): DiscoveryPost | null;
+  settleSavedRemoved(this: Discovery, state: ListState): void;
+  dropCard(this: Discovery, key: string): void;
+  mergeArchiveHistory(this: Discovery): number;
+}
+
+export const removedRechecksMethods: RemovedRechecksMethods = {
   /* Scroll rechecks (spec §35): removed cards whose result is stale (removed within a week: after 1 h; older: after 24 h)
        are rechecked when they come within one screen, those on screen first, about one a second, at most 30 per visit.
        A card that leaves before its turn is skipped. Each card is unobserved once checked. */
-  removedCheckOn(this: Discovery, key?, settings: any = (this as any).settings) {
+  removedCheckOn(this: Discovery, key: string, settings: RTSettings | null = this.settings) {
     return globalThis.RTRemovalModel?.checkEnabled(settings, key) === true;
   },
 
-  startRemovedRechecks(this: Discovery, state?, context?, posts: any = state.items.values()) {
+  startRemovedRechecks(
+    this: Discovery,
+    state: ListState,
+    context: ProfileRoute,
+    posts: Iterable<DiscoveryPost> = state.items.values()
+  ) {
     if (typeof IntersectionObserver !== 'function' || !this.removedCheckOn('removalCheckOnScroll')) return;
-    const R = globalThis.RTRemovalModel;
+    const R = globalThis.RTRemovalModel!;
     // Keep at most 100 cards nearest the viewport, which is enough for a 30-check visit.
     const rechecks = (state.rechecks ||= {
       done: 0,
@@ -26,11 +55,11 @@ export const removedRechecksMethods = {
         (entries) => {
           if (this.recheckObserver !== observer) return;
           for (const entry of entries) {
-            const key = (entry as any).target.dataset.key;
+            const key = (entry.target as H).dataset.key!;
             if (this.nodes.get(key) !== entry.target) continue;
             if (entry.isIntersecting) {
               if (rechecks.near.size < 100 || rechecks.near.has(key))
-                rechecks.near.set(key, new WeakRef(entry.target));
+                rechecks.near.set(key, new WeakRef(entry.target as H));
             } else rechecks.near.delete(key);
           }
           this.pumpRemovedRechecks(state, context);
@@ -61,7 +90,7 @@ export const removedRechecksMethods = {
   stopRemovedRechecks(this: Discovery) {
     this.recheckObserver?.disconnect();
     this.recheckObserver = null;
-    clearTimeout(this.recheckTimer);
+    clearTimeout(this.recheckTimer as Timer);
     this.recheckTimer = 0;
     const checks = this.listState?.rechecks;
     if (!checks) return;
@@ -74,15 +103,15 @@ export const removedRechecksMethods = {
     }
   },
 
-  scheduleRemovedRechecks(this: Discovery, state?, context?, delay?) {
-    clearTimeout(this.recheckTimer);
+  scheduleRemovedRechecks(this: Discovery, state: ListState, context: ProfileRoute, delay: number) {
+    clearTimeout(this.recheckTimer as Timer);
     this.recheckTimer = setTimeout(() => {
       this.recheckTimer = 0;
       this.pumpRemovedRechecks(state, context);
     }, delay);
   },
 
-  async pumpRemovedRechecks(this: Discovery, state?, context?) {
+  async pumpRemovedRechecks(this: Discovery, state: ListState, context: ProfileRoute) {
     const checks = state.rechecks,
       generation = this.generation;
     if (
@@ -100,8 +129,8 @@ export const removedRechecksMethods = {
       this.context === context &&
       this.generation === generation &&
       this.recheckObserver === observer;
-    if (checks.pausedUntil > Date.now()) {
-      this.scheduleRemovedRechecks(state, context, checks.pausedUntil - Date.now());
+    if (checks.pausedUntil! > Date.now()) {
+      this.scheduleRemovedRechecks(state, context, checks.pausedUntil! - Date.now());
       return;
     }
     // Measure candidates together before painting the checking pill. IntersectionObserver updates eligibility.
@@ -109,28 +138,28 @@ export const removedRechecksMethods = {
       .map((ref) => ref.deref())
       .filter((node) => node?.isConnected)
       .map((node) => {
-        const rect = node.getBoundingClientRect(),
+        const rect = node!.getBoundingClientRect(),
           height = globalThis.innerHeight || 800;
         return {
-          node,
+          node: node!,
           distance: rect.bottom < 0 ? -rect.bottom : rect.top > height ? rect.top - height : 0
         };
       })
       .sort((a, b) => a.distance - b.distance);
     const next = near.find(({ node }) => {
-      const post = state.items.get(node.dataset.key);
+      const post = state.items.get(node.dataset.key!);
       return !node.hidden && post?.removal?.removed && !post.approved;
     });
     const checker = this.removalChecker?.();
     if (!next || !checker || checks.done >= checks.limit) return;
     const { node } = next,
-      post = state.items.get(node.dataset.key),
+      post = state.items.get(node.dataset.key!)!,
       controller = (checks.controller = new AbortController());
     checks.busy = true;
     checks.post = post;
     post.checking = true;
     this.refreshRemovalPill(post);
-    let result;
+    let result: RemovalCheckResult;
     try {
       result = await checker.checkItem(
         {
@@ -139,8 +168,8 @@ export const removedRechecksMethods = {
           created: post.created,
           subreddit: post.subreddit,
           permalink: post.permalink,
-          knownState: post.removal.state,
-          flags: post.removal.flags,
+          knownState: post.removal!.state,
+          flags: post.removal!.flags,
           moderation: post.moderation
         },
         { view: true, stored: true, signal: controller.signal }
@@ -168,7 +197,7 @@ export const removedRechecksMethods = {
       this.scheduleRemovedRechecks(state, context, Math.max(1000, checks.pausedUntil - Date.now()));
       return;
     }
-    checks.near.delete(node.dataset.key);
+    checks.near.delete(node.dataset.key!);
     this.recheckObserver.unobserve(node);
     if (result?.record) {
       checks.done++;
@@ -195,7 +224,7 @@ export const removedRechecksMethods = {
   // self-deleted. A live item that is still being checked waits; mergeArchiveHistory runs again after each check.
   // The profile walk is newest first: once it has passed an item's date without listing it, the item is not on your
   // profile. Posts also count the Posts tab walk; a completed walk has passed everything (spec §27).
-  livePassed(this: Discovery, item?) {
+  livePassed(this: Discovery, item: DiscoveryPost) {
     const state = this.listState,
       tail = state?.liveTail || {};
     if (state?.liveDone) return true;
@@ -205,12 +234,12 @@ export const removedRechecksMethods = {
     );
   },
 
-  mergeArchiveItem(this: Discovery, key?) {
+  mergeArchiveItem(this: Discovery, key: string) {
     const state = this.listState,
       R = globalThis.RTRemovalModel,
       item = state?.archiveHistory?.get(key);
     if (!item || !R?.afterDeletion) return false;
-    const existing = state.items.get(key),
+    const existing = state!.items.get(key),
       live = existing && !existing.saved ? existing : null;
     if (live?.source === 'arctic-shift' || (live && live.removal?.state !== 'deleted')) return false;
     if (!live && !this.livePassed(item)) return false;
@@ -219,13 +248,13 @@ export const removedRechecksMethods = {
     if (!removal) return false;
     item.removal = removal;
     if (existing && !(existing.saved && existing.source === 'arctic-shift')) this.dropCard(key);
-    state.items.set(key, item);
+    state!.items.set(key, item);
     return true;
   },
 
   /* The saved Removed list (spec §27): shown at once on open, so search and the list answer before the walk does.
        Each entry is marked saved until a fresh check replaces it; a complete walk drops the rest and saves its result. */
-  async showSavedRemoved(this: Discovery, state?, context?) {
+  async showSavedRemoved(this: Discovery, state: ListState, context: ProfileRoute) {
     const me = globalThis.RTNativeRemoval?.identity(document),
       R = globalThis.RTRemovalModel;
     if (!me || !R || !this.removalCache || me.username.toLowerCase() !== context.username.toLowerCase())
@@ -234,14 +263,14 @@ export const removedRechecksMethods = {
     Promise.resolve()
       .then(() => this.removalCache({ action: 'list-seen', owner: me.owner, username: me.username }))
       .catch(() => {});
-    let saved;
+    let saved: { items?: SavedRemoved[]; historyAt?: number };
     try {
       saved = await this.removalCache({ action: 'list-load', owner: me.owner, username: me.username });
     } catch {
       return;
     }
     if (this.listState !== state || !Array.isArray(saved?.items)) return;
-    state.savedHistoryAt = Number.isFinite(saved.historyAt) && saved.historyAt > 0 ? saved.historyAt : 0;
+    state.savedHistoryAt = Number.isFinite(saved.historyAt) && saved.historyAt! > 0 ? saved.historyAt! : 0;
     for (const raw of saved.items) {
       const post = this.savedRemovedPost(raw, context);
       if (post && !state.items.has(itemKey(post))) state.items.set(itemKey(post), post);
@@ -249,10 +278,10 @@ export const removedRechecksMethods = {
     if (state.items.size) this.renderOwnList();
   },
 
-  savedRemovedPost(this: Discovery, raw?, context?) {
-    const label = globalThis.RTRemovalModel?.STATES[raw.removal?.state]?.label;
+  savedRemovedPost(this: Discovery, raw: SavedRemoved, context: ProfileRoute) {
+    const label = globalThis.RTRemovalModel?.STATES[raw.removal?.state!]?.label;
     if (!label || (raw.source === 'arctic-shift' && !this.settings.archiveDiscovery)) return null;
-    const source = raw.source === 'arctic-shift' ? { source: 'arctic-shift' } : undefined,
+    const source = raw.source === 'arctic-shift' ? { source: 'arctic-shift' as const } : undefined,
       base = {
         id: raw.id,
         author: context.username,
@@ -267,7 +296,7 @@ export const removedRechecksMethods = {
         over_18: raw.over18,
         spoiler: raw.spoiler
       };
-    const post =
+    const post = (
       raw.kind === 'comment'
         ? env.M.normalizeComment(
             {
@@ -278,19 +307,20 @@ export const removedRechecksMethods = {
             },
             source
           )
-        : env.M.normalizePost({ ...base, title: raw.title, selftext: raw.body, is_self: true }, source);
+        : env.M.normalizePost({ ...base, title: raw.title, selftext: raw.body, is_self: true }, source)
+    ) as DiscoveryPost | null;
     if (!post) return null;
-    if (raw.postType) post.postType = raw.postType;
+    if (raw.postType) post.postType = raw.postType as RTPostType;
     if (!Number.isFinite(raw.score)) post.factsUnknown = true;
-    post.removal = { ...raw.removal, label, removed: true };
+    post.removal = { ...raw.removal!, label, removed: true };
     post.saved = true;
     return post;
   },
 
-  settleSavedRemoved(this: Discovery, state?) {
+  settleSavedRemoved(this: Discovery, state: ListState) {
     const keepArchive = state.archiveHistoryError || !this.settings.archiveDiscovery;
     // An incremental history read didn't re-read archive removals older than its floor: those stay from the saved list.
-    const unread = (post?) =>
+    const unread = (post: DiscoveryPost) =>
       post.source === 'arctic-shift' &&
       state.historyFloor != null &&
       !state.archiveHistoryError &&
@@ -323,16 +353,18 @@ export const removedRechecksMethods = {
         postScore: post.postScore,
         postComments: post.postComments,
         thumbnail:
-          (post.media || []).map((m) => (m.kind === 'video' ? m.poster : m.url)).find(Boolean) ||
+          (post.media || [])
+            .map((m) => (m.kind === 'video' ? m.poster : (m as RTMediaImageItem).url))
+            .find(Boolean) ||
           post.thumbnail ||
           '',
         over18: post.over18 === true,
         spoiler: post.spoiler === true,
         removal: {
-          state: post.removal.state,
-          confidence: post.removal.confidence,
-          why: post.removal.why,
-          flags: post.removal.flags || []
+          state: post.removal!.state,
+          confidence: post.removal!.confidence,
+          why: post.removal!.why,
+          flags: post.removal!.flags || []
         }
       }));
     Promise.resolve(
@@ -351,7 +383,7 @@ export const removedRechecksMethods = {
   },
 
   // The card was drawn for a different record of this item (live or archived); the next render draws a new one.
-  dropCard(this: Discovery, key?) {
+  dropCard(this: Discovery, key: string) {
     const node = this.nodes.get(key);
     this.nodes.delete(key);
     this.postMetadata?.delete(key);
@@ -371,8 +403,8 @@ export const removedRechecksMethods = {
     const group = this.activeProfileBatch,
       position = group?.nodes.indexOf(node) ?? -1;
     if (position >= 0) {
-      group.nodes.splice(position, 1);
-      if (!group.nodes.length) this.finishProfileBatch(group);
+      group!.nodes.splice(position, 1);
+      if (!group!.nodes.length) this.finishProfileBatch(group!);
     }
     const slot = this.outerVirtualSlot(node);
     this.stopWatchingRecovery(node);

@@ -3,19 +3,58 @@ import { env } from './env';
 import { FEED_TRIGGER } from './constants';
 import { itemKey, make } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type { DiscoveryPost, SourceError } from './types';
 
-export const activityRecoveryMethods = {
+type H = HTMLElement;
+type StatusInput = Pick<DiscoveryPost, 'fullname' | 'status'> & { kind?: string };
+interface RecoveryCandidate {
+  id: string;
+  node: HTMLElement | undefined;
+  kind: string;
+  status: RTNormalizedPost['status'];
+  native?: Element;
+}
+
+interface ActivityRecoveryMethods {
+  openDatePicker(this: Discovery, dropdown?: Element | null): void;
+  ensureActivityArchive(this: Discovery): void;
+  updateActivityEmptyState(this: Discovery): void;
+  nativeRestrictions(
+    this: Discovery,
+    native?: Element | null
+  ): {
+    over18: boolean;
+    spoiler: boolean;
+    restricted: boolean;
+  };
+  watchRecovery(this: Discovery, node: Element): void;
+  stopWatchingRecovery(this: Discovery, node: Element): boolean;
+  recoveryInView(this: Discovery, node?: HTMLElement | null): boolean;
+  scheduleRecovery(this: Discovery): void;
+  verifiedStatus(this: Discovery, post: StatusInput, native?: Element | null): RTNormalizedPost['status'];
+  eligibleProfilePost(this: Discovery, post: DiscoveryPost, node?: HTMLElement | null): boolean;
+  omitArchiveCard(this: Discovery, post: DiscoveryPost, node?: HTMLElement | null): boolean;
+  matchesActivity(
+    this: Discovery,
+    post: DiscoveryPost,
+    node?: HTMLElement | null,
+    visible?: Set<string>
+  ): boolean;
+  syncActivityPresentation(this: Discovery): void;
+}
+
+export const activityRecoveryMethods: ActivityRecoveryMethods = {
   // Calendar for Custom…: the same one as everywhere (docs/date-picker-mobile-spec.md).
-  openDatePicker(this: Discovery, dropdown?) {
+  openDatePicker(this: Discovery, dropdown?: Element | null) {
     const Picker = globalThis.RCSDatePicker;
     if (!Picker) return;
     this.rtPicker?.close(false);
     const picker = (this.rtPicker = Picker.hosted({
       label: 'Filter activity by date',
       anchor: () => dropdown?.querySelector(FEED_TRIGGER),
-      onChange: (bounds?) => {
-        const next = (globalThis as any).RTFeedFilters.clone(
-          this.rtFilters || (globalThis as any).RTFeedFilters.empty()
+      onChange: (bounds) => {
+        const next = globalThis.RTFeedFilters!.clone(
+          this.rtFilters || (globalThis.RTFeedFilters!.empty() as RTFeedFilterState)
         );
         next.date = Picker.toRange(bounds);
         this.setFilters(next);
@@ -117,7 +156,8 @@ export const activityRecoveryMethods = {
       body.append(copy);
       root.append(creative, body);
       empty.append(root);
-      const template = globalThis.RTProfileNoticeGuard?.emptyTemplate?.() || this.emptyFeed?.cloneNode(true);
+      const template = (globalThis.RTProfileNoticeGuard?.emptyTemplate?.() ||
+        this.emptyFeed?.cloneNode(true)) as Element | undefined;
       if (
         template?.querySelector('[data-testid="empty-state-creative"]') &&
         template.querySelector('[role="heading"],h2')
@@ -125,7 +165,7 @@ export const activityRecoveryMethods = {
         empty.className = template.className;
         empty.replaceChildren(...template.childNodes);
         for (const child of empty.querySelectorAll('[id]')) child.removeAttribute('id');
-        this.emptyTitle = empty.querySelector('[role="heading"],h2');
+        this.emptyTitle = empty.querySelector<H>('[role="heading"],h2');
         const description = empty.querySelector('.text-body-1');
         if (description)
           description.textContent = 'In loaded activity. Search and archive coverage may be incomplete.';
@@ -133,23 +173,23 @@ export const activityRecoveryMethods = {
       this.feed.before(empty);
     }
     const noun =
-      this.context.view === 'comments'
+      this.context!.view === 'comments'
         ? 'comments'
-        : this.context.view === 'posts'
+        : this.context!.view === 'posts'
           ? 'posts'
           : 'posts or comments';
     const text = this.isSearch()
-      ? this.context.q
-        ? 'Hm... we couldn\'t find any results for "' + this.context.q + '"'
+      ? this.context!.q
+        ? 'Hm... we couldn\'t find any results for "' + this.context!.q + '"'
         : 'No ' + (this.searchKind() === 'comment' ? 'comments' : 'posts') + ' found'
       : this.blockedDeletedUnavailable()
         ? 'Deleted activity needs the archive'
         : 'No ' + (this.activityFilter === 'all' ? '' : this.activityFilter + ' ') + noun + ' found';
-    if (this.emptyTitle.textContent !== text) this.emptyTitle.textContent = text;
+    if (this.emptyTitle!.textContent !== text) this.emptyTitle!.textContent = text;
     this.activityEmpty.hidden = false;
   },
 
-  nativeRestrictions(this: Discovery, native?) {
+  nativeRestrictions(this: Discovery, native?: Element | null) {
     const over18 = Boolean(native?.matches('[nsfw],[is-nsfw],[over-18]')),
       spoiler = Boolean(native?.hasAttribute('spoiler'));
     return {
@@ -160,7 +200,7 @@ export const activityRecoveryMethods = {
     };
   },
 
-  watchRecovery(this: Discovery, node?) {
+  watchRecovery(this: Discovery, node: Element) {
     if (typeof IntersectionObserver !== 'function' || this.recoveryObserved.has(node)) return;
     if (!this.recoveryObserver) {
       const observer = (this.recoveryObserver = new IntersectionObserver(
@@ -180,13 +220,13 @@ export const activityRecoveryMethods = {
     this.recoveryObserver.observe(node);
   },
 
-  stopWatchingRecovery(this: Discovery, node?) {
+  stopWatchingRecovery(this: Discovery, node: Element) {
     if (!this.recoveryObserved?.delete(node)) return false;
     this.recoveryObserver?.unobserve(node);
     return true;
   },
 
-  recoveryInView(this: Discovery, node?) {
+  recoveryInView(this: Discovery, node?: HTMLElement | null) {
     if (!node) return false;
     const slot = this.feedSlot(node);
     if (!slot.isConnected || slot.hidden || slot.hasAttribute('data-rt-filter-hidden')) return false;
@@ -209,7 +249,7 @@ export const activityRecoveryMethods = {
       this.sourceRetries?.get('recovery')?.timer
     )
       return;
-    const candidates = new Map();
+    const candidates = new Map<string, RecoveryCandidate>();
     for (const post of this.renderedPosts || []) {
       const key = itemKey(post);
       if (post.archivedBody || this.archived.has(key) || this.recoveryChecked.has(post.fullname)) continue;
@@ -257,7 +297,7 @@ export const activityRecoveryMethods = {
         this.settings.archiveDiscovery &&
         this.settings.restoreDeletedContent;
       // Ids count as checked only once the archive has answered; a failed request leaves them for the retry.
-      let group = [];
+      let group: [string, RecoveryCandidate][] = [];
       try {
         for (const kind of ['post', 'comment']) {
           group = [...candidates.entries()]
@@ -274,7 +314,7 @@ export const activityRecoveryMethods = {
           for (const [id] of group) this.recoveryChecked.add(id);
           this.clearSourceRetries((name) => name === 'recovery');
           for (const raw of result.posts || []) {
-            const archived = env.M.normalizeItem(raw, { source: 'arctic-shift' });
+            const archived = env.M.normalizeItem(raw, { source: 'arctic-shift' }) as DiscoveryPost | null;
             if (!archived || archived.author.toLowerCase() !== context.username.toLowerCase()) continue;
             const proof = candidates.get(archived.fullname);
             if (!proof) continue;
@@ -303,12 +343,12 @@ export const activityRecoveryMethods = {
         if (current()) {
           // A busy or briefly unavailable archive is retried quietly with backoff.
           if (
-            this.transientFailure(error, 'archive') &&
-            this.scheduleSourceRetry('recovery', error, 'archive')
+            this.transientFailure(error as SourceError, 'archive') &&
+            this.scheduleSourceRetry('recovery', error as SourceError, 'archive')
           )
             return;
           for (const [id] of group) this.recoveryChecked.add(id);
-          this.sourceErrors.recovery = error.message;
+          this.sourceErrors.recovery = (error as Error).message;
           this.setStatus('Archived details could not be loaded. Select Refresh activity to retry.', true);
         }
       } finally {
@@ -322,7 +362,7 @@ export const activityRecoveryMethods = {
     }, 80);
   },
 
-  verifiedStatus(this: Discovery, post?, native?) {
+  verifiedStatus(this: Discovery, post: StatusInput, native?: Element | null) {
     if (['deleted', 'removed'].includes(post.status)) return post.status;
     const stored = this.postStatuses.get(post.fullname);
     if (!native) return stored || post.status;
@@ -334,12 +374,12 @@ export const activityRecoveryMethods = {
         body?.querySelector('[data-rt-original-text]')?.getAttribute('data-rt-original-text') ||
         body?.textContent?.trim();
     // The restored body keeps Reddit's original notice in data-rt-original-text.
-    const status = env.M.domStatus(native) || env.M.noticeStatus(text);
-    if (status) this.postStatuses.set(post.fullname, status);
+    const status = (env.M.domStatus(native) || env.M.noticeStatus(text)) as RTNormalizedPost['status'] | '';
+    if (status) this.postStatuses.set(post.fullname, status as 'available' | 'deleted' | 'removed');
     return status || stored || post.status;
   },
 
-  eligibleProfilePost(this: Discovery, post?, node?) {
+  eligibleProfilePost(this: Discovery, post: DiscoveryPost, node?: HTMLElement | null) {
     // Search metadata omits the true type. Hydrate the native fragment before
     // applying type/media filters; date and community still narrow candidates.
     if (!this.filterMatch(post, { hydrate: this.isSearch() })) return false;
@@ -349,7 +389,7 @@ export const activityRecoveryMethods = {
     return ['deleted', 'removed'].includes(status);
   },
 
-  omitArchiveCard(this: Discovery, post?, node?) {
+  omitArchiveCard(this: Discovery, post: DiscoveryPost, node?: HTMLElement | null) {
     return (
       this.activityFilter === 'deleted' &&
       post.source === 'arctic-shift' &&
@@ -359,7 +399,12 @@ export const activityRecoveryMethods = {
     );
   },
 
-  matchesActivity(this: Discovery, post?, node?, visible: any = (this as any).visibleIds()) {
+  matchesActivity(
+    this: Discovery,
+    post: DiscoveryPost,
+    node?: HTMLElement | null,
+    visible: Set<string> = this.visibleIds()
+  ) {
     if (!this.filterMatch(post)) return false;
     if (this.activityFilter === 'all') return true;
     const status = this.verifiedStatus(

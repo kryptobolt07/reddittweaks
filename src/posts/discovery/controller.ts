@@ -42,6 +42,7 @@ import type {
   RedditRead,
   RemovalCacheRequest,
   RemovalChecker,
+  RemovedTabObserver,
   ReplyAuthor,
   ReplyContext,
   ReplyPatch,
@@ -456,12 +457,12 @@ export class Discovery {
   declare onHeaderResize: () => void;
   declare noteAction: (() => unknown) | null;
   declare tabPages: TabPages | null;
-  declare removedTabObserver: MutationObserver | null;
+  declare removedTabObserver: RemovedTabObserver | null;
   declare removedTabOwner: string | undefined;
   declare removedTabSelection: Map<HTMLElement, SelectedTabState> | null;
   declare removedTabShown: HTMLElement | null;
   declare removedTabWrites: { n: number; frame: number } | undefined;
-  declare onRemovedTab: (event: Event) => void;
+  declare onRemovedTab: ((event: Event) => void) | undefined;
   declare stripGroup: HTMLElement | null;
   declare stripLeft: number;
   declare stripUser: string;

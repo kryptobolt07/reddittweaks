@@ -3,9 +3,13 @@ import { env } from './env';
 import { historyFullMs, removedHistoryPages, removedVisitorPages } from './constants';
 import { itemKey } from './dom-helpers';
 import { pageRoute } from './route-identity';
+import type { NativeIdentity } from '../native-removal';
+import type { DiscoveryPost, ProfileRoute, ReadResponse } from './types';
+
+type E = Error;
 
 export const removedSummaryMethods = {
-  async removedThenDeleted(this: Discovery, context?) {
+  async removedThenDeleted(this: Discovery, context: ProfileRoute) {
     const state = this.listState,
       R = globalThis.RTRemovalModel;
     if (!state || !R?.afterDeletion) return;
@@ -18,7 +22,7 @@ export const removedSummaryMethods = {
         pageRoute()?.key === context.key;
     const me = globalThis.RTNativeRemoval?.identity(document);
     if (!this.settings.archiveDiscovery) {
-      state.removalNotes.add('Turn on “Use the archive” to include items you deleted after a removal.');
+      state.removalNotes!.add('Turn on “Use the archive” to include items you deleted after a removal.');
       return;
     }
     let added = 0;
@@ -37,14 +41,14 @@ export const removedSummaryMethods = {
     let complete = true;
     const kinds = state.window ? [context.type === 'comments' ? 'comment' : 'post'] : ['post', 'comment'];
     for (const kind of kinds) {
-      let before = state.window?.before ?? null;
-      const cursors = new Set();
+      let before: number | null = state.window?.before ?? null;
+      const cursors = new Set<number>();
       const historyPages = this.removedHistoryPages ?? removedHistoryPages;
       for (let page = 0; page < historyPages; page++) {
         if (!current()) return;
         // Arctic Shift sometimes refuses a heavy author query once (HTTP 422) and answers the next try.
-        let result,
-          failure = null;
+        let result: ReadResponse | undefined,
+          failure: Error | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             result = await this.archive({
@@ -57,9 +61,9 @@ export const removedSummaryMethods = {
             failure = null;
             break;
           } catch (error) {
-            failure = error;
+            failure = error as Error;
             if (!current()) return;
-            if (/turned off|preference|account changed|forbidden/i.test(error.message || '')) break;
+            if (/turned off|preference|account changed|forbidden/i.test((error as E).message || '')) break;
             if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, this.archiveRetryMs ?? 2000));
           }
         }
@@ -67,7 +71,7 @@ export const removedSummaryMethods = {
           if (!current()) return;
           complete = false;
           state.archiveHistoryError = true;
-          state.removalNotes.add(
+          state.removalNotes!.add(
             'The archive didn’t answer for deleted items (' +
               String(failure.message || 'request failed').replace(/\.$/, '') +
               ')'
@@ -83,7 +87,7 @@ export const removedSummaryMethods = {
                   source: 'arctic-shift'
                 })
           )
-          .filter(Boolean);
+          .filter(Boolean) as DiscoveryPost[];
         for (const item of found) {
           if (
             (item.kind === 'comment' ? 'comment' : 'post') !== kind ||
@@ -107,7 +111,7 @@ export const removedSummaryMethods = {
         }
         if (added) this.renderOwnList();
         if (
-          (state.window && found.some((item) => item.created < state.window.after)) ||
+          (state.window && found.some((item) => item.created < state.window!.after)) ||
           (floor != null && found.some((item) => item.created < floor)) ||
           !result?.hasMore
         )
@@ -116,24 +120,24 @@ export const removedSummaryMethods = {
           result.cursorStalled ||
           !found.length ||
           !Number.isSafeInteger(result.before) ||
-          result.before <= 0 ||
-          (before != null && result.before >= before) ||
-          cursors.has(result.before)
+          (result.before as number) <= 0 ||
+          (before != null && (result.before as number) >= before) ||
+          cursors.has(result.before as number)
         ) {
           complete = false;
-          state.removalNotes.add(
+          state.removalNotes!.add(
             'Archive pagination stalled for ' + kind + ' history; coverage is incomplete.'
           );
           break;
         }
         if (page === historyPages - 1) {
           complete = false;
-          state.removalNotes.add(
+          state.removalNotes!.add(
             'Archive ' + kind + ' history stopped at ' + historyPages + ' pages; coverage is incomplete.'
           );
           break;
         }
-        before = result.before;
+        before = result.before as number;
         cursors.add(before);
       }
       // This kind has nothing more to add in this run.
@@ -146,8 +150,8 @@ export const removedSummaryMethods = {
 
   // Your profile as a signed-out visitor sees it, newest first, read only as far back as the items being checked
   // (spec §18). Page 1 can be a cached copy, so newer items simply aren't seen and get direct checks instead.
-  async visitorPages(this: Discovery, items?, me?, source = 'overview') {
-    const state = this.listState,
+  async visitorPages(this: Discovery, items: DiscoveryPost[], me: NativeIdentity, source = 'overview') {
+    const state = this.listState!,
       visitors = (state.visitors ||= {}),
       v = (visitors[source] ||= {
         seen: new Set(),
@@ -192,7 +196,7 @@ export const removedSummaryMethods = {
         state.removalNotes ||= new Set();
         state.removalNotes.add(
           'The signed-out profile couldn’t be read (' +
-            String(error.message || 'request failed').replace(/\.$/, '') +
+            String((error as Error).message || 'request failed').replace(/\.$/, '') +
             '); items were checked one by one instead.'
         );
       }
@@ -201,18 +205,18 @@ export const removedSummaryMethods = {
   },
 
   // Removed counts follow the selected tab (All, Posts, Comments) and the applied filters, like the rows below them.
-  removedScope(this: Discovery, post?) {
+  removedScope(this: Discovery, post: DiscoveryPost) {
     const comment = post.kind === 'comment',
       type = this.context?.type || 'all';
     if (type === 'comments' ? !comment : type !== 'all' && comment) return false;
     const state = {
-      ...this.rtFilters,
+      ...this.rtFilters!,
       types: comment && type === 'comments' ? [] : this.rtFilters?.types || []
     };
     return (
       this.ownListDateMatch(post) &&
       (!this.rtFilters ||
-        (globalThis as any).RTFeedFilters.predicate(state)({
+        globalThis.RTFeedFilters!.predicate(state)({
           created: post.created,
           kind: post.kind,
           subreddit: post.subreddit,
@@ -245,13 +249,13 @@ export const removedSummaryMethods = {
     return counts;
   },
 
-  summarizeRemoved(this: Discovery, error?) {
-    const state = this.listState,
+  summarizeRemoved(this: Discovery, error?: string) {
+    const state = this.listState!,
       counts = this.removedCounts(),
-      n = (value?) => value.toLocaleString('en-US');
-    if (this.context.section && this.discover) this.discover.hidden = !this.settingsError;
+      n = (value: number) => value.toLocaleString('en-US');
+    if (this.context!.section && this.discover) this.discover.hidden = !this.settingsError;
     if (state.storeOpen && !state.fullWalk) {
-      const scoped = (globalThis as any).RTFeedFilters?.isActive?.(this.rtFilters);
+      const scoped = globalThis.RTFeedFilters?.isActive?.(this.rtFilters!);
       const shown = state.localPage?.next ? Math.max(counts.removed, state.scanned) : counts.removed;
       this.setStatus(
         error ||
@@ -262,7 +266,7 @@ export const removedSummaryMethods = {
         Boolean(error)
       );
       const notes = [...(state.removalNotes || [])],
-        line = [];
+        line: string[] = [];
       if (state.storeEmpty) line.push('No saved checks yet');
       if (notes.length) line.push(notes[0]);
       if (this.notice) {
@@ -273,13 +277,13 @@ export const removedSummaryMethods = {
         ].join('\n');
         this.notice.hidden = !line.length;
       }
-      this.status.title =
+      this.status!.title =
         'Shows your posts and comments that others can’t see, as far as Reddit and the archive tell us. Nothing is edited or reported.';
       return;
     }
     // On the Posts or Comments tab, or with filters, the counts describe only what that view lists.
     const type = this.context?.type || 'all',
-      scoped = type !== 'all' || (globalThis as any).RTFeedFilters?.isActive?.(this.rtFilters),
+      scoped = type !== 'all' || globalThis.RTFeedFilters?.isActive?.(this.rtFilters!),
       what = type === 'posts' ? 'posts' : type === 'comments' ? 'comments' : 'posts and comments';
     this.setStatus(
       error ||
@@ -299,8 +303,8 @@ export const removedSummaryMethods = {
               : ''),
       Boolean(error)
     );
-    const notes = [];
-    if (this.searchParsed.invalid) notes.push(error);
+    const notes: string[] = [];
+    if (this.searchParsed!.invalid) notes.push(error!);
     if (counts.unknownComments)
       notes.push(
         n(counts.unknownComments) +
@@ -337,24 +341,24 @@ export const removedSummaryMethods = {
     // Removed has no refresh button (spec §27): reloading the page shows the saved list at once and checks again.
     if (state.error)
       notes.push(
-        this.context.section
+        this.context!.section
           ? 'The check is incomplete. Reload the page to retry.'
           : 'The check is incomplete. Select Refresh to retry.'
       );
     // One short line; every reason is in its tooltip.
     const unknown = counts.unknownComments + counts.unknownPosts,
-      line = [];
-    if (this.searchParsed.invalid && error) line.push(error);
+      line: string[] = [];
+    if (this.searchParsed!.invalid && error) line.push(error);
     if (unknown) line.push(n(unknown) + ' couldn’t be checked');
     if (state.capped) line.push('stopped at ' + n(state.scanned) + ' items');
     if (state.error)
-      line.push(this.context.section ? 'incomplete · reload to retry' : 'incomplete · Refresh to retry');
+      line.push(this.context!.section ? 'incomplete · reload to retry' : 'incomplete · Refresh to retry');
     if (this.notice) {
       this.notice.textContent = line.join(' · ');
       this.notice.title = notes.join('\n');
       this.notice.hidden = !line.length;
     }
-    this.status.title =
+    this.status!.title =
       'Shows your posts and comments that others can’t see, as far as Reddit and the archive tell us. Nothing is edited or reported.';
   },
 
