@@ -46,6 +46,9 @@ node_modules/
 /extension/native-identities.js
 /extension/adapter.js
 /extension/account-broker.js
+/extension/popup.js
+/extension/popup-accounts.js
+/extension/popup-mutes.js
 /extension/data-client.js
 /extension/search-core.js
 /extension/date-picker.js

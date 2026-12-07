@@ -1,23 +1,45 @@
 /* Popup Accounts card (docs/account-switcher-spec.md): saved accounts with Switch, Sign in again, Remove and Add account.
    The worker keeps the sessions; this page only receives names, avatars and states. */
+interface PopupAccount {
+  owner: string;
+  username: string;
+  avatar: string;
+  savedAt?: number;
+  expired: boolean;
+  current: boolean;
+  private: boolean;
+}
+interface PopupAccountsReply {
+  ok: boolean;
+  error?: string;
+  unsaved?: boolean;
+  accounts?: PopupAccount[];
+  signedOut?: boolean;
+  anonymous?: boolean;
+  detecting?: boolean;
+}
+
 (() => {
   'use strict';
   const card = document.getElementById('accounts-home');
   if (!card) return;
-  const list = card.querySelector('#account-list'),
-    add = card.querySelector('#add-account'),
-    anonymous = card.querySelector('#browse-signed-out'),
-    status = card.querySelector('#accounts-status');
+  const list = card.querySelector<HTMLElement>('#account-list')!,
+    add = card.querySelector<HTMLButtonElement>('#add-account')!,
+    anonymous = card.querySelector<HTMLButtonElement>('#browse-signed-out'),
+    status = card.querySelector<HTMLElement>('#accounts-status')!;
   let signedOut = false;
-  const ask = (message) =>
+  const ask = (message: Record<string, unknown>): Promise<PopupAccountsReply> =>
     Promise.resolve()
       .then(() => chrome.runtime.sendMessage({ scope: 'rt-accounts', ...message }))
       .then(
-        (r) => r || { ok: false, error: 'Accounts are unavailable.' },
-        (error) => ({ ok: false, error: error?.message || 'Accounts are unavailable.' })
+        (r: PopupAccountsReply | undefined) => r || { ok: false, error: 'Accounts are unavailable.' },
+        (error: { message?: string } | undefined) => ({
+          ok: false,
+          error: error?.message || 'Accounts are unavailable.'
+        })
       );
   // A signed-in session the worker has not saved yet: it asks the open Reddit tabs to report it; try again shortly.
-  const send = async (message) => {
+  const send = async (message: Record<string, unknown>) => {
     let result = await ask(message);
     for (let attempt = 0; attempt < 3 && result?.unsaved; attempt++) {
       say('Checking which account Reddit is signed in to…');
@@ -26,22 +48,26 @@
     }
     return result;
   };
-  const say = (text, error = false) => {
+  const say = (text: string, error = false) => {
     status.textContent = text;
     status.classList.toggle('error', error);
   };
-  const make = (tag, cls, text) => {
+  const make = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls?: string,
+    text?: string | null
+  ): HTMLElementTagNameMap[K] => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   };
-  const busy = (on) => {
+  const busy = (on: boolean) => {
     for (const b of card.querySelectorAll('button')) b.disabled = on || (b === anonymous && signedOut);
   };
   let detectRetries = 0,
-    detectTimer = 0;
-  async function refresh({ recheck = false } = {}) {
+    detectTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  async function refresh({ recheck = false } = {}): Promise<void> {
     clearTimeout(detectTimer);
     const result = await send({ action: 'list' });
     if (!result?.ok) {
@@ -60,7 +86,7 @@
       anonymous.setAttribute('aria-pressed', String(signedOut));
     }
     add.textContent = signedOut ? 'Sign in' : 'Add account';
-    if (!result.accounts.length) {
+    if (!result.accounts!.length) {
       list.replaceChildren(
         make(
           'li',
@@ -72,7 +98,7 @@
               : 'No saved accounts yet. Accounts you’re signed in to on Reddit are saved automatically.'
         )
       );
-    } else list.replaceChildren(...result.accounts.map(row));
+    } else list.replaceChildren(...result.accounts!.map(row));
     if (result.detecting && detectRetries < 2) {
       detectRetries++;
       detectTimer = setTimeout(() => refresh({ recheck: true }), 800);
@@ -89,20 +115,20 @@
     if (!r?.ok) say(r?.error || 'Could not open Reddit sign-in.', true);
     else say('Sign in on the Reddit tab. The new account is saved when you do.');
   }
-  function row(account) {
+  function row(account: PopupAccount) {
     const li = make('li');
     li.dataset.owner = account.owner;
     if (account.current) li.dataset.current = 'true';
     if (account.expired) li.dataset.expired = 'true';
     const fallback = make('span', 'account-avatar', (account.username || '?')[0]);
     fallback.setAttribute('aria-hidden', 'true');
-    let avatar = fallback;
+    let avatar: HTMLElement = fallback;
     if (account.avatar) {
       avatar = make('img', 'account-avatar');
-      avatar.alt = '';
-      avatar.referrerPolicy = 'no-referrer';
+      (avatar as HTMLImageElement).alt = '';
+      (avatar as HTMLImageElement).referrerPolicy = 'no-referrer';
       avatar.addEventListener('error', () => avatar.replaceWith(fallback), { once: true });
-      avatar.src = account.avatar;
+      (avatar as HTMLImageElement).src = account.avatar;
     }
     const copy = make('span', 'account-copy');
     copy.append(
@@ -127,7 +153,7 @@
       keep.type = 'button';
       keep.setAttribute('aria-label', 'Save u/' + account.username + ' permanently on this device');
       keep.title = 'Save permanently on this device';
-      let saveTimer = 0;
+      let saveTimer: ReturnType<typeof setTimeout> | 0 = 0;
       keep.addEventListener('click', async () => {
         if (!keep.classList.contains('confirming')) {
           keep.classList.add('confirming');
@@ -176,7 +202,7 @@
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove u/' + account.username + ' from this device');
       remove.title = 'Remove from this device';
-      let timer = 0;
+      let timer: ReturnType<typeof setTimeout> | 0 = 0;
       remove.addEventListener('click', async () => {
         if (!remove.classList.contains('confirming')) {
           remove.classList.add('confirming');
@@ -203,7 +229,7 @@
   }
   add.addEventListener('click', addAccount);
   // Anonymous browsing signs Reddit out in this window (accounts stay saved), so it asks once more.
-  let armed = 0;
+  let armed: ReturnType<typeof setTimeout> | 0 = 0;
   anonymous?.addEventListener('click', async () => {
     if (signedOut) return;
     if (!anonymous.classList.contains('confirming')) {
@@ -230,7 +256,7 @@
       say(r?.error || 'Could not sign out here.', true);
     }
   });
-  const home = card.closest('#panel-home');
+  const home = card.closest<HTMLElement>('#panel-home');
   if (home?.hidden) {
     const observer = new MutationObserver(() => {
       if (home.hidden) return;

@@ -2397,7 +2397,9 @@ test('Data tab: an older reply never replaces a newer one', async (t) => {
         : dataReplies({ threads: () => ({ posts: 1, byOwner: { t2_a: 1 } }) })(request)
   });
   await settle();
-  p.w.eval('updateDataTab({fresh:true})');
+  const clear = p.w.document.getElementById('clear-messages');
+  clear.click();
+  clear.click();
   await settle();
   await settle();
   assert.equal(groups(p.w.document).length, 1);

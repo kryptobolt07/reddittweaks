@@ -1,59 +1,123 @@
 /* Popup UI controller for Local Keyword & Content Muting rules + Data tab Thread Visit History. */
+interface MuteRule {
+  id: string;
+  kind: string;
+  pattern: string;
+  matchMode?: string;
+  unless?: string;
+  targets?: string[];
+  scope?: string;
+  subreddits?: string[];
+  expiresAt: number;
+  enabled: boolean;
+}
+interface MuteStore {
+  rules: MuteRule[];
+  allowlistSubs?: string[];
+}
+interface MuteModelApi {
+  normalizeStore(raw: unknown): MuteStore;
+  reasonLabel(rule: MuteRule): string;
+  validateSafeRegex(pattern: string): { ok: boolean; error?: string };
+  EXPIRY_PRESETS: readonly { id: string; label: string; ms: number }[];
+}
+interface MuteReply {
+  ok?: boolean;
+  error?: string;
+  store?: MuteStore;
+  duplicate?: boolean;
+  rule?: MuteRule;
+  added?: number;
+  skipped?: number;
+}
+interface MuteChoiceView {
+  key: string;
+  trigger: HTMLButtonElement;
+  menu: HTMLElement;
+  options: HTMLElement[];
+  value: string;
+  paint(): void;
+  setValue(next: string | undefined, options?: { silent?: boolean }): void;
+  close(focus?: boolean): void;
+  open(): void;
+}
+interface SubCandidate {
+  name: string;
+  display: string;
+  icon: string;
+}
+interface RemoteSuggestion {
+  name: string;
+  key?: string;
+  icon: string;
+  matched: boolean;
+}
+interface RemoteItem {
+  name?: string;
+  key?: string;
+  icon?: string;
+  matched?: boolean;
+}
+interface ActiveRedditTab {
+  tab: { id: number; url: string };
+  url: URL;
+}
+
 (() => {
   'use strict';
-  const Model = globalThis.RTMuteModel;
+  const Model = globalThis.RTMuteModel as unknown as MuteModelApi;
   const runtime = globalThis.chrome?.runtime;
   const tabsApi = globalThis.chrome?.tabs;
   if (!Model || !runtime?.sendMessage) return;
 
-  const listEl = document.getElementById('mute-rules-list');
-  const badgeEl = document.getElementById('mute-rules-badge');
-  const statusEl = document.getElementById('mute-rules-status');
-  const patternEl = document.getElementById('mute-pattern');
-  const unlessEl = document.getElementById('mute-unless');
-  const addBtn = document.getElementById('mute-add-btn');
-  const cancelBtn = document.getElementById('mute-cancel-btn');
-  const importResBtn = document.getElementById('mute-import-res-btn');
-  const importResFile = document.getElementById('mute-import-res-file');
-  const openRedditBtn = document.getElementById('mute-open-reddit-btn');
-  const keywordFieldsEl = document.getElementById('mute-keyword-fields');
-  const subsRowEl = document.getElementById('mute-subs-row');
-  const subsPickerBtn = document.getElementById('mute-subs-picker');
-  const subsMenuEl = document.getElementById('mute-subs-menu');
-  const subsChipsEl = document.getElementById('mute-subs-chips');
-  const targetChips = [...document.querySelectorAll('.mute-target-chip[data-mute-target]')];
+  const listEl = document.getElementById('mute-rules-list') as HTMLElement | null;
+  const badgeEl = document.getElementById('mute-rules-badge') as HTMLElement | null;
+  const statusEl = document.getElementById('mute-rules-status') as HTMLElement | null;
+  const patternEl = document.getElementById('mute-pattern') as HTMLInputElement | null;
+  const unlessEl = document.getElementById('mute-unless') as HTMLInputElement | null;
+  const addBtn = document.getElementById('mute-add-btn') as HTMLButtonElement | null;
+  const cancelBtn = document.getElementById('mute-cancel-btn') as HTMLButtonElement | null;
+  const importResBtn = document.getElementById('mute-import-res-btn') as HTMLButtonElement | null;
+  const importResFile = document.getElementById('mute-import-res-file') as HTMLInputElement | null;
+  const openRedditBtn = document.getElementById('mute-open-reddit-btn') as HTMLButtonElement | null;
+  const keywordFieldsEl = document.getElementById('mute-keyword-fields') as HTMLElement | null;
+  const subsRowEl = document.getElementById('mute-subs-row') as HTMLElement | null;
+  const subsPickerBtn = document.getElementById('mute-subs-picker') as HTMLButtonElement | null;
+  const subsMenuEl = document.getElementById('mute-subs-menu') as HTMLElement | null;
+  const subsChipsEl = document.getElementById('mute-subs-chips') as HTMLElement | null;
+  const targetChips = [...document.querySelectorAll<HTMLElement>('.mute-target-chip[data-mute-target]')];
 
   const isTouch = globalThis.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches === true;
   const REDDIT_HOSTS = ['reddit.com', 'www.reddit.com', 'new.reddit.com', 'sh.reddit.com'];
 
   let currentStore = Model.normalizeStore(null);
-  let editingRuleId = null;
-  let selectedSubs = [];
-  const iconCache = new Map();
-  const choiceViews = new Map();
+  let editingRuleId: string | null = null;
+  let selectedSubs: string[] = [];
+  const iconCache = new Map<string, string>();
+  const choiceViews = new Map<string, MuteChoiceView>();
   let subMenuOpen = false;
-  let subSearchInput = null;
-  let subListEl = null;
-  let subStatusEl = null;
-  let subSuggestTimer = 0;
+  let subSearchInput: HTMLInputElement | null = null;
+  let subListEl: HTMLElement | null = null;
+  let subStatusEl: HTMLElement | null = null;
+  let subSuggestTimer: ReturnType<typeof setTimeout> | 0 = 0;
   let subSuggestGen = 0;
   let subSearching = false;
-  let remoteSuggestions = [];
+  let remoteSuggestions: RemoteSuggestion[] = [];
 
-  function sendMutes(msg) {
+  function sendMutes(msg: Record<string, unknown>): Promise<MuteReply> {
     return Promise.resolve(runtime.sendMessage({ scope: 'rt-mutes', ...msg })).catch(() => ({
       ok: false,
       error: 'Mute storage unavailable.'
     }));
   }
 
-  function setMuteStatus(text, { error = false } = {}) {
+  function setMuteStatus(text: string, { error = false } = {}) {
     if (!statusEl) return;
     statusEl.classList.toggle('error', error);
     statusEl.textContent = text;
   }
 
-  function positionMenu(trigger, menu, desiredWidth) {
+  function positionMenu(trigger: HTMLElement, menu: HTMLElement, desiredWidth: number) {
     const width = Math.max(160, Math.min(desiredWidth, innerWidth - 16));
     const maxHeight = Math.max(120, innerHeight - 16);
     menu.style.width = `${width}px`;
@@ -78,20 +142,20 @@
     if (focusTrigger) subsPickerBtn?.focus({ preventScroll: true });
   }
 
-  function closeAllMuteMenus(except = null) {
+  function closeAllMuteMenus(except: MuteChoiceView | 'subs' | null = null) {
     for (const view of choiceViews.values()) {
       if (view !== except && !view.menu.hidden) view.close(false);
     }
     if (except !== 'subs' && subMenuOpen) closeSubMenu(false);
   }
 
-  function initMuteChoice(triggerId, onChange) {
-    const trigger = document.getElementById(triggerId);
+  function initMuteChoice(triggerId: string, onChange?: (next: string) => void): MuteChoiceView | null {
+    const trigger = document.getElementById(triggerId) as HTMLButtonElement | null;
     const menuId = trigger?.getAttribute('aria-controls');
     const menu = menuId ? document.getElementById(menuId) : null;
     if (!trigger || !menu) return null;
     document.body.append(menu);
-    const options = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    const options = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
     const key = trigger.dataset.muteChoice || triggerId;
     const view = {
       key,
@@ -99,15 +163,15 @@
       menu,
       options,
       value: trigger.dataset.value || options[0]?.dataset.value || ''
-    };
+    } as MuteChoiceView;
 
     view.paint = () => {
       const chosen = options.find((o) => o.dataset.value === view.value) || options[0];
       if (!chosen) return;
-      view.value = chosen.dataset.value;
+      view.value = chosen.dataset.value!;
       trigger.dataset.value = view.value;
       const valSpan = trigger.querySelector('[data-choice-value]');
-      if (valSpan) valSpan.textContent = chosen.dataset.short || chosen.textContent.trim();
+      if (valSpan) valSpan.textContent = chosen.dataset.short || chosen.textContent!.trim();
       for (const option of options) {
         option.setAttribute('aria-checked', String(option === chosen));
         option.tabIndex = -1;
@@ -117,9 +181,9 @@
     view.setValue = (next, { silent = false } = {}) => {
       if (!options.some((o) => o.dataset.value === next)) return;
       const changed = view.value !== next;
-      view.value = next;
+      view.value = next!;
       view.paint();
-      if (changed && !silent) onChange?.(next);
+      if (changed && !silent) onChange?.(next!);
     };
 
     view.close = (focus = false) => {
@@ -149,7 +213,7 @@
     });
     menu.addEventListener('keydown', (e) => {
       const shown = options.filter((o) => !o.hidden);
-      const index = shown.indexOf(document.activeElement);
+      const index = shown.indexOf(document.activeElement as HTMLElement);
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -177,7 +241,8 @@
     }
 
     document.addEventListener('click', (e) => {
-      if (!menu.hidden && !menu.contains(e.target) && !trigger.contains(e.target)) view.close(false);
+      if (!menu.hidden && !menu.contains(e.target as Node) && !trigger.contains(e.target as Node))
+        view.close(false);
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !menu.hidden) view.close(true);
@@ -185,7 +250,7 @@
     document.addEventListener(
       'scroll',
       (e) => {
-        if (!menu.hidden && !menu.contains(e.target)) view.close(false);
+        if (!menu.hidden && !menu.contains(e.target as Node)) view.close(false);
       },
       true
     );
@@ -208,23 +273,23 @@
   }
 
   function getSelectedTargets() {
-    const out = [];
+    const out: string[] = [];
     for (const chip of targetChips) {
       if (chip.getAttribute('aria-pressed') === 'true') {
-        out.push(chip.dataset.muteTarget);
+        out.push(chip.dataset.muteTarget!);
       }
     }
     return out;
   }
 
-  function setSelectedTargets(targets) {
+  function setSelectedTargets(targets: string[] | undefined) {
     const set = new Set(Array.isArray(targets) && targets.length ? targets : ['title', 'comment']);
     for (const chip of targetChips) {
-      chip.setAttribute('aria-pressed', String(set.has(chip.dataset.muteTarget)));
+      chip.setAttribute('aria-pressed', String(set.has(chip.dataset.muteTarget!)));
     }
   }
 
-  function cleanSubName(raw) {
+  function cleanSubName(raw: unknown) {
     const s = String(raw || '')
       .trim()
       .replace(/^\/?r\//i, '')
@@ -247,7 +312,7 @@
   }
 
   // Glyphs for what a rule is about; a community shows its own icon once an open Reddit tab has sent it.
-  const KIND_PATHS = {
+  const KIND_PATHS: Record<string, string> = {
     keyword:
       'M15.5 2.5h-11a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2Zm.2 13a.2.2 0 0 1-.2.2h-11a.2.2 0 0 1-.2-.2v-11c0-.1.1-.2.2-.2h11c.1 0 .2.1.2.2v11ZM6 6.6h8v1.7H6V6.6Zm0 3h8v1.7H6V9.6Zm0 3h5v1.7H6v-1.7Z',
     user: 'M10 10.2a3.9 3.9 0 1 0 0-7.8 3.9 3.9 0 0 0 0 7.8Zm0 1.3c-3.6 0-6.5 2-6.5 4.4 0 .9.7 1.7 1.7 1.7h9.6c1 0 1.7-.8 1.7-1.7 0-2.4-2.9-4.4-6.5-4.4Z',
@@ -257,7 +322,7 @@
       'M9.2 2.5H4a1.5 1.5 0 0 0-1.5 1.5v5.2c0 .4.2.8.4 1.1l6.8 6.8c.6.6 1.5.6 2.1 0l5.3-5.3c.6-.6.6-1.5 0-2.1L10.3 2.9c-.3-.2-.7-.4-1.1-.4ZM6.4 7.7a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z'
   };
 
-  function subIcon(name) {
+  function subIcon(name: string) {
     const span = document.createElement('span');
     span.className = 'mute-sub-icon';
     span.dataset.sub = name;
@@ -280,7 +345,7 @@
     return span;
   }
 
-  function ruleLead(rule) {
+  function ruleLead(rule: MuteRule) {
     if (rule.kind === 'subreddit') return subIcon(rule.pattern);
     const lead = document.createElement('span');
     lead.className = 'mute-sub-icon mute-rule-lead';
@@ -297,8 +362,8 @@
   }
 
   // Asked once for each community, of a Reddit tab that is already open; without one the placeholder stays.
-  const iconsAsked = new Set();
-  async function loadIcons(names) {
+  const iconsAsked = new Set<string>();
+  async function loadIcons(names: unknown[]) {
     const wanted = [
       ...new Set(
         names
@@ -310,7 +375,7 @@
     const active = await findActiveRedditTab();
     if (!active) return;
     for (const name of wanted) iconsAsked.add(name);
-    let icons = null;
+    let icons: Record<string, unknown> | null = null;
     try {
       icons = (
         await tabsApi.sendMessage(
@@ -323,8 +388,8 @@
     for (const [name, url] of Object.entries(icons || {})) {
       if (!wanted.includes(name) || typeof url !== 'string' || !/^https:\/\//i.test(url)) continue;
       iconCache.set(name, url);
-      for (const span of document.querySelectorAll('.mute-sub-icon[data-sub]'))
-        if (span.dataset.sub.toLowerCase() === name) span.replaceWith(subIcon(name));
+      for (const span of document.querySelectorAll<HTMLElement>('.mute-sub-icon[data-sub]'))
+        if (span.dataset.sub!.toLowerCase() === name) span.replaceWith(subIcon(name));
     }
   }
 
@@ -371,7 +436,7 @@
     loadIcons(selectedSubs);
   }
 
-  function toggleSubSelection(sub) {
+  function toggleSubSelection(sub: string) {
     const clean = cleanSubName(sub);
     if (!clean) return;
     if (selectedSubs.includes(clean)) {
@@ -385,7 +450,7 @@
     if (subMenuOpen) renderSubOptions();
   }
 
-  async function findActiveRedditTab() {
+  async function findActiveRedditTab(): Promise<ActiveRedditTab | null> {
     if (!tabsApi?.query) return null;
     try {
       const [active] = await tabsApi.query({ active: true, currentWindow: true });
@@ -412,7 +477,7 @@
     return null;
   }
 
-  async function fetchRemoteSubSuggestions(query) {
+  async function fetchRemoteSubSuggestions(query: string) {
     const gen = ++subSuggestGen;
     const cleanQ = String(query || '')
       .trim()
@@ -440,7 +505,11 @@
         { frameId: 0 }
       );
       if (gen !== subSuggestGen) return;
-      const list = Array.isArray(res?.items) ? res.items : Array.isArray(res?.entries) ? res.entries : [];
+      const list: RemoteItem[] = Array.isArray(res?.items)
+        ? res.items
+        : Array.isArray(res?.entries)
+          ? res.entries
+          : [];
       if (res?.ok && list.length) {
         remoteSuggestions = list
           .map((item) => ({
@@ -472,9 +541,9 @@
     if (!subListEl) return;
     const rawQuery = subSearchInput?.value?.trim() || '';
     const normQuery = rawQuery.replace(/^\/?r\//i, '').toLowerCase();
-    const merged = new Map();
+    const merged = new Map<string, SubCandidate>();
 
-    const addCandidate = (name, icon = '', { matched = false } = {}) => {
+    const addCandidate = (name: unknown, icon = '', { matched = false } = {}) => {
       const clean = cleanSubName(name);
       if (!clean) return;
       if (normQuery && !matched && !clean.includes(normQuery)) return;
@@ -577,7 +646,7 @@
     subsMenuEl.replaceChildren(searchWrap, subListEl, subStatusEl);
 
     subSearchInput.addEventListener('input', () => {
-      const q = subSearchInput.value.trim().replace(/^\/?r\//i, '');
+      const q = subSearchInput!.value.trim().replace(/^\/?r\//i, '');
       if (q.length >= 2) remoteSuggestions = [];
       renderSubOptions();
       clearTimeout(subSuggestTimer);
@@ -591,23 +660,23 @@
         closeSubMenu(true);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const exact = cleanSubName(subSearchInput.value);
-        const firstBtn = subListEl.querySelector('.mute-sub-option');
+        const exact = cleanSubName(subSearchInput!.value);
+        const firstBtn = subListEl!.querySelector<HTMLElement>('.mute-sub-option');
         const pick = exact || firstBtn?.dataset?.sub || '';
         if (pick) {
           toggleSubSelection(pick);
-          subSearchInput.value = '';
+          subSearchInput!.value = '';
           renderSubOptions();
         }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        subListEl.querySelector('.mute-sub-option')?.focus();
+        subListEl!.querySelector<HTMLElement>('.mute-sub-option')?.focus();
       }
     });
 
     subListEl.addEventListener('keydown', (e) => {
-      const opts = [...subListEl.querySelectorAll('.mute-sub-option')];
-      const idx = opts.indexOf(document.activeElement);
+      const opts = [...subListEl!.querySelectorAll<HTMLElement>('.mute-sub-option')];
+      const idx = opts.indexOf(document.activeElement as HTMLElement);
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -617,7 +686,7 @@
         opts[(idx + 1) % Math.max(1, opts.length)]?.focus();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (idx <= 0) subSearchInput.focus();
+        if (idx <= 0) subSearchInput!.focus();
         else opts[idx - 1]?.focus();
       }
     });
@@ -633,12 +702,16 @@
       renderSubOptions();
       positionMenu(subsPickerBtn, subsMenuEl, isTouch ? 300 : 272);
       subsPickerBtn.setAttribute('aria-expanded', 'true');
-      subSearchInput.focus({ preventScroll: true });
-      fetchRemoteSubSuggestions(subSearchInput.value.trim().replace(/^\/?r\//i, ''));
+      subSearchInput!.focus({ preventScroll: true });
+      fetchRemoteSubSuggestions(subSearchInput!.value.trim().replace(/^\/?r\//i, ''));
     });
 
     document.addEventListener('click', (e) => {
-      if (subMenuOpen && !subsMenuEl.contains(e.target) && !subsPickerBtn.contains(e.target)) {
+      if (
+        subMenuOpen &&
+        !subsMenuEl.contains(e.target as Node) &&
+        !subsPickerBtn.contains(e.target as Node)
+      ) {
         closeSubMenu(false);
       }
     });
@@ -648,7 +721,7 @@
     document.addEventListener(
       'scroll',
       (e) => {
-        if (subMenuOpen && !subsMenuEl.contains(e.target)) closeSubMenu(false);
+        if (subMenuOpen && !subsMenuEl.contains(e.target as Node)) closeSubMenu(false);
       },
       true
     );
@@ -696,14 +769,14 @@
 
   // Editing a timed rule keeps its end date unless another duration is picked.
   let editingExpiresAt = 0;
-  function setExpiry(expiresAt) {
+  function setExpiry(expiresAt: number) {
     editingExpiresAt = expiresAt > 0 ? expiresAt : 0;
     const keep = expiryView?.options.find((o) => o.dataset.value === 'keep');
     if (keep) keep.hidden = !editingExpiresAt;
     expiryView?.setValue(editingExpiresAt ? 'keep' : 'never', { silent: true });
   }
 
-  function loadRuleIntoForm(rule) {
+  function loadRuleIntoForm(rule: MuteRule) {
     editingRuleId = rule.id;
     kindView?.setValue(rule.kind || 'keyword', { silent: true });
     modeView?.setValue(rule.matchMode || 'word', { silent: true });
@@ -726,8 +799,8 @@
     else patternEl?.focus({ preventScroll: true });
   }
 
-  function ruleSummary(rule) {
-    const parts = [];
+  function ruleSummary(rule: MuteRule) {
+    const parts: string[] = [];
     if (rule.kind === 'keyword' || rule.kind === 'flair') {
       parts.push(
         rule.matchMode === 'word' ? 'whole word' : rule.matchMode === 'regex' ? 'regex' : 'contains'
@@ -736,7 +809,7 @@
       parts.push(rule.kind === 'subreddit' ? 'community' : rule.kind);
     }
     if (rule.kind === 'keyword' && rule.targets?.length) {
-      const labels = { title: 'titles', comment: 'comments', body: 'post text' };
+      const labels: Record<string, string> = { title: 'titles', comment: 'comments', body: 'post text' };
       parts.push(rule.targets.map((t) => labels[t] || t).join(' + '));
     }
     if (rule.unless) parts.push(`unless “${rule.unless}”`);
@@ -839,7 +912,7 @@
     loadIcons(rules.filter((rule) => rule.kind === 'subreddit').map((rule) => rule.pattern));
   }
 
-  let ready;
+  let ready: Promise<void> | null | undefined;
   async function loadRules() {
     if (!listEl) return;
     const res = await sendMutes({ action: 'get' });
@@ -875,7 +948,7 @@
     if ((kind === 'keyword' || kind === 'flair') && matchMode === 'regex') {
       const check = Model.validateSafeRegex(rawPattern);
       if (!check.ok) {
-        setMuteStatus(check.error, { error: true });
+        setMuteStatus(check.error!, { error: true });
         patternEl?.focus();
         return;
       }
@@ -977,7 +1050,9 @@
     }
     currentStore = res.store || currentStore;
     resetForm();
-    setMuteStatus(res.duplicate ? 'Rule already exists (enabled).' : `Added ${Model.reasonLabel(res.rule)}.`);
+    setMuteStatus(
+      res.duplicate ? 'Rule already exists (enabled).' : `Added ${Model.reasonLabel(res.rule!)}.`
+    );
   }
 
   addBtn?.addEventListener('click', handleSaveRule);
@@ -1029,7 +1104,7 @@
         try {
           opened =
             (
-              await tabsApi.sendMessage(
+              await tabsApi!.sendMessage(
                 active.tab.id,
                 { scope: 'rt-mutes-page', action: 'open-manager' },
                 { frameId: 0 }

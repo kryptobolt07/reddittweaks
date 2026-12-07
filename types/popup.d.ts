@@ -20,3 +20,13 @@ declare var RTAccountBroker: Readonly<{
   handle(message: Record<string, unknown>, sender: Record<string, unknown>): Promise<Record<string, unknown>>;
   SESSION: string[];
 }> | undefined;
+
+// Assigned by src/popup/popup.ts and src/popup/popup-mutes.ts.
+declare var RTPopupCloseMenus: ((except?: string) => void) | undefined;
+declare var RTPopupMutes:
+  | Readonly<{
+      open(): Promise<void> | null | undefined;
+      reload(): Promise<boolean | undefined>;
+      closeMenus(): void;
+    }>
+  | undefined;

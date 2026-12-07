@@ -1,9 +1,33 @@
+import type {
+  ChoiceValue,
+  DataAccount,
+  DataChat,
+  DataKind,
+  CheckStatsReply,
+  DataReply,
+  SavedAccountsReply,
+  ThreadStatsReply,
+  ViewStatsReply,
+  DataRequest,
+  DrawerController,
+  EmbedHostsApi,
+  ExtensionApi,
+  MessageStats,
+  PendingImport,
+  PopupChoiceView,
+  PulseTimer
+} from './types';
+
 const Runtime = globalThis.RTRuntime;
 const Model = globalThis.RTPostModel;
 const SETTINGS_KEY = Runtime.SETTINGS_STORAGE_KEY;
-const SETTINGS_DEFAULTS = Model?.SETTINGS_DEFAULTS || Runtime.SETTINGS_DEFAULTS;
-const VIDEO_DEFAULTS = Model?.VIDEO_DEFAULTS || Runtime.VIDEO_DEFAULTS;
-const normalizeSettings = Model?.normalizeSettings || Runtime.normalizeSettings;
+const SETTINGS_DEFAULTS = (Model?.SETTINGS_DEFAULTS || Runtime.SETTINGS_DEFAULTS) as Readonly<
+  Record<string, unknown>
+>;
+const VIDEO_DEFAULTS = (Model?.VIDEO_DEFAULTS || Runtime.VIDEO_DEFAULTS) as Readonly<Record<string, unknown>>;
+const normalizeSettings = (Model?.normalizeSettings || Runtime.normalizeSettings) as unknown as (
+  raw?: unknown
+) => Record<string, unknown>;
 const DEPRECATED_KEYS = [
   'videoStartTouch',
   'embedStartTouch',
@@ -16,9 +40,9 @@ const DEPRECATED_KEYS = [
   'videoPreviewRestart',
   'videoUnmutePreview'
 ];
-function mergeStored(raw, patch) {
-  const source = raw && typeof raw === 'object' ? raw : {};
-  const merged = { ...source, ...normalizeSettings(source), ...patch };
+function mergeStored(raw: unknown, patch: Record<string, unknown>) {
+  const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...source, ...normalizeSettings(source), ...patch };
   for (const key of DEPRECATED_KEYS) delete merged[key];
   return merged;
 }
@@ -26,11 +50,13 @@ function mergeStored(raw, patch) {
 // Standardized platform detection across CSS and JS: true touch-primary devices only.
 const touchQuery = globalThis.matchMedia?.('(hover: none) and (pointer: coarse)');
 const isTouch = Boolean(touchQuery?.matches);
-const isFirefox = Boolean(globalThis.browser?.runtime?.getBrowserInfo);
+const isFirefox = Boolean(
+  (globalThis.browser?.runtime as { getBrowserInfo?: unknown } | undefined)?.getBrowserInfo
+);
 const activeDevice = isTouch ? 'touch' : 'mouse';
 // Each image search site beside its switch, with its own icon.
-for (const row of document.querySelectorAll('.setting-row[data-site]')) {
-  const src = globalThis.RTSearchIcons?.[row.dataset.site];
+for (const row of document.querySelectorAll<HTMLElement>('.setting-row[data-site]')) {
+  const src = globalThis.RTSearchIcons?.[row.dataset.site!];
   if (!src) continue;
   const img = document.createElement('img');
   img.className = 'site-icon';
@@ -39,17 +65,19 @@ for (const row of document.querySelectorAll('.setting-row[data-site]')) {
   img.src = src;
   row.prepend(img);
 }
-for (const el of document.querySelectorAll('[data-device]')) el.hidden = el.dataset.device !== activeDevice;
+for (const el of document.querySelectorAll<HTMLElement>('[data-device]'))
+  el.hidden = el.dataset.device !== activeDevice;
 // Settings that read Reddit signed out, in a browser without signed-out sessions (Firefox): what is stored stays as it
 // is, and the rows say what the archive can do instead (docs/popup-settings-spec.md, S8–S14).
 const signedOutReads = Boolean(
   globalThis.HTMLIFrameElement && 'credentialless' in HTMLIFrameElement.prototype
 );
-const isUnsupported = (el) => !signedOutReads && Boolean(el?.closest?.('[data-chromium-only]'));
-const storedSignedOut = {};
+const isUnsupported = (el: Element | null | undefined) =>
+  !signedOutReads && Boolean(el?.closest?.('[data-chromium-only]'));
+const storedSignedOut: Record<string, boolean> = {};
 const here = isFirefox ? 'Firefox' : 'this browser';
 // The archive's part of each row: what it needs, one short line for what it then does, and its limit (a tooltip).
-const ARCHIVE_PART = {
+const ARCHIVE_PART: Record<string, { needs: string[]; usable?: boolean; say: string[]; limit: string }> = {
   'blocked-profiles': {
     needs: ['archive-discovery'],
     usable: true,
@@ -68,14 +96,18 @@ const ARCHIVE_PART = {
   }
 };
 // One line in place of the row's description, with the setting it names as a link.
-function unsupportedNote(row, control, [before, target, after = '']) {
-  let note = row.querySelector('.unsupported-note');
+function unsupportedNote(
+  row: HTMLElement,
+  control: HTMLElement,
+  [before, target, after = '']: [string, string?, string?]
+) {
+  let note = row.querySelector<HTMLElement>('.unsupported-note');
   if (!note) {
     note = document.createElement('p');
     note.className = 'unsupported-note';
     note.id = control.id + '-unsupported';
-    for (const p of row.querySelectorAll('.setting-copy>p')) p.hidden = true;
-    row.querySelector('.setting-copy').append(note);
+    for (const p of row.querySelectorAll<HTMLElement>('.setting-copy>p')) p.hidden = true;
+    row.querySelector('.setting-copy')!.append(note);
     control.setAttribute('aria-describedby', note.id);
   }
   const text = before + (target ? controlLabel(document.getElementById(target)) : '') + after;
@@ -91,8 +123,8 @@ function unsupportedNote(row, control, [before, target, after = '']) {
   }
 }
 // Covered by the archive in part, with nothing to switch: a chip stands in the switch's place.
-function partlyChip(row, control, limit, shown) {
-  let chip = row.querySelector('.partly-chip');
+function partlyChip(row: HTMLElement, control: HTMLElement, limit: string, shown: boolean) {
+  let chip = row.querySelector<HTMLElement>('.partly-chip');
   if (shown && !chip) {
     chip = document.createElement('span');
     chip.className = 'partly-chip';
@@ -114,18 +146,24 @@ function partlyChip(row, control, limit, shown) {
 function syncUnsupported() {
   if (signedOutReads) return;
   for (const [id, part] of Object.entries(ARCHIVE_PART)) {
-    const control = document.getElementById(id),
-      row = control?.closest('.setting-row');
+    const control = document.getElementById(id) as HTMLInputElement,
+      row = control?.closest<HTMLElement>('.setting-row');
     if (!row || control.classList.contains('is-unavailable')) continue;
-    const parent = document.getElementById(row.dataset.requires),
-      missing = part.needs.find((need) => !document.getElementById(need)?.checked);
+    const parent = document.getElementById(row.dataset.requires!) as HTMLInputElement | null,
+      missing = part.needs.find(
+        (need) => !(document.getElementById(need) as HTMLInputElement | null)?.checked
+      );
     const usable = Boolean(part.usable && !missing && parent?.checked);
-    unsupportedNote(row, control, missing ? ['Needs ', missing, '.'] : part.say);
+    unsupportedNote(
+      row,
+      control,
+      missing ? ['Needs ', missing, '.'] : (part.say as [string, string?, string?])
+    );
     partlyChip(row, control, part.limit, !missing && !part.usable);
     row.classList.toggle('is-inactive', Boolean(missing) || !parent?.checked);
     control.classList.toggle('is-partial', usable);
     control.title = usable ? part.limit : '';
-    control.checked = usable && Boolean(storedSignedOut[control.dataset.setting]);
+    control.checked = usable && Boolean(storedSignedOut[control.dataset.setting!]);
     if (usable && control.dataset.ready === '1') control.disabled = false;
     else control.disabled = true;
     if (usable) control.removeAttribute('aria-disabled');
@@ -134,12 +172,12 @@ function syncUnsupported() {
   }
 }
 if (isTouch) {
-  for (const option of document.querySelectorAll('[data-touch-label]')) {
-    option.textContent = option.dataset.touchLabel;
+  for (const option of document.querySelectorAll<HTMLElement>('[data-touch-label]')) {
+    option.textContent = option.dataset.touchLabel!;
     if (option.dataset.touchShort) option.dataset.short = option.dataset.touchShort;
   }
-  for (const desc of document.querySelectorAll('[data-touch-desc]'))
-    desc.textContent = desc.dataset.touchDesc;
+  for (const desc of document.querySelectorAll<HTMLElement>('[data-touch-desc]'))
+    desc.textContent = desc.dataset.touchDesc!;
 }
 
 // Synchronous mirror keeps switches and choices accurate on the first paint before async storage resolves.
@@ -151,7 +189,7 @@ const readMirror = () => {
     return null;
   }
 };
-const writeMirror = (settings) => {
+const writeMirror = (settings: unknown) => {
   try {
     localStorage.setItem(SETTINGS_MIRROR, JSON.stringify(settings));
   } catch {}
@@ -160,55 +198,64 @@ const mirror = readMirror(),
   initialSettings = normalizeSettings(mirror);
 const storage = globalThis.chrome?.storage?.local;
 const storedSettings =
-  storage?.get && storage?.set
+  (storage as Partial<RTStorageArea> | undefined)?.get && (storage as Partial<RTStorageArea> | undefined)?.set
     ? Promise.resolve()
-        .then(() => storage.get(SETTINGS_KEY))
+        .then(() => storage!.get(SETTINGS_KEY))
         .then((stored) => normalizeSettings(stored?.[SETTINGS_KEY]))
     : null;
-const frame = globalThis.requestAnimationFrame || ((callback) => setTimeout(callback, 16));
+const frame: (callback: () => void) => unknown =
+  globalThis.requestAnimationFrame || ((callback: () => void) => setTimeout(callback, 16));
 
-const choiceViews = new Map();
-let settingsWrite = Promise.resolve();
+const choiceViews = new Map<string, PopupChoiceView>();
+let settingsWrite: Promise<unknown> = Promise.resolve();
 
-function setStatus(text, { error = false } = {}) {
-  const status = globalThis.document?.querySelector?.('#settings-status');
+function setStatus(text: string, { error = false } = {}) {
+  const status = globalThis.document?.querySelector?.<HTMLElement>('#settings-status');
   if (!status) return;
   status.classList.toggle('error', error);
   status.textContent = text;
   if (error) status.dataset.inactive = 'false';
 }
 
-function closeAllMenus(except = null) {
+function closeAllMenus(except: PopupChoiceView | string | null = null) {
   for (const view of choiceViews.values()) {
     if (view !== except && !view.menu.hidden) view.close();
   }
   if (aboutPanel && !aboutPanel.hidden) setAbout(false);
   if (except !== 'mute') globalThis.RTPopupMutes?.closeMenus?.();
 }
-globalThis.RTPopupCloseMenus = closeAllMenus;
+globalThis.RTPopupCloseMenus = closeAllMenus as (except?: string) => void;
 
 // Unified custom overlay menu controller for History length and all Videos & Embeds selectors.
 function initChoices() {
-  const triggers = [...document.querySelectorAll('.setting-choice[data-choice]')];
+  const triggers = [...document.querySelectorAll<HTMLButtonElement>('.setting-choice[data-choice]')];
   if (!triggers.length) return;
   for (const trigger of triggers) {
-    const key = trigger.dataset.choice,
-      menu = document.getElementById(trigger.getAttribute('aria-controls'));
+    const key = trigger.dataset.choice!,
+      menu = document.getElementById(trigger.getAttribute('aria-controls')!);
     if (!menu) continue;
     document.body.append(menu); // Escape .panel scroll mask so menus are never clipped.
-    const options = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    const options = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
     const labelEl = document.querySelector('label[for="' + trigger.id + '"]');
     const label = (labelEl?.childNodes?.[0]?.textContent || labelEl?.textContent || key).trim();
     const numeric = trigger.dataset.valueType === 'number';
-    const parseVal = (raw) => (numeric ? Number(raw) : raw);
+    const parseVal = (raw: string | undefined) => (numeric ? Number(raw) : raw!);
     const defaultValue = parseVal(trigger.dataset.default ?? String(SETTINGS_DEFAULTS[key] ?? ''));
-    const view = { key, trigger, menu, options, defaultValue, numeric, value: defaultValue };
+    const view = {
+      key,
+      trigger,
+      menu,
+      options,
+      defaultValue,
+      numeric,
+      value: defaultValue
+    } as PopupChoiceView;
     view.isModified = () => String(view.value) !== String(view.defaultValue);
     view.paint = () => {
       const chosen = options.find((o) => String(o.dataset.value) === String(view.value)) || options[0];
       if (!chosen) return;
-      trigger.querySelector('[data-choice-value]').textContent = chosen.dataset.short || chosen.textContent;
-      trigger.setAttribute('aria-label', label + ': ' + chosen.textContent.trim());
+      trigger.querySelector('[data-choice-value]')!.textContent = chosen.dataset.short || chosen.textContent;
+      trigger.setAttribute('aria-label', label + ': ' + chosen.textContent!.trim());
       trigger.dataset.modified = String(view.isModified());
       for (const option of options) {
         option.setAttribute('aria-checked', String(option === chosen));
@@ -255,7 +302,7 @@ function initChoices() {
       }
     });
     menu.addEventListener('keydown', (event) => {
-      const index = options.indexOf(document.activeElement);
+      const index = options.indexOf(document.activeElement as HTMLElement);
       if (event.key === 'Escape') {
         event.preventDefault();
         view.close(true);
@@ -272,7 +319,8 @@ function initChoices() {
       }
     });
     document.addEventListener('click', (event) => {
-      if (!menu.hidden && !menu.contains(event.target) && !trigger.contains(event.target)) view.close();
+      if (!menu.hidden && !menu.contains(event.target as Node) && !trigger.contains(event.target as Node))
+        view.close();
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !menu.hidden) view.close(true);
@@ -280,7 +328,7 @@ function initChoices() {
     document.addEventListener(
       'scroll',
       (event) => {
-        if (!menu.hidden && !menu.contains(event.target)) view.close();
+        if (!menu.hidden && !menu.contains(event.target as Node)) view.close();
       },
       true
     );
@@ -301,7 +349,7 @@ function initChoices() {
         settingsWrite = settingsWrite
           .catch(() => {})
           .then(async () => {
-            const latest = await storage.get(SETTINGS_KEY);
+            const latest = await storage!.get(SETTINGS_KEY);
             const merged = mergeStored(latest?.[SETTINGS_KEY], { [key]: next });
             await storage.set({ [SETTINGS_KEY]: merged });
             writeMirror(normalizeSettings(merged));
@@ -327,28 +375,28 @@ function initChoices() {
   }
 }
 
-function applySettingsToUI(settings, { enable = false } = {}) {
-  for (const control of document.querySelectorAll('[data-setting]')) {
+function applySettingsToUI(settings: Record<string, unknown>, { enable = false } = {}) {
+  for (const control of document.querySelectorAll<HTMLInputElement>('[data-setting]')) {
     if (isUnsupported(control)) {
-      storedSignedOut[control.dataset.setting] = Boolean(settings[control.dataset.setting]);
+      storedSignedOut[control.dataset.setting!] = Boolean(settings[control.dataset.setting!]);
       if (enable) control.dataset.ready = '1';
       control.checked = false;
       control.disabled = true;
       continue;
     }
-    const value = Boolean(settings[control.dataset.setting]) !== control.hasAttribute('data-invert');
+    const value = Boolean(settings[control.dataset.setting!]) !== control.hasAttribute('data-invert');
     if (control.checked !== value) control.checked = value;
     if (enable) control.disabled = false;
   }
   for (const view of choiceViews.values()) {
-    view.value = settings[view.key] ?? view.defaultValue;
+    view.value = (settings[view.key] ?? view.defaultValue) as ChoiceValue;
     view.paint();
     if (enable) view.trigger.disabled = false;
   }
 }
 
 async function loadSettings() {
-  const controls = [...document.querySelectorAll('[data-setting]')];
+  const controls = [...document.querySelectorAll<HTMLInputElement>('[data-setting]')];
   if (!controls.length) return;
   const markUnavailable = () => {
     for (const control of controls) {
@@ -402,11 +450,11 @@ const VISUAL_ORIGINS = [
 let visualMissing = true;
 async function readVisualAccess() {
   try {
-    visualMissing = !(await extensionApi.permissions.contains({ origins: VISUAL_ORIGINS }));
+    visualMissing = !(await extensionApi.permissions!.contains({ origins: VISUAL_ORIGINS }));
   } catch {}
 }
-function saveSetting(control) {
-  const key = control.dataset.setting,
+function saveSetting(control: HTMLInputElement) {
+  const key = control.dataset.setting!,
     next = Boolean(control.checked) !== control.hasAttribute('data-invert');
   if (key === 'visualSearch' && next && extensionApi?.permissions?.request) {
     return askAccess(VISUAL_ORIGINS, { missing: visualMissing, want: 'visualSearch' }).then((granted) => {
@@ -435,7 +483,7 @@ function saveSetting(control) {
       .catch(() => false)
       .then((granted) => {
         control.disabled = false;
-        if (granted === true && document.getElementById('own-removal')?.checked)
+        if (granted === true && (document.getElementById('own-removal') as HTMLInputElement | null)?.checked)
           return writeSetting(control, key, next);
         control.checked = false;
         syncDependencies();
@@ -448,7 +496,7 @@ function saveSetting(control) {
   }
   return writeSetting(control, key, next);
 }
-function writeSetting(control, key, next) {
+function writeSetting(control: HTMLInputElement, key: string, next: boolean) {
   if (isUnsupported(control)) storedSignedOut[key] = next;
   syncDependencies();
   syncSummary();
@@ -483,12 +531,12 @@ function writeSetting(control, key, next) {
 // One-click Reset for Videos & Embeds back to passive Reddit/Provider defaults.
 document.getElementById('reset-video-defaults')?.addEventListener('click', async (event) => {
   if (!storedSettings) return;
-  const button = event.currentTarget;
-  const previous = {};
+  const button = event.currentTarget as HTMLButtonElement;
+  const previous: Record<string, unknown> = {};
   for (const key of Object.keys(VIDEO_DEFAULTS)) {
-    if (choiceViews.has(key)) previous[key] = choiceViews.get(key).value;
+    if (choiceViews.has(key)) previous[key] = choiceViews.get(key)!.value;
     else {
-      const el = document.querySelector(`[data-setting="${key}"]`);
+      const el = document.querySelector<HTMLInputElement>(`[data-setting="${key}"]`);
       if (el) previous[key] = el.checked;
     }
   }
@@ -496,11 +544,11 @@ document.getElementById('reset-video-defaults')?.addEventListener('click', async
   closeAllMenus();
   for (const [key, def] of Object.entries(VIDEO_DEFAULTS)) {
     if (choiceViews.has(key)) {
-      const view = choiceViews.get(key);
-      view.value = def;
+      const view = choiceViews.get(key)!;
+      view.value = def as ChoiceValue;
       view.paint();
     } else {
-      const el = document.querySelector(`[data-setting="${key}"]`);
+      const el = document.querySelector<HTMLInputElement>(`[data-setting="${key}"]`);
       if (el) el.checked = Boolean(def);
     }
   }
@@ -511,9 +559,9 @@ document.getElementById('reset-video-defaults')?.addEventListener('click', async
   settingsWrite = settingsWrite
     .catch(() => {})
     .then(async () => {
-      const latest = await storage.get(SETTINGS_KEY);
+      const latest = await storage!.get(SETTINGS_KEY);
       const merged = mergeStored(latest?.[SETTINGS_KEY], VIDEO_DEFAULTS);
-      await storage.set({ [SETTINGS_KEY]: merged });
+      await storage!.set({ [SETTINGS_KEY]: merged });
       writeMirror(normalizeSettings(merged));
     })
     .then(
@@ -523,11 +571,11 @@ document.getElementById('reset-video-defaults')?.addEventListener('click', async
       () => {
         for (const [key, val] of Object.entries(previous)) {
           if (choiceViews.has(key)) {
-            const view = choiceViews.get(key);
-            view.value = val;
+            const view = choiceViews.get(key)!;
+            view.value = val as ChoiceValue;
             view.paint();
           } else {
-            const el = document.querySelector(`[data-setting="${key}"]`);
+            const el = document.querySelector<HTMLInputElement>(`[data-setting="${key}"]`);
             if (el) el.checked = Boolean(val);
           }
         }
@@ -544,12 +592,12 @@ document.getElementById('reset-video-defaults')?.addEventListener('click', async
 
 // Collapsible drawers (Smooth scrolling surfaces & Videos Enhancements)
 const enhancementsBody = document.getElementById('video-enhancements');
-const drawerControllers = new Map();
-for (const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]')) {
-  const body = document.getElementById(toggle.getAttribute('aria-controls'));
+const drawerControllers = new Map<string, DrawerController>();
+for (const toggle of document.querySelectorAll<HTMLElement>('.drawer-toggle[aria-controls]')) {
+  const body = document.getElementById(toggle.getAttribute('aria-controls')!);
   if (!body) continue;
   const inner = body.querySelector('.drawer-inner');
-  const setDrawer = (open) => {
+  const setDrawer = (open: boolean) => {
     toggle.setAttribute('aria-expanded', String(open));
     body.dataset.open = String(open);
     if (inner) {
@@ -570,7 +618,7 @@ for (const toggle of document.querySelectorAll('.drawer-toggle[aria-controls]'))
 }
 
 // Optional access to other sites (docs/popup-settings-spec.md, 4 and 5).
-const extensionApi = globalThis.browser || globalThis.chrome;
+const extensionApi = (globalThis.browser || globalThis.chrome) as unknown as ExtensionApi;
 // Firefox draws its consent prompt where its toolbar popup is, so the popup must go for the prompt to be seen. Opened as
 // a tab (or on Android, where the prompt is over the page) it stays.
 const coversPrompt = () => {
@@ -586,16 +634,16 @@ const coversPrompt = () => {
 };
 // Call inside the click: browsers ask only then. `missing` says a prompt is expected. The background finishes the change
 // (access-broker.js), so it does not matter whether this page lives to see the answer.
-function askAccess(origins, { missing = true, want = '' } = {}) {
-  const tell = (message) => {
+function askAccess(origins: string[], { missing = true, want = '' } = {}): Promise<boolean> {
+  const tell = (message: Record<string, unknown>) => {
     try {
       Promise.resolve(chrome.runtime.sendMessage({ scope: 'rt-access', ...message })).catch(() => {});
     } catch {}
   };
   if (want) tell({ action: 'want', setting: want });
-  let ask;
+  let ask: Promise<unknown>;
   try {
-    ask = Promise.resolve(extensionApi.permissions.request({ origins }));
+    ask = Promise.resolve(extensionApi.permissions!.request({ origins }));
   } catch {
     ask = Promise.resolve(false);
   }
@@ -616,18 +664,18 @@ async function loadDirectEmbedControls() {
   if (directEmbedLoaded) return;
   directEmbedLoaded = true;
   const api = extensionApi,
-    hosts = globalThis.RTEmbedHosts;
-  const toggle = document.getElementById('direct-embed-controls'),
-    status = document.getElementById('direct-embed-status');
-  const more = document.getElementById('direct-embed-more'),
+    hosts = globalThis.RTEmbedHosts as unknown as EmbedHostsApi | undefined;
+  const toggle = document.getElementById('direct-embed-controls') as HTMLInputElement | null,
+    status = document.getElementById('direct-embed-status')!;
+  const more = document.getElementById('direct-embed-more') as HTMLButtonElement | null,
     heading = document.getElementById('embed-controls-heading');
   if (!toggle || !hosts || !api?.permissions?.request || !api.scripting?.registerContentScripts) return;
   directEmbedAvailable = true;
   if (heading) heading.hidden = false;
-  toggle.closest('.setting-row').hidden = false;
+  toggle.closest<HTMLElement>('.setting-row')!.hidden = false;
   toggle.disabled = true;
   let core = false,
-    missing = [],
+    missing: string[] = [],
     busy = false;
   const read = async () => {
     const state = await hosts.access(api);
@@ -639,9 +687,9 @@ async function loadDirectEmbedControls() {
     toggle.disabled = busy;
     toggle.dataset.granted = String(core);
     toggle.dataset.partial = String(missing.length > 0);
-    more.hidden = !missing.length;
-    more.disabled = busy;
-    more.textContent =
+    more!.hidden = !missing.length;
+    more!.disabled = busy;
+    more!.textContent =
       missing.length === 1 ? 'Allow ' + missing[0] + ' too' : 'Allow ' + missing.length + ' more players';
     syncDependencies();
     syncSummary();
@@ -649,12 +697,12 @@ async function loadDirectEmbedControls() {
   };
   // Only the background registers and removes player scripts: two contexts doing it at once collide (Chrome refuses a
   // duplicate, and the loser then tells no page).
-  const settleAccess = async () => {
+  const settleAccess = async (): Promise<{ ok?: boolean; core?: boolean }> => {
     const result = await chrome.runtime.sendMessage({ scope: 'rt-access', action: 'sync' });
     if (!result?.ok) throw Error('Access is unavailable.');
     return result;
   };
-  const change = async (work) => {
+  const change = async (work: () => Promise<string>) => {
     busy = true;
     paint();
     try {
@@ -678,22 +726,22 @@ async function loadDirectEmbedControls() {
   };
   const revoke = () =>
     change(async () => {
-      await api.permissions.remove({ origins: hosts.allOrigins });
+      await api.permissions!.remove({ origins: hosts.allOrigins });
       await settleAccess();
       return 'Access removed. Players on open pages were let go.';
     });
   toggle.addEventListener('change', () => {
     if (!busy) toggle.checked ? allow() : revoke();
   });
-  more.addEventListener('click', () => {
+  more!.addEventListener('click', () => {
     if (!busy) allow();
   });
   // Changed by the background, another window or the browser's own settings.
   const refresh = () => {
     if (!busy) read().then(paint, () => {});
   };
-  api.permissions.onAdded?.addListener(refresh);
-  api.permissions.onRemoved?.addListener(refresh);
+  api.permissions!.onAdded?.addListener(refresh);
+  api.permissions!.onRemoved?.addListener(refresh);
   try {
     await read();
   } catch {}
@@ -703,22 +751,35 @@ async function loadDirectEmbedControls() {
 // Data tab: chat message stats, two-click clear actions, and About popover.
 const MESSAGE_STATS_KEY = 'rt-message-stats-v1';
 let messageStatsRead = 0;
-function formatMessageStats(stats) {
+function formatMessageStats(stats: MessageStats | null | undefined) {
   return `${(stats?.messages || 0).toLocaleString()} saved messages · ${(stats?.rooms || 0).toLocaleString()} chats · ${formatBytes(stats?.approxBytes || 0)} estimated data`;
 }
-function formatBytes(bytes) {
+function formatBytes(bytes: number) {
   return bytes < 1048576
     ? `${Math.ceil(bytes / 1024).toLocaleString()} KB`
     : `${(bytes / 1048576).toFixed(1)} MB`;
 }
 // One group per Reddit account: what is kept for it, with its own Delete for each kind (docs/popup-settings-spec.md, 7).
-const dataOpen = new Map();
-const plural = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
-function dataAccounts({ chats = [], threads = {}, views = {}, checks = {}, saved = [] }) {
-  const found = new Map(),
-    at = (owner) => {
+const dataOpen = new Map<string, boolean>();
+const plural = (n: number, one: string, many = one + 's') =>
+  n.toLocaleString() + ' ' + (n === 1 ? one : many);
+function dataAccounts({
+  chats = [],
+  threads = {},
+  views = {},
+  checks = {},
+  saved = []
+}: {
+  chats?: DataChat[];
+  threads?: Record<string, number>;
+  views?: Record<string, number>;
+  checks?: Record<string, { items?: number; username?: string } | undefined>;
+  saved?: Array<{ owner?: string; username?: string; avatar?: string; current?: boolean }>;
+}): DataAccount[] {
+  const found = new Map<string, DataAccount>(),
+    at = (owner: string) => {
       if (!found.has(owner)) found.set(owner, { owner, name: '', avatar: '', kinds: [] });
-      return found.get(owner);
+      return found.get(owner)!;
     };
   for (const chat of chats) {
     const account = at(String(chat.owner).replace(/^@/, '').split(':')[0]),
@@ -739,7 +800,7 @@ function dataAccounts({ chats = [], threads = {}, views = {}, checks = {}, saved
       keeps: 'Your Reddit chats and other accounts stay.'
     });
   }
-  const add = (owner, n, kind) => {
+  const add = (owner: string, n: number, kind: DataKind) => {
     if (n > 0 && (owner === 'anon' || /^t2_[a-z0-9]{1,13}$/i.test(owner))) at(owner).kinds.push(kind);
   };
   for (const [owner, n] of Object.entries(threads))
@@ -763,31 +824,31 @@ function dataAccounts({ chats = [], threads = {}, views = {}, checks = {}, saved
       keeps: 'Reddit’s own History stays.'
     });
   for (const [owner, value] of Object.entries(checks))
-    if (value?.items > 0) {
-      add(owner, value.items, {
+    if (value?.items! > 0) {
+      add(owner, value!.items!, {
         key: 'checks',
         label: 'Removal checks',
-        short: plural(value.items, 'check'),
-        detail: plural(value.items, 'post or comment', 'posts and comments') + ' checked',
+        short: plural(value!.items!, 'check'),
+        detail: plural(value!.items!, 'post or comment', 'posts and comments') + ' checked',
         requests: [{ scope: 'rt-removal', action: 'clear-account', owner }],
         what: 'removal checks',
         keeps: 'New checks start a fresh baseline.'
       });
-      if (found.has(owner)) at(owner).name ||= value.username || '';
+      if (found.has(owner)) at(owner).name ||= value!.username || '';
     }
   for (const account of saved)
-    if (found.has(account?.owner)) {
-      const row = at(account.owner);
+    if (found.has(account?.owner!)) {
+      const row = at(account.owner!);
       row.name = account.username || row.name;
       row.avatar = account.avatar || row.avatar;
       row.current = account.current === true;
     }
-  const rank = (a) => (a.owner === 'anon' ? 3 : a.current ? 0 : a.name ? 1 : 2);
+  const rank = (a: DataAccount) => (a.owner === 'anon' ? 3 : a.current ? 0 : a.name ? 1 : 2);
   return [...found.values()].sort(
     (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner)
   );
 }
-const dataCopy = (name, detail) => {
+const dataCopy = (name: string, detail: string) => {
   const copy = document.createElement('span');
   copy.className = 'data-copy';
   for (const [cls, text] of [
@@ -801,20 +862,24 @@ const dataCopy = (name, detail) => {
   }
   return copy;
 };
-function renderDataAccounts(accounts) {
+function renderDataAccounts(accounts: DataAccount[]) {
   const list = document.querySelector('#data-accounts');
   if (!list) return;
   if (armed && list.contains(armed.button)) disarm();
-  const status = document.querySelector('#cache-status'),
-    told = status.closest('.data-account')?.dataset.owner;
-  const make = (tag, cls, text) => {
+  const status = document.querySelector<HTMLElement>('#cache-status')!,
+    told = status.closest<HTMLElement>('.data-account')?.dataset.owner;
+  const make = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls: string,
+    text?: string | null
+  ): HTMLElementTagNameMap[K] => {
     const el = document.createElement(tag);
     el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   };
   const focused = list.contains(document.activeElement)
-    ? document.activeElement.closest('[data-owner]')?.dataset.owner
+    ? document.activeElement!.closest<HTMLElement>('[data-owner]')?.dataset.owner
     : '';
   list.replaceChildren(
     ...accounts.map((account, index) => {
@@ -830,7 +895,7 @@ function renderDataAccounts(accounts) {
         body = make('ul', 'data-kinds');
       li.dataset.owner = account.owner;
       initial.setAttribute('aria-hidden', 'true');
-      let avatar = initial;
+      let avatar: HTMLElement = initial;
       if (account.avatar) {
         const image = (avatar = make('img', 'account-avatar'));
         image.alt = '';
@@ -839,7 +904,8 @@ function renderDataAccounts(accounts) {
         image.src = account.avatar;
       }
       const title = dataCopy(name, account.kinds.map((kind) => kind.short).join(' · '));
-      if (account.current) title.firstChild.append(make('span', 'badge badge-muted', 'Signed in'));
+      if (account.current)
+        (title.firstChild as HTMLElement).append(make('span', 'badge badge-muted', 'Signed in'));
       toggle.type = 'button';
       toggle.append(avatar, title);
       toggle.insertAdjacentHTML(
@@ -848,17 +914,17 @@ function renderDataAccounts(accounts) {
       );
       body.id = 'data-account-' + index;
       toggle.setAttribute('aria-controls', body.id);
-      const setOpen = (open) => {
+      const setOpen = (open: boolean) => {
         toggle.setAttribute('aria-expanded', String(open));
         body.hidden = !open;
         dataOpen.set(account.owner, open);
       };
       setOpen(dataOpen.get(account.owner) ?? (accounts.length === 1 || account.current === true));
       toggle.addEventListener('click', () => {
-        setOpen(body.hidden);
+        setOpen(body.hidden as boolean);
         settled();
       });
-      const row = (kind, cls = '') => {
+      const row = (kind: DataKind, cls = '') => {
         const item = make('li', cls),
           button = make('button', 'data-delete', kind.button || 'Delete');
         button.type = 'button';
@@ -898,38 +964,39 @@ function renderDataAccounts(accounts) {
   );
   // What was just done stays next to where it was done.
   if (told !== undefined) {
-    const row = [...list.children].find((li) => li.dataset.owner === told);
+    const row = ([...list.children] as HTMLElement[]).find((li) => li.dataset.owner === told);
     if (row) row.append(status);
     else list.after(status);
   }
   list.removeAttribute('aria-busy');
-  const empty = document.querySelector('#data-empty');
+  const empty = document.querySelector<HTMLElement>('#data-empty');
   if (empty) empty.hidden = accounts.length > 0;
   if (focused)
     (
-      list.querySelector(`[data-owner="${CSS.escape(focused)}"] .data-toggle`) ||
-      list.querySelector('.data-toggle')
+      list.querySelector<HTMLElement>(`[data-owner="${CSS.escape(focused)}"] .data-toggle`) ||
+      list.querySelector<HTMLElement>('.data-toggle')
     )?.focus({ preventScroll: true });
 }
-const askData = (message) =>
+const askData = <T extends DataReply = DataReply>(message: Record<string, unknown>) =>
   Promise.resolve()
     .then(() => chrome.runtime.sendMessage(message))
     .then(
-      (result) => (result?.ok ? result : null),
+      (result: T | undefined) => (result?.ok ? result : null),
       () => null
     );
 async function updateDataTab({ fresh = false } = {}) {
   const read = messageStatsRead + 1,
     [chats, threads, views, checks, saved] = await Promise.all([
       updateMessageStats({ fresh }),
-      askData({ scope: 'rt-thread-visits', action: 'stats' }),
-      askData({ scope: 'rt-viewed', action: 'stats' }),
-      askData({ scope: 'rt-removal', action: 'stats' }),
-      askData({ scope: 'rt-accounts', action: 'list' })
+      askData<ThreadStatsReply>({ scope: 'rt-thread-visits', action: 'stats' }),
+      askData<ViewStatsReply>({ scope: 'rt-viewed', action: 'stats' }),
+      askData<CheckStatsReply>({ scope: 'rt-removal', action: 'stats' }),
+      askData<SavedAccountsReply>({ scope: 'rt-accounts', action: 'list' })
     ]);
   if (read !== messageStatsRead) return;
-  const count = (values) => Object.values(values || {}).reduce((sum, n) => sum + (Number(n) || 0), 0),
-    say = (id, result, n, words) => {
+  const count = (values: Record<string, unknown> | undefined) =>
+      Object.values(values || {}).reduce<number>((sum, n) => sum + (Number(n) || 0), 0),
+    say = (id: string, result: unknown, n: unknown, words: string) => {
       const el = document.getElementById(id);
       if (el)
         el.textContent = !result ? 'Statistics unavailable. Reopen to retry.' : n ? words : 'None saved';
@@ -979,7 +1046,7 @@ function readCachedMessageStats() {
   } catch {}
   return null;
 }
-function writeCachedMessageStats(stats) {
+function writeCachedMessageStats(stats: MessageStats | null) {
   try {
     if (!stats) localStorage.removeItem(MESSAGE_STATS_KEY);
     else
@@ -995,8 +1062,8 @@ function writeCachedMessageStats(stats) {
 }
 async function updateMessageStats({ fresh = false } = {}) {
   const read = ++messageStatsRead;
-  let list = [];
-  const element = document.querySelector('#message-stats');
+  let list: DataChat[] = [];
+  const element = document.querySelector<HTMLElement>('#message-stats')!;
   const cached = fresh ? null : readCachedMessageStats();
   element.textContent = cached ? formatMessageStats(cached) : 'Checking saved messages…';
   try {
@@ -1014,20 +1081,40 @@ async function updateMessageStats({ fresh = false } = {}) {
   return list;
 }
 const CONFIRM_MS = 5000;
-let armed = null;
+let armed: { button: HTMLButtonElement; label: string | null; timer: ReturnType<typeof setTimeout> } | null =
+  null;
 function disarm() {
   if (!armed) return;
   clearTimeout(armed.timer);
   armed.button.classList.remove('confirming');
   armed.button.textContent = armed.label;
-  const status = document.querySelector('#cache-status');
+  const status = document.querySelector<HTMLElement>('#cache-status')!;
   if (status.dataset.confirming) status.textContent = '';
   delete status.dataset.confirming;
   armed = null;
 }
-function clearAction(target, { requests, place, confirm = 'Confirm clear', warning, done, failed, after }) {
-  const button = typeof target === 'string' ? document.querySelector(target) : target,
-    status = document.querySelector('#cache-status');
+function clearAction(
+  target: string | HTMLButtonElement,
+  {
+    requests,
+    place,
+    confirm = 'Confirm clear',
+    warning,
+    done,
+    failed,
+    after
+  }: {
+    requests: DataRequest[];
+    place?: () => void;
+    confirm?: string;
+    warning: string;
+    done: string;
+    failed: string;
+    after?: () => unknown;
+  }
+) {
+  const button = typeof target === 'string' ? document.querySelector<HTMLButtonElement>(target) : target,
+    status = document.querySelector<HTMLElement>('#cache-status')!;
   if (!button) return;
   button.addEventListener('click', async () => {
     if (armed?.button !== button) {
@@ -1056,8 +1143,8 @@ function clearAction(target, { requests, place, confirm = 'Confirm clear', warni
   });
 }
 const underAll = () =>
-  document.querySelector('#data-all-card').append(document.querySelector('#cache-status'));
-const clearAll = (id, scope, text) =>
+  document.querySelector('#data-all-card')!.append(document.querySelector('#cache-status')!);
+const clearAll = (id: string, scope: string, text: { warning: string; done: string; failed: string }) =>
   clearAction(id, {
     requests: [{ scope, action: 'clear' }],
     place: underAll,
@@ -1087,11 +1174,11 @@ clearAll('#clear-viewed-posts', 'rt-viewed', {
 });
 
 // Data tab: allowlisted Settings JSON Export/Import (never touches saved accounts/cookies or chat messages).
-const exportBtn = document.getElementById('export-settings');
-const importBtn = document.getElementById('import-settings');
-const importFile = document.getElementById('import-settings-file');
+const exportBtn = document.getElementById('export-settings') as HTMLButtonElement | null;
+const importBtn = document.getElementById('import-settings') as HTMLButtonElement | null;
+const importFile = document.getElementById('import-settings-file') as HTMLInputElement | null;
 const backupStatus = document.getElementById('backup-status');
-let pendingImport = null;
+let pendingImport: PendingImport | null = null;
 function disarmImport() {
   if (!pendingImport) return;
   clearTimeout(pendingImport.timer);
@@ -1105,7 +1192,7 @@ function disarmImport() {
   }
   pendingImport = null;
 }
-function setBackupStatus(text, { error = false } = {}) {
+function setBackupStatus(text: string, { error = false } = {}) {
   if (!backupStatus) return;
   backupStatus.classList.toggle('error', error);
   delete backupStatus.dataset.confirming;
@@ -1119,7 +1206,8 @@ exportBtn?.addEventListener('click', async () => {
   }
   exportBtn.disabled = true;
   try {
-    const muteKey = globalThis.RTMuteModel?.STORAGE_KEY || 'rt-mute-rules-v1';
+    const muteKey =
+      (globalThis.RTMuteModel as { STORAGE_KEY?: string } | undefined)?.STORAGE_KEY || 'rt-mute-rules-v1';
     const stored = await storage.get(SETTINGS_KEY);
     const muteStored = await storage.get(muteKey).catch(() => null);
     const version = globalThis.chrome?.runtime?.getManifest?.()?.version || '';
@@ -1150,7 +1238,10 @@ exportBtn?.addEventListener('click', async () => {
   }
 });
 importBtn?.addEventListener('click', async () => {
-  if (!storage?.get || !storage?.set) {
+  if (
+    !(storage as Partial<RTStorageArea> | undefined)?.get ||
+    !(storage as Partial<RTStorageArea> | undefined)?.set
+  ) {
     setBackupStatus('Settings storage unavailable.', { error: true });
     return;
   }
@@ -1163,15 +1254,15 @@ importBtn?.addEventListener('click', async () => {
   }
   const { settings: imported, keyCount, muteRules } = pendingImport;
   disarmImport();
-  importBtn.disabled = true;
+  importBtn!.disabled = true;
   setBackupStatus('Importing settings…');
   settingsWrite = settingsWrite
     .catch(() => {})
     .then(async () => {
-      const latest = await storage.get(SETTINGS_KEY);
+      const latest = await storage!.get(SETTINGS_KEY);
       const merged = mergeStored(latest?.[SETTINGS_KEY], imported);
-      await storage.set({ [SETTINGS_KEY]: merged });
-      if (muteRules && globalThis.chrome?.runtime?.sendMessage) {
+      await storage!.set({ [SETTINGS_KEY]: merged });
+      if (muteRules && (globalThis.chrome?.runtime as { sendMessage?: unknown } | undefined)?.sendMessage) {
         await Promise.resolve(
           chrome.runtime.sendMessage({ scope: 'rt-mutes', action: 'save-store', store: muteRules })
         ).catch(() => {});
@@ -1193,7 +1284,7 @@ importBtn?.addEventListener('click', async () => {
       setBackupStatus('Could not import settings. Please retry.', { error: true });
     })
     .finally(() => {
-      importBtn.disabled = false;
+      importBtn!.disabled = false;
     });
 });
 importFile?.addEventListener('change', async () => {
@@ -1204,7 +1295,7 @@ importFile?.addEventListener('change', async () => {
   try {
     if (typeof file.text === 'function') text = await file.text();
     else if (typeof FileReader === 'function')
-      text = await new Promise((resolve, reject) => {
+      text = await new Promise<string>((resolve, reject) => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result || ''));
         r.onerror = () => reject(r.error);
@@ -1216,24 +1307,24 @@ importFile?.addEventListener('change', async () => {
   }
   const parsed = Model.parseSettingsBackup(text);
   if (!parsed.ok) {
-    setBackupStatus(parsed.error, { error: true });
+    setBackupStatus((parsed as { error: string }).error, { error: true });
     return;
   }
   pendingImport = {
-    settings: parsed.settings,
+    settings: parsed.settings as unknown as Record<string, unknown>,
     keyCount: parsed.keyCount,
     muteRules: parsed.muteRules || null,
-    label: importBtn.textContent,
+    label: importBtn!.textContent,
     timer: setTimeout(disarmImport, 10000)
   };
-  importBtn.classList.add('confirming');
-  importBtn.textContent = 'Confirm import (' + parsed.keyCount + ')';
-  backupStatus.classList.remove('error');
-  backupStatus.dataset.confirming = '1';
+  importBtn!.classList.add('confirming');
+  importBtn!.textContent = 'Confirm import (' + parsed.keyCount + ')';
+  backupStatus!.classList.remove('error');
+  backupStatus!.dataset.confirming = '1';
   const muteNote = parsed.muteRules?.rules?.length
     ? ` + ${parsed.muteRules.rules.length} mute rule${parsed.muteRules.rules.length === 1 ? '' : 's'}`
     : '';
-  backupStatus.textContent =
+  backupStatus!.textContent =
     'Ready to apply ' +
     parsed.keyCount +
     ' settings' +
@@ -1252,44 +1343,47 @@ document.addEventListener('click', (event) => {
   if (pendingImport && event.target !== importBtn && event.target !== importFile) disarmImport();
 });
 
-const aboutWrap = document.querySelector('#cache-about'),
-  aboutButton = document.querySelector('#cache-info-toggle'),
-  aboutPanel = document.querySelector('#cache-info-panel');
-function setAbout(open, restoreFocus = false) {
+const aboutWrap = document.querySelector<HTMLElement>('#cache-about'),
+  aboutButton = document.querySelector<HTMLElement>('#cache-info-toggle'),
+  aboutPanel = document.querySelector<HTMLElement>('#cache-info-panel');
+function setAbout(open: boolean, restoreFocus = false) {
   if (!aboutPanel || !aboutButton) return;
   if (open) {
     for (const view of choiceViews.values()) if (!view.menu.hidden) view.close();
   }
   aboutPanel.hidden = !open;
   aboutButton.setAttribute('aria-expanded', String(open));
-  if (open) aboutPanel.querySelector('.popover-close')?.focus({ preventScroll: true });
+  if (open) aboutPanel.querySelector<HTMLElement>('.popover-close')?.focus({ preventScroll: true });
   else if (restoreFocus) aboutButton.focus({ preventScroll: true });
 }
-aboutButton?.addEventListener('click', () => setAbout(aboutPanel.hidden));
+aboutButton?.addEventListener('click', () => setAbout(aboutPanel!.hidden as boolean));
 aboutPanel?.querySelector('.popover-close')?.addEventListener('click', () => setAbout(false, true));
 aboutWrap?.addEventListener('focusout', (event) => {
-  if (!aboutPanel.hidden && !aboutWrap.contains(event.relatedTarget)) setAbout(false);
+  if (!aboutPanel!.hidden && !aboutWrap.contains((event as FocusEvent).relatedTarget as Node | null))
+    setAbout(false);
 });
 document.addEventListener('click', (event) => {
-  if (aboutPanel && !aboutPanel.hidden && !aboutWrap.contains(event.target)) setAbout(false);
+  if (aboutPanel && !aboutPanel.hidden && !aboutWrap!.contains(event.target as Node)) setAbout(false);
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && aboutPanel && !aboutPanel.hidden) setAbout(false, true);
 });
 
 // Dependency & graceful conflict engine: checkbox parents, choice parents, permissions, and mutual/scoped conflicts.
-function isDeviceHidden(el) {
-  const scoped = el?.closest?.('[data-device]');
+function isDeviceHidden(el: Element | null | undefined) {
+  const scoped = el?.closest?.<HTMLElement>('[data-device]');
   return Boolean(scoped && scoped.dataset.device !== activeDevice);
 }
-function controlLabel(el) {
+function controlLabel(el: Element | null | undefined) {
   const labelEl = el?.id ? document.querySelector('label[for="' + el.id + '"]') : null;
   return (labelEl?.childNodes?.[0]?.textContent || labelEl?.textContent || el?.id || 'that setting').trim();
 }
-function ensureRequiresNote(row, blockerId, blockerName) {
+function ensureRequiresNote(row: Element | null | undefined, blockerId: string, blockerName: string) {
   const copy = row?.querySelector('.setting-copy');
   if (!copy) return;
-  let note = copy.querySelector('.requires-note:not([data-permission-note]):not([data-conflict-note])');
+  let note = copy.querySelector<HTMLElement>(
+    '.requires-note:not([data-permission-note]):not([data-conflict-note])'
+  );
   if (!blockerId) {
     note?.remove();
     return;
@@ -1303,33 +1397,43 @@ function ensureRequiresNote(row, blockerId, blockerName) {
     note.append('Requires ', link);
     copy.append(note);
   }
-  const link = note.querySelector('.conflict-link');
+  const link = note.querySelector<HTMLElement>('.conflict-link');
   if (link) {
     link.dataset.jumpTarget = blockerId;
     link.textContent = blockerName;
   }
 }
-function parseConflictRules(raw) {
+function parseConflictRules(raw: unknown) {
   if (typeof raw !== 'string' || !raw.trim()) return [];
-  const rules = [];
+  const rules: Array<{ blockerId: string; kind: string; message: string }> = [];
   for (const part of raw.split(';')) {
     const m = part.trim().match(/^([a-z0-9-]+):(paused|scoped):([\s\S]+)$/i);
     if (m) rules.push({ blockerId: m[1], kind: m[2].toLowerCase(), message: m[3].trim() });
   }
   return rules;
 }
-function isSettingControlActive(control) {
+function isSettingControlActive(control: HTMLInputElement | null | undefined) {
   const row = control?.closest?.('.setting-row');
   if (!control || isDeviceHidden(control) || row?.classList.contains('is-inactive')) return false;
   if (control.hasAttribute('data-setting')) return Boolean(control.checked);
   if (control.hasAttribute('data-choice'))
-    return Boolean(choiceViews.get(control.dataset.choice)?.isModified());
+    return Boolean(choiceViews.get(control.dataset.choice!)?.isModified());
   return false;
 }
-function setConflictNote(row, control, { id, className, message, blockerId, blockerName }) {
+function setConflictNote(
+  row: HTMLElement,
+  control: HTMLElement | null,
+  {
+    id,
+    className,
+    message,
+    blockerId,
+    blockerName
+  }: { id: string; className: string; message: string; blockerId: string; blockerName: string }
+) {
   const copy = row.querySelector('.setting-copy');
   if (!copy) return;
-  let note = copy.querySelector('[data-conflict-note]');
+  let note = copy.querySelector<HTMLElement>('[data-conflict-note]');
   if (!note) {
     note = document.createElement('p');
     note.dataset.conflictNote = '';
@@ -1341,8 +1445,8 @@ function setConflictNote(row, control, { id, className, message, blockerId, bloc
     copy.append(note);
   }
   note.className = className;
-  note.firstChild.textContent = message + ' ';
-  const link = note.querySelector('.conflict-link');
+  note.firstChild!.textContent = message + ' ';
+  const link = note.querySelector<HTMLElement>('.conflict-link')!;
   link.dataset.jumpTarget = blockerId;
   link.textContent = blockerName;
   const described = new Set((control?.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
@@ -1351,7 +1455,7 @@ function setConflictNote(row, control, { id, className, message, blockerId, bloc
     control.setAttribute('aria-describedby', [...described].join(' '));
   }
 }
-function clearConflictNote(row, control) {
+function clearConflictNote(row: HTMLElement, control: HTMLElement | null) {
   row.classList.remove('is-conflicted');
   delete row.dataset.conflictTarget;
   const note = row.querySelector('.setting-copy [data-conflict-note]');
@@ -1363,14 +1467,14 @@ function clearConflictNote(row, control) {
   }
 }
 function syncDependencies({ skipSearch = false } = {}) {
-  const prereqInactive = new WeakSet();
-  for (const drawer of document.querySelectorAll('.drawer-section[data-requires]')) {
+  const prereqInactive = new WeakSet<Element>();
+  for (const drawer of document.querySelectorAll<HTMLElement>('.drawer-section[data-requires]')) {
     if (isDeviceHidden(drawer)) continue;
-    const parent = document.getElementById(drawer.dataset.requires),
-      up = parent?.closest('.setting-row[data-requires]'),
-      above = up && document.getElementById(up.dataset.requires);
+    const parent = document.getElementById(drawer.dataset.requires!) as HTMLInputElement | null,
+      up = parent?.closest<HTMLElement>('.setting-row[data-requires]'),
+      above = up && (document.getElementById(up.dataset.requires!) as HTMLInputElement | null);
     const choice = choiceViews.get(
-      document.getElementById(drawer.dataset.requiresChoice || '')?.dataset.choice
+      document.getElementById(drawer.dataset.requiresChoice || '')?.dataset.choice!
     );
     drawer.hidden =
       !parent?.checked ||
@@ -1383,46 +1487,46 @@ function syncDependencies({ skipSearch = false } = {}) {
             .includes(String(choice.value))
       );
   }
-  for (const row of document.querySelectorAll('.setting-row[data-requires]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('.setting-row[data-requires]')) {
     if (isDeviceHidden(row)) continue;
-    const parent = document.getElementById(row.dataset.requires),
+    const parent = document.getElementById(row.dataset.requires!) as HTMLInputElement | null,
       ancestor = parent?.closest('.setting-row[data-requires]');
     const active = Boolean(parent?.checked) && (!ancestor || !ancestor.classList.contains('is-inactive'));
     row.classList.toggle('is-inactive', !active);
     if (!active) prereqInactive.add(row);
-    let blocker = null;
+    let blocker: HTMLInputElement | null = null;
     for (let at = parent; at; ) {
       if (!at.checked) blocker = at;
-      const up = at.closest('.setting-row[data-requires]');
-      at = up ? document.getElementById(up.dataset.requires) : null;
+      const up = at.closest<HTMLElement>('.setting-row[data-requires]');
+      at = up ? (document.getElementById(up.dataset.requires!) as HTMLInputElement | null) : null;
     }
     row.hidden =
       !active && parent?.closest('.card') === row.closest('.card') && row.dataset.searchReveal !== '1';
     if (!active && blocker && !row.hidden) ensureRequiresNote(row, blocker.id, controlLabel(blocker));
     else ensureRequiresNote(row, '', '');
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     if (control && !control.classList.contains('is-unavailable')) {
       if (active) control.removeAttribute('aria-disabled');
       else control.setAttribute('aria-disabled', 'true');
     }
   }
   syncUnsupported();
-  for (const row of document.querySelectorAll('.setting-row[data-requires-choice]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('.setting-row[data-requires-choice]')) {
     if (isDeviceHidden(row)) continue;
-    const parent = document.getElementById(row.dataset.requiresChoice);
-    const parentView = parent ? choiceViews.get(parent.dataset.choice) : null;
+    const parent = document.getElementById(row.dataset.requiresChoice!);
+    const parentView = parent ? choiceViews.get(parent.dataset.choice!) : null;
     const forbidden = String(row.dataset.requiresNot || '').split(',');
     const parentRow = parent?.closest('.setting-row');
     const active =
       Boolean(parentView) &&
-      !forbidden.includes(String(parentView.value)) &&
+      !forbidden.includes(String(parentView!.value)) &&
       (!parentRow || !parentRow.classList.contains('is-inactive'));
     row.classList.toggle('is-inactive', !active);
     if (!active) prereqInactive.add(row);
     row.hidden = !active && row.dataset.searchReveal !== '1';
     if (!active && parent && !row.hidden) ensureRequiresNote(row, parent.id, controlLabel(parent));
     else if (!row.hasAttribute('data-requires')) ensureRequiresNote(row, '', '');
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     if (control) {
       if (active) control.removeAttribute('aria-disabled');
       else control.setAttribute('aria-disabled', 'true');
@@ -1430,14 +1534,14 @@ function syncDependencies({ skipSearch = false } = {}) {
   }
   // Options that need an optional permission stay visible but dimmed until it is granted, saying what to enable; a
   // click (or Enter/Space) on them leads to the permission's own button. Hidden only where the permission API is.
-  for (const row of document.querySelectorAll('.setting-row[data-requires-permission]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('.setting-row[data-requires-permission]')) {
     if (isDeviceHidden(row)) continue;
-    const { available, granted, name } = permissionState(row.dataset.requiresPermission);
+    const { available, granted, name } = permissionState(row.dataset.requiresPermission!);
     row.hidden = !available;
     row.classList.toggle('is-inactive', !granted);
     if (!granted) prereqInactive.add(row);
     row.classList.toggle('needs-permission', available && !granted);
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     if (control) {
       if (granted) control.removeAttribute('aria-disabled');
       else control.setAttribute('aria-disabled', 'true');
@@ -1451,10 +1555,10 @@ function syncDependencies({ skipSearch = false } = {}) {
     );
   }
   // Options that work without it but reach some embeds only through it: a one-line hint, not dimmed.
-  for (const row of document.querySelectorAll('.setting-row[data-permission-hint]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('.setting-row[data-permission-hint]')) {
     if (isDeviceHidden(row)) continue;
-    const { available, granted, partial, name } = permissionState(row.dataset.permissionHint);
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const { available, granted, partial, name } = permissionState(row.dataset.permissionHint!);
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     const lead = !available
       ? ''
       : !granted
@@ -1465,24 +1569,26 @@ function syncDependencies({ skipSearch = false } = {}) {
     permissionNote(row, control, lead ? lead + ' ' : '', name, 'permission-hint');
   }
   // Graceful conflict handling: paused overrides preserve stored state without mutating it; scoped rules explain active cooperation.
-  const conflictRows = [...document.querySelectorAll('.setting-row[data-conflicts]')];
+  const conflictRows = [...document.querySelectorAll<HTMLElement>('.setting-row[data-conflicts]')];
   for (const row of conflictRows) {
     if (prereqInactive.has(row)) continue;
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     row.classList.remove('is-inactive');
     clearConflictNote(row, control);
     if (control && !control.classList.contains('is-unavailable')) control.removeAttribute('aria-disabled');
   }
   for (const row of conflictRows) {
     if (isDeviceHidden(row)) continue;
-    const control = row.querySelector('[data-setting], .setting-choice[data-choice]');
+    const control = row.querySelector<HTMLInputElement>('[data-setting], .setting-choice[data-choice]');
     if (prereqInactive.has(row)) {
       clearConflictNote(row, control);
       continue;
     }
     const rules = parseConflictRules(row.dataset.conflicts);
     const pausedRule = rules.find(
-      (r) => r.kind === 'paused' && isSettingControlActive(document.getElementById(r.blockerId))
+      (r) =>
+        r.kind === 'paused' &&
+        isSettingControlActive(document.getElementById(r.blockerId) as HTMLInputElement | null)
     );
     if (pausedRule) {
       const blocker = document.getElementById(pausedRule.blockerId);
@@ -1500,7 +1606,11 @@ function syncDependencies({ skipSearch = false } = {}) {
     }
     const selfActive = isSettingControlActive(control);
     const scopedRule = selfActive
-      ? rules.find((r) => r.kind === 'scoped' && isSettingControlActive(document.getElementById(r.blockerId)))
+      ? rules.find(
+          (r) =>
+            r.kind === 'scoped' &&
+            isSettingControlActive(document.getElementById(r.blockerId) as HTMLInputElement | null)
+        )
       : null;
     if (scopedRule) {
       const blocker = document.getElementById(scopedRule.blockerId);
@@ -1515,23 +1625,29 @@ function syncDependencies({ skipSearch = false } = {}) {
   }
   if (!skipSearch && searchInput?.value.trim()) applySearchFilter({ fromSync: true });
 }
-function permissionState(id) {
+function permissionState(id: string) {
   const button = document.getElementById(id),
-    row = button?.closest('.setting-row');
+    row = button?.closest<HTMLElement>('.setting-row');
   const available = Boolean(button) && !row?.hidden;
   const label = document.querySelector('label[for="' + id + '"]');
   return {
     available,
-    granted: available && button.dataset.granted === 'true',
-    partial: available && button.dataset.partial === 'true',
+    granted: available && button!.dataset.granted === 'true',
+    partial: available && button!.dataset.partial === 'true',
     name: (label?.textContent || 'the permission').trim(),
     target: id
   };
 }
 // The note under a row's description, with the permission's name as a link-style button, named by its control.
-function permissionNote(row, control, lead, name, className) {
+function permissionNote(
+  row: HTMLElement,
+  control: HTMLElement | null,
+  lead: string,
+  name: string,
+  className: string
+) {
   const copy = row.querySelector('.setting-copy');
-  let note = copy?.querySelector('[data-permission-note]');
+  let note = copy?.querySelector<HTMLElement>('[data-permission-note]');
   const id =
     (control?.id || row.dataset.requiresPermission || row.dataset.permissionHint) + '-permission-note';
   const described = new Set((control?.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
@@ -1552,23 +1668,23 @@ function permissionNote(row, control, lead, name, className) {
     copy?.append(note);
   }
   note.className = className;
-  note.firstChild.textContent = lead;
-  note.lastChild.textContent = name;
+  note.firstChild!.textContent = lead;
+  note.lastChild!.textContent = name;
   if (control && !described.has(id)) {
     described.add(id);
     control.setAttribute('aria-describedby', [...described].join(' '));
   }
 }
 // Two clicks, no hunting: dimmed/conflicted/linked rows scroll to the controlling row, outline it briefly and focus it.
-function jumpToControl(id) {
+function jumpToControl(id: string | undefined) {
   if (!id) return;
   if (searchInput?.value.trim()) clearSettingsSearch({ focusInput: false });
   const target = document.getElementById(id),
-    row = target?.closest('.setting-row');
+    row = target?.closest<HTMLElement & PulseTimer>('.setting-row');
   if (!target || !row || isDeviceHidden(row)) return;
-  const drawerBody = row.closest('.drawer-body');
+  const drawerBody = row.closest<HTMLElement>('.drawer-body');
   if (drawerBody && drawerControllers.has(drawerBody.id))
-    drawerControllers.get(drawerBody.id).setDrawer(true);
+    drawerControllers.get(drawerBody.id)!.setDrawer(true);
   if (row.hidden) row.hidden = false;
   closeAllMenus();
   const reduced = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -1582,32 +1698,32 @@ function jumpToControl(id) {
 }
 const jumpToPermission = jumpToControl;
 // Where a search result is once the search is gone: itself, or the setting it depends on while that one hides it.
-function showInPlace(el) {
+function showInPlace(el: HTMLElement) {
   const root = document.documentElement;
   root.classList.add('rt-settling');
   if (searchInput?.value) clearSettingsSearch();
-  let row = el;
-  for (const seen = new Set(); row?.hidden && !seen.has(row); ) {
+  let row: HTMLElement & PulseTimer = el;
+  for (const seen = new Set<HTMLElement>(); row?.hidden && !seen.has(row); ) {
     seen.add(row);
     const up = row.classList.contains('setting-row')
       ? topUnmetParentId(row) || row.dataset.requires
       : row.dataset.requires;
-    const parent = document.getElementById(up || '')?.closest('.setting-row');
+    const parent = document.getElementById(up || '')?.closest<HTMLElement>('.setting-row');
     if (!parent) break;
     row = parent;
   }
-  if (!row || row.hidden) row = el.closest('.card') || el;
+  if (!row || row.hidden) row = el.closest<HTMLElement>('.card') || el;
   const body = row.classList.contains('drawer-section')
-    ? row.querySelector('.drawer-body')
-    : row.closest('.drawer-body');
+    ? row.querySelector<HTMLElement>('.drawer-body')
+    : row.closest<HTMLElement>('.drawer-body');
   if (body) drawerControllers.get(body.id)?.setDrawer(true);
   closeAllMenus();
   const focus =
-    row.querySelector(
+    row.querySelector<HTMLElement>(
       row.classList.contains('drawer-section')
         ? '.drawer-toggle'
         : '[data-setting]:not([hidden]),.setting-choice,button,input'
-    ) || row.querySelector('button');
+    ) || row.querySelector<HTMLElement>('button');
   const reduced = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
   // A drawer can be taller than the popup: its heading is what was looked for.
   row.scrollIntoView?.({
@@ -1624,18 +1740,23 @@ function showInPlace(el) {
   settled();
 }
 // While searching, a result is a way to its place. Its own switch, menu and links keep working where they are.
-function openSearchResult(event) {
-  if (!searchInput?.value.trim() || event.button || !settingsPanel.contains(event.target)) return false;
-  const toggle = event.target.closest?.('.drawer-toggle');
+function openSearchResult(event: MouseEvent) {
+  if (!searchInput?.value.trim() || event.button || !settingsPanel!.contains(event.target as Node))
+    return false;
+  const toggle = (event.target as Element).closest?.<HTMLElement>('.drawer-toggle');
   if (toggle) {
     event.preventDefault();
     event.stopPropagation();
-    showInPlace(toggle.closest('.drawer-section'));
+    showInPlace(toggle.closest<HTMLElement>('.drawer-section')!);
     return true;
   }
-  if (event.target.closest?.('button,a,input,select,textarea,[role="menu"],.drawer-inner .mute-form'))
+  if (
+    (event.target as Element).closest?.<HTMLElement>(
+      'button,a,input,select,textarea,[role="menu"],.drawer-inner .mute-form'
+    )
+  )
     return false;
-  const row = event.target.closest?.('.setting-row');
+  const row = (event.target as Element).closest?.<HTMLElement>('.setting-row');
   if (!row || row.hidden) return false;
   // A label would press its switch.
   event.preventDefault();
@@ -1646,7 +1767,7 @@ function openSearchResult(event) {
 document.addEventListener(
   'click',
   (event) => {
-    const conflictLink = event.target.closest?.('.conflict-link');
+    const conflictLink = (event.target as Element).closest?.<HTMLElement>('.conflict-link');
     if (conflictLink) {
       event.preventDefault();
       event.stopPropagation();
@@ -1654,15 +1775,15 @@ document.addEventListener(
       return;
     }
     if (openSearchResult(event)) return;
-    const link = event.target.closest?.('.permission-link'),
-      permRow = event.target.closest?.('.setting-row.needs-permission');
+    const link = (event.target as Element).closest?.<HTMLElement>('.permission-link'),
+      permRow = (event.target as Element).closest?.<HTMLElement>('.setting-row.needs-permission');
     if (link || permRow) {
       event.preventDefault();
       event.stopPropagation();
-      jumpToControl(link ? link.dataset.permissionTarget : permRow.dataset.requiresPermission);
+      jumpToControl(link ? link.dataset.permissionTarget : permRow!.dataset.requiresPermission);
       return;
     }
-    const confRow = event.target.closest?.('.setting-row.is-conflicted');
+    const confRow = (event.target as Element).closest?.<HTMLElement>('.setting-row.is-conflicted');
     if (confRow) {
       event.preventDefault();
       event.stopPropagation();
@@ -1675,15 +1796,15 @@ document.addEventListener(
   'keydown',
   (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
-    if (event.target.closest?.('.permission-link, .conflict-link')) return;
-    const permRow = event.target.closest?.('.setting-row.needs-permission');
+    if ((event.target as Element).closest?.<HTMLElement>('.permission-link, .conflict-link')) return;
+    const permRow = (event.target as Element).closest?.<HTMLElement>('.setting-row.needs-permission');
     if (permRow) {
       event.preventDefault();
       event.stopPropagation();
       jumpToControl(permRow.dataset.requiresPermission);
       return;
     }
-    const confRow = event.target.closest?.('.setting-row.is-conflicted');
+    const confRow = (event.target as Element).closest?.<HTMLElement>('.setting-row.is-conflicted');
     if (confRow) {
       event.preventDefault();
       event.stopPropagation();
@@ -1694,18 +1815,18 @@ document.addEventListener(
 );
 
 // Settings panel live search: filters across labels, descriptions, headings, menus, and keywords; opens matching drawers.
-const searchInput = document.getElementById('settings-search');
+const searchInput = document.getElementById('settings-search') as HTMLInputElement | null;
 const searchClear = document.getElementById('settings-search-clear');
 const searchStatus = document.getElementById('settings-search-status');
 const searchEmpty = document.getElementById('settings-search-empty');
 const searchReset = document.getElementById('settings-search-reset');
 const settingsPanel = document.getElementById('panel-settings');
-const preSearchDrawerState = new Map();
-const searchTextByRow = new WeakMap();
+const preSearchDrawerState = new Map<string, boolean>();
+const searchTextByRow = new WeakMap<Element, string>();
 
-function rowSearchText(row) {
-  if (searchTextByRow.has(row)) return searchTextByRow.get(row);
-  const parts = [];
+function rowSearchText(row: HTMLElement): string {
+  if (searchTextByRow.has(row)) return searchTextByRow.get(row)!;
+  const parts: Array<string | null | undefined> = [];
   const cardHeading = row.closest('.card')?.querySelector('.card-heading h2')?.textContent;
   if (cardHeading) parts.push(cardHeading);
   let prev = row.previousElementSibling;
@@ -1723,37 +1844,37 @@ function rowSearchText(row) {
   ))
     parts.push(p.textContent);
   if (row.dataset.keywords) parts.push(row.dataset.keywords);
-  const choiceBtn = row.querySelector('.setting-choice[data-choice]');
+  const choiceBtn = row.querySelector<HTMLElement>('.setting-choice[data-choice]');
   if (choiceBtn) {
-    const view = choiceViews.get(choiceBtn.dataset.choice);
+    const view = choiceViews.get(choiceBtn.dataset.choice!);
     if (view) for (const opt of view.options) parts.push(opt.textContent, opt.dataset.short || '');
   }
   const text = parts.join(' ').toLowerCase();
   searchTextByRow.set(row, text);
   return text;
 }
-function isRowPlatformHidden(row) {
+function isRowPlatformHidden(row: HTMLElement) {
   if (isDeviceHidden(row)) return true;
-  if (isUnsupported(row) && isUnsupported(document.getElementById(row.dataset.requires))) return true;
+  if (isUnsupported(row) && isUnsupported(document.getElementById(row.dataset.requires!))) return true;
   if (row.id === 'direct-embed-row' && !directEmbedAvailable) return true;
   if (
     row.hasAttribute('data-requires-permission') &&
-    !permissionState(row.dataset.requiresPermission).available
+    !permissionState(row.dataset.requiresPermission!).available
   )
     return true;
   return false;
 }
-function topUnmetParentId(row) {
+function topUnmetParentId(row: HTMLElement) {
   if (row.hasAttribute('data-requires')) {
-    let blocker = null;
-    for (let at = document.getElementById(row.dataset.requires); at; ) {
+    let blocker: HTMLInputElement | null = null;
+    for (let at = document.getElementById(row.dataset.requires!) as HTMLInputElement | null; at; ) {
       if (!at.checked) blocker = at;
-      const up = at.closest('.setting-row[data-requires]');
-      at = up ? document.getElementById(up.dataset.requires) : null;
+      const up = at.closest<HTMLElement>('.setting-row[data-requires]');
+      at = up ? (document.getElementById(up.dataset.requires!) as HTMLInputElement | null) : null;
     }
     if (blocker) return blocker.id;
   }
-  if (row.hasAttribute('data-requires-choice')) return row.dataset.requiresChoice;
+  if (row.hasAttribute('data-requires-choice')) return row.dataset.requiresChoice!;
   return '';
 }
 function applySearchFilter({ fromSync = false } = {}) {
@@ -1768,13 +1889,13 @@ function applySearchFilter({ fromSync = false } = {}) {
   }
   if (!fromSync) syncDependencies({ skipSearch: true });
   let totalMatches = 0;
-  for (const card of settingsPanel.querySelectorAll('.card:not(.settings-search-empty)')) {
+  for (const card of settingsPanel.querySelectorAll<HTMLElement>('.card:not(.settings-search-empty)')) {
     if (isDeviceHidden(card)) {
       card.hidden = true;
       continue;
     }
     let cardMatches = 0;
-    for (const row of card.querySelectorAll('.setting-row')) {
+    for (const row of card.querySelectorAll<HTMLElement>('.setting-row')) {
       if (isRowPlatformHidden(row)) {
         row.hidden = true;
         delete row.dataset.searchReveal;
@@ -1795,9 +1916,9 @@ function applySearchFilter({ fromSync = false } = {}) {
         delete row.dataset.searchReveal;
       }
     }
-    for (const drawer of card.querySelectorAll('.drawer-section')) {
-      const body = drawer.querySelector('.drawer-body');
-      let hasMatch = [...drawer.querySelectorAll('.setting-row')].some((r) => !r.hidden);
+    for (const drawer of card.querySelectorAll<HTMLElement>('.drawer-section')) {
+      const body = drawer.querySelector<HTMLElement>('.drawer-body');
+      let hasMatch = [...drawer.querySelectorAll<HTMLElement>('.setting-row')].some((r) => !r.hidden);
       // A drawer that holds a form instead of rows (Mute rules) is found by its own words.
       if (!hasMatch && drawer.dataset.keywords && !isDeviceHidden(drawer)) {
         const text = (
@@ -1812,12 +1933,12 @@ function applySearchFilter({ fromSync = false } = {}) {
         }
       }
       drawer.hidden = !hasMatch;
-      if (hasMatch && body && drawerControllers.has(body.id)) drawerControllers.get(body.id).setDrawer(true);
+      if (hasMatch && body && drawerControllers.has(body.id)) drawerControllers.get(body.id)!.setDrawer(true);
     }
-    for (const sub of card.querySelectorAll('.sub-heading')) {
+    for (const sub of card.querySelectorAll<HTMLElement>('.sub-heading')) {
       let hasVisible = false;
       for (
-        let el = sub.nextElementSibling;
+        let el = sub.nextElementSibling as HTMLElement | null;
         el &&
         !el.classList.contains('sub-heading') &&
         !(
@@ -1825,7 +1946,7 @@ function applySearchFilter({ fromSync = false } = {}) {
           !el.dataset.surfaces &&
           !el.hasAttribute('data-triggers')
         );
-        el = el.nextElementSibling
+        el = el.nextElementSibling as HTMLElement | null
       ) {
         if ((el.classList.contains('setting-row') || el.dataset.surfaces) && !el.hidden) {
           hasVisible = true;
@@ -1834,7 +1955,7 @@ function applySearchFilter({ fromSync = false } = {}) {
       }
       sub.hidden = !hasVisible;
     }
-    for (const extra of card.querySelectorAll('.group-note, .card-action-row'))
+    for (const extra of card.querySelectorAll<HTMLElement>('.group-note, .card-action-row'))
       extra.hidden = cardMatches === 0;
     card.hidden = cardMatches === 0;
   }
@@ -1855,7 +1976,7 @@ function clearSettingsSearch({ focusInput = false, alreadyEmpty = false, fromSyn
   if (!searchInput) return;
   if (!alreadyEmpty && searchInput.value) searchInput.value = '';
   if (settingsPanel) {
-    for (const row of settingsPanel.querySelectorAll('.setting-row')) {
+    for (const row of settingsPanel.querySelectorAll<HTMLElement>('.setting-row')) {
       delete row.dataset.searchReveal;
       if (row.id === 'direct-embed-row') row.hidden = !directEmbedAvailable;
       else if (isDeviceHidden(row)) row.hidden = true;
@@ -1866,12 +1987,13 @@ function clearSettingsSearch({ focusInput = false, alreadyEmpty = false, fromSyn
       )
         row.hidden = false;
     }
-    for (const sub of settingsPanel.querySelectorAll('.sub-heading'))
+    for (const sub of settingsPanel.querySelectorAll<HTMLElement>('.sub-heading'))
       sub.hidden = sub.id === 'embed-controls-heading' ? !directEmbedAvailable : false;
-    for (const extra of settingsPanel.querySelectorAll('.group-note, .card-action-row')) extra.hidden = false;
-    for (const drawer of settingsPanel.querySelectorAll('.drawer-section'))
+    for (const extra of settingsPanel.querySelectorAll<HTMLElement>('.group-note, .card-action-row'))
+      extra.hidden = false;
+    for (const drawer of settingsPanel.querySelectorAll<HTMLElement>('.drawer-section'))
       drawer.hidden = isDeviceHidden(drawer);
-    for (const card of settingsPanel.querySelectorAll('.card:not(.settings-search-empty)'))
+    for (const card of settingsPanel.querySelectorAll<HTMLElement>('.card:not(.settings-search-empty)'))
       card.hidden = isDeviceHidden(card);
   }
   if (preSearchDrawerState.size) {
@@ -1897,7 +2019,7 @@ searchReset?.addEventListener('click', () => clearSettingsSearch({ focusInput: t
 searchInput?.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && searchInput.value.trim() && !event.isComposing) {
     const first = [
-      ...settingsPanel.querySelectorAll(
+      ...settingsPanel!.querySelectorAll<HTMLElement>(
         '.card:not([hidden]) .setting-row:not([hidden]),.card:not([hidden]) .drawer-section[data-keywords]:not([hidden])'
       )
     ].find((el) => !el.closest('[hidden]'));
@@ -1916,7 +2038,7 @@ searchInput?.addEventListener('keydown', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
   if (selectedTab?.dataset.tab !== 'settings' || !searchInput) return;
-  const active = document.activeElement;
+  const active = document.activeElement as HTMLElement | null;
   if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable))
     return;
   event.preventDefault();
@@ -1925,28 +2047,28 @@ document.addEventListener('keydown', (event) => {
 });
 
 // Accurate counters: count visible active booleans + visible overridden selectors; exclude historyLimit, clickAudio, action/permission buttons, and hidden device cards.
-const isCountable = (control) =>
+const isCountable = (control: HTMLInputElement) =>
   !isDeviceHidden(control) &&
   (!isUnsupported(control) || control.dataset.usable === 'true') &&
   control.dataset.count !== 'exclude';
-function isControlActive(control) {
+function isControlActive(control: HTMLInputElement) {
   if (control.closest('.setting-row')?.classList.contains('is-inactive')) return false;
   if (control.hasAttribute('data-setting')) return Boolean(control.checked);
   if (control.hasAttribute('data-choice')) {
-    const view = choiceViews.get(control.dataset.choice);
+    const view = choiceViews.get(control.dataset.choice!);
     return Boolean(view && view.isModified());
   }
   return false;
 }
 function syncSummary() {
-  const switches = [...document.querySelectorAll('[data-setting]')];
+  const switches = [...document.querySelectorAll<HTMLInputElement>('[data-setting]')];
   if (switches.some((c) => c.classList.contains('is-unavailable'))) {
     const summary = document.getElementById('feature-summary');
     if (summary) summary.textContent = 'Settings unavailable';
     return;
   }
   const allControls = [
-    ...document.querySelectorAll(
+    ...document.querySelectorAll<HTMLInputElement>(
       '#panel-settings [data-setting], #panel-settings .setting-choice[data-choice]'
     )
   ].filter(isCountable);
@@ -1955,12 +2077,12 @@ function syncSummary() {
     summary.textContent =
       allControls.filter(isControlActive).length + ' of ' + allControls.length + ' active';
 
-  for (const card of document.querySelectorAll('#panel-settings .card')) {
+  for (const card of document.querySelectorAll<HTMLElement>('#panel-settings .card')) {
     if (isDeviceHidden(card)) continue;
-    const own = [...card.querySelectorAll('[data-setting], .setting-choice[data-choice]')].filter(
-      isCountable
-    );
-    const count = card.querySelector('.group-count');
+    const own = [
+      ...card.querySelectorAll<HTMLInputElement>('[data-setting], .setting-choice[data-choice]')
+    ].filter(isCountable);
+    const count = card.querySelector<HTMLElement>('.group-count');
     if (!count) continue;
     const activeCount = own.filter(isControlActive).length;
     if (count.dataset.countMode === 'media') {
@@ -1972,10 +2094,14 @@ function syncSummary() {
   }
 
   // Count enabled switches in surface and check-trigger drawers, or choices that differ from their defaults.
-  for (const drawer of document.querySelectorAll('.drawer-section:is([data-surfaces],[data-triggers])')) {
-    const badge = drawer.querySelector('.drawer-title .badge'),
+  for (const drawer of document.querySelectorAll<HTMLElement>(
+    '.drawer-section:is([data-surfaces],[data-triggers])'
+  )) {
+    const badge = drawer.querySelector<HTMLElement>('.drawer-title .badge')!,
       own = [
-        ...drawer.querySelectorAll('.drawer-body [data-setting], .drawer-body .setting-choice[data-choice]')
+        ...drawer.querySelectorAll<HTMLInputElement>(
+          '.drawer-body [data-setting], .drawer-body .setting-choice[data-choice]'
+        )
       ];
     const active = own.filter(isControlActive).length;
     badge.hidden = !own.length;
@@ -1990,7 +2116,7 @@ function syncSummary() {
   const enhBadge = document.getElementById('enhancements-badge');
   if (enhBadge && enhancementsBody) {
     const enhControls = [
-      ...enhancementsBody.querySelectorAll('[data-setting], .setting-choice[data-choice]')
+      ...enhancementsBody.querySelectorAll<HTMLInputElement>('[data-setting], .setting-choice[data-choice]')
     ].filter(isCountable);
     const enhActive = enhControls.filter(isControlActive).length;
     enhBadge.hidden = enhActive === 0;
@@ -2000,19 +2126,19 @@ function syncSummary() {
   const videosCard = document.getElementById('videos-card');
   if (resetBtn && videosCard) {
     const anyVideoModified = [
-      ...videosCard.querySelectorAll('[data-setting], .setting-choice[data-choice]')
+      ...videosCard.querySelectorAll<HTMLInputElement>('[data-setting], .setting-choice[data-choice]')
     ].some((c) => {
       if (isDeviceHidden(c) || c.closest('.setting-row')?.classList.contains('is-inactive')) return false;
       if (c.hasAttribute('data-setting'))
-        return Boolean(c.checked) !== Boolean(VIDEO_DEFAULTS[c.dataset.setting]);
-      const view = choiceViews.get(c.dataset.choice);
+        return Boolean(c.checked) !== Boolean(VIDEO_DEFAULTS[c.dataset.setting!]);
+      const view = choiceViews.get(c.dataset.choice!);
       return Boolean(view && view.isModified());
     });
     resetBtn.hidden = !anyVideoModified;
   }
 
   // Data tab Chat Search Paused indicator (Clear buttons stay active).
-  const chatToggle = document.getElementById('chat-search'),
+  const chatToggle = document.getElementById('chat-search') as HTMLInputElement | null,
     pausedPill = document.getElementById('chat-paused-pill'),
     statsBox = document.getElementById('chat-stats-box');
   if (chatToggle) {
@@ -2031,11 +2157,11 @@ try {
 
 // Redaction launcher
 document.getElementById('open-redaction')?.addEventListener('click', async (event) => {
-  const button = event.currentTarget;
+  const button = event.currentTarget as HTMLButtonElement;
   button.disabled = true;
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    let url;
+    const [tab] = await chrome.tabs!.query({ active: true, currentWindow: true });
+    let url: URL | undefined;
     try {
       url = new URL(tab?.url);
     } catch {}
@@ -2047,26 +2173,26 @@ document.getElementById('open-redaction')?.addEventListener('click', async (even
       let opened = false;
       try {
         opened =
-          (await chrome.tabs.sendMessage(tab.id, { scope: 'rt-redact', action: 'open' }, { frameId: 0 }))
+          (await chrome.tabs!.sendMessage(tab.id, { scope: 'rt-redact', action: 'open' }, { frameId: 0 }))
             ?.opened === true;
       } catch {}
       if (!opened) {
         url.hash = 'rt-redact';
-        await chrome.tabs.update(tab.id, { url: url.href });
+        await chrome.tabs!.update(tab.id, { url: url.href });
       }
-    } else await chrome.tabs.create({ url: 'https://www.reddit.com/user/me/#rt-redact' });
+    } else await chrome.tabs!.create({ url: 'https://www.reddit.com/user/me/#rt-redact' });
     window.close?.();
   } catch {
     button.disabled = false;
-    document.getElementById('redaction-open-status').textContent =
+    document.getElementById('redaction-open-status')!.textContent =
       'Couldn’t open Redaction. Open a Reddit page and try again.';
   }
 });
 
 // Tabs & scroll-fade
-const tabs = [...document.querySelectorAll('[role="tab"]')];
-let selectedTab;
-function showTab(name, { focus = false } = {}) {
+const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
+let selectedTab: HTMLElement | undefined;
+function showTab(name: string | undefined, { focus = false } = {}) {
   const tab = tabs.find((t) => t.dataset.tab === name) || tabs[0];
   if (selectedTab === tab) {
     if (focus) tab.focus({ preventScroll: true });
@@ -2078,7 +2204,7 @@ function showTab(name, { focus = false } = {}) {
     const on = t === tab;
     t.setAttribute('aria-selected', String(on));
     t.tabIndex = on ? 0 : -1;
-    document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    document.getElementById(t.getAttribute('aria-controls')!)!.hidden = !on;
   }
   const statusBar = document.getElementById('settings-status');
   if (statusBar)
@@ -2093,7 +2219,7 @@ function showTab(name, { focus = false } = {}) {
   }
   settled();
 }
-function syncFade(panel) {
+function syncFade(panel: HTMLElement | null) {
   if (!panel) return;
   const room = panel.scrollHeight - panel.clientHeight,
     top = panel.scrollTop;
@@ -2105,10 +2231,10 @@ function settled() {
   fadePending = true;
   frame(() => {
     fadePending = false;
-    syncFade(document.querySelector('.panel:not([hidden])'));
+    syncFade(document.querySelector<HTMLElement>('.panel:not([hidden])'));
   });
 }
-for (const panel of document.querySelectorAll('.panel'))
+for (const panel of document.querySelectorAll<HTMLElement>('.panel'))
   panel.addEventListener('scroll', settled, { passive: true });
 for (const tab of tabs) {
   tab.addEventListener('click', () => showTab(tab.dataset.tab));
@@ -2129,7 +2255,7 @@ document
   .getElementById('manage-features')
   ?.addEventListener('click', () => showTab('settings', { focus: true }));
 document.addEventListener('change', (event) => {
-  if (event.target.matches?.('[data-setting]')) {
+  if ((event.target as Element).matches?.('[data-setting]')) {
     syncDependencies();
     syncSummary();
     settled();
@@ -2137,23 +2263,23 @@ document.addEventListener('change', (event) => {
 });
 
 // Removal account check clearing (scoped to active signed-in Reddit tab).
-let removalTab = null,
-  removalAccount = null,
-  removalClearTimer = null,
+let removalTab: number | null = null,
+  removalAccount: { username: string; owner?: string } | null = null,
+  removalClearTimer: ReturnType<typeof setTimeout> | null = null,
   removalRead = 0,
   removalClearing = false;
 async function loadRemovalAccount() {
-  const clear = document.getElementById('clear-removal-history');
+  const clear = document.getElementById('clear-removal-history') as HTMLButtonElement | null;
   if (!clear) return;
   const read = ++removalRead;
   removalAccount = null;
   removalTab = null;
   clear.disabled = true;
-  clearTimeout(removalClearTimer);
+  clearTimeout(removalClearTimer!);
   removalClearTimer = null;
   clear.textContent = 'Clear this account’s checks';
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await chrome.tabs!.query({ active: true, currentWindow: true });
     if (!Number.isInteger(tab?.id) || !/^https:\/\/(?:www\.|new\.|sh\.)?reddit\.com\//.test(tab.url || ''))
       throw Error('Open a signed-in Reddit tab to manage your checks.');
     const result = await chrome.runtime.sendMessage({
@@ -2168,17 +2294,17 @@ async function loadRemovalAccount() {
   } catch {}
 }
 document.getElementById('clear-removal-history')?.addEventListener('click', async (event) => {
-  const button = event.currentTarget;
+  const button = event.currentTarget as HTMLButtonElement;
   if (removalTab == null) return;
   if (!removalClearTimer) {
-    button.textContent = 'Confirm clear for u/' + removalAccount.username;
+    button.textContent = 'Confirm clear for u/' + removalAccount!.username;
     removalClearTimer = setTimeout(() => {
       removalClearTimer = null;
       button.textContent = 'Clear this account’s checks';
     }, 6000);
     return;
   }
-  clearTimeout(removalClearTimer);
+  clearTimeout(removalClearTimer!);
   removalClearTimer = null;
   removalClearing = true;
   button.disabled = true;
@@ -2190,11 +2316,11 @@ document.getElementById('clear-removal-history')?.addEventListener('click', asyn
       owner: removalAccount?.owner
     });
     if (!result?.ok) throw Error(result?.error);
-    document.getElementById('removal-status').textContent =
+    document.getElementById('removal-status')!.textContent =
       'This account’s checks cleared. New observations start a fresh baseline.';
     await loadRemovalAccount();
   } catch {
-    document.getElementById('removal-status').textContent = 'Could not clear checks. Please retry.';
+    document.getElementById('removal-status')!.textContent = 'Could not clear checks. Please retry.';
   } finally {
     removalClearing = false;
     button.disabled = removalTab == null;
