@@ -1,5 +1,7 @@
 /* Type-only shapes shared by the page bridge modules (Reddit's MAIN world elements, held media, records). */
 
+import type { NativeIdentity } from '../native-removal';
+
 // --- Geometry ---
 
 export interface Box {
@@ -178,4 +180,169 @@ export interface FeedRow {
   bottom: number;
   height: number;
   placeholder: boolean;
+}
+
+// --- Page requests (rt-post-request payloads and the answers sent back) ---
+
+export interface BridgeLoader {
+  src: string;
+  cursor: string;
+}
+
+// One payload shape for every action: each action's fields are present when its reader runs (the content script
+// builds the payload, and the readers validate what they use).
+export interface PostRequest {
+  action: string;
+  channel: string;
+  id: string;
+  kind?: string | null;
+  username: string;
+  after?: string | null;
+  ids: string[];
+  target: string;
+  postId: string;
+  source: string;
+  query?: string;
+  list: string;
+  subreddit: string;
+  refresh?: boolean;
+  cursor?: string | null;
+  anchor?: string | null;
+  text: string;
+  sort: string;
+  name: string;
+  fullname: string;
+  owner?: string | null;
+  mode?: string | null;
+  loader?: BridgeLoader | null;
+  userId: string;
+  step: string;
+  navigationLease?: string;
+  anonymous?: boolean;
+  userIds?: string[];
+  type?: string | null;
+  stream?: string | null;
+  range?: string;
+  moreUrl?: string | null;
+  view?: string;
+  topLevelOnly?: boolean;
+  tab?: string;
+  t?: string;
+  post?: boolean;
+  nativeOnly?: boolean;
+  // Never sent: item reads refuse a payload that names a transport.
+  url?: unknown;
+  origin?: unknown;
+  method?: unknown;
+  headers?: unknown;
+}
+
+export interface PageRoute {
+  username?: string;
+  id?: string;
+}
+
+// The answer of a native card fragment read (a text, a deferral, or a missing card).
+export interface NativeFragment {
+  text?: string;
+  url?: URL;
+  deferred?: boolean;
+  reason?: string;
+  retryAfterMs?: number;
+  missing?: boolean;
+}
+
+export interface NativeCardRead {
+  path: string;
+  pending: boolean;
+  size: number;
+  expires: number;
+  controller: AbortController;
+  consumers: number;
+  promise: Promise<NativeFragment>;
+}
+
+export interface BlockedRead {
+  controller: AbortController;
+  consumers: number;
+  timer: number;
+  settled: boolean;
+  promise?: Promise<string>;
+}
+
+// Shreddit card markup read into the raw post shape RTPostModel.normalizePost reads.
+export interface NativeRawPost {
+  id: string;
+  author: string | null;
+  title: string;
+  selftext: string;
+  subreddit: string;
+  created_utc: number;
+  permalink: string | null;
+  url: string | null;
+  thumbnail: string;
+  postType: string | null;
+  is_self: boolean;
+  over_18: boolean;
+  spoiler: boolean;
+  score: number;
+  num_comments: number;
+  link_flair_text: string | null | undefined;
+  status?: string;
+}
+
+export interface ListingOptions {
+  sort?: string;
+  range?: string;
+  stream?: string;
+  q?: string;
+  search?: boolean;
+}
+
+// --- Own removal reads ---
+
+export type RemovalProof = ReturnType<typeof RTNativeRemoval.publicItem> & { checkedAt?: number };
+
+export type RemovalPost = NonNullable<ReturnType<typeof RTNativeRemoval.item>>;
+
+export interface RemovalItem {
+  fullname: string;
+  username: string;
+  owner: string;
+  kind: 'comment' | 'post';
+  expectsBody: boolean;
+  originalNotice: string;
+  restricted: boolean;
+  revision: string;
+}
+
+export interface RemovalProofEntry {
+  proof: RemovalProof;
+  revision: string;
+  expires: number;
+}
+
+export type { NativeIdentity };
+
+// --- Cards and statuses ---
+
+export interface NativeStatus {
+  fullname: string;
+  status: string;
+  author: string;
+  over18: boolean;
+  spoiler: boolean;
+}
+
+export interface CommunitySuggestion {
+  key: string;
+  count: number;
+  icon?: string;
+}
+
+export interface FaceplatePartial extends HTMLElement {
+  loading: string;
+  src: string;
+  renderMode: string;
+  _renderContent(text: string): void;
 }

@@ -4,8 +4,9 @@ import { signedOutCard } from './blocked-profile';
 import { env } from './env';
 import { boundedText } from './listings';
 import { nativeCardReads, pageKey, parseHtml, publicBrowserRead, statusReads } from './page-reads';
+import type { NativeCardRead, NativeFragment, NativeStatus, PostRequest } from './types';
 
-export function nativeCardUrl(comments, fullname) {
+export function nativeCardUrl(comments: boolean, fullname: string) {
   const tag = comments ? 'shreddit-profile-comment' : 'shreddit-post',
     sample = [...document.querySelectorAll('main ' + tag)].find((node) => !node.closest('[data-rt-ui]'));
   // Prefer Reddit's own reload contract when present. Only replace the exact
@@ -58,7 +59,12 @@ export function nativeCardUrl(comments, fullname) {
   return url;
 }
 
-export function nativeStatus(doc, comments, fullname, username) {
+export function nativeStatus(
+  doc: Pick<ParentNode, 'querySelector'>,
+  comments: boolean,
+  fullname: string,
+  username: string
+) {
   const node = doc.querySelector(
     comments ? `shreddit-profile-comment[comment-id="${fullname}"]` : `shreddit-post[id="${fullname}"]`
   );
@@ -81,7 +87,7 @@ export function nativeStatus(doc, comments, fullname, username) {
   const state = node.getAttribute('item-state')?.toLowerCase(),
     body = node.querySelector(comments ? '[id$="-post-rtjson-content"],.md' : '[slot="text-body"]'),
     text = body?.textContent?.trim();
-  const flag = (name) => node.hasAttribute(name) && node.getAttribute(name) !== 'false';
+  const flag = (name: string) => node.hasAttribute(name) && node.getAttribute(name) !== 'false';
   let status = env.M.domStatus(node) || env.M.noticeStatus(text) || 'unknown';
   if (
     status === 'unknown' &&
@@ -90,7 +96,7 @@ export function nativeStatus(doc, comments, fullname, username) {
     Number.isFinite(
       Date.parse(
         node.getAttribute('created-timestamp') ||
-          node.querySelector('faceplate-timeago[ts]')?.getAttribute('ts')
+          node.querySelector('faceplate-timeago[ts]')?.getAttribute('ts')!
       )
     ) &&
     (comments ? Boolean(text) : Boolean(node.getAttribute('post-title')))
@@ -100,15 +106,15 @@ export function nativeStatus(doc, comments, fullname, username) {
   return { fullname, status, author, over18: flag('nsfw'), spoiler: flag('spoiler') };
 }
 
-export function rememberStatus(path, fullname, status) {
+export function rememberStatus(path: string, fullname: string, status: NativeStatus | null) {
   if (!status) return;
   const now = Date.now();
   for (const [key, value] of statusReads) if (value.expires <= now) statusReads.delete(key);
-  if (statusReads.size >= 100) statusReads.delete(statusReads.keys().next().value);
+  if (statusReads.size >= 100) statusReads.delete(statusReads.keys().next().value!);
   statusReads.set(path + '|' + fullname, { status, expires: now + 30000 });
 }
 
-export function trimNativeReads(path) {
+export function trimNativeReads(path: string) {
   let size = 0,
     count = 0;
   const now = Date.now();
@@ -131,10 +137,14 @@ export function trimNativeReads(path) {
   }
 }
 
-export function waitNative(promise, signal, release = () => {}) {
-  return new Promise((resolve, reject) => {
+export function waitNative<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  release: () => void = () => {}
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     let settled = false;
-    const finish = (callback, value) => {
+    const finish = <V>(callback: (value: V) => void, value: V) => {
         if (settled) return;
         settled = true;
         signal.removeEventListener('abort', cancel);
@@ -145,13 +155,13 @@ export function waitNative(promise, signal, release = () => {}) {
     signal.addEventListener('abort', cancel, { once: true });
     promise.then(
       (value) => finish(resolve, value),
-      (error) => finish(reject, error)
+      (error: unknown) => finish(reject, error)
     );
     if (signal.aborted) cancel();
   });
 }
 
-export function consumeNative(entry, signal) {
+export function consumeNative(entry: NativeCardRead, signal: AbortSignal) {
   // Each consumer cancels only its own wait. Abort the physical read when its
   // last consumer leaves, so a status timeout cannot cancel an active render.
   entry.consumers++;
@@ -161,7 +171,7 @@ export function consumeNative(entry, signal) {
   });
 }
 
-export function anonymousCardUrl(comments, fullname, input) {
+export function anonymousCardUrl(comments: boolean, fullname: string, input: PostRequest | null) {
   const url = new URL(
     comments ? '/svc/shreddit/comment/' + fullname : '/svc/shreddit/partial-feed-post/' + fullname,
     location.origin
@@ -183,14 +193,14 @@ export const publicBrowserSupported = () =>
       (typeof RTPublicBrowser.isSupported !== 'function' || RTPublicBrowser.isSupported())
   );
 
-export function markReadOnlyCard(native) {
+export function markReadOnlyCard(native: HTMLElement | null | undefined) {
   if (!native) return;
   native.dataset.rtAnonymousCard = 'true';
-  const disable = (el) => {
+  const disable = (el: Element | null) => {
     if (!el) return;
     el.setAttribute('inert', '');
     el.setAttribute('aria-disabled', 'true');
-    if (el.tagName === 'BUTTON') el.disabled = true;
+    if (el.tagName === 'BUTTON') (el as HTMLButtonElement).disabled = true;
   };
   const voteSelector =
     'button[upvote],button[downvote],button[aria-label*="upvote" i],button[aria-label*="downvote" i],.rpl-vote-button-group button[aria-pressed]';
@@ -201,32 +211,32 @@ export function markReadOnlyCard(native) {
     'shreddit-post-overflow-menu,shreddit-overflow-menu,shreddit-comment-overflow-menu';
   const keepActionSelector =
     'slot:is([name="share-button"],[name="comment-share"]),[data-rt-download],shreddit-post-share-button,shreddit-comment-share-button,button[aria-label*="share" i],a[href*="/comments/"]:not([slot="comment-reply"])';
-  const hasPreservedAction = (container) =>
+  const hasPreservedAction = (container: ParentNode) =>
     Boolean(
       container.querySelector(keepActionSelector) ||
         [...container.querySelectorAll('button')].some(
-          (btn) => btn.textContent.trim().toLowerCase() === 'share'
+          (btn) => btn.textContent!.trim().toLowerCase() === 'share'
         )
     );
-  const roots = [native, ...(native.shadowRoot ? [native.shadowRoot] : [])];
+  const roots: ParentNode[] = [native, ...(native.shadowRoot ? [native.shadowRoot] : [])];
   for (const root of roots) {
-    for (const row of root.querySelectorAll('rpl-action-bar,shreddit-comment-action-row')) {
+    for (const row of root.querySelectorAll<HTMLElement>('rpl-action-bar,shreddit-comment-action-row')) {
       if (row.matches('shreddit-comment-action-row') && row.getAttribute('vote-state') !== 'NONE')
         row.setAttribute('vote-state', 'NONE');
       if (row.shadowRoot) roots.push(row.shadowRoot);
     }
-    for (const group of root.querySelectorAll('.rpl-vote-button-group')) {
+    for (const group of root.querySelectorAll<HTMLElement>('.rpl-vote-button-group')) {
       group.classList.remove('upvote', 'downvote');
       disable(group);
     }
-    for (const vote of root.querySelectorAll(voteSelector)) {
+    for (const vote of root.querySelectorAll<HTMLElement>(voteSelector)) {
       vote.setAttribute('aria-pressed', 'false');
       if (vote.querySelector('.vote-icon-outline'))
-        for (const icon of vote.querySelectorAll('.vote-icon-fill'))
+        for (const icon of vote.querySelectorAll<HTMLElement>('.vote-icon-fill'))
           icon.style.setProperty('display', 'none', 'important');
     }
-    for (const menu of root.querySelectorAll(overflowSelector)) disable(menu);
-    for (const bar of root.querySelectorAll('rpl-action-bar,shreddit-comment-action-row')) {
+    for (const menu of root.querySelectorAll<HTMLElement>(overflowSelector)) disable(menu);
+    for (const bar of root.querySelectorAll<HTMLElement>('rpl-action-bar,shreddit-comment-action-row')) {
       if (hasPreservedAction(bar) || (bar.shadowRoot && hasPreservedAction(bar.shadowRoot))) {
         for (const ctrl of bar.querySelectorAll(interactiveVoteSelector + ',' + overflowSelector))
           disable(ctrl);
@@ -235,23 +245,23 @@ export function markReadOnlyCard(native) {
         bar.title = 'Signed-out preview · Vote and reply disabled';
       }
     }
-    for (const ctrl of root.querySelectorAll(interactiveVoteSelector)) disable(ctrl);
+    for (const ctrl of root.querySelectorAll<HTMLElement>(interactiveVoteSelector)) disable(ctrl);
   }
 }
 
 // Comments are small fragments; share four physical reads across render and
 // status consumers, retaining the lower two-read limit for heavier posts.
-export function nativeCapacity(comments) {
+export function nativeCapacity(comments: boolean) {
   return env.cardActive < 4 && (comments || env.postCardActive < 2);
 }
 
 export async function nativeFragment(
-  comments,
-  fullname,
-  path,
-  signal,
-  { anonymous = false, input = null } = {}
-) {
+  comments: boolean,
+  fullname: string,
+  path: string,
+  signal: AbortSignal,
+  { anonymous = false, input = null }: { anonymous?: boolean; input?: PostRequest | null } = {}
+): Promise<NativeFragment> {
   const key = path + '|' + (anonymous ? 'anon|' : '') + fullname;
   if (anonymous) {
     const text = signedOutCard(input?.username, fullname, comments, input);
@@ -286,18 +296,18 @@ export async function nativeFragment(
     );
   }
   const url = anonymous ? anonymousCardUrl(comments, fullname, input) : nativeCardUrl(comments, fullname),
-    entry: any = {
+    entry = {
       path,
       pending: true,
       size: 0,
       expires: Infinity,
       controller: new AbortController(),
       consumers: 0
-    };
+    } as NativeCardRead;
   env.cardActive++;
   if (!comments) env.postCardActive++;
   entry.promise = (async () => {
-    let text;
+    let text: string;
     if (anonymous) {
       text = await publicBrowserRead(url.href, entry.controller.signal, false);
     } else {

@@ -657,7 +657,14 @@ declare var RTRedaction: {
 } | undefined;
 declare var RTOpenRedaction: (() => boolean) | undefined;
 declare var RTPostModel: RTPostModel;
-declare var RTPublicBrowser: any;
+// Reddit's MAIN-world anonymous transport (extension/public-browser.js): reads one same-origin HTML answer.
+declare var RTPublicBrowser: Readonly<{
+  read(url: string | URL, options?: { signal?: AbortSignal; refresh?: boolean }): Promise<string>;
+  close(): void;
+  hasSession(): boolean;
+  isSupported(): boolean;
+}>;
+declare var RTNativeRemoval: typeof import('../src/posts/native-removal');
 declare var RTWorkerSettings: RTWorkerSettings;
 declare var RTMuteModel: { normalizeStore?(raw: any): { rules: any[]; allowlistSubreddits: any[] } } | undefined;
 declare var RTFeedFilters: {

@@ -3,30 +3,38 @@
 import { env } from './env';
 import { boundedText } from './listings';
 import { pageKey, parseHtml, publicBrowserRead } from './page-reads';
+import type {
+  NativeIdentity,
+  PostRequest,
+  RemovalItem,
+  RemovalPost,
+  RemovalProof,
+  RemovalProofEntry
+} from './types';
 
 // Removed reads Overview, then the Posts tab, which reaches posts older than Overview's newest 1,000 items.
-export const removalSource = (input) => {
+export const removalSource = (input: PostRequest) => {
   if (input.source != null && !['overview', 'posts'].includes(input.source))
     throw Error('Invalid native profile source.');
   return input.source || 'overview';
 };
 
-export const removalFirstPage = (me, source) =>
+export const removalFirstPage = (me: NativeIdentity, source: string) =>
   '/user/' + encodeURIComponent(me.username) + '/' + (source === 'posts' ? 'submitted/' : '') + '?sort=new';
 
-export const removalPublicCursors = new Map();
+export const removalPublicCursors = new Map<string, string>();
 
-export const removalCursors = new Map();
+export const removalCursors = new Map<string, string>();
 
-export const removalItems = new Map();
+export const removalItems = new Map<string, RemovalItem>();
 
-export const removalProofs = new Map();
+export const removalProofs = new Map<string, RemovalProofEntry>();
 
-export const removalPending = new Map();
+export const removalPending = new Map<string, { operation: Promise<unknown>; signal?: AbortSignal }>();
 
-export const removalTemplates = new Map();
+export const removalTemplates = new Map<string, string>();
 
-export function removalScope(me) {
+export function removalScope(me: NativeIdentity) {
   const key = me.owner + ':' + me.username.toLowerCase();
   if (env.removalOwner !== key) {
     removalCursors.clear();
@@ -45,7 +53,7 @@ export function removalScope(me) {
      page (one template per side: signed in, signed out) or the known path with name=<you>. Never a caller's URL. */
 export const removalAnchorPattern = /^t[13]_[a-z0-9]{1,32}$/;
 
-export function removalAnchorUrl(me, input, side) {
+export function removalAnchorUrl(me: NativeIdentity, input: PostRequest, side: string) {
   if (
     typeof input.anchor !== 'string' ||
     !removalAnchorPattern.test(input.anchor) ||
@@ -65,7 +73,7 @@ export function removalAnchorUrl(me, input, side) {
   return url;
 }
 
-export const rememberTemplate = (side, after) => {
+export const rememberTemplate = (side: string, after: unknown) => {
   if (
     typeof after === 'string' &&
     after.startsWith('/svc/shreddit/profiles/profile_overview-more-posts/new/') &&
@@ -80,7 +88,7 @@ export const rememberTemplate = (side, after) => {
 // the body, not the text, so 20,000 entries stay a few MB.
 export const removalItemLimit = 20000;
 
-export function revisionHash(value) {
+export function revisionHash(value: string) {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
     h ^= value.charCodeAt(i);
@@ -89,8 +97,8 @@ export function revisionHash(value) {
   return value.length.toString(36) + ':' + (h >>> 0).toString(36);
 }
 
-export function rememberRemovalItem(post, me) {
-  const entry = {
+export function rememberRemovalItem(post: RemovalPost, me: NativeIdentity) {
+  const entry: RemovalItem = {
     fullname: post.fullname,
     username: me.username,
     owner: me.owner,
@@ -104,12 +112,12 @@ export function rememberRemovalItem(post, me) {
   };
   // Re-inserting moves a refreshed item to the newest end, so eviction drops the longest-unseen item.
   removalItems.delete(post.fullname);
-  if (removalItems.size >= removalItemLimit) removalItems.delete(removalItems.keys().next().value);
+  if (removalItems.size >= removalItemLimit) removalItems.delete(removalItems.keys().next().value!);
   removalItems.set(post.fullname, entry);
   return entry;
 }
 
-export async function readRemovalPublic(input, signal) {
+export async function readRemovalPublic(input: PostRequest, signal: AbortSignal) {
   const N = globalThis.RTNativeRemoval,
     me = N?.identity(document),
     path = pageKey();
@@ -118,7 +126,7 @@ export async function readRemovalPublic(input, signal) {
     input.owner !== me.owner ||
     input.username?.toLowerCase() !== me.username.toLowerCase() ||
     !/^t(?:1_[a-z0-9]{1,32}|3_[a-z0-9]{1,10})$/.test(input.fullname || '') ||
-    ['url', 'origin', 'method', 'headers'].some((k) => input[k] !== undefined)
+    (['url', 'origin', 'method', 'headers'] as const).some((k) => input[k] !== undefined)
   )
     throw Error('Invalid own-item public check.');
   const scope = removalScope(me);
@@ -144,8 +152,8 @@ export async function readRemovalPublic(input, signal) {
     };
   const key = scope + ':' + item.fullname,
     saved = removalProofs.get(key);
-  if (input.refresh !== true && saved?.expires > Date.now() && saved.revision === item.revision)
-    return { proof: saved.proof };
+  if (input.refresh !== true && (saved?.expires as number) > Date.now() && saved!.revision === item.revision)
+    return { proof: saved!.proof };
   const pendingKey = key + ':' + path + ':' + item.revision,
     running = removalPending.get(pendingKey);
   if (running && !running.signal?.aborted) return running.operation;
@@ -167,7 +175,7 @@ export async function readRemovalPublic(input, signal) {
         location.origin
       );
       url.searchParams.set('isProfile', 'true');
-      let proof;
+      let proof: RemovalProof;
       try {
         const html = await publicBrowserRead(url.href, signal, input.refresh === true);
         proof = N.publicItem(parseHtml(html), item);
@@ -178,13 +186,15 @@ export async function readRemovalPublic(input, signal) {
           status: 'unknown',
           verified: false,
           source: 'signed-out-native',
-          why: 'Signed-out check unavailable: ' + String(error.message || 'request failed').slice(0, 200)
+          why:
+            'Signed-out check unavailable: ' +
+            String((error as Error).message || 'request failed').slice(0, 200)
         };
       }
       if (!current()) throw Error('Account or page changed. Try again.');
       proof.checkedAt = Date.now();
       if (removalProofs.size >= 1000 && !removalProofs.has(key))
-        removalProofs.delete(removalProofs.keys().next().value);
+        removalProofs.delete(removalProofs.keys().next().value!);
       removalProofs.set(key, {
         proof,
         revision: item.revision,
@@ -204,7 +214,7 @@ export async function readRemovalPublic(input, signal) {
 
 // Your profile as a signed-out visitor sees it (spec §18), through the anonymous transport only: which items it
 // lists, for the Removed view's bulk visibility comparison. Continuations are only those this read handed out.
-export async function readRemovalPublicProfile(input, signal) {
+export async function readRemovalPublicProfile(input: PostRequest, signal: AbortSignal) {
   const N = globalThis.RTNativeRemoval,
     me = N?.identity(document),
     path = pageKey();
@@ -212,7 +222,7 @@ export async function readRemovalPublicProfile(input, signal) {
     !me ||
     input.owner !== me.owner ||
     input.username?.toLowerCase() !== me.username.toLowerCase() ||
-    ['url', 'origin', 'method', 'headers'].some((k) => input[k] !== undefined)
+    (['url', 'origin', 'method', 'headers'] as const).some((k) => input[k] !== undefined)
   )
     throw Error('Invalid own signed-out profile read.');
   const source = removalSource(input),
@@ -244,13 +254,13 @@ export async function readRemovalPublicProfile(input, signal) {
     throw Error('Reddit repeated the signed-out profile continuation.');
   if (value.after) {
     if (removalPublicCursors.size >= 1000)
-      removalPublicCursors.delete(removalPublicCursors.keys().next().value);
+      removalPublicCursors.delete(removalPublicCursors.keys().next().value!);
     removalPublicCursors.set(value.after, key);
   }
   return value;
 }
 
-export async function nativeRemovedList(input, signal) {
+export async function nativeRemovedList(input: PostRequest, signal: AbortSignal) {
   const N = globalThis.RTNativeRemoval,
     me = N?.identity(document),
     path = pageKey();
@@ -260,7 +270,7 @@ export async function nativeRemovedList(input, signal) {
   if (
     input.username?.toLowerCase() !== me.username.toLowerCase() ||
     (input.owner != null && input.owner !== me.owner) ||
-    ['url', 'origin', 'method', 'headers'].some((k) => input[k] !== undefined)
+    (['url', 'origin', 'method', 'headers'] as const).some((k) => input[k] !== undefined)
   )
     throw Error('You can only check your own removed items.');
   const source = removalSource(input),
@@ -298,7 +308,7 @@ export async function nativeRemovedList(input, signal) {
   if (value.after === input.after && value.after)
     throw Error('Reddit repeated the native profile continuation.');
   if (value.after) {
-    if (removalCursors.size >= 1000) removalCursors.delete(removalCursors.keys().next().value);
+    if (removalCursors.size >= 1000) removalCursors.delete(removalCursors.keys().next().value!);
     removalCursors.set(value.after, key);
   }
   return value;
