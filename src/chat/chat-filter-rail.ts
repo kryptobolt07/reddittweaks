@@ -7,9 +7,23 @@
   if (globalThis.RCSFilterRail) return;
   const PILL = '.sender-chip,.filter-chip,.date-chip',
     PHONE = '(max-width: 767.98px)';
-  const rails = new WeakMap();
-  let openList = null;
-  const make = (tag, cls, text) => {
+  interface RailState {
+    frame: number;
+    observer: ResizeObserver | null;
+  }
+  interface RailEntry {
+    node: HTMLElement;
+    label: string;
+    remove: () => void;
+  }
+  interface OpenList {
+    rail: HTMLElement;
+    anchor: HTMLElement;
+    close: () => void;
+  }
+  const rails = new WeakMap<HTMLElement, RailState>();
+  let openList: OpenList | null = null;
+  const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
@@ -17,7 +31,7 @@
   };
   const CLOSE =
     'm11.273 10 5.363-5.363a.9.9 0 10-1.273-1.273L10 8.727 4.637 3.364a.9.9 0 10-1.273 1.273L8.727 10l-5.363 5.363a.9.9 0 101.274 1.273L10 11.273l5.363 5.363a.897.897 0 001.274 0 .9.9 0 000-1.273L11.275 10h-.002Z';
-  const closeGlyph = (size) => {
+  const closeGlyph = (size: number) => {
     const NS = 'http://www.w3.org/2000/svg',
       svg = document.createElementNS(NS, 'svg'),
       path = document.createElementNS(NS, 'path');
@@ -31,23 +45,25 @@
     return svg;
   };
   const phone = () => Boolean(globalThis.matchMedia?.(PHONE)?.matches && globalThis.RTFeedSheet);
-  const pillsOf = (rail) => [...rail.children].filter((node) => node.matches(PILL) && !node.hidden);
-  const labelOf = (node) =>
+  const pillsOf = (rail: HTMLElement) =>
+    ([...rail.children] as HTMLElement[]).filter((node) => node.matches(PILL) && !node.hidden);
+  const labelOf = (node: HTMLElement) =>
     (
       node.querySelector('.sender-chip-value,.date-chip-edit')?.textContent ||
       node.querySelector('span')?.textContent ||
       node.textContent ||
       ''
     ).trim() || 'Filter';
-  const removerOf = (node) =>
-    node.querySelector('.date-remove') || node.querySelector(':scope > button:last-of-type');
-  const iconOf = (node) => {
+  const removerOf = (node: HTMLElement) =>
+    node.querySelector<HTMLElement>('.date-remove') ||
+    node.querySelector<HTMLElement>(':scope > button:last-of-type');
+  const iconOf = (node: HTMLElement) => {
     const lead = node.querySelector('.sender-chip-avatar,.sender-chip-icon,.applied-filter-icon,svg');
-    return lead ? lead.cloneNode(true) : null;
+    return lead ? (lead.cloneNode(true) as HTMLElement) : null;
   };
-  const entriesOf = (rail) =>
+  const entriesOf = (rail: HTMLElement): RailEntry[] =>
     pillsOf(rail).map((node) => ({ node, label: labelOf(node), remove: () => removerOf(node)?.click() }));
-  const clearAll = (entries) => {
+  const clearAll = (entries: RailEntry[]) => {
     for (const entry of [...entries].reverse()) entry.remove();
   };
   const closeList = () => {
@@ -55,7 +71,7 @@
     openList = null;
     list?.close();
   };
-  function release(rail) {
+  function release(rail: HTMLElement | null | undefined) {
     if (!rail) return;
     if (openList?.rail === rail) closeList();
     const state = rails.get(rail);
@@ -65,7 +81,7 @@
     state.observer?.disconnect();
     rails.delete(rail);
   }
-  function fit(rail) {
+  function fit(rail: HTMLElement | null | undefined) {
     if (!rail?.isConnected || rail.hidden) {
       release(rail);
       return;
@@ -80,8 +96,8 @@
             release(rail);
             return;
           }
-          state.frame ||= requestAnimationFrame(() => {
-            state.frame = 0;
+          state!.frame ||= requestAnimationFrame(() => {
+            state!.frame = 0;
             layout(rail);
           });
         });
@@ -90,7 +106,7 @@
     }
     layout(rail);
   }
-  function layout(rail) {
+  function layout(rail: HTMLElement) {
     rail.querySelector(':scope > .rcs-rail-more')?.remove();
     for (const node of rail.querySelectorAll(':scope > [data-rcs-fit-hidden]'))
       node.removeAttribute('data-rcs-fit-hidden');
@@ -109,10 +125,10 @@
       toggleList(rail, more);
     });
     // Beside the add-sender button when it ends the rail, so the chip follows the pills it stands for.
-    const add = rail.querySelector(':scope > .global-filter-add,:scope > .room-add-sender');
+    const add = rail.querySelector<HTMLElement>(':scope > .global-filter-add,:scope > .room-add-sender');
     if (add && !add.nextElementSibling) add.before(more);
     else rail.append(more);
-    const label = (shown) => {
+    const label = (shown: number) => {
       const hidden = pills.length - shown;
       more.textContent = shown ? '+' + hidden : pills.length + ' filters';
       more.setAttribute(
@@ -145,7 +161,7 @@
     label(shown);
     rail.setAttribute('data-rcs-fit', shown ? 'partial' : 'collapsed');
   }
-  function toggleList(rail, anchor) {
+  function toggleList(rail: HTMLElement, anchor: HTMLElement) {
     if (openList?.anchor === anchor) {
       closeList();
       return;
@@ -155,7 +171,7 @@
     if (!entries.length) return;
     anchor.setAttribute('aria-expanded', 'true');
     if (phone()) {
-      const sheet = globalThis.RTFeedSheet.open({
+      const sheet = globalThis.RTFeedSheet!.open({
         title: 'Applied filters',
         returnFocus: anchor,
         onClose: () => anchor.setAttribute('aria-expanded', 'false'),
@@ -208,14 +224,14 @@
       row.append(make('span', 'rcs-rail-list-label', entry.label), remove);
       pop.append(row);
     }
-    rail.parentNode.append(pop);
+    rail.parentNode!.append(pop);
     place(pop, anchor);
     const root = anchor.getRootNode();
-    const away = (event) => {
+    const away = (event: Event) => {
       const path = event.composedPath();
       if (!path.includes(pop) && !path.includes(anchor)) closeList();
     };
-    const keys = (event) => {
+    const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -224,13 +240,13 @@
       }
     };
     document.addEventListener('pointerdown', away, true);
-    root.addEventListener('keydown', keys, true);
+    (root as ShadowRoot).addEventListener('keydown', keys as EventListener, true);
     openList = {
       rail,
       anchor,
       close: () => {
         document.removeEventListener('pointerdown', away, true);
-        root.removeEventListener('keydown', keys, true);
+        (root as ShadowRoot).removeEventListener('keydown', keys as EventListener, true);
         pop.remove();
         anchor.setAttribute('aria-expanded', 'false');
       }
@@ -238,8 +254,8 @@
     pop.querySelector('button')?.focus({ preventScroll: true });
   }
   // Under the +N chip, kept inside the offset parent's width; the popover is absolutely positioned in the shadow root.
-  function place(pop, anchor) {
-    const parent = pop.offsetParent || pop.parentNode,
+  function place(pop: HTMLElement, anchor: HTMLElement) {
+    const parent = (pop.offsetParent || pop.parentNode) as Element,
       frame = parent.getBoundingClientRect(),
       box = anchor.getBoundingClientRect(),
       width = Math.min(260, frame.width - 16);

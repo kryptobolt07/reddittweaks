@@ -3402,7 +3402,7 @@ test('a chat row with no saved message reads its latest messages once, batched, 
   assert.equal(reads.length, 1);
   assert.match(
     require('node:fs').readFileSync('extension/page-bridge.js', 'utf8'),
-    /priority:\s*\['history',\s*'open',\s*'jump',\s*'latest'\]\.includes\(request\.method\)\s*\?\s*'interactive'/,
+    /priority:\s*\[['"]history['"],\s*['"]open['"],\s*['"]jump['"],\s*['"]latest['"]\]\.includes\(request\.method\)\s*\?\s*['"]interactive['"]/,
     'preview reads are interactive so a running older-messages search cannot starve them'
   );
   assert.ok(reads[0].roomIds.includes('alex'));

@@ -1,18 +1,71 @@
+import type {
+  ActivityScan,
+  BackfillHeapItem,
+  BackfillPlan,
+  BackfillProgressInfo,
+  BackfillRoomState,
+  BackfillThreadState,
+  BridgeContext,
+  BridgeIdentityInput,
+  BridgeJob,
+  BridgeProblemError,
+  BridgeRequest,
+  CacheCoverage,
+  CompactBatchItem,
+  CompactEvent,
+  CompactEventContent,
+  ConversationRecord,
+  DateRangeInput,
+  DirectoryScan,
+  FreshRoomMeta,
+  HeaderMap,
+  HistoryRoomState,
+  IdentityEntry,
+  MatrixClient,
+  MatrixEventContent,
+  MatrixEventLike,
+  MatrixEventWrapper,
+  MatrixMember,
+  MatrixRawEvent,
+  MatrixRoom,
+  MatrixThread,
+  MediaInfo,
+  NativeCaptureState,
+  PersistedRoomCoverage,
+  PersistedThreadInfo,
+  ProfileEntry,
+  QueryCriteria,
+  RawBridgeContext,
+  RawRoom,
+  RawStateEvent,
+  RenderedIdentity,
+  RoomListResponse,
+  RsHostElement,
+  RsHistoryHost,
+  SpanMeta,
+  StoreControlResponse,
+  TrafficResponse,
+  TrafficWaiter,
+  UsersController,
+  WatchBinding,
+  WeakOrDirectEventRef
+} from './page-bridge/types';
+
 /* Runs in Reddit's page world. Narrow read operations reuse its authenticated client.
  * Access tokens, cookies, and arbitrary URLs are never sent across this bridge. */
 (() => {
   if (globalThis.window?.credentialless === true) return;
   if (window.credentialless === true) return;
-  const requestEvent = 'rcs-v2-request';
+  const requestEvent = 'rcs-v2-request' as const;
   const responseEvent = 'rcs-v2-response';
-  const running = new Map();
-  const knownConversations = new Map();
+  const running = new Map<string, BridgeJob>();
+  const knownConversations = new Map<string, ConversationRecord>();
   let knownOwner = '';
-  let watchedClient = null,
-    watchedHost = null,
-    watchBinding = null,
-    lastWatchedClient,
-    activityTimer = null;
+  let watchedClient: MatrixClient | null = null,
+    watchedHost: RsHostElement | null = null,
+    watchBinding: WatchBinding | null = null,
+    lastWatchedClient: WeakRef<MatrixClient> | undefined,
+    activityTimer: ReturnType<typeof setTimeout> | null = null;
   // The watched client while its own element is still on the page: identity reads need nothing else, so they skip
   // the full scan of Reddit's chat (every element and shadow root), which ran twice per saved-data read.
   function liveClient() {
@@ -27,11 +80,14 @@
       : null;
   }
   let watchedOwner = '';
-  const captureSignatures = new Map();
-  const capturedIdentities = new Map();
-  const capturedCoverage = new Map();
-  const clearBaselines = new WeakMap();
-  let nativeCapture;
+  const captureSignatures = new Map<string, string>();
+  const capturedIdentities = new Map<string, string>();
+  const capturedCoverage = new Map<string, string>();
+  const clearBaselines = new WeakMap<
+    MatrixClient,
+    { owner: string; rooms: Map<string, WeakOrDirectEventRef[]> }
+  >();
+  let nativeCapture: NativeCaptureState | null | undefined;
   let cacheConsumerReady = false;
   document.addEventListener('rcs-message-cache-listening', (event) => {
     const replay = !cacheConsumerReady || event?.detail === 'resume';
@@ -51,17 +107,17 @@
     }
   });
   let watchedSignature = '';
-  let watchTimer;
-  const identityCaches = new Map();
-  const roomStateCaches = new Map();
-  const profileCaches = new Map();
-  const renderedIdentityCaches = new Map();
-  const knownRoomStates = new Map();
-  const trafficWaiters = new Map();
-  const localCooldowns = new Map();
-  const changedRooms = new Set();
-  const profileChangedRooms = new Set();
-  const nativeHandlers = new Map();
+  let watchTimer: ReturnType<typeof setTimeout> | undefined;
+  const identityCaches = new Map<string, Map<string, IdentityEntry>>();
+  const roomStateCaches = new Map<string, Map<string, { promise: Promise<RawStateEvent[]>; time: number }>>();
+  const profileCaches = new Map<string, Map<string, ProfileEntry>>();
+  const renderedIdentityCaches = new Map<string, Map<string, RenderedIdentity>>();
+  const knownRoomStates = new Map<string, RawRoom>();
+  const trafficWaiters = new Map<string, TrafficWaiter>();
+  const localCooldowns = new Map<string, number>();
+  const changedRooms = new Set<string>();
+  const profileChangedRooms = new Set<string>();
+  const nativeHandlers = new Map<string, (...values: unknown[]) => void>();
   let metadataVersion = 0;
   const histories = new RCSHistoryStore(20, (room) =>
     document.dispatchEvent(
@@ -70,9 +126,9 @@
       })
     )
   );
-  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  function problem(message) {
-    const error = new Error(message);
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  function problem(message: string): BridgeProblemError {
+    const error = new Error(message) as BridgeProblemError;
     error.rcsMessage = message;
     return error;
   }
@@ -84,28 +140,34 @@
     'rs-room-settings'
   ]);
   // Walk element children directly instead of querySelectorAll('*') to avoid Oilpan NodeList churn.
-  function descendants(scope, rsHosts = null, seenRoots = null, seenHosts = null) {
+  type BridgeRoot = Element | ShadowRoot;
+  function descendants(
+    scope: BridgeRoot | null | undefined,
+    rsHosts: RsHostElement[] | null = null,
+    seenRoots: Set<BridgeRoot> | null = null,
+    seenHosts: Set<RsHostElement> | null = null
+  ): BridgeRoot[] {
     if (!scope) return [];
-    const roots = [],
-      rootSet = seenRoots || new Set(),
-      hostSet = seenHosts || (rsHosts ? new Set() : null);
-    const pushRoot = (part) => {
+    const roots: BridgeRoot[] = [],
+      rootSet = seenRoots || new Set<BridgeRoot>(),
+      hostSet = seenHosts || (rsHosts ? new Set<RsHostElement>() : null);
+    const pushRoot = (part: BridgeRoot | null | undefined) => {
       if (part && !rootSet.has(part)) {
         rootSet.add(part);
         roots.push(part);
       }
     };
-    const noteHost = (el) => {
-      if (rsHosts && el.localName?.startsWith('rs-') && !hostSet.has(el)) {
-        hostSet.add(el);
-        rsHosts.push(el);
+    const noteHost = (el: BridgeRoot) => {
+      if (rsHosts && (el as Element).localName?.startsWith('rs-') && !hostSet!.has(el as RsHostElement)) {
+        hostSet!.add(el as RsHostElement);
+        rsHosts.push(el as RsHostElement);
       }
     };
     noteHost(scope);
     pushRoot(scope);
-    if (scope.shadowRoot) pushRoot(scope.shadowRoot);
+    if ((scope as Element).shadowRoot) pushRoot((scope as Element).shadowRoot);
     for (let i = 0; i < roots.length; i++) {
-      const stack = [roots[i].firstElementChild];
+      const stack: (Element | null)[] = [roots[i].firstElementChild];
       while (stack.length) {
         const element = stack.pop();
         if (!element) continue;
@@ -118,22 +180,24 @@
     }
     return roots;
   }
-  let matrixHint;
-  function context() {
+  let matrixHint: WeakRef<RsHostElement> | undefined;
+  function context(): RawBridgeContext {
     const direct = document.querySelector('rs-app');
-    const isShell = (element) =>
+    const isShell = (element: Element) =>
       element.shadowRoot?.querySelector('#resizable, button[aria-label="Maximize chat view"]');
     const shells = [
       ...document.querySelectorAll('shreddit-app > div, body > div, reddit-chat-host > div')
     ].filter(isShell);
-    const rootSet = new Set(),
-      hostSet = new Set(),
-      roots = [],
-      rsHosts = [];
+    const rootSet = new Set<BridgeRoot>(),
+      hostSet = new Set<RsHostElement>(),
+      roots: BridgeRoot[] = [],
+      rsHosts: RsHostElement[] = [];
     for (const scope of [...(direct ? [direct] : []), ...shells])
       roots.push(...descendants(scope, rsHosts, rootSet, hostSet));
-    const all = (selector) => [...new Set(roots.flatMap((root) => [...root.querySelectorAll(selector)]))];
-    const find = (selector) => {
+    const all = (selector: string) => [
+      ...new Set(roots.flatMap((root) => [...root.querySelectorAll(selector)]))
+    ];
+    const find = (selector: string) => {
       for (const root of roots) {
         const hit = root.querySelector(selector);
         if (hit) return hit;
@@ -141,12 +205,11 @@
       return undefined;
     };
     const connectedMatrix = matrixHint?.deref();
-    const matrix =
-      rsHosts.find((host) => host.localName === 'rs-matrix-client') ||
+    const matrix = (rsHosts.find((host) => host.localName === 'rs-matrix-client') ||
       find('rs-matrix-client') ||
       direct?.querySelector('rs-matrix-client') ||
       document.querySelector('rs-matrix-client') ||
-      (connectedMatrix?.isConnected ? connectedMatrix : null);
+      (connectedMatrix?.isConnected ? connectedMatrix : null)) as RsHostElement | null | undefined;
     const userHosts = rsHosts.filter((host) => userHostTags.has(host.localName));
     const users = userHosts
       .flatMap((host) => [host.users, host.usersController, host.roomController?.users])
@@ -158,16 +221,19 @@
         } catch {
           /* Future native models must fail open. */
         }
-    const history = rsHosts.find((host) => host.localName === 'rs-history') || find('rs-history');
+    const history = (rsHosts.find((host) => host.localName === 'rs-history') || find('rs-history')) as
+      | RsHistoryHost
+      | null
+      | undefined;
     return { client: matrix?.client, matrix, users, history, all, rsHosts };
   }
-  function stampNativeEvent(host, client = liveClient()) {
+  function stampNativeEvent(host: RsHostElement, client: MatrixClient | null = liveClient()) {
     const value = host.event,
-      raw = value?.event || value,
-      id = value?.getId?.() || raw?.event_id,
-      sender = value?.getSender?.() || raw?.sender,
+      raw = (value as MatrixEventWrapper | undefined)?.event || (value as MatrixRawEvent | undefined),
+      id = (value as MatrixEventWrapper | undefined)?.getId?.() || raw?.event_id,
+      sender = (value as MatrixEventWrapper | undefined)?.getSender?.() || raw?.sender,
       owner = client?.getUserId?.();
-    const attribute = (key, value) => {
+    const attribute = (key: string, value: string | undefined) => {
       if (value && host.getAttribute(key) !== value) host.setAttribute(key, value);
       else if (!value && host.hasAttribute(key)) host.removeAttribute(key);
     };
@@ -176,16 +242,16 @@
     attribute('data-rcs-author-self', sender && owner ? String(sender === owner) : '');
   }
   RCSNativeIdentities.configure(context, stampNativeEvent);
-  async function identityReady(job) {
+  async function identityReady(job: BridgeJob): Promise<BridgeContext> {
     for (let i = 0; i < 1200; i++) {
       check(job);
       const ctx = context();
-      if (ctx.client?.getUserId?.()) return ctx;
+      if (ctx.client?.getUserId?.()) return ctx as BridgeContext;
       await delay(25);
     }
     throw problem('Reddit chat is still connecting. Try search again in a moment.');
   }
-  async function ready(job, { navigation = false } = {}) {
+  async function ready(job: BridgeJob, { navigation = false } = {}): Promise<BridgeContext> {
     for (let i = 0; i < 120; i++) {
       check(job);
       const current = context();
@@ -200,13 +266,13 @@
         // waiting for unrelated startup sync/cache pages blocks saved results.
         if (!navigation) await current.client.syncApi?.savedSyncPromise;
         check(job);
-        return current;
+        return current as BridgeContext;
       }
       await delay(250);
     }
     throw problem('Reddit chat is still connecting. Try search again in a moment.');
   }
-  function check(job) {
+  function check(job: BridgeJob) {
     if (job.cancelled) throw new DOMException('Search cancelled', 'AbortError');
     if (
       job.owner &&
@@ -214,31 +280,31 @@
     )
       throw problem('Reddit account changed. Please retry.');
   }
-  function emit(request, fields) {
-    if (request.broadcast) {
-      request.broadcast(fields);
+  function emit(request: BridgeRequest | undefined, fields: Record<string, unknown>) {
+    if (request!.broadcast) {
+      request!.broadcast(fields);
       return;
     }
     document.dispatchEvent(
       new CustomEvent(responseEvent, {
-        detail: JSON.stringify({ channel: request.channel, id: request.id, ...fields })
+        detail: JSON.stringify({ channel: request!.channel, id: request!.id, ...fields })
       })
     );
   }
-  function unreadCount(room, raw = {}) {
-    let count;
+  function unreadCount(room: MatrixRoom | null | undefined, raw: RawRoom = {} as RawRoom) {
+    let count: number | undefined;
     try {
       count = room?.getUnreadNotificationCount?.('total');
     } catch {}
     count ??= raw.unread_notifications?.notification_count;
-    return Number.isFinite(count) && count >= 0 ? count : undefined;
+    return Number.isFinite(count) && count! >= 0 ? count : undefined;
   }
-  function directoryContext(ctx) {
+  function directoryContext(ctx: BridgeContext) {
     const owner = ctx.client.getUserId();
     const rooms = (ctx.client.getRooms?.() || []).filter((room) => owned(ctx, room?.roomId));
     const map = ctx.client.getAccountData?.('m.direct')?.getContent() || {};
-    const idSet = new Set();
-    const roomMeta = {};
+    const idSet = new Set<string>();
+    const roomMeta: Record<string, Record<string, unknown>> = {};
     for (const room of rooms) {
       if (typeof room?.roomId === 'string') idSet.add(room.roomId);
       const event =
@@ -277,7 +343,7 @@
   }
   // Reddit's chat cache can still hold the previous account's rooms after a switch. Nothing of a room is saved until it
   // is known to be this account's (chat-ownership.js).
-  function owned(ctx, roomId, events) {
+  function owned(ctx: BridgeContext, roomId: string, events?: unknown[]) {
     return RCSChatOwnership.owns(ctx.client, roomId, events);
   }
   const SERVER_SOURCES = new Set(['directory', 'navigation', 'history-page', 'backfill']);
@@ -294,8 +360,8 @@
   });
   // Held rooms have no proof in the cache either way: ask the server once which rooms this account has.
   // Counted from its start: one read at a time, and none for five minutes after one that failed.
-  let ownershipTimer = null;
-  function checkHeldRooms(state) {
+  let ownershipTimer: ReturnType<typeof setTimeout> | null = null;
+  function checkHeldRooms(state: NativeCaptureState | null | undefined) {
     if (
       !state ||
       ownershipTimer ||
@@ -309,18 +375,18 @@
       const current = () =>
         nativeCapture === state && liveClient() && RCSChatOwnership.needsCheck(state.client);
       const client = state.client,
-        job = { owner: state.owner, binding: watchBinding, priority: 'background', loaded: 0 };
+        job: BridgeJob = { owner: state.owner, binding: watchBinding, priority: 'background', loaded: 0 };
       if (!current() || typeof client.getRoomList !== 'function' || !client.isInitialSyncComplete?.()) return;
       state.askAfter = Date.now() + 300000;
       try {
         // Answers only while chat search is on.
         if (!(await storeControl('coverage', state.owner, { roomIds: [] }, job)) || !current()) return;
-        let cursor = null;
-        const seen = new Set();
+        let cursor: string | null = null;
+        const seen = new Set<string>();
         while (true) {
-          const options = { page_size: 200 };
+          const options: Record<string, unknown> = { page_size: 200 };
           if (cursor) options.next_batch = cursor;
-          const data = await retryRead(() => client.getRoomList(options), job);
+          const data = await retryRead(() => client.getRoomList!(options), job);
           check(job);
           if (!data || typeof data !== 'object' || (data.rooms != null && !Array.isArray(data.rooms))) return;
           for (const raw of data.rooms || []) RCSChatOwnership.confirm(client, raw?.room_id);
@@ -338,10 +404,10 @@
     }, 3000);
   }
   function detachNativeClient() {
-    clearTimeout(ownershipTimer);
+    clearTimeout(ownershipTimer!);
     ownershipTimer = null;
     clearTimeout(watchTimer);
-    clearTimeout(activityTimer);
+    clearTimeout(activityTimer!);
     activityTimer = null;
     const client = watchedClient;
     watchBinding = null;
@@ -366,7 +432,7 @@
     capturedIdentities.clear();
     capturedCoverage.clear();
   }
-  function watchDirectory({ client, matrix }) {
+  function watchDirectory({ client, matrix }: BridgeContext) {
     const owner = client?.getUserId?.();
     if (!owner || !matrix?.isConnected || matrix.client !== client) return;
     if (watchedClient === client && watchedOwner === owner && watchedHost === matrix) return;
@@ -385,7 +451,7 @@
     RCSNativeIdentities.setClient(client);
     RCSChatOwnership.track(client);
     // Retain only the native client, never the DOM discovery context and its shadow roots.
-    const binding = { client, owner };
+    const binding: WatchBinding = { client, owner };
     watchBinding = binding;
     nativeCapture = {
       ...binding,
@@ -401,8 +467,8 @@
     // Native callbacks must never interrupt Reddit or write an event using a
     // replacement client's account. A queued old callback is ignored too.
     const guarded =
-      (operation) =>
-      (...values) => {
+      (operation: (...values: unknown[]) => void) =>
+      (...values: unknown[]) => {
         try {
           if (watchBinding !== binding || !liveClient()) return;
           operation(...values);
@@ -428,7 +494,7 @@
         'RoomMember.name',
         'event'
       ]) {
-        const handler = guarded((...values) => {
+        const handler = guarded((...values: unknown[]) => {
           if (type === 'Room.receipt' || type === 'Room.unreadNotifications') {
             // Receipts arrive in bursts (every member, every room); one snapshot of every room per burst is enough.
             if (!activityTimer)
@@ -444,20 +510,25 @@
               }, 100);
             return;
           }
-          if (type === 'event') nativeHistoryEvent(values[0]);
+          if (type === 'event') nativeHistoryEvent(values[0] as MatrixEventLike);
           else {
             if (
               ['Room.timeline', 'Room.localEchoUpdated', 'Room.redaction', 'RoomState.events'].includes(type)
             )
-              nativeHistoryEvent(values[0], values[1]?.roomId);
+              nativeHistoryEvent(values[0] as MatrixEventLike, (values[1] as MatrixRoom | undefined)?.roomId);
             if (type === 'Thread.update' || type === 'Thread.newReply') {
-              const thread = values.find((value) => value?.rootEvent),
-                root = thread?.rootEvent;
+              const thread = values.find((value) => (value as MatrixThread | undefined)?.rootEvent) as
+                  | MatrixThread
+                  | undefined,
+                root = thread?.rootEvent as (MatrixEventWrapper & { room_id?: string }) | undefined;
               const roomId = thread?.roomId || root?.getRoomId?.() || root?.event?.room_id || root?.room_id;
               if (root) nativeHistoryEvent(root, roomId);
               const native = roomId && client.getRoom?.(roomId);
-              if (native?.roomId === roomId && typeof native?.getThreads === 'function')
-                captureNativeRoom(binding, native);
+              if (
+                (native as MatrixRoom | undefined)?.roomId === roomId &&
+                typeof (native as MatrixRoom | undefined)?.getThreads === 'function'
+              )
+                captureNativeRoom(binding, native as MatrixRoom);
               else seedNativeTimelines(binding);
             }
             if (type === 'sync') {
@@ -469,7 +540,7 @@
               if (values[0] === 'SYNCING' && values[1] === 'SYNCING') return;
               seedNativeTimelines(binding);
             }
-            if (type === 'Room') captureNativeRoom(binding, values[0]);
+            if (type === 'Room') captureNativeRoom(binding, values[0] as MatrixRoom);
             signalDirectory(type, ...values);
           }
         });
@@ -479,7 +550,7 @@
     seedNativeTimelines(binding);
     announceNativeCache(binding);
   }
-  function announceNativeCache(ctx, { force = false } = {}) {
+  function announceNativeCache(ctx: BridgeContext, { force = false } = {}) {
     const state = nativeCapture;
     if (state?.client !== ctx.client || state.owner !== ctx.client.getUserId()) return;
     const db = ctx.client.store?.backend?.db,
@@ -499,7 +570,7 @@
       })
     );
   }
-  function cacheIdentity(ctx, id) {
+  function cacheIdentity(ctx: BridgeContext, id: string) {
     const person = historyIdentity(ctx, id);
     return {
       id,
@@ -507,7 +578,7 @@
       availabilityKnown: person.self || Boolean(profileCache(ctx).get(id)?.availabilityKnown)
     };
   }
-  function previewURL(value) {
+  function previewURL(value: unknown) {
     if (typeof value !== 'string' || !value || value.length > 2000) return '';
     try {
       const url = new URL(value);
@@ -519,32 +590,39 @@
       return '';
     }
   }
-  function imageDimensions(info) {
+  function imageDimensions(info: MediaInfo | null | undefined) {
     const w = info?.w ?? info?.width,
       h = info?.h ?? info?.height;
-    return Number.isFinite(w) && Number.isFinite(h) && w >= 1 && h >= 1 && w <= 100000 && h <= 100000
-      ? { attachmentWidth: Math.round(w), attachmentHeight: Math.round(h) }
+    return Number.isFinite(w) && Number.isFinite(h) && w! >= 1 && h! >= 1 && w! <= 100000 && h! <= 100000
+      ? { attachmentWidth: Math.round(w!), attachmentHeight: Math.round(h!) }
       : {};
   }
-  function previewMetadata(content, type, client) {
+  function previewMetadata(
+    content: MatrixEventContent | null | undefined,
+    type: string,
+    client: MatrixClient | null | undefined
+  ) {
     const attachmentType =
       type === 'm.sticker'
         ? 'image'
-        : { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.file': 'file' }[
-            content?.msgtype
-          ] || '';
+        : (
+            { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.file': 'file' } as Record<
+              string,
+              string
+            >
+          )[content?.msgtype!] || '';
     const attachmentMime =
       typeof content?.info?.mimetype === 'string'
         ? content.info.mimetype.slice(0, 200).trim().toLowerCase().split(';')[0]
         : '';
     let attachmentPreview = '',
-      dimensions = {};
+      dimensions: { attachmentWidth?: number; attachmentHeight?: number } = {};
     if (attachmentType === 'image')
       for (const [reference, info] of [
         [content?.url, content?.info],
         [content?.info?.thumbnail_url, content?.info?.thumbnail_info],
         [content?.rcs_preview_url, content?.info]
-      ]) {
+      ] as [string | undefined, MediaInfo | undefined][]) {
         let source = reference;
         // Request a bounded high-density preview from the original media, rather
         // than resizing an already-small thumbnail. Never download bytes here.
@@ -562,8 +640,12 @@
       }
     return { attachmentType, attachmentMime, attachmentPreview, ...dimensions };
   }
-  function compactCacheEvent(value, roomId, client) {
-    const raw = value?.event || value;
+  function compactCacheEvent(
+    value: MatrixEventLike,
+    roomId: string | undefined,
+    client: MatrixClient | null | undefined
+  ): CompactEvent | undefined {
+    const raw = (value as MatrixEventWrapper)?.event || (value as MatrixRawEvent);
     if (
       typeof raw?.event_id !== 'string' ||
       !raw.event_id ||
@@ -571,11 +653,11 @@
       !['m.room.message', 'm.sticker', 'm.room.redaction'].includes(raw.type)
     )
       return;
-    const id = raw.room_id || value?.getRoomId?.() || roomId;
+    const id = raw.room_id || (value as MatrixEventWrapper)?.getRoomId?.() || roomId;
     if (!id) return;
     const content = raw.content || {},
-      keep = (source) => {
-        const result = {};
+      keep = (source: MatrixEventContent): CompactEventContent => {
+        const result: CompactEventContent = {};
         for (const key of ['body', 'msgtype', 'm.relates_to'])
           if (source?.[key] !== undefined) result[key] = source[key];
         if (typeof source?.info?.mimetype === 'string')
@@ -587,7 +669,7 @@
         }
         return result;
       };
-    const saved = {
+    const saved: CompactEvent = {
       event_id: raw.event_id,
       room_id: id,
       type: raw.type,
@@ -606,8 +688,8 @@
         'm.relations': {
           'm.thread': {
             count: relations['m.thread'].count,
-            ...(Number.isFinite(tLatest) && tLatest > 0
-              ? { latest_event: { origin_server_ts: tLatest } }
+            ...(Number.isFinite(tLatest) && tLatest! > 0
+              ? { latest_event: { origin_server_ts: tLatest! } }
               : {})
           }
         }
@@ -620,13 +702,25 @@
       };
     return saved;
   }
-  function* compactCacheValues(values, roomId, client) {
+  function* compactCacheValues(
+    values: MatrixEventLike[],
+    roomId: string | undefined,
+    client: MatrixClient | null | undefined
+  ): Generator<CompactBatchItem> {
     for (const value of values) {
       const saved = compactCacheEvent(value, roomId, client);
       if (saved) yield { saved, signature: JSON.stringify(saved) };
     }
   }
-  function publishCache(ctx, roomId, values = [], source = 'native', coverage, identityIds = [], span) {
+  function publishCache(
+    ctx: BridgeContext,
+    roomId: string | undefined,
+    values: MatrixEventLike[] = [],
+    source = 'native',
+    coverage?: CacheCoverage,
+    identityIds: Iterable<string> = [],
+    span?: SpanMeta
+  ) {
     return publishCacheBatch(
       ctx,
       roomId,
@@ -637,7 +731,15 @@
       span
     );
   }
-  function publishCacheBatch(ctx, roomId, values, source, coverage, identityIds = [], span) {
+  function publishCacheBatch(
+    ctx: BridgeContext,
+    roomId: string | undefined,
+    values: Iterable<CompactBatchItem>,
+    source: string,
+    coverage?: CacheCoverage,
+    identityIds: Iterable<string> = [],
+    span?: SpanMeta
+  ) {
     const owner = ctx.client.getUserId();
     if (
       !owner ||
@@ -648,11 +750,11 @@
       return;
     // A reply from the server to this account's own request is the proof; anything read from the cache needs some.
     const fromServer = SERVER_SOURCES.has(source);
-    if (fromServer) RCSChatOwnership.confirm(ctx.client, roomId);
+    if (fromServer) RCSChatOwnership.confirm(ctx.client, roomId!);
     else if (roomId && !owned(ctx, roomId)) return;
-    const events = [],
+    const events: CompactEvent[] = [],
       ids = new Set(identityIds),
-      identities = [];
+      identities: ReturnType<typeof cacheIdentity>[] = [];
     for (const { saved, signature } of values) {
       if (saved.room_id !== roomId && !owned(ctx, saved.room_id)) continue;
       const key = saved.room_id + '\n' + saved.event_id;
@@ -665,7 +767,7 @@
       if (saved.sender && (changed || !capturedIdentities.has(saved.sender))) ids.add(saved.sender);
     }
     // Bound dedup memory independently of the twenty-room search working set.
-    while (captureSignatures.size > 10000) captureSignatures.delete(captureSignatures.keys().next().value);
+    while (captureSignatures.size > 10000) captureSignatures.delete(captureSignatures.keys().next().value!);
     for (const id of ids) {
       const person = cacheIdentity(ctx, id),
         signature = JSON.stringify(person);
@@ -674,7 +776,8 @@
         identities.push(person);
       }
     }
-    while (capturedIdentities.size > 10000) capturedIdentities.delete(capturedIdentities.keys().next().value);
+    while (capturedIdentities.size > 10000)
+      capturedIdentities.delete(capturedIdentities.keys().next().value!);
     if (coverage) {
       coverage = {
         complete: Boolean(coverage.complete),
@@ -682,8 +785,8 @@
         ...(coverage.dates ? { dates: coverage.dates } : {})
       };
       const signature = JSON.stringify(coverage);
-      if (capturedCoverage.get(roomId) === signature) coverage = undefined;
-      else capturedCoverage.set(roomId, signature);
+      if (capturedCoverage.get(roomId!) === signature) coverage = undefined;
+      else capturedCoverage.set(roomId!, signature);
     }
     if (!events.length && !identities.length && !coverage && !span) return;
     const detail = JSON.stringify({
@@ -698,19 +801,25 @@
     document.dispatchEvent(new CustomEvent('rcs-message-cache-batch', { detail }));
     return { events: events.length, bytes: detail.length * 2 };
   }
-  function storeControl(action, owner, payload = {}, job) {
+  function storeControl(
+    action: string,
+    owner: string,
+    payload: Record<string, unknown> = {},
+    job?: BridgeJob
+  ): Promise<StoreControlResponse | null> {
     if (!cacheConsumerReady) return Promise.resolve(null);
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      let timer, monitor;
-      const finish = (err, val) => {
+      let timer: ReturnType<typeof setTimeout> | undefined,
+        monitor: ReturnType<typeof setInterval> | undefined;
+      const finish = (err: unknown, val?: StoreControlResponse | null) => {
         document.removeEventListener('rcs-store-control-response', onReply);
         clearTimeout(timer);
         clearInterval(monitor);
-        err ? reject(err) : resolve(val);
+        err ? reject(err) : resolve(val!);
       };
-      const onReply = (event) => {
-        let value;
+      const onReply = (event: CustomEvent<string>) => {
+        let value: StoreControlResponse;
         try {
           value = JSON.parse(event.detail);
         } catch {
@@ -743,7 +852,10 @@
       );
     });
   }
-  function nativeRoomEvents(native, before) {
+  function nativeRoomEvents(
+    native: MatrixRoom,
+    before?: WeakOrDirectEventRef[] | null
+  ): MatrixEventLike[] | null {
     const live =
       native.getLiveTimeline?.()?.getEvents?.() || native.getUnfilteredTimelineSet?.()?.getEvents?.() || [];
     const threads = native.getThreads?.() || [];
@@ -787,14 +899,17 @@
     }
     return values;
   }
-  const nativeEventRef = (value) => value?.event || value;
-  const weakEventRef = (value) => (value && typeof value === 'object' ? new WeakRef(value) : value);
-  const readEventRef = (value) => (value instanceof WeakRef ? value.deref() : value);
-  function clearBaseline(state) {
+  const nativeEventRef = (value: MatrixEventLike): MatrixRawEvent =>
+    (value as MatrixEventWrapper)?.event || (value as MatrixRawEvent);
+  const weakEventRef = (value: MatrixRawEvent): WeakOrDirectEventRef =>
+    value && typeof value === 'object' ? new WeakRef(value) : value;
+  const readEventRef = (value: WeakOrDirectEventRef): MatrixRawEvent | undefined =>
+    value instanceof WeakRef ? value.deref() : value;
+  function clearBaseline(state: NativeCaptureState) {
     const baseline = clearBaselines.get(state.client);
     return baseline?.owner === state.owner ? baseline.rooms : null;
   }
-  function runNativeCapture(state) {
+  function runNativeCapture(state: NativeCaptureState) {
     if (state.task || state !== nativeCapture) return state.task;
     const guard = () => {
       if (state !== nativeCapture || !liveClient()) throw problem('Reddit account changed. Please retry.');
@@ -817,7 +932,7 @@
         do {
           while (state.pending.size) {
             guard();
-            const [key, job] = state.pending.entries().next().value;
+            const [key, job] = state.pending.entries().next().value!;
             state.pending.delete(key);
             if (job.identities) {
               const sent = publishCache(state, undefined, [], 'cache-recovery', undefined, job.identities);
@@ -829,10 +944,10 @@
               continue;
             }
             const before = state.snapshots.get(key);
-            let values;
+            let values: MatrixEventLike[] | null;
             try {
               if (job.history) {
-                values = [...job.history.events.values()];
+                values = [...job.history.events.values()] as MatrixEventLike[];
                 if (
                   !job.force &&
                   before?.length === values.length &&
@@ -840,11 +955,11 @@
                 )
                   continue;
               } else {
-                values = nativeRoomEvents(job.native, job.force ? null : before);
+                values = nativeRoomEvents(job.native!, job.force ? null : before);
                 if (!values) continue;
               }
               // Held: nothing is remembered about it, so its confirmation captures it like a new room.
-              if (!owned(state, job.roomId, values)) {
+              if (!owned(state, job.roomId!, values)) {
                 checkHeldRooms(state);
                 continue;
               }
@@ -858,14 +973,14 @@
             const refs = values.map(nativeEventRef);
             if (
               !job.force &&
-              clearedRoom?.length === refs.length &&
-              refs.every((ref, i) => ref === readEventRef(clearedRoom[i]))
+              (clearedRoom as WeakOrDirectEventRef[] | undefined)?.length === refs.length &&
+              refs.every((ref, i) => ref === readEventRef((clearedRoom as WeakOrDirectEventRef[])[i]))
             ) {
               state.snapshots.set(key, refs.map(weakEventRef));
               continue;
             }
             try {
-              let chunk = [],
+              let chunk: CompactBatchItem[] = [],
                 chunkBytes = 0;
               const send = async () => {
                 if (!chunk.length) return;
@@ -889,7 +1004,13 @@
               };
               for (const value of values) {
                 guard();
-                if (job.wanted && !job.wanted.has((value?.event || value)?.event_id)) continue;
+                if (
+                  job.wanted &&
+                  !job.wanted.has(
+                    ((value as MatrixEventWrapper)?.event || (value as MatrixRawEvent))?.event_id
+                  )
+                )
+                  continue;
                 const saved = compactCacheEvent(value, job.roomId, state.client);
                 if (!saved) continue;
                 const signature = JSON.stringify(saved),
@@ -942,39 +1063,40 @@
     // can resume the pending room jobs after the storage problem is resolved.
     return state.task;
   }
-  function captureNativeRoom(ctx, native) {
+  function captureNativeRoom(ctx: BridgeContext, native: MatrixRoom) {
     const state = nativeCapture;
     if (!native?.roomId || state?.client !== ctx.client || state.owner !== ctx.client.getUserId()) return;
     state.pending.set(native.roomId, { native, roomId: native.roomId });
     state.failed = false;
     return runNativeCapture(state);
   }
-  function seedNativeTimelines(ctx, { force = false } = {}) {
+  function seedNativeTimelines(ctx: BridgeContext, { force = false } = {}) {
     const state = nativeCapture;
     if (state?.client !== ctx.client || state.owner !== ctx.client.getUserId()) return;
     const rooms = ctx.client.getRooms?.() || [],
       ids = new Set(rooms.map((room) => room.roomId));
     for (const id of state.snapshots.keys()) if (!ids.has(id)) state.snapshots.delete(id);
     const cleared = clearBaseline(state);
-    for (const id of cleared?.keys() || []) if (!ids.has(id)) cleared.delete(id);
+    for (const id of cleared?.keys() || []) if (!ids.has(id)) cleared!.delete(id);
     for (const native of rooms)
       if (native?.roomId) state.pending.set(native.roomId, { native, roomId: native.roomId, force });
     state.failed = false;
     return runNativeCapture(state);
   }
-  function flushNativeCache(job, guard) {
+  function flushNativeCache(job: { owner: string }, guard: () => void) {
     const owner = job.owner,
       id = crypto.randomUUID();
-    return new Promise((resolve, reject) => {
-      let timeout, monitor;
-      const finish = (error) => {
+    return new Promise<void>((resolve, reject) => {
+      let timeout: ReturnType<typeof setTimeout> | undefined,
+        monitor: ReturnType<typeof setInterval> | undefined;
+      const finish = (error: unknown) => {
         document.removeEventListener('rcs-message-cache-flushed', acknowledge);
         clearTimeout(timeout);
         clearInterval(monitor);
         error ? reject(error) : resolve();
       };
-      const acknowledge = (event) => {
-        let value;
+      const acknowledge = (event: CustomEvent<string>) => {
+        let value: { id?: string; owner?: string; ok?: boolean };
         try {
           value = JSON.parse(event.detail);
         } catch {
@@ -1008,11 +1130,11 @@
     });
   }
   // Rooms in Reddit's cache that name the account: its membership event, or a message it sent. Keys only, no bodies.
-  function roomsNamingOwner(db, owner) {
-    return new Promise((resolve) => {
-      const found = new Set();
+  function roomsNamingOwner(db: IDBDatabase, owner: string) {
+    return new Promise<Set<string>>((resolve) => {
+      const found = new Set<string>();
       let left = 0,
-        tx;
+        tx: IDBTransaction | undefined;
       // A stalled read only means less proof.
       const timer = setTimeout(() => {
         try {
@@ -1035,11 +1157,16 @@
           event.stopPropagation();
           finish();
         };
-        const read = (source, range, accept) => {
+        const read = (
+          source: IDBObjectStore | IDBIndex,
+          range: IDBValidKey | IDBKeyRange | undefined,
+          accept: (key: unknown[]) => boolean
+        ) => {
           left++;
           const request = source.getAllKeys(range);
           request.onsuccess = () => {
-            for (const key of request.result) if (Array.isArray(key) && accept(key)) found.add(key[0]);
+            for (const key of request.result)
+              if (Array.isArray(key) && accept(key)) found.add(key[0] as string);
             done();
           };
           request.onerror = (event) => {
@@ -1063,7 +1190,7 @@
       }
     });
   }
-  async function importNativeHistory(ctx, job) {
+  async function importNativeHistory(ctx: BridgeContext, job: BridgeJob) {
     // Read the verified native schema directly. Reddit's high-level loader
     // races network; its degradable store wrapper can clear DB on failure.
     // An open native database already supports a consistent readonly snapshot.
@@ -1072,7 +1199,7 @@
     const db = ctx.client.store?.backend?.db;
     if (db?.name !== 'reddit-chat-store' || !db.objectStoreNames?.contains('room_timeline'))
       return { available: false, retryable: true, imported: 0 };
-    let lastKey,
+    let lastKey: IDBValidKey | undefined,
       imported = 0,
       scanned = 0,
       malformed = false,
@@ -1088,10 +1215,18 @@
       RCSChatOwnership.confirm(ctx.client, id);
     while (true) {
       guard();
-      const chunk = await new Promise((resolve, reject) => {
-        let transaction;
-        const rows = [];
-        let key,
+      type HistoryChunk =
+        | {
+            rows: Array<{ room_id?: string; content?: MatrixRawEvent }>;
+            key: IDBValidKey | undefined;
+            finished: boolean;
+            unavailable?: false;
+          }
+        | { unavailable: true; rows?: never; key?: never; finished?: never };
+      const chunk = await new Promise<HistoryChunk>((resolve, reject) => {
+        let transaction: IDBTransaction | undefined;
+        const rows: Array<{ room_id?: string; content?: MatrixRawEvent }> = [];
+        let key: IDBValidKey | undefined,
           finished = false;
         const timeout = setTimeout(() => {
           try {
@@ -1107,12 +1242,12 @@
           transaction.onabort = (event) => {
             event.stopPropagation();
             clearTimeout(timeout);
-            reject(transaction.error || problem('Reddit’s local cache read was interrupted.'));
+            reject(transaction!.error || problem('Reddit’s local cache read was interrupted.'));
           };
           transaction.onerror = (event) => {
             event.stopPropagation();
             clearTimeout(timeout);
-            reject(transaction.error || problem('Reddit’s local cache could not be read.'));
+            reject(transaction!.error || problem('Reddit’s local cache could not be read.'));
           };
           const store = transaction.objectStore('room_timeline');
           if (JSON.stringify(store.keyPath) !== JSON.stringify(['room_id', 'scope', 'parent_id', 'seq_id'])) {
@@ -1136,7 +1271,7 @@
               if (rows.length < 200) cursor.continue();
             } catch (error) {
               reject(error);
-              transaction.abort();
+              transaction!.abort();
             }
           };
           request.onerror = () => {
@@ -1150,7 +1285,7 @@
         } catch (error) {
           clearTimeout(timeout);
           reject(
-            error?.name === 'InvalidStateError'
+            (error as Error)?.name === 'InvalidStateError'
               ? problem(
                   'Reddit’s local cache connection closed. Saved messages remain available; try Refresh after Reddit reconnects.'
                 )
@@ -1160,7 +1295,7 @@
       });
       guard();
       if (chunk.unavailable) return { available: false, imported };
-      const rooms = new Map();
+      const rooms = new Map<string, CompactBatchItem[]>();
       for (const row of chunk.rows) {
         scanned++;
         if (typeof row?.room_id !== 'string' || !row.content || typeof row.content !== 'object') {
@@ -1179,13 +1314,13 @@
           continue;
         }
         if (!rooms.has(event.room_id)) rooms.set(event.room_id, []);
-        rooms.get(event.room_id).push({ saved: event, signature: JSON.stringify(event) });
+        rooms.get(event.room_id)!.push({ saved: event, signature: JSON.stringify(event) });
         imported++;
       }
       for (const [roomId, events] of rooms) publishCacheBatch(ctx, roomId, events, 'native-indexeddb');
-      if (job.request.awaitCache === true) await flushNativeCache(job, guard);
+      if (job.request!.awaitCache === true) await flushNativeCache(job as { owner: string }, guard);
       guard();
-      emit(job.request, {
+      emit(job.request!, {
         progress: { loaded: imported, scanned, label: 'Saving messages already cached by Reddit…' }
       });
       if (chunk.finished) {
@@ -1200,16 +1335,29 @@
       await delay(0);
     }
   }
-  function projectHistory(room, ctx, ids) {
+  function projectHistory(room: HistoryRoomState, ctx: BridgeContext, ids?: string[] | null) {
     return histories.project(
       room,
       (id) => historyIdentity(ctx, id),
       ids,
-      (content, type) => previewMetadata(content, type, ctx.client)
+      (content, type) => previewMetadata(content as MatrixEventContent, type, ctx.client)
     );
   }
-  function historyIdentity(ctx, id) {
-    const person = resolvedIdentity(id, profileCache(ctx).get(id), ctx);
+  function historyIdentity(
+    ctx: BridgeContext,
+    id: string
+  ): RCSHistoryPerson & {
+    name: string;
+    avatar: string;
+    aliases: string[];
+    historical: boolean;
+    unavailable: boolean;
+    accountState: string;
+    self: boolean;
+  } {
+    const person = resolvedIdentity(id, profileCache(ctx).get(id), ctx) as ReturnType<
+      typeof resolvedIdentity
+    > & { self?: boolean };
     const rendered = renderedIdentityCaches.get(ctx.client.getUserId())?.get(id);
     person.self = id === ctx.client.getUserId();
     if (person.self) {
@@ -1227,13 +1375,13 @@
     }
     if (!person.avatar)
       person.avatar = rendered?.avatar || safeImage(ctx.client.getUser?.(id)?.avatarUrl, ctx.client);
-    return person;
+    return person as ReturnType<typeof resolvedIdentity> & { self: boolean };
   }
-  function publishIdentityChanges(ctx, ids) {
+  function publishIdentityChanges(ctx: BridgeContext, ids: Set<string>) {
     if (!ids.size) return;
     const owner = ctx.client.getUserId();
     publishCache(ctx, undefined, [], 'identity', undefined, ids);
-    for (const room of histories.rooms.values())
+    for (const room of histories.rooms.values() as IterableIterator<HistoryRoomState>)
       if (room.owner === owner) {
         const changed = [...room.events.values()]
           .filter((event) => ids.has(event.sender))
@@ -1253,25 +1401,30 @@
           );
       }
   }
-  function rememberRenderedIdentities(ctx) {
+  function rememberRenderedIdentities(ctx: BridgeContext) {
     // Reddit's painted author rows already contain SVG/image avatar URLs. Read
     // these locally; getRedditUser can itself fetch when its native cache misses.
     const owner = ctx.client.getUserId();
     if (!renderedIdentityCaches.has(owner)) renderedIdentityCaches.set(owner, new Map());
-    const cache = renderedIdentityCaches.get(owner),
-      changed = new Set();
-    for (const host of ctx.all?.('rs-timeline-event') || []) {
-      const id = host.event?.getSender?.() || host.event?.event?.sender;
+    const cache = renderedIdentityCaches.get(owner)!,
+      changed = new Set<string>();
+    for (const host of (ctx.all?.('rs-timeline-event') || []) as RsHostElement[]) {
+      const id =
+        (host.event as MatrixEventWrapper | undefined)?.getSender?.() ||
+        (host.event as MatrixEventWrapper | undefined)?.event?.sender;
       if (!id) continue;
-      const shown = host.event?.getRoomId?.() || host.event?.event?.room_id || host.event?.room_id;
+      const shown =
+        (host.event as MatrixEventWrapper | undefined)?.getRoomId?.() ||
+        (host.event as MatrixEventWrapper | undefined)?.event?.room_id ||
+        (host.event as MatrixEventWrapper | undefined)?.room_id;
       if (shown && !owned(ctx, shown)) continue;
       const roots = descendants(host),
-        find = (selector) => roots.flatMap((root) => [...root.querySelectorAll(selector)])[0];
+        find = (selector: string) => roots.flatMap((root) => [...root.querySelectorAll(selector)])[0];
       const nameNode = find('.user-name'),
         name = retainedUsername(
           nameNode &&
             [...nameNode.childNodes]
-              .filter((node) => !node.hasAttribute?.('data-rcs-ui'))
+              .filter((node) => !(node as Element).hasAttribute?.('data-rcs-ui'))
               .map((node) => node.textContent)
               .join('')
               .trim()
@@ -1290,9 +1443,9 @@
     }
     publishIdentityChanges(ctx, changed);
   }
-  function nativeHistoryEvent(value, roomId) {
-    const event = value?.event || value;
-    const id = event?.room_id || value?.getRoomId?.() || roomId;
+  function nativeHistoryEvent(value: MatrixEventLike, roomId?: string) {
+    const event = (value as MatrixEventWrapper)?.event || (value as MatrixRawEvent);
+    const id = event?.room_id || (value as MatrixEventWrapper)?.getRoomId?.() || roomId;
     if (
       !id ||
       typeof event?.event_id !== 'string' ||
@@ -1314,28 +1467,28 @@
         break;
       }
     }
-    const room = histories.get(owner, id, interested);
+    const room = histories.get(owner, id, interested) as HistoryRoomState | undefined;
     if (!isMessage && !isMember && !room && !freshEntry) return;
-    const raw = event.room_id === id ? event : { ...event, room_id: id };
-    const ctx = { client: watchedClient };
+    const raw: MatrixRawEvent = event.room_id === id ? event : { ...event, room_id: id };
+    const ctx: BridgeContext = { client: watchedClient };
     if (!owned(ctx, id, [raw])) {
       checkHeldRooms(nativeCapture);
       return;
     }
     if (isMember) {
       rememberMembers([raw], ctx);
-      publishIdentityChanges(ctx, new Set([raw.state_key]));
+      publishIdentityChanges(ctx, new Set([raw.state_key!]));
       signalDirectory('RoomState.events', { roomId: id, event: raw });
     }
     const changed = room ? histories.accept(room, raw) : [];
-    const dirty = room?.dirtyThreads.size > 0 || raw.unsigned?.['m.relations']?.['m.thread']?.count > 0;
+    const dirty = room?.dirtyThreads.size! > 0 || raw.unsigned?.['m.relations']?.['m.thread']?.count! > 0;
     if (freshEntry && id) {
       const prev = freshEntry.rooms.get(id),
         seqVal = sequence(raw),
         prevSeq = seqNumOf(prev?.lastSeq);
       const nextTs = Math.max(
         prev?.timestamp || 0,
-        Number.isFinite(raw.origin_server_ts) ? raw.origin_server_ts : 0
+        Number.isFinite(raw.origin_server_ts) ? raw.origin_server_ts! : 0
       );
       const nextSeq =
         seqVal !== null && (prevSeq === null || seqVal > prevSeq) ? String(raw.seq_id) : prev?.lastSeq || '';
@@ -1370,28 +1523,33 @@
       })
     );
   }
-  function signalDirectory(type, ...values) {
+  function signalDirectory(type: string, ...values: unknown[]) {
     for (const value of values) {
-      const id = value?.getRoomId?.() || value?.roomId || value?.room_id || value?.event?.room_id;
+      type SignalVal = MatrixEventWrapper & { roomId?: string; room_id?: string; name?: string };
+      const id =
+        (value as SignalVal | undefined)?.getRoomId?.() ||
+        (value as SignalVal | undefined)?.roomId ||
+        (value as SignalVal | undefined)?.room_id ||
+        (value as SignalVal | undefined)?.event?.room_id;
       if (id) {
         changedRooms.add(id);
         metadataVersion++;
       }
-      const raw = value?.event || value;
+      const raw = (value as SignalVal | undefined)?.event || (value as MatrixRawEvent | undefined);
       if (
         raw?.type === 'm.room.member' &&
         watchedClient &&
         (!id || owned({ client: watchedClient }, id, [raw]))
       ) {
-        const ctx = { client: watchedClient },
-          saved = profileCache(ctx).get(raw.state_key);
+        const ctx: BridgeContext = { client: watchedClient },
+          saved = profileCache(ctx).get(raw.state_key!);
         if (id && saved && (raw.origin_server_ts || 0) > (saved.verifiedAt || 0)) profileChangedRooms.add(id);
         rememberMembers([raw], ctx);
       }
       if (
         id &&
         type === 'Room.name' &&
-        ['[deleted]', 'Someone'].includes(value?.name) &&
+        ['[deleted]', 'Someone'].includes((value as SignalVal | undefined)?.name!) &&
         knownConversations.get(id)?.type === 'direct'
       )
         profileChangedRooms.add(id);
@@ -1399,7 +1557,7 @@
     clearTimeout(watchTimer);
     watchTimer = setTimeout(() => {
       if (!watchedClient || watchedClient.getUserId() !== watchedOwner) return;
-      const ctx = { client: watchedClient };
+      const ctx: BridgeContext = { client: watchedClient };
       const value = directoryContext(ctx);
       const signature = JSON.stringify(value);
       if (signature === watchedSignature) return;
@@ -1408,15 +1566,15 @@
     }, 350);
   }
   document.addEventListener('rcs-traffic-response', (event) => {
-    let value;
+    let value: TrafficResponse;
     try {
       value = JSON.parse(event.detail);
     } catch {
       return;
     }
-    const waiter = trafficWaiters.get(value?.id);
+    const waiter = trafficWaiters.get(value?.id!);
     if (!waiter) return;
-    trafficWaiters.delete(value.id);
+    trafficWaiters.delete(value.id!);
     clearTimeout(waiter.timer);
     // A permit granted after this page stopped waiting would hold its slot until it expired: hand it back.
     if (waiter.late) {
@@ -1425,10 +1583,14 @@
       return;
     }
     value.ok
-      ? waiter.resolve(value)
-      : waiter.reject(problem('Request coordination unavailable. Please retry.'));
+      ? waiter.resolve!(value)
+      : waiter.reject!(problem('Request coordination unavailable. Please retry.'));
   });
-  function traffic(action, job, parameters = {}) {
+  function traffic(
+    action: string,
+    job: { owner?: string },
+    parameters: Record<string, unknown> = {}
+  ): Promise<TrafficResponse> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1450,7 +1612,7 @@
       );
     });
   }
-  async function waitUntil(until, job, label = 'Waiting for Reddit’s request limit…') {
+  async function waitUntil(until: number, job: BridgeJob, label = 'Waiting for Reddit’s request limit…') {
     let notified = 0;
     while (Date.now() < until) {
       check(job);
@@ -1462,22 +1624,24 @@
     }
     check(job);
   }
-  async function coordinatedRead(operation, job) {
+  async function coordinatedRead<T>(operation: () => Promise<T>, job: BridgeJob): Promise<T> {
     check(job);
-    if (job.optional && (localCooldowns.get(job.owner) || 0) > Date.now())
+    if (job.optional && (localCooldowns.get(job.owner!) || 0) > Date.now())
       throw problem('Sender details are unavailable for now.');
-    await waitUntil(localCooldowns.get(job.owner) || 0, job);
+    await waitUntil(localCooldowns.get(job.owner!) || 0, job);
     let claim = await traffic('traffic-acquire', job, { priority: job.priority });
     if (job.optional && claim.busy) throw problem('Sender details are unavailable for now.');
     while (claim.busy) {
       await waitUntil(
-        Date.now() + claim.waitMs,
+        Date.now() + claim.waitMs!,
         job,
         claim.cooldown ? 'Waiting for Reddit’s request limit…' : 'Waiting for another search request…'
       );
       claim = await traffic('traffic-acquire', job, { priority: job.priority });
     }
-    let renewal, guard, deadline;
+    let renewal: ReturnType<typeof setInterval> | undefined,
+      guard: ReturnType<typeof setInterval> | undefined,
+      deadline: ReturnType<typeof setTimeout> | undefined;
     if (claim.token)
       renewal = setInterval(
         () => traffic('traffic-renew', job, { token: claim.token }).catch(() => {}),
@@ -1485,7 +1649,7 @@
       );
     try {
       check(job);
-      const interrupted = new Promise((_, reject) => {
+      const interrupted = new Promise<never>((_, reject) => {
         guard = setInterval(() => {
           try {
             check(job);
@@ -1506,7 +1670,7 @@
       if (claim.token) await traffic('traffic-release', job, { token: claim.token }).catch(() => {});
     }
   }
-  function headshotOf(value) {
+  function headshotOf(value: string) {
     try {
       const url = new URL(value);
       if (
@@ -1521,7 +1685,7 @@
     } catch {}
     return value;
   }
-  function safeImage(value, client) {
+  function safeImage(value: string | null | undefined, client: MatrixClient) {
     if (!value) return '';
     if (value.startsWith('mxc://')) value = client.mxcUrlToHttp?.(value, 64, 64, 'crop') || '';
     try {
@@ -1531,25 +1695,25 @@
       return '';
     }
   }
-  function listOf(value) {
+  function listOf<T>(value: T[] | { events?: T[] } | null | undefined): T[] {
     return Array.isArray(value) ? value : value?.events || [];
   }
-  function profileId(matrixId) {
+  function profileId(matrixId: string) {
     return /^@(t2_[^:]+):/.exec(matrixId)?.[1];
   }
-  function identityCache(ctx) {
+  function identityCache(ctx: BridgeContext) {
     const owner = ctx.client.getUserId();
     if (!identityCaches.has(owner)) identityCaches.set(owner, new Map());
-    return identityCaches.get(owner);
+    return identityCaches.get(owner)!;
   }
-  function retainedUsername(value, explicit = false) {
+  function retainedUsername(value: unknown, explicit = false) {
     if (typeof value !== 'string') return '';
     const name = value.replace(/^u\//i, '').trim();
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(name)) return '';
     if (!explicit && /^t2_/.test(name)) return '';
     return name;
   }
-  function rememberMembers(events, ctx) {
+  function rememberMembers(events: RawStateEvent[], ctx: BridgeContext) {
     const cache = identityCache(ctx);
     for (const event of events) {
       if (
@@ -1575,8 +1739,8 @@
       else cache.set(event.state_key, { ...previous, aliases });
     }
   }
-  function resolvedIdentity(id, person, ctx) {
-    const retained = identityCache(ctx).get(id);
+  function resolvedIdentity(id: string | undefined, person: ProfileEntry | undefined, ctx: BridgeContext) {
+    const retained = identityCache(ctx).get(id!);
     const live = person && !person.deleted && retainedUsername(person.name, true);
     const name = live || retained?.name || person?.name || '';
     const historical = !live && !!retained?.name;
@@ -1589,20 +1753,30 @@
       accountState: person?.deleted ? person.accountState || '' : ''
     };
   }
-  function profileCache(ctx) {
+  function profileCache(ctx: BridgeContext) {
     const owner = ctx.client.getUserId();
     if (!profileCaches.has(owner)) profileCaches.set(owner, new Map());
-    return profileCaches.get(owner);
+    return profileCaches.get(owner)!;
   }
   async function profiles(
-    ids,
-    ctx,
-    job,
-    { refresh = false, readNative = false, onBatch, optional = false } = {}
+    ids: string[],
+    ctx: BridgeContext,
+    job: BridgeJob,
+    {
+      refresh = false,
+      readNative = false,
+      onBatch,
+      optional = false
+    }: {
+      refresh?: boolean;
+      readNative?: boolean | Set<string>;
+      onBatch?: (entries: Map<string, ProfileEntry>) => void;
+      optional?: boolean;
+    } = {}
   ) {
     const cache = profileCache(ctx),
-      entries = new Map(),
-      missing = [];
+      entries = new Map<string, ProfileEntry>(),
+      missing: string[] = [];
     for (const matrixId of [...new Set(ids)].filter(
       (id) => id && (!optional || id !== ctx.client.getUserId())
     )) {
@@ -1636,7 +1810,7 @@
       if (optional && Date.now() >= metadataDeadline) return entries;
       check(job);
       const batch = missing.slice(start, start + 200);
-      const metadataJob = optional
+      const metadataJob: BridgeJob = optional
         ? {
             binding: job.binding,
             owner: job.owner,
@@ -1648,7 +1822,7 @@
             }
           }
         : job;
-      let results;
+      let results: PromiseSettledResult<import('./page-bridge/types').RedditUserProfile | null | undefined>[];
       try {
         results = await retryRead(async () => {
           const values = await Promise.allSettled(
@@ -1660,13 +1834,14 @@
           const limited = values.find(
             (value) =>
               value.status === 'rejected' &&
-              (value.reason?.httpStatus === 429 || value.reason?.errcode === 'M_LIMIT_EXCEEDED')
+              ((value.reason as BridgeProblemError)?.httpStatus === 429 ||
+                (value.reason as BridgeProblemError)?.errcode === 'M_LIMIT_EXCEEDED')
           );
-          if (limited) throw limited.reason;
+          if (limited) throw (limited as PromiseRejectedResult).reason;
           return values;
         }, metadataJob);
       } catch (error) {
-        if (!optional || error.name === 'AbortError') throw error;
+        if (!optional || (error as Error).name === 'AbortError') throw error;
         return entries;
       }
       for (let i = 0; i < batch.length; i++) {
@@ -1678,15 +1853,15 @@
         const name = profile?.isDeleted
           ? '[deleted]'
           : profile?.name || profile?.displayName || nativeName || '';
-        const person = {
+        const person: ProfileEntry = {
           name,
           deleted: Boolean(profile?.isDeleted),
           availabilityKnown: Boolean(profile),
           aliases: profile?.isDeleted
             ? []
-            : [profile?.displayName, profile?.name, profile?.prefixedName, nativeName].filter(
+            : ([profile?.displayName, profile?.name, profile?.prefixedName, nativeName].filter(
                 (value) => typeof value === 'string' && value
-              ),
+              ) as string[]),
           avatar: safeImage(
             profile?.avatar?.src || profile?.snoovatarIcon?.src || native?.avatarUrl,
             ctx.client
@@ -1714,7 +1889,7 @@
     check(job);
     return entries;
   }
-  function identityRecord(id, person, ctx) {
+  function identityRecord(id: string, person: ProfileEntry | undefined, ctx: BridgeContext) {
     const resolved = resolvedIdentity(id, person, ctx),
       retained = identityCache(ctx).get(id);
     return {
@@ -1736,7 +1911,7 @@
       accountStateCheckedAt: person?.deleted ? person.accountStateCheckedAt || 0 : 0
     };
   }
-  function primeCache(ctx, request) {
+  function primeCache(ctx: BridgeContext, request: BridgeRequest) {
     const owner = ctx.client.getUserId();
     if (request.owner !== owner || !Array.isArray(request.records))
       throw problem('Reddit account changed. Please retry.');
@@ -1765,8 +1940,10 @@
         pending: Boolean(raw.pending || !raw.availabilityKnown),
         retryAfter: raw.profileRetryAt || 0,
         accountState:
-          raw.accountUnavailable && ['deleted', 'banned'].includes(raw.accountState) ? raw.accountState : '',
-        accountStateCheckedAt: Number.isFinite(raw.accountStateCheckedAt) ? raw.accountStateCheckedAt : 0
+          raw.accountUnavailable && ['deleted', 'banned'].includes(raw.accountState!)
+            ? raw.accountState!
+            : '',
+        accountStateCheckedAt: Number.isFinite(raw.accountStateCheckedAt) ? raw.accountStateCheckedAt! : 0
       });
       // Reddit scrubs member names once an account is deleted, so a real username saved while the
       // account was alive is the only copy left. Seed it as the retained identity, keeping its avatar,
@@ -1797,14 +1974,20 @@
   }
   // Reddit's chat profile reports isDeleted for deleted and suspended accounts alike. Its public hover card
   // tells them apart, but only people the user can actually see are looked up, once each, one request at a time.
-  const classifier = { wanted: new Map(), running: false, nextAt: 0, pausedUntil: 0, strikes: 0 };
+  const classifier = {
+    wanted: new Map<string, string[]>(),
+    running: false,
+    nextAt: 0,
+    pausedUntil: 0,
+    strikes: 0
+  };
   const classifyGapMs = 2500,
     classifyRetryMs = 86400000,
     classifyNoAnswerMs = 3600000,
     classifyLimitMs = 3600000,
     classifyTransientMs = 600000;
-  function classifyHoverCard(html) {
-    let doc;
+  function classifyHoverCard(html: string) {
+    let doc: Document;
     try {
       doc = new DOMParser().parseFromString(html, 'text/html');
     } catch {
@@ -1815,7 +1998,7 @@
     return /\bsuspended\b/.test(text) ? 'banned' : /\bdeleted\b/.test(text) ? 'deleted' : '';
   }
   // The retained username to look up, or '' when this person needs no request (no name, live, or already known).
-  function classifiableName(ctx, id) {
+  function classifiableName(ctx: BridgeContext, id: string) {
     const person = profileCache(ctx).get(id);
     // A check that produced no answer (including ones lost before 0.22.0) is retried after an hour.
     if (
@@ -1827,7 +2010,7 @@
     const resolved = resolvedIdentity(id, person, ctx);
     return resolved.unavailable && resolved.historical ? retainedUsername(resolved.name) : '';
   }
-  function queueClassification(ctx, request) {
+  function queueClassification(ctx: BridgeContext, request: BridgeRequest) {
     const owner = ctx.client.getUserId();
     if (
       request.owner !== owner ||
@@ -1845,7 +2028,7 @@
     classifier.running = true;
     try {
       while (watchedClient) {
-        const ctx = { client: watchedClient },
+        const ctx: BridgeContext = { client: watchedClient },
           owner = watchedOwner;
         if (watchedClient.getUserId() !== owner) break;
         let id = '',
@@ -1864,7 +2047,7 @@
         if (outcome.limited) {
           classifier.strikes++;
           classifier.pausedUntil =
-            Date.now() + Math.min(classifyLimitMs, Math.max(outcome.wait, 30000 * 2 ** classifier.strikes));
+            Date.now() + Math.min(classifyLimitMs, Math.max(outcome.wait!, 30000 * 2 ** classifier.strikes));
           if (classifier.strikes >= 4) {
             classifier.wanted.clear();
             break;
@@ -1902,7 +2085,7 @@
       classifier.running = false;
     }
   }
-  async function requestHoverCard(name) {
+  async function requestHoverCard(name: string) {
     const controller = new AbortController(),
       timer = setTimeout(() => controller.abort(), 10000);
     try {
@@ -1942,9 +2125,9 @@
       clearTimeout(timer);
     }
   }
-  function nativeBindings(ctx, request) {
+  function nativeBindings(ctx: BridgeContext, request: BridgeRequest) {
     RCSNativeIdentities.update(ctx, request);
-    const attribute = (element, key, value) => {
+    const attribute = (element: Element, key: string, value: string | null | undefined) => {
       if (value && element.getAttribute(key) !== value) element.setAttribute(key, value);
       else if (!value) element.removeAttribute(key);
     };
@@ -1952,7 +2135,7 @@
       ? ctx.rsHosts.filter(
           (el) => el.localName === 'rs-rooms-nav-room' || el.localName === 'rs-room-list-item'
         )
-      : ctx.all('rs-rooms-nav-room, rs-room-list-item');
+      : (ctx.all!('rs-rooms-nav-room, rs-room-list-item') as RsHostElement[]);
     for (const row of rows) {
       attribute(
         row,
@@ -1960,7 +2143,9 @@
         row.room?.roomId || row.roomId || row.getAttribute('room-id') || row.getAttribute('room')
       );
     }
-    const rooms = ctx.rsHosts ? ctx.rsHosts.filter((el) => el.localName === 'rs-room') : ctx.all('rs-room');
+    const rooms = ctx.rsHosts
+      ? ctx.rsHosts.filter((el) => el.localName === 'rs-room')
+      : (ctx.all!('rs-room') as RsHostElement[]);
     for (const room of rooms) {
       attribute(
         room,
@@ -1973,7 +2158,7 @@
       if (!ctx.rsHosts) {
         for (const event of descendants(room).flatMap((root) => [
           ...root.querySelectorAll('rs-timeline-event')
-        ])) {
+        ]) as RsHostElement[]) {
           stampNativeEvent(event, ctx.client);
         }
       }
@@ -1984,16 +2169,22 @@
     }
     return { owner: ctx.client.getUserId() };
   }
-  async function retryRead(operation, job) {
+  async function retryRead<T>(operation: () => Promise<T>, job: BridgeJob): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       check(job);
       try {
         return await coordinatedRead(operation, job);
       } catch (error) {
-        const status = error.httpStatus || error.status || error.response?.status;
-        const limited = status === 429 || error.errcode === 'M_LIMIT_EXCEEDED';
-        if (!(limited || status >= 500 || error.name === 'ConnectionError')) throw error;
-        const headers = error.headers || error.httpHeaders || error.response?.headers;
+        const status =
+          (error as BridgeProblemError).httpStatus ||
+          (error as BridgeProblemError).status ||
+          (error as BridgeProblemError).response?.status;
+        const limited = status === 429 || (error as BridgeProblemError).errcode === 'M_LIMIT_EXCEEDED';
+        if (!(limited || status! >= 500 || (error as Error).name === 'ConnectionError')) throw error;
+        const headers =
+          (error as BridgeProblemError).headers ||
+          (error as BridgeProblemError).httpHeaders ||
+          (error as BridgeProblemError).response?.headers;
         const retryAfter =
           headers?.get?.('Retry-After') || headers?.['retry-after'] || headers?.['Retry-After'];
         const headerDelay =
@@ -2001,20 +2192,20 @@
             ? 0
             : Number.isFinite(Number(retryAfter))
               ? Number(retryAfter) * 1000
-              : Math.max(0, Date.parse(retryAfter) - Date.now());
+              : Math.max(0, Date.parse(retryAfter!) - Date.now());
         // Server hints are advisory: never wait or block longer than an hour.
         const wait = Math.min(
           3600000,
           Math.max(
             0,
             headerDelay || 0,
-            error.data?.retry_after_ms || 0,
-            error.retry_after_ms || 0,
+            (error as BridgeProblemError).data?.retry_after_ms || 0,
+            (error as BridgeProblemError).retry_after_ms || 0,
             (limited ? 30000 : 1000) * 2 ** attempt
           )
         );
         const until = Date.now() + wait;
-        localCooldowns.set(job.owner, Math.max(localCooldowns.get(job.owner) || 0, until));
+        localCooldowns.set(job.owner!, Math.max(localCooldowns.get(job.owner!) || 0, until));
         if (limited) await traffic('traffic-cooldown', job, { until });
         if (job.optional) throw error;
         if (attempt >= 4) throw error;
@@ -2026,11 +2217,11 @@
       }
     }
   }
-  function stateOf(room) {
+  function stateOf(room: RawRoom) {
     return mergeState(listOf(room.invite_state), listOf(room.state));
   }
-  function mergeState(...groups) {
-    const events = new Map();
+  function mergeState(...groups: RawStateEvent[][]): RawStateEvent[] {
+    const events = new Map<string, RawStateEvent>();
     for (const group of groups)
       for (const event of group) {
         const key = `${event.type}\u0000${event.state_key || ''}`,
@@ -2044,8 +2235,8 @@
       }
     return [...events.values()];
   }
-  function cachedRoom(native) {
-    const state = [];
+  function cachedRoom(native: MatrixRoom): RawRoom {
+    const state: RawStateEvent[] = [];
     for (const type of ['com.reddit.chat.type', 'm.room.name', 'm.room.avatar']) {
       const event = native.getStateEvents?.(type, '') || native.currentState?.getStateEvents?.(type, '');
       if (event?.getContent)
@@ -2078,7 +2269,7 @@
       timestamp: native.getLastActiveTimestamp?.() || 0
     };
   }
-  function participantIds(raw, direct, own) {
+  function participantIds(raw: RawRoom, direct: Map<string, string[]>, own: string): string[] {
     const type = stateOf(raw).find((event) => event.type === 'com.reddit.chat.type')?.content;
     return [
       ...new Set([
@@ -2088,25 +2279,34 @@
         ...stateOf(raw)
           .filter(
             (event) =>
-              event.type === 'm.room.member' && ['join', 'invite'].includes(event.content?.membership)
+              event.type === 'm.room.member' && ['join', 'invite'].includes(event.content?.membership!)
           )
-          .map((event) => event.state_key)
+          .map((event) => event.state_key!)
       ])
     ].filter((id) => typeof id === 'string' && id !== own);
   }
-  const directoryScans = new Map();
-  async function retainedRoomState(ctx, job, roomId, expectedIds = []) {
+  const directoryScans = new Map<string, DirectoryScan>();
+  async function retainedRoomState(
+    ctx: BridgeContext,
+    job: BridgeJob,
+    roomId: string,
+    expectedIds: string[] = []
+  ) {
     const owner = ctx.client.getUserId();
     if (!roomStateCaches.has(owner)) roomStateCaches.set(owner, new Map());
-    const cache = roomStateCaches.get(owner);
+    const cache = roomStateCaches.get(owner)!;
     let entry = cache.get(roomId);
     if (!entry || Date.now() - entry.time > 3600000) {
       // Reading state does not register a peek or add the room to Reddit's model.
       const promise = (async () => {
-        let members = [];
+        let members: RawStateEvent[] = [];
         try {
           const data = await retryRead(
-            () => ctx.client.http.authedRequest('GET', '/rooms/' + encodeURIComponent(roomId) + '/members'),
+            () =>
+              ctx.client.http.authedRequest<{ chunk?: RawStateEvent[] }>(
+                'GET',
+                '/rooms/' + encodeURIComponent(roomId) + '/members'
+              ),
             job
           );
           if (!Array.isArray(data.chunk))
@@ -2114,15 +2314,23 @@
           members = data.chunk;
           rememberMembers(members, ctx);
         } catch (error) {
-          if (error.httpStatus !== 403 && error.httpStatus !== 404) throw error;
+          if (
+            (error as BridgeProblemError).httpStatus !== 403 &&
+            (error as BridgeProblemError).httpStatus !== 404
+          )
+            throw error;
         }
         if (expectedIds.length && expectedIds.every((id) => identityCache(ctx).get(id)?.name)) return members;
         const data = await retryRead(
           () =>
-            ctx.client.http.authedRequest('GET', '/rooms/' + encodeURIComponent(roomId) + '/events', {
-              before: 1,
-              include: 'timeline,state'
-            }),
+            ctx.client.http.authedRequest<{ state?: RawStateEvent[] }>(
+              'GET',
+              '/rooms/' + encodeURIComponent(roomId) + '/events',
+              {
+                before: 1,
+                include: 'timeline,state'
+              }
+            ),
           job
         );
         if (!Array.isArray(data.state))
@@ -2140,18 +2348,23 @@
     check(job);
     return state;
   }
-  function roomKind(raw, direct, own) {
+  function roomKind(raw: RawRoom, direct: Map<string, string[]>, own: string) {
     const kind = stateOf(raw).find((event) => event.type === 'com.reddit.chat.type')?.content?.type;
     return (
       kind || (direct.has(raw.room_id) || participantIds(raw, direct, own).length === 1 ? 'direct' : 'group')
     );
   }
-  function directoryRecords(rooms, direct, people, ctx) {
+  function directoryRecords(
+    rooms: Map<string, RawRoom>,
+    direct: Map<string, string[]>,
+    people: Map<string, ProfileEntry>,
+    ctx: BridgeContext
+  ): ConversationRecord[] {
     const own = ctx.client.getUserId();
     return [...rooms.values()]
       .map((raw) => {
         const state = stateOf(raw),
-          value = (type) => state.find((event) => event.type === type)?.content;
+          value = (type: string) => state.find((event) => event.type === type)?.content;
         const participants = participantIds(raw, direct, own),
           type = roomKind(raw, direct, own);
         const directRoom = ['direct', 'reddit_titled_direct'].includes(type);
@@ -2218,8 +2431,8 @@
       })
       .sort((a, b) => b.timestamp - a.timestamp);
   }
-  function latestMessageTime(raw) {
-    const events = listOf(raw.chunk || raw.timeline);
+  function latestMessageTime(raw: RawRoom) {
+    const events = listOf(raw.chunk || raw.timeline) as MatrixRawEvent[];
     return Math.max(
       0,
       ...events
@@ -2227,8 +2440,8 @@
         .map((e) => e.origin_server_ts || 0)
     );
   }
-  const activityScans = new Map();
-  async function activity(ctx, job, request) {
+  const activityScans = new Map<string, ActivityScan>();
+  async function activity(ctx: BridgeContext, job: BridgeJob, request: BridgeRequest) {
     const own = ctx.client.getUserId();
     let scan = activityScans.get(own);
     if (!scan) {
@@ -2241,9 +2454,9 @@
       activityScans.set(own, scan);
     }
     while (!scan.finished) {
-      const options = { page_size: 200, include: { timeline: true } };
+      const options: Record<string, unknown> = { page_size: 200, include: { timeline: true } };
       if (scan.cursor) options.next_batch = scan.cursor;
-      const data = await retryRead(() => ctx.client.getRoomList(options), job);
+      const data = await retryRead(() => ctx.client.getRoomList!(options), job);
       check(job);
       if (!Array.isArray(data.rooms))
         throw problem('Reddit did not return conversation activity. Please retry.');
@@ -2281,17 +2494,17 @@
     for (const record of scan.records.values()) knownConversations.set(record.id, record);
     return [...scan.records.values()];
   }
-  async function conversations(ctx, job, request) {
+  async function conversations(ctx: BridgeContext, job: BridgeJob, request: BridgeRequest) {
     const own = ctx.client.getUserId(),
       delta = Array.isArray(request.knownIds),
-      rooms = new Map(),
-      direct = new Map();
+      rooms = new Map<string, RawRoom>(),
+      direct = new Map<string, string[]>();
     const directMap = ctx.client.getAccountData?.('m.direct')?.getContent() || {};
     for (const [user, ids] of Object.entries(directMap))
       if (Array.isArray(ids))
         for (const id of ids) {
           if (!direct.has(id)) direct.set(id, []);
-          direct.get(id).push(user);
+          direct.get(id)!.push(user);
         }
     for (const native of ctx.client.getRooms?.() || [])
       if (native.roomId && owned(ctx, native.roomId)) {
@@ -2301,7 +2514,7 @@
       }
     if (delta) {
       const changed = new Set(request.changedIds || []);
-      for (const id of request.knownIds) if (!changed.has(id)) rooms.delete(id);
+      for (const id of request.knownIds!) if (!changed.has(id)) rooms.delete(id);
       for (const id of changed)
         if (!rooms.has(id)) {
           const saved = knownConversations.get(id);
@@ -2323,7 +2536,7 @@
           );
         }
       for (const [id, people] of direct)
-        if (!request.knownIds.includes(id) && !rooms.has(id) && owned(ctx, id))
+        if (!request.knownIds!.includes(id) && !rooms.has(id) && owned(ctx, id))
           rooms.set(id, { room_id: id, state: [] });
     } else {
       job.stage = 'conversation directory';
@@ -2331,7 +2544,7 @@
       if (request.restart || !scan || Date.now() - scan.startedAt > 300000) {
         const cursor =
           !request.restart && typeof request.directoryCursor === 'string' ? request.directoryCursor : null;
-        const saved = cursor
+        const saved: [string, RawRoom][] = cursor
           ? [...knownConversations.values()].map((r) => [
               r.id,
               {
@@ -2356,9 +2569,9 @@
         directoryScans.set(own, scan);
       }
       while (!scan.finished) {
-        const options = { page_size: 200, include: { state: true, timeline: true } };
+        const options: Record<string, unknown> = { page_size: 200, include: { state: true, timeline: true } };
         if (scan.cursor) options.next_batch = scan.cursor;
-        const data = await retryRead(() => ctx.client.getRoomList(options), job);
+        const data = await retryRead(() => ctx.client.getRoomList!(options), job);
         check(job);
         if (!Array.isArray(data.rooms))
           throw problem('Reddit returned an unexpected room directory. Search is incomplete.');
@@ -2366,7 +2579,7 @@
           if (typeof raw?.room_id !== 'string')
             throw problem('Reddit returned an invalid conversation ID. Search is incomplete.');
           rememberMembers(stateOf(raw), ctx);
-          const metadata = { ...raw, timestamp: latestMessageTime(raw) };
+          const metadata: RawRoom = { ...raw, timestamp: latestMessageTime(raw) };
           delete metadata.chunk;
           delete metadata.timeline;
           scan.rooms.set(raw.room_id, metadata);
@@ -2375,8 +2588,8 @@
           rooms.set(raw.room_id, {
             ...existing,
             ...metadata,
-            timestamp: Math.max(existing?.timestamp || 0, metadata.timestamp),
-            state: mergeState(stateOf(existing || {}), stateOf(raw))
+            timestamp: Math.max(existing?.timestamp || 0, metadata.timestamp!),
+            state: mergeState(stateOf(existing || ({} as RawRoom)), stateOf(raw))
           });
           knownRoomStates.set(raw.room_id, metadata);
         }
@@ -2406,13 +2619,13 @@
           ...existing,
           ...raw,
           timestamp: Math.max(existing?.timestamp || 0, raw.timestamp || 0),
-          state: mergeState(stateOf(existing || {}), stateOf(raw))
+          state: mergeState(stateOf(existing || ({} as RawRoom)), stateOf(raw))
         });
         knownRoomStates.set(id, raw);
       }
       // Seed backfill freshness directly from a complete from-scratch directory scan so the first search avoids repeating /rooms.
       if (scan.finished && !request.directoryCursor) {
-        const roster = new Map();
+        const roster = new Map<string, FreshRoomMeta>();
         for (const [id, raw] of scan.rooms) {
           const saved = knownConversations.get(id);
           roster.set(id, {
@@ -2455,9 +2668,13 @@
       try {
         const data = await retryRead(
           () =>
-            ctx.client.http.authedRequest('GET', '/rooms/' + encodeURIComponent(raw.room_id) + '/members', {
-              not_membership: 'leave'
-            }),
+            ctx.client.http.authedRequest<{ chunk?: RawStateEvent[] }>(
+              'GET',
+              '/rooms/' + encodeURIComponent(raw.room_id) + '/members',
+              {
+                not_membership: 'leave'
+              }
+            ),
           job
         );
         if (!Array.isArray(data.chunk))
@@ -2465,7 +2682,11 @@
         raw.state = mergeState(stateOf(raw), data.chunk);
         rememberMembers(data.chunk, ctx);
       } catch (error) {
-        const status = Number(error.httpStatus || error.status || error.response?.status);
+        const status = Number(
+          (error as BridgeProblemError).httpStatus ||
+            (error as BridgeProblemError).status ||
+            (error as BridgeProblemError).response?.status
+        );
         if (status !== 403 && status !== 404) throw error;
         check(job);
         raw.participantAccessDenied = true;
@@ -2477,7 +2698,7 @@
     job.stage = 'profiles';
     const observedIds = new Set(
       (request.profileChangedIds || []).flatMap((id) =>
-        rooms.has(id) ? participantIds(rooms.get(id), direct, own) : []
+        rooms.has(id) ? participantIds(rooms.get(id)!, direct, own) : []
       )
     );
     const people = await profiles(ids, ctx, job, {
@@ -2508,7 +2729,11 @@
       try {
         raw.state = mergeState(stateOf(raw), await retainedRoomState(ctx, job, raw.room_id, missing));
       } catch (error) {
-        if (error.httpStatus !== 403 && error.httpStatus !== 404) throw error;
+        if (
+          (error as BridgeProblemError).httpStatus !== 403 &&
+          (error as BridgeProblemError).httpStatus !== 404
+        )
+          throw error;
       }
       for (const id of missing) {
         const retained = identityCache(ctx).get(id) || { name: '', aliases: [], time: 0 };
@@ -2523,7 +2748,7 @@
     for (const record of records) knownConversations.set(record.id, record);
     return records;
   }
-  function nativeEventLoaded(ctx, roomId, eventId) {
+  function nativeEventLoaded(ctx: BridgeContext, roomId: string, eventId: string) {
     const room = ctx.client.getRoom?.(roomId);
     // Persistent search/history caches cannot establish that Reddit can already
     // render this event. Only skip its loader for an event in the native model.
@@ -2535,7 +2760,7 @@
       return false;
     }
   }
-  async function prepareNavigation(ctx, job, roomId) {
+  async function prepareNavigation(ctx: BridgeContext, job: BridgeJob, roomId: string) {
     if (ctx.client.getRoom?.(roomId)) return;
     const record = knownConversations.get(roomId);
     const cached = knownRoomStates.get(roomId);
@@ -2548,7 +2773,7 @@
     if (!record?.participantIds?.[0] || !ctx.client.getRoomList || !ctx.client.storeInactiveRoom) return;
     const data = await retryRead(
       () =>
-        ctx.client.getRoomList({
+        ctx.client.getRoomList!({
           with_user: record.participantIds[0],
           type: 'direct',
           include: { state: true, timeline: true }
@@ -2562,14 +2787,20 @@
     publishCache(ctx, roomId, listOf(raw.chunk || raw.timeline), 'navigation');
     ctx.client.storeInactiveRoom(raw);
   }
-  function sequence(event) {
+  function sequence(event: { seq_id?: number | string }) {
     const end = String(event.seq_id ?? '')
       .split('.')
       .at(-1);
     const number = Number(end?.replace(/^[a-z]/i, ''));
     return end && Number.isSafeInteger(number) && number >= 0 ? number : null;
   }
-  function historyProgress(ctx, job, room, label, ids) {
+  function historyProgress(
+    ctx: BridgeContext,
+    job: BridgeJob,
+    room: HistoryRoomState,
+    label: string,
+    ids?: string[]
+  ) {
     job.loaded = room.events.size;
     rememberRenderedIdentities(ctx);
     emit(job.request, {
@@ -2582,7 +2813,7 @@
       }
     });
   }
-  function historyDateStart(dates) {
+  function historyDateStart(dates: DateRangeInput | undefined) {
     if (!dates?.from) return -Infinity;
     const value = dates.from;
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -2593,19 +2824,19 @@
       throw problem('Choose a valid start date.');
     return date.getTime();
   }
-  function historyDateEnd(dates) {
+  function historyDateEnd(dates: DateRangeInput | undefined) {
     if (!dates?.to) return Infinity;
     const date = new Date(historyDateStart({ from: dates.to }));
     date.setDate(date.getDate() + 1);
     return date.getTime();
   }
-  function scopeCoversDate(scope, start) {
+  function scopeCoversDate(scope: RCSHistoryScope, start: number) {
     return (
       scope.done ||
       (Number.isFinite(start) && scope.headVerified && scope.dateOrderSafe && scope.coveredStart < start)
     );
   }
-  function rangeCovered(room, start) {
+  function rangeCovered(room: HistoryRoomState, start: number) {
     return (
       scopeCoversDate(histories.scope(room, ''), start) &&
       [...room.roots.keys()].every(
@@ -2613,14 +2844,20 @@
       )
     );
   }
-  async function readTimeline(ctx, job, room, parent, refresh = false) {
+  async function readTimeline(
+    ctx: BridgeContext,
+    job: BridgeJob,
+    room: HistoryRoomState,
+    parent: string,
+    refresh = false
+  ) {
     const scope = histories.scope(room, parent);
     if (scope.done && !refresh) return;
     if (!refresh && scopeCoversDate(scope, job.dateStart?.() ?? -Infinity)) return;
     const persistedSpans = (room.persistedCoverage?.spans?.[parent] || [])
       .slice()
       .sort((a, b) => a.hi - b.hi);
-    let topSpan = !scope.headVerified && persistedSpans.length ? persistedSpans.at(-1) : null;
+    let topSpan = !scope.headVerified && persistedSpans.length ? persistedSpans.at(-1)! : null;
     if (topSpan) room.resumedFromStore = true;
     const wasDone = scope.done,
       refreshing = scope.headVerified && refresh,
@@ -2630,12 +2867,12 @@
     let cursor = refreshing ? null : scope.cursor;
     while (true) {
       check(job);
-      const params = { dir: 'b', before: 100, include: 'timeline,state' };
+      const params: Record<string, unknown> = { dir: 'b', before: 100, include: 'timeline,state' };
       if (parent) params.parent = parent;
       if (cursor !== null) params.seq = String(cursor);
       const data = await retryRead(
         () =>
-          ctx.client.http.authedRequest(
+          ctx.client.http.authedRequest<{ state?: RawStateEvent[]; events?: MatrixRawEvent[] }>(
             'GET',
             '/rooms/' + encodeURIComponent(room.roomId) + '/events',
             params
@@ -2646,9 +2883,9 @@
       rememberMembers(listOf(data.state), ctx);
       if (!Array.isArray(data.events))
         throw problem('Reddit returned an unexpected message history. Search is incomplete.');
-      rememberMembers(data.events, ctx);
+      rememberMembers(data.events as RawStateEvent[], ctx);
       let overlap = false;
-      const changed = new Set();
+      const changed = new Set<string>();
       const legacyLatestId = room.persistedCoverage?.legacyComplete ? room.persistedCoverage.latest?.e : '';
       let overlapLegacy = false;
       for (const event of data.events)
@@ -2658,7 +2895,7 @@
           for (const id of histories.accept(room, event)) changed.add(id);
           scope.verifiedIds.add(event.event_id);
         }
-      const values = data.events.map(sequence).filter((value) => value !== null);
+      const values = data.events.map(sequence).filter((value): value is number => value !== null);
       if (data.events.length && !values.length)
         throw problem('Reddit did not provide a history cursor. Search is incomplete.');
       const oldest = values.length ? Math.min(...values) : 0;
@@ -2666,27 +2903,27 @@
       const reqHi = cursor !== null ? cursor : newest;
       const dated = data.events
         .filter((event) => ['m.room.message', 'm.sticker'].includes(event.type))
-        .sort((a, b) => sequence(a) - sequence(b));
+        .sort((a, b) => sequence(a)! - sequence(b)!);
       let tLo = 0,
         tHi = 0;
       if (dated.length) {
         tLo = dated[0].origin_server_ts || 0;
-        tHi = dated.at(-1).origin_server_ts || 0;
+        tHi = dated.at(-1)!.origin_server_ts || 0;
         const chronological = dated.every(
           (event, i) =>
             Number.isFinite(event.origin_server_ts) &&
-            event.origin_server_ts > 0 &&
-            (!i || event.origin_server_ts >= dated[i - 1].origin_server_ts)
+            event.origin_server_ts! > 0 &&
+            (!i || event.origin_server_ts! >= dated[i - 1].origin_server_ts!)
         );
         if (
           !chronological ||
           (scope.headVerified &&
             !refreshing &&
             chronological &&
-            dated.at(-1).origin_server_ts > scope.coveredStart)
+            dated.at(-1)!.origin_server_ts! > scope.coveredStart)
         )
           scope.dateOrderSafe = false;
-        if (chronological) scope.coveredStart = Math.min(scope.coveredStart, dated[0].origin_server_ts);
+        if (chronological) scope.coveredStart = Math.min(scope.coveredStart, dated[0].origin_server_ts!);
       }
       if (scope.cursor === null || refreshing) scope.headVerified = true;
       const touchesPersisted = Boolean(topSpan && (!data.events.length || oldest <= topSpan.hi + 1));
@@ -2696,11 +2933,11 @@
         oldest === 0 ||
         hasCreate ||
         (overlap && wasDone) ||
-        Boolean(touchesPersisted && topSpan.bottom) ||
+        Boolean(touchesPersisted && topSpan!.bottom) ||
         Boolean(!parent && overlapLegacy);
-      const spanMeta = {
+      const spanMeta: SpanMeta = {
         p: parent,
-        lo: touchesPersisted ? Math.min(oldest, topSpan.lo) : oldest,
+        lo: touchesPersisted ? Math.min(oldest, topSpan!.lo) : oldest,
         hi: Math.max(reqHi, newest),
         tLo,
         tHi,
@@ -2722,8 +2959,8 @@
         if (!parent || (room.roots.get(parent)?.count || 0) <= rootCount) room.dirtyThreads.delete(parent);
       } else if (touchesPersisted) {
         // Head gap closed: jump straight below the persisted span without refetching its messages.
-        const jumped = topSpan.lo - 1;
-        if (topSpan.tLo > 0) scope.coveredStart = Math.min(scope.coveredStart, topSpan.tLo);
+        const jumped = topSpan!.lo - 1;
+        if (topSpan!.tLo > 0) scope.coveredStart = Math.min(scope.coveredStart, topSpan!.tLo);
         topSpan = null;
         if (jumped < 0) {
           histories.finishScope(room, parent);
@@ -2752,27 +2989,27 @@
   // People previews (docs/chat-history-search-spec.md, People Previews): a chat on screen with no saved message yet gets
   // its newest events read once through Reddit's own client (the newest 20, and 20 more only if none was a message),
   // saved like a directory page. Nothing else is read; Reddit's own timelines are not touched.
-  const previewMessage = (event) =>
+  const previewMessage = (event: MatrixRawEvent) =>
     ['m.room.message', 'm.sticker'].includes(event?.type) &&
     event.content?.['m.relates_to']?.rel_type !== 'm.replace' &&
     !event.unsigned?.redacted_because &&
     Object.keys(event.content || {}).length > 0;
-  async function latest(ctx, job, request) {
+  async function latest(ctx: BridgeContext, job: BridgeJob, request: BridgeRequest) {
     job.stage = 'latest messages';
     const roomIds = [...new Set(request.roomIds)].slice(0, 20),
-      rooms = {};
+      rooms: Record<string, string> = {};
     for (const roomId of roomIds) {
       check(job);
-      let cursor = null,
+      let cursor: number | null = null,
         found = false,
         read = 0;
       try {
         for (let page = 0; page < 2 && !found; page++) {
-          const params = { dir: 'b', before: 20, include: 'timeline' };
+          const params: Record<string, unknown> = { dir: 'b', before: 20, include: 'timeline' };
           if (cursor !== null) params.seq = String(cursor);
           const data = await retryRead(
             () =>
-              ctx.client.http.authedRequest(
+              ctx.client.http.authedRequest<{ events?: MatrixRawEvent[] }>(
                 'GET',
                 '/rooms/' + encodeURIComponent(roomId) + '/events',
                 params
@@ -2781,11 +3018,11 @@
           );
           check(job);
           const events = Array.isArray(data?.events) ? data.events : [];
-          rememberMembers(events, ctx);
+          rememberMembers(events as RawStateEvent[], ctx);
           read += events.length;
           if (events.length) publishCache(ctx, roomId, events, 'directory');
           found = events.some(previewMessage);
-          const seqs = events.map(sequence).filter((value) => value !== null);
+          const seqs = events.map(sequence).filter((value): value is number => value !== null);
           if (!events.length || !seqs.length) break;
           const next = Math.min(...seqs) - 1;
           if (next < 0 || next === cursor) break;
@@ -2794,26 +3031,29 @@
         rooms[roomId] = found ? 'found' : read ? 'none' : 'empty';
       } catch (error) {
         if (job.cancelled) throw error;
-        rooms[roomId] = error.httpStatus === 403 || error.httpStatus === 404 ? 'inaccessible' : 'failed';
+        rooms[roomId] =
+          (error as BridgeProblemError).httpStatus === 403 || (error as BridgeProblemError).httpStatus === 404
+            ? 'inaccessible'
+            : 'failed';
       }
     }
-    if (cacheConsumerReady) await flushNativeCache(job, () => check(job));
+    if (cacheConsumerReady) await flushNativeCache(job as { owner: string }, () => check(job));
     return { rooms };
   }
-  async function history(ctx, job, roomId, request) {
+  async function history(ctx: BridgeContext, job: BridgeJob, roomId: string, request: BridgeRequest) {
     job.stage = 'message history';
     rememberRenderedIdentities(ctx);
-    const room = histories.get(job.owner, roomId);
+    const room = histories.get(job.owner!, roomId) as HistoryRoomState;
     job.requestedDates = job.requestedDates || request.dates || {};
     historyDateStart(job.requestedDates);
     historyDateEnd(job.requestedDates);
     if (!room.hydratedFromStore && cacheConsumerReady) {
-      const covRes = await storeControl('coverage', job.owner, { roomIds: [roomId] }, job).catch(() => null);
+      const covRes = await storeControl('coverage', job.owner!, { roomIds: [roomId] }, job).catch(() => null);
       room.hydratedFromStore = true;
       const savedCov = covRes?.rooms?.[roomId] || null;
       if (savedCov) {
         room.persistedCoverage = savedCov;
-        for (const [p, info] of Object.entries(savedCov.threads || {})) {
+        for (const [p, info] of Object.entries(savedCov.threads || {}) as [string, PersistedThreadInfo][]) {
           if (!room.roots.has(p)) histories.rememberThread(room, p, info.root, info.count);
           const tspans = savedCov.spans?.[p] || [];
           const ttop = tspans.length ? tspans[tspans.length - 1] : null;
@@ -2827,13 +3067,13 @@
       native?.getLiveTimeline?.()?.getEvents?.() || native?.getUnfilteredTimelineSet?.()?.getEvents?.() || [];
     const cached = [
       ...live,
-      ...(native?.getThreads?.() || []).flatMap((thread) =>
-        [thread.rootEvent, ...(thread.events || [])].filter(Boolean)
+      ...(native?.getThreads?.() || []).flatMap(
+        (thread) => [thread.rootEvent, ...(thread.events || [])].filter(Boolean) as MatrixEventLike[]
       )
     ];
     publishCache(ctx, roomId, cached, 'native-memory');
     for (const value of cached) {
-      const raw = value.event || value;
+      const raw = (value as MatrixEventWrapper).event || (value as MatrixRawEvent);
       if (!room.events.has(raw.event_id)) histories.accept(room, raw);
     }
     if (room.events.size) historyProgress(ctx, job, room, 'Searching cached messages…');
@@ -2845,8 +3085,8 @@
         redacted: [...room.removed],
         ...(room.resumedFromStore ? { resumedFromStore: true } : {})
       };
-      publishCache(ctx, roomId, [], 'history-verified', job.historyMeta);
-      if (cacheConsumerReady) await flushNativeCache(job, () => check(job));
+      publishCache(ctx, roomId, [], 'history-verified', job.historyMeta as unknown as CacheCoverage);
+      if (cacheConsumerReady) await flushNativeCache(job as { owner: string }, () => check(job));
       return projectHistory(room, ctx);
     }
     let load = room.loading;
@@ -2856,23 +3096,23 @@
     }
     load.jobs.add(job);
     if (!load.promise) {
-      const shared = {
+      const shared: BridgeJob = {
         binding: job.binding,
         owner: job.owner,
         priority: 'interactive',
         loaded: room.events.size,
         dateStart: () =>
           Math.min(
-            ...[...load.jobs]
+            ...[...load!.jobs]
               .filter((job) => !job.cancelled)
               .map((job) => historyDateStart(job.requestedDates))
           ),
         get cancelled() {
-          return ![...load.jobs].some((job) => !job.cancelled);
+          return ![...load!.jobs].some((job) => !job.cancelled);
         },
         request: {
           broadcast: (fields) => {
-            for (const subscriber of load.jobs) if (!subscriber.cancelled) emit(subscriber.request, fields);
+            for (const subscriber of load!.jobs) if (!subscriber.cancelled) emit(subscriber.request, fields);
           }
         }
       };
@@ -2894,11 +3134,11 @@
                   ['m.room.message', 'm.sticker'].includes(event.type) &&
                   event.content?.['m.relates_to']?.rel_type !== 'm.replace' &&
                   !room.removed.has(event.event_id) &&
-                  [...load.jobs].some(
+                  [...load!.jobs].some(
                     (job) =>
                       !job.cancelled &&
-                      event.origin_server_ts >= historyDateStart(job.requestedDates) &&
-                      event.origin_server_ts < historyDateEnd(job.requestedDates)
+                      event.origin_server_ts! >= historyDateStart(job.requestedDates) &&
+                      event.origin_server_ts! < historyDateEnd(job.requestedDates)
                   )
               )
               .map((event) => event.sender),
@@ -2909,7 +3149,7 @@
           check(shared);
           // A subscriber can widen dates or join during optional enrichment.
           // Continue the saved cursors before reporting its range as searched.
-        } while (!rangeCovered(room, shared.dateStart()));
+        } while (!rangeCovered(room, shared.dateStart!()));
         check(shared);
         histories.readiness(room);
         historyProgress(
@@ -2918,7 +3158,7 @@
           room,
           room.complete
             ? 'Available history indexed'
-            : rangeCovered(room, shared.dateStart())
+            : rangeCovered(room, shared.dateStart!())
               ? 'Selected dates searched'
               : 'More replies are available'
         );
@@ -2938,21 +3178,21 @@
         redacted: [...room.removed],
         ...(room.resumedFromStore ? { resumedFromStore: true } : {})
       };
-      publishCache(ctx, roomId, [], 'history-verified', job.historyMeta);
-      if (cacheConsumerReady) await flushNativeCache(job, () => check(job));
+      publishCache(ctx, roomId, [], 'history-verified', job.historyMeta as unknown as CacheCoverage);
+      if (cacheConsumerReady) await flushNativeCache(job as { owner: string }, () => check(job));
       return records;
     } finally {
       load.jobs.delete(job);
     }
   }
   // Watermark max-heap & search-driven global history backfill (PLAN.md 3.5).
-  const backfillFreshnessAt = new Map(); // owner -> {at, rooms: Map<roomId, {lastSeq, membership, timestamp}>}
-  const backfillReleasing = new Map(); // owner -> Promise (serializes rapid Stop -> Continue lease release on same tab)
-  function releaseBackfillLease(job) {
+  const backfillFreshnessAt = new Map<string, { at: number; rooms: Map<string, FreshRoomMeta> }>(); // owner -> {at, rooms: Map<roomId, {lastSeq, membership, timestamp}>}
+  const backfillReleasing = new Map<string, Promise<unknown>>(); // owner -> Promise (serializes rapid Stop -> Continue lease release on same tab)
+  function releaseBackfillLease(job: BridgeJob | null | undefined) {
     const token = job?.leaseToken;
     if (!token) return Promise.resolve();
     job.leaseToken = '';
-    const owner = job.owner;
+    const owner = job.owner!;
     const p = storeControl('backfill-lease', owner, { op: 'release', token })
       .catch(() => {})
       .finally(() => {
@@ -2961,8 +3201,10 @@
     backfillReleasing.set(owner, p);
     return p;
   }
-  class MaxHeap {
-    constructor(keyFn) {
+  class MaxHeap<T> {
+    declare items: T[];
+    declare key: (item: T) => number;
+    constructor(keyFn: (item: T) => number) {
       this.items = [];
       this.key = keyFn;
     }
@@ -2972,7 +3214,7 @@
     peek() {
       return this.items[0];
     }
-    push(item) {
+    push(item: T) {
       const a = this.items;
       a.push(item);
       let i = a.length - 1;
@@ -2987,7 +3229,7 @@
       const a = this.items;
       if (!a.length) return;
       const top = a[0],
-        last = a.pop();
+        last = a.pop()!;
       if (a.length) {
         a[0] = last;
         let i = 0;
@@ -3006,9 +3248,9 @@
       return top;
     }
   }
-  function mergeLocalSpan(spans, incoming) {
-    const overlapping = [],
-      kept = [];
+  function mergeLocalSpan(spans: SpanMeta[], incoming: SpanMeta) {
+    const overlapping: SpanMeta[] = [],
+      kept: SpanMeta[] = [];
     for (const sp of spans) {
       if (sp.lo <= incoming.hi + 1 && incoming.lo <= sp.hi + 1) overlapping.push(sp);
       else kept.push(sp);
@@ -3029,16 +3271,16 @@
       (a, b) => a.hi - b.hi
     );
   }
-  function seqNumOf(value) {
+  function seqNumOf(value: unknown) {
     if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null;
     if (typeof value !== 'string' || !value) return null;
     const end = value.split('.').at(-1),
       num = Number(end?.replace(/^[a-z]/i, ''));
     return end && Number.isSafeInteger(num) && num >= 0 ? num : null;
   }
-  async function backfill(ctx, job, request) {
+  async function backfill(ctx: BridgeContext, job: BridgeJob, request: BridgeRequest) {
     job.stage = 'older chat messages';
-    const owner = job.owner;
+    const owner = job.owner!;
     // Runtime contract gate (M9): disable backfill cleanly if native client shape changed.
     if (
       typeof ctx.client?.http?.authedRequest !== 'function' ||
@@ -3079,11 +3321,11 @@
       eventsSinceFlush = 0,
       bytesSinceFlush = 0;
     const startedAt = Date.now();
-    const cleanCriteria = (c) => {
+    const cleanCriteria = (c: Partial<QueryCriteria> | null | undefined): QueryCriteria | null => {
       if (!c || typeof c !== 'object') return null;
       return {
         query: typeof c.query === 'string' ? c.query.slice(0, 1000) : '',
-        from: ['all', 'me', 'them'].includes(c.from) ? c.from : 'all',
+        from: ['all', 'me', 'them'].includes(c.from!) ? c.from! : 'all',
         wholeWord: Boolean(c.wholeWord),
         dates: {
           from: typeof c.dates?.from === 'string' ? c.dates.from : '',
@@ -3094,26 +3336,30 @@
           : {})
       };
     };
-    const normalizePlan = (p) => ({
+    const normalizePlan = (
+      p: (Partial<BackfillPlan> & { queryCriteria?: Partial<QueryCriteria> | null }) | undefined
+    ): BackfillPlan => ({
       roomIds: Array.isArray(p?.roomIds)
         ? p.roomIds.filter((id) => typeof id === 'string' && id && id.length <= 1000)
         : null,
       excludeRoomIds: Array.isArray(p?.excludeRoomIds)
         ? p.excludeRoomIds.filter((id) => typeof id === 'string' && id && id.length <= 1000)
         : null,
-      start: Number.isFinite(p?.start) ? p.start : -Infinity,
-      end: Number.isFinite(p?.end) ? p.end : Infinity,
+      start: Number.isFinite(p?.start) ? p!.start! : -Infinity,
+      end: Number.isFinite(p?.end) ? p!.end! : Infinity,
       maxRequests:
-        Number.isInteger(p?.maxRequests) && p.maxRequests > 0 && p.maxRequests <= 5000 ? p.maxRequests : 300,
-      maxMs: Number.isFinite(p?.maxMs) && p.maxMs > 0 ? Math.min(p.maxMs, 1800000) : 180000,
+        Number.isInteger(p?.maxRequests) && p!.maxRequests! > 0 && p!.maxRequests! <= 5000
+          ? p!.maxRequests!
+          : 300,
+      maxMs: Number.isFinite(p?.maxMs) && p!.maxMs! > 0 ? Math.min(p!.maxMs!, 1800000) : 180000,
       refreshHeads: Boolean(p?.refreshHeads),
       targetMatches:
-        Number.isInteger(p?.targetMatches) && p.targetMatches > 0 && p.targetMatches <= 100000
-          ? p.targetMatches
+        Number.isInteger(p?.targetMatches) && p!.targetMatches! > 0 && p!.targetMatches! <= 100000
+          ? p!.targetMatches!
           : 0,
       queryCriteria: cleanCriteria(p?.queryCriteria)
     });
-    const initialPlan = normalizePlan(request.plan || request);
+    const initialPlan = normalizePlan(request.plan || (request as unknown as Partial<BackfillPlan>));
     job.plan =
       job.retargeted && job.plan
         ? {
@@ -3133,14 +3379,14 @@
       const staleFresh = !fresh || job.plan.refreshHeads || Date.now() - fresh.at > 600000;
       let headsChecked = Boolean(fresh);
       if (staleFresh) {
-        const roomRoster = new Map();
-        let cursor = null;
-        const seen = new Set();
+        const roomRoster = new Map<string, FreshRoomMeta>();
+        let cursor: string | null = null;
+        const seen = new Set<string>();
         while (true) {
           check(job);
-          const opts = { page_size: 200, include: { timeline: true } };
+          const opts: Record<string, unknown> = { page_size: 200, include: { timeline: true } };
           if (cursor) opts.next_batch = cursor;
-          const data = await retryRead(() => ctx.client.getRoomList(opts), job);
+          const data = await retryRead(() => ctx.client.getRoomList!(opts), job);
           check(job);
           if (!Array.isArray(data?.rooms)) break;
           for (const raw of data.rooms) {
@@ -3165,7 +3411,7 @@
         fresh = { at: Date.now(), rooms: roomRoster };
         backfillFreshnessAt.set(owner, fresh);
         headsChecked = true;
-        const headUpdates = [];
+        const headUpdates: { roomId: string; lastSeq: string }[] = [];
         for (const r of roomRoster.values())
           if (r.lastSeq) headUpdates.push({ roomId: r.roomId, lastSeq: r.lastSeq });
         if (headUpdates.length)
@@ -3173,7 +3419,7 @@
       }
 
       // Also include any knownConversations not yet in fresh (e.g. cached before reload).
-      const allRooms = new Map(fresh.rooms);
+      const allRooms = new Map(fresh!.rooms);
       for (const [id, rec] of knownConversations)
         if (!allRooms.has(id))
           allRooms.set(id, {
@@ -3188,18 +3434,18 @@
       const savedRooms = covRes?.rooms || {};
 
       // Build mutable per-room backfill state (holds NO raw events — only spans, threads, cursors & timestamps).
-      const roomStates = new Map();
+      const roomStates = new Map<string, BackfillRoomState>();
       for (const [roomId, meta] of allRooms) {
         if (meta.membership === 'leave' || meta.membership === 'ban') continue;
-        const cov = savedRooms[roomId] || {};
-        const spansByScope = new Map();
+        const cov: PersistedRoomCoverage = savedRooms[roomId] || {};
+        const spansByScope = new Map<string, SpanMeta[]>();
         for (const [p, list] of Object.entries(cov.spans || {}))
           spansByScope.set(
             p,
             list.slice().sort((a, b) => a.hi - b.hi)
           );
         const headSeq = Math.max(seqNumOf(meta.lastSeq) ?? -1, cov.headSeen?.s ?? -1);
-        const threads = new Map();
+        const threads = new Map<string, BackfillThreadState>();
         for (const [p, info] of Object.entries(cov.threads || {}))
           threads.set(p, {
             root: info.root,
@@ -3225,19 +3471,19 @@
         });
       }
 
-      const computeMainProgress = (st, start) => {
+      const computeMainProgress = (st: BackfillRoomState, start: number): BackfillProgressInfo => {
         if (st.inaccessible) return { done: true, frontier: 0 };
         const mainSpans = st.spans.get('') || [];
         const top = mainSpans.length ? mainSpans[mainSpans.length - 1] : null;
         const needsHead = Boolean(!top || (st.headSeq !== null && top.hi < st.headSeq));
         const mainBelowStart = Boolean(
-          !st.dateOrderUnsafe && !needsHead && Number.isFinite(start) && top.tLo > 0 && top.tLo < start
+          !st.dateOrderUnsafe && !needsHead && Number.isFinite(start) && top!.tLo > 0 && top!.tLo < start
         );
         const roomBeforeStart = Boolean(
           !st.dateOrderUnsafe && Number.isFinite(start) && !top && st.timestamp > 0 && st.timestamp < start
         );
         const done = Boolean(
-          (!needsHead && (top.bottom || top.lo === 0)) || mainBelowStart || roomBeforeStart
+          (!needsHead && (top!.bottom || top!.lo === 0)) || mainBelowStart || roomBeforeStart
         );
         if (done) return { done: true, frontier: 0 };
         // Empty or undated rooms (timestamp === 0 after timeline-enabled /rooms scan) go to the bottom of the heap (1),
@@ -3247,19 +3493,24 @@
           : !needsHead && top && top.tLo > 0
             ? top.tLo
             : st.timestamp || 1;
-        const cursor = needsHead ? st.headCursor : top.lo - 1;
+        const cursor = needsHead ? st.headCursor : top!.lo - 1;
         return { done: false, frontier, needsHead, cursor, top };
       };
 
-      const computeThreadProgress = (st, p, info, start) => {
+      const computeThreadProgress = (
+        st: BackfillRoomState,
+        p: string,
+        info: Partial<BackfillThreadState>,
+        start: number
+      ): BackfillProgressInfo => {
         if (st.inaccessible) return { done: true, frontier: 0 };
-        if (!st.dateOrderUnsafe && Number.isFinite(start) && info.latestTs > 0 && info.latestTs < start)
+        if (!st.dateOrderUnsafe && Number.isFinite(start) && info.latestTs! > 0 && info.latestTs! < start)
           return { done: true, frontier: 0 };
         const tspans = st.spans.get(p) || [];
         const ttop = tspans.length ? tspans[tspans.length - 1] : null;
         const tNeedsHead = !ttop || info.dirty;
         const tBelowStart = Boolean(
-          !st.dateOrderUnsafe && !tNeedsHead && Number.isFinite(start) && ttop.tLo > 0 && ttop.tLo < start
+          !st.dateOrderUnsafe && !tNeedsHead && Number.isFinite(start) && ttop!.tLo > 0 && ttop!.tLo < start
         );
         const done = Boolean((ttop && (ttop.bottom || ttop.lo === 0) && !info.dirty) || tBelowStart);
         if (done) return { done: true, frontier: 0 };
@@ -3272,25 +3523,32 @@
           done: false,
           frontier,
           needsHead: tNeedsHead,
-          cursor: tNeedsHead ? null : ttop.lo - 1,
+          cursor: tNeedsHead ? null : ttop!.lo - 1,
           top: ttop
         };
       };
 
-      const buildPlanState = () => {
-        const plan = job.plan;
+      interface PlanState {
+        heap: MaxHeap<BackfillHeapItem>;
+        totalRooms: number;
+        searchedRooms: number;
+        inaccessibleCount: number;
+        unreadableCount: number;
+      }
+      const buildPlanState = (): PlanState => {
+        const plan = job.plan!;
         const excluded = plan.excludeRoomIds?.length ? new Set(plan.excludeRoomIds) : null;
         const baseIds = plan.roomIds
           ? plan.roomIds.filter((id) => roomStates.has(id))
           : [...roomStates.keys()];
         const scopeIds = excluded ? baseIds.filter((id) => !excluded.has(id)) : baseIds;
-        const heap = new MaxHeap((entry) => entry.frontier);
+        const heap = new MaxHeap<BackfillHeapItem>((entry) => entry.frontier);
         let totalRooms = scopeIds.length,
           searchedRooms = 0,
           inaccessibleCount = 0,
           unreadableCount = 0;
         for (const id of scopeIds) {
-          const st = roomStates.get(id);
+          const st = roomStates.get(id)!;
           st.activeScopes = 0;
           st.queuedScopes = new Set();
           if (st.inaccessible) {
@@ -3319,22 +3577,22 @@
 
       const SKEW_MS = 60000;
       const checkCertifiedTarget = async () => {
-        const target = job.plan.targetMatches;
-        if (!(target > 0) || !job.plan.queryCriteria || !state.heap.size) return null;
+        const target = job.plan!.targetMatches;
+        if (!(target > 0) || !job.plan!.queryCriteria || !state.heap.size) return null;
         const watermark = state.heap.peek()?.frontier || 0;
         if (!(watermark > 0)) return null;
         if (eventsSinceFlush > 0 && cacheConsumerReady) {
-          await flushNativeCache(job, () => check(job));
+          await flushNativeCache(job as { owner: string }, () => check(job));
           eventsSinceFlush = 0;
           bytesSinceFlush = 0;
         }
         const res = await storeControl(
           'search-count',
           owner,
-          { ...job.plan.queryCriteria, minTimeExclusive: watermark + SKEW_MS, stopAt: target },
+          { ...job.plan!.queryCriteria, minTimeExclusive: watermark + SKEW_MS, stopAt: target },
           job
         ).catch(() => null);
-        if (res && res.certified >= target) {
+        if (res && res.certified! >= target) {
           return {
             state: 'paused',
             reason: 'target',
@@ -3351,7 +3609,7 @@
       };
 
       let state = buildPlanState();
-      const emitStatus = (status, extra = {}) => {
+      const emitStatus = (status: string, extra: Record<string, unknown> = {}) => {
         const watermark = state.heap.peek()?.frontier || 0;
         emit(job.request, {
           progress: {
@@ -3390,7 +3648,7 @@
         }
         if (requestsUsed >= job.plan.maxRequests || Date.now() - startedAt >= job.plan.maxMs) {
           if (eventsSinceFlush > 0 && cacheConsumerReady) {
-            await flushNativeCache(job, () => check(job));
+            await flushNativeCache(job as { owner: string }, () => check(job));
             eventsSinceFlush = 0;
             bytesSinceFlush = 0;
           }
@@ -3407,7 +3665,7 @@
           };
         }
 
-        const item = state.heap.pop();
+        const item = state.heap.pop()!;
         const { st, parent } = item;
         st.queuedScopes.delete(parent);
         st.activeScopes = Math.max(0, st.activeScopes - 1);
@@ -3420,16 +3678,16 @@
           continue;
         }
 
-        const params = { dir: 'b', before: 100, include: 'timeline' };
+        const params: Record<string, unknown> = { dir: 'b', before: 100, include: 'timeline' };
         if (parent) params.parent = parent;
-        if (prog.cursor !== null && prog.cursor >= 0) params.seq = String(prog.cursor);
+        if (prog.cursor !== null && prog.cursor! >= 0) params.seq = String(prog.cursor);
 
-        let data;
+        let data: { events?: MatrixRawEvent[] };
         try {
           requestsUsed++;
           data = await retryRead(
             () =>
-              ctx.client.http.authedRequest(
+              ctx.client.http.authedRequest<{ events?: MatrixRawEvent[] }>(
                 'GET',
                 '/rooms/' + encodeURIComponent(st.roomId) + '/events',
                 params
@@ -3437,7 +3695,11 @@
             job
           );
         } catch (error) {
-          const httpStatus = Number(error?.httpStatus || error?.status || error?.response?.status);
+          const httpStatus = Number(
+            (error as BridgeProblemError)?.httpStatus ||
+              (error as BridgeProblemError)?.status ||
+              (error as BridgeProblemError)?.response?.status
+          );
           if (httpStatus === 403 || httpStatus === 404) {
             if (!st.inaccessible) {
               st.inaccessible = true;
@@ -3452,15 +3714,15 @@
             emitStatus('running');
             continue;
           }
-          if (error?.name === 'AbortError') throw error;
+          if ((error as Error)?.name === 'AbortError') throw error;
           // Repeated 5xx or connection failure: pause cleanly preserving persisted spans.
           if (eventsSinceFlush > 0 && cacheConsumerReady)
-            await flushNativeCache(job, () => check(job)).catch(() => {});
+            await flushNativeCache(job as { owner: string }, () => check(job)).catch(() => {});
           const watermark = Math.max(item.frontier || 0, state.heap.peek()?.frontier || 0);
           return {
             state: 'paused',
             reason: 'error',
-            error: error.rcsMessage || error.message,
+            error: (error as BridgeProblemError).rcsMessage || (error as Error).message,
             watermark,
             searchedRooms: state.searchedRooms,
             totalRooms: state.totalRooms,
@@ -3472,12 +3734,12 @@
 
         check(job);
         const events = Array.isArray(data?.events) ? data.events : [];
-        rememberMembers(events, ctx);
-        const values = events.map(sequence).filter((v) => v !== null);
+        rememberMembers(events as RawStateEvent[], ctx);
+        const values = events.map(sequence).filter((v): v is number => v !== null);
         // Check for unknown event types & newly discovered/updated threads.
         const hadUnknown = st.unknownCount > 0;
         let pageUnknown = 0;
-        const touchedThreads = [];
+        const touchedThreads: string[] = [];
         for (const ev of events) {
           if (
             ev?.event_id &&
@@ -3523,21 +3785,21 @@
           }
           const tMeta = ev?.unsigned?.['m.relations']?.['m.thread'];
           const tCount = tMeta?.count;
-          if (tCount > 0 && ev.seq_id !== undefined) {
+          if (tCount! > 0 && ev.seq_id !== undefined) {
             const tp = String(ev.seq_id);
             const prevT = st.threads.get(tp);
             const latestTs = Math.max(
               Number.isFinite(tMeta?.latest_event?.origin_server_ts)
-                ? tMeta.latest_event.origin_server_ts
+                ? tMeta!.latest_event!.origin_server_ts!
                 : 0,
               prevT?.latestTs || 0
             );
             const rootTs =
-              (Number.isFinite(ev.origin_server_ts) ? ev.origin_server_ts : 0) || prevT?.rootTs || 0;
+              (Number.isFinite(ev.origin_server_ts) ? ev.origin_server_ts! : 0) || prevT?.rootTs || 0;
             if (!prevT || prevT.count !== tCount || latestTs > (prevT.latestTs || 0)) {
               st.threads.set(tp, {
                 root: ev.event_id,
-                count: tCount,
+                count: tCount!,
                 dirty: !prevT || prevT.count !== tCount ? true : Boolean(prevT.dirty),
                 latestTs,
                 rootTs
@@ -3548,10 +3810,10 @@
         }
         if (!hadUnknown && st.unknownCount > 0) state.unreadableCount++;
         const oldest = values.length ? Math.min(...values) : 0;
-        const newest = values.length ? Math.max(...values) : prog.cursor !== null ? prog.cursor : 0;
+        const newest = values.length ? Math.max(...values) : prog.cursor !== null ? prog.cursor! : 0;
         const reqHi =
           prog.cursor !== null
-            ? prog.cursor
+            ? prog.cursor!
             : !parent && prog.needsHead && st.headSeq !== null
               ? Math.max(newest, st.headSeq)
               : newest;
@@ -3559,21 +3821,21 @@
           (e) =>
             ['m.room.message', 'm.sticker'].includes(e.type) &&
             Number.isFinite(e.origin_server_ts) &&
-            e.origin_server_ts > 0
+            e.origin_server_ts! > 0
         );
         const datedEvs = (
           msgDated.length
             ? msgDated
-            : events.filter((e) => Number.isFinite(e.origin_server_ts) && e.origin_server_ts > 0)
+            : events.filter((e) => Number.isFinite(e.origin_server_ts) && e.origin_server_ts! > 0)
         )
           .slice()
           .sort((a, b) => (sequence(a) ?? 0) - (sequence(b) ?? 0));
-        const tLo = datedEvs.length ? Math.min(...datedEvs.map((e) => e.origin_server_ts)) : 0;
-        const tHi = datedEvs.length ? Math.max(...datedEvs.map((e) => e.origin_server_ts)) : 0;
+        const tLo = datedEvs.length ? Math.min(...datedEvs.map((e) => e.origin_server_ts!)) : 0;
+        const tHi = datedEvs.length ? Math.max(...datedEvs.map((e) => e.origin_server_ts!)) : 0;
         // Detect both intra-page and inter-page non-monotonic timestamps so we never stop early or over-certify an out-of-order room.
         if (!parent) {
           for (let i = 1; i < datedEvs.length; i++)
-            if (datedEvs[i].origin_server_ts + SKEW_MS < datedEvs[i - 1].origin_server_ts) {
+            if (datedEvs[i].origin_server_ts! + SKEW_MS < datedEvs[i - 1].origin_server_ts!) {
               st.dateOrderUnsafe = true;
               break;
             }
@@ -3589,12 +3851,12 @@
         const touchesTop = Boolean(prog.top && (!events.length || oldest <= prog.top.hi + 1));
         const hasCreate = !parent && events.some((e) => e?.type === 'm.room.create');
         const bottom = Boolean(
-          !events.length || oldest === 0 || hasCreate || (touchesTop && prog.top.bottom) || overlapLegacy
+          !events.length || oldest === 0 || hasCreate || (touchesTop && prog.top!.bottom) || overlapLegacy
         );
 
-        const spanMeta = {
+        const spanMeta: SpanMeta = {
           p: parent,
-          lo: overlapLegacy ? 0 : touchesTop ? Math.min(oldest, prog.top.lo) : oldest,
+          lo: overlapLegacy ? 0 : touchesTop ? Math.min(oldest, prog.top!.lo) : oldest,
           hi: Math.max(reqHi, newest),
           tLo,
           tHi,
@@ -3617,12 +3879,12 @@
           else st.headCursor = null;
           if (st.headSeq === null || newest > st.headSeq) st.headSeq = newest;
         } else if (st.threads.has(parent) && (prog.cursor === null || bottom)) {
-          st.threads.set(parent, { ...st.threads.get(parent), dirty: false });
+          st.threads.set(parent, { ...st.threads.get(parent)!, dirty: false });
         }
 
         // Backpressure: flush to worker every 200 events or 512 KB so page memory stays flat.
         if (cacheConsumerReady && (eventsSinceFlush >= 200 || bytesSinceFlush >= 512 * 1024)) {
-          await flushNativeCache(job, () => check(job));
+          await flushNativeCache(job as { owner: string }, () => check(job));
           eventsSinceFlush = 0;
           bytesSinceFlush = 0;
         }
@@ -3637,7 +3899,7 @@
           // Queue any newly discovered/dirty threads directly into the watermark heap.
           for (const tp of touchedThreads) {
             if (st.queuedScopes.has(tp)) continue;
-            const tProg = computeThreadProgress(st, tp, st.threads.get(tp), job.plan.start);
+            const tProg = computeThreadProgress(st, tp, st.threads.get(tp)!, job.plan.start);
             if (!tProg.done) {
               st.activeScopes++;
               st.queuedScopes.add(tp);
@@ -3665,7 +3927,8 @@
         emitStatus('running');
       }
 
-      if (eventsSinceFlush > 0 && cacheConsumerReady) await flushNativeCache(job, () => check(job));
+      if (eventsSinceFlush > 0 && cacheConsumerReady)
+        await flushNativeCache(job as { owner: string }, () => check(job));
       const partial = state.inaccessibleCount > 0 || state.unreadableCount > 0 || !headsChecked;
       const finalState = partial
         ? 'partial'
@@ -3682,12 +3945,12 @@
         requestsUsed
       };
     } finally {
-      clearInterval(leaseTimer);
+      clearInterval(leaseTimer!);
       await releaseBackfillLease(job);
     }
   }
   document.addEventListener('rcs-message-cache-reset', (event) => {
-    let value;
+    let value: { owner?: string };
     try {
       value = JSON.parse(event.detail);
     } catch {
@@ -3705,7 +3968,7 @@
       // Clear cancels pre-clear snapshot jobs. Existing tails form the baseline;
       // unchanged syncs must not immediately refill data the user just cleared.
       nativeCapture = {
-        ...watchBinding,
+        ...watchBinding!,
         pending: new Map(),
         snapshots: new Map(),
         task: null,
@@ -3717,17 +3980,23 @@
     if (!client) return;
     // A reconnect of the same native client must honor the clear too, without
     // keeping its event objects alive while its host is detached.
-    const rooms = new Map();
+    const rooms = new Map<string, WeakOrDirectEventRef[]>();
     for (const room of client.getRooms?.() || [])
       try {
-        const refs = nativeRoomEvents(room).map((event) => weakEventRef(nativeEventRef(event)));
+        const refs = nativeRoomEvents(room)!.map((event) => weakEventRef(nativeEventRef(event)));
         nativeCapture?.snapshots.set(room.roomId, refs);
         if (refs.length) rooms.set(room.roomId, refs);
       } catch {}
     clearBaselines.set(client, { owner, rooms });
   });
   document.addEventListener('rcs-message-cache-rejected', (event) => {
-    let value;
+    let value: {
+      owner?: string;
+      id?: string;
+      roomId?: string;
+      events?: { roomId?: string; id?: string; sender?: string }[];
+      identities?: string[];
+    };
     try {
       value = JSON.parse(event.detail);
     } catch {
@@ -3743,12 +4012,12 @@
     )
       return;
     const rooms = new Set(value.roomId ? [value.roomId] : []),
-      wanted = new Map();
+      wanted = new Map<string, Set<string>>();
     for (const item of value.events) {
       if (typeof item.roomId !== 'string' || typeof item.id !== 'string') continue;
       rooms.add(item.roomId);
       if (!wanted.has(item.roomId)) wanted.set(item.roomId, new Set());
-      wanted.get(item.roomId).add(item.id);
+      wanted.get(item.roomId)!.add(item.id);
       state.missing.add(item.roomId + '\n' + item.id);
       captureSignatures.delete(item.roomId + '\n' + item.id);
       if (item.sender) capturedIdentities.delete(item.sender);
@@ -3761,8 +4030,8 @@
     for (const id of rooms) {
       capturedCoverage.delete(id);
       const native = state.client.getRoom?.(id),
-        history = histories.get(state.owner, id, false);
-      const add = (key, source) => {
+        history = histories.get(state.owner, id, false) as HistoryRoomState | undefined;
+      const add = (key: string, source: { history?: HistoryRoomState; native?: MatrixRoom }) => {
         const before = state.pending.get(key)?.wanted,
           ids = wanted.get(id);
         state.pending.set(key, {
@@ -3784,7 +4053,7 @@
   let chatSeen = false,
     observeTicks = 1,
     skipTicks = 0,
-    discoveryTimer = 0,
+    discoveryTimer: ReturnType<typeof setInterval> | number = 0,
     discoveryUntil = 0,
     discoveryQueued = false;
   const observeNativeClient = (discover = false) => {
@@ -3796,13 +4065,13 @@
       if (client && (!discover || watchedHost?.isConnected)) {
         present = true;
         steady = Boolean(watchedHost?.isConnected);
-        announceNativeCache(watchBinding);
+        announceNativeCache(watchBinding!);
       } else {
         const ctx = context();
         present = Boolean(ctx.matrix) || Boolean(client);
         if (ctx.client?.getUserId?.()) {
-          watchDirectory(ctx);
-          announceNativeCache(ctx);
+          watchDirectory(ctx as BridgeContext);
+          announceNativeCache(ctx as BridgeContext);
           steady = Boolean(watchedHost?.isConnected);
         }
       }
@@ -3837,7 +4106,7 @@
       if (!document.hidden) discoveryTimer ||= setInterval(tickDiscovery, 1500);
     }, 0);
   }
-  const noteChat = (name, host) => {
+  const noteChat = (name: string, host: RsHostElement) => {
     if (name === 'rs-matrix-client') matrixHint = new WeakRef(host);
     if (!chatSeen || name === 'rs-app' || name === 'rs-matrix-client') {
       chatSeen = true;
@@ -3845,22 +4114,30 @@
       wakeDiscovery();
     }
   };
-  if (globalThis.customElements?.define) {
+  interface RsCustomElementProto {
+    connectedCallback?: (...args: unknown[]) => unknown;
+    disconnectedCallback?: (...args: unknown[]) => unknown;
+    __rcsChatSeen?: boolean;
+  }
+  if ((globalThis.customElements as CustomElementRegistry | undefined)?.define) {
     const define = customElements.define;
     customElements.define = function (name, constructor, ...args) {
       try {
-        const proto = name.startsWith('rs-') && constructor?.prototype,
+        const proto = name.startsWith('rs-') && (constructor?.prototype as RsCustomElementProto | undefined),
           original = proto && proto.connectedCallback;
-        if (typeof original === 'function' && !Object.hasOwn(proto, '__rcsChatSeen')) {
+        if (typeof original === 'function' && !Object.hasOwn(proto as object, '__rcsChatSeen')) {
           Object.defineProperty(proto, '__rcsChatSeen', { value: true });
-          proto.connectedCallback = function (...args) {
+          (proto as RsCustomElementProto).connectedCallback = function (
+            this: RsHostElement,
+            ...args: unknown[]
+          ) {
             noteChat(name, this);
             return original.apply(this, args);
           };
         }
         if (name === 'rs-matrix-client' && proto) {
           const disconnected = proto.disconnectedCallback;
-          proto.disconnectedCallback = function (...args) {
+          proto.disconnectedCallback = function (this: RsHostElement, ...args: unknown[]) {
             if (this === watchedHost)
               queueMicrotask(() => {
                 if (this === watchedHost && !this.isConnected) observeNativeClient();
@@ -3891,7 +4168,7 @@
     wakeDiscovery();
   });
   document.addEventListener(requestEvent, async (event) => {
-    let request;
+    let request: BridgeRequest;
     try {
       request = JSON.parse(event.detail);
     } catch {
@@ -3929,22 +4206,24 @@
       const job = running.get(key);
       if (job && request.plan) {
         job.plan = {
-          ...job.plan,
+          ...job.plan!,
           roomIds: Array.isArray(request.plan.roomIds)
             ? request.plan.roomIds.filter((id) => typeof id === 'string' && id && id.length <= 1000)
             : null,
           excludeRoomIds: Array.isArray(request.plan.excludeRoomIds)
             ? request.plan.excludeRoomIds.filter((id) => typeof id === 'string' && id && id.length <= 1000)
             : null,
-          start: Number.isFinite(request.plan.start) ? request.plan.start : -Infinity,
-          end: Number.isFinite(request.plan.end) ? request.plan.end : Infinity,
+          start: Number.isFinite(request.plan.start) ? request.plan.start! : -Infinity,
+          end: Number.isFinite(request.plan.end) ? request.plan.end! : Infinity,
           targetMatches:
             Number.isInteger(request.plan.targetMatches) &&
-            request.plan.targetMatches > 0 &&
-            request.plan.targetMatches <= 100000
-              ? request.plan.targetMatches
+            request.plan.targetMatches! > 0 &&
+            request.plan.targetMatches! <= 100000
+              ? request.plan.targetMatches!
               : 0,
-          ...(request.plan.queryCriteria !== undefined ? { queryCriteria: request.plan.queryCriteria } : {})
+          ...(request.plan.queryCriteria !== undefined
+            ? { queryCriteria: request.plan.queryCriteria as QueryCriteria | null }
+            : {})
         };
         job.retargeted = true;
       }
@@ -3966,7 +4245,7 @@
         'jump',
         'native-bindings',
         'classify-accounts'
-      ].includes(request.method)
+      ].includes(request.method!)
     )
       return;
     if (
@@ -3978,7 +4257,7 @@
     )
       return;
     if (
-      ['history', 'open', 'jump'].includes(request.method) &&
+      ['history', 'open', 'jump'].includes(request.method!) &&
       (typeof request.roomId !== 'string' || request.roomId.length > 1000)
     )
       return;
@@ -3991,21 +4270,21 @@
     if (request.method === 'jump' && (typeof request.eventId !== 'string' || request.eventId.length > 1000))
       return;
     // latest fills previews of rows on screen: interactive, so a running older-messages search (background) can't starve it.
-    const job = {
+    const job: BridgeJob = {
       cancelled: false,
       stage: 'connection',
       request,
-      priority: ['history', 'open', 'jump', 'latest'].includes(request.method) ? 'interactive' : 'background'
+      priority: ['history', 'open', 'jump', 'latest'].includes(request.method!) ? 'interactive' : 'background'
     };
     running.set(key, job);
     try {
-      if (request.method === 'jump' && request.eventId.startsWith('~'))
+      if (request.method === 'jump' && request.eventId!.startsWith('~'))
         throw problem(
           'This result has a temporary Reddit message ID. Open the conversation to check its send status.'
         );
-      if (['identity-context', 'identity-snapshot', 'cache-native-history'].includes(request.method)) {
+      if (['identity-context', 'identity-snapshot', 'cache-native-history'].includes(request.method!)) {
         const quick = request.method === 'identity-context' && liveClient();
-        const ctx = quick ? { client: quick } : await identityReady(job),
+        const ctx: BridgeContext = quick ? { client: quick } : await identityReady(job),
           owner = ctx.client.getUserId();
         if (!quick) watchDirectory(ctx);
         if (request.method === 'cache-native-history') {
@@ -4035,9 +4314,9 @@
         emit(request, { result: { owner, selfIdentity: { id: owner, name: 'You', self: true, avatar } } });
         return;
       }
-      const ctx = await ready(job, { navigation: ['open', 'jump'].includes(request.method) });
+      const ctx = await ready(job, { navigation: ['open', 'jump'].includes(request.method!) });
       const owner = ctx.client.getUserId();
-      let result;
+      let result: unknown;
       watchDirectory(ctx);
       job.binding = watchBinding;
       job.owner = owner;
@@ -4048,50 +4327,54 @@
       else if (request.method === 'prime-directory') {
         result = primeCache(ctx, request);
       } else if (request.method === 'conversations') result = await conversations(ctx, job, request);
-      else if (request.method === 'history') result = await history(ctx, job, request.roomId, request);
+      else if (request.method === 'history') result = await history(ctx, job, request.roomId!, request);
       else if (request.method === 'backfill') result = await backfill(ctx, job, request);
       else if (request.method === 'latest') result = await latest(ctx, job, request);
       else {
         job.stage = 'navigation';
-        await prepareNavigation(ctx, job, request.roomId);
+        await prepareNavigation(ctx, job, request.roomId!);
         if (
           request.method === 'jump' &&
           typeof ctx.client.fetchRoomEvent === 'function' &&
-          (typeof ctx.client.getRoom !== 'function' || ctx.client.getRoom(request.roomId)) &&
-          !nativeEventLoaded(ctx, request.roomId, request.eventId)
+          (typeof ctx.client.getRoom !== 'function' || ctx.client.getRoom(request.roomId!)) &&
+          !nativeEventLoaded(ctx, request.roomId!, request.eventId!)
         ) {
           // Reddit's exact-event loader hydrates the native timeline around the
           // selected event. Route changes alone can resolve before that load
           // fails, leaving the search UI reporting a jump that never happened.
           job.stage = 'selected message';
           emit(request, { progress: { label: 'Opening message…' } });
-          await retryRead(() => ctx.client.fetchRoomEvent(request.roomId, request.eventId), job);
+          await retryRead(() => ctx.client.fetchRoomEvent!(request.roomId!, request.eventId!), job);
           check(job);
         }
         check(job);
-        const route = `/room/${encodeURIComponent(request.roomId)}${request.method === 'jump' ? `/event/${encodeURIComponent(request.eventId)}${request.thread ? '/thread' : ''}` : ''}`;
-        await ctx.history.navigate(route);
+        const route = `/room/${encodeURIComponent(request.roomId!)}${request.method === 'jump' ? `/event/${encodeURIComponent(request.eventId!)}${request.thread ? '/thread' : ''}` : ''}`;
+        await ctx.history!.navigate!(route);
         result = { route };
       }
       check(job);
       if (ctx.client.getUserId() !== owner) throw problem('Reddit account changed. Please retry.');
       emit(request, { result, ...(job.historyMeta ? { historyMeta: job.historyMeta } : {}) });
     } catch (error) {
-      const status = Number(error.httpStatus || error.status);
+      const status = Number((error as BridgeProblemError).httpStatus || (error as BridgeProblemError).status);
       const code =
-        typeof error.errcode === 'string' && /^[A-Z_]{1,60}$/.test(error.errcode) ? error.errcode : '';
+        typeof (error as BridgeProblemError).errcode === 'string' &&
+        /^[A-Z_]{1,60}$/.test((error as BridgeProblemError).errcode!)
+          ? (error as BridgeProblemError).errcode
+          : '';
       const detail =
         Number.isInteger(status) && status > 0
           ? `HTTP ${status}${code ? ` ${code}` : ''}`
-          : error.name === 'TypeError'
+          : (error as Error).name === 'TypeError'
             ? 'client interface unavailable'
             : '';
       emit(request, {
         error:
-          error.name === 'AbortError'
+          (error as Error).name === 'AbortError'
             ? 'Search cancelled'
-            : error.rcsMessage || `Unable to load ${job.stage}${detail ? ` (${detail})` : ''}. Please retry.`,
-        cancelled: error.name === 'AbortError'
+            : (error as BridgeProblemError).rcsMessage ||
+              `Unable to load ${job.stage}${detail ? ` (${detail})` : ''}. Please retry.`,
+        cancelled: (error as Error).name === 'AbortError'
       });
     } finally {
       running.delete(key);

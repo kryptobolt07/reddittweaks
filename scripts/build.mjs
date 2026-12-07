@@ -70,6 +70,11 @@ export const ENTRIES = Object.freeze([
     outfile: 'extension/visual-search-styles.js',
     fixture: true
   },
+  { entry: 'src/chat/chat-filter-rail.ts', outfile: 'extension/chat-filter-rail.js', fixture: true },
+  { entry: 'src/chat/room-header-actions.ts', outfile: 'extension/room-header-actions.js', fixture: true },
+  { entry: 'src/chat/media-preview.ts', outfile: 'extension/media-preview.js', fixture: true },
+  { entry: 'src/chat/content.ts', outfile: 'extension/content.js', fixture: true },
+  { entry: 'src/chat/page-bridge.ts', outfile: 'extension/page-bridge.js', fixture: true },
   { entry: 'src/chat/data-client.ts', outfile: 'extension/data-client.js', fixture: true },
   { entry: 'src/chat/history-store.ts', outfile: 'extension/history-store.js', fixture: true },
   { entry: 'src/chat/directory-model.ts', outfile: 'extension/directory-model.js', fixture: true },

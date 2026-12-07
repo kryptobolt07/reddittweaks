@@ -1,13 +1,24 @@
 /* Small lazy thumbnails; image bytes and credentials are never stored here. */
 (() => {
-  const label = (record) => (record.attachmentMime === 'image/gif' ? 'GIF' : 'Image');
-  const make = (tag, className, text) => {
-    const el = document.createElement(tag);
+  const label = (record: RCSMediaRecord) => (record.attachmentMime === 'image/gif' ? 'GIF' : 'Image');
+  const make = <K extends keyof HTMLElementTagNameMap | 'faceplate-shimmer'>(
+    tag: K,
+    className: string,
+    text?: string
+  ) => {
+    const el = document.createElement(tag) as K extends keyof HTMLElementTagNameMap
+      ? HTMLElementTagNameMap[K]
+      : HTMLElement;
     el.className = className;
     if (text) el.textContent = text;
     return el;
   };
-  function savedTitle(element, record, owner, roomId = record.roomId) {
+  function savedTitle(
+    element: HTMLElement,
+    record: RCSMediaRecord,
+    owner: string | undefined,
+    roomId = record.roomId
+  ) {
     if (!record.searchPreview || !roomId || !owner || !globalThis.RCSMessages?.messageBodies) return;
     let pending = false,
       hovering = false;
@@ -22,7 +33,7 @@
       pending = true;
       const handler = element.onpointerenter;
       try {
-        const result = await RCSMessages.messageBodies([[roomId, record.id]]);
+        const result = await RCSMessages!.messageBodies([[roomId, record.id as string]]);
         if (
           hovering &&
           result.owner === owner &&
@@ -39,7 +50,7 @@
       }
     };
   }
-  function sourceURL(value) {
+  function sourceURL(value: unknown) {
     const safe = globalThis.RCSMessageShared?.previewURL(value);
     if (!safe) return '';
     const url = new URL(safe);
@@ -52,29 +63,45 @@
       for (const [key, size] of [
         ['width', 384],
         ['height', 256]
-      ])
+      ] as const)
         if (!(Number(url.searchParams.get(key)) >= size)) url.searchParams.set(key, String(size));
       url.searchParams.set('method', 'scale');
     }
     return url.href;
   }
-  function fitSize(dimensions, compact = false) {
+  function fitSize(dimensions: RCSMediaDimensions | null | undefined, compact = false) {
     const w = dimensions?.width,
       h = dimensions?.height;
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0)
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w! <= 0 || h! <= 0)
       return { width: compact ? 28 : 96, height: compact ? 20 : 64 };
-    const scale = Math.min((compact ? 28 : 128) / w, (compact ? 20 : 128) / h, 1);
-    return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+    const scale = Math.min((compact ? 28 : 128) / w!, (compact ? 20 : 128) / h!, 1);
+    return { width: Math.max(1, Math.round(w! * scale)), height: Math.max(1, Math.round(h! * scale)) };
   }
-  const known = (dimensions) =>
+  const known = (dimensions: RCSMediaDimensions | null | undefined) =>
     Number.isFinite(dimensions?.width) &&
     Number.isFinite(dimensions?.height) &&
-    dimensions.width >= 1 &&
-    dimensions.height >= 1 &&
-    dimensions.width <= 100000 &&
-    dimensions.height <= 100000;
+    dimensions!.width! >= 1 &&
+    dimensions!.height! >= 1 &&
+    dimensions!.width! <= 100000 &&
+    dimensions!.height! <= 100000;
+  interface ViewContext {
+    record: RCSMediaRecord;
+    compact: boolean;
+    owner: string;
+  }
+  interface ViewOptions {
+    onResize?: (record: RCSMediaRecord) => void;
+    onBeforeResize?: (thumb: HTMLElement) => void;
+    onDimensions?: (patch: RCSImageDimensionPatch) => unknown;
+  }
   class View {
-    constructor({ onResize, onBeforeResize, onDimensions } = {}) {
+    declare images: Map<string, HTMLElement>;
+    declare contexts: WeakMap<HTMLElement, ViewContext>;
+    declare learned: WeakMap<HTMLElement, string>;
+    declare onResize: ViewOptions['onResize'];
+    declare onBeforeResize: ViewOptions['onBeforeResize'];
+    declare onDimensions: NonNullable<ViewOptions['onDimensions']>;
+    constructor({ onResize, onBeforeResize, onDimensions }: ViewOptions = {}) {
       this.images = new Map();
       this.contexts = new WeakMap();
       this.learned = new WeakMap();
@@ -83,7 +110,7 @@
       this.onDimensions =
         onDimensions || ((patch) => globalThis.RCSMessages?.rememberImageDimensions?.(patch));
     }
-    size(thumb, record, compact, beforeResize = false) {
+    size(thumb: HTMLElement, record: RCSMediaRecord, compact: boolean, beforeResize = false) {
       const img = thumb.querySelector('img'),
         natural = { width: img?.naturalWidth, height: img?.naturalHeight },
         hint = { width: record?.attachmentWidth, height: record?.attachmentHeight };
@@ -100,7 +127,7 @@
       }
       return changed;
     }
-    remember(thumb) {
+    remember(thumb: HTMLElement) {
       const context = this.contexts.get(thumb),
         img = thumb.querySelector('img');
       if (!context || !img || !known({ width: img.naturalWidth, height: img.naturalHeight })) return;
@@ -131,12 +158,19 @@
           ).catch(() => {});
         } catch {}
     }
-    render(record, { prefix = '', compact = false, owner = '' } = {}) {
+    render(
+      record: RCSMediaRecord,
+      {
+        prefix = '',
+        compact = false,
+        owner = ''
+      }: { prefix?: string; compact?: boolean; owner?: string } = {}
+    ) {
       const root = make('span', 'media-snippet' + (compact ? ' compact-media' : '')),
         caption = label(record),
         source = sourceURL(record.attachmentPreview),
         key = JSON.stringify([record.roomId, record.id || record.timestamp, compact, source]);
-      let thumb = this.images.get(key);
+      let thumb = this.images.get(key) as HTMLElement;
       if (!thumb) {
         thumb = make('span', 'media-thumb');
         thumb.dataset.state = source ? 'loading' : 'error';
@@ -208,7 +242,7 @@
       if (image && image.alt !== caption + ' preview') image.alt = caption + ' preview';
       this.size(thumb, record, compact);
       if (thumb.dataset.state === 'loaded') this.remember(thumb);
-      while (this.images.size > 160) this.images.delete(this.images.keys().next().value);
+      while (this.images.size > 160) this.images.delete(this.images.keys().next().value!);
       if (prefix) {
         const text = make('span', 'media-description');
         text.append(make('span', 'media-prefix', prefix));

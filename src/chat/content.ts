@@ -1,8 +1,67 @@
+import type {
+  ChatAdapterApi,
+  ChatCoreApi,
+  ChatKind,
+  ChatMessage,
+  ComposedNode,
+  ComposedRoot,
+  KeyShadowRoot,
+  MessageIndexApi,
+  ChatRecord,
+  ChatStartupSettingsResponse,
+  ChatTools,
+  ControlLike,
+  DateBounds,
+  DateRange,
+  DirectoryChange,
+  HiddenHeader,
+  HistoryRecords,
+  ImageViewport,
+  ParsedChatQuery,
+  QueryOptions,
+  ResultRow,
+  RoomItem,
+  RoomMeasurement,
+  RoomSavedRead,
+  RoomSnapshot,
+  SavedChange,
+  SearchScope
+} from './content/types';
+
+type ChatQueryNodeLike = import('./content/types').ChatQueryNode;
+interface ActivityPayload {
+  owner?: string;
+  roomMeta?: Record<string, { unreadCount?: number }>;
+}
+interface HistoryChangedPayload {
+  owner?: string;
+  roomId?: string;
+  evicted?: boolean;
+  records?: ChatRecord[];
+  redacted?: string[];
+  complete?: boolean;
+  dateInvalidated?: boolean;
+  identityOnly?: boolean;
+}
+interface ChatSettingsMessage {
+  scope?: string;
+  action?: string;
+  settings?: { chatSearch?: boolean; fasterChatSync?: boolean };
+}
+interface DataProgress {
+  records?: ChatRecord[];
+  redacted?: string[];
+  label: string;
+  loaded: number;
+}
+type SvgPartAttributes = [string, string][];
+type SvgPart = [string, SvgPartAttributes];
+
 (() => {
   if (globalThis.window?.credentialless === true) return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
-  const safeSvgParts = new Map();
-  function appendSvgParts(target, markup) {
+  const safeSvgParts = new Map<string, SvgPart[]>();
+  function appendSvgParts(target: SVGSVGElement, markup: unknown) {
     if (typeof markup !== 'string' || markup.length > 20000) return;
     let parts = safeSvgParts.get(markup);
     if (!parts) {
@@ -32,7 +91,7 @@
       parts = [];
       for (const source of parsed.documentElement.children) {
         if (!shapes.has(source.localName)) continue;
-        const attrs = [];
+        const attrs: SvgPartAttributes = [];
         for (const { name, value } of source.attributes) {
           const safe =
             name === 'd'
@@ -54,7 +113,7 @@
         }
         parts.push([source.localName, attrs]);
       }
-      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value);
+      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value!);
       safeSvgParts.set(markup, parts);
     }
     for (const [tag, attrs] of parts) {
@@ -66,11 +125,11 @@
   if (window.credentialless === true) return;
   if (globalThis.__rcsStarted) return;
   globalThis.__rcsStarted = true;
-  const A = globalThis.RCSAdapter;
-  const C = globalThis.RCSCore;
+  const A = globalThis.RCSAdapter as unknown as ChatAdapterApi;
+  const C = globalThis.RCSCore as unknown as ChatCoreApi;
   const index = new C.MessageIndex(Infinity, (room) => completeRooms.delete(room));
-  const directory = new (class extends Map {
-    set(id, record) {
+  const directory = new (class extends Map<string, ChatRecord> {
+    set(id: string, record: ChatRecord) {
       const old = this.get(id);
       if (
         old?.identities !== record.identities ||
@@ -95,9 +154,9 @@
   for (const record of globalThis.RCSDirectory?.getStartup?.().entry?.records || [])
     directory.set(record.id, record);
   let directoryComplete = Boolean(globalThis.RCSDirectory?.getStartup?.().entry?.directoryComplete);
-  const completeRooms = new Set();
-  const controls = new Map();
-  function releaseSavedRoom(control, room = control.room) {
+  const completeRooms = new Set<string>();
+  const controls = new Map<HTMLElement, SearchControl>();
+  function releaseSavedRoom(control: SearchControl, room = control.room) {
     if (
       [...controls.values()].some(
         (other) =>
@@ -113,7 +172,7 @@
     // waiting to be saved or available only in Reddit.
     index.releaseSaved(room);
   }
-  function sameRoomMeasurement(a, b) {
+  function sameRoomMeasurement(a: ChatRecord | undefined, b: ChatRecord | undefined) {
     return (
       a === b ||
       Boolean(
@@ -129,9 +188,17 @@
   }
   // Mobile routing can detach the sidebar. Retain its controller only within
   // the same document, authenticated account and native chat shell.
-  const retainedLists = new Map();
-  function listContext(container) {
-    for (let node = container; node; node = node.parentElement || node.getRootNode?.().host) {
+  interface RetainedList {
+    owner: string;
+    control: SearchControl;
+  }
+  const retainedLists = new Map<HTMLElement, RetainedList>();
+  function listContext(container: HTMLElement) {
+    for (
+      let node: HTMLElement | null | undefined = container;
+      node;
+      node = node.parentElement || ((node as ComposedNode).getRootNode?.().host as HTMLElement | undefined)
+    ) {
       if (node.localName === 'rs-app' || node.id === 'resizable') return node;
     }
     return document.body || document.documentElement;
@@ -140,25 +207,25 @@
     for (const { control } of retainedLists.values()) control.destroy();
     retainedLists.clear();
   }
-  const observed = new Map();
+  const observed = new Map<Element, MutationObserver>();
   let scheduled = false;
-  let refreshTimer = null,
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null,
     fastScheduled = false,
     navigationFrame = 0;
   let stopped = false;
   let chatEnabled = true;
-  let collapsedControl = null;
+  let collapsedControl: { host: HTMLElement; restore: HTMLElement } | null = null;
   let openListRequested = false;
   // Avatars already decoded in this page (bounded). A browser-cached image reports complete as soon
   // as its source is set, so the check costs no request; rows asking are already in the visible window.
-  const loadedAvatars = new Set();
-  const rememberAvatar = (url) => {
+  const loadedAvatars = new Set<string>();
+  const rememberAvatar = (url: string) => {
     if (!url) return;
     loadedAvatars.delete(url);
     loadedAvatars.add(url);
-    if (loadedAvatars.size > 300) loadedAvatars.delete(loadedAvatars.values().next().value);
+    if (loadedAvatars.size > 300) loadedAvatars.delete(loadedAvatars.values().next().value!);
   };
-  const knownAvatar = (url) => {
+  const knownAvatar = (url: string) => {
     if (!url) return false;
     if (loadedAvatars.has(url)) return true;
     try {
@@ -173,7 +240,7 @@
     return false;
   };
 
-  const icons = {
+  const icons: Record<string, string> = {
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
     refresh: '<path d="M20 8a8.9443 8.9443 0 1 0 0 8M20 3v5h-5"/>',
     back: '<path d="m14 5-7 7 7 7"/>',
@@ -308,20 +375,20 @@
     @media(prefers-color-scheme:dark) { :host { --rcs-bg:var(--color-neutral-background,#0e1113); --rcs-soft:var(--color-neutral-background-weak,#181c1f); --rcs-text:var(--color-neutral-content-strong,#eef1f3); --rcs-muted:var(--color-neutral-content-weak,#a0b0b5); --rcs-line:var(--color-neutral-border-weak,#30383c); --rcs-hover:var(--color-neutral-background-hover,#2a3236); } }
     @media(prefers-reduced-motion:no-preference) { .result,.icon { transition:background 100ms; } }
   `;
-  function node(tag, className, text) {
+  function node<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
     const element = document.createElement(tag);
     if (className) element.className = className;
     if (text !== undefined) element.textContent = text;
     return element;
   }
-  function svgIcon(name, attrs = {}) {
+  function svgIcon(name: string, attrs: Record<string, string> = {}) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', 'aria-hidden': 'true', ...attrs }))
       svg.setAttribute(key, value);
     appendSvgParts(svg, icons[name] || '');
     return svg;
   }
-  function icon(name, label, handler) {
+  function icon(name: string, label: string, handler: (event: MouseEvent) => void) {
     const button = node('button', 'icon');
     button.type = 'button';
     button.title = label;
@@ -332,17 +399,21 @@
     return button;
   }
   // People use the same expression and phrase semantics with substring completion.
-  function listMatch(text, query) {
+  function listMatch(text: string, query: string) {
     const parsed = C.parseQuery(query);
-    const hasField = (node) =>
+    const hasField = (node: ChatQueryNodeLike): boolean =>
       node.type === 'field' ||
-      (node.type === 'not' && hasField(node.child)) ||
+      (node.type === 'not' && hasField(node.child!)) ||
       (node.children || []).some(hasField);
     return (
       !parsed.invalid && !hasField(parsed.expr) && C.matchesText(parsed, text, { shortTermsWholeWord: false })
     );
   }
-  function highlight(text, query, options = {}) {
+  function highlight(
+    text: string,
+    query: string,
+    options: { ranges?: [number, number][]; shortTermsWholeWord?: boolean; [key: string]: unknown } = {}
+  ) {
     const fragment = document.createDocumentFragment();
     let offset = 0;
     for (const [start, end] of options.ranges ||
@@ -358,9 +429,119 @@
     return fragment;
   }
   class SearchControl {
-    constructor(container, kind) {
+    declare container: HTMLElement;
+    declare kind: ChatKind;
+    declare room: string;
+    declare cache: Map<string, ChatRecord>;
+    declare active: number;
+    declare hits: ChatRecord[];
+    declare loading: boolean;
+    declare complete: boolean;
+    declare rows: Map<string, ResultRow>;
+    declare browseOpen: boolean;
+    declare renderLimit: number;
+    declare lastQuery: string | undefined;
+    declare scope: SearchScope;
+    declare savedHits: ChatRecord[];
+    declare savedTotal: number;
+    declare savedGeneration: number;
+    declare savedOwner: string | undefined;
+    declare savedLoading: boolean;
+    declare mediaView: RCSMediaPreviewView | null;
+    declare pendingAvatarSources: Map<Element, string>;
+    declare host: HTMLElement;
+    declare toggle: HTMLButtonElement;
+    declare bar: HTMLElement;
+    declare back?: HTMLButtonElement;
+    declare appliedFilters: HTMLElement;
+    declare input: HTMLInputElement;
+    declare clear: HTMLButtonElement;
+    declare resultsDismissed: boolean;
+    declare dates: DateRange | undefined;
+    declare datePicker: RCSDatePickerInstance & RCSDatePickerChatMethods;
+    declare dateToggle: HTMLButtonElement;
+    declare dateChip: HTMLElement;
+    declare dateChipLabel: HTMLButtonElement;
+    declare dateRemove: HTMLButtonElement;
+    declare dateLabel: string | undefined;
+    declare dateCompleteKey: string | undefined;
+    declare panel: HTMLElement;
+    declare status: HTMLElement;
+    declare meta: HTMLElement;
+    declare load: HTMLButtonElement;
+    declare results: HTMLElement;
+    declare coverage: HTMLElement;
+    declare scopeBar: HTMLElement;
+    declare triggerHost?: HTMLElement;
+    declare trigger?: HTMLButtonElement;
+    declare headerActions?: RCSRoomHeaderActionsInstance;
+    declare avatarObserver: IntersectionObserver;
+    declare lastScrollAt?: number;
+    declare scrollFrame?: number;
+    declare shortcut: (event: KeyboardEvent) => void;
+    declare outside: (event: Event) => void;
+    declare resizeObserver?: ResizeObserver;
+    declare savedUnsubscribe?: () => void;
+    declare tools?: ChatTools;
+    declare count?: HTMLElement;
+    declare prev?: HTMLButtonElement;
+    declare next: HTMLButtonElement;
+    declare inputPending: boolean | undefined;
+    declare inputTimer: ReturnType<typeof setTimeout> | null | undefined;
+    declare preparingSearch: number | undefined;
+    declare loadingSkeleton?: HTMLElement;
+    declare resultsUpdateTimer: ReturnType<typeof setTimeout> | null | undefined;
+    declare imageViewport: ImageViewport | null | undefined;
+    declare savedKey: string | undefined;
+    declare savedTimer: ReturnType<typeof setTimeout> | undefined;
+    declare savedDirty: boolean | undefined;
+    declare savedHasMore: boolean | undefined;
+    declare savedStats: { rooms?: number; messages?: number } | undefined;
+    declare savedImporting: boolean | undefined;
+    declare savedSavingError: string | undefined;
+    declare savedPersistent: boolean | undefined;
+    declare savedCaptureIncomplete: boolean | undefined;
+    declare roomSavedKey: string | undefined;
+    declare roomSavedRead: RoomSavedRead | null | undefined;
+    declare roomSavedPromise: Promise<void> | undefined;
+    declare roomReadTimer: ReturnType<typeof setTimeout> | null | undefined;
+    declare roomReadDirty: boolean | undefined;
+    declare roomDiskMode: boolean;
+    declare roomDiskSnapshot: RoomSnapshot | null | undefined;
+    declare roomDiskFailure: string | undefined;
+    declare roomItems: RoomItem[] | null | undefined;
+    declare roomMeasurements: Map<string, RoomMeasurement>;
+    declare roomTotalHeight: number;
+    declare roomWindowContext: string | undefined;
+    declare roomTopSpacer: HTMLElement;
+    declare roomBottomSpacer: HTMLElement;
+    declare queryOptions: QueryOptions | undefined;
+    declare contextInvalidated: boolean | undefined;
+    declare notice: string | undefined;
+    declare progress: string;
+    declare refreshing: boolean | undefined;
+    declare stoppedByUser: boolean | undefined;
+    declare dataTask: RCSDataTask<unknown> | null | undefined;
+    declare jumpTask: RCSDataTask<unknown> | null | undefined;
+    declare jumpRetry: ReturnType<typeof setTimeout> | null | undefined;
+    declare stopJumpScroll: (() => void) | null | undefined;
+    declare navigationGeneration: number | undefined;
+    declare hiddenHeader: HiddenHeader | null | undefined;
+    declare layoutWidth: number | undefined;
+    declare nativeAppearance: Record<string, string> | undefined;
+    declare listContext?: HTMLElement;
+    declare cacheVersion?: number;
+    declare owner?: string;
+    declare suspended?: boolean;
+    declare suspend?: () => void;
+    declare resume: (container: HTMLElement) => void;
+    constructor(container: HTMLElement, kind: ChatKind) {
       if (kind === 'list' && globalThis.RCSUnifiedSearch)
-        return new RCSUnifiedSearch(container, { cache: directory, adapter: A, version: '0.72.6' });
+        return new RCSUnifiedSearch!(container, {
+          cache: directory,
+          adapter: A,
+          version: '0.72.6'
+        }) as unknown as SearchControl;
       this.container = container;
       this.kind = kind;
       this.room = '';
@@ -380,7 +561,7 @@
       this.savedOwner = undefined;
       this.savedLoading = false;
       this.mediaView = globalThis.RCSMediaPreview
-        ? new RCSMediaPreview.View({
+        ? new RCSMediaPreview!.View({
             onBeforeResize: () => this.captureImageViewport(),
             onResize: () => this.restoreImageViewport()
           })
@@ -389,7 +570,7 @@
       this.host = node('div');
       this.host.setAttribute('data-rcs-ui', kind);
       this.host.setAttribute('data-rcs-version', '0.73.0');
-      const shadow = this.host.attachShadow({ mode: 'open' });
+      const shadow = this.host.attachShadow({ mode: 'open' }) as KeyShadowRoot;
       const style = node(
         'style',
         '',
@@ -403,7 +584,7 @@
       this.toggle.type = 'button';
       this.toggle.prepend(icon('search', 'Search this conversation', () => this.open()));
       // Avoid a nested button in the toggle.
-      this.toggle.firstChild.replaceWith(this.toggle.firstChild.firstChild);
+      this.toggle.firstChild!.replaceWith(this.toggle.firstChild!.firstChild!);
       this.toggle.setAttribute('aria-expanded', 'false');
       this.toggle.addEventListener('click', () => this.open());
       this.bar = node('div', 'bar');
@@ -444,7 +625,7 @@
       this.bar.append(field);
       if (kind === 'messages' || kind === 'list') {
         this.dates = { from: '', to: '' };
-        this.datePicker = new RCSDatePicker({
+        this.datePicker = new RCSDatePicker!({
           chatMode: kind === 'messages',
           getAnchor: () => {
             const anchor = this.dateToggle.hidden ? this.tools?.controlButtons?.filter : this.dateToggle;
@@ -453,7 +634,7 @@
           getAvailability: () => {
             const days = new Set(this.roomDiskSnapshot?.days);
             for (const message of index.rooms.get(this.room)?.values() || []) {
-              const date = new Date(message.timestamp);
+              const date = new Date(message.timestamp!);
               if (Number.isFinite(date.getTime()))
                 days.add(
                   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -531,7 +712,7 @@
       meta.append(this.status);
       this.load =
         kind === 'messages' && globalThis.RCSUnifiedSearch?.createRefreshButton
-          ? RCSUnifiedSearch.createRefreshButton('Refresh messages', null)
+          ? RCSUnifiedSearch!.createRefreshButton!('Refresh messages', null)
           : node('button', 'load', 'Refresh');
       this.load.classList.add('load');
       this.load.type = 'button';
@@ -567,12 +748,12 @@
           button.type = 'button';
           button.dataset.scope = value;
           button.setAttribute('aria-pressed', String(value === this.scope));
-          button.addEventListener('click', () => this.setScope(value));
+          button.addEventListener('click', () => this.setScope(value as SearchScope));
           this.scopeBar.append(button);
         }
         shadow.append(this.scopeBar);
       }
-      if (this.datePicker) shadow.append(this.datePicker.element, node('style', '', RCSDatePicker.styles));
+      if (this.datePicker) shadow.append(this.datePicker.element, node('style', '', RCSDatePicker!.styles));
       shadow.append(this.panel);
       this.toggle.hidden = kind === 'list';
       this.bar.hidden = kind === 'messages';
@@ -616,7 +797,7 @@
             for (const entry of entries)
               if (entry.isIntersecting) {
                 const source = this.pendingAvatarSources.get(entry.target);
-                if (source && entry.target.isConnected) entry.target.src = source;
+                if (source && entry.target.isConnected) (entry.target as HTMLImageElement).src = source;
                 this.pendingAvatarSources.delete(entry.target);
                 this.avatarObserver.unobserve(entry.target);
               }
@@ -670,12 +851,12 @@
           } else this.kind === 'list' ? this.dismiss() : this.close();
           return;
         }
-        const inResults = this.results.contains(event.target),
+        const inResults = this.results.contains(event.target as Node | null),
           arrow = ['ArrowDown', 'ArrowUp'].includes(event.key);
 
         if (
           !this.panel.hidden &&
-          ((arrow && (this.bar.contains(event.target) || inResults)) ||
+          ((arrow && (this.bar.contains(event.target as Node | null) || inResults)) ||
             (event.key === 'Enter' && (event.target === this.input || inResults)))
         ) {
           event.preventDefault();
@@ -685,7 +866,7 @@
             this.activate(this.active);
           } else {
             this.move(event.key === 'ArrowUp' ? -1 : 1);
-            if (this.results.contains(event.target))
+            if (this.results.contains(event.target as Node | null))
               this.hits[this.active] &&
                 this.rows.get(this.rowKey(this.hits[this.active]))?.result.focus({ preventScroll: true });
           }
@@ -744,7 +925,10 @@
       this.load.title = label;
       this.load.setAttribute('aria-label', label);
       this.load.classList.add('room-refresh', 'rcs-refresh');
-      this.load.classList.toggle('busy', this.loading || this.inputPending || this.preparingSearch);
+      this.load.classList.toggle(
+        'busy',
+        this.loading || this.inputPending || (this.preparingSearch as unknown as boolean)
+      );
       this.load.setAttribute(
         'aria-busy',
         String(Boolean(this.loading || this.inputPending || this.preparingSearch))
@@ -766,7 +950,7 @@
       }
     }
     cancelInput() {
-      clearTimeout(this.inputTimer);
+      clearTimeout(this.inputTimer!);
       this.inputTimer = null;
       this.inputPending = false;
       this.results?.setAttribute('aria-busy', 'false');
@@ -800,7 +984,7 @@
     }
     showLoadingResults() {
       if (!globalThis.RCSUnifiedSearch?.createLoadingSkeleton) return;
-      if (!this.loadingSkeleton) this.loadingSkeleton = RCSUnifiedSearch.createLoadingSkeleton();
+      if (!this.loadingSkeleton) this.loadingSkeleton = RCSUnifiedSearch!.createLoadingSkeleton!();
       if (this.loadingSkeleton.parentNode !== this.results) {
         this.results.replaceChildren(this.loadingSkeleton);
         this.results.scrollTop = 0;
@@ -814,7 +998,7 @@
     }
     scheduleResultsUpdate() {
       if (this.kind !== 'messages' || Date.now() - (this.lastScrollAt || 0) >= 200) {
-        clearTimeout(this.resultsUpdateTimer);
+        clearTimeout(this.resultsUpdateTimer!);
         this.resultsUpdateTimer = null;
         this.render();
         return;
@@ -834,7 +1018,7 @@
       this.imageViewport = null;
       if (!this.results?.isConnected || this.panel.hidden) return;
       const top = this.results.getBoundingClientRect().top,
-        element = [...this.results.querySelectorAll('.result')].find(
+        element = [...this.results.querySelectorAll<HTMLElement>('.result')].find(
           (row) => !row.hidden && row.getBoundingClientRect().bottom > top
         );
       if (element)
@@ -862,10 +1046,10 @@
     get messageMode() {
       return this.kind === 'messages' || this.isGlobal;
     }
-    rowKey(hit) {
+    rowKey(hit: ChatRecord | undefined) {
       return `${this.isGlobal ? hit?.roomId : this.room}:${hit?.id}`;
     }
-    setScope(scope) {
+    setScope(scope: SearchScope) {
       if (this.scope === scope) {
         this.showResults();
         return;
@@ -882,7 +1066,7 @@
       this.panel.setAttribute('aria-label', `${label} results`);
       this.dateToggle.hidden = !this.isGlobal;
       this.dateChip.hidden = !this.isGlobal;
-      for (const button of this.scopeBar.children)
+      for (const button of this.scopeBar.children as HTMLCollectionOf<HTMLElement>)
         button.setAttribute('aria-pressed', String(button.dataset.scope === scope));
       if (!this.isGlobal) this.datePicker.close(false);
       this.render();
@@ -913,7 +1097,7 @@
       this.hits = [];
       this.clearRows();
     }
-    savedChanged(value) {
+    savedChanged(value: SavedChange) {
       if (value.contextInvalidated) {
         this.contextInvalidated = true;
         clearTimeout(this.savedTimer);
@@ -1003,7 +1187,7 @@
           }
           try {
             if (!globalThis.RCSMessages) throw Error('Saved message storage is unavailable.');
-            const result = await RCSMessages.search({
+            const result = await RCSMessages!.search({
               query: this.input.value.trim(),
               dates: { ...this.dates },
               limit: 200,
@@ -1028,7 +1212,7 @@
             this.savedCaptureIncomplete = result.captureIncomplete;
             if (more) this.renderLimit += 200;
           } catch (error) {
-            if (generation === this.savedGeneration) this.notice = error.message;
+            if (generation === this.savedGeneration) this.notice = (error as Error).message;
           } finally {
             if (generation === this.savedGeneration && this.host.isConnected && globalThis.document) {
               this.savedLoading = false;
@@ -1075,7 +1259,7 @@
       if (this.roomSavedKey === key) return this.roomSavedPromise;
       this.roomSavedRead?.controller.abort();
       this.roomSavedKey = key;
-      const read = { key, controller: new AbortController(), completed: false };
+      const read: RoomSavedRead = { key, controller: new AbortController(), completed: false };
       this.roomSavedRead = read;
       const current = () =>
         !this.contextInvalidated &&
@@ -1086,15 +1270,15 @@
       read.promise = this.roomSavedPromise = (async () => {
         const options = { ...this.queryOptions, dates: this.dates },
           parsed = C.parseQuery(query);
-        let buffer = [],
+        let buffer: ChatRecord[] = [],
           bytes = 0,
-          draft,
-          snapshot,
-          mediaMatch,
-          match;
-        const changes = new Map(),
-          before = new Map();
-        const consume = (batch) => {
+          draft: MessageIndexApi | undefined,
+          snapshot: RoomSnapshot | undefined,
+          mediaMatch: ((record: ChatRecord) => boolean) | undefined,
+          match: ((record: ChatRecord) => boolean) | undefined;
+        const changes = new Map<string, ChatRecord | null>(),
+          before = new Map<string, ChatRecord>();
+        const consume = (batch: ChatRecord[]) => {
           if (!current()) return;
           if (!snapshot) {
             for (const record of batch)
@@ -1123,7 +1307,7 @@
             }
           }
           const local = index.rooms.get(room),
-            staged = draft.rooms.get(room);
+            staged = draft!.rooms.get(room)!;
           for (const record of batch) {
             const previous = local?.get(record.id);
             if (previous) {
@@ -1131,18 +1315,21 @@
               before.set(record.id, previous);
             }
           }
-          draft.upsert(room, batch, {
+          draft!.upsert(room, batch, {
             authoritative: true,
             saved: true,
             visitSaved: (record) => {
               if (before.has(record.id)) changes.set(record.id, null);
               const day = C.dayKey(record.timestamp);
-              if (day) snapshot.days.add(day);
-              if (match(record))
-                snapshot.records.set(record.id, C.keepSearchPreview(record, parsed, options));
-              if (mediaMatch(record)) {
+              if (day) snapshot!.days.add(day);
+              if (match!(record))
+                (snapshot!.records as Map<string, ChatRecord>).set(
+                  record.id,
+                  C.keepSearchPreview(record, parsed, options)
+                );
+              if (mediaMatch!(record)) {
                 const flags = C.mediaFlags(record);
-                if (flags) snapshot.media.set(record.id, flags);
+                if (flags) snapshot!.media.set(record.id, flags);
               }
             }
           });
@@ -1152,7 +1339,10 @@
           staged.clear();
         };
         try {
-          const result = await RCSMessages.room(room, { signal: read.controller.signal, onRecords: consume });
+          const result = await RCSMessages!.room(room, {
+            signal: read.controller.signal,
+            onRecords: consume
+          });
           if (!current() || (this.savedOwner !== undefined && this.savedOwner !== result.owner)) return;
           if (result.records?.length) consume(result.records);
           const refreshAgain = this.roomSavedKey !== key;
@@ -1178,7 +1368,9 @@
             }
             if (!index.rooms.has(room)) index.rooms.set(room, local);
             index.released.add(room);
-            snapshot.records = [...snapshot.records.values()].sort((a, b) => a.id.localeCompare(b.id));
+            snapshot.records = [...(snapshot.records as Map<string, ChatRecord>).values()].sort((a, b) =>
+              a.id.localeCompare(b.id)
+            );
             this.roomDiskMode = true;
             this.roomDiskSnapshot = snapshot;
             this.roomSavedKey = refreshAgain ? '' : JSON.stringify([generation, room, queryKey]);
@@ -1187,7 +1379,8 @@
             // of native rows. The worker streams in primary-key order.
             buffer.sort(
               (a, b) =>
-                (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0) || a.id.localeCompare(b.id)
+                (Date.parse(b.timestamp as string) || 0) - (Date.parse(a.timestamp as string) || 0) ||
+                a.id.localeCompare(b.id)
             );
             index.upsert(room, buffer, { authoritative: true, redacted: result.redacted || [], saved: true });
           }
@@ -1222,7 +1415,7 @@
       })();
       return this.roomSavedPromise;
     }
-    roomSearchHits(parsed, dates, searchKey) {
+    roomSearchHits(parsed: ParsedChatQuery, dates: DateRange, searchKey: string) {
       const native = index.search(this.room, parsed, dates, this.queryOptions || {});
       if (!this.roomDiskMode) return C.sortRoomHits(native, parsed, this.queryOptions);
       const snapshot = this.roomDiskSnapshot;
@@ -1232,7 +1425,9 @@
       }
       const local = index.rooms.get(this.room),
         redacted = index.redacted.get(this.room);
-      const saved = snapshot.records.filter((record) => !local?.has(record.id) && !redacted?.has(record.id));
+      const saved = (snapshot.records as ChatRecord[]).filter(
+        (record: ChatRecord) => !local?.has(record.id) && !redacted?.has(record.id)
+      );
       return C.sortRoomHits([...native, ...saved], parsed, this.queryOptions);
     }
     clearRoomSnapshot() {
@@ -1327,7 +1522,7 @@
     }
     syncHeaderSearch() {
       if (this.kind !== 'messages') return;
-      const header = A.query(A.selectors.header, this.container),
+      const header = A.query(A.selectors.header, this.container)!,
         active = !this.bar.hidden && Boolean(header);
       if (this.hiddenHeader && (!active || this.hiddenHeader.header !== header)) this.restoreHeaderSearch();
       if (!active) return;
@@ -1354,14 +1549,15 @@
       this.host.setAttribute('data-header-search', '');
       this.host.hidden = false;
       if (this.host.parentNode !== header.parentNode || this.host.nextSibling !== header)
-        header.parentNode.insertBefore(this.host, header);
+        header.parentNode!.insertBefore(this.host, header);
     }
     updateLayout() {
       let compact = false;
       for (
         let current = this.container;
         current;
-        current = current.parentElement || current.getRootNode()?.host
+        current =
+          current.parentElement || ((current as unknown as ComposedRoot).getRootNode()?.host as HTMLElement)
       ) {
         if (current.id === 'resizable') {
           compact = true;
@@ -1551,7 +1747,7 @@
           (hit) =>
             !(
               !hit.historicalName &&
-              ['[deleted]', 'Someone', 'Username unavailable'].includes(hit.name) &&
+              ['[deleted]', 'Someone', 'Username unavailable'].includes(hit.name!) &&
               (hit.identityPending || !hit.accountUnavailable || this.loading)
             )
         );
@@ -1644,9 +1840,11 @@
         this.loadingSkeleton?.parentNode === this.results
       )
         return;
-      const wanted = [],
+      const wanted: HTMLElement[] = [],
         dayHeaders = new Map(
-          [...this.results.querySelectorAll('.day-heading')].map((el) => [el.dataset.day, el])
+          [...this.results.querySelectorAll<HTMLElement>('.day-heading')].map(
+            (el): [string | undefined, HTMLElement] => [el.dataset.day, el]
+          )
         );
       let lastDay = null;
       const chronological = this.messageMode && this.queryOptions?.sort !== 'relevant';
@@ -1684,7 +1882,7 @@
         const style = getComputedStyle(this.host),
           base = parseFloat(style.getPropertyValue('--rcs-row-min-height')) || 64;
         let offset = 0,
-          previousDay = null;
+          previousDay: string | null = null;
         this.roomMeasurements ||= new Map();
         this.roomItems = this.hits.map((hit, position) => {
           const key = this.rowKey(hit),
@@ -1730,26 +1928,28 @@
           if (anchor) top = anchor.offset + oldWithin;
         }
       }
-      const lower = (value) => {
+      const lower = (value: number) => {
         let lo = 0,
-          hi = this.roomItems.length;
+          hi = this.roomItems!.length;
         while (lo < hi) {
           const mid = (lo + hi) >>> 1,
-            item = this.roomItems[mid];
+            item = this.roomItems![mid];
           if (item.offset + item.height <= value) lo = mid + 1;
           else hi = mid;
         }
         return lo;
       };
-      const viewportAnchor = virtual ? this.roomItems[lower(top)] : null,
+      const viewportAnchor = virtual ? this.roomItems![lower(top)] : null,
         anchorWithin = viewportAnchor ? top - viewportAnchor.offset : 0;
       const start = virtual ? lower(Math.max(0, top - 240)) : 0,
         end = virtual
-          ? Math.min(this.roomItems.length, lower(top + (this.results.clientHeight || 520) + 240) + 1)
+          ? Math.min(this.roomItems!.length, lower(top + (this.results.clientHeight || 520) + 240) + 1)
           : this.renderLimit;
-      const windowItems = virtual
-        ? this.roomItems.slice(start, end)
-        : this.hits.slice(0, end).map((hit, position) => ({ hit, position }));
+      const windowItems = (
+        virtual
+          ? this.roomItems!.slice(start, end)
+          : this.hits.slice(0, end).map((hit, position) => ({ hit, position }))
+      ) as RoomItem[];
       if (virtual) {
         this.roomTopSpacer ||= node('div', 'room-spacer');
         this.roomBottomSpacer ||= node('div', 'room-spacer');
@@ -1778,7 +1978,7 @@
           }
         }
         const key = this.rowKey(hit);
-        let row = this.rows.get(key);
+        let row = this.rows.get(key) as ResultRow;
         if (!row) {
           const result = node('button', 'result');
           result.type = 'button';
@@ -1790,7 +1990,7 @@
             heading.append(name, caption);
             copy.append(heading);
           } else copy.append(name, caption);
-          row = { result, copy, name, caption };
+          row = { result, copy, name, caption } as ResultRow;
           row.avatar = node('span', 'avatar');
           row.avatar.setAttribute('aria-hidden', 'true');
           result.append(row.avatar);
@@ -1799,7 +1999,7 @@
             copy.append(row.preview);
           }
           result.append(copy);
-          result.addEventListener('click', () => this.activate(row.position));
+          result.addEventListener('click', () => this.activate(row.position!));
           this.rows.set(key, row);
         }
         row.position = i;
@@ -1819,7 +2019,7 @@
             hit.status,
             hit.author,
             hit.authorSelf,
-            this.cache.get(hit.roomId)?.name,
+            this.cache.get(hit.roomId!)?.name,
             hit.text,
             hit.searchPreview,
             hit.timestamp,
@@ -1831,7 +2031,7 @@
           row.signature = signature;
           row.name.replaceChildren(
             !this.messageMode
-              ? highlight(hit.name, query, { shortTermsWholeWord: false })
+              ? highlight(hit.name!, query, { shortTermsWholeWord: false })
               : document.createTextNode(
                   this.kind === 'messages'
                     ? C.messageSender(hit, partner || {}).label
@@ -1847,11 +2047,11 @@
                 : unavailable
               : 'Open conversation'
             : hit.timestamp
-              ? C.messageTime(hit.timestamp, { sort: this.queryOptions?.sort })
+              ? C.messageTime(hit.timestamp!, { sort: this.queryOptions?.sort })
               : '';
           if (!this.messageMode && hit.timestamp && Number.isFinite(new Date(hit.timestamp).getTime())) {
-            row.caption.textContent = `${this.formatTime(hit.timestamp)}${hit.accountUnavailable ? ' · ' + unavailable : ''}`;
-            row.caption.title = `Last conversation activity · ${new Date(hit.timestamp).toLocaleString()}`;
+            row.caption.textContent = `${this.formatTime(hit.timestamp!)}${hit.accountUnavailable ? ' · ' + unavailable : ''}`;
+            row.caption.title = `Last conversation activity · ${new Date(hit.timestamp!).toLocaleString()}`;
           } else if (!this.messageMode && !this.loading) {
             row.caption.textContent = hit.accountUnavailable
               ? unavailable + ' · Date unavailable'
@@ -1862,11 +2062,11 @@
           if (!this.messageMode && (hit.type === 'reddit_modmail' || hit.membership === 'invite'))
             row.caption.textContent = `${hit.type === 'reddit_modmail' ? 'Community chat' : 'Chat'}${hit.membership === 'invite' ? ' · Request pending' : ''}${hit.timestamp ? ` · ${this.formatTime(hit.timestamp)}` : ''}`;
           if (this.isGlobal)
-            row.caption.textContent = `${this.cache.get(hit.roomId)?.name || 'Saved conversation'}${hit.timestamp ? ` · ${C.messageTime(hit.timestamp, { sort: this.queryOptions?.sort })}` : ''}`;
+            row.caption.textContent = `${this.cache.get(hit.roomId!)?.name || 'Saved conversation'}${hit.timestamp ? ` · ${C.messageTime(hit.timestamp, { sort: this.queryOptions?.sort })}` : ''}`;
           if (row.preview) {
             const max = excerptMax - (this.kind === 'messages' && hit.authorSelf ? 5 : 0);
             const snippet = C.searchExcerpt(hit, query, { ...this.queryOptions, max });
-            const sender = C.messageSender(hit, partner || this.cache.get(hit.roomId) || {});
+            const sender = C.messageSender(hit, partner || this.cache.get(hit.roomId!) || {});
             row.preview.classList.toggle('has-image', hit.attachmentType === 'image');
             if (hit.attachmentType === 'image' && this.mediaView)
               row.preview.replaceChildren(
@@ -1884,9 +2084,9 @@
               );
             row.preview.classList.toggle(
               'link-snippet',
-              hit.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(hit.text)
+              hit.searchPreview?.link ?? /(?:https?:\/\/|www\.)/i.test(hit.text!)
             );
-            row.preview.title = hit.text;
+            row.preview.title = hit.text!;
             row.preview.onpointerenter = row.preview.onpointerleave = null;
             if (hit.attachmentType !== 'image')
               globalThis.RCSMediaPreview?.savedTitle?.(
@@ -1897,7 +2097,7 @@
               );
             row.result.setAttribute(
               'aria-label',
-              `${sender.label} sent: ${hit.attachmentType === 'image' ? globalThis.RCSMediaPreview?.label(hit) || 'Image' : snippet.text}. In ${partnerName || this.cache.get(hit.roomId)?.name || 'Saved conversation'}. ${C.fullTimestamp(hit.timestamp)}. Open message.`
+              `${sender.label} sent: ${hit.attachmentType === 'image' ? globalThis.RCSMediaPreview?.label(hit) || 'Image' : snippet.text}. In ${partnerName || this.cache.get(hit.roomId!)?.name || 'Saved conversation'}. ${C.fullTimestamp(hit.timestamp)}. Open message.`
             );
           }
         }
@@ -2045,7 +2245,7 @@
           row.measureContext = signaturePrefix;
           this.roomMeasurements.set(item.key, { hit: item.hit, context: signaturePrefix, height });
           while (this.roomMeasurements.size > 5000)
-            this.roomMeasurements.delete(this.roomMeasurements.keys().next().value);
+            this.roomMeasurements.delete(this.roomMeasurements.keys().next().value!);
           if (height !== item.rowHeight) {
             item.rowHeight = height;
             item.height = height + (item.heading ? 28 : 0);
@@ -2054,7 +2254,7 @@
         }
         if (changed) {
           let offset = 0;
-          for (const item of this.roomItems) {
+          for (const item of this.roomItems!) {
             item.offset = offset;
             offset += item.height;
           }
@@ -2110,14 +2310,14 @@
           node('div', 'hint', `Showing ${this.renderLimit} of ${this.hits.length}. Scroll for more.`)
         );
     }
-    formatTime(value) {
+    formatTime(value: number | string) {
       if (C.compactTime) return C.compactTime(value);
       const date = new Date(value);
       return Number.isNaN(date.getTime())
         ? value
         : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     }
-    move(direction, jump = false) {
+    move(direction: number, jump = false) {
       const total = this.hits.length;
       if (!total) return;
       const next =
@@ -2150,13 +2350,13 @@
       }
       if (this.kind === 'messages' && jump) this.jump(this.hits[this.active]);
     }
-    async activate(i) {
+    async activate(i: number) {
       const hit = this.hits[i];
       if (!hit) return;
       this.active = i;
       if (this.kind === 'list' && !this.isGlobal) {
         try {
-          if (globalThis.RCSData) await RCSData.request('open', { roomId: hit.id }).promise;
+          if (globalThis.RCSData) await RCSData!.request('open', { roomId: hit.id }).promise;
           else {
             const row = A.conversationNode?.(hit) || hit.element;
             if (!row?.isConnected) throw Error('Reddit chat is not connected yet. Please retry.');
@@ -2166,7 +2366,7 @@
           this.render();
           this.dismiss();
         } catch (error) {
-          this.status.textContent = error.message;
+          this.status.textContent = (error as Error).message;
         }
       } else {
         this.render();
@@ -2176,7 +2376,7 @@
     finishJump() {
       this.stopJumpScroll?.();
       this.stopJumpScroll = null;
-      clearTimeout(this.jumpRetry);
+      clearTimeout(this.jumpRetry!);
       this.jumpRetry = null;
       this.jumpTask = null;
     }
@@ -2185,7 +2385,7 @@
       this.jumpTask?.cancel?.();
       this.finishJump();
     }
-    async jump(hit) {
+    async jump(hit: ChatRecord) {
       this.cancelJump();
       const navigation = this.navigationGeneration;
       const room = hit.roomId || this.room;
@@ -2223,7 +2423,7 @@
       if (globalThis.RCSData) {
         this.status.textContent = 'Opening message…';
         try {
-          this.jumpTask = RCSData.request(
+          this.jumpTask = RCSData!.request<unknown, { label?: string }>(
             'jump',
             { roomId: room, eventId: hit.id, thread: Boolean(hit.thread) },
             (progress) => {
@@ -2238,7 +2438,7 @@
         } catch (error) {
           if (navigation === this.navigationGeneration) {
             this.finishJump();
-            this.status.textContent = error.message;
+            this.status.textContent = (error as Error).message;
           }
         }
         return;
@@ -2317,9 +2517,9 @@
       this.progress = '';
       this.updateLoad();
       const room = this.room;
-      const task =
+      const task: RCSDataTask<HistoryRecords> =
         this.kind === 'list' && globalThis.RCSDirectory
-          ? RCSDirectory.load(force, (progress) => {
+          ? RCSDirectory!.load!(force, (progress) => {
               if (this.dataTask !== task) return;
               if (progress.records) {
                 for (const record of progress.records)
@@ -2328,7 +2528,7 @@
               this.progress = `${progress.label} (${progress.loaded})`;
               if (!this.panel.hidden) this.scheduleResultsUpdate();
             })
-          : RCSData.request(
+          : RCSData!.request<HistoryRecords, DataProgress>(
               this.kind === 'list' ? 'conversations' : 'history',
               this.kind === 'list' ? {} : { roomId: room, refresh: force, dates: this.dates },
               (progress) => {
@@ -2382,7 +2582,7 @@
           else completeRooms.delete(room);
         }
       } catch (error) {
-        if (this.dataTask === task) this.notice = error.message;
+        if (this.dataTask === task) this.notice = (error as Error).message;
       } finally {
         if (this.dataTask === task) {
           this.dataTask = null;
@@ -2412,11 +2612,11 @@
       this.results.replaceChildren();
     }
     destroy() {
-      clearTimeout(this.resultsUpdateTimer);
-      clearTimeout(this.roomReadTimer);
+      clearTimeout(this.resultsUpdateTimer!);
+      clearTimeout(this.roomReadTimer!);
       this.roomReadTimer = null;
       this.restoreHeaderSearch();
-      cancelAnimationFrame(this.scrollFrame);
+      cancelAnimationFrame(this.scrollFrame!);
       this.headerActions?.destroy();
       this.cancelJump();
       document.removeEventListener('keydown', this.shortcut, true);
@@ -2494,7 +2694,7 @@
       }
   });
   document.addEventListener('rcs-conversation-activity', (event) => {
-    let value;
+    let value: ActivityPayload | undefined;
     try {
       value = JSON.parse(event.detail);
     } catch {
@@ -2508,7 +2708,7 @@
       if (
         record &&
         Number.isFinite(meta.unreadCount) &&
-        meta.unreadCount >= 0 &&
+        meta.unreadCount! >= 0 &&
         record.unreadCount !== meta.unreadCount
       ) {
         directory.set(id, { ...record, unreadCount: meta.unreadCount });
@@ -2523,7 +2723,7 @@
         }
   });
   document.addEventListener('rcs-history-changed', (event) => {
-    let value;
+    let value: HistoryChangedPayload | undefined;
     try {
       value = JSON.parse(event.detail);
     } catch {
@@ -2563,9 +2763,13 @@
     probeAt = 0;
   };
   // Chat elements or a shell position only: Reddit's feed components also carry shadow roots (measured 2026-11-19).
-  const chatCandidate = (node) =>
+  const chatCandidate = (node: Node) =>
     node.nodeType === 1 &&
-    Boolean(A.chatNode?.(node) || node.localName?.startsWith('rs-') || node.matches?.(chatSelector));
+    Boolean(
+      A.chatNode?.(node) ||
+        (node as Element).localName?.startsWith('rs-') ||
+        (node as Element).matches?.(chatSelector)
+    );
   // Native virtualization replaces rows on every scroll. Reconcile those
   // mutations once the gesture pauses, while bounding how long data can wait.
   let lastNativeScroll = 0,
@@ -2575,8 +2779,8 @@
   function scrollActive() {
     return lastNativeScroll && Date.now() - lastNativeScroll < scrollQuietMs;
   }
-  function queueRefresh(delay) {
-    clearTimeout(refreshTimer);
+  function queueRefresh(delay: number) {
+    clearTimeout(refreshTimer!);
     refreshTimer = setTimeout(() => {
       refreshTimer = null;
       if (scrollActive() && Date.now() - pendingSince < maxScrollDelayMs) {
@@ -2594,27 +2798,40 @@
     pendingSince = Date.now();
     queueRefresh(120);
   }
-  function nativeScroll(event) {
-    if (stopped || !chatEnabled || extensionNode(event.target)) return;
-    if (!event.composedPath().some((node) => (node.host || node).matches?.(A.selectors.scroller))) return;
+  function nativeScroll(event: Event) {
+    if (stopped || !chatEnabled || extensionNode(event.target as Node | null)) return;
+    if (
+      !event
+        .composedPath()
+        .some((node) => (((node as ShadowRoot).host || node) as Element).matches?.(A.selectors.scroller))
+    )
+      return;
     lastNativeScroll = Date.now();
   }
-  function composedParent(node) {
-    return node.parentElement || node.host || node.getRootNode?.().host;
+  function composedParent(node: Node): Node | null | undefined {
+    return (
+      (node as Element).parentElement ||
+      (node as ShadowRoot).host ||
+      (node as ComposedNode).getRootNode?.().host
+    );
   }
-  function extensionNode(node) {
-    for (let current = node; current; current = composedParent(current))
-      if (current.matches?.('[data-rcs-ui]')) return true;
+  function extensionNode(node: Node | null | undefined) {
+    for (let current: Node | null | undefined = node; current; current = composedParent(current))
+      if ((current as Element).matches?.('[data-rcs-ui]')) return true;
     return false;
   }
   const routeSelector = A.selectors.list + ', rs-app, #resizable, rs-room-list-header, rs-rooms-nav-filter';
-  function routeMutation(record) {
+  function routeMutation(record: MutationRecord) {
     if (record.type === 'attributes') {
-      if (record.target.matches?.(routeSelector)) return true;
+      if ((record.target as Element).matches?.(routeSelector)) return true;
       // Responsive routes can toggle a wrapper instead of the sidebar itself.
       for (const control of controls.values())
         if (control.kind === 'list')
-          for (let current = control.container; current; current = composedParent(current))
+          for (
+            let current: Node | null | undefined = control.container;
+            current;
+            current = composedParent(current)
+          )
             if (current === record.target) return true;
       return false;
     }
@@ -2622,19 +2839,20 @@
       record.type === 'childList' &&
       [...record.addedNodes, ...record.removedNodes].some(
         (node) =>
-          !extensionNode(node) && (node.matches?.(routeSelector) || node.querySelector?.(routeSelector))
+          !extensionNode(node) &&
+          ((node as Element).matches?.(routeSelector) || (node as Element).querySelector?.(routeSelector))
       )
     )
       return true;
-    for (let current = record.target; current; current = composedParent(current)) {
-      if (current.matches?.('rs-room-list-header, rs-rooms-nav-filter')) return true;
-      if (current.matches?.(A.selectors.row + ', ' + A.selectors.room)) return false;
+    for (let current: Node | null | undefined = record.target; current; current = composedParent(current)) {
+      if ((current as Element).matches?.('rs-room-list-header, rs-rooms-nav-filter')) return true;
+      if ((current as Element).matches?.(A.selectors.row + ', ' + A.selectors.room)) return false;
     }
     return false;
   }
   function scheduleNavigation() {
     if (stopped || !chatEnabled || fastScheduled) return;
-    clearTimeout(refreshTimer);
+    clearTimeout(refreshTimer!);
     refreshTimer = null;
     pendingSince = 0;
     scheduled = true;
@@ -2663,7 +2881,7 @@
       navigationFrame = requestAnimationFrame(follow);
     });
   }
-  function mutationsChanged(records) {
+  function mutationsChanged(records: MutationRecord[]) {
     if (stopped || !chatEnabled || !globalThis.document?.documentElement) return;
     if (idle && Date.now() < probeAt) {
       // No chat on this page: only a node that could be chat (or its shell) is worth a scan.
@@ -2675,9 +2893,10 @@
     }
     // Reddit re-rendering a chat (switching conversations) removes our bar with its own nodes. Put it back
     // before the next paint, like a route change, instead of after the 120 ms debounce (a visible collapse).
-    const ours = (node) =>
+    const ours = (node: Node) =>
       node.nodeType === 1 &&
-      (node.matches?.('[data-rcs-ui]') || Boolean(node.querySelector?.('[data-rcs-ui]')));
+      ((node as Element).matches?.('[data-rcs-ui]') ||
+        Boolean((node as Element).querySelector?.('[data-rcs-ui]')));
     const lostOurs = records.some(
       (record) =>
         record.type === 'childList' &&
@@ -2757,24 +2976,25 @@
         });
         observed.set(root, observer);
       }
-    const find = (selector) => [
-      ...new Set(
-        roots.flatMap((root) => [
-          ...(root.matches?.(selector) ? [root] : []),
-          ...root.querySelectorAll(selector)
-        ])
-      )
-    ];
+    const find = (selector: string) =>
+      [
+        ...new Set(
+          roots.flatMap((root) => [
+            ...(root.matches?.(selector) ? [root] : []),
+            ...root.querySelectorAll<HTMLElement>(selector)
+          ])
+        )
+      ] as HTMLElement[];
     const lists = find(A.selectors.list).filter(A.visible);
     // Some chat versions put list items straight into rs-app. Scope to their parent.
     if (!lists.length) {
       const row = find(A.selectors.row).find(A.visible);
-      if (row) lists.push(row.parentNode.host || row.parentElement);
+      if (row) lists.push(((row.parentNode as ShadowRoot).host || row.parentElement) as HTMLElement);
     }
     const rooms = find(A.selectors.room).filter(A.visible);
-    const live = new Map([
-      ...lists.map((list) => [list, 'list']),
-      ...rooms.map((room) => [room, 'messages'])
+    const live = new Map<HTMLElement, ChatKind>([
+      ...lists.map((list): [HTMLElement, ChatKind] => [list, 'list']),
+      ...rooms.map((room): [HTMLElement, ChatKind] => [room, 'messages'])
     ]);
     for (const [container, control] of controls)
       if (!live.has(container) || !control.host.isConnected) {
@@ -2790,8 +3010,8 @@
             retainedLists.set(context, { owner, control });
             while (retainedLists.size > 4) {
               const key = retainedLists.keys().next().value;
-              retainedLists.get(key).control.destroy();
-              retainedLists.delete(key);
+              retainedLists.get(key!)!.control.destroy();
+              retainedLists.delete(key!);
             }
             controls.delete(container);
             continue;
@@ -2819,13 +3039,15 @@
           controls.set(container, control);
         }
       } else {
-        const control = controls.get(container);
+        const control = controls.get(container)!;
         if (control.suspended) control.resume(container);
         else control.sync();
       }
     }
     // The minimized bar lives in a separate shadow root from rs-app.
-    const restore = roots.flatMap((root) => [...root.querySelectorAll(restoreSelector)]).find(A.visible);
+    const restore = roots
+      .flatMap((root) => [...root.querySelectorAll<HTMLElement>(restoreSelector)])
+      .find(A.visible);
     if (
       collapsedControl &&
       (!collapsedControl.host.isConnected || !restore || collapsedControl.restore !== restore)
@@ -2845,7 +3067,7 @@
         schedule();
       });
       root.append(node('style', '', css), button);
-      restore.parentElement.append(host);
+      restore.parentElement!.append(host);
       collapsedControl = { host, restore };
     }
     if (openListRequested) {
@@ -2861,8 +3083,8 @@
     }
     if (controls.size && !globalThis.RCSDirectory?.getStartup?.().pending)
       globalThis.RCSNativeLabels?.update(
-        directory,
-        index,
+        directory as never,
+        index as never,
         globalThis.RCSDirectory?.getOwner(),
         [...controls.values()].some((c) => c.kind === 'list' && c.loading),
         roots
@@ -2870,7 +3092,7 @@
     else globalThis.RCSNativeLabels?.prune();
   }
   function teardownChatUI() {
-    clearTimeout(refreshTimer);
+    clearTimeout(refreshTimer!);
     refreshTimer = null;
     cancelAnimationFrame(navigationFrame);
     navigationFrame = 0;
@@ -2889,7 +3111,7 @@
     collapsedControl = null;
     globalThis.RCSNativeLabels?.clear();
   }
-  function setChatEnabled(next) {
+  function setChatEnabled(next: unknown) {
     const value = next !== false;
     globalThis.RCSMessages?.setEnabled?.(value);
     globalThis.RCSDirectory?.setEnabled?.(value);
@@ -2910,7 +3132,7 @@
   // shadow roots hydrate, then rely on mutations within the active roots.
   let heartbeat = 0,
     hydrateUntil = 0,
-    stopDocumentObservation = null;
+    stopDocumentObservation: (() => void) | null = null;
   function stopHeartbeat() {
     clearTimeout(heartbeat);
     heartbeat = 0;
@@ -2927,7 +3149,7 @@
   }
   function watchChatDocument() {
     if (stopDocumentObservation) return;
-    const changed = (records) => {
+    const changed = (records: MutationRecord[]) => {
       if (chatEnabled && !globalThis.RTPostMenuDOM?.onlyMenuChanges(records)) mutationsChanged(records);
     };
     const hub = globalThis.RTCore?.observer;
@@ -2954,9 +3176,10 @@
     else if (observed.size || controls.size || hydrateUntil > Date.now()) chatAppeared();
   });
   for (const name of ['rcs-chat-present', 'rcs-chat-starting']) document.addEventListener(name, chatAppeared);
-  let onChatSettings = null,
+  let onChatSettings: ((message: ChatSettingsMessage | undefined, sender?: { id?: string }) => void) | null =
+      null,
     fasterChatSync = false;
-  const publishChatSync = (value) => {
+  const publishChatSync = (value: unknown) => {
     fasterChatSync = value === true;
     document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings', { detail: fasterChatSync }));
   };
@@ -2964,7 +3187,7 @@
     document.dispatchEvent(new CustomEvent('rcs-chat-sync-settings', { detail: fasterChatSync }));
   document.addEventListener('rcs-chat-sync-ready', onChatSyncReady);
   if (globalThis.chrome?.runtime?.id && chrome.runtime.sendMessage) {
-    onChatSettings = (message, sender) => {
+    onChatSettings = (message: ChatSettingsMessage | undefined, sender?: { id?: string }) => {
       if (
         sender?.id === chrome.runtime.id &&
         message?.scope === 'rt-posts' &&
@@ -2982,7 +3205,7 @@
       Promise.resolve().then(() => chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }))
     )
       .then(
-        (response) => {
+        (response: ChatStartupSettingsResponse | undefined) => {
           if (!stopped && response?.ok) {
             setChatEnabled(response.settings?.chatSearch !== false);
             publishChatSync(response.settings?.fasterChatSync);
@@ -3001,7 +3224,7 @@
     document.removeEventListener('rcs-chat-sync-ready', onChatSyncReady);
     if (onChatSettings)
       try {
-        chrome.runtime?.onMessage?.removeListener(onChatSettings);
+        chrome.runtime?.onMessage?.removeListener!(onChatSettings);
       } catch {}
     teardownChatUI();
     index.clear();

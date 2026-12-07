@@ -1,9 +1,9 @@
-import '../../extension/room-header-actions.js';
+import '../chat/room-header-actions';
 import '../chat/native-labels';
 import '../chat/date-picker';
 import '../chat/global-search-model';
-import '../../extension/media-preview.js';
+import '../chat/media-preview';
 import '../chat/unified-search-styles';
-import '../../extension/chat-filter-rail.js';
+import '../chat/chat-filter-rail';
 import '../chat/unified-search';
-import '../../extension/content.js';
+import '../chat/content';

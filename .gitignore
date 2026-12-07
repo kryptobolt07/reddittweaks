@@ -49,6 +49,11 @@ node_modules/
 /extension/search-core.js
 /extension/date-picker.js
 /extension/unified-search.js
+/extension/chat-filter-rail.js
+/extension/room-header-actions.js
+/extension/media-preview.js
+/extension/content.js
+/extension/page-bridge.js
 /extension/history-store.js
 /extension/directory-model.js
 /extension/global-search-model.js

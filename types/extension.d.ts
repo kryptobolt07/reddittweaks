@@ -956,10 +956,10 @@ interface RCSDataTask<T = unknown> {
   cancel(): void;
 }
 interface RCSDataApi {
-  request<T = unknown>(
+  request<T = unknown, P = unknown>(
     method: string,
     parameters?: object,
-    onProgress?: (progress: unknown) => void
+    onProgress?: (progress: P) => void
   ): RCSDataTask<T>;
 }
 declare var RCSData: RCSDataApi | undefined;
@@ -981,12 +981,12 @@ interface RCSHistoryEvent {
   type: string;
   sender: string;
   origin_server_ts?: number;
-  seq_id?: number;
+  seq_id?: number | string;
   redacts?: string;
   content?: RCSHistoryContent;
   unsigned?: {
     redacted_because?: unknown;
-    'm.relations'?: { 'm.thread'?: { count?: number } };
+    'm.relations'?: { 'm.thread'?: { count?: number; latest_event?: { origin_server_ts?: number } } };
   };
 }
 interface RCSHistoryPerson {
@@ -1001,7 +1001,7 @@ interface RCSHistoryMedia {
   [key: string]: unknown;
 }
 interface RCSHistoryScope {
-  cursor: string | null;
+  cursor: number | null;
   done: boolean;
   verifiedIds: Set<string>;
   headVerified: boolean;
@@ -1203,7 +1203,6 @@ declare var RCSUnifiedStyles: string;
 declare var RCSUnifiedToolStyles: string;
 declare var RCSLoadingStyles: string;
 declare var RCSRefreshStyles: string;
-declare var RCSMediaPreview: { styles?: string } | undefined;
 declare var RTContentMuteStyles: string;
 declare var RTSubredditArchiveStyles: string;
 declare var RTDownloadMediaStyles: string;
