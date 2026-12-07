@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-07
-- **Files:** `extension/popup.html`, `extension/popup.js`, `extension/popup.css`, `extension/popup-accounts.js`, `extension/popup-mutes.js`, `extension/access-broker.js`, `extension/post-model.js`, `extension/text-select.js`, `extension/post-discovery.js`, `src/posts/thread-restore.ts`
+- **Files:** `extension/popup.html`, `extension/popup.js`, `extension/popup.css`, `extension/popup-accounts.js`, `extension/popup-mutes.js`, `src/media/access-broker.ts`, `src/posts/post-model.ts`, `extension/text-select.js`, `src/posts/post-discovery.ts`, `src/posts/thread-restore.ts`
 - **Tests:** `tests/tweaks-popup.test.cjs`, `tests/access-broker.test.cjs`, `tests/post-model.test.cjs`, `tests/discovery-engine.test.cjs`, `tests/thread-restore.test.cjs`, `tests/post-discovery.test.cjs`, `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/text-select.test.cjs`
 - **History Archive:** `docs/archive/popup-settings-history.md`
 

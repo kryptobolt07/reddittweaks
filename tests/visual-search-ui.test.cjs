@@ -884,7 +884,7 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   const routeSrc = fs.readFileSync(join(__dirname, '../src/posts/discovery-route.ts'), 'utf8');
   assert.match(routeSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*visualActive/);
   assert.match(pdSrc, /visualActive: document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
-  const saSrc = fs.readFileSync(join(__dirname, '../src/feeds/subreddit-archive.js'), 'utf8');
+  const saSrc = fs.readFileSync(join(__dirname, '../src/feeds/subreddit-archive.ts'), 'utf8');
   assert.match(
     saSrc,
     /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
@@ -1546,7 +1546,10 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
   frameSays(W, frame2, { type: 'hello' });
   frameSays(W, frame2, { type: 'swipe', direction: 'down' });
   assert.equal(D.querySelector('dialog.rt-vs-viewer'), null, 'swipe down closes');
-  assert.match(read('visual-player.js'), /post\('swipe', \{ direction: dx < 0 \? 'next' : 'previous' \}\)/);
+  assert.match(
+    fs.readFileSync(join(__dirname, '../src/visual-search/visual-player.ts'), 'utf8'),
+    /post\('swipe', \{ direction: dx < 0 \? 'next' : 'previous' \}\)/
+  );
 });
 
 test('touch: holding a clip shows loading ring and preloads in parallel, then latches playback on until stopped', async (t) => {

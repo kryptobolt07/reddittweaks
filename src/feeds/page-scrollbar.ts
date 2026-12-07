@@ -3,6 +3,8 @@
    "body {overflow: auto !important}". A page that is short while it loads then loses its scrollbar, and Reddit's logo
    and columns sit half a scrollbar to the right until the content arrives. The stylesheet makes the page 1px taller
    than the window: unlike scrollbar-gutter, that leaves every width Reddit measures by as it is. */
+declare var RTPageScrollbar: Readonly<{ sync(): boolean | undefined }> | undefined;
+
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTPageScrollbar || !globalThis.RTCore) return;
@@ -13,7 +15,7 @@
   let wanted = true;
   const sync = () => document.documentElement?.toggleAttribute(ATTR, wanted && PAGES.test(location.pathname));
   // Off with every feature that replaces a page's content: then Reddit's page is left as the browser has it.
-  const apply = (settings) => {
+  const apply = (settings: Partial<RTSettings> | null) => {
     wanted =
       !settings ||
       settings.postDiscovery !== false ||

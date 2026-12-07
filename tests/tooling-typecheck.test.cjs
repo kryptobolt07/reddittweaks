@@ -27,10 +27,7 @@ test('tsconfig.json checks TypeScript modules and opts existing JavaScript contr
   ]) {
     assert.ok(tsconfig.include.includes(required), `tsconfig.json must include ${required}`);
   }
-  for (const file of [
-    'extension/rt-core.js',
-    'scripts/build.mjs'
-  ]) {
+  for (const file of ['extension/rt-core.js', 'scripts/build.mjs']) {
     assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /^\/\/ @ts-check$/m);
   }
 });

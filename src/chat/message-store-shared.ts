@@ -1,8 +1,14 @@
 /* Validators shared by the saved-message worker and the isolated-world client. */
+declare var RCSMessageShared: Readonly<{
+  ownerOK(value: unknown): value is string;
+  previewURL(value: unknown): string;
+}>;
+
 (() => {
   'use strict';
-  const ownerOK = (value) => typeof value === 'string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(value);
-  function previewURL(value) {
+  const ownerOK = (value: unknown): value is string =>
+    typeof value === 'string' && /^@[^:\s]{1,200}:[^\s]{1,200}$/.test(value);
+  function previewURL(value: unknown) {
     if (typeof value !== 'string' || !value || value.length > 2000) return '';
     try {
       const url = new URL(value);

@@ -4,8 +4,8 @@ User report (screenshots): opening Reddit chat after a while or after a browser 
 
 ## Status
 
-- Done: later cached pages read 100 at a time (`extension/chat-cache-read.js`, page world, wraps `rs-matrix-client.startSync` → `client.store.getSavedSync`).
-- Implemented: one-time bounded presentation hold (`extension/chat-startup.js`), loaded at document start with bounded shadow-hydration discovery; no additional sync loop or ongoing timer after the first hold.
+- Done: later cached pages read 100 at a time (`src/chat/chat-cache-read.ts`, page world, wraps `rs-matrix-client.startSync` → `client.store.getSavedSync`).
+- Implemented: one-time bounded presentation hold (`src/chat/chat-startup.ts`), loaded at document start with bounded shadow-hydration discovery; no additional sync loop or ongoing timer after the first hold.
 
 ## Measured (live, read-only)
 

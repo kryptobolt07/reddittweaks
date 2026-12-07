@@ -3,31 +3,62 @@
    Read-only: comments and account facts are read through the page bridge; nothing is posted or stored. */
 import { watchDocumentChildren } from '../core/document-observer';
 import { bridgeRead } from './page-tool-request';
+import type {
+  Coverage,
+  DialogShell,
+  DrawMode,
+  DrawOption,
+  DrawResult,
+  Entry,
+  FormControls,
+  PublicRaffle,
+  RaffleDialog,
+  RaffleModel,
+  RaffleOptions,
+  RafflePost,
+  RaffleRead,
+  RaffleRuleSet,
+  RaffleView,
+  RafflerRead,
+  RafflerReplies,
+  RafflerRequest,
+  SendOutcome,
+  SuggestedPerson,
+  ThreadCacheEntry,
+  ThreadLoader,
+  ThreadPage,
+  UsersPopup,
+  Winner
+} from './raffle-ui-types';
+
+declare global {
+  var RTRaffleModel: RaffleModel | undefined;
+}
 
 (() => {
   'use strict';
   if (globalThis.RTRaffle) return;
   const M = globalThis.RTPostModel,
-    R = globalThis.RTRaffleModel,
-    F = globalThis.RTFeedFilters;
+    R = globalThis.RTRaffleModel!,
+    F = globalThis.RTFeedFilters!;
   if (!M || !R || !F) return;
   // Reading limits (FINDINGS.md: ~90 top-level comments per client page, ~83 KB per "more replies" page).
   const TOP_PAGES = 120,
     REPLY_REQUESTS = 800,
     REPLY_PARALLEL = 2;
   const MOBILE = '(max-width: 640px)';
-  const make = (tag, cls, text) => {
+  const make = <Tag extends string>(tag: Tag, cls?: string, text?: string) => {
     let el;
     if (tag.includes('-')) {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>'));
+      el = document.adoptNode(globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>')!);
     } else el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null && text !== '') el.textContent = text;
-    return el;
+    return el as Tag extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[Tag] : HTMLElement;
   };
   const svgNS = 'http://www.w3.org/2000/svg';
-  function icon(d, size = 20) {
+  function icon(d: string, size = 20) {
     const svg = document.createElementNS(svgNS, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -93,7 +124,7 @@ import { bridgeRead } from './page-tool-request';
       'M4.2 12.8V4.4a1.2 1.2 0 011.2-1.2h7.3'
     ]
   };
-  function glyph(name, size = 20) {
+  function glyph(name: keyof typeof GLYPHS, size = 20) {
     const svg = document.createElementNS(svgNS, 'svg');
     for (const [k, v] of Object.entries({
       fill: 'none',
@@ -146,7 +177,7 @@ import { bridgeRead } from './page-tool-request';
   }
   const nameOK = /^[A-Za-z0-9_-]{3,20}$/;
   // Profile pictures only from Reddit's own image hosts.
-  const safePicture = (value) => {
+  const safePicture = (value: unknown) => {
     try {
       const url = new URL(String(value || ''));
       return url.protocol === 'https:' &&
@@ -161,13 +192,13 @@ import { bridgeRead } from './page-tool-request';
   };
   const CLOSE =
     'm11.273 10 5.363-5.363a.9.9 0 10-1.273-1.273L10 8.727 4.637 3.364a.9.9 0 10-1.273 1.273L8.727 10l-5.363 5.363a.9.9 0 101.274 1.273L10 11.273l5.363 5.363a.897.897 0 001.274 0 .9.9 0 000-1.273L11.275 10Z';
-  const n = (value) => Number(value).toLocaleString('en-US');
+  const n = (value: unknown) => Number(value).toLocaleString('en-US');
 
   // One date style for both kinds of results (the reader's locale and time zone).
-  const dateText = (seconds) =>
+  const dateText = (seconds: number) =>
     new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   // Reddit Raffler writes "November 15 2026, 1:07am" in UTC.
-  const rafflerDate = (text) => {
+  const rafflerDate = (text?: string) => {
     const m = String(text || '').match(/^([A-Z][a-z]+) (\d{1,2}) (\d{4}), (\d{1,2}):(\d{2})([ap]m)$/);
     if (!m) return text || '';
     const month = [
@@ -189,7 +220,9 @@ import { bridgeRead } from './page-tool-request';
     return dateText(Date.UTC(Number(m[3]), month, Number(m[2]), hour, Number(m[5])) / 1000);
   };
   // Reddit Raffler requests run in the extension worker (raffler-broker.js), which holds the host permission.
-  async function defaultRaffler(message) {
+  async function defaultRaffler<Action extends keyof RafflerReplies>(
+    message: RafflerRequest<Action>
+  ): Promise<RafflerReplies[Action]> {
     const response = await chrome.runtime.sendMessage({ scope: 'rt-raffler', ...message });
     if (!response?.ok)
       throw Object.assign(Error(response?.error || 'Reddit Raffler request failed.'), {
@@ -197,19 +230,19 @@ import { bridgeRead } from './page-tool-request';
       });
     return response;
   }
-  async function defaultSettings() {
+  async function defaultSettings(): Promise<Partial<RTSettings> | null> {
     const response = await (globalThis.RTCore?.settings.getResponse() ||
       chrome.runtime.sendMessage({ scope: 'rt-posts', action: 'get-settings' }));
     if (!response?.ok) throw Error('Settings unavailable.');
     return response.settings;
   }
   // Reddit's default avatars, chosen the way Reddit does for users without one (0–7).
-  const defaultAvatar = (name) =>
+  const defaultAvatar = (name: unknown) =>
     'https://www.redditstatic.com/avatars/defaults/v2/avatar_default_' +
     ([...String(name)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 8) +
     '.png';
-  const wait = (ms, signal) =>
-    new Promise((resolve, reject) => {
+  const wait = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
       const t = setTimeout(resolve, ms);
       signal?.addEventListener(
         'abort',
@@ -220,7 +253,7 @@ import { bridgeRead } from './page-tool-request';
         { once: true }
       );
     });
-  function afterPaint(work) {
+  function afterPaint(work: () => void) {
     if (!document.hidden && typeof requestAnimationFrame === 'function') {
       let frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(work);
@@ -232,13 +265,38 @@ import { bridgeRead } from './page-tool-request';
   }
 
   class Raffle {
+    declare read: RaffleRead;
+    declare raffler: RafflerRead;
+    declare readSettings: NonNullable<RaffleOptions['readSettings']>;
+    declare random: RaffleOptions['random'];
+    declare enabled: boolean;
+    declare dead: boolean;
+    declare dialog: RaffleDialog | null;
+    declare onRecords: ((records: MutationRecord[]) => void) | undefined;
+    declare onSettings: ((changes: Record<string, RTStorageChange>, area: string) => void) | undefined;
+    declare onSettingsMessage: ((message?: { scope?: string; action?: string }) => void) | undefined;
+    declare onPress: (event: Event) => void;
+    declare onNear: (event: Event) => void;
+    declare ready: Promise<void>;
+    declare settingsRetry: number | undefined;
+    declare stopWatching: (() => void) | undefined;
+    declare raffleStatus:
+      | Map<
+          string,
+          { at: number; status?: { exists: boolean; verified?: boolean } | null; menus: Set<Element> }
+        >
+      | undefined;
+    declare pendingDialog: DialogShell | null | undefined;
+    declare excerptFrame: number | undefined;
+    declare excerptObserver: ResizeObserver | null | undefined;
+
     constructor({
-      read = bridgeRead,
+      read = bridgeRead as RaffleRead,
       readSettings = defaultSettings,
       observe = true,
       random,
       raffler = defaultRaffler
-    } = {}) {
+    }: RaffleOptions = {}) {
       this.read = read;
       this.raffler = raffler;
       this.readSettings = readSettings;
@@ -249,17 +307,19 @@ import { bridgeRead } from './page-tool-request';
       if (observe) {
         this.onRecords = (records) => {
           if (!this.enabled) return;
-          const menus = new Set();
+          const menus = new Set<Element>();
           let portalChanged = false;
           for (const record of records) {
-            const menu = record.target.closest?.('shreddit-post-overflow-menu');
+            const menu = (record.target as Element).closest?.('shreddit-post-overflow-menu');
             if (menu) menus.add(menu);
-            if (record.target.closest?.('#post-overflow-menu-bottom-sheet')) portalChanged = true;
+            if ((record.target as Element).closest?.('#post-overflow-menu-bottom-sheet'))
+              portalChanged = true;
             for (const node of record.addedNodes) {
-              if (node.matches?.('shreddit-post-overflow-menu')) menus.add(node);
-              else if (node.firstElementChild)
-                for (const menu of node.querySelectorAll('shreddit-post-overflow-menu')) menus.add(menu);
-              if (node.id === 'post-overflow-menu-bottom-sheet') portalChanged = true;
+              if ((node as Element).matches?.('shreddit-post-overflow-menu')) menus.add(node as Element);
+              else if ((node as Element).firstElementChild)
+                for (const menu of (node as Element).querySelectorAll('shreddit-post-overflow-menu'))
+                  menus.add(menu);
+              if ((node as Element).id === 'post-overflow-menu-bottom-sheet') portalChanged = true;
             }
           }
           for (const menu of menus) this.syncMenu(menu);
@@ -280,8 +340,16 @@ import { bridgeRead } from './page-tool-request';
       }
       // Safety net: make sure the item exists the moment a post's ⋯ button is pressed, before Reddit draws the menu.
       this.onPress = (event) => {
-        if (!this.enabled || (event.type === 'keydown' && !['Enter', ' '].includes(event.key))) return;
-        const menu = event.composedPath?.().find((node) => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
+        if (
+          !this.enabled ||
+          (event.type === 'keydown' && !['Enter', ' '].includes((event as KeyboardEvent).key))
+        )
+          return;
+        const menu = event
+          .composedPath?.()
+          .find(
+            (node): node is HTMLElement => (node as HTMLElement)?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU'
+          );
         if (menu) {
           this.syncMenu(menu);
           this.menuStatus(menu);
@@ -291,13 +359,17 @@ import { bridgeRead } from './page-tool-request';
       // Fetch the Reddit Raffler status as ⋯ is hovered or focused, so the menu usually opens with it already known.
       this.onNear = (event) => {
         if (!this.enabled) return;
-        const target = event.target;
+        const target = event.target as Element | null;
         let menu =
           target?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU'
             ? target
             : target?.closest?.('shreddit-post-overflow-menu');
         if (!menu && target?.shadowRoot)
-          menu = event.composedPath?.().find((node) => node?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU');
+          menu = event
+            .composedPath?.()
+            .find(
+              (node): node is HTMLElement => (node as HTMLElement)?.tagName === 'SHREDDIT-POST-OVERFLOW-MENU'
+            );
         if (menu) this.menuStatus(menu);
       };
       this.ready = this.loadSettings();
@@ -326,7 +398,7 @@ import { bridgeRead } from './page-tool-request';
           );
       }
     }
-    watch(enabled) {
+    watch(enabled: boolean) {
       const action = enabled ? 'addEventListener' : 'removeEventListener';
       for (const type of ['pointerdown', 'keydown']) document[action](type, this.onPress, true);
       for (const type of ['pointerover', 'focusin']) document[action](type, this.onNear, true);
@@ -346,14 +418,14 @@ import { bridgeRead } from './page-tool-request';
       this.stopWatching?.();
       this.stopWatching = undefined;
       try {
-        chrome.storage?.onChanged?.removeListener(this.onSettings);
+        chrome.storage?.onChanged?.removeListener!(this.onSettings!);
       } catch {}
       try {
-        chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);
+        chrome.runtime?.onMessage?.removeListener!(this.onSettingsMessage!);
       } catch {}
       this.close(true);
-      const slots = new Set();
-      for (const item of document.querySelectorAll('[data-rt-raffle="item"]')) {
+      const slots = new Set<Element>();
+      for (const item of document.querySelectorAll<HTMLElement>('[data-rt-raffle="item"]')) {
         const slot = item.closest?.('[slot="devvit-context-actions"]');
         if (slot) slots.add(slot);
         item.remove();
@@ -368,7 +440,7 @@ import { bridgeRead } from './page-tool-request';
       this.dedupe();
       if (!this.enabled) this.close(true);
     }
-    syncMenu(menu) {
+    syncMenu(menu: Element) {
       if (!menu.isConnected) return;
       const existing = menu.querySelector(':scope > [slot="devvit-context-actions"] [data-rt-raffle="item"]');
       if (!this.enabled) {
@@ -398,8 +470,8 @@ import { bridgeRead } from './page-tool-request';
       const portal = document.getElementById('post-overflow-menu-bottom-sheet');
       if (!portal) return;
       if (!this.enabled) {
-        const slots = new Set();
-        for (const item of portal.querySelectorAll('[data-rt-raffle="item"]')) {
+        const slots = new Set<Element>();
+        for (const item of portal.querySelectorAll<HTMLElement>('[data-rt-raffle="item"]')) {
           const slot = item.closest?.('[slot="devvit-context-actions"]');
           if (slot) slots.add(slot);
           item.remove();
@@ -409,27 +481,27 @@ import { bridgeRead } from './page-tool-request';
       }
       globalThis.RTPostMenuDOM?.retainAction(portal, '[data-rt-raffle="item"]');
     }
-    statusItems(menu) {
+    statusItems(menu: Element) {
       const id = String(menu.getAttribute('post-id') || '')
         .replace(/^t3_/i, '')
         .toLowerCase();
-      const items = [...menu.querySelectorAll('[data-rt-raffle="item"]')];
+      const items = [...menu.querySelectorAll<HTMLElement>('[data-rt-raffle="item"]')];
       const portal = document.getElementById('post-overflow-menu-bottom-sheet');
       if (portal)
         items.push(
-          ...[...portal.querySelectorAll('[data-rt-raffle="item"]')].filter(
+          ...[...portal.querySelectorAll<HTMLElement>('[data-rt-raffle="item"]')].filter(
             (item) => item.dataset.rtPostId === id
           )
         );
       for (const flyout of document.querySelectorAll('[data-rt-menu-group="flyout"]'))
         items.push(
-          ...[...flyout.querySelectorAll('[data-rt-raffle="item"]')].filter(
+          ...[...flyout.querySelectorAll<HTMLElement>('[data-rt-raffle="item"]')].filter(
             (item) => item.dataset.rtPostId === id
           )
         );
       return items;
     }
-    menuItem(menu) {
+    menuItem(menu: Element) {
       // Reddit's own single-line menu-item markup: li[role=presentation] > div[role=menuitem].
       const li = make('li', 'relative list-none mt-0');
       li.setAttribute('role', 'presentation');
@@ -463,10 +535,10 @@ import { bridgeRead } from './page-tool-request';
         .replace(/^t3_/i, '')
         .toLowerCase();
       this.applyStatus(li, this.raffleStatus?.get(id)?.status);
-      const choose = (event) => {
+      const choose = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
-        const trigger = menu.querySelector('button[aria-haspopup]');
+        const trigger = menu.querySelector<HTMLButtonElement>('button[aria-haspopup]');
         this.openFromMenu(this.postOf(menu), trigger, li);
       };
       row.addEventListener('click', choose);
@@ -477,7 +549,7 @@ import { bridgeRead } from './page-tool-request';
     }
     /* A post's Reddit Raffler status: "View raffle results" when a public raffle exists, otherwise "Run a raffle".
        Checked as ⋯ is hovered, focused or pressed, at most once per post every 5 minutes; a failed check shows "Run a raffle". */
-    async menuStatus(menu) {
+    async menuStatus(menu: Element) {
       if (!this.enabled) return;
       const id = String(menu.getAttribute('post-id') || '')
         .replace(/^t3_/i, '')
@@ -490,8 +562,12 @@ import { bridgeRead } from './page-tool-request';
         else cached.menus.add(menu);
         return;
       }
-      const entry = { at: Date.now(), status: null, menus: new Set([menu]) };
-      if (this.raffleStatus.size >= 200) this.raffleStatus.delete(this.raffleStatus.keys().next().value);
+      const entry: NonNullable<Raffle['raffleStatus']> extends Map<string, infer Status> ? Status : never = {
+        at: Date.now(),
+        status: null,
+        menus: new Set([menu])
+      };
+      if (this.raffleStatus.size >= 200) this.raffleStatus.delete(this.raffleStatus.keys().next().value!);
       this.raffleStatus.set(id, entry);
       let status;
       try {
@@ -505,12 +581,12 @@ import { bridgeRead } from './page-tool-request';
       entry.menus.clear();
       for (const item of items) this.applyStatus(item, status || { exists: false });
     }
-    applyStatus(item, status) {
+    applyStatus(item: HTMLElement, status?: { exists: boolean; verified?: boolean } | null) {
       if (!item || !status) return;
       const drawn = Boolean(status.exists);
       const label = drawn ? 'View raffle results' : 'Run a raffle';
       const title = item.querySelector('.text-body-2'),
-        row = item.querySelector('[role="menuitem"]');
+        row = item.querySelector<HTMLElement>('[role="menuitem"]');
       if (title && title.textContent !== label) title.textContent = label;
       if (row) {
         if (drawn) row.title = 'Drawn on Reddit Raffler' + (status.verified ? ' · verified' : '');
@@ -520,10 +596,10 @@ import { bridgeRead } from './page-tool-request';
       const state = drawn ? 'drawn' : 'none';
       if (item.dataset.rtRaffleState !== state) item.dataset.rtRaffleState = state;
     }
-    postOf(menu) {
+    postOf(menu: Element): RafflePost {
       const card = menu.closest('shreddit-post');
       return {
-        id: menu.getAttribute('post-id').replace(/^t3_/i, '').toLowerCase(),
+        id: menu.getAttribute('post-id')!.replace(/^t3_/i, '').toLowerCase(),
         author: menu.getAttribute('author-name') || card?.getAttribute('author') || '',
         subreddit: String(
           menu.getAttribute('subreddit-prefixed-name') || card?.getAttribute('subreddit-prefixed-name') || ''
@@ -537,7 +613,7 @@ import { bridgeRead } from './page-tool-request';
        Two ways to draw, chosen at the top: a public draw on Reddit Raffler (permanent results page, one per post) or a
        private draw here (not recorded, can be redone). Rules use Reddit's settings rows (FINDINGS.md). Revised
        2026-11-15 after an independent review (clear choice, one main action, exists-state, phone fixes, a11y). */
-    createDialogShell(post, trigger) {
+    createDialogShell(post: RafflePost, trigger: HTMLElement | null): DialogShell {
       const media = globalThis.matchMedia?.(MOBILE),
         narrow = media?.matches === true;
       const dialog = make('dialog', 'rt-raffle-dialog' + (narrow ? ' rt-raffle-sheet' : ''));
@@ -582,7 +658,7 @@ import { bridgeRead } from './page-tool-request';
       });
       return { dialog, card, h2, media, narrow, trigger };
     }
-    showDialog(shell) {
+    showDialog(shell: DialogShell) {
       document.body.append(shell.dialog);
       try {
         shell.dialog.showModal();
@@ -592,7 +668,7 @@ import { bridgeRead } from './page-tool-request';
       // Focus the heading instead of opening the phone keyboard.
       if (document.activeElement !== shell.h2) shell.h2.focus({ preventScroll: true });
     }
-    openFromMenu(post, trigger, item) {
+    openFromMenu(post: RafflePost, trigger: HTMLElement | null, item: HTMLElement) {
       if (this.pendingDialog?.item === item) return;
       this.close(true);
       const shell = this.createDialogShell(post, trigger);
@@ -630,7 +706,7 @@ import { bridgeRead } from './page-tool-request';
         });
       });
     }
-    open(post, trigger = null, shell = null) {
+    open(post: RafflePost, trigger: HTMLElement | null = null, shell: DialogShell | null = null) {
       if (!shell) {
         this.close(true);
         shell = this.createDialogShell(post, trigger);
@@ -647,7 +723,12 @@ import { bridgeRead } from './page-tool-request';
       const chooser = make('div', 'rt-raffle-choice');
       chooser.setAttribute('role', 'radiogroup');
       chooser.setAttribute('aria-label', 'How to draw');
-      const option = (value, title, caption, symbol) => {
+      const option = (
+        value: DrawMode,
+        title: string,
+        caption: string,
+        symbol: keyof typeof GLYPHS
+      ): DrawOption => {
         const label = make('label', 'rt-raffle-option');
         label.dataset.rtMode = value;
         const radio = make('input');
@@ -676,14 +757,19 @@ import { bridgeRead } from './page-tool-request';
       statusBox.append(status, progress);
       const form = make('form', 'rt-raffle-form');
       form.noValidate = true;
-      const symbolBox = (name) => {
+      const symbolBox = (name: keyof typeof GLYPHS) => {
         const box = make('span', 'rt-raffle-row-icon');
         box.append(glyph(name, 18));
         return box;
       };
-      const row = (label, caption, control, { forId, name, symbol } = {}) => {
+      const row = (
+        label: string,
+        caption: string,
+        control: Node,
+        { forId, name, symbol }: { forId?: string; name?: string; symbol?: keyof typeof GLYPHS } = {}
+      ) => {
         const wrap = make(forId ? 'label' : 'div', 'rt-raffle-row');
-        if (forId) wrap.htmlFor = forId;
+        if (forId) (wrap as HTMLLabelElement).htmlFor = forId;
         if (name) wrap.dataset.rtRow = name;
         const text = make('span', 'rt-raffle-row-text');
         text.append(make('span', 'rt-raffle-row-label', label));
@@ -696,7 +782,12 @@ import { bridgeRead } from './page-tool-request';
         return wrap;
       };
       // Text-like fields stack under their label at full width, as in the redaction dialog.
-      const stacked = (label, caption, control, { name, symbol, tag = 'div' }) => {
+      const stacked = (
+        label: string,
+        caption: string,
+        control: Node | Node[],
+        { name, symbol, tag = 'div' }: { name: string; symbol: keyof typeof GLYPHS; tag?: string }
+      ) => {
         const wrap = make(tag, 'rt-raffle-row rt-raffle-row-stacked');
         wrap.dataset.rtRow = name;
         const head = make('span', 'rt-raffle-row-head'),
@@ -706,10 +797,10 @@ import { bridgeRead } from './page-tool-request';
           make('span', 'rt-raffle-row-caption', caption)
         );
         head.append(symbolBox(symbol), text);
-        wrap.append(head, ...[].concat(control));
+        wrap.append(head, ...([] as Node[]).concat(control));
         return wrap;
       };
-      const toggle = (name, checked, label) => {
+      const toggle = (name: string, checked: boolean, label: string) => {
         const wrap = make('span', 'rt-switch');
         const input = make('input');
         input.type = 'checkbox';
@@ -723,7 +814,7 @@ import { bridgeRead } from './page-tool-request';
         wrap.append(input, track);
         return wrap;
       };
-      const number = (name, value, min, max, label) => {
+      const number = (name: string, value: number, min: number, max: number, label: string) => {
         const input = make('input', 'rt-raffle-input');
         input.type = 'number';
         input.name = name;
@@ -734,7 +825,7 @@ import { bridgeRead } from './page-tool-request';
         input.setAttribute('aria-label', label);
         return input;
       };
-      const text = (name, placeholder, label) => {
+      const text = (name: string, placeholder: string, label: string) => {
         const input = make('input', 'rt-raffle-input rt-raffle-text');
         input.type = 'text';
         input.name = name;
@@ -753,7 +844,7 @@ import { bridgeRead } from './page-tool-request';
       users.setAttribute('aria-label', 'Exclude users');
       users.setAttribute('aria-haspopup', 'menu');
       users.setAttribute('aria-expanded', 'false');
-      users.append(usersCaption, F.svgIcon('caret-down', 16));
+      users.append(usersCaption, F.svgIcon('caret-down', 16)!);
       usersInput.type = 'hidden';
       usersInput.name = 'excludeUsers';
       users.addEventListener('click', () => this.openUsers());
@@ -765,7 +856,7 @@ import { bridgeRead } from './page-tool-request';
       for (const [b, label, delta] of [
         [minus, 'Fewer winners', -1],
         [plus, 'More winners', 1]
-      ]) {
+      ] as const) {
         b.type = 'button';
         b.setAttribute('aria-label', label);
         b.addEventListener('click', () => {
@@ -788,7 +879,7 @@ import { bridgeRead } from './page-tool-request';
         ['minCommentKarma', 'Comment karma', 1e9],
         ['minPostKarma', 'Post karma', 1e9],
         ['minTotalKarma', 'Total karma', 1e9]
-      ]) {
+      ] as const) {
         const field = make('label', 'rt-raffle-mini');
         field.append(
           make('span', 'rt-raffle-row-caption', label),
@@ -836,7 +927,7 @@ import { bridgeRead } from './page-tool-request';
         make('span', '', 'Draw from the comments read (Reddit didn’t return every comment)')
       );
       ackRow.hidden = true;
-      rulesView.append(chooser, publicOption.sub, statusBox, form, ackRow);
+      rulesView.append(chooser, publicOption.sub!, statusBox, form, ackRow);
       const resultsView = make('section', 'rt-raffle-view rt-raffle-results');
       resultsView.dataset.rtRaffleView = 'results';
       resultsView.hidden = true;
@@ -847,7 +938,7 @@ import { bridgeRead } from './page-tool-request';
       messageView.setAttribute('aria-label', 'Message winners');
       body.append(rulesView, resultsView, messageView, announce);
       // Footer: one main action per screen; a note beside it carries warnings (kept in view on phones).
-      const button = (label, slot, kind) => {
+      const button = (label: string, slot: string, kind: string) => {
         const b = make(
           'button',
           'button-medium button-' + kind + ' button inline-flex items-center justify-center px-md',
@@ -875,17 +966,17 @@ import { bridgeRead } from './page-tool-request';
       // Below 640 px Reddit's card stacks its button group; a secondary button moved to the leading slot sits on the
       // same line as the main one instead (the footer becomes a row in post-discovery.css).
       for (const b of [again, msgBack]) b.dataset.rtSlot = b.slot;
-      const footerSlots = (small) => {
-        for (const b of [again, msgBack]) b.slot = small ? 'tertiary-button' : b.dataset.rtSlot;
+      const footerSlots = (small: boolean) => {
+        for (const b of [again, msgBack]) b.slot = small ? 'tertiary-button' : b.dataset.rtSlot!;
       };
       footerSlots(narrow);
-      const state = (this.dialog = {
+      const state: RaffleDialog = (this.dialog = {
         dialog,
         card,
         post,
         trigger,
         h2,
-        form,
+        form: form as RaffleDialog['form'],
         winners,
         usersControl: users,
         usersCaption,
@@ -943,32 +1034,32 @@ import { bridgeRead } from './page-tool-request';
       });
       // Phone ↔ desktop follows rotation and resizing (Reddit's bottom sheet below 640 px).
       state.onMedia = () => {
-        const small = media.matches;
+        const small = media!.matches;
         dialog.classList.toggle('rt-raffle-sheet', small);
         card.setAttribute('appearance', small ? 'bottom-sheet' : 'modal');
         footerSlots(small);
       };
-      media?.addEventListener?.('change', state.onMedia);
+      media?.addEventListener?.('change', state.onMedia!);
       state.media = media;
       for (const { radio } of [publicOption, privateOption])
         radio.addEventListener('change', () => {
-          if (radio.checked) this.setMode(radio.value, { user: true });
+          if (radio.checked) this.setMode(radio.value as DrawMode, { user: true });
         });
       form.addEventListener('input', (event) => {
         state.touched = true;
         state.raffler.confirm = false;
         this.setNote('');
-        if (event.target.name !== 'winners') state.qualifiedRange = null;
-        if (event.target.name === 'topLevelOnly') {
+        if ((event.target as HTMLInputElement).name !== 'winners') state.qualifiedRange = null;
+        if ((event.target as HTMLInputElement).name === 'topLevelOnly') {
           state.privateReady = false;
           state.coverage = null;
           state.pool = null;
         }
-        if (event.target.name === 'excludeUsers') this.syncUsersCaption();
+        if ((event.target as HTMLInputElement).name === 'excludeUsers') this.syncUsersCaption();
         this.updateSummary();
       });
       form.addEventListener('change', (event) => {
-        if (event.target.name !== 'topLevelOnly') this.updateSummary();
+        if ((event.target as HTMLInputElement).name !== 'topLevelOnly') this.updateSummary();
       });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -990,7 +1081,7 @@ import { bridgeRead } from './page-tool-request';
       this.checkRaffler();
       return state;
     }
-    setMode(mode, { user = false } = {}) {
+    setMode(mode: DrawMode, { user = false } = {}) {
       const state = this.dialog;
       if (!state) return;
       state.mode = mode;
@@ -1002,7 +1093,7 @@ import { bridgeRead } from './page-tool-request';
       state.privateOption.label.dataset.selected = String(mode === 'private');
       this.updateSummary();
     }
-    showView(view) {
+    showView(view: RaffleView) {
       const state = this.dialog;
       if (!state) return;
       this.closeUsers(false);
@@ -1010,8 +1101,8 @@ import { bridgeRead } from './page-tool-request';
       state.raffler.confirm = false;
       state.againConfirm = false;
       state.closeAsked = false;
-      for (const name of ['rules', 'results', 'message']) {
-        state[name + 'View'].hidden = name !== view;
+      for (const name of ['rules', 'results', 'message'] as const) {
+        state[(name + 'View') as `${RaffleView}View`].hidden = name !== view;
         for (const b of state.views[name]) b.hidden = name !== view;
       }
       if (view === 'results' && state.result?.official) state.again.hidden = true;
@@ -1020,12 +1111,13 @@ import { bridgeRead } from './page-tool-request';
       this.setNote('');
       (view === 'rules'
         ? state.h2
-        : state[view + 'View'].querySelector('[tabindex="-1"]') || state.h2
+        : state[(view + 'View') as `${RaffleView}View`].querySelector<HTMLElement>('[tabindex="-1"]') ||
+          state.h2
       )?.focus?.({ preventScroll: true });
       this.updateSummary();
       if (view === 'message') this.syncSend();
     }
-    setNote(text, { alert = false } = {}) {
+    setNote(text: string, { alert = false } = {}) {
       const note = this.dialog?.note;
       if (!note) return;
       if (note.textContent !== text) note.textContent = text;
@@ -1033,7 +1125,7 @@ import { bridgeRead } from './page-tool-request';
       note.hidden = !text;
       if (text) note.scrollIntoView?.({ block: 'nearest' });
     }
-    say(text) {
+    say(text: string) {
       const a = this.dialog?.announce;
       if (a && text && a.textContent !== text) a.textContent = text;
     }
@@ -1067,8 +1159,8 @@ import { bridgeRead } from './page-tool-request';
       this.closeUsers(false);
       this.dialog = null;
       state.controller.abort();
-      state.media?.removeEventListener?.('change', state.onMedia);
-      if (state.onSignInReturn) window.removeEventListener('focus', state.onSignInReturn);
+      state.media?.removeEventListener?.('change', state.onMedia!);
+      if (state.onSignInReturn) window.removeEventListener('focus', state.onSignInReturn!);
       this.clearExcerptMeasurement();
       try {
         state.dialog.close();
@@ -1077,9 +1169,9 @@ import { bridgeRead } from './page-tool-request';
       if (state.trigger?.isConnected) state.trigger.focus({ preventScroll: true });
     }
     rules() {
-      const state = this.dialog,
-        raw = {};
-      for (const el of state.form.elements)
+      const state = this.dialog!,
+        raw: Record<string, unknown> = {};
+      for (const el of state!.form.elements as unknown as Iterable<HTMLInputElement>)
         if (el.name && el.type !== 'checkbox' && el.type !== 'button') raw[el.name] = el.value;
       raw.topLevelOnly = state.form.elements.topLevelOnly.checked;
       raw.excludeAuthor = state.form.elements.excludeAuthor.checked;
@@ -1106,7 +1198,7 @@ import { bridgeRead } from './page-tool-request';
       state.entries = new Map();
       state.coverage = null;
       this.updateSummary('Reading comments…');
-      const add = (list) => {
+      const add = (list?: unknown[]) => {
         for (const raw of list || []) {
           const item = R.entry(raw, { postId: state.post.id });
           if (!item) continue;
@@ -1120,7 +1212,7 @@ import { bridgeRead } from './page-tool-request';
         for (const e of state.entries.values()) if (e.topLevel) count++;
         return count;
       };
-      const tree = async (loader) => {
+      const tree = async (loader: ThreadLoader | null) => {
         for (let attempt = 0; ; attempt++) {
           const page = await this.read(
             { action: 'raffle-tree', postId: state.post.id, subreddit: state.post.subreddit, loader },
@@ -1134,11 +1226,15 @@ import { bridgeRead } from './page-tool-request';
         }
       };
       try {
-        let thread;
+        let thread: ThreadPage;
         try {
           thread = await this.thread(topLevelOnly);
         } catch (error) {
-          if (current() && /\bHTTP (?:403|410)\b/i.test(error?.message || '') && state.post.subreddit) {
+          if (
+            current() &&
+            /\bHTTP (?:403|410)\b/i.test((error as Error | undefined)?.message || '') &&
+            state.post.subreddit
+          ) {
             thread = {
               post: {
                 author: state.post.author || '',
@@ -1153,7 +1249,7 @@ import { bridgeRead } from './page-tool-request';
           } else throw error;
         }
         if (!current()) return;
-        for (const key of ['author', 'subreddit', 'title'])
+        for (const key of ['author', 'subreddit', 'title'] as const)
           if (thread.post?.[key] && !state.post[key]) state.post[key] = thread.post[key];
         if (thread.post?.author) state.post.author = thread.post.author;
         state.post.numComments = Number(thread.post?.numComments) || state.post.numComments || 0;
@@ -1161,13 +1257,13 @@ import { bridgeRead } from './page-tool-request';
         const needTop = (thread.missingTopLevel || []).length > 0,
           needReplies = !topLevelOnly && Number(thread.missingReplies) > 0;
         // stop: 'end' (Reddit's chain finished), 'cap', 'error' or 'rate-limited'.
-        let stop = 'end',
+        let stop: Coverage['stop'] = 'end',
           stopError = '',
           repliesLeft = 0,
           pages = 0;
         if (needTop || needReplies) {
-          const replies = [];
-          const step = (page) => {
+          const replies: ThreadLoader[] = [];
+          const step = (page: ThreadPage) => {
             add(page.entries);
             const loaders = page.loaders || [];
             if (!topLevelOnly) replies.push(...loaders.filter((l) => !l.topLevel));
@@ -1213,8 +1309,8 @@ import { bridgeRead } from './page-tool-request';
           } catch (error) {
             // Keep what was read; the read is incomplete, never failed outright.
             if (!current() || signal.aborted) return;
-            stop = error.rateLimited ? 'rate-limited' : 'error';
-            stopError = error.message;
+            stop = (error as { rateLimited?: boolean }).rateLimited ? 'rate-limited' : 'error';
+            stopError = (error as Error).message;
           }
         }
         state.coverage = {
@@ -1227,7 +1323,7 @@ import { bridgeRead } from './page-tool-request';
           numComments: state.post.numComments
         };
       } catch (error) {
-        if (current()) state.error = error.message;
+        if (current()) state.error = (error as Error).message;
       } finally {
         if (current()) {
           state.reading = false;
@@ -1240,29 +1336,29 @@ import { bridgeRead } from './page-tool-request';
     /* The thread read (the post partial and the comments partial's first page), shared by user suggestions and the
        private draw: kept for two minutes, so suggesting names and then drawing reads it once. A failed read is never
        kept. */
-    thread(topLevelOnly) {
-      const state = this.dialog;
+    thread(topLevelOnly: boolean): Promise<ThreadPage> {
+      const state = this.dialog!;
       state.threads ||= new Map();
       const key = String(Boolean(topLevelOnly)),
         cached = state.threads.get(key);
-      if (cached && Date.now() - cached.at < 120000) return cached.pending;
-      const entry = { at: Date.now() };
+      if (cached && Date.now() - cached.at < 120000) return cached.pending!;
+      const entry: ThreadCacheEntry = { at: Date.now() };
       entry.pending = this.read(
         { action: 'raffle-thread', postId: state.post.id, topLevelOnly: Boolean(topLevelOnly) },
         { signal: state.controller.signal, timeout: 45000 }
       ).catch((error) => {
-        if (state.threads.get(key) === entry) state.threads.delete(key);
+        if (state.threads!.get(key) === entry) state.threads!.delete(key);
         throw error;
       });
       state.threads.set(key, entry);
-      return entry.pending;
+      return entry.pending!;
     }
     // Commenters to suggest for Exclude users: from the comments already read, else from the thread read.
     commenters() {
-      const state = this.dialog,
+      const state = this.dialog!,
         rules = this.rules(),
         author = String(state.post.author || '').toLowerCase(),
-        people = new Map();
+        people = new Map<string, SuggestedPerson>();
       const source = state.entries.size
         ? [...state.entries.values()]
         : [...this.pageCommenters(), ...(state.suggestEntries || [])];
@@ -1271,15 +1367,15 @@ import { bridgeRead } from './page-tool-request';
         if (
           !nameOK.test(name || '') ||
           name === 'AutoModerator' ||
-          (rules.excludeAuthor && name.toLowerCase() === author)
+          (rules.excludeAuthor && name!.toLowerCase() === author)
         )
           continue;
-        const key = name.toLowerCase(),
+        const key = name!.toLowerCase(),
           seen = people.get(key);
         if (seen) {
           seen.count++;
           if (!seen.avatar && entry.avatar) seen.avatar = entry.avatar;
-        } else people.set(key, { author: name, avatar: entry.avatar || '', count: 1 });
+        } else people.set(key, { author: name!, avatar: entry.avatar || '', count: 1 });
       }
       for (const person of people.values())
         if (!person.avatar) person.avatar = state.pictures?.get(person.author.toLowerCase()) || '';
@@ -1287,9 +1383,9 @@ import { bridgeRead } from './page-tool-request';
     }
     /* Pictures for commenters the page hasn't drawn (rows the comments partial gave no picture): looked up only for rows that are shown,
        with the extension's cached avatar read, at most 60 per dialog and kept for the dialog. */
-    loadPicture(name) {
+    loadPicture(name: string) {
       const state = this.dialog,
-        key = name.toLowerCase();
+        key = name!.toLowerCase();
       if (!state) return;
       state.pictures ||= new Map();
       state.picturePending ||= new Set();
@@ -1310,10 +1406,10 @@ import { bridgeRead } from './page-tool-request';
         )
         .then((url) => {
           if (this.dialog !== state) return;
-          state.picturePending.delete(key);
-          state.pictures.set(key, url);
+          state.picturePending!.delete(key);
+          state.pictures!.set(key, url);
           if (!url) return;
-          for (const img of state.dialog.querySelectorAll(
+          for (const img of state.dialog.querySelectorAll<HTMLImageElement>(
             '[data-rt-avatar-for="' + CSS.escape(name) + '"] img'
           ))
             img.src = url;
@@ -1321,7 +1417,7 @@ import { bridgeRead } from './page-tool-request';
     }
     // Commenters Reddit has already drawn on this page for this post (no request): top-level ones unless replies count.
     pageCommenters() {
-      const state = this.dialog,
+      const state = this.dialog!,
         topLevelOnly = state.form.elements.topLevelOnly.checked,
         out = [];
       for (const el of document.querySelectorAll('shreddit-comment[author]')) {
@@ -1341,13 +1437,13 @@ import { bridgeRead } from './page-tool-request';
       state.suggestFailed = false;
       state.popup?.render?.();
       try {
-        let thread;
+        let thread: ThreadPage;
         try {
           thread = await this.thread(state.form.elements.topLevelOnly.checked);
         } catch (error) {
           if (
             this.dialog === state &&
-            /\bHTTP (?:403|410)\b/i.test(error?.message || '') &&
+            /\bHTTP (?:403|410)\b/i.test((error as Error | undefined)?.message || '') &&
             state.post.subreddit
           ) {
             thread = await this.read(
@@ -1359,7 +1455,7 @@ import { bridgeRead } from './page-tool-request';
         if (this.dialog !== state) return;
         state.suggestEntries = (thread.entries || [])
           .map((raw) => R.entry(raw, { postId: state.post.id }))
-          .filter(Boolean);
+          .filter(Boolean) as Entry[];
       } catch {
         if (this.dialog === state) state.suggestFailed = true;
       } finally {
@@ -1370,7 +1466,7 @@ import { bridgeRead } from './page-tool-request';
       }
     }
     syncUsersCaption() {
-      const state = this.dialog,
+      const state = this.dialog!,
         names = String(state.form.elements.excludeUsers.value || '')
           .split(/\s+/)
           .filter(Boolean);
@@ -1435,8 +1531,8 @@ import { bridgeRead } from './page-tool-request';
       clear.type = 'button';
       clear.hidden = true;
       clear.setAttribute('aria-label', 'Clear user search');
-      clear.append(F.svgIcon('close', 14));
-      field.append(F.svgIcon('search', 18), search, clear);
+      clear.append(F.svgIcon('close', 14)!);
+      field.append(F.svgIcon('search', 18)!, search, clear);
       head.append(field);
       const list = make('div', 'rt-sub-list');
       list.setAttribute('role', 'group');
@@ -1449,9 +1545,9 @@ import { bridgeRead } from './page-tool-request';
           .split(/\s+/)
           .filter(Boolean);
       const term = () => search.value.trim().replace(/^\/?u\//i, '');
-      const toggle = (name) => {
+      const toggle = (name: string) => {
         const names = picked(),
-          at = names.findIndex((v) => v.toLowerCase() === name.toLowerCase());
+          at = names.findIndex((v) => v.toLowerCase() === name!.toLowerCase());
         if (at >= 0) names.splice(at, 1);
         else names.push(name);
         input.value = names.join(' ');
@@ -1467,8 +1563,8 @@ import { bridgeRead } from './page-tool-request';
           chosenKeys = new Set(chosen.map((v) => v.toLowerCase())),
           q = term(),
           ql = q.toLowerCase();
-        const rows = chosen.map(
-          (name) => byKey.get(name.toLowerCase()) || { author: name, avatar: '', count: 0 }
+        const rows: SuggestedPerson[] = chosen.map(
+          (name) => byKey.get(name!.toLowerCase()) || { author: name!, avatar: '', count: 0 }
         );
         if (nameOK.test(q) && !chosenKeys.has(ql) && !byKey.has(ql))
           rows.push({ author: q, avatar: '', count: 0, typed: true });
@@ -1488,8 +1584,8 @@ import { bridgeRead } from './page-tool-request';
                 (seen) => {
                   for (const item of seen)
                     if (item.isIntersecting) {
-                      popup.watch.unobserve(item.target);
-                      this.loadPicture(item.target.dataset.rtUserRow);
+                      popup.watch!.unobserve(item.target);
+                      this.loadPicture((item.target as HTMLElement).dataset.rtUserRow!);
                     }
                 },
                 { root: list, rootMargin: '40px' }
@@ -1526,7 +1622,7 @@ import { bridgeRead } from './page-tool-request';
             )
           );
         list.scrollTop = keep;
-        const first = list.querySelector('[role^=menuitem]');
+        const first = list.querySelector<HTMLElement>('[role^=menuitem]');
         if (first) first.tabIndex = 0;
         note.textContent = state.suggestLoading
           ? rows.length
@@ -1562,18 +1658,18 @@ import { bridgeRead } from './page-tool-request';
             event.preventDefault();
             event.stopPropagation();
             const q = term().toLowerCase(),
-              row = [...list.querySelectorAll('[data-rt-user-row]')].find(
-                (r) => r.dataset.rtUserRow.toLowerCase() === q
+              row = [...list.querySelectorAll<HTMLElement>('[data-rt-user-row]')].find(
+                (r) => r.dataset.rtUserRow!.toLowerCase() === q
               );
             if (row) row.click();
             return;
           }
           if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-          const rows = [...list.querySelectorAll('[role^=menuitem]')];
+          const rows = [...list.querySelectorAll<HTMLElement>('[role^=menuitem]')];
           if (!rows.length) return;
           event.preventDefault();
           event.stopPropagation();
-          const at = rows.indexOf(document.activeElement),
+          const at = rows.indexOf(document.activeElement as HTMLElement),
             next =
               at < 0
                 ? event.key === 'ArrowUp'
@@ -1586,7 +1682,13 @@ import { bridgeRead } from './page-tool-request';
         },
         true
       );
-      const popup = (state.popup = { name: 'excludeUsers', el: menu, button, render, watch: null });
+      const popup: UsersPopup = (state.popup = {
+        name: 'excludeUsers',
+        el: menu,
+        button,
+        render,
+        watch: null
+      });
       popup.place = () => this.placeUsers();
       popup.outside = (event) => {
         const path = event.composedPath();
@@ -1596,7 +1698,7 @@ import { bridgeRead } from './page-tool-request';
       popup.follow = () => {
         popup.frame ||= requestAnimationFrame(() => {
           popup.frame = 0;
-          popup.place();
+          popup.place!();
         });
       };
       document.addEventListener('pointerdown', popup.outside, true);
@@ -1636,12 +1738,12 @@ import { bridgeRead } from './page-tool-request';
       const state = this.dialog,
         p = state?.popup;
       if (!p) return;
-      state.popup = null;
-      document.removeEventListener('pointerdown', p.outside, true);
-      window.removeEventListener('resize', p.follow);
-      window.removeEventListener('scroll', p.follow, true);
-      state.dialog.removeEventListener('wheel', p.follow);
-      state.dialog.removeEventListener('touchmove', p.follow);
+      state!.popup = null;
+      document.removeEventListener('pointerdown', p.outside!, true);
+      window.removeEventListener('resize', p.follow!);
+      window.removeEventListener('scroll', p.follow!, true);
+      state.dialog.removeEventListener('wheel', p.follow!);
+      state.dialog.removeEventListener('touchmove', p.follow!);
       if (p.frame) cancelAnimationFrame(p.frame);
       p.frame = 0;
       p.watch?.disconnect();
@@ -1650,14 +1752,14 @@ import { bridgeRead } from './page-tool-request';
       if (restore && p.button.isConnected) p.button.focus({ preventScroll: true });
     }
     coverageText() {
-      const state = this.dialog,
+      const state = this.dialog!,
         c = state.coverage;
       if (!c) return '';
       const why = {
         cap: 'stopped at the reading limit',
         error: 'Reddit stopped answering' + (c.stopError ? ' (' + c.stopError.replace(/\.$/, '') + ')' : ''),
         'rate-limited': 'Reddit kept asking us to slow down'
-      }[c.stop];
+      }[c.stop as Exclude<Coverage['stop'], 'end'>];
       let text =
         (c.stop === 'end' ? 'Read all ' : 'Read ') +
         n(c.topLevelRead) +
@@ -1723,7 +1825,7 @@ import { bridgeRead } from './page-tool-request';
       if (rules.excludeUsers.length > 97) why.push('can ignore at most 100 users');
       return why;
     }
-    updateSummary(message) {
+    updateSummary(message?: string) {
       const state = this.dialog;
       if (!state) return;
       const rules = this.rules(),
@@ -1743,13 +1845,13 @@ import { bridgeRead } from './page-tool-request';
           : 'None';
       state.accountHint.dataset.error = String(Boolean(karmaConflict));
       // Rows Reddit Raffler doesn't support: disabled in public mode, with the reason as their caption.
-      const rowState = (name, unsupported, caption, normal) => {
-        const row = state.form.querySelector('[data-rt-row="' + name + '"]');
+      const rowState = (name: string, unsupported: boolean, caption: string, normal: string) => {
+        const row = state.form.querySelector<HTMLElement>('[data-rt-row="' + name + '"]');
         if (!row) return;
         row.dataset.unsupported = String(unsupported);
         const control = row.querySelector('input');
         if (control) control.disabled = unsupported;
-        row.querySelector('.rt-raffle-row-caption').textContent = unsupported ? caption : normal;
+        row.querySelector('.rt-raffle-row-caption')!.textContent = unsupported ? caption : normal;
       };
       rowState(
         'topLevelOnly',
@@ -1763,7 +1865,7 @@ import { bridgeRead } from './page-tool-request';
         valid = Number.isInteger(want) && want >= 1 && want <= R.MAX_WINNERS;
       state.minus.disabled = !valid || want <= 1;
       state.plus.disabled = !valid || want >= R.MAX_WINNERS;
-      const winnersCaption = state.winnersRow.querySelector('.rt-raffle-row-caption');
+      const winnersCaption = state.winnersRow.querySelector<HTMLElement>('.rt-raffle-row-caption')!;
       // Status line: who can win (private) or who commented (public); the coverage detail only when it matters.
       let line = '',
         detail = '',
@@ -1814,7 +1916,7 @@ import { bridgeRead } from './page-tool-request';
       );
       state.ackWrap.hidden = pub || !this.incomplete();
       // Choice captions: Reddit Raffler's state on the public option.
-      const sub = state.publicOption.sub,
+      const sub = state.publicOption.sub!,
         blockers = this.officialBlockers();
       sub.textContent =
         r.phase === 'checking'
@@ -1861,15 +1963,15 @@ import { bridgeRead } from './page-tool-request';
         signIn.title = 'Sign in to Reddit Raffler in a new tab';
         signIn.addEventListener('click', (event) => {
           event.stopPropagation();
-          if (state.onSignInReturn) window.removeEventListener('focus', state.onSignInReturn);
+          if (state.onSignInReturn) window.removeEventListener('focus', state.onSignInReturn!);
           state.onSignInReturn = () => {
-            window.removeEventListener('focus', state.onSignInReturn);
+            window.removeEventListener('focus', state.onSignInReturn!);
             if (this.dialog !== state || r.phase === 'creating') return;
             r.phase = 'checking';
             this.updateSummary();
             this.checkRaffler();
           };
-          window.addEventListener('focus', state.onSignInReturn);
+          window.addEventListener('focus', state.onSignInReturn!);
         });
         sub.append(' ', signIn);
       }
@@ -1896,7 +1998,7 @@ import { bridgeRead } from './page-tool-request';
         view.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          this.showOfficial(r.raffle);
+          this.showOfficial(r.raffle!);
         });
         sub.append(' ', view);
       }
@@ -2046,7 +2148,9 @@ import { bridgeRead } from './page-tool-request';
       } catch (error) {
         if (this.dialog === state) {
           state.drawing = false;
-          this.setNote('The draw stopped: ' + error.message.replace(/\.$/, '') + '.', { alert: true });
+          this.setNote('The draw stopped: ' + (error as Error).message.replace(/\.$/, '') + '.', {
+            alert: true
+          });
         }
       } finally {
         if (this.dialog === state) {
@@ -2076,9 +2180,9 @@ import { bridgeRead } from './page-tool-request';
       this.drawWinners();
     }
     // Account facts (age, karma, picture, chat ID), read once per dialog.
-    account(name) {
-      const state = this.dialog,
-        key = name.toLowerCase();
+    account(name: string) {
+      const state = this.dialog!,
+        key = name!.toLowerCase();
       if (!state.accounts.has(key)) {
         const pending = this.read(
           { action: 'raffle-user', username: name },
@@ -2089,11 +2193,23 @@ import { bridgeRead } from './page-tool-request';
         });
         state.accounts.set(key, pending);
       }
-      return state.accounts.get(key);
+      return state.accounts.get(key)!;
     }
     // Results header shared by both kinds: title and actions on one row, badge and details below at full width.
-    resultsHeader({ count, badge, verified, meta, proof }) {
-      const state = this.dialog,
+    resultsHeader({
+      count,
+      badge,
+      verified,
+      meta,
+      proof
+    }: {
+      count: number;
+      badge?: string;
+      verified?: boolean;
+      meta?: string;
+      proof?: string;
+    }) {
+      const state = this.dialog!,
         header = make('div', 'rt-raffle-banner'),
         top = make('div', 'rt-raffle-banner-row');
       const hero = make('span', 'rt-raffle-hero-icon');
@@ -2107,7 +2223,12 @@ import { bridgeRead } from './page-tool-request';
       title.tabIndex = -1;
       const actions = make('div', 'rt-raffle-banner-actions');
       // Reddit's small secondary/plain buttons: icon + label, the label alone changes.
-      const action = (tag, cls, label, symbol) => {
+      const action = <Tag extends 'a' | 'button'>(
+        tag: Tag,
+        cls: string,
+        label: string,
+        symbol: 'raffler' | 'copy'
+      ) => {
         const el = make(
           tag,
           'rt-raffle-action ' + cls + ' button-small button inline-flex items-center justify-center'
@@ -2128,7 +2249,7 @@ import { bridgeRead } from './page-tool-request';
       }
       const copy = action('button', 'rt-raffle-copy button-plain', 'Copy', 'copy');
       copy.type = 'button';
-      const copyLabel = copy.querySelector('.rt-raffle-action-label');
+      const copyLabel = copy.querySelector('.rt-raffle-action-label')!;
       copy.addEventListener('click', async () => {
         let ok = true;
         try {
@@ -2156,8 +2277,8 @@ import { bridgeRead } from './page-tool-request';
       return header;
     }
     // B6: private-draw winners as Reddit comment rows; each row opens its comment.
-    renderResults(result, rules, drawnAt) {
-      const state = this.dialog,
+    renderResults(result: DrawResult, rules: RaffleRuleSet, drawnAt: number) {
+      const state = this.dialog!,
         box = state.resultsView;
       box.replaceChildren();
       const eligible = result.poolSize,
@@ -2188,7 +2309,7 @@ import { bridgeRead } from './page-tool-request';
         unchecked: 'couldn’t be checked'
       };
       const skipped = Object.entries(result.skipped).map(
-        ([key, value]) => n(value) + ' ' + (reasons[key] || key)
+        ([key, value]) => n(value) + ' ' + (reasons[key as keyof typeof reasons] || key)
       );
       box.append(
         this.details([
@@ -2215,7 +2336,7 @@ import { bridgeRead } from './page-tool-request';
           : '\nPrivate draw, not recorded.');
       this.syncMarkdown();
     }
-    details(lines) {
+    details(lines: string[]) {
       const details = make('details', 'rt-raffle-details');
       details.append(make('summary', '', 'How this was drawn'));
       const facts = make('ul', 'rt-raffle-facts');
@@ -2223,13 +2344,13 @@ import { bridgeRead } from './page-tool-request';
       details.append(facts);
       return details;
     }
-    winnerList(winners) {
+    winnerList(winners: Winner[]) {
       const list = make('ol', 'rt-raffle-winners');
       winners.forEach((winner, index) => list.append(this.winnerRow(winner, index + 1)));
       this.measureExcerpts(list);
       return list;
     }
-    winnerRow(winner, rank) {
+    winnerRow(winner: Winner, rank: number) {
       const li = make('li', 'rt-raffle-winner');
       li.dataset.rtWinner = winner.author;
       const cover = make('a', 'rt-raffle-cover');
@@ -2259,7 +2380,7 @@ import { bridgeRead } from './page-tool-request';
       meta.append(stats);
       if (Number.isFinite(winner.accountAgeDays))
         this.setStats(stats, {
-          days: winner.accountAgeDays,
+          days: winner.accountAgeDays!,
           commentKarma: winner.commentKarma,
           postKarma: winner.linkKarma
         });
@@ -2298,8 +2419,11 @@ import { bridgeRead } from './page-tool-request';
       li.append(cover, badge, avatar, main);
       return li;
     }
-    setStats(box, { days, commentKarma, postKarma }) {
-      const compact = (value) =>
+    setStats(
+      box: HTMLElement,
+      { days, commentKarma, postKarma }: { days: number; commentKarma?: number; postKarma?: number }
+    ) {
+      const compact = (value: unknown) =>
         new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(
           Number(value) || 0
         );
@@ -2309,7 +2433,7 @@ import { bridgeRead } from './page-tool-request';
           : days < 365
             ? Math.floor(days / 30.44) + 'mo'
             : Math.floor(days / 365.25) + 'y';
-      const chip = (symbol, text, label) => {
+      const chip = (symbol: keyof typeof GLYPHS, text: string, label: string) => {
         const el = make('span', 'rt-raffle-stat');
         el.title = label;
         el.setAttribute('aria-label', label);
@@ -2326,25 +2450,25 @@ import { bridgeRead } from './page-tool-request';
         chip('post', compact(postKarma), n(postKarma ?? 0) + ' post karma')
       );
     }
-    rowsFor(winner) {
+    rowsFor(winner: Winner): NodeListOf<HTMLElement> | HTMLElement[] {
       return (
-        this.dialog?.dialog.querySelectorAll(
+        this.dialog?.dialog.querySelectorAll<HTMLElement>(
           '.rt-raffle-winner[data-rt-winner="' + CSS.escape(winner.author) + '"]'
         ) || []
       );
     }
     // A public winner's comment arrived: fill the time and text into the existing row, without rebuilding the list.
-    refreshComment(winner) {
+    refreshComment(winner: Winner) {
       for (const li of this.rowsFor(winner)) {
-        const meta = li.querySelector('.rt-raffle-meta');
+        const meta = li.querySelector('.rt-raffle-meta')!;
         if (winner.created && !meta.querySelector('faceplate-timeago')) {
           const time = make('faceplate-timeago', 'rt-raffle-time');
           time.setAttribute('ts', new Date(winner.created * 1000).toISOString());
           time.setAttribute('format', 'narrow');
-          meta.querySelector('.rt-raffle-name').after(make('span', 'rt-raffle-dot', '•'), time);
+          meta.querySelector('.rt-raffle-name')!.after(make('span', 'rt-raffle-dot', '•'), time);
         }
-        const excerpt = li.querySelector('.rt-raffle-excerpt'),
-          toggle = li.querySelector('.rt-raffle-more'),
+        const excerpt = li.querySelector<HTMLElement>('.rt-raffle-excerpt')!,
+          toggle = li.querySelector<HTMLButtonElement>('.rt-raffle-more')!,
           text = winner.body.trim();
         excerpt.textContent =
           text || (winner.loading ? 'Loading the comment…' : 'Open the comment to read it');
@@ -2359,15 +2483,15 @@ import { bridgeRead } from './page-tool-request';
       this.excerptObserver?.disconnect();
       this.excerptObserver = null;
     }
-    measureExcerpts(list) {
+    measureExcerpts(list: HTMLElement) {
       this.clearExcerptMeasurement();
       const measure = () => {
         this.excerptFrame = 0;
         if (!list.isConnected) return;
-        const changes = [];
+        const changes: [HTMLElement, boolean][] = [];
         for (const li of list.querySelectorAll('.rt-raffle-winner')) {
-          const excerpt = li.querySelector('.rt-raffle-excerpt'),
-            toggle = li.querySelector('.rt-raffle-more');
+          const excerpt = li.querySelector<HTMLElement>('.rt-raffle-excerpt')!,
+            toggle = li.querySelector<HTMLButtonElement>('.rt-raffle-more')!;
           if (toggle.dataset.rtGuess !== 'true' || excerpt.dataset.rtClamped !== 'true') continue;
           const height = excerpt.clientHeight;
           if (height) changes.push([toggle, excerpt.scrollHeight <= height + 1]);
@@ -2383,7 +2507,7 @@ import { bridgeRead } from './page-tool-request';
         this.excerptObserver.observe(list);
       }
     }
-    avatarEl(winner, size) {
+    avatarEl(winner: { author: string; avatar?: string }, size: number) {
       const avatar = make('span', 'rt-raffle-avatar');
       avatar.dataset.rtAvatarFor = winner.author;
       const img = make('img');
@@ -2405,7 +2529,7 @@ import { bridgeRead } from './page-tool-request';
     }
     /* Each winner's account (Shreddit hover card, one read per winner and dialog, shared with account checks): the picture, and
        for a private draw the age and karma line. A public draw already has those facts from Reddit Raffler. */
-    async fillAccounts(winners) {
+    async fillAccounts(winners: Winner[]) {
       const state = this.dialog;
       if (!state) return;
       const needed = winners.filter((w) => !w.avatar || !Number.isFinite(w.accountAgeDays));
@@ -2420,7 +2544,7 @@ import { bridgeRead } from './page-tool-request';
             if (this.dialog !== state) return;
             if (account?.avatar && !winner.avatar) {
               winner.avatar = account.avatar;
-              for (const img of state.dialog.querySelectorAll(
+              for (const img of state.dialog.querySelectorAll<HTMLImageElement>(
                 '[data-rt-avatar-for="' + CSS.escape(winner.author) + '"] img'
               ))
                 img.src = account.avatar;
@@ -2434,17 +2558,17 @@ import { bridgeRead } from './page-tool-request';
             if (ok) {
               winner.accountAgeDays = Math.max(
                 0,
-                Math.floor((Date.now() / 1000 - Number(account.created)) / 86400)
+                Math.floor((Date.now() / 1000 - Number(account!.created)) / 86400)
               );
-              winner.commentKarma = Number(account.commentKarma) || 0;
-              winner.linkKarma = Number(account.postKarma) || 0;
+              winner.commentKarma = Number(account!.commentKarma) || 0;
+              winner.linkKarma = Number(account!.postKarma) || 0;
             }
             if (ok) this.syncMarkdown();
             for (const li of this.rowsFor(winner)) {
-              const box = li.querySelector('.rt-raffle-stats');
+              const box = li.querySelector<HTMLElement>('.rt-raffle-stats')!;
               if (ok)
                 this.setStats(box, {
-                  days: winner.accountAgeDays,
+                  days: winner.accountAgeDays!,
                   commentKarma: winner.commentKarma,
                   postKarma: winner.linkKarma
                 });
@@ -2467,7 +2591,9 @@ import { bridgeRead } from './page-tool-request';
       try {
         const [status, session] = await Promise.all([
           this.raffler({ action: 'status', postId: state.post.id }),
-          this.raffler({ action: 'session' }).catch(() => ({ signedIn: '' }))
+          this.raffler({ action: 'session' }).catch((): { signedIn?: string; loginUrl?: string } => ({
+            signedIn: ''
+          }))
         ]);
         if (this.dialog !== state || r.generation !== generation) return;
         r.signedIn = session?.signedIn || '';
@@ -2494,7 +2620,7 @@ import { bridgeRead } from './page-tool-request';
       } catch (error) {
         if (this.dialog !== state || r.generation !== generation) return;
         r.phase = 'unavailable';
-        r.error = error.message;
+        r.error = (error as Error).message;
       }
       this.updateSummary();
     }
@@ -2508,7 +2634,7 @@ import { bridgeRead } from './page-tool-request';
         r.signedIn &&
         r.signedIn.toLowerCase() === state.post.author.toLowerCase();
       if (r.phase === 'exists' && r.raffle && !r.override) {
-        this.showOfficial(r.raffle);
+        this.showOfficial(r.raffle!);
         return;
       }
       if (r.override && !ownRun) return;
@@ -2580,13 +2706,13 @@ import { bridgeRead } from './page-tool-request';
       } catch (error) {
         if (this.dialog !== state || signal.aborted) return;
         r.phase = 'error';
-        r.error = error.message;
+        r.error = (error as Error).message;
         this.updateSummary();
-        this.say('Reddit Raffler: ' + error.message);
+        this.say('Reddit Raffler: ' + (error as Error).message);
       }
     }
     // Public results in our winner rows, with comment text from the comments we read when we have them.
-    showOfficial(raffle, { keepView = false } = {}) {
+    showOfficial(raffle: PublicRaffle, { keepView = false } = {}) {
       const state = this.dialog;
       if (!state) return;
       const winners = raffle.winners.map((w) => {
@@ -2666,7 +2792,7 @@ import { bridgeRead } from './page-tool-request';
       this.fillAccounts(winners);
       this.loadWinnerComments(raffle);
     }
-    async loadWinnerComments(raffle) {
+    async loadWinnerComments(raffle: PublicRaffle) {
       const state = this.dialog;
       if (!state || state.winnerRead === raffle) return;
       state.winnerRead = raffle;
@@ -2688,7 +2814,7 @@ import { bridgeRead } from './page-tool-request';
           if (
             entry &&
             raffle.winners.some(
-              (w) => w.commentId === entry.id && w.username.toLowerCase() === entry.author.toLowerCase()
+              (w) => w.commentId === entry.id && w.username!.toLowerCase() === entry.author.toLowerCase()
             )
           )
             state.winnerEntries.set(entry.id, entry);
@@ -2732,9 +2858,9 @@ import { bridgeRead } from './page-tool-request';
       this.renderMessage();
       this.showView('message');
     }
-    fill(template, winners) {
-      const title = (this.dialog.post.title || 'this post').slice(0, 300),
-        link = this.dialog.post.permalink ? 'https://www.reddit.com' + this.dialog.post.permalink : '';
+    fill(template: string, winners: Winner[]) {
+      const title = (this.dialog!.post.title || 'this post').slice(0, 300),
+        link = this.dialog!.post.permalink ? 'https://www.reddit.com' + this.dialog!.post.permalink : '';
       return template
         .replace(/\{user\}/g, winners.map((w) => 'u/' + w.author).join(', '))
         .replace(/\{title\}/g, title)
@@ -2742,12 +2868,12 @@ import { bridgeRead } from './page-tool-request';
         .slice(0, 10000);
     }
     renderMessage() {
-      const state = this.dialog,
-        chat = state.chat,
-        winners = state.result.winners,
+      const state = this.dialog!,
+        chat = state.chat!,
+        winners = state.result!.winners,
         box = state.messageView;
       box.replaceChildren();
-      const field = (label, control, hint) => {
+      const field = (label: string, control: HTMLElement, hint?: string) => {
         const wrap = make('label', 'rt-raffle-mini');
         wrap.append(make('span', 'rt-raffle-row-caption rt-raffle-field-title', label), control);
         if (hint) {
@@ -2760,7 +2886,7 @@ import { bridgeRead } from './page-tool-request';
       };
       const locked = chat.sending || chat.done;
       // Two sections, winners only: who gets the message (× removes), and who doesn't (click to add back).
-      const person = (winner, section) => {
+      const person = (winner: Winner, section: 'to' | 'out') => {
         const li = make('li', 'rt-raffle-person');
         li.dataset.rtRecipient = winner.author;
         const outcome = chat.outcomes.get(winner.author),
@@ -2827,7 +2953,7 @@ import { bridgeRead } from './page-tool-request';
       for (const [value, label, caption] of [
         ['direct', 'Separate chats', 'Each winner gets a private chat with you'],
         ['group', 'One group chat', 'Winners can see each other']
-      ]) {
+      ] as const) {
         const option = make('label', 'rt-raffle-row rt-raffle-mode');
         const text = make('span', 'rt-raffle-row-text');
         text.append(
@@ -2908,7 +3034,7 @@ import { bridgeRead } from './page-tool-request';
         chat.done ||
         !chat.text.trim() ||
         !count ||
-        (chat.mode === 'group' && chat.groupStarted);
+        (chat.mode === 'group' && chat.groupStarted!);
       state.send.textContent = chat.done
         ? 'Sent'
         : chat.sending
@@ -2947,7 +3073,7 @@ import { bridgeRead } from './page-tool-request';
       this.renderMessage();
       // Only people not reached yet: a second send (after failures) never repeats a delivered message.
       const winners = chat.recipients.filter((w) => chat.outcomes.get(w.author)?.state !== 'sent'),
-        set = (winner, stateName, text) => {
+        set = (winner: Winner, stateName: SendOutcome, text: string) => {
           chat.outcomes.set(winner.author, { state: stateName, text });
           const li = state.messageView.querySelector(
             '[data-rt-recipient="' + CSS.escape(winner.author) + '"]'
@@ -2967,7 +3093,7 @@ import { bridgeRead } from './page-tool-request';
         if (!ready?.ready)
           throw Error('Reddit chat isn’t available on this page. Reload the page and try again.');
         // Chat IDs come from each winner's account (the bridge only messages accounts it resolved here).
-        const ids = new Map();
+        const ids = new Map<string, string>();
         for (const winner of winners) {
           if (this.dialog !== state) return;
           try {
@@ -2996,7 +3122,7 @@ import { bridgeRead } from './page-tool-request';
             if (!result.sent) {
               set(w, 'failed', result.reason || 'Not sent');
               failed++;
-            } else if (missed.has(ids.get(w.author))) {
+            } else if (missed.has(ids.get(w.author)!)) {
               set(w, 'failed', 'Couldn’t be invited');
               failed++;
             } else {
@@ -3029,7 +3155,7 @@ import { bridgeRead } from './page-tool-request';
                 { timeout: 45000 }
               );
             } catch (error) {
-              result = { sent: false, reason: error.message };
+              result = { sent: false, reason: (error as Error).message };
             }
             if (this.dialog !== state) return;
             if (result.sent) {
@@ -3038,13 +3164,13 @@ import { bridgeRead } from './page-tool-request';
             } else {
               failed++;
               set(winner, 'failed', result.reason || 'Not sent');
-              if (result.rateLimited) stopped = result.reason;
+              if (result.rateLimited) stopped = result.reason!;
             }
           }
         }
       } catch (error) {
         if (this.dialog !== state) return;
-        stopped = error.message;
+        stopped = (error as Error).message;
         for (const w of winners) if (!chat.outcomes.has(w.author)) set(w, 'skipped', 'Not sent');
       }
       chat.sending = false;

@@ -1,15 +1,27 @@
 /* Keep Reddit's native sharing UI and clipboard feedback; clean only the generated URL when opted in.
    Also strip ?tl= auto-translation parameters on page load and clicked links when enabled. */
+interface ShareIntent {
+  url: string;
+  expires: number;
+}
+
+declare var RTShareLinks:
+  | Readonly<{
+      cleanShareUrl(value: string, canonical?: string): string;
+      stripTranslationParam(value: unknown): string;
+    }>
+  | undefined;
+
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTShareLinks || !globalThis.RTPostModel) return;
-  const clean = RTPostModel.cleanShareUrl,
+  const clean: (value: string, canonical?: string) => string = RTPostModel.cleanShareUrl,
     stripTl = RTPostModel.stripTranslationParam;
   let enabled = false,
     stopTl = false,
-    intent = null,
-    textWrapper = null,
-    itemWrapper = null;
+    intent: ShareIntent | null = null,
+    textWrapper: Clipboard['writeText'] | null = null,
+    itemWrapper: Clipboard['write'] | null = null;
   function cleanCurrentUrl() {
     if (!stopTl || typeof stripTl !== 'function') return false;
     const cleaned = stripTl(location.href);
@@ -38,19 +50,19 @@
     }
   }
   document.addEventListener('rt-clean-share-settings', (event) => {
-    enabled = event.detail === true;
+    enabled = (event as CustomEvent<unknown>).detail === true;
     if (!enabled) intent = null;
   });
   document.addEventListener('rt-stop-tl-settings', (event) => {
-    stopTl = event.detail === true;
+    stopTl = (event as CustomEvent<unknown>).detail === true;
     if (stopTl) cleanCurrentUrl();
   });
   document.addEventListener(
     'click',
     (event) => {
-      const path = event.composedPath();
+      const path = event.composedPath() as Element[];
       if (stopTl && typeof stripTl === 'function') {
-        const anchor = path.find((node) => node.matches?.('a[href]'));
+        const anchor = path.find((node): node is HTMLAnchorElement => node.matches?.('a[href]'));
         if (anchor) {
           const cleaned = stripTl(anchor.href);
           if (cleaned) anchor.href = cleaned;
@@ -89,7 +101,7 @@
       const clipboard = navigator.clipboard,
         original = clipboard?.writeText;
       if (typeof original === 'function' && original !== textWrapper) {
-        textWrapper = function (value) {
+        textWrapper = function (this: Clipboard, value: string) {
           const next = enabled ? clean(value, canonical()) : value;
           if (enabled) intent = null;
           return original.call(this, next);
@@ -102,7 +114,7 @@
       }
       const write = clipboard?.write;
       if (typeof write === 'function' && write !== itemWrapper) {
-        itemWrapper = function (items) {
+        itemWrapper = function (this: Clipboard, items: ClipboardItems) {
           if (!enabled || !Array.isArray(items) || typeof ClipboardItem !== 'function')
             return write.call(this, items);
           const source = canonical();
@@ -144,7 +156,7 @@
   try {
     const original = navigator.share;
     if (typeof original === 'function')
-      navigator.share = function (data) {
+      navigator.share = function (this: Navigator, data?: ShareData) {
         return original.call(
           this,
           enabled && data && typeof data.url === 'string'

@@ -12,16 +12,19 @@
   const deferred = mode === 'viewer' && params.get('deferred') === '1';
   const preloadOnly = mode === 'preview' && params.get('preload') === '1';
   const id = (params.get('id') || '').slice(0, 40);
-  const video = document.querySelector('video');
+  const video = document.querySelector('video')!;
   let parentOrigin = '';
   try {
     parentOrigin = new URL(document.referrer || params.get('origin') || '').origin;
   } catch {}
   if (!PARENT_RE.test(parentOrigin))
-    parentOrigin = params.get('origin') && PARENT_RE.test(params.get('origin')) ? params.get('origin') : '';
+    parentOrigin = params.get('origin') && PARENT_RE.test(params.get('origin')!) ? params.get('origin')! : '';
   document.body.dataset.mode = mode;
 
-  const post = (type, extra = {}) => {
+  const post = (
+    type: string,
+    extra: { error?: string | number; direction?: 'next' | 'previous' | 'down' } = {}
+  ) => {
     if (!parentOrigin || window.parent === window) return;
     window.parent.postMessage(
       {
@@ -72,7 +75,7 @@
     });
     document.body.append(playButton);
   }
-  const blocked = (error) => {
+  const blocked = (error: DOMException | undefined) => {
     if (error?.name !== 'NotAllowedError') return;
     if (playButton) {
       RTVideoOverlay.loading(playButton, false);
@@ -131,7 +134,7 @@
       },
       true
     );
-    let touch = null;
+    let touch: { x: number; y: number; at: number } | null = null;
     document.addEventListener(
       'touchstart',
       (e) => {
@@ -160,7 +163,7 @@
 
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent || event.origin !== parentOrigin) return;
-    const msg = event.data;
+    const msg: { rt?: string; id?: string; cmd?: string; time?: number } | null = event.data;
     if (!msg || msg.rt !== 'visual-player' || msg.id !== id) return;
     switch (msg.cmd) {
       case 'play':
@@ -177,7 +180,7 @@
         if (video.paused) play();
         break;
       case 'seek':
-        if (Number.isFinite(msg.time)) video.currentTime = Math.max(0, msg.time);
+        if (Number.isFinite(msg.time)) video.currentTime = Math.max(0, msg.time!);
         break;
       case 'state':
         post('state');

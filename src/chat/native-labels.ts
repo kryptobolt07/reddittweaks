@@ -1,9 +1,127 @@
 /* Presentation only. Stable room/sender bindings come from the native client. */
+
+type LabelRoot = Element | ShadowRoot;
+type SvgPart = [tag: string, attributes: [name: string, value: string][]];
+
+interface NativeLabelsAdapter {
+  selectors: {
+    row: string;
+    room: string;
+    header: string;
+    introduction: string;
+    message: string;
+    list: string;
+    name: string;
+    author: string;
+  };
+  roots(root: Element): LabelRoot[];
+  chatRoots(): LabelRoot[];
+  structuralChatRoots(roots?: LabelRoot[]): LabelRoot[];
+  query(selector: string, root: Element): Element | null;
+  queryAll(selector: string, root: Element): Element[];
+  visible(element: Element): boolean;
+  roomKey(element: Element): string;
+  conversation(element: Element): { id: string };
+  message(element: Element): { id: string };
+  messageIdentity(element: Element): { id: string; sender?: string; bound: boolean };
+}
+
+interface DirectoryPerson {
+  id: string;
+  name: string;
+  avatar?: string;
+  accountUnavailable?: boolean;
+  historicalName?: boolean;
+  accountState?: string;
+}
+
+interface DirectoryRoom {
+  id: string;
+  name: string;
+  type?: string;
+  avatar?: string;
+  identities?: DirectoryPerson[];
+  accountUnavailable?: boolean;
+  historicalName?: boolean;
+  accountState?: string;
+  participantIds?: string[];
+}
+
+interface LabelIndex {
+  rooms: ReadonlyMap<string, ReadonlyMap<string, { sender?: string }>>;
+}
+
+interface AccountMarker {
+  kind: string;
+  label: string;
+  title: string;
+  path: string;
+}
+
+interface TextPatch {
+  node: Text;
+  original: string;
+  replacement: string;
+}
+
+interface AttributePatch {
+  original: string | null;
+  replacement: string;
+}
+
+interface LabelScope {
+  text: Map<Text, TextPatch>;
+  attributes: Map<Element, Map<string, AttributePatch>>;
+  badge: HTMLSpanElement | null;
+  person?: string;
+}
+
+interface IdentifiedPeople {
+  people: Map<string, DirectoryPerson>;
+  rooms: Map<string, DirectoryPerson>;
+}
+
+interface BindingsPayload {
+  owner?: string;
+  people: { id: string; name: string; avatar: string }[];
+  rooms: { id: string; person: string }[];
+  restoring: boolean;
+}
+
+type LabelDirectory = NonNullable<typeof RCSDirectory> & {
+  classify?(source: 'native', ids: string[]): void;
+};
+
+declare var RCSAdapter: NativeLabelsAdapter;
+declare var RCSDirectoryModel:
+  | { accountMarker?(state?: string, historical?: boolean): AccountMarker }
+  | undefined;
+declare var RCSData:
+  | { request(action: 'native-bindings', payload: BindingsPayload): { promise: Promise<{ owner?: string }> } }
+  | undefined;
+declare var RCSNativeLabels:
+  | Readonly<{
+      update(
+        directory: ReadonlyMap<string, DirectoryRoom>,
+        index: LabelIndex,
+        owner?: string,
+        restoring?: boolean,
+        roots?: LabelRoot[]
+      ): Promise<void>;
+      clear(): void;
+      mutations(records: MutationRecord[]): void;
+      invalidate(): void;
+      queue(scope?: Element | null): void;
+      prune(): void;
+    }>
+  | undefined;
+
 (() => {
-  if (globalThis.window?.credentialless === true) return;
+  if ((globalThis.window as (Window & { credentialless?: boolean }) | undefined)?.credentialless === true)
+    return;
   // Parse once, then rebuild allowed icon geometry only: no scripts, events, references or URL paints.
-  const safeSvgParts = new Map();
-  function appendSvgParts(target, markup) {
+  const safeSvgParts = new Map<string, SvgPart[]>();
+  function appendSvgParts(target: SVGSVGElement, markup: unknown) {
     if (typeof markup !== 'string' || markup.length > 20000) return;
     let parts = safeSvgParts.get(markup);
     if (!parts) {
@@ -33,7 +151,7 @@
       parts = [];
       for (const source of parsed.documentElement.children) {
         if (!shapes.has(source.localName)) continue;
-        const attrs = [];
+        const attrs: [string, string][] = [];
         for (const { name, value } of source.attributes) {
           const safe =
             name === 'd'
@@ -55,7 +173,7 @@
         }
         parts.push([source.localName, attrs]);
       }
-      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value);
+      if (safeSvgParts.size >= 64) safeSvgParts.delete(safeSvgParts.keys().next().value!);
       safeSvgParts.set(markup, parts);
     }
     for (const [tag, attrs] of parts) {
@@ -65,20 +183,20 @@
     }
   }
   const A = RCSAdapter;
-  const scopes = new Map(),
-    pending = new Set(),
-    classificationScopes = new Map();
+  const scopes = new Map<Element, LabelScope>(),
+    pending = new Set<Element>(),
+    classificationScopes = new Map<Element, string>();
   const { row, room, header, introduction, message } = A.selectors;
   const units = [row, room, header, introduction, message].join(', ');
   const chatShell = 'rs-app, reddit-chat-host, #resizable, ' + A.selectors.list;
   let refreshAll = true,
     directoryDirty = true,
-    rootsSeen = new WeakSet(),
+    rootsSeen: WeakSet<LabelRoot> = new WeakSet(),
     boundPayload = '',
-    identities = null,
+    identities: IdentifiedPeople | null = null,
     wasActive = false;
-  let requestedOwner, requestedRestoring;
-  function scoped(scope) {
+  let requestedOwner: string | undefined, requestedRestoring: boolean | undefined;
+  function scoped(scope: Element) {
     let state = scopes.get(scope);
     if (!state) {
       state = { text: new Map(), attributes: new Map(), badge: null };
@@ -87,13 +205,13 @@
     return state;
   }
   let generation = 0,
-    inFlight = null;
+    inFlight: Promise<void> | null = null;
   const placeholders = new Set(['[deleted]', 'Someone']);
   const previewSelector = '.last-message,.preview,[data-testid="last-message"]',
     iconSize = 14;
   const svgNS = 'http://www.w3.org/2000/svg';
   // Deleted, banned or merely unavailable: one compact, labelled icon. Wording and glyphs live in the directory model.
-  function describe(person) {
+  function describe(person: DirectoryPerson) {
     return (
       globalThis.RCSDirectoryModel?.accountMarker?.(person.accountState, person.historicalName) || {
         kind: 'unavailable',
@@ -103,7 +221,7 @@
       }
     );
   }
-  function buildBadge(person) {
+  function buildBadge(person: DirectoryPerson) {
     const marker = describe(person),
       badge = document.createElement('span');
     badge.setAttribute('data-rcs-ui', 'identity-status');
@@ -123,7 +241,7 @@
       'stroke-linejoin': 'round',
       'aria-hidden': 'true'
     }))
-      icon.setAttribute(key, value);
+      icon.setAttribute(key, value as string);
     appendSvgParts(icon, marker.path);
     badge.append(icon);
     badge.style.cssText =
@@ -136,7 +254,7 @@
   }
   // The icon lives on the row's meta line, right-aligned. In a flex line it is one more item that pushes itself to
   // the end; otherwise it floats over the row's right edge, leaving the row's own box (and its height) untouched.
-  function placeInRow(scope, badge, person) {
+  function placeInRow(scope: Element, badge: HTMLSpanElement, person: DirectoryPerson) {
     const preview = A.query(previewSelector, scope),
       line = preview?.parentElement,
       flex = line && /flex/.test(getComputedStyle(line).display);
@@ -144,7 +262,7 @@
       badge.style.marginInlineStart = 'auto';
       badge.style.position = '';
       badge.style.top = badge.style.insetInlineEnd = '';
-      if (preview.nextSibling !== badge) preview.after(badge);
+      if (preview!.nextSibling !== badge) preview!.after(badge);
       return;
     }
     const frame = A.query('.container,a', scope) || scope,
@@ -170,16 +288,17 @@
       );
     if (badge.parentNode !== frame) frame.append(badge);
   }
-  const patchedPadding = (scope, node) => scopes.get(scope)?.attributes.get(node)?.has('style');
-  function restore(patch) {
+  const patchedPadding = (scope: Element, node: Element) =>
+    scopes.get(scope)?.attributes.get(node)?.has('style');
+  function restore(patch: TextPatch) {
     if (patch.node.data === patch.replacement) patch.node.data = patch.original;
   }
-  function restoreAttribute(target, key, patch) {
+  function restoreAttribute(target: Element, key: string, patch: AttributePatch) {
     if (target.getAttribute(key) !== patch.replacement) return;
     if (patch.original === null) target.removeAttribute(key);
     else target.setAttribute(key, patch.original);
   }
-  function restoreScope(scope) {
+  function restoreScope(scope: Element) {
     const state = scopes.get(scope);
     if (!state) return;
     for (const patch of state.text.values()) restore(patch);
@@ -204,9 +323,9 @@
     boundPayload = '';
     identities = null;
     wasActive = false;
-    globalThis.RCSDirectory?.classify?.('native', []);
+    (globalThis.RCSDirectory as LabelDirectory | undefined)?.classify?.('native', []);
   }
-  function setAttribute(scope, target, key, replacement) {
+  function setAttribute(scope: Element, target: Element, key: string, replacement: string) {
     const current = target.getAttribute(key);
     if (current === replacement) return;
     const { attributes } = scoped(scope);
@@ -219,12 +338,12 @@
     });
     target.setAttribute(key, replacement);
   }
-  function eligible(person) {
+  function eligible(person: DirectoryPerson | undefined) {
     return (
       person?.accountUnavailable && person.historicalName && /^[A-Za-z0-9_-]{3,20}$/.test(person.name || '')
     );
   }
-  function label(scope, target, person) {
+  function label(scope: Element, target: Element | null, person?: DirectoryPerson) {
     if (!target || !person) {
       restoreScope(scope);
       return;
@@ -235,11 +354,11 @@
     for (const [node, patch] of state.text)
       if (!node.isConnected || node.data !== patch.replacement) state.text.delete(node);
     for (const [node] of state.attributes) if (!node.isConnected) state.attributes.delete(node);
-    let anchor = null;
+    let anchor: Element | null = null;
     for (const root of A.roots(target)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      let text;
-      while ((text = walker.nextNode())) {
+      let text: Text | null;
+      while ((text = walker.nextNode() as Text | null)) {
         if (text.parentElement?.closest('style,script,[data-rcs-ui]')) continue;
         const value = text.data.trim();
         if (placeholders.has(value)) {
@@ -283,9 +402,9 @@
       if (badge.parentNode !== anchor) anchor.append(badge);
     }
   }
-  function readDirectory(directory) {
-    const people = new Map(),
-      rooms = new Map();
+  function readDirectory(directory: ReadonlyMap<string, DirectoryRoom>): IdentifiedPeople {
+    const people = new Map<string, DirectoryPerson>(),
+      rooms = new Map<string, DirectoryPerson>();
     for (const record of directory.values()) {
       for (const person of record.identities || []) if (eligible(person)) people.set(person.id, person);
       if (
@@ -304,20 +423,25 @@
         };
         if (eligible(person)) {
           people.set(person.id, people.get(person.id) || person);
-          rooms.set(record.id, people.get(person.id));
+          rooms.set(record.id, people.get(person.id)!);
         }
       }
     }
     return { people, rooms };
   }
-  function parent(node) {
-    return node.parentElement || node.host || node.getRootNode?.().host;
+  function parent(node: Node): Element | undefined {
+    return (
+      node.parentElement ||
+      (node as ShadowRoot).host ||
+      (node as Omit<Node, 'getRootNode'> & { getRootNode(): ShadowRoot }).getRootNode?.().host
+    );
   }
-  function closest(node, selector) {
-    for (let el = node; el; el = parent(el)) if (el.matches?.(selector)) return el;
+  function closest(node: Node, selector: string) {
+    for (let el: Node | undefined = node; el; el = parent(el))
+      if ((el as Element).matches?.(selector)) return el as Element;
     return null;
   }
-  function queue(scope) {
+  function queue(scope?: Element | null) {
     if (refreshAll || !scope) return;
     // A whole-panel replacement is cheaper as one reconciliation. Ordinary
     // virtual-list appends and recycled rows fit in the incremental queue.
@@ -326,16 +450,16 @@
       refreshAll = true;
     } else pending.add(scope);
   }
-  function mutations(records) {
+  function mutations(records: MutationRecord[]) {
     if (refreshAll || !wasActive) return;
     for (const record of records) {
       const scope = closest(record.target, units);
       if (scope && (!scope.matches(room) || record.type === 'attributes')) queue(scope);
       if (record.type !== 'childList' || (!scope && !closest(record.target, chatShell))) continue;
       for (const node of record.addedNodes) {
-        if (node.nodeType !== 1 || node.hasAttribute('data-rcs-ui')) continue;
-        if (node.matches(units)) queue(node);
-        for (const child of node.querySelectorAll(units)) queue(child);
+        if (node.nodeType !== 1 || (node as Element).hasAttribute('data-rcs-ui')) continue;
+        if ((node as Element).matches(units)) queue(node as Element);
+        for (const child of (node as Element).querySelectorAll(units)) queue(child);
       }
     }
   }
@@ -343,7 +467,13 @@
     directoryDirty = true;
     refreshAll = true;
   }
-  async function update(directory, index, owner, restoring = false, nativeRoots) {
+  async function update(
+    directory: ReadonlyMap<string, DirectoryRoom>,
+    index: LabelIndex,
+    owner?: string,
+    restoring = false,
+    nativeRoots?: LabelRoot[]
+  ) {
     if (inFlight || !globalThis.RCSData) return;
     if (nativeRoots && !restoring && !directoryDirty && !wasActive && identities) return;
     const roots = nativeRoots || A.chatRoots();
@@ -351,7 +481,7 @@
       for (const root of roots)
         if (!rootsSeen.has(root)) {
           rootsSeen.add(root);
-          const host = root.host || root;
+          const host = (root as ShadowRoot).host || (root as Element);
           if (host.matches?.(row) || host.matches?.(message)) queue(host);
           else {
             const enclosing = closest(host, units);
@@ -369,7 +499,7 @@
         directoryDirty = false;
         refreshAll = true;
       }
-      const { people, rooms } = identities;
+      const { people, rooms } = identities!;
       if (!people.size && !restoring) {
         if (wasActive) clear();
         return;
@@ -385,7 +515,7 @@
       const work = full
         ? new Set(
             roots.flatMap((root) => [
-              ...(root.matches?.(units) ? [root] : []),
+              ...((root as Element).matches?.(units) ? [root as Element] : []),
               ...root.querySelectorAll(units)
             ])
           )
@@ -408,7 +538,7 @@
         };
         const signature = JSON.stringify(payload);
         if (boundPayload !== signature || needsBinding || !nativeRoots) {
-          const bindings = await RCSData.request('native-bindings', payload).promise;
+          const bindings = await RCSData!.request('native-bindings', payload).promise;
           if (epoch !== generation || (owner && bindings.owner !== owner)) return;
           boundPayload = signature;
         }
@@ -418,15 +548,15 @@
       prune();
       if (!work.size) return;
       if (full) classificationScopes.clear();
-      const classifyScope = (scope, person) => {
+      const classifyScope = (scope: Element, person?: DirectoryPerson) => {
         if (person && !person.accountState) classificationScopes.set(scope, person.id);
         else classificationScopes.delete(scope);
       };
-      const roomIds = new Map();
-      const getRoomId = (scope) => {
+      const roomIds = new Map<Element, string>();
+      const getRoomId = (scope: Element | null) => {
         if (!scope) return '';
         if (!roomIds.has(scope)) roomIds.set(scope, A.roomKey(scope));
-        return roomIds.get(scope);
+        return roomIds.get(scope)!;
       };
       for (const scope of work) {
         if (!scope.isConnected) continue;
@@ -453,17 +583,17 @@
         else {
           const binding = A.messageIdentity(scope);
           const id = binding.id || (binding.sender ? null : A.message(scope).id);
-          const sender = binding.sender || index.rooms.get(roomId)?.get(id)?.sender;
-          label(scope, A.query(A.selectors.author, scope), people.get(sender));
+          const sender = binding.sender || index.rooms.get(roomId)?.get(id!)?.sender;
+          label(scope, A.query(A.selectors.author, scope), people.get(sender!));
         }
       }
       // Only people on screen are classified (deleted vs banned).
-      const onScreen = new Set();
+      const onScreen = new Set<string>();
       for (const [scope, id] of classificationScopes) {
         if (onScreen.size === 200) break;
         if (A.visible(scope)) onScreen.add(id);
       }
-      globalThis.RCSDirectory?.classify?.('native', [...onScreen]);
+      (globalThis.RCSDirectory as LabelDirectory | undefined)?.classify?.('native', [...onScreen]);
     })()
       .catch(() => {
         refreshAll = true;

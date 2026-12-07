@@ -2,6 +2,18 @@
    docs/interaction-lifecycle-contract.md). A feature about to add itself for the new address asks leaving(): true while
    what is on screen still belongs to the old one. It remembers the page by its own posts and results, so a container
    Reddit reuses in place counts as arrived as soon as they are gone. */
+interface RenderedPage {
+  address: string;
+  units: WeakRef<Element>[];
+  noted: number;
+}
+
+interface PendingArrival {
+  address: string;
+  until: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 (() => {
   'use strict';
   if (window.top !== window || globalThis.RTPageArrival) return;
@@ -14,13 +26,13 @@
   const address = () =>
     location.pathname.replace(/\/+$/, '').toLowerCase() +
     (new URLSearchParams(location.search).get('rt_view') || '');
-  const here = (unit) => unit?.isConnected && !unit.closest('[data-rt-profile-handoff]');
-  let at = { address: address(), units: [], noted: 0 },
-    to = null;
-  const waiting = new Set();
+  const here = (unit?: Element) => unit?.isConnected && !unit.closest('[data-rt-profile-handoff]');
+  let at: RenderedPage = { address: address(), units: [], noted: 0 },
+    to: PendingArrival | null = null;
+  const waiting = new Set<() => void>();
 
   const units = () => {
-    const found = [];
+    const found: WeakRef<Element>[] = [];
     for (const main of document.querySelectorAll('main')) {
       if (main.closest('[data-rt-profile-handoff]')) continue;
       for (const unit of main.querySelectorAll(UNITS)) {
@@ -32,7 +44,7 @@
     }
     return found;
   };
-  function remember(now) {
+  function remember(now: number) {
     at = { address: address(), units: units(), noted: now };
     if (to) clearTimeout(to.timer);
     to = null;
@@ -53,7 +65,7 @@
     // on it, from a page that has none).
     else if (!at.units.some((ref) => here(ref.deref()))) remember(now);
   }
-  function leaving(again) {
+  function leaving(again?: () => void) {
     const now = Date.now(),
       next = address();
     if (next === at.address) {
@@ -87,8 +99,10 @@
   }
 
   // Before the address changes: a press, Reddit's own navigation, and Back or Forward.
-  const linkIn = (event) =>
-    (event.composedPath?.() || []).some((node) => node.matches?.('a[href],delegated-link[href]'));
+  const linkIn = (event: Event) =>
+    (event.composedPath?.() || []).some((node) =>
+      (node as Partial<Element>).matches?.('a[href],delegated-link[href]')
+    );
   document.addEventListener(
     'click',
     (event) => {
@@ -100,7 +114,11 @@
     'keydown',
     (event) => {
       if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))
+      if (
+        (event.target as Partial<Element> | null)?.closest?.(
+          'input,textarea,select,[contenteditable]:not([contenteditable="false"])'
+        )
+      )
         return;
       if (linkIn(event)) note(true);
     },

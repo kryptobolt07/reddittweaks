@@ -6,5 +6,5 @@ import '../../extension/directory-model.js';
 import '../../extension/search-core.js';
 import '../../extension/data-client.js';
 import '../../extension/directory-store.js';
-import '../../extension/message-store-shared.js';
+import '../chat/message-store-shared';
 import '../../extension/message-cache-client.js';

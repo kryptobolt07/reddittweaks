@@ -369,7 +369,6 @@ declare global {
   var RTVisualSearchModel: VisualSearchModelApi | undefined;
   var RTReverseSites: ReverseSitesApi | undefined;
   var RTSearchIcons: Record<string, string> | undefined;
-  var RTVisualSearchStyles: string | undefined;
   var RTVisualLens: VisualLensApi | undefined;
   var RTReverseSearch: ReverseSearchApi | undefined;
   var RTVisualSearch: object | undefined;

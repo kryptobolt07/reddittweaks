@@ -1,5 +1,13 @@
 /* Runs in allowlisted player frames' own page context (Direct embed controls): while the Reddit page asks to block
    embed links (html[data-rt-block-links], set by embed-player.js), the player cannot open its own site in a new tab. */
+interface YouTubePlayerElement extends HTMLElement {
+  mute?(): void;
+  unMute?(): void;
+  isMuted?(): boolean;
+  getVolume?(): number;
+  setVolume?(level: number): void;
+}
+
 (() => {
   'use strict';
   const ancestors = location.ancestorOrigins;
@@ -10,14 +18,14 @@
   )
     return;
   const open = window.open;
-  window.open = function (...args) {
+  window.open = function (this: Window, ...args: Parameters<typeof open>) {
     if (document.documentElement.hasAttribute('data-rt-block-links')) return null;
     return open.apply(this, args);
   };
   // YouTube keeps mute and volume itself, apart from its <video>: only its own commands keep the two the same, so
   // embed-player.js asks here and never sets the element (docs/video-control-spec.md, M1–M8). Cancelled means done.
   document.addEventListener('rt-player-own', (event) => {
-    const player = document.getElementById('movie_player'),
+    const player = document.getElementById('movie_player') as YouTubePlayerElement | null,
       video = document.querySelector('video');
     if (
       typeof player?.mute !== 'function' ||
@@ -25,7 +33,7 @@
       typeof player.isMuted !== 'function'
     )
       return;
-    const [method, value] = String(event.detail).split(' '),
+    const [method, value] = String((event as CustomEvent<unknown>).detail).split(' '),
       number = Number(value);
     try {
       if (method === 'mute') {
@@ -37,7 +45,7 @@
         if (player.isMuted()) player.unMute();
       } else if (method === 'level')
         document.documentElement.dataset.rtOwnLevel = JSON.stringify({
-          volume: player.getVolume() / 100,
+          volume: player.getVolume!() / 100,
           muted: player.isMuted()
         });
       else if (method === 'volume') {

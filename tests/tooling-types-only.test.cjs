@@ -45,3 +45,40 @@ test('check-types-only accepts type syntax and rejects runtime changes', async (
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('check-types-only recognises a source moved out of extension/ and an entry re-pointing its import', async () => {
+  const { checkTypesOnly } = await loadChecker();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-types-only-move-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    write('extension/boot.js', 'export function read(value) {\n  return value.count;\n}\n');
+    write('src/entries/app.ts', 'import { read } from "../../extension/boot.js";\nread({ count: 1 });\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    fs.unlinkSync(path.join(root, 'extension/boot.js'));
+    write(
+      'src/feeds/boot.ts',
+      'export function read(value: { count: number }): number {\n  return value.count;\n}\n'
+    );
+    write('src/entries/app.ts', 'import { read } from "../feeds/boot";\nread({ count: 1 });\n');
+    const moved = await checkTypesOnly('HEAD', ['src'], root);
+    assert.deepEqual(moved.problems, []);
+    assert.ok(moved.allowed.some((entry) => /src\/entries\/app\.ts: import path moved/.test(entry)));
+
+    write('src/entries/app.ts', 'import { read } from "../feeds/boot";\nread({ count: 2 });\n');
+    const changed = await checkTypesOnly('HEAD', ['src'], root);
+    assert.ok(
+      changed.problems.some((problem) => /src\/entries\/app\.ts: runtime code changed/.test(problem))
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

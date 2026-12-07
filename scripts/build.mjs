@@ -44,6 +44,45 @@ export const ENTRIES = Object.freeze([
     inject: 'src/worker/extension-api.ts'
   },
   { entry: 'src/core/rt-runtime.ts', outfile: 'extension/rt-runtime.js', fixture: true },
+  { entry: 'src/core/page-arrival.ts', outfile: 'extension/page-arrival.js', fixture: true },
+  { entry: 'src/feeds/page-scrollbar.ts', outfile: 'extension/page-scrollbar.js', fixture: true },
+  { entry: 'src/media/embed-player-main.ts', outfile: 'extension/embed-player-main.js' },
+  { entry: 'src/visual-search/search-icons.ts', outfile: 'extension/search-icons.js', fixture: true },
+  { entry: 'src/posts/share-links-settings.ts', outfile: 'extension/share-links-settings.js', fixture: true },
+  { entry: 'src/feeds/content-mute-styles.ts', outfile: 'extension/content-mute-styles.js', fixture: true },
+  {
+    entry: 'src/media/download-media-styles.ts',
+    outfile: 'extension/download-media-styles.js',
+    fixture: true
+  },
+  {
+    entry: 'src/feeds/subreddit-archive-styles.ts',
+    outfile: 'extension/subreddit-archive-styles.js',
+    fixture: true
+  },
+  {
+    entry: 'src/chat/unified-search-styles.ts',
+    outfile: 'extension/unified-search-styles.js',
+    fixture: true
+  },
+  {
+    entry: 'src/visual-search/visual-search-styles.ts',
+    outfile: 'extension/visual-search-styles.js',
+    fixture: true
+  },
+  { entry: 'src/chat/chat-cache-read.ts', outfile: 'extension/chat-cache-read.js', fixture: true },
+  { entry: 'src/chat/message-store-shared.ts', outfile: 'extension/message-store-shared.js', fixture: true },
+  { entry: 'src/chat/native-labels.ts', outfile: 'extension/native-labels.js', fixture: true },
+  { entry: 'src/media/access-broker.ts', outfile: 'extension/access-broker.js', fixture: true },
+  { entry: 'src/media/download-broker.ts', outfile: 'extension/download-broker.js', fixture: true },
+  { entry: 'src/media/embed-player-hosts.ts', outfile: 'extension/embed-player-hosts.js', fixture: true },
+  { entry: 'src/media/embed-poster-broker.ts', outfile: 'extension/embed-poster-broker.js', fixture: true },
+  { entry: 'src/media/video-overlay.ts', outfile: 'extension/video-overlay.js', fixture: true },
+  { entry: 'src/posts/archive-memo.ts', outfile: 'extension/archive-memo.js', fixture: true },
+  { entry: 'src/posts/recent-searches.ts', outfile: 'extension/recent-searches.js', fixture: true },
+  { entry: 'src/posts/share-links-page.ts', outfile: 'extension/share-links-page.js', fixture: true },
+  { entry: 'src/visual-search/reverse-sites.ts', outfile: 'extension/reverse-sites.js', fixture: true },
+  { entry: 'src/visual-search/visual-player.ts', outfile: 'extension/visual-player.js', fixture: true },
   { entry: 'src/entries/post-model.ts', outfile: 'extension/post-model.js', fixture: true },
   { entry: 'src/entries/native-removal-main.ts', outfile: 'extension/native-removal.js', fixture: true },
   { entry: 'src/feeds/mobile-home-header.ts', outfile: 'extension/mobile-home-header.js', fixture: true },
@@ -51,10 +90,10 @@ export const ENTRIES = Object.freeze([
   { entry: 'src/visual-search/visual-search.ts', outfile: 'extension/visual-search.js', fixture: true },
   { entry: 'src/posts/post-page-bridge.ts', outfile: 'extension/post-page-bridge.js', fixture: true },
   { entry: 'src/posts/post-discovery.ts', outfile: 'extension/post-discovery.js', fixture: true },
-  { entry: 'src/posts/raffle-ui.js', outfile: 'extension/raffle-ui.js', fixture: true },
+  { entry: 'src/posts/raffle-ui.ts', outfile: 'extension/raffle-ui.js', fixture: true },
   { entry: 'src/posts/unapproved-filter.ts', outfile: 'extension/unapproved-filter.js', fixture: true },
   { entry: 'src/entries/page-tools.ts', outfile: 'extension/page-tools.js', fixture: true },
-  { entry: 'src/feeds/subreddit-archive.js', outfile: 'extension/subreddit-archive.js', fixture: true },
+  { entry: 'src/feeds/subreddit-archive.ts', outfile: 'extension/subreddit-archive.js', fixture: true },
   {
     entry: 'src/visual-search/visual-search-boot.ts',
     outfile: 'extension/visual-search-boot.js',

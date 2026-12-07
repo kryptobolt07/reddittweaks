@@ -9,11 +9,14 @@
   const searchPlayer = ':is(shreddit-player, shreddit-player-2)[player-type="search_results"]';
   const gif = '[gif], [post-type="gif"], [data-media-type="gif"]';
   const gifHosts = /^(?:preview|cf\.preview|external-preview)\.redd\.it$/i;
-  const bindings = new WeakMap();
-  const reducedMotionMqls = new WeakMap();
-  const nativeSheets = new WeakMap();
+  const bindings = new WeakMap<
+    Element,
+    { video: HTMLVideoElement; control: HTMLButtonElement; dispose: () => void }
+  >();
+  const reducedMotionMqls = new WeakMap<Window, MediaQueryList>();
+  const nativeSheets = new WeakMap<Document, CSSStyleSheet>();
 
-  function prefersReducedMotion(doc) {
+  function prefersReducedMotion(doc?: Document | null) {
     const win = doc?.defaultView;
     if (!win?.matchMedia) return false;
     let mql = reducedMotionMqls.get(win);
@@ -24,7 +27,7 @@
     return Boolean(mql?.matches);
   }
 
-  function gifUrl(value) {
+  function gifUrl(value: unknown) {
     if (typeof value !== 'string' || !/\.gif(?:[?#]|$)/i.test(value)) return null;
     try {
       const url = new URL(value.replace(/&amp;/gi, '&'));
@@ -41,17 +44,17 @@
     return null;
   }
 
-  function isGif(node) {
+  function isGif(node?: Element | null) {
     return Boolean(node?.closest?.(gif) || gifUrl(node?.getAttribute?.('src')));
   }
 
-  function playingTime(video) {
+  function playingTime(video?: HTMLVideoElement | null) {
     return video && !video.paused && !video.ended && Number.isFinite(video.currentTime)
       ? video.currentTime
       : null;
   }
 
-  function redditVideo(value) {
+  function redditVideo(value: unknown) {
     try {
       const url = new URL(String(value || '').replace(/&amp;/gi, '&'));
       if (
@@ -73,7 +76,7 @@
     return '';
   }
 
-  function mark(doc) {
+  function mark(doc: Document) {
     const disc = doc.createElement('span');
     disc.setAttribute('aria-hidden', 'true');
     Object.assign(disc.style, {
@@ -102,7 +105,7 @@
     return disc;
   }
 
-  function center(element) {
+  function center<T extends HTMLElement>(element: T) {
     Object.assign(element.style, {
       position: 'absolute',
       top: '50%',
@@ -112,7 +115,7 @@
     return element;
   }
 
-  function button(doc, isGif = false) {
+  function button(doc: Document, isGif = false) {
     const control = center(doc.createElement('button'));
     control.type = 'button';
     control.dataset.rtVideoPlay = '';
@@ -133,7 +136,7 @@
     return control;
   }
 
-  function setKind(control, isGif) {
+  function setKind(control: Element, isGif: boolean) {
     const label = isGif ? 'Play GIF' : 'Play video';
     if (control.getAttribute('aria-label') === label) return;
     control.setAttribute('aria-label', label);
@@ -146,13 +149,13 @@
     else control.append(disc);
   }
 
-  function show(control, visible) {
+  function show(control: HTMLElement, visible: boolean) {
     control.hidden = !visible;
     if (visible) control.style.removeProperty('display');
     else control.style.setProperty('display', 'none', 'important');
   }
 
-  function loading(control, active) {
+  function loading(control: Element | null | undefined, active: boolean) {
     if (!control) return;
     const existing = control.querySelector(':scope > [data-rt-video-loading]');
     if (existing) {
@@ -191,7 +194,7 @@
       background: ${background}; border-radius: 50%;
     }`;
 
-  function styleNative(root) {
+  function styleNative(root?: ShadowRoot | null) {
     if (!root) return;
     const doc = root.ownerDocument;
     const win = doc?.defaultView;
@@ -200,7 +203,7 @@
       Array.isArray(root.adoptedStyleSheets) &&
       typeof win.CSSStyleSheet.prototype?.replaceSync === 'function'
     ) {
-      let sheet = nativeSheets.get(doc);
+      let sheet: CSSStyleSheet | null | undefined = nativeSheets.get(doc);
       if (!sheet) {
         try {
           sheet = new win.CSSStyleSheet();
@@ -223,7 +226,7 @@
     root.append(style);
   }
 
-  function bindPlayer(player) {
+  function bindPlayer(player?: Element | false | null) {
     if (!player || player.closest('shreddit-blurred-container[blurred]')) return;
     const inSearch = player.matches(searchPlayer) && player.closest(searchTile);
     const gifPlayer = isGif(player);
@@ -261,7 +264,7 @@
         video.play()?.catch(() => {});
       }
     });
-    root.append(control);
+    root!.append(control);
     bindings.set(player, {
       video,
       control,

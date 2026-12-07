@@ -47,17 +47,19 @@ interface ChatStartupApi {
   finishSettings(): void;
 }
 
-type ChatStartupGlobal = typeof globalThis & {
+interface ChatStartupGlobal {
   RCSAdapter?: ChatStartupAdapter;
   RCSChatStartup?: Readonly<ChatStartupApi>;
-};
+}
 
 (() => {
   if ((globalThis.window as (Window & { credentialless?: boolean }) | undefined)?.credentialless === true)
     return;
-  const A = (globalThis as ChatStartupGlobal).RCSAdapter!;
+  // Read the page adapter through a local contract. Other scripts declare their own view of the same global;
+  // casting through unknown keeps this startup module's narrower method types.
+  const A = (globalThis as unknown as ChatStartupGlobal).RCSAdapter!;
   if (!A) return;
-  (globalThis as ChatStartupGlobal).RCSChatStartup?.stop();
+  (globalThis as unknown as ChatStartupGlobal).RCSChatStartup?.stop();
   let used = false,
     active: ChatStartupState | null = null;
   const restore = (element: Element, name: string, value: string | null) =>
@@ -366,7 +368,7 @@ type ChatStartupGlobal = typeof globalThis & {
       { once: true }
     );
   }
-  (globalThis as ChatStartupGlobal).RCSChatStartup = Object.freeze({
+  (globalThis as unknown as ChatStartupGlobal).RCSChatStartup = Object.freeze({
     check,
     stop,
     getSettings,

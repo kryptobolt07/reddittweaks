@@ -49,7 +49,6 @@ interface ControllerOptions {
 }
 
 declare global {
-  var RTReverseSearchStyles: string | undefined;
   var __rtReverseSearchTest: boolean | undefined;
 }
 

@@ -1,14 +1,51 @@
+import type { EmbedAccess, EmbedHostApi, EmbedHostBrowserApi } from './embed-player-hosts';
+
+interface PermissionChange {
+  origins?: string[];
+}
+
+interface PendingAccess {
+  setting: string;
+  at: number;
+}
+
+type AccessHandler = (
+  message: { scope?: string; action?: string; setting?: string } | null | undefined,
+  sender: RTMessageSender,
+  respond: (value: unknown) => void
+) => boolean | void;
+
+type AccessBrowserApi = Omit<RTExtensionAPI, 'permissions' | 'runtime' | 'tabs' | 'scripting'> &
+  EmbedHostBrowserApi & {
+    permissions?: EmbedHostBrowserApi['permissions'] & {
+      onAdded?: RTBrowserEvent<(change: PermissionChange) => void>;
+      onRemoved?: RTBrowserEvent<(change: PermissionChange) => void>;
+    };
+    runtime: RTExtensionAPI['runtime'] & {
+      onInstalled?: RTBrowserEvent<() => void>;
+      onStartup?: RTBrowserEvent<() => void>;
+    };
+    tabs?: {
+      query?: (query: { url: string[] }) => Promise<{ id?: number }[]>;
+      sendMessage: (
+        id: number,
+        message: Record<string, unknown>,
+        options: { frameId: number }
+      ) => Promise<unknown>;
+    };
+  };
+
 /* Optional access to other sites (docs/popup-settings-spec.md, 4 and 5). What is on is what the browser has granted;
    nothing else is stored. The background finishes every change, because the popup may be gone by the time the browser's
    prompt is answered, and access can also change in the browser's own settings. Needs embed-player-hosts.js. */
 (() => {
   'use strict';
-  const Hosts = globalThis.RTEmbedHosts,
-    api = chrome,
+  const Hosts = globalThis.RTEmbedHosts as EmbedHostApi,
+    api = chrome as AccessBrowserApi,
     WANT = 'rt-access-want-v1',
     WANT_MS = 120000;
   // Settings that wait for access. Only these can be turned on this way.
-  const WANTS = {
+  const WANTS: Record<string, string[]> = {
     visualSearch: [
       'https://infini.wtf/*',
       'https://video.infini.wtf/*',
@@ -20,8 +57,8 @@
     ]
   };
   // One at a time: overlapping changes would register and unregister the same scripts. Null: unknown, change nothing.
-  let work = Promise.resolve(),
-    cached = null;
+  let work: Promise<EmbedAccess | null | void> = Promise.resolve(),
+    cached: Promise<EmbedAccess | null> | null = null;
   function sync() {
     if (cached) return cached;
     const task = work.then(() => Hosts.sync(api)).catch(() => null);
@@ -36,45 +73,45 @@
     cached = null;
     return sync();
   }
-  async function tellPages(access) {
+  async function tellPages(access: EmbedAccess | null) {
     if (!access) return;
-    let tabs = [];
+    let tabs: { id?: number }[] = [];
     try {
       tabs = (await api.tabs?.query?.({ url: ['https://*.reddit.com/*', 'https://reddit.com/*'] })) || [];
     } catch {}
     for (const tab of tabs)
       if (Number.isInteger(tab.id))
         Promise.resolve(
-          api.tabs.sendMessage(
-            tab.id,
+          api.tabs!.sendMessage(
+            tab.id!,
             { scope: 'rt-embed-direct', action: 'changed', ...access },
             { frameId: 0 }
           )
         ).catch(() => {});
   }
-  const embed = (changed) =>
+  const embed = (changed?: PermissionChange) =>
     (changed?.origins || []).some(
       (origin) =>
         Hosts.allOrigins.includes(origin) || origin === '<all_urls>' || /^\*:\/\/|:\/\/\*/.test(origin)
     );
-  const changed = (what) => (embed(what) ? refresh().then(tellPages) : Promise.resolve());
+  const changed = (what: PermissionChange) => (embed(what) ? refresh().then(tellPages) : Promise.resolve());
 
   async function finishWant() {
-    const want = (await api.storage.session.get(WANT))[WANT],
-      origins = Object.hasOwn(WANTS, want?.setting || '') ? WANTS[want.setting] : null;
-    if (!origins || !(Date.now() - want.at < WANT_MS) || !(await api.permissions.contains({ origins })))
+    const want = (await api.storage.session!.get(WANT))[WANT] as PendingAccess | undefined,
+      origins = Object.hasOwn(WANTS, want?.setting || '') ? WANTS[want!.setting] : null;
+    if (!origins || !(Date.now() - want!.at < WANT_MS) || !(await api.permissions!.contains!({ origins })))
       return false;
-    await api.storage.session.remove(WANT);
+    await api.storage.session!.remove(WANT);
     const key = globalThis.RTRuntime.SETTINGS_STORAGE_KEY,
       saved = (await api.storage.local.get(key))[key] || {};
-    if (saved[want.setting] !== true)
-      await api.storage.local.set({ [key]: { ...saved, [want.setting]: true } });
+    if (saved[want!.setting] !== true)
+      await api.storage.local.set({ [key]: { ...saved, [want!.setting]: true } });
     return true;
   }
-  const fromOwnPage = (sender) =>
+  const fromOwnPage = (sender: RTMessageSender) =>
     sender?.id === api.runtime.id &&
     String(sender.url || '').startsWith(api.runtime.getURL?.('') || '\u0000');
-  const registerScope = (scope, fn) => {
+  const registerScope = (scope: string, fn: AccessHandler) => {
     if (globalThis.RTBackground) globalThis.RTBackground.register(scope, fn);
     else api.runtime.onMessage.addListener(fn);
   };
@@ -89,11 +126,11 @@
     if (message.action === 'sync')
       refresh().then((access) => respond(access ? { ok: true, ...access } : { ok: false }));
     else if (message.action === 'want' && Object.hasOwn(WANTS, message.setting || ''))
-      api.storage.session
-        .set({ [WANT]: { setting: message.setting, at: Date.now() } })
+      api.storage
+        .session!.set({ [WANT]: { setting: message.setting, at: Date.now() } })
         .then(finishWant)
         .then(done, failed);
-    else if (message.action === 'cancel') api.storage.session.remove(WANT).then(done, failed);
+    else if (message.action === 'cancel') api.storage.session!.remove(WANT).then(done, failed);
     else {
       failed();
       return;
@@ -115,7 +152,7 @@
     if (message?.scope !== 'rt-embed-direct') return;
     let origin = '';
     try {
-      origin = new URL(sender.url).origin;
+      origin = new URL(sender.url!).origin;
     } catch {}
     if (sender.id !== api.runtime.id || sender.frameId !== 0 || !Hosts.redditOrigins.includes(origin)) {
       respond(false);
@@ -129,12 +166,12 @@
     if (message?.scope !== 'rt-embed-player') return;
     let origin = '';
     try {
-      origin = new URL(sender.tab?.url).origin;
+      origin = new URL(sender.tab?.url!).origin;
     } catch {}
     const player = Hosts.playerOrigin(sender.url);
     if (
       sender.id !== api.runtime.id ||
-      !(sender.frameId > 0) ||
+      !(sender.frameId! > 0) ||
       !player ||
       !Hosts.redditOrigins.includes(origin)
     ) {

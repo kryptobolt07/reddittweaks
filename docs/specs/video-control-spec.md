@@ -3,7 +3,7 @@
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
 - **Updated:** 2026-12-07
-- **Files:** `src/media/video-control.ts`, `src/media/video/`, `extension/video-overlay.js`, `extension/embed-player.js`, `extension/embed-player-main.js`, `extension/embed-player-hosts.js`, `extension/embed-poster-broker.js`, `extension/access-broker.js`, `src/posts/page-bridge/`, `extension/post-model.js`
+- **Files:** `src/media/video-control.ts`, `src/media/video/`, `src/media/video-overlay.ts`, `extension/embed-player.js`, `src/media/embed-player-main.ts`, `src/media/embed-player-hosts.ts`, `src/media/embed-poster-broker.ts`, `src/media/access-broker.ts`, `src/posts/page-bridge/`, `src/posts/post-model.ts`
 - **Tests:** `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/embed-poster-broker.test.cjs`, `tests/access-broker.test.cjs`
 - **History Archive:** `docs/archive/video-control-history.md`
 

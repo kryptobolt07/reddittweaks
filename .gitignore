@@ -27,6 +27,29 @@ node_modules/
 /extension/profile-notice.js
 /extension/account-switcher.js
 /extension/unapproved-filter.js
+/extension/page-arrival.js
+/extension/page-scrollbar.js
+/extension/embed-player-main.js
+/extension/search-icons.js
+/extension/share-links-settings.js
+/extension/content-mute-styles.js
+/extension/download-media-styles.js
+/extension/subreddit-archive-styles.js
+/extension/unified-search-styles.js
+/extension/visual-search-styles.js
+/extension/chat-cache-read.js
+/extension/message-store-shared.js
+/extension/native-labels.js
+/extension/access-broker.js
+/extension/download-broker.js
+/extension/embed-player-hosts.js
+/extension/embed-poster-broker.js
+/extension/video-overlay.js
+/extension/archive-memo.js
+/extension/recent-searches.js
+/extension/share-links-page.js
+/extension/reverse-sites.js
+/extension/visual-player.js
 
 # Build output, packages, local research captures and validation records
 artifacts/

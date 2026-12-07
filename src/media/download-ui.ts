@@ -69,7 +69,6 @@ interface MobileQuery {
 }
 
 declare global {
-  var RTDownloadMediaStyles: string | undefined;
   var RTDownloadUI: object | undefined;
 }
 

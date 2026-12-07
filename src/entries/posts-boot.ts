@@ -1,10 +1,10 @@
-import '../../extension/page-scrollbar.js';
+import '../feeds/page-scrollbar';
 import '../../extension/post-menu-dom.js';
 import '../posts/profile-notice.js';
-import '../../extension/share-links-settings.js';
+import '../posts/share-links-settings';
 import '../feeds/android-app-prompt.js';
 import '../visual-search/visual-search-boot.js';
-import '../../extension/page-arrival.js';
+import '../core/page-arrival';
 import '../../extension/text-select.js';
 import '../../extension/feed-filters.js';
 import '../../extension/feed-sheet.js';

@@ -1,3 +1,59 @@
+export interface EmbedPlayerScript {
+  id: string;
+  matches: string[];
+  js: string[];
+  allFrames: boolean;
+  runAt: 'document_start';
+  persistAcrossSessions: boolean;
+  world?: 'MAIN';
+}
+
+interface PermissionsQuery {
+  origins: string[];
+}
+
+export interface EmbedHostBrowserApi {
+  permissions?: {
+    getAll?: () => Promise<{ origins?: string[] }>;
+    contains?: (query: PermissionsQuery) => Promise<boolean>;
+  };
+  scripting?: {
+    getRegisteredContentScripts?: (options: {
+      ids: string[];
+    }) => Promise<{ id: string; matches?: string[] }[]>;
+    updateContentScripts?: (scripts: Pick<EmbedPlayerScript, 'id' | 'matches'>[]) => Promise<void>;
+    unregisterContentScripts: (options: { ids: string[] }) => Promise<void>;
+    registerContentScripts: (scripts: EmbedPlayerScript[]) => Promise<void>;
+  };
+}
+
+interface EmbedGrant {
+  core: boolean;
+  hosts: string[];
+}
+
+export interface EmbedAccess {
+  core: boolean;
+  origins: string[];
+}
+
+export interface EmbedHostApi {
+  redditOrigins: string[];
+  wrapperOrigin: string;
+  origins: string[];
+  extraOrigins: string[];
+  allOrigins: string[];
+  matches: string[];
+  allMatches: string[];
+  providerNames: Record<string, string>;
+  playerOrigin(value?: string | null): string;
+  isExtra(origin: string): boolean;
+  access(api?: EmbedHostBrowserApi): Promise<EmbedGrant>;
+  missingProviders(granted: string[]): string[];
+  ensureScripts(api: EmbedHostBrowserApi, grant?: EmbedGrant | null): Promise<boolean>;
+  sync(api: EmbedHostBrowserApi): Promise<EmbedAccess>;
+}
+
 /* The only third-party documents eligible for direct controls (docs/video-control-spec.md, Direct embed controls).
    The first set is the original grant; every other embed provider Reddit shows, directly or inside Embedly's wrapper,
    is checked host by host, so an existing grant keeps working and one more Grant access adds the rest. */
@@ -34,7 +90,7 @@
     'imgur.com': ['/a/'],
     'gfycat.com': ['/ifr/']
   };
-  const providerNames = {
+  const providerNames: Record<string, string> = {
     'www.youtube.com': 'YouTube',
     'www.youtube-nocookie.com': 'YouTube',
     'www.dailymotion.com': 'Dailymotion',
@@ -53,17 +109,17 @@
     'imgur.com': 'Imgur',
     'gfycat.com': 'Gfycat'
   };
-  const paths = { ...corePaths, ...extraPaths };
-  const hostOrigin = (host) => 'https://' + host + '/*';
+  const paths: Record<string, string[]> = { ...corePaths, ...extraPaths };
+  const hostOrigin = (host: string) => 'https://' + host + '/*';
   const origins = [...Object.keys(corePaths), 'vimeo.com'].map(hostOrigin);
   const extraOrigins = Object.keys(extraPaths).map(hostOrigin);
   const allOrigins = [...origins, ...extraOrigins];
-  const hostMatches = (host) => paths[host].map((path) => 'https://' + host + path + '*');
+  const hostMatches = (host: string) => paths[host].map((path) => 'https://' + host + path + '*');
   const matches = Object.keys(corePaths).flatMap(hostMatches);
   const allMatches = Object.keys(paths).flatMap(hostMatches);
-  function playerOrigin(value) {
+  function playerOrigin(value?: string | null) {
     try {
-      const url = new URL(value);
+      const url = new URL(value!);
       if (
         url.protocol === 'https:' &&
         !url.port &&
@@ -78,7 +134,7 @@
     } catch {}
     return '';
   }
-  const isExtra = (origin) => {
+  const isExtra = (origin: string) => {
     try {
       return Object.hasOwn(extraPaths, new URL(origin).hostname);
     } catch {
@@ -86,7 +142,7 @@
     }
   };
   // {core, hosts}: the original grant, and the extra provider hosts granted so far.
-  async function access(api) {
+  async function access(api?: EmbedHostBrowserApi): Promise<EmbedGrant> {
     const permissions = api?.permissions;
     if (!permissions) return { core: false, hosts: [] };
     if (permissions.getAll) {
@@ -103,23 +159,23 @@
     if (!permissions.contains) return { core: false, hosts: [] };
     const checks = await Promise.all([
       permissions.contains({ origins }),
-      ...Object.keys(extraPaths).map((host) => permissions.contains({ origins: [hostOrigin(host)] }))
+      ...Object.keys(extraPaths).map((host) => permissions.contains!({ origins: [hostOrigin(host)] }))
     ]);
     return { core: checks[0], hosts: Object.keys(extraPaths).filter((host, i) => checks[i + 1]) };
   }
-  const missingProviders = (granted) => [
+  const missingProviders = (granted: string[]) => [
     ...new Set(
       Object.keys(extraPaths)
         .filter((host) => !granted.includes(host))
         .map((host) => providerNames[host] || host)
     )
   ];
-  async function ensureScripts(api, grant) {
+  async function ensureScripts(api: EmbedHostBrowserApi, grant?: EmbedGrant | null) {
     if (!api.scripting?.getRegisteredContentScripts) return false;
     const { core, hosts } = grant || (await access(api));
     if (!core) return false;
     const scriptMatches = [...matches, ...hosts.flatMap(hostMatches)];
-    const scripts = [
+    const scripts: EmbedPlayerScript[] = [
       {
         id: 'rt-embed-player',
         matches: scriptMatches,
@@ -149,7 +205,7 @@
         // A grant (or revoke) of extra providers changes the frames the script runs in.
         const same =
           current.matches?.length === script.matches.length &&
-          script.matches.every((match) => current.matches.includes(match));
+          script.matches.every((match) => current.matches!.includes(match));
         if (same) continue;
         try {
           if (api.scripting.updateContentScripts)
@@ -174,7 +230,7 @@
     return true;
   }
   // Makes the registered scripts match what is granted now, removing them when nothing is. {core, origins} for the page.
-  async function sync(api) {
+  async function sync(api: EmbedHostBrowserApi) {
     const grant = await access(api);
     if (await ensureScripts(api, grant)) {
       const { hosts } = grant;
@@ -203,5 +259,5 @@
     missingProviders,
     ensureScripts,
     sync
-  };
+  } as EmbedHostApi;
 })();

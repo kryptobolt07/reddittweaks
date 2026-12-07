@@ -658,7 +658,7 @@ declare var RTVideoOverlay: {
   styleNative(root: ShadowRoot | null | undefined): void;
   bindPlayer(player: Element | false | null | undefined): void;
   redditVideo(url: unknown): string;
-  gifUrl(url: unknown): boolean;
+  gifUrl(url: unknown): URL | null;
   isGif(node?: Element | null): boolean;
   playingTime(video?: HTMLVideoElement | null): number | null;
 };
@@ -923,6 +923,18 @@ declare var RTUnapprovedFilter:
   | undefined;
 declare var RTLiveSubredditFilters: object | undefined;
 declare var RTLiveSubredditFiltersDebug: object | undefined;
+
+// CSS text built by the standalone style entries and read by the modules that adopt it.
+declare var RCSUnifiedStyles: string;
+declare var RCSUnifiedToolStyles: string;
+declare var RCSLoadingStyles: string;
+declare var RCSRefreshStyles: string;
+declare var RCSMediaPreview: { styles?: string } | undefined;
+declare var RTContentMuteStyles: string;
+declare var RTSubredditArchiveStyles: string;
+declare var RTDownloadMediaStyles: string;
+declare var RTVisualSearchStyles: string;
+declare var RTReverseSearchStyles: string;
 interface DocumentEventMap {
   'rt-leaving-page': CustomEvent<{ href?: string }>;
 }

@@ -7,12 +7,67 @@
    Live, quarantined (gated) and nonexistent communities are never touched. Data comes from the
    Arctic Shift archive through RTArchiveQuery; coverage is always described as partial. */
 import { watchDocumentChildren } from '../core/document-observer';
+import type {
+  ArchiveError,
+  ArchiveItem,
+  ArchiveOptions,
+  ArchiveRead,
+  ArchiveRedditRead,
+  ArchiveResponse,
+  ArchiveSearch,
+  ArchiveState,
+  ArchiveStateSpec,
+  ArchiveTabGroup,
+  ArchiveThreadState,
+  ArchiveTimer,
+  CommunityCacheEntry,
+  CommunityKind,
+  CommunityMeta,
+  FeedView,
+  NsfwFilter,
+  SearchRoute,
+  SortMode,
+  ThreadRoute
+} from './subreddit-archive-types';
+
+type SearchField = HTMLElement & { value: string };
+type ArchiveViewApi = Omit<NonNullable<typeof RTArchiveView>, 'createScrollWindow'> & {
+  createScrollWindow(
+    root: Element,
+    nodes: Map<string, HTMLElement>,
+    onChange?: (changed: HTMLElement[]) => void
+  ): ArchiveScrollWindow;
+};
+interface ArchiveScrollWindow extends Omit<RTScrollWindow, 'track'> {
+  track(
+    node: HTMLElement,
+    key: string,
+    build: (gap: HTMLElement) => HTMLElement,
+    options?: { release?: (node: HTMLElement) => void; keep?: (node: HTMLElement) => boolean }
+  ): void;
+}
+type ArchiveSearchCore = NonNullable<typeof RCSCore> & {
+  toArchiveQuery(parsed: RCSParsedQuery): string;
+  highlightRanges?(text: string, parsed: RCSParsedQuery): [start: number, end: number][];
+};
+
+type ArchiveGlobal = typeof globalThis & {
+  RCSMessages?: { getSelfIdentity?(): { id?: string } | null };
+  RTSubredditArchiveStyles?: string;
+  RTSubredditArchive?: object;
+};
+type ArchiveFeedState = ArchiveState & { want: number; paused: boolean; scanFills: number };
+type ArchiveDropdown = { wrap: HTMLElement; button: HTMLButtonElement; text: HTMLElement; menu: HTMLElement };
+type PhoneChoice = { key: string; label: string; subtitle?: string; apply(): void };
+type ElementFor<T extends string> = T extends keyof HTMLElementTagNameMap
+  ? HTMLElementTagNameMap[T]
+  : HTMLElement;
 
 (() => {
   'use strict';
-  if (globalThis.RTSubredditArchive) return;
+  if ((globalThis as ArchiveGlobal).RTSubredditArchive) return;
   const STYLE_ID = 'rt-subreddit-archive';
-  function adoptCss(doc, id, cssText) {
+  function adoptCss(doc: Document, id: string, cssText: string) {
     if (globalThis.RTCore?.adoptStyles) return globalThis.RTCore.adoptStyles(doc, id, cssText);
     let el = doc?.querySelector?.(`style[data-rt-sheet="${id}"]`);
     if (!cssText) {
@@ -30,35 +85,36 @@ import { watchDocumentChildren } from '../core/document-observer';
   const holdAttr = 'data-rt-subreddit-hold',
     mountedAttr = 'data-rt-subreddit-mounted',
     hiddenAttr = 'data-rt-archive-hidden';
-  const nameOK = (value) => typeof value === 'string' && /^[A-Za-z0-9_]{2,21}$/.test(value);
+  const nameOK = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9_]{2,21}$/.test(value);
   // Reddit's custom elements set attributes in their constructors, which createElement rejects once they are
   // defined; clone an inert, attribute-free prototype so the destination document upgrades it on insertion.
-  const customPrototypes = new Map();
-  const make = (tag, cls, text) => {
-    let el;
+  const customPrototypes = new Map<string, Element>();
+  const make = <T extends string>(tag: T, cls?: string, text?: string | number | null): ElementFor<T> => {
+    let el: HTMLElement;
     if (tag.includes('-')) {
       let prototype = customPrototypes.get(tag);
       if (!prototype) {
         if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(tag)) throw Error('Invalid custom element name.');
-        prototype = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>');
+        prototype = globalThis.RTRuntime.parseElement(document, '<' + tag + '></' + tag + '>')!;
         customPrototypes.set(tag, prototype);
       }
-      el = document.adoptNode(prototype.cloneNode(false));
+      el = document.adoptNode(prototype.cloneNode(false)) as HTMLElement;
     } else el = document.createElement(tag);
     if (cls) el.className = cls;
-    if (text != null && text !== '') el.textContent = text;
-    return el;
+    if (text != null && text !== '') el.textContent = text as string;
+    return el as ElementFor<T>;
   };
-  const glyph = (kind) =>
-    globalThis.RTPostDiscovery?.glyph?.(kind) ||
+  const glyph = (kind?: string) =>
+    globalThis.RTPostDiscovery?.glyph?.(kind!) ||
     document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const day = (seconds) =>
+  const day = (seconds: number) =>
     new Date(seconds * 1000).toLocaleDateString(undefined, {
       year: 'numeric',
       month: 'short',
       day: 'numeric'
     });
-  const compact = (n) =>
+  const compact = (n: number) =>
     new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
   // Feed paging: the archive is read 100 posts per request, but revealed in Reddit-sized pages.
   // A local type filter can hide whole requests: scan older pages at most SCAN_FILLS times per page
@@ -79,7 +135,7 @@ import { watchDocumentChildren } from '../core/document-observer';
   const unrankedSorts = { relevance: ['Relevance'], hot: ['Hot'] },
     unrankedComments = ['Comment count', 'Most comments'];
   // Reddit's narrow relative time ("8y ago"), as its search units show it.
-  function ago(seconds, now = Date.now()) {
+  function ago(seconds: number, now = Date.now()) {
     const s = Math.max(0, Math.floor(now / 1000 - seconds));
     if (s < 60) return 'now';
     const m = Math.floor(s / 60);
@@ -94,7 +150,7 @@ import { watchDocumentChildren } from '../core/document-observer';
 
   // The community notice text decides: only Reddit's own "is banned" / "is private" wording qualifies.
   // Quarantine ("Yes, Continue" gate) and every other state stay untouched.
-  function unavailable(modal) {
+  function unavailable(modal?: Element | null): CommunityKind {
     if (
       !modal?.matches?.('guard-community-modal[subredditname]') ||
       !nameOK(modal.getAttribute('subredditname'))
@@ -102,23 +158,23 @@ import { watchDocumentChildren } from '../core/document-observer';
       return '';
     return unavailableTitle(modal.querySelector('[slot="title"]')?.textContent);
   }
-  function unavailableTitle(text) {
+  function unavailableTitle(text?: string | null): CommunityKind {
     const title = (text || '').replace(/\s+/g, ' ').trim();
     if (/\bis banned\.?$/i.test(title)) return 'banned';
     if (/\bis (?:a )?(?:private|premium)(?: community)?\.?$/i.test(title)) return 'private';
     return '';
   }
-  function hold(modal) {
+  function hold(modal: HTMLElement) {
     modal.setAttribute(holdAttr, 'true');
     modal.style.setProperty('display', 'none', 'important');
   }
   // A banned-community notice whose community isn't the current route is stale: Reddit is navigating away (the URL
   // changes before the new page replaces it). Keep it hidden instead of flashing it during the load.
-  function staleModal(modal) {
+  function staleModal(modal?: Element | null) {
     const route = location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})(?:\/|$)/)?.[1];
     return !route || route.toLowerCase() !== String(modal?.getAttribute('subredditname') || '').toLowerCase();
   }
-  function release(modal) {
+  function release(modal?: HTMLElement | null) {
     if (!modal || modal.hasAttribute(mountedAttr)) return;
     if (staleModal(modal)) {
       hold(modal);
@@ -130,7 +186,7 @@ import { watchDocumentChildren } from '../core/document-observer';
   }
   // Reddit's default avatars (one of eight) for authors whose archive record has no avatar.
   const DELETED_AVATAR = 'https://www.redditstatic.com/shreddit/assets/snoovatar-back-64x64px.png';
-  const defaultAvatar = (name, size, href) => {
+  const defaultAvatar = (name: string, size: number, href?: string) => {
     if (!globalThis.RTPostModel?.validateUsername(name)) {
       const img = make('img', 'rounded-full shrink-0 rt-avatar-img rt-avatar-deleted');
       img.src = DELETED_AVATAR;
@@ -178,7 +234,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     svg.append(path);
     return svg;
   };
-  const arcticLink = (label) => {
+  const arcticLink = (label: string) => {
     const a = make('a', '', label);
     a.href = 'https://arctic-shift.photon-reddit.com/';
     a.rel = 'noopener noreferrer';
@@ -216,7 +272,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     'cf.preview.redd.it',
     'www.redditstatic.com'
   ]);
-  const safeAvatar = (value) => {
+  const safeAvatar = (value: unknown) => {
     if (typeof value !== 'string' || value.length > 2048) return '';
     try {
       const url = new URL(value);
@@ -265,7 +321,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     'arrow-back':
       'M17.5 9.1H4.679l5.487-5.462a.898.898 0 00.003-1.272.898.898 0 00-1.272-.003l-7.032 7a.898.898 0 000 1.275l7.03 7a.896.896 0 001.273-.003.898.898 0 00-.002-1.272l-5.487-5.462h12.82a.9.9 0 000-1.8Z'
   };
-  const pdpIcon = (name) => {
+  const pdpIcon = (name: keyof typeof pdpPaths) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [k, v] of Object.entries({
       fill: 'currentColor',
@@ -278,16 +334,16 @@ import { watchDocumentChildren } from '../core/document-observer';
     }))
       svg.setAttribute(k, v);
     if (name === 'arrow-back') svg.setAttribute('class', 'rpl-rtl-icon');
-    for (const d of [].concat(pdpPaths[name])) {
+    for (const d of ([] as string[]).concat(pdpPaths[name])) {
       const path = document.createElementNS(svg.namespaceURI, 'path');
       path.setAttribute('d', d);
       svg.append(path);
     }
     return svg;
   };
-  const srOnly = (text) => make('faceplate-screen-reader-content', '', text);
+  const srOnly = (text: string) => make('faceplate-screen-reader-content', '', text);
   const viewRequested = () => new URLSearchParams(location.search).get('rt_view') === 'archive';
-  function setParams(changes) {
+  function setParams(changes: Record<string, string | null | undefined>) {
     const url = new URL(location.href);
     for (const [name, value] of Object.entries(changes)) {
       if (value == null || value === '') url.searchParams.delete(name);
@@ -315,11 +371,12 @@ import { watchDocumentChildren } from '../core/document-observer';
   }
   // Reddit's own search page for a community: /r/<name>/search/?q=…&type=…&sort=…&t=…
   const searchCommunity = () => location.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/search\/?$/i)?.[1];
-  function searchRoute() {
+  function searchRoute(): SearchRoute | null {
     const name = searchCommunity();
     if (!name) return null;
     const params = new URLSearchParams(location.search),
-      pick = (key, list, fallback) => (list.includes(params.get(key)) ? params.get(key) : fallback);
+      pick = <T extends string>(key: string, list: T[], fallback: T) =>
+        list.includes(params.get(key) as T) ? (params.get(key) as T) : fallback;
     if (params.get('rt_visual') === '1' && document.documentElement?.hasAttribute('data-rt-visual-active'))
       return null;
     return {
@@ -330,7 +387,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       t: pick('t', ['hour', 'day', 'week', 'month', 'year', 'all'], 'all')
     };
   }
-  function threadRoute() {
+  function threadRoute(): ThreadRoute | null {
     const match = location.pathname.match(
       /^\/r\/([A-Za-z0-9_]{2,21})\/comments\/([a-z0-9]{1,10})(?:\/[^/]*(?:\/([a-z0-9]{1,32}))?)?\/?$/i
     );
@@ -338,10 +395,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       ? { name: match[1], postId: match[2].toLowerCase(), focusId: match[3]?.toLowerCase() || '' }
       : null;
   }
-  async function archiveRead(message) {
-    let timer;
+  async function archiveRead(message: Parameters<ArchiveRead>[0]): Promise<ArchiveResponse> {
+    let timer: ArchiveTimer | undefined;
     try {
-      const answer = await Promise.race([
+      const answer: ArchiveResponse = await Promise.race([
         chrome.runtime.sendMessage({ scope: 'rt-posts', ...message, pageUrl: location.href }),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(Error('Archive request took too long. Try again.')), 16000);
@@ -357,7 +414,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       clearTimeout(timer);
     }
   }
-  const communityCache = new Map(),
+  const communityCache = new Map<string, CommunityCacheEntry>(),
     COMMUNITY_CACHE_MAX = 50,
     COMMUNITY_TTL = 10 * 60 * 1000,
     COMMUNITY_RETRY_TTL = 10000;
@@ -365,7 +422,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     const app = document.querySelector('shreddit-app');
     return (app?.getAttribute('user-logged-in') || '') + ':' + (app?.getAttribute('logged-in-user-id') || '');
   }
-  async function defaultCommunityState(name, reddit) {
+  async function defaultCommunityState(name: string, reddit: ArchiveRedditRead): Promise<CommunityKind> {
     const slug = name.toLowerCase(),
       modal = document.querySelector('guard-community-modal[subredditname]');
     if (modal?.getAttribute('subredditname')?.toLowerCase() === slug) return unavailable(modal);
@@ -377,12 +434,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     if (saved && (saved.inFlight || saved.expires > now)) {
       communityCache.delete(key);
       communityCache.set(key, saved);
-      return saved.pending;
+      return saved.pending!;
     }
-    const entry = { inFlight: true, expires: now + COMMUNITY_RETRY_TTL };
+    const entry: CommunityCacheEntry = { inFlight: true, expires: now + COMMUNITY_RETRY_TTL };
     communityCache.set(key, entry);
     while (communityCache.size > COMMUNITY_CACHE_MAX)
-      communityCache.delete(communityCache.keys().next().value);
+      communityCache.delete(communityCache.keys().next().value!);
     entry.pending = (async () => {
       try {
         const result = await reddit({ action: 'community-state', name });
@@ -402,22 +459,141 @@ import { watchDocumentChildren } from '../core/document-observer';
   }
 
   const avatarSelector = 'img[data-rt-avatar-user]:not([data-rt-avatar-watched])';
-  function changedMatches(records, selector, scope = document) {
-    if (!records) return scope.querySelectorAll(selector);
-    const matches = new Set();
+  function changedMatches(
+    records: readonly MutationRecord[] | undefined,
+    selector: string,
+    scope: ParentNode & Node = document
+  ): Iterable<HTMLElement> {
+    if (!records) return scope.querySelectorAll<HTMLElement>(selector);
+    const matches = new Set<HTMLElement>();
     for (const record of records) {
-      const target = record.target.closest?.(selector);
+      const target = (record.target as Element).closest?.<HTMLElement>(selector);
       if (target && scope.contains(target)) matches.add(target);
       for (const node of record.addedNodes) {
-        if (node.nodeType !== 1 || !scope.contains(node) || node.closest('[data-rt-ui]')) continue;
-        if (node.matches(selector)) matches.add(node);
-        for (const match of node.querySelectorAll(selector)) matches.add(match);
+        if (node.nodeType !== 1 || !scope.contains(node) || (node as Element).closest('[data-rt-ui]'))
+          continue;
+        if ((node as Element).matches(selector)) matches.add(node as HTMLElement);
+        for (const match of (node as Element).querySelectorAll<HTMLElement>(selector)) matches.add(match);
       }
     }
     return matches;
   }
 
   class SubredditArchive {
+    declare anchorFrame?: number;
+    declare archive: ArchiveRead;
+    declare autoRetries: number;
+    declare autoRetryWaits: readonly number[];
+    declare automatic?: boolean;
+    declare avatarCandidates: Set<HTMLImageElement>;
+    declare avatarIO?: IntersectionObserver;
+    declare avatarRescan?: boolean;
+    declare avatarSweep?: number;
+    declare avatarUrls?: Map<string, Promise<string | null>>;
+    declare avatarWatching: Set<HTMLImageElement>;
+    declare cancelFeedRestore?: (() => void) | null;
+    declare chipsEl: HTMLElement | null;
+    declare chipsMedia?: MediaQueryList | null;
+    declare communityState: NonNullable<ArchiveOptions['communityState']>;
+    declare coverageEl?: HTMLElement | null;
+    declare dateMenu: ArchiveDropdown | null;
+    declare dead: boolean;
+    declare enabled: boolean | null;
+    declare feedScrollY?: number;
+    declare feedStash?: {
+      name: string;
+      states: Map<string, ArchiveFeedState>;
+      scrollY?: number;
+      at: number;
+    } | null;
+    declare feedStashTimer?: ArchiveTimer;
+    declare filters: RTFeedFilterState | null;
+    declare flairFilter: string;
+    declare footEl: HTMLElement | null;
+    declare fx: RTFeedMenuContext;
+    declare getOwner: () => string;
+    declare headerEl: HTMLElement | null;
+    declare initialHref: string;
+    declare io?: IntersectionObserver | null;
+    declare keptNavigation?: HTMLElement | null;
+    declare keptNavigationController?: AbortController | null;
+    declare kind: CommunityKind;
+    declare layout: HTMLElement | null;
+    declare listEl: HTMLElement | null;
+    declare mainEl: HTMLElement | null;
+    declare menuRows: { sort: Map<string, HTMLElement>; date: Map<string, HTMLElement> } | null;
+    declare menuScrim?: HTMLElement | null;
+    declare meta: CommunityMeta | null;
+    declare metaName: string;
+    declare mobileAboutEl: HTMLElement | null;
+    declare mobileTab: string;
+    declare mobileTabsEl: HTMLElement | null;
+    declare mounted: {
+      modal: HTMLElement;
+      kind: CommunityKind;
+      name: string;
+      thread: ThreadRoute | null;
+    } | null;
+    declare mountedBefore?: boolean;
+    declare name: string;
+    declare navigation?: HTMLElement | null;
+    declare navigationController?: AbortController | null;
+    declare nsfwFilter: NsfwFilter;
+    declare onChipsMedia: () => void;
+    declare onDocClick: (event: MouseEvent) => void;
+    declare onKey: (event: KeyboardEvent) => void;
+    declare onRecords?: (records: MutationRecord[]) => void;
+    declare onRoute: (event?: Partial<RTRouteDetail>) => void;
+    declare onScroll: () => void;
+    declare onSettings?: (changes: Record<string, RTStorageChange>, area: string) => void;
+    declare onSettingsMessage?: (message: { scope?: string; action?: string }) => void;
+    declare onThreadViewport: () => void;
+    declare openMenuEl: HTMLElement | null;
+    declare pendingRecords?: MutationRecord[] | null;
+    declare phoneChoices?: {
+      sorts: PhoneChoice[];
+      dates: PhoneChoice[];
+      types: { clear(): void; toggle(name: string): void };
+      custom: () => void;
+    };
+    declare phoneOptionsBtn: HTMLButtonElement | null;
+    declare phoneViewBtn: HTMLButtonElement | null;
+    declare picker?: RCSDatePickerInstance | null;
+    declare postersEl?: HTMLElement | null;
+    declare readSettings: NonNullable<ArchiveOptions['readSettings']>;
+    declare ready: Promise<void>;
+    declare recentPosts?: Map<string, RTNormalizedPost>;
+    declare reddit: ArchiveRedditRead;
+    declare restoringFeed?: boolean;
+    declare savedFeedAnchor?: {
+      key: string;
+      fullname?: string;
+      offset: number;
+      count: number;
+      y: number;
+    } | null;
+    declare scanQueued?: boolean;
+    declare scrollKeeper?: { pick(): void; check(): void; stop(): void } | null;
+    declare search: ArchiveSearch | null;
+    declare sentinel: HTMLElement | null;
+    declare settingsRevision?: number;
+    declare sidebarEl: HTMLElement | null;
+    declare sidebarThread?: boolean;
+    declare sortMenu: ArchiveDropdown | null;
+    declare states: Map<string, ArchiveFeedState>;
+    declare statsSignature?: string | null;
+    declare statusTop: HTMLElement | null;
+    declare stopPageObservation?: () => void;
+    declare stylesAdopted: boolean;
+    declare threadState?: ArchiveThreadState | null;
+    declare threadViewport?: MediaQueryList | null;
+    declare top: boolean;
+    declare typeList?: RTTypeOptions;
+    declare typeMenu: ArchiveDropdown | null;
+    declare unsubscribeRoute?: () => void;
+    declare viewBtn: HTMLButtonElement | null;
+    declare viewType: FeedView;
+
     constructor({
       autoRetries = AUTO_RETRIES,
       autoRetryWaits = AUTO_RETRY_WAITS,
@@ -425,9 +601,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       getOwner = null,
       observe = true,
       communityState = defaultCommunityState,
-      reddit = (...args) => globalThis.RTPostDiscovery?.redditRead?.(...args),
+      reddit = (...args: Parameters<ArchiveRedditRead>) =>
+        globalThis.RTPostDiscovery?.redditRead?.(...args) as ReturnType<ArchiveRedditRead>,
       archive = archiveRead
-    } = {}) {
+    }: ArchiveOptions = {}) {
       this.autoRetries = autoRetries;
       this.autoRetryWaits = autoRetryWaits;
       this.readSettings = readSettings;
@@ -437,7 +614,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.getOwner =
         getOwner ||
         (() =>
-          globalThis.RCSDirectory?.getOwner?.() || globalThis.RCSMessages?.getSelfIdentity?.()?.id || '');
+          globalThis.RCSDirectory?.getOwner?.() ||
+          (globalThis as ArchiveGlobal).RCSMessages?.getSelfIdentity?.()?.id ||
+          '');
       this.enabled = null;
       this.stylesAdopted = false;
       this.mounted = null;
@@ -450,7 +629,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.metaName = '';
       this.avatarCandidates = new Set();
       this.avatarWatching = new Set();
-      this.onRoute = (event) => {
+      this.onRoute = (event: Partial<RTRouteDetail> | undefined) => {
         if (event?.href && event.href === event.prevHref && event.navType !== 'pageshow') return;
         if (this.enabled || this.mounted || this.search) this.scan();
       };
@@ -484,11 +663,12 @@ import { watchDocumentChildren } from '../core/document-observer';
       };
       addEventListener('scroll', this.onScroll, { passive: true });
       this.onDocClick = (event) => {
-        if (this.openMenuEl && !this.openMenuEl.parentElement.contains(event.target)) this.closeMenus();
+        if (this.openMenuEl && !this.openMenuEl.parentElement!.contains(event.target as Node))
+          this.closeMenus();
       };
       this.onKey = (event) => {
         if (event.key === 'Escape' && this.openMenuEl) {
-          const button = this.openMenuEl.parentElement.querySelector('button');
+          const button = this.openMenuEl.parentElement!.querySelector('button');
           this.closeMenus();
           button?.focus({ preventScroll: true });
         }
@@ -533,8 +713,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         };
         this.unsubscribeRoute = globalThis.RTCore?.routes?.subscribe(this.onRoute);
         if (!this.unsubscribeRoute) {
-          window.addEventListener('popstate', this.onRoute);
-          document.addEventListener('reddit:route', this.onRoute);
+          window.addEventListener('popstate', this.onRoute as EventListener);
+          document.addEventListener('reddit:route', this.onRoute as EventListener);
         }
         this.onSettings = (changes, area) => {
           if (area === 'local' && changes[globalThis.RTRuntime.SETTINGS_STORAGE_KEY]) this.loadSettings();
@@ -568,7 +748,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         communityCache.clear();
       }
     }
-    observePage(active) {
+    observePage(active: boolean) {
       if (active && this.onRecords) this.stopPageObservation ||= watchDocumentChildren(this.onRecords);
       else {
         this.stopPageObservation?.();
@@ -577,9 +757,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
     }
 
-    syncStyles(active) {
+    syncStyles(active: boolean) {
       const on = Boolean(active);
-      const css = globalThis.RTSubredditArchiveStyles || '';
+      const css = (globalThis as ArchiveGlobal).RTSubredditArchiveStyles || '';
       if (on && !css) return;
       if (this.stylesAdopted === on) return;
       this.stylesAdopted = on;
@@ -602,14 +782,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.observePage(false);
       this.stopAvatarObservation();
       this.unsubscribeRoute?.();
-      window.removeEventListener('popstate', this.onRoute);
-      document.removeEventListener('reddit:route', this.onRoute);
+      window.removeEventListener('popstate', this.onRoute as EventListener);
+      document.removeEventListener('reddit:route', this.onRoute as EventListener);
       removeEventListener('scroll', this.onScroll);
       document.removeEventListener('click', this.onDocClick, true);
       document.removeEventListener('keydown', this.onKey, true);
       try {
-        chrome.storage?.onChanged?.removeListener(this.onSettings);
-        chrome.runtime?.onMessage?.removeListener(this.onSettingsMessage);
+        chrome.storage?.onChanged?.removeListener!(this.onSettings!);
+        chrome.runtime?.onMessage?.removeListener!(this.onSettingsMessage!);
       } catch {}
       this.unmount();
       this.unmountSearch();
@@ -621,7 +801,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // Called on every relevant change. Until settings are known nothing is added (an early hold may stay).
-    scan(records) {
+    scan(records?: MutationRecord[]) {
       if (this.dead || this.enabled === null) return;
       const route = this.enabled ? searchRoute() : null;
       const routeName = location.pathname.match(
@@ -637,7 +817,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         return;
       }
       this.unmountSearch();
-      const modal = document.querySelector('guard-community-modal[subredditname]'),
+      const modal = document.querySelector<HTMLElement>('guard-community-modal[subredditname]'),
         kind =
           this.enabled && routeName?.toLowerCase() === modal?.getAttribute('subredditname')?.toLowerCase()
             ? unavailable(modal)
@@ -668,7 +848,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       else if (!wanted && !this.mounted && modal.hasAttribute(holdAttr)) release(modal);
     }
 
-    ensureButton(modal, kind) {
+    ensureButton(modal: HTMLElement, kind: CommunityKind) {
       this.syncStyles(true);
       if (modal.querySelector('[data-rt-ui="subreddit-archive-action"]')) return;
       // Same classes as the notice's own secondary button, placed in the same slot as its primary one.
@@ -695,14 +875,18 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- community metadata (shared by the feed header and both sidebars) -------------------------------------
-    async loadMeta(name, onLoad) {
+    async loadMeta(name: string, onLoad: () => void) {
       if (this.metaName === name.toLowerCase()) {
         if (this.meta) onLoad();
         return;
       }
       this.metaName = name.toLowerCase();
       this.meta = null;
-      const Q = globalThis.RTArchiveQuery;
+      const Q = globalThis.RTArchiveQuery as
+        | (NonNullable<typeof RTArchiveQuery> & {
+            subreddit?(name: string): Promise<{ subreddit?: CommunityMeta } | null>;
+          })
+        | undefined;
       if (!Q?.subreddit) return;
       try {
         const response = await Q.subreddit(name);
@@ -713,7 +897,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         /* banned communities often have no metadata */
       }
     }
-    avatar(size) {
+    avatar(size: number) {
       const icon = globalThis.RTPostModel?.avatarUrl?.(this.meta?.icon || '');
       if (icon) {
         const image = make('img', 'rt-sra-icon');
@@ -729,7 +913,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return this.placeholderAvatar(size);
     }
-    placeholderAvatar(size) {
+    placeholderAvatar(size: number) {
       const svg = globalThis.RTFeedFilters?.svgIcon?.('community-fill', size);
       if (svg) {
         svg.classList.add('rt-sra-glyph');
@@ -738,7 +922,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       return make('span', 'rt-sra-glyph');
     }
     // Reddit's community card: title, description, created date, state, members, then one archive note.
-    communityPanel(name, kind, { note = true } = {}) {
+    communityPanel(name: string, kind: CommunityKind, { note = true } = {}) {
       const meta = this.meta,
         panel = make('div', 'rt-sra-about');
       panel.dataset.rtUi = 'archive-community-info';
@@ -751,7 +935,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       );
       if (meta?.description) panel.append(make('p', 'rt-sra-about-text', meta.description));
       const facts = make('ul', 'rt-sra-facts');
-      const fact = (icon, text) => {
+      const fact = (icon: string, text: string) => {
         const li = make('li', 'rt-sra-fact'),
           art = glyph(icon);
         li.append(art, make('span', '', text));
@@ -779,9 +963,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- feed page ----------------------------------------------------------------------------------------------
-    mount(modal, kind, thread = null) {
+    mount(modal: HTMLElement, kind: CommunityKind, thread: ThreadRoute | null = null) {
       this.syncStyles(true);
-      const name = modal.getAttribute('subredditname'),
+      const name = modal.getAttribute('subredditname')!,
         f = globalThis.RTFeedFilters,
         params = new URLSearchParams(location.search);
       this.name = name;
@@ -793,7 +977,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.nsfwFilter = params.get('rt_nsfw') === '1' ? 'only' : params.get('rt_nsfw') === '0' ? 'hide' : '';
       this.mobileTab = 'feed';
       const stash = this.feedStash,
-        reuse = stash && stash.name === name.toLowerCase() && Date.now() - stash.at < FEED_STASH_TTL;
+        reuse = stash && stash.name === name!.toLowerCase() && Date.now() - stash.at < FEED_STASH_TTL;
       if (stash && (!reuse || !thread)) this.clearFeedStash();
       this.states = !thread && reuse ? stash.states : new Map();
       if (!thread && !reuse) this.feedScrollY = undefined;
@@ -817,7 +1001,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           }
           state.stashedGaps = null;
         }
-        this.restoreFeedScroll(stash.scrollY);
+        this.restoreFeedScroll(stash.scrollY!);
       }
       const layout = (this.layout = make('div', 'grid-container theme-rpl grid ' + this.navigationClass()));
       layout.dataset.rtUi = 'archive-subreddit';
@@ -842,7 +1026,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.listEl.setAttribute('aria-live', 'polite');
       this.startScrollKeeper(this.listEl);
       this.listEl.addEventListener('click', (event) => {
-        const pill = event.target?.closest?.('.rt-archive-flair-pill[data-rt-flair]');
+        const pill = (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
+          '.rt-archive-flair-pill[data-rt-flair]'
+        );
         if (!pill || this.mounted?.thread) return;
         event.preventDefault();
         event.stopPropagation();
@@ -891,7 +1077,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.io = new IntersectionObserver(
           (entries) => {
             if (entries.some((entry) => entry.isIntersecting)) {
-              if (this.mounted?.thread) this.loadMoreThread({ auto: true });
+              if (this.mounted?.thread)
+                (this.loadMoreThread as (_options?: { auto?: boolean }) => void)({ auto: true });
               else this.loadMore({ auto: true });
             }
           },
@@ -911,7 +1098,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         const seen = this.recentPosts?.get('t3_' + thread.postId);
         this.threadState = {
           route: thread,
-          post: seen && seen.subreddit?.toLowerCase() === name.toLowerCase() ? seen : null,
+          post: seen && seen.subreddit?.toLowerCase() === name!.toLowerCase() ? seen : null,
           items: [],
           seen: new Set(),
           hasMore: true,
@@ -952,7 +1139,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.picker?.close(false);
       this.closeMenus();
       const stashFeed = !m.thread && !this.dead && this.enabled;
-      for (const state of this.states.values()) this.retireFeedState(state, { stashCards: stashFeed });
+      for (const state of this.states.values()) this.retireFeedState(state, { stashCards: stashFeed! });
       if (stashFeed) {
         this.clearFeedStash();
         this.feedStash = {
@@ -968,9 +1155,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       // instead of re-rendering from an empty placeholder (no blank nav). A loading nav keeps its request;
       // mountNavigation aborts it if the nav isn't reused.
       const nav = this.navigation,
-        keep = ['loading', 'ready', 'failed'].includes(nav?.dataset.state);
+        keep = ['loading', 'ready', 'failed'].includes(nav?.dataset.state!);
       this.navigation = null;
-      if (keep && nav.dataset.state === 'loading') this.keptNavigationController = this.navigationController;
+      if (keep && nav!.dataset.state === 'loading') this.keptNavigationController = this.navigationController;
       else this.navigationController?.abort();
       this.navigationController = null;
       this.keptNavigation = keep ? nav : null;
@@ -1065,7 +1252,7 @@ import { watchDocumentChildren } from '../core/document-observer';
               'The archive returned no additional matching comments after three pages. Retry to search further.'
           };
       } catch (error) {
-        if (current()) state.error = { message: error.message || 'The archive is unavailable.' };
+        if (current()) state.error = { message: (error as Error).message || 'The archive is unavailable.' };
       } finally {
         if (current()) {
           state.loading = false;
@@ -1078,13 +1265,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       const state = this.threadState;
       if (!state || !this.mounted?.thread || state.loading || state.error || state.missing || state.stalled)
         return;
-      if (state.hiddenTop > 0) {
-        state.shownTop += TOP_BATCH;
+      if (state.hiddenTop! > 0) {
+        state.shownTop! += TOP_BATCH;
         this.renderThread();
         this.reobserve();
       } else if (state.hasMore) this.loadThread({ more: true });
     }
-    threadComment(comment) {
+    threadComment(comment: RTNormalizedComment) {
       // Reddit's comment element can render its own layout from light-DOM slots.
       // Request its native shadow renderer rather than reproducing the SSR grid.
       const node = make('shreddit-comment', 'col-start-2 rt-sra-thread-comment');
@@ -1156,7 +1343,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       text.dir = 'auto';
       {
         const rendered =
-          globalThis.RTMarkdown?.fromHtml?.(comment.bodyHtml) ||
+          globalThis.RTMarkdown?.fromHtml?.(comment.bodyHtml!) ||
           globalThis.RTMarkdown?.render?.(comment.body || '');
         if (rendered) text.append(rendered);
         else text.append(make('p', '', comment.body || 'The archive has no original text for this comment.'));
@@ -1185,7 +1372,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       avatar.append(
         defaultAvatar(
           comment.author,
-          comment.depth ? 24 : 32,
+          (comment as RTNormalizedComment & { depth?: number }).depth ? 24 : 32,
           globalThis.RTPostModel.validateUsername(comment.author)
             ? '/user/' + encodeURIComponent(comment.author) + '/'
             : ''
@@ -1197,8 +1384,12 @@ import { watchDocumentChildren } from '../core/document-observer';
         actions.addEventListener(
           type,
           (event) => {
-            if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
-            if (!event.composedPath().some((part) => part.matches?.('shreddit-comment-share-button'))) {
+            if (event.type === 'keydown' && !['Enter', ' '].includes((event as KeyboardEvent).key)) return;
+            if (
+              !event
+                .composedPath()
+                .some((part) => (part as Element).matches?.('shreddit-comment-share-button'))
+            ) {
               event.preventDefault();
               event.stopImmediatePropagation();
             }
@@ -1211,19 +1402,19 @@ import { watchDocumentChildren } from '../core/document-observer';
       const state = this.threadState;
       if (!state || !this.mounted) return;
       if (!state.commentsEl) {
-        this.listEl.replaceChildren();
+        this.listEl!.replaceChildren();
         state.nodes = new Map();
         state.commentsEl = make('section', 'rt-sra-thread-comments');
         state.commentsEl.setAttribute('aria-label', 'Archived comments');
-        this.listEl.append(state.commentsEl);
+        this.listEl!.append(state.commentsEl);
         state.parkedCollapsed = new Set();
-        state.commentWindow = globalThis.RTArchiveView?.createScrollWindow?.(
+        state.commentWindow = (globalThis.RTArchiveView as ArchiveViewApi | undefined)?.createScrollWindow?.(
           state.commentsEl,
           state.nodes,
           (changed) => {
             if (this.threadState !== state) return;
             const ids = new Set();
-            const add = (node) => {
+            const add = (node: Element | null) => {
               if (node?.matches('shreddit-comment[data-rt-ui="archive-thread-comment"]')) ids.add(node.id);
             };
             for (const node of changed) {
@@ -1245,26 +1436,26 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
       }
       if (state.post && !state.postEl) {
-        const card = (state.postEl = globalThis.RTPostDiscovery.archiveCard(state.post, { thread: true })),
+        const card = (state.postEl = globalThis.RTPostDiscovery!.archiveCard(state.post, { thread: true })),
           native = card.querySelector('shreddit-post');
         if (native) {
           native.classList.add('rt-sra-thread-post');
           native.toggleAttribute('compact-ui', this.threadViewport?.matches === true);
           native.querySelector('[data-rt-source]')?.remove();
         }
-        this.listEl.insertBefore(card, state.commentsEl);
+        this.listEl!.insertBefore(card, state.commentsEl);
       }
       // Reddit renders the comment toolbar with the post, never before it: it arrives in the same frame as the post
       // (or with the first comments when the archive has no post record).
       if (!state.toolbarEl && (state.postEl || (state.missing && state.items.length))) {
         state.toolbarEl = this.commentToolbar(state);
-        this.listEl.insertBefore(state.toolbarEl, state.commentsEl);
+        this.listEl!.insertBefore(state.toolbarEl, state.commentsEl);
       }
       const comments = state.commentsEl,
         nodes = state.nodes,
         items = new Map(state.items.map((item) => [item.fullname, item]));
       const hold = this.holdScroll();
-      const changed = this.placeComments(state, items, nodes, comments);
+      const changed = this.placeComments(state, items, nodes!, comments);
       hold?.();
       // An open comment search covers comments that arrive after it ran.
       if (state.commentQuery && state.searchedCount !== state.items.length) this.renderCommentSearch(state);
@@ -1283,9 +1474,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (changed)
         this.reddit({ action: 'refresh-archive-thread', postId: state.route.postId }).catch(() => {});
-      this.statusTop.hidden = true;
-      this.statusTop.textContent = '';
-      this.footEl.replaceChildren();
+      this.statusTop!.hidden = true;
+      this.statusTop!.textContent = '';
+      this.footEl!.replaceChildren();
       if (state.nativeModulesError) {
         const note = make('p', 'rt-sra-note', state.nativeModulesError + ' '),
           retry = make('button', 'button button-small button-secondary', 'Retry Reddit components');
@@ -1295,17 +1486,17 @@ import { watchDocumentChildren } from '../core/document-observer';
           this.renderThread();
         });
         note.append(retry);
-        this.footEl.append(note);
+        this.footEl!.append(note);
       }
       // Reddit's page halo continues the top-level list; only nested reply controls use the small spinner.
       if (
         state.loading ||
-        (this.io && !state.error && !state.stalled && (state.hiddenTop > 0 || state.hasMore))
+        (this.io && !state.error && !state.stalled && (state.hiddenTop! > 0 || state.hasMore))
       )
-        this.footEl.append(this.loadingHalo('Loading archived comments'));
+        this.footEl!.append(this.loadingHalo('Loading archived comments'));
       if (!state.error && !state.loading) state.autoRetries = 0;
       if (state.error)
-        this.footEl.append(
+        this.footEl!.append(
           this.errorNote(
             state,
             () => this.threadState === state && JSON.stringify(threadRoute()) === JSON.stringify(state.route),
@@ -1314,15 +1505,15 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
       if (!state.loading && !state.error) {
         if (state.missing)
-          this.footEl.append(
+          this.footEl!.append(
             make('p', 'rt-sra-note', 'This post is not in the archive. Coverage may be partial.')
           );
         else if (state.stalled)
-          this.footEl.append(
+          this.footEl!.append(
             make('p', 'rt-sra-note', 'The archive stopped paging here; more comments may exist.')
           );
         else if (!state.hasMore && !state.hiddenTop)
-          this.footEl.append(
+          this.footEl!.append(
             make(
               'p',
               'rt-sra-note',
@@ -1334,7 +1525,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         // A comment permalink, as Reddit shows it: the comment's thread first, the comment highlighted, and the page
         // scrolled so the comment toolbar sits just under Reddit's header.
         if (state.route.focusId && !state.focused) {
-          const target = nodes.get('t1_' + state.route.focusId);
+          const target = nodes!.get('t1_' + state.route.focusId);
           if (target?.isConnected) {
             state.focused = true;
             target.classList.add('rt-sra-highlighted');
@@ -1365,7 +1556,7 @@ import { watchDocumentChildren } from '../core/document-observer';
                 if (!moved) place();
               }, ms);
           } else if (!state.loading)
-            this.footEl.append(
+            this.footEl!.append(
               make('p', 'rt-sra-note', 'The requested comment is not in the loaded archive records.')
             );
         }
@@ -1391,7 +1582,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (this.avatarSweep) (globalThis.cancelAnimationFrame || clearTimeout)(this.avatarSweep);
       this.avatarSweep = 0;
     }
-    queueAvatars(records) {
+    queueAvatars(records?: MutationRecord[]) {
       if (!records) this.avatarRescan = true;
       else
         for (const record of records) {
@@ -1400,17 +1591,22 @@ import { watchDocumentChildren } from '../core/document-observer';
           if (this.avatarWatching.size)
             for (const node of record.removedNodes) {
               if (node.nodeType !== 1 || node.isConnected) continue;
-              for (const img of [node, ...node.querySelectorAll('img[data-rt-avatar-watched]')]) {
+              for (const img of [
+                node as HTMLImageElement,
+                ...(node as Element).querySelectorAll<HTMLImageElement>('img[data-rt-avatar-watched]')
+              ]) {
                 if (!this.avatarWatching.delete(img)) continue;
-                this.avatarIO.unobserve(img);
+                this.avatarIO!.unobserve(img);
                 img.removeAttribute('data-rt-avatar-watched');
               }
             }
           if (this.avatarRescan) continue;
           for (const node of record.addedNodes) {
             if (node.nodeType !== 1 || !node.isConnected) continue;
-            if (node.matches(avatarSelector)) this.avatarCandidates.add(node);
-            for (const img of node.querySelectorAll(avatarSelector)) this.avatarCandidates.add(img);
+            if ((node as Element).matches(avatarSelector))
+              this.avatarCandidates.add(node as HTMLImageElement);
+            for (const img of (node as Element).querySelectorAll<HTMLImageElement>(avatarSelector))
+              this.avatarCandidates.add(img);
           }
         }
       if (this.avatarSweep || (!this.avatarRescan && !this.avatarCandidates.size)) return;
@@ -1421,7 +1617,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     watchAvatars() {
       const images = this.avatarRescan
-        ? [...document.querySelectorAll(avatarSelector)]
+        ? [...document.querySelectorAll<HTMLImageElement>(avatarSelector)]
         : [...this.avatarCandidates]
             .filter((img) => img.isConnected && img.matches(avatarSelector))
             .sort((a, b) =>
@@ -1434,9 +1630,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.avatarIO = new IntersectionObserver(
           (entries) => {
             for (const entry of entries)
-              if (entry.isIntersecting && this.avatarWatching.delete(entry.target)) {
-                this.avatarIO.unobserve(entry.target);
-                this.resolveAvatar(entry.target);
+              if (entry.isIntersecting && this.avatarWatching.delete(entry.target as HTMLImageElement)) {
+                this.avatarIO!.unobserve(entry.target);
+                this.resolveAvatar(entry.target as HTMLImageElement);
               }
           },
           { rootMargin: '600px 0px' }
@@ -1449,9 +1645,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         } else this.resolveAvatar(img);
       }
     }
-    resolveAvatar(img) {
+    resolveAvatar(img: HTMLImageElement) {
       const user = img.dataset.rtAvatarUser,
-        key = user.toLowerCase();
+        key = user!.toLowerCase();
       this.avatarUrls ||= new Map();
       let lookup = this.avatarUrls.get(key);
       if (!lookup) {
@@ -1469,9 +1665,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         })();
         // A deferred-out lookup (null) may be retried later; a definitive answer is kept.
         lookup.then((url) => {
-          if (url === null && this.avatarUrls.get(key) === lookup) this.avatarUrls.delete(key);
+          if (url === null && this.avatarUrls!.get(key) === lookup) this.avatarUrls!.delete(key);
         });
-        if (this.avatarUrls.size >= 500) this.avatarUrls.delete(this.avatarUrls.keys().next().value);
+        if (this.avatarUrls.size >= 500) this.avatarUrls.delete(this.avatarUrls.keys().next().value!);
         this.avatarUrls.set(key, lookup);
       }
       // Suspended or deleted accounts answer with Reddit's profile artwork; posts and comments use its small snoo-back instead.
@@ -1518,7 +1714,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       const state = this.states.get(this.feedKey()),
         count = card && state ? this.visibleItems(state).length : 0;
-      const fullname = card?.dataset.fullname,
+      const fullname = (card as HTMLElement | null)?.dataset.fullname,
         prior = this.savedFeedAnchor;
       if (
         prior?.key === key &&
@@ -1540,7 +1736,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       try {
         saved = JSON.parse(sessionStorage.getItem(this.feedAnchorKey()) || 'null');
       } catch {}
-      const nav = performance.getEntriesByType?.('navigation')?.[0]?.type;
+      const nav = (
+        performance.getEntriesByType?.('navigation') as PerformanceNavigationTiming[] | undefined
+      )?.[0]?.type;
       // Reloading (or freshly opening) the feed page itself starts at the top, like Reddit. Any other return to a
       // history entry that saved an anchor (Back/Forward, in-page or after a reload elsewhere) restores it.
       const fresh = !this.mountedBefore && location.href === this.initialHref && nav !== 'back_forward';
@@ -1587,10 +1785,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       for (const type of events) addEventListener(type, done, { passive: true, capture: true });
       const started = performance.now();
       let placedAt = 0,
-        card = null;
+        card: Element | null | undefined = null;
       const find = () =>
         [...(this.listEl?.querySelectorAll(':scope > .rt-native-card') || [])].find(
-          (node) => node.dataset.fullname === saved.fullname
+          (node) => (node as HTMLElement).dataset.fullname === saved.fullname
         );
       const step = () => {
         // A replacement feed starts its own restore from the saved state.
@@ -1630,7 +1828,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         // Pin the anchor while media above it settles, until the layout has been stable for 1 s (at most 6 s),
         // unless the reader takes over. Re-find it each frame: the feed may re-render the card element.
-        card = card.isConnected ? card : find();
+        card = card!.isConnected ? card : find();
         const now = performance.now();
         if (!card || now - placedAt > 6000 || now - stableSince > 1000) {
           done();
@@ -1646,7 +1844,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       };
       timer = setTimeout(step, 0);
     }
-    restoreFeedScroll(target) {
+    restoreFeedScroll(target: number) {
       if (!(target > 0)) return;
       this.cancelFeedRestore?.();
       this.feedScrollY = target;
@@ -1684,12 +1882,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     // loaders, images, avatars, Reddit's components upgrading). Positions are measured in the page, not the
     // window, so the reader's own scrolling (even mid smooth-scroll) is never mistaken for a shift. The browser's
     // own scroll anchoring is turned off for the list so the two never correct the same shift twice.
-    startScrollKeeper(list) {
+    startScrollKeeper(list: HTMLElement) {
       this.scrollKeeper?.stop();
       this.scrollKeeper = null;
       if (typeof ResizeObserver !== 'function' || typeof document.elementFromPoint !== 'function') return;
       list.style.overflowAnchor = 'none';
-      let anchor = null,
+      let anchor: Element | null = null,
         docTop = 0,
         timer = 0,
         stopped = false;
@@ -1746,7 +1944,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Reddit's comment toolbar (comment-body-header): "Sort by" (Best/Top/New/Old, computed from loaded archive
     // comments; the archive can't do Controversial or Q&A) and Reddit's comment search, rebuilt from its markup.
-    commentToolbar(state) {
+    commentToolbar(state: ArchiveThreadState) {
       const bar = make('div', 'block px-md xs:px-0 rt-sra-comment-toolbar');
       bar.dataset.rtUi = 'archive-comment-toolbar';
       const row = make('div', 'flex gap-xs items-center w-full flex-wrap mt-sm'),
@@ -1755,16 +1953,16 @@ import { watchDocumentChildren } from '../core/document-observer';
       bar.append(row);
       const labels = { best: 'Best', top: 'Top', new: 'New', old: 'Old' },
         f = globalThis.RTFeedFilters;
-      let menu = null;
+      let menu: HTMLElement | null = null;
       const sort = this.dropdown(
-        labels[state.commentSort || 'best'],
+        labels[(state.commentSort || 'best') as keyof typeof labels],
         (el) => {
           menu = el;
         },
         { title: 'Sort comments' }
       );
       const build = () => {
-        menu.replaceChildren();
+        menu!.replaceChildren();
         for (const [key, label] of Object.entries(labels)) {
           const choose = () => {
             this.closeMenus();
@@ -1788,17 +1986,20 @@ import { watchDocumentChildren } from '../core/document-observer';
             });
           } else {
             el = make('button', 'rt-sra-menu-row', label);
-            el.type = 'button';
+            (el as HTMLButtonElement).type = 'button';
             el.addEventListener('click', choose);
           }
           el.dataset.rtUi = 'filter-option';
           el.setAttribute('aria-checked', String((state.commentSort || 'best') === key));
-          menu.append(el);
+          menu!.append(el);
         }
       };
       build();
       sort.button.addEventListener('click', build, true);
-      sort.button.setAttribute('aria-label', 'Sort by ' + labels[state.commentSort || 'best']);
+      sort.button.setAttribute(
+        'aria-label',
+        'Sort by ' + labels[(state.commentSort || 'best') as keyof typeof labels]
+      );
       const sortGroup = make('div', 'flex items-center pdp-comments-tree-sort-container rt-sra-comment-sort');
       const sortLabel = make(
         'span',
@@ -1876,15 +2077,16 @@ import { watchDocumentChildren } from '../core/document-observer';
       inner.append(expand, form);
       host.append(sortGroup, pdp);
       // The extension can't see Reddit's element properties (separate JS world): read and write its textarea.
-      const box = () => field.shadowRoot?.querySelector('textarea,input');
-      const value = () => String((box() || field).value ?? '').trim();
-      const setValue = (text) => {
+      const box = () =>
+        field.shadowRoot?.querySelector<HTMLInputElement | HTMLTextAreaElement>('textarea,input');
+      const value = () => String((box() || (field as SearchField)).value ?? '').trim();
+      const setValue = (text: string) => {
         field.setAttribute('value', text);
         const inner = box();
         if (inner) {
           inner.value = text;
           inner.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        } else field.value = text;
+        } else (field as SearchField).value = text;
       };
       // Reddit's search input renders its textarea asynchronously; focus it once it exists.
       const focusField = () => {
@@ -1931,7 +2133,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       });
       cancel.addEventListener('click', (event) => {
         event.preventDefault();
-        state.closeCommentSearch();
+        state.closeCommentSearch!();
       });
       clear.addEventListener('click', (event) => {
         event.preventDefault();
@@ -1940,7 +2142,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        if (value()) state.runCommentSearch(value());
+        if (value()) state.runCommentSearch!(value());
       });
       // Capture phase: Reddit's input handles keys inside its shadow root and may not let them bubble.
       field.addEventListener(
@@ -1948,10 +2150,10 @@ import { watchDocumentChildren } from '../core/document-observer';
         (event) => {
           if (event.key === 'Enter' && !event.isComposing) {
             event.preventDefault();
-            if (value()) state.runCommentSearch(value());
+            if (value()) state.runCommentSearch!(value());
           } else if (event.key === 'Escape' && !value()) {
             event.preventDefault();
-            state.closeCommentSearch();
+            state.closeCommentSearch!();
           }
         },
         true
@@ -1959,8 +2161,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       // A link to a comment search (…?q=…&type=comments) opens with its results.
       const params = new URLSearchParams(location.search);
       if (params.get('type') === 'comments' && params.get('q')) {
-        setValue(params.get('q'));
-        state.commentQuery = params.get('q').trim();
+        setValue(params.get('q')!);
+        state.commentQuery = params.get('q')!.trim();
         open(false);
         queueMicrotask(() => this.renderCommentSearch(state));
       }
@@ -1969,9 +2171,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Reddit's comment search results: "All Comments" (back to the tree), then one grey card per matching comment
     // linking to its permalink; no count line. No matches: Reddit's telescope box.
-    renderCommentSearch(state) {
+    renderCommentSearch(state: ArchiveThreadState) {
       const raw = (state.commentQuery || '').trim();
-      state.commentsEl.hidden = Boolean(raw);
+      state.commentsEl!.hidden = Boolean(raw);
       if (!raw) {
         state.searchEl?.remove();
         state.searchEl = null;
@@ -1979,7 +2181,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       const results = (state.searchEl ||= make('div', 'w-full rt-sra-comment-results'));
       results.dataset.rtUi = 'archive-comment-results';
-      if (!results.isConnected) state.commentsEl.after(results);
+      if (!results.isConnected) state.commentsEl!.after(results);
       const back = make(
         'button',
         'm-xs border-none button-small px-[calc(var(--rem10)-var(--button-border-width,0px))] button-plain items-center justify-center button inline-flex rt-sra-cs-back'
@@ -1998,7 +2200,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       back.addEventListener('click', () => {
         state.closeCommentSearch?.({ focus: false });
         const top = state.toolbarEl?.getBoundingClientRect().top;
-        if (top < 0) state.toolbarEl.scrollIntoView({ block: 'start' });
+        if (top! < 0) state.toolbarEl!.scrollIntoView({ block: 'start' });
       });
       const closeRow = make('div', 'w-full rt-sra-cs-close');
       closeRow.append(back);
@@ -2012,15 +2214,13 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
         return;
       }
-      const record = (item) =>
-        globalThis.RTPostModel?.searchRecord?.({ ...item, kind: 'comment' }) || {
-          body: item.body,
-          author: item.author
-        };
+      const record = (item: RTNormalizedComment): RTSearchRecord =>
+        globalThis.RTPostModel?.searchRecord?.({ ...item, kind: 'comment' }) ||
+        ({ body: item.body, author: item.author } as RTSearchRecord);
       const query = raw.toLowerCase(),
         hits = state.items.filter((item) =>
-          parsed && core.matchRecord
-            ? core.matchRecord(parsed, record(item))
+          parsed && (core as { matchRecord?: NonNullable<typeof RCSCore>['matchRecord'] }).matchRecord
+            ? core!.matchRecord(parsed, record(item))
             : String(item.body || '')
                 .toLowerCase()
                 .includes(query) ||
@@ -2043,7 +2243,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       hits.slice(0, 100).forEach((item, index) => list.append(this.commentSearchCard(state, item, index)));
       results.replaceChildren(closeRow, list);
     }
-    commentSearchCard(state, item, index) {
+    commentSearchCard(state: ArchiveThreadState, item: RTNormalizedComment, index: number) {
       const article = make('div', 'rt-sra-cs-article');
       article.setAttribute('role', 'article');
       article.setAttribute('aria-posinset', String(index + 1));
@@ -2063,7 +2263,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         valid ? 'a' : 'span',
         'text-neutral-content-strong text-12 hover:no-underline flex items-center relative group-hover:z-1 a no-visited hover:underline cursor-pointer'
       );
-      if (valid) who.href = '/user/' + encodeURIComponent(item.author) + '/';
+      if (valid) (who as HTMLAnchorElement).href = '/user/' + encodeURIComponent(item.author) + '/';
       const avatar = make(
         'span',
         'inline-flex items-center justify-center w-lg h-lg relative pointer-events-auto me-xs rt-sra-cs-avatar'
@@ -2090,7 +2290,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       );
       body.dir = 'auto';
       const rendered =
-        globalThis.RTMarkdown?.fromHtml?.(item.bodyHtml) || globalThis.RTMarkdown?.render?.(item.body || '');
+        globalThis.RTMarkdown?.fromHtml?.(item.bodyHtml!) || globalThis.RTMarkdown?.render?.(item.body || '');
       if (rendered) body.append(rendered);
       else
         for (const para of String(item.body || '').split(/\n{2,}/)) body.append(make('p', '', para.trim()));
@@ -2107,7 +2307,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       pad.append(head, link, content, fade, votes);
       return article;
     }
-    commentSearchEmpty(raw, problem) {
+    commentSearchEmpty(raw: string, problem?: string) {
       const box = make('div', 'flex mt-md p-md bg-neutral-background-weak rounded-2 rt-sra-cs-empty');
       box.dataset.testid = 'search-no-results';
       const img = make('img', 'me-md w-[52px] h-2xl xs:w-[68px] xs:h-3xl rt-sra-cs-empty-img');
@@ -2125,7 +2325,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       adjust.type = 'button';
       adjust.addEventListener('click', () => {
         const field = this.threadState?.commentField;
-        (field?.shadowRoot?.querySelector('textarea,input') || field)?.focus?.({ preventScroll: true });
+        (field?.shadowRoot?.querySelector<HTMLElement>('textarea,input') || field)?.focus?.({
+          preventScroll: true
+        });
       });
       hint.append(
         problem
@@ -2138,7 +2340,12 @@ import { watchDocumentChildren } from '../core/document-observer';
       box.append(img, text);
       return box;
     }
-    placeComments(state, items, nodes, root) {
+    placeComments(
+      state: ArchiveThreadState,
+      items: Map<string, RTNormalizedComment>,
+      nodes: Map<string, HTMLElement>,
+      root: HTMLElement
+    ) {
       state.shownTop ??= TOP_BATCH;
       state.shownReplies ||= new Map();
       state.moreEls ||= new Map();
@@ -2156,7 +2363,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             break;
           }
           visited.add(ancestor);
-          ancestor = items.get(ancestor).parentId;
+          ancestor = items.get(ancestor)!.parentId;
         }
         depthOf.set(item.fullname, cycle ? 0 : visited.size - 1);
         parentOf.set(item.fullname, !cycle && items.has(item.parentId) ? item.parentId : 'root');
@@ -2164,7 +2371,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       // Pages arrive newest first, so a reply often comes before the comment it answers. Until the archive has no more
       // pages (or stops), such a reply waits for its parent instead of showing as a top-level comment.
       const waiting = state.hasMore && !state.error && !state.stalled;
-      const kids = new Map();
+      const kids = new Map<string, RTNormalizedComment[]>();
       for (const item of state.items) {
         const key = parentOf.get(item.fullname);
         if (
@@ -2175,15 +2382,15 @@ import { watchDocumentChildren } from '../core/document-observer';
         )
           continue;
         if (!kids.has(key)) kids.set(key, []);
-        kids.get(key).push(item);
+        kids.get(key)!.push(item);
       }
       const sort = state.commentSort || 'best',
         best =
           sort === 'new'
-            ? (a, b) => b.created - a.created
+            ? (a: RTNormalizedComment, b: RTNormalizedComment) => b.created - a.created
             : sort === 'old'
-              ? (a, b) => a.created - b.created
-              : (a, b) => (b.score || 0) - (a.score || 0) || a.created - b.created;
+              ? (a: RTNormalizedComment, b: RTNormalizedComment) => a.created - b.created
+              : (a: ArchiveItem, b: ArchiveItem) => (b.score || 0) - (a.score || 0) || a.created - b.created;
       // Rank each incoming batch, then append it. Late archive pages must not reshuffle comments already being read.
       for (const [key, list] of kids) {
         const order = state.childOrder.get(key) || [],
@@ -2195,17 +2402,17 @@ import { watchDocumentChildren } from '../core/document-observer';
           }
         state.childOrder.set(key, order);
         const ranks = new Map(order.map((id, index) => [id, index]));
-        list.sort((a, b) => ranks.get(a.fullname) - ranks.get(b.fullname));
+        list.sort((a, b) => ranks.get(a.fullname)! - ranks.get(b.fullname)!);
       }
       const forced = new Set();
-      let focus = state.route.focusId ? 't1_' + state.route.focusId : null;
+      let focus: string | null | undefined = state.route.focusId ? 't1_' + state.route.focusId : null;
       while (focus && items.has(focus) && !forced.has(focus)) {
         forced.add(focus);
         focus = parentOf.get(focus);
       }
-      const replyLimit = (depth) => (depth === 1 ? 3 : depth <= 3 ? 2 : 1);
-      const more = (parentKey, count, link) => {
-        let el = state.moreEls.get(parentKey);
+      const replyLimit = (depth: number) => (depth === 1 ? 3 : depth <= 3 ? 2 : 1);
+      const more = (parentKey: string, count: number, link: boolean) => {
+        let el = state.moreEls!.get(parentKey);
         const label = count + ' more ' + (count === 1 ? 'reply' : 'replies');
         if (!el || el.tagName !== (link ? 'A' : 'BUTTON')) {
           el = make(
@@ -2218,55 +2425,55 @@ import { watchDocumentChildren } from '../core/document-observer';
           el.append(icon, make('span', ''));
           if (link) {
             const id = parentKey.replace(/^t1_/, '');
-            el.href =
+            (el as HTMLAnchorElement).href =
               '/r/' + encodeURIComponent(this.name) + '/comments/' + state.route.postId + '/_/' + id + '/';
           } else {
-            el.type = 'button';
+            (el as HTMLButtonElement).type = 'button';
             el.addEventListener('click', (event) => {
               event.preventDefault();
               event.stopPropagation();
-              if (el.disabled || this.threadState !== state) return;
-              el.disabled = true;
-              el.setAttribute('aria-busy', 'true');
-              const icon = el.querySelector('.rt-sra-more-icon');
-              icon.replaceChildren(this.spinner());
+              if ((el as HTMLButtonElement).disabled || this.threadState !== state) return;
+              (el as HTMLButtonElement).disabled = true;
+              el!.setAttribute('aria-busy', 'true');
+              const icon = el!.querySelector('.rt-sra-more-icon');
+              icon!.replaceChildren(this.spinner());
               requestAnimationFrame(() => {
                 if (this.threadState !== state) return;
-                state.shownReplies.set(
+                state.shownReplies!.set(
                   parentKey,
-                  (state.shownReplies.get(parentKey) ?? replyLimit((depthOf.get(parentKey) ?? -1) + 1)) +
+                  (state.shownReplies!.get(parentKey) ?? replyLimit((depthOf.get(parentKey) ?? -1) + 1)) +
                     REPLY_BATCH
                 );
-                el.disabled = false;
-                el.removeAttribute('aria-busy');
+                (el as HTMLButtonElement).disabled = false;
+                el!.removeAttribute('aria-busy');
                 this.renderThread();
               });
             });
           }
-          state.moreEls.set(parentKey, el);
+          state.moreEls!.set(parentKey, el);
         }
         el.dataset.rtArchiveParent = parentKey;
-        el.lastChild.textContent = label;
+        el.lastChild!.textContent = label;
         el.setAttribute('aria-label', label);
         if (!link) {
           const icon = el.querySelector('.rt-sra-more-icon');
-          if (!el.disabled && !icon.querySelector('[icon-name="add-circle"]'))
-            icon.replaceChildren(addCircle());
+          if (!(el as HTMLButtonElement).disabled && !icon!.querySelector('[icon-name="add-circle"]'))
+            icon!.replaceChildren(addCircle());
         }
         return el;
       };
       let hiddenTop = 0;
       const placed = new Set(),
         morePlaced = new Set();
-      const place = (parentKey, container, depth) => {
+      const place = (parentKey: string, container: HTMLElement, depth: number): void => {
         const list = kids.get(parentKey) || [],
           isRoot = parentKey === 'root';
         let limit = isRoot
           ? state.shownTop
           : depth > MAX_DEPTH
             ? 0
-            : (state.shownReplies.get(parentKey) ?? replyLimit(depth));
-        const shown = list.filter((item, index) => index < limit || forced.has(item.fullname)),
+            : (state.shownReplies!.get(parentKey) ?? replyLimit(depth));
+        const shown = list.filter((item, index) => index < limit! || forced.has(item.fullname)),
           hidden = list.length - shown.length;
         // Reddit's permalink view puts the focused comment's thread first at every level.
         const lead = shown.findIndex((item) => forced.has(item.fullname));
@@ -2284,8 +2491,8 @@ import { watchDocumentChildren } from '../core/document-observer';
               (gap) => {
                 const restored = this.threadComment(item);
                 restored.setAttribute('depth', gap.getAttribute('depth') || '0');
-                if (state.parkedCollapsed.delete(id)) restored.setAttribute('collapsed', '');
-                state.placeArchiveReplies(id, restored, Number(restored.getAttribute('depth')) + 1);
+                if (state.parkedCollapsed!.delete(id)) restored.setAttribute('collapsed', '');
+                state.placeArchiveReplies!(id, restored, Number(restored.getAttribute('depth')) + 1);
                 return restored;
               },
               {
@@ -2300,24 +2507,26 @@ import { watchDocumentChildren } from '../core/document-observer';
                     branch,
                     ...branch.querySelectorAll('shreddit-comment[data-rt-ui="archive-thread-comment"]')
                   ]) {
-                    if (comment.hasAttribute('collapsed')) state.parkedCollapsed.add(comment.id);
+                    if (comment.hasAttribute('collapsed')) state.parkedCollapsed!.add(comment.id);
                     if (comment !== branch && nodes.get(comment.id) === comment) {
-                      state.commentWindow.forget(comment);
+                      state.commentWindow!.forget(comment);
                       nodes.delete(comment.id);
                     }
                   }
-                  for (const gap of branch.querySelectorAll('[data-rt-archive-gap][data-fullname]')) {
-                    if (nodes.get(gap.dataset.fullname) === gap) {
-                      state.commentWindow.forget(gap);
-                      nodes.delete(gap.dataset.fullname);
+                  for (const gap of branch.querySelectorAll<HTMLElement>(
+                    '[data-rt-archive-gap][data-fullname]'
+                  )) {
+                    if (nodes.get(gap.dataset.fullname!) === gap) {
+                      state.commentWindow!.forget(gap);
+                      nodes.delete(gap.dataset.fullname!);
                     }
                   }
-                  for (const control of branch.querySelectorAll('[data-rt-archive-parent]'))
-                    state.moreEls.delete(control.dataset.rtArchiveParent);
+                  for (const control of branch.querySelectorAll<HTMLElement>('[data-rt-archive-parent]'))
+                    state.moreEls!.delete(control.dataset.rtArchiveParent!);
                 }
               }
             );
-            if (state.parkedCollapsed.delete(id)) node.setAttribute('collapsed', '');
+            if (state.parkedCollapsed!.delete(id)) node.setAttribute('collapsed', '');
           }
           return node;
         });
@@ -2333,7 +2542,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             if (node.parentElement !== container || !node.getAttribute('slot')?.startsWith('children'))
               node.slot = 'children';
           } else if (node.dataset.rtUi === 'archive-thread-comment') node.removeAttribute('slot');
-        const managed = [...container.children].filter(
+        const managed = ([...container.children] as HTMLElement[]).filter(
           (child) =>
             child.dataset?.rtUi === 'archive-thread-comment' || child.dataset?.rtUi === 'archive-more-replies'
         );
@@ -2343,7 +2552,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             node.remove();
             changed = true;
           }
-        let at = [...container.children].find(
+        let at: Element | null | undefined = ([...container.children] as HTMLElement[]).find(
           (child) =>
             child.dataset?.rtUi === 'archive-thread-comment' || child.dataset?.rtUi === 'archive-more-replies'
         );
@@ -2357,8 +2566,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         for (const item of shown) {
           const node = nodes.get(item.fullname);
-          node.setAttribute('depth', String(depth));
-          if (!node.hasAttribute('data-rt-archive-gap')) place(item.fullname, node, depth + 1);
+          node!.setAttribute('depth', String(depth));
+          if (!node!.hasAttribute('data-rt-archive-gap')) place(item.fullname, node!, depth + 1);
         }
       };
       state.placeArchiveReplies = place;
@@ -2386,19 +2595,19 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (value === '0' || value === '1') return value === '0' ? 'flex-nav-collapsed' : 'flex-nav-expanded';
       return native?.getAttribute('expanded') === '0' ? 'flex-nav-collapsed' : 'flex-nav-expanded';
     }
-    mountNavigation(layout, name) {
+    mountNavigation(layout: HTMLElement, name: string) {
       const kept = this.keptNavigation,
         keptController = this.keptNavigationController;
       this.keptNavigation = this.keptNavigationController = null;
       const reusable =
-        ['ready', 'failed'].includes(kept?.dataset.state) ||
+        ['ready', 'failed'].includes(kept?.dataset.state!) ||
         (kept?.dataset.state === 'loading' && Date.now() - Number(kept.dataset.loadingSince || 0) < 8000);
-      if (reusable && kept.dataset.subreddit?.toLowerCase() === String(name).toLowerCase()) {
+      if (reusable && kept!.dataset.subreddit?.toLowerCase() === String(name).toLowerCase()) {
         // A failed nav keeps showing its fallback while loadNavigation retries in place; success replaces the fallback.
-        if (kept.dataset.state === 'failed') kept.dataset.state = 'idle';
+        if (kept!.dataset.state === 'failed') kept!.dataset.state = 'idle';
         this.navigation = kept;
         this.navigationController = keptController || null;
-        layout.append(kept);
+        layout.append(kept!);
         return;
       }
       keptController?.abort();
@@ -2416,7 +2625,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     async loadNavigation() {
       const target = this.navigation;
-      if (!target?.isConnected || ['loading', 'ready'].includes(target.dataset.state)) return;
+      if (!target?.isConnected || ['loading', 'ready'].includes(target.dataset.state!)) return;
       this.navigationController?.abort();
       const controller = (this.navigationController = new AbortController());
       target.dataset.state = 'loading';
@@ -2454,7 +2663,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (controller.signal.aborted || !target.isConnected) return;
       target.dataset.state = 'failed';
-      globalThis.RTPostDiscovery?.Discovery?.prototype.navigationFallback.call(this, target);
+      globalThis.RTPostDiscovery?.Discovery?.prototype.navigationFallback.call(
+        this as unknown as InstanceType<NonNullable<typeof RTPostDiscovery>['Discovery']>,
+        target
+      );
       const retry = make('button', 'button button-small button-plain px-md', 'Retry navigation');
       retry.type = 'button';
       retry.addEventListener('click', () => {
@@ -2476,8 +2688,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       left.append(list);
       const tabClass =
         'rt-sra-mobile-tab inline-flex flex-col text-secondary-plain-weak text-body-2 relative rounded-full hover:no-underline hover:text-secondary-plain ps-md pe-md hover:bg-secondary-background-hover hover:text-secondary-content active:bg-secondary-background';
-      const tabs = [];
-      const select = (key) => {
+      const tabs: HTMLButtonElement[] = [];
+      const select = (key: string) => {
         this.mobileTab = key;
         for (const tab of tabs) {
           const on = tab.dataset.rtTab === key;
@@ -2507,7 +2719,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         list.append(tab);
       }
       const f = globalThis.RTFeedFilters;
-      let right = null;
+      let right: HTMLElement | null = null;
       if (globalThis.RTFeedSheet && f) {
         right = make('div', 'rt-sra-phone-options flex me-md ms-auto');
         const options = (this.phoneOptionsBtn = make(
@@ -2519,8 +2731,8 @@ import { watchDocumentChildren } from '../core/document-observer';
         options.dataset.rtUi = 'archive-feed-options';
         options.setAttribute('aria-haspopup', 'dialog');
         options.setAttribute('aria-expanded', 'false');
-        options.prepend(f.svgIcon('filter', 16));
-        options.append(f.svgIcon('caret-down', 16));
+        options.prepend(f.svgIcon('filter', 16)!);
+        options.append(f.svgIcon('caret-down', 16)!);
         options.addEventListener('click', (event) => {
           event.preventDefault();
           this.openPhoneOptions();
@@ -2556,7 +2768,9 @@ import { watchDocumentChildren } from '../core/document-observer';
         build: (_body, ui) => {
           const mode = this.sortMode(),
             state = this.filterState(),
-            labels = f.valueLabels ? f.valueLabels(state) : {};
+            labels = f.valueLabels
+              ? f.valueLabels(state)
+              : ({} as Partial<ReturnType<RTFeedFiltersApi['valueLabels']>>);
           f.appliedRow?.(ui, this.chipsEl);
           const sortNow = sorts.find((choice) => choice.key === mode);
           ui.row({
@@ -2600,7 +2814,7 @@ import { watchDocumentChildren } from '../core/document-observer';
                     });
                   page.row({
                     label: 'Custom range…',
-                    selected: Boolean(now?.from),
+                    selected: Boolean((now as { from?: string } | null)?.from),
                     onSelect: () => {
                       page.close();
                       custom();
@@ -2643,7 +2857,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     renderHeader() {
       const header = this.headerEl,
         name = this.name;
-      header.replaceChildren();
+      header!.replaceChildren();
       const banner = make('div', 'rt-sra-banner');
       banner.setAttribute('aria-hidden', 'true');
       const rawBanner = this.meta?.banner || this.meta?.mobileBanner || '';
@@ -2666,7 +2880,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
         banner.append(img);
       } else if (this.meta?.bannerColor || this.meta?.primaryColor) {
-        banner.style.backgroundColor = this.meta.bannerColor || this.meta.primaryColor;
+        banner.style.backgroundColor = (this.meta.bannerColor || this.meta.primaryColor)!;
       }
       const row = make(
         'section',
@@ -2710,7 +2924,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       identity.append(avatar, titleWrap);
       content.append(identity);
       row.append(content);
-      header.append(banner, row);
+      header!.append(banner, row);
     }
     // Reddit's community sidebar: one rounded column of sections (12px uppercase headers, 14px body) split by
     // rules. Only what the extension honestly knows: the community state, what the archive is, what has been
@@ -2760,7 +2974,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.sidebarEl.replaceChildren(content);
       this.renderArchiveStats();
     }
-    sidebarSection(title, ui) {
+    sidebarSection(title: string, ui: string) {
       const section = make('div', 'rt-sra-sidebar-section');
       section.dataset.rtUi = ui;
       section.append(
@@ -2806,10 +3020,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       const signature = JSON.stringify([posts.length, oldest, newest, loading, failed, top]);
       if (signature === this.statsSignature) return;
       this.statsSignature = signature;
-      const heading = (section) => section.querySelector('.rt-sra-sidebar-heading');
-      coverage.replaceChildren(heading(coverage));
+      const heading = (section: HTMLElement) => section.querySelector('.rt-sra-sidebar-heading');
+      coverage!.replaceChildren(heading(coverage!)!);
       if (!posts.length)
-        coverage.append(
+        coverage!.append(
           make(
             'p',
             'rt-sra-sidebar-text',
@@ -2822,7 +3036,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
       else {
         const stats = make('dl', 'rt-sra-sidebar-stats'),
-          stat = (value, label) => {
+          stat = (value: number | string, label: string) => {
             const item = make('div', 'rt-sra-sidebar-stat');
             item.append(make('dd', '', value), make('dt', '', label));
             stats.append(item);
@@ -2838,15 +3052,15 @@ import { watchDocumentChildren } from '../core/document-observer';
               : ''),
           'Years spanned'
         );
-        coverage.append(stats);
+        coverage!.append(stats);
         const range = make('p', 'rt-sra-sidebar-fact');
         range.dataset.rtUi = 'archive-coverage-range';
         range.append(
           glyph('calendar'),
           make('span', '', oldest === newest ? day(oldest) : day(oldest) + ' – ' + day(newest))
         );
-        coverage.append(range);
-        coverage.append(
+        coverage!.append(range);
+        coverage!.append(
           make(
             'p',
             'rt-sra-sidebar-note',
@@ -2856,9 +3070,9 @@ import { watchDocumentChildren } from '../core/document-observer';
           )
         );
       }
-      posters.replaceChildren(heading(posters));
+      posters!.replaceChildren(heading(posters!)!);
       if (!top.length) {
-        posters.append(
+        posters!.append(
           make(
             'p',
             'rt-sra-sidebar-text',
@@ -2880,7 +3094,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           li.append(link);
           list.append(li);
         }
-        posters.append(list, make('p', 'rt-sra-sidebar-note', 'Counted among loaded posts only.'));
+        posters!.append(list, make('p', 'rt-sra-sidebar-note', 'Counted among loaded posts only.'));
       }
       if (this.mobileAboutEl) {
         const panel = this.sidebarEl?.querySelector('.rt-sra-sidebar-panel');
@@ -2916,17 +3130,17 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- feed controls: Reddit's row of sort / time / type dropdowns ---------------------------------------------
-    filterState() {
+    filterState(): RTFeedFilterState {
       return this.filters || { date: null, types: [], subreddits: [], sort: null };
     }
-    sortMode() {
+    sortMode(): SortMode {
       const sort = this.filterState().sort;
       if (sort === 'old') return 'old';
       if (this.top) return 'top';
       if (sort === 'comments') return 'comments';
       return 'new';
     }
-    applyFilters(next, { top = this.top } = {}) {
+    applyFilters(next: RTFeedFilterState, { top = this.top } = {}) {
       const f = globalThis.RTFeedFilters;
       this.filters = f ? f.clone(next) : next;
       this.top = top && !this.filters.sort;
@@ -2935,7 +3149,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.syncAll();
       this.refresh();
     }
-    setExtraFilters({ flair = this.flairFilter, nsfw = this.nsfwFilter } = {}) {
+    setExtraFilters({
+      flair = this.flairFilter,
+      nsfw = this.nsfwFilter
+    }: {
+      flair?: string;
+      nsfw?: NsfwFilter;
+    } = {}) {
       this.flairFilter = String(flair || '').trim();
       this.nsfwFilter = ['only', 'hide'].includes(nsfw) ? nsfw : '';
       setParams({
@@ -2945,7 +3165,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.syncAll();
       this.refresh();
     }
-    setViewType(next) {
+    setViewType(next: FeedView) {
       const view = next === 'compactView' ? 'compactView' : 'cardView';
       if (this.viewType === view) return;
       this.viewType = view;
@@ -2959,7 +3179,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Phones (below Reddit's 768 px layout): each menu opens as Reddit's bottom sheet (dimmed backdrop, 48 px title row,
     // round close button), like profile search's filter sheets; desktop keeps the popover.
-    dropdown(label, build, { title = '' } = {}) {
+    dropdown(label: string, build: (menu: HTMLElement) => void, { title = '' } = {}) {
       // Same classes and chevron as Reddit's sort dropdown button (text plus caret, no leading icon).
       const wrap = make('div', 'rt-sra-dropdown'),
         button = make(
@@ -3039,18 +3259,18 @@ import { watchDocumentChildren } from '../core/document-observer';
       const f = globalThis.RTFeedFilters,
         wrap = make('div', 'rt-sra-controls');
       wrap.dataset.rtUi = 'subreddit-controls';
-      const fx = (this.fx = f.plainContext(glyph, { role: 'menuitemradio' })),
-        current = () => f.clone(this.filterState());
+      const fx = (this.fx = f!.plainContext(glyph, { role: 'menuitemradio' })),
+        current = () => f!.clone(this.filterState());
       this.menuRows = { sort: new Map(), date: new Map() };
       const close = () => this.closeMenus();
-      const option = (menu, group, key, options) => {
-        const el = f.menuOption(fx, options);
+      const option = (menu: HTMLElement, group: 'sort' | 'date', key: string, options: RTFeedMenuOption) => {
+        const el = f!.menuOption(fx, options);
         el.dataset.rtUi = 'filter-option';
-        menu.append(el);
-        this.menuRows[group].set(key, el);
+        menu!.append(el);
+        this.menuRows![group].set(key, el);
         return el;
       };
-      const apply = (change, options) => {
+      const apply = (change: (next: RTFeedFilterState) => void, options?: { top?: boolean }) => {
         const next = current();
         change(next);
         this.applyFilters(next, options);
@@ -3113,7 +3333,7 @@ import { watchDocumentChildren } from '../core/document-observer';
                 next.date = null;
               })
           },
-          ...f.presets.map((preset) => ({
+          ...f!.presets.map((preset) => ({
             key: preset.id,
             label: preset.label,
             apply: () =>
@@ -3202,7 +3422,7 @@ import { watchDocumentChildren } from '../core/document-observer';
               close();
             }
           });
-          for (const preset of f.presets)
+          for (const preset of f!.presets)
             option(menu, 'date', preset.id, {
               label: preset.label,
               icon: false,
@@ -3229,7 +3449,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.typeMenu = this.dropdown(
         'All posts',
         (menu) => {
-          this.typeList = f.typeOptions(fx, {
+          this.typeList = f!.typeOptions(fx, {
             iconSize: 16,
             outline: true,
             allIcon: 'show',
@@ -3282,16 +3502,18 @@ import { watchDocumentChildren } from '../core/document-observer';
           key === 'any'
             ? !state.date
             : key === 'custom'
-              ? Boolean(state.date?.from)
+              ? Boolean((state.date as { from?: string } | null)?.from)
               : state.date?.preset === key
         );
-      this.typeList.sync(state.types);
-      this.sortMenu.text.textContent = { new: 'New', old: 'Old', top: 'Top', comments: 'Most commented' }[
+      this.typeList!.sync(state.types);
+      this.sortMenu!.text.textContent = { new: 'New', old: 'Old', top: 'Top', comments: 'Most commented' }[
         mode
       ];
-      const labels = f.valueLabels ? f.valueLabels(state) : {};
-      this.dateMenu.text.textContent = state.date ? labels.date || 'Custom range' : 'All time';
-      this.typeMenu.text.textContent = state.types.length
+      const labels = f.valueLabels
+        ? f.valueLabels(state)
+        : ({} as Partial<ReturnType<RTFeedFiltersApi['valueLabels']>>);
+      this.dateMenu!.text.textContent = state.date ? labels.date || 'Custom range' : 'All time';
+      this.typeMenu!.text.textContent = state.types.length
         ? labels.type || state.types.length + ' types'
         : 'All posts';
       if (this.viewBtn) {
@@ -3322,19 +3544,19 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!f) return;
       // Chips only for what the dropdown labels can't show at a glance (several types, custom ranges, flair, NSFW).
       f.renderChips(
-        this.chipsEl,
+        this.chipsEl!,
         { ...f.clone(this.filterState()), sort: null },
         { make, glyph, onChange: (next) => this.applyFilters({ ...next, sort: this.filterState().sort }) }
       );
       if (this.flairFilter || this.nsfwFilter) {
-        const clearBtn = this.chipsEl.querySelector(':scope>.rt-filter-clear');
-        const addChip = (id, label, onRemove) => {
+        const clearBtn = this.chipsEl!.querySelector(':scope>.rt-filter-clear');
+        const addChip = (id: string, label: string, onRemove: () => void) => {
           const chip = f.pill
             ? f.pill({ id, label, icon: 'filter' }, { make, glyph, onRemove })
             : make('button', 'rt-filter-chip', label);
           chip.dataset.rtExtraChip = id;
-          if (clearBtn) this.chipsEl.insertBefore(chip, clearBtn);
-          else this.chipsEl.append(chip);
+          if (clearBtn) this.chipsEl!.insertBefore(chip, clearBtn);
+          else this.chipsEl!.append(chip);
         };
         if (this.flairFilter)
           addChip('flair', 'Flair: ' + this.flairFilter, () => this.setExtraFilters({ flair: '' }));
@@ -3342,7 +3564,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           addChip('nsfw', this.nsfwFilter === 'only' ? 'NSFW only' : 'Hide NSFW', () =>
             this.setExtraFilters({ nsfw: '' })
           );
-        this.chipsEl.hidden = false;
+        this.chipsEl!.hidden = false;
       }
       this.placeChips();
     }
@@ -3368,7 +3590,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       f.fitRail?.(chips, { badgeFor: phone ? this.phoneOptionsBtn : null });
     }
-    openDatePicker(anchorButton = null) {
+    openDatePicker(anchorButton: HTMLElement | null = null) {
       const Picker = globalThis.RCSDatePicker,
         f = globalThis.RTFeedFilters;
       if (!Picker || !f) return;
@@ -3376,7 +3598,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       const from =
         anchorButton?.isConnected && anchorButton.getClientRects?.().length
           ? anchorButton
-          : this.dateMenu.button;
+          : this.dateMenu!.button;
       const picker = (this.picker = Picker.hosted({
         label: 'Filter archived posts by date',
         anchor: () => from,
@@ -3394,7 +3616,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- search page -----------------------------------------------------------------------------------------------
-    async scanSearch(route, records) {
+    async scanSearch(route: SearchRoute, records?: MutationRecord[]) {
       const key = JSON.stringify(route);
       if (this.search?.key === key) {
         this.ensureSearchMounted(records);
@@ -3408,7 +3630,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             ? document.querySelector('main')
             : null;
       this.unmountSearch();
-      const search = (this.search = {
+      const search: ArchiveSearch = (this.search = {
         key,
         route,
         kind: null,
@@ -3418,7 +3640,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         staleMain,
         staleSince: Date.now()
       });
-      let kind = '';
+      let kind: CommunityKind = '';
       try {
         kind = await this.communityState(route.name, this.reddit);
       } catch {}
@@ -3460,7 +3682,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       this.syncIdleStyles();
     }
     // Reddit re-renders its search page on tab/sort changes: re-attach idempotently.
-    ensureSearchMounted(records) {
+    ensureSearchMounted(records?: MutationRecord[]) {
       const search = this.search;
       if (!search || search.inactive || search.checking) return;
       this.syncStyles(true);
@@ -3474,13 +3696,13 @@ import { watchDocumentChildren } from '../core/document-observer';
         main
       )) {
         const target =
-          node.closest('search-telemetry-tracker') && !node.closest('[data-rt-ui]')
-            ? node.closest('search-telemetry-tracker')
+          node.closest('search-telemetry-tracker') && !(node as Element).closest('[data-rt-ui]')
+            ? node.closest<HTMLElement>('search-telemetry-tracker')!
             : node;
-        if (target.closest('[data-rt-ui]')) continue;
-        if (!search.hidden.has(target)) search.hidden.set(target, target.hidden);
-        target.hidden = true;
-        target.setAttribute(hiddenAttr, '');
+        if (target!.closest('[data-rt-ui]')) continue;
+        if (!search.hidden!.has(target)) search.hidden!.set(target, target!.hidden);
+        target!.hidden = true;
+        target!.setAttribute(hiddenAttr, '');
       }
       if (!search.host?.isConnected) {
         const host = search.host || this.buildSearchHost(search);
@@ -3491,7 +3713,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
         const wait =
           search.staleMain && main === search.staleMain
-            ? SEARCH_SETTLE_MS - (Date.now() - search.staleSince)
+            ? SEARCH_SETTLE_MS - (Date.now() - search.staleSince!)
             : 0;
         if (wait > 0) {
           clearTimeout(search.settleTimer);
@@ -3505,7 +3727,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           if (anchor?.parentElement) anchor.after(host);
           else (main.querySelector('div.bg-neutral-background') || main).append(host);
           search.io?.disconnect();
-          search.io?.observe(search.sentinel);
+          search.io?.observe(search.sentinel!);
         }
       }
       this.repairSearchTabs();
@@ -3515,47 +3737,47 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     repairSearchTabs() {
       const search = this.search,
-        group = document.querySelector('#search-results-page-tabgroup');
+        group = document.querySelector<ArchiveTabGroup>('#search-results-page-tabgroup');
       // Empty banned-community results leave Reddit's linked tab group with zero
       // pages. Use its public paging API so its existing links/keyboard UI render.
       if (!search || !group || group.pages !== 0 || !('pageNames' in group)) return;
       const names = [...group.children]
         .filter((node) => node.matches('a[slot]'))
-        .map((node) => node.getAttribute('slot'));
+        .map((node) => node.getAttribute('slot')!);
       if (names.length !== 3 || !['posts', 'comments', 'media'].every((name) => names.includes(name))) return;
       search.tabGroups ||= new globalThis.RTPostModel.WeakElementMap();
-      if (!search.tabGroups.has(group))
-        search.tabGroups.set(group, { names: group.pageNames, pages: group.pages, index: group.pageIndex });
+      if (!search.tabGroups!.has(group))
+        search.tabGroups!.set(group, { names: group.pageNames, pages: group.pages, index: group.pageIndex });
       group.pageNames = names;
       group.pageIndex = names.indexOf(search.route.type) + 1;
     }
     // Reddit's own sort control stays. When it names a sort the archive cannot rank, its label says what is
     // actually shown (New), and those menu options are marked unavailable. Everything is restored on leaving.
-    unrankedWords(route) {
+    unrankedWords(route: SearchRoute) {
       return (
-        unrankedSorts[route.sort] ||
+        unrankedSorts[route.sort as keyof typeof unrankedSorts] ||
         (route.sort === 'comments' && route.type === 'comments' ? unrankedComments : null)
       );
     }
-    syncSearchSort(records) {
+    syncSearchSort(records?: MutationRecord[]) {
       const search = this.search;
       if (!search?.route) return;
       const route = search.route;
       const edits = (search.sortEdits ||= new globalThis.RTPostModel.WeakElementMap());
       const textEdits = (search.sortTextEdits ||= new globalThis.RTPostModel.WeakElementMap());
-      const entry = (el) => {
+      const entry = (el: Element) => {
         if (!edits.has(el)) edits.set(el, { attributes: new Map() });
-        return edits.get(el);
+        return edits.get(el)!;
       };
-      const set = (el, name, value) => {
+      const set = (el: Element, name: string, value: string) => {
         const old = el.getAttribute(name);
         if (old === value) return;
         entry(el).attributes.set(name, { old, value });
         el.setAttribute(name, value);
       };
-      const skip = (node) =>
+      const skip = (node: Element) =>
         node.closest('[data-rt-ui],header,reddit-search-large,#search-results-page-tabgroup');
-      const why = (word) =>
+      const why = (word: string) =>
         "The archive can't sort by " + word + '; archived results are shown newest first.';
       const words = this.unrankedWords(route);
       if (words)
@@ -3568,7 +3790,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             word = words.find((w) => new RegExp('^(?:sort by:?\\s*)?' + w + '$', 'i').test(label));
           if (!word) continue;
           const walker = document.createTreeWalker(trigger, NodeFilter.SHOW_TEXT);
-          for (let node = walker.nextNode(); node; node = walker.nextNode())
+          for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null)
             if (node.data.trim().toLowerCase() === word.toLowerCase()) {
               const old = node.data;
               node.data = old.replace(old.trim(), 'New');
@@ -3589,14 +3811,14 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (skip(anchor) || anchor.hasAttribute('data-rt-archive-unranked')) continue;
         let sort = '';
         try {
-          sort = new URL(anchor.getAttribute('href'), location.href).searchParams.get('sort') || '';
+          sort = new URL(anchor.getAttribute('href')!, location.href).searchParams.get('sort') || '';
         } catch {}
         const text = anchor.textContent.replace(/\s+/g, ' ').trim(),
           hit = unavailable.find(
             ([value, label]) => value === sort && text.toLowerCase().startsWith(label.toLowerCase())
           );
         if (!hit) continue;
-        const block = (event) => {
+        const block = (event: Event) => {
           event.preventDefault();
           event.stopImmediatePropagation();
         };
@@ -3609,7 +3831,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
     }
     // Undo only what is still ours: if Reddit already re-rendered a label for the next route, keep Reddit's.
-    restoreSearchSort(search) {
+    restoreSearchSort(search: ArchiveSearch) {
       for (const [node, { old, value }] of search.sortTextEdits || [])
         if (node.data === value) node.data = old;
       for (const [el, { attributes, listener }] of search.sortEdits || []) {
@@ -3623,17 +3845,17 @@ import { watchDocumentChildren } from '../core/document-observer';
       search.sortTextEdits?.clear();
       search.sortEdits?.clear();
     }
-    fillSearchSidebar(force) {
+    fillSearchSidebar(force: boolean) {
       const search = this.search;
       if (!search) return;
       const slot = document.querySelector('[data-testid="search-results-sidebar"]');
       if (!slot) return;
       if (!force && search.sidebar?.isConnected && search.sidebar.parentElement === slot) return;
       search.sidebar?.remove();
-      search.sidebar = this.communityPanel(search.route.name, search.kind);
+      search.sidebar = this.communityPanel(search.route.name, search.kind!);
       slot.append(search.sidebar);
     }
-    buildSearchHost(search) {
+    buildSearchHost(search: ArchiveSearch) {
       const host = (search.host = make('div', 'rt-sra-results'));
       host.dataset.rtUi = 'archive-search';
       search.list = make('div', 'rt-sra-result-list');
@@ -3654,14 +3876,18 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       return host;
     }
-    searchSpec(route) {
+    searchSpec(
+      route: SearchRoute
+    ): Pick<ArchiveStateSpec, 'tab' | 'media' | 'asc' | 'range' | 'sortMode' | 'query'> {
       const tab = route.type === 'comments' ? 'comments' : 'posts',
         now = Math.floor(Date.now() / 1000);
       return {
         tab,
         media: route.type === 'media',
         asc: false,
-        range: windows[route.t] ? { after: now - windows[route.t] } : null,
+        range: windows[route.t as keyof typeof windows]
+          ? { after: now - windows[route.t as keyof typeof windows] }
+          : null,
         sortMode:
           route.sort === 'top' ? 'top' : route.sort === 'comments' && tab === 'posts' ? 'comments' : 'new',
         query: route.q
@@ -3669,9 +3895,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     searchState() {
       const search = this.search,
-        route = search.route,
+        route = search!.route,
         key = JSON.stringify(route);
-      let state = search.states.get(key);
+      let state = search!.states!.get(key);
       if (!state) {
         const spec = this.searchSpec(route),
           parsed = route.q ? this.parseSearch(route.q, spec.tab, route.name) : null;
@@ -3682,7 +3908,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           parsed,
           plan: parsed && !parsed.invalid ? this.searchPlan(parsed) : null
         });
-        search.states.set(key, state);
+        search!.states!.set(key, state);
       }
       return state;
     }
@@ -3717,20 +3943,20 @@ import { watchDocumentChildren } from '../core/document-observer';
           notes.push('Archive results, sorted by comments among loaded results');
         else notes.push('Archive results');
       }
-      search.notice.textContent = notes.join(' · ');
-      search.notice.hidden = false;
-      search.notice.classList.toggle('rt-sra-error-text', Boolean(state.parsed?.invalid));
+      search.notice!.textContent = notes.join(' · ');
+      search.notice!.hidden = false;
+      search.notice!.classList.toggle('rt-sra-error-text', Boolean(state.parsed?.invalid));
       // Media is Reddit's tile grid; posts and comments are rows separated by rules.
-      search.list.classList.toggle('rt-sra-media-grid', state.media);
+      search.list!.classList.toggle('rt-sra-media-grid', state.media);
       if (search.renderedItems !== items || search.renderedCount !== items.length) {
         const nodes = [],
           rules = (search.rules ||= new WeakMap());
-        state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(search.list, state.cards);
+        state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(search.list!, state.cards);
         for (const [index, item] of items.entries()) {
           const build = () => (state.media ? this.searchTile(state, item) : this.searchUnit(state, item));
-          const node = state.cards.get(item.fullname) || build();
-          state.cardWindow?.track(node, item.fullname, () => {
-            state.cards.delete(item.fullname);
+          const node = state.cards.get(item!.fullname) || build();
+          state.cardWindow?.track(node, item!.fullname, () => {
+            state.cards.delete(item!.fullname);
             return build();
           });
           if (index && !state.media) {
@@ -3743,16 +3969,16 @@ import { watchDocumentChildren } from '../core/document-observer';
           }
           nodes.push(node);
         }
-        this.syncNodes(search.list, nodes);
+        this.syncNodes(search.list!, nodes);
         search.renderedItems = items;
         search.renderedCount = items.length;
       }
       const foot = search.foot;
-      foot.replaceChildren();
-      if (state.loading) foot.append(this.loadingHalo());
+      foot!.replaceChildren();
+      if (state.loading) foot!.append(this.loadingHalo());
       if (!state.error && !state.loading) state.autoRetries = 0;
       if (state.error)
-        foot.append(
+        foot!.append(
           this.errorNote(
             state,
             () => this.search === search && JSON.stringify(searchRoute()) === search.key,
@@ -3764,7 +3990,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (!state.loading && !state.error && !state.parsed?.invalid && state.started) {
         const label = state.tab === 'comments' ? 'comments' : 'posts';
         if (!items.length)
-          foot.append(
+          foot!.append(
             this.emptyState(
               route.q,
               state.hasMore
@@ -3773,21 +3999,23 @@ import { watchDocumentChildren } from '../core/document-observer';
             )
           );
         if (state.stalled)
-          foot.append(make('p', 'rt-sra-note', 'The archive stopped paging here; older records may exist.'));
+          foot!.append(make('p', 'rt-sra-note', 'The archive stopped paging here; older records may exist.'));
         else if (!state.hasMore && items.length)
-          foot.append(make('p', 'rt-sra-note', 'End of what the archive returned · Coverage may be partial'));
+          foot!.append(
+            make('p', 'rt-sra-note', 'End of what the archive returned · Coverage may be partial')
+          );
       }
       const line = this.statusLine(state);
-      if (line) foot.append(make('p', 'rt-sra-searched', line));
+      if (line) foot!.append(make('p', 'rt-sra-searched', line));
       if (!state.loading && !state.error && state.hasMore && state.started) {
         const more = make('button', 'button button-small button-secondary', 'Search older');
         more.type = 'button';
         more.dataset.rtMore = 'true';
         more.addEventListener('click', () => this.loadMoreSearch());
-        foot.append(more);
+        foot!.append(more);
       }
     }
-    emptyState(query, text) {
+    emptyState(query: string, text: string) {
       const box = make('div', 'rt-sra-empty');
       box.dataset.rtUi = 'archive-search-empty';
       box.append(
@@ -3797,11 +4025,11 @@ import { watchDocumentChildren } from '../core/document-observer';
       return box;
     }
     // Reddit's search-row markup, so archive rows read exactly like native results.
-    highlight(text, parsed) {
+    highlight(text: string, parsed: RCSParsedQuery | null) {
       const out = document.createDocumentFragment(),
         ranges =
-          parsed && globalThis.RCSCore?.highlightRanges
-            ? globalThis.RCSCore.highlightRanges(text, parsed)
+          parsed && (globalThis.RCSCore as ArchiveSearchCore | undefined)?.highlightRanges
+            ? (globalThis.RCSCore as ArchiveSearchCore).highlightRanges!(text, parsed)
             : [];
       let at = 0;
       for (const [start, end] of ranges) {
@@ -3812,7 +4040,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       if (at < text.length) out.append(text.slice(at));
       return out;
     }
-    communityLink(name) {
+    communityLink(name: string) {
       const a = make('a', 'rt-sra-unit-community');
       a.href = '/r/' + encodeURIComponent(name) + '/?rt_view=archive';
       const icon = make('span', 'rt-sra-unit-icon');
@@ -3821,7 +4049,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       return a;
     }
     // Search units show Reddit's relative time ("8y ago") in faceplate-timeago's own <time> markup.
-    searchTime(created) {
+    searchTime(created: number) {
       const iso = new Date(created * 1000).toISOString(),
         t = make('faceplate-timeago'),
         time = make('time', '', ago(created));
@@ -3835,23 +4063,25 @@ import { watchDocumentChildren } from '../core/document-observer';
       t.append(time);
       return t;
     }
-    searchRawImage(item) {
-      const media = item.media?.find?.((m) => m?.url || m?.poster);
+    searchRawImage(item: ArchiveItem) {
+      const media = (item.media as (RTMediaItem & { url?: string; poster?: string })[])?.find?.(
+        (m) => m?.url || m?.poster
+      );
       return media?.url || media?.poster || (/^https:\/\//.test(item.thumbnail || '') ? item.thumbnail : '');
     }
-    searchImage(item) {
+    searchImage(item: ArchiveItem) {
       if (item.over18 || item.spoiler) return '';
       return this.searchRawImage(item);
     }
     // Reddit's media tab: a grid of image tiles, thumbnail first.
-    searchTile(state, item) {
+    searchTile(state: ArchiveState, item: ArchiveItem) {
       let node = state.cards.get(item.fullname);
       if (node) return node;
       const parsed = state.parsed && !state.parsed.invalid ? state.parsed : null,
         f = globalThis.RTFeedFilters,
         type = f?.inferType?.(item) || '';
       node = make('a', 'rt-sra-tile');
-      node.href = item.permalink || '#';
+      (node as HTMLAnchorElement).href = item.permalink || '#';
       node.dataset.testid = 'search-media-unit';
       node.dataset.rtUi = 'archive-search-unit';
       node.dataset.fullname = item.fullname;
@@ -3866,7 +4096,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (item.over18 || item.spoiler) box.append(make('span', '', item.over18 ? 'NSFW' : 'Spoiler'));
         return box;
       };
-      const mountImg = (url) => {
+      const mountImg = (url: string) => {
         const img = make('img');
         img.src = url;
         img.alt = '';
@@ -3922,14 +4152,14 @@ import { watchDocumentChildren } from '../core/document-observer';
       state.cards.set(item.fullname, node);
       return node;
     }
-    time(created) {
+    time(created: number) {
       const t = make('faceplate-timeago');
       t.setAttribute('ts', new Date(created * 1000).toISOString());
       t.setAttribute('format', 'narrow');
       t.textContent = day(created);
       return t;
     }
-    searchUnit(state, item) {
+    searchUnit(state: ArchiveState, item: ArchiveItem) {
       let node = state.cards.get(item.fullname);
       if (node) return node;
       const parsed = state.parsed && !state.parsed.invalid ? state.parsed : null,
@@ -3964,7 +4194,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           who = make('div', 'rt-sra-unit-credit'),
           valid = globalThis.RTPostModel.validateUsername(item.author),
           author = make(valid ? 'a' : 'span', 'rt-sra-comment-author');
-        if (valid) author.href = '/user/' + encodeURIComponent(item.author) + '/';
+        if (valid) (author as HTMLAnchorElement).href = '/user/' + encodeURIComponent(item.author) + '/';
         author.append(defaultAvatar(item.author, 24), make('span', 'truncate', item.author || '[deleted]'));
         who.append(author, make('span', 'mx-2xs', '·'), this.searchTime(item.created));
         const open = make('a', 'rt-sra-comment-link');
@@ -4028,20 +4258,20 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- queries ---------------------------------------------------------------------------------------------------
-    parseSearch(text, tab, name) {
+    parseSearch(text: string, tab: string, name: string) {
       const fields = tab === 'comments' ? commentFields : postFields,
-        parsed = globalThis.RCSCore.parseQuery(text, { fields: [...fields, 'subreddit'] });
+        parsed = globalThis.RCSCore!.parseQuery(text, { fields: [...fields, 'subreddit'] });
       parsed.errors = parsed.errors.map((error) =>
         error.replace("isn't available in this search", "isn't available for " + tab)
       );
-      const check = (node) => {
+      const check = (node: RCSQueryNode) => {
         if (node.type === 'field') {
-          if (node.field === 'subreddit' && node.value.toLowerCase() !== name.toLowerCase())
+          if (node.field === 'subreddit' && node.value!.toLowerCase() !== name.toLowerCase())
             parsed.errors.unshift(
               'This search is scoped to r/' + name + "; another subreddit isn't available here."
             );
           if (
-            ![...fields, 'subreddit', 'before', 'after'].includes(node.field) &&
+            ![...fields, 'subreddit', 'before', 'after'].includes(node.field!) &&
             !parsed.errors.some((error) => error.includes("isn't available for " + tab))
           )
             parsed.errors.push(node.field + ": isn't available for " + tab);
@@ -4053,35 +4283,35 @@ import { watchDocumentChildren } from '../core/document-observer';
       parsed.invalid = parsed.errors.length > 0;
       return parsed;
     }
-    searchPlan(parsed) {
-      const core = globalThis.RCSCore,
-        authors = new Set();
+    searchPlan(parsed: RCSParsedQuery) {
+      const core = globalThis.RCSCore as ArchiveSearchCore,
+        authors = new Set<string>();
       // Only unconditional positive authors may narrow the request. OR/NOT stay local.
-      const collect = (node) => {
-        if (node.type === 'field' && node.field === 'author') authors.add(node.value.toLowerCase());
-        else if (node.type === 'and') node.children.forEach(collect);
+      const collect = (node: RCSQueryNode) => {
+        if (node.type === 'field' && node.field === 'author') authors.add(node.value!.toLowerCase());
+        else if (node.type === 'and') node.children!.forEach(collect);
       };
       collect(parsed.expr);
       const author = authors.size === 1 ? [...authors][0] : undefined;
-      const strip = (node) =>
+      const strip = (node: RCSQueryNode): RCSQueryNode | null =>
         node.type === 'and'
-          ? { ...node, children: node.children.map(strip).filter(Boolean) }
+          ? { ...node, children: node.children!.map(strip).filter(Boolean) as RCSQueryNode[] }
           : node.type === 'field' && node.field === 'author' && author
             ? null
             : node;
-      const input = { ...parsed, expr: strip(parsed.expr) },
-        split = core.splitQuery(input, ['and', 'or', 'not', 'term', 'phrase']);
+      const input = { ...parsed, expr: strip(parsed.expr)! },
+        split = core!.splitQuery(input, ['and', 'or', 'not', 'term', 'phrase']);
       // Distribution has a bounded size; an untranslatable text expression must also scan locally.
       const untranslatable =
         (split.server.terms.length || split.server.phrases.length || split.server.excluded.length) &&
-        !core.toArchiveQuery(split.server);
+        !core!.toArchiveQuery(split.server);
       return {
         author,
-        server: untranslatable ? core.parseQuery('', { fields: [] }) : split.server,
+        server: untranslatable ? core!.parseQuery('', { fields: [] }) : split.server,
         residual: split.residual || Boolean(untranslatable)
       };
     }
-    recordFor(item) {
+    recordFor(item: ArchiveItem) {
       let domain = item.domain;
       try {
         domain ||= new URL(item.url).hostname;
@@ -4110,7 +4340,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- loading (shared by the feed and search pages) -------------------------------------------------------------
-    newState(key, spec) {
+    newState(key: string, spec: ArchiveStateSpec): ArchiveState {
       return {
         key,
         ...spec,
@@ -4161,25 +4391,25 @@ import { watchDocumentChildren } from '../core/document-observer';
           query: '',
           flair: this.flairFilter || '',
           nsfw: this.nsfwFilter || ''
-        });
+        }) as ArchiveFeedState;
         Object.assign(state, { want: PAGE_SIZE, scanFills: 0, paused: false });
         this.states.set(key, state);
       }
       state.sortMode = this.sortMode();
       return state;
     }
-    cancelAutoRetry(state) {
-      clearTimeout(state.autoRetryTimer);
+    cancelAutoRetry(state: ArchiveState | ArchiveThreadState) {
+      clearTimeout(state.autoRetryTimer!);
       state.autoRetryTimer = null;
     }
-    cancelFill(state) {
+    cancelFill(state: ArchiveState) {
       state.gen++;
       state.loading = false;
       state.fillController?.abort();
       state.fillController = null;
       this.cancelAutoRetry(state);
     }
-    retireFeedState(state, { stashCards = false } = {}) {
+    retireFeedState(state: ArchiveState, { stashCards = false } = {}) {
       this.cancelFill(state);
       state.cardWindow?.clear();
       state.cardWindow = null;
@@ -4206,7 +4436,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         }
       while (recent.size > 300) recent.delete(recent.keys().next().value);
     }
-    activeFeed(state) {
+    activeFeed(state: ArchiveState) {
       return Boolean(this.mounted && !this.mounted.thread && this.states.get(this.feedKey()) === state);
     }
     localFilter() {
@@ -4267,7 +4497,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         this.io.observe(this.sentinel);
       }
     }
-    async fillFeed(state) {
+    async fillFeed(state: ArchiveFeedState): Promise<void> {
       const gen = state.gen,
         render = () => {
           if (this.activeFeed(state)) this.renderList();
@@ -4286,7 +4516,13 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (this.localFilter()) return this.fillFeed(state);
     }
-    filterArchiveItems(state, items, f, filters, now) {
+    filterArchiveItems(
+      state: ArchiveState,
+      items: ArchiveItem[],
+      f: RTFeedFiltersApi | undefined,
+      filters: RTFeedFilterState | null,
+      now: number
+    ) {
       if (state.media) items = items.filter((item) => mediaTypes.includes(f ? f.inferType(item) : ''));
       if (f && filters && (filters.date || filters.types.length)) {
         const typed = filters.types.length > 0,
@@ -4315,7 +4551,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         items = items.filter((item) => !Boolean(item.over18 ?? item.over_18 ?? item.nsfw));
       return items;
     }
-    visibleItems(state) {
+    visibleItems(state: ArchiveState): ArchiveItem[] {
       const f = globalThis.RTFeedFilters,
         filters = state.scope === 'feed' ? this.filterState() : null,
         now = Date.now() / 1000;
@@ -4326,9 +4562,10 @@ import { watchDocumentChildren } from '../core/document-observer';
       const memo = state.visibleMemo;
       const by =
         state.sortMode === 'top'
-          ? (a, b) => (b.score || 0) - (a.score || 0) || b.created - a.created
+          ? (a: ArchiveItem, b: ArchiveItem) => (b.score || 0) - (a.score || 0) || b.created - a.created
           : state.sortMode === 'comments'
-            ? (a, b) => (b.comments || 0) - (a.comments || 0) || b.created - a.created
+            ? (a: ArchiveItem, b: ArchiveItem) =>
+                (b.comments || 0) - (a.comments || 0) || b.created - a.created
             : null;
       let items;
       if (
@@ -4337,7 +4574,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         memo.filterModel === f &&
         memo.key === key &&
         memo.before === before &&
-        (memo.after === after || (filters?.date?.preset && after >= memo.after && after <= memo.oldest))
+        (memo.after === after || (filters?.date?.preset && after! >= memo.after! && after! <= memo.oldest))
       ) {
         items = memo.items;
       } else {
@@ -4345,16 +4582,16 @@ import { watchDocumentChildren } from '../core/document-observer';
         if (by) {
           // Newly loaded pages can rank among the unseen items but never move the already shown prefix.
           const present = new Map(items.map((item) => [item.fullname, item]));
-          const head = (state.rankKey === key ? state.rankShown : [])
+          const head = (state.rankKey === key ? state.rankShown! : [])
               .map((id) => present.get(id))
-              .filter(Boolean),
+              .filter(Boolean) as ArchiveItem[],
             kept = new Set(head);
           items = head.concat(items.filter((item) => !kept.has(item)).sort(by));
           state.rankKey = key;
-          state.rankShown = head.map((item) => item.fullname);
+          state.rankShown = head.map((item) => item!.fullname);
         }
         let oldest = Infinity;
-        if (filters?.date?.preset) for (const item of items) oldest = Math.min(oldest, Number(item.created));
+        if (filters?.date?.preset) for (const item of items) oldest = Math.min(oldest, Number(item!.created));
         state.visibleMemo = {
           input: state.items,
           length: state.items.length,
@@ -4368,12 +4605,12 @@ import { watchDocumentChildren } from '../core/document-observer';
       }
       if (by) {
         const end = Math.min(items.length, state.want || 0);
-        for (let index = state.rankShown.length; index < end; index++)
-          state.rankShown.push(items[index].fullname);
+        for (let index = state.rankShown!.length; index < end; index++)
+          state.rankShown!.push(items[index]!.fullname);
       }
       return items;
     }
-    async fill(state, render) {
+    async fill(state: ArchiveState, render: () => void) {
       if (state.parsed?.invalid) return;
       const Q = globalThis.RTArchiveQuery;
       if (!Q?.search) {
@@ -4397,7 +4634,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         filters = searching ? null : this.filterState();
       let shownSoFar = before;
       try {
-        const options = {
+        const options: Parameters<NonNullable<typeof Q>['search']>[0] = {
           kind: state.tab === 'comments' ? 'comment' : 'post',
           subreddit: name,
           sort: state.asc ? 'asc' : 'desc',
@@ -4426,7 +4663,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           )) {
             if (
               state.seen.has(item.fullname) ||
-              (state.plan?.residual && !globalThis.RCSCore.matchRecord(state.parsed, this.recordFor(item)))
+              (state.plan?.residual && !globalThis.RCSCore!.matchRecord(state.parsed, this.recordFor(item)))
             )
               continue;
             state.seen.add(item.fullname);
@@ -4462,9 +4699,9 @@ import { watchDocumentChildren } from '../core/document-observer';
       } catch (error) {
         if (gen !== state.gen) return;
         state.error = {
-          message: error?.message || 'The archive is unavailable.',
-          code: error?.code,
-          retryAt: error?.retryAt
+          message: (error as ArchiveError)?.message || 'The archive is unavailable.',
+          code: (error as ArchiveError)?.code,
+          retryAt: (error as ArchiveError)?.retryAt
         };
       } finally {
         if (state.fillController === controller) state.fillController = null;
@@ -4476,7 +4713,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       for (const [io, sentinel] of [
         [this.io, this.sentinel],
         [this.search?.io, this.search?.sentinel]
-      ])
+      ] as const)
         if (io && sentinel?.isConnected) {
           io.unobserve(sentinel);
           io.observe(sentinel);
@@ -4484,7 +4721,7 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
 
     // ---- rendering the feed ----------------------------------------------------------------------------------------
-    buildFeedCard(item) {
+    buildFeedCard(item: ArchiveItem) {
       let node;
       try {
         node = globalThis.RTPostDiscovery?.archiveCard?.(item, { viewType: this.viewType || 'cardView' });
@@ -4502,7 +4739,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       node.dataset.fullname ||= item.fullname;
       return node;
     }
-    statusLine(state) {
+    statusLine(state: ArchiveState) {
       const when = state.searchedBackTo,
         parts = [];
       if (when != null) parts.push((state.asc ? 'Searched up to ' : 'Searched back to ') + day(when));
@@ -4541,7 +4778,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         stroke: 'currentColor',
         'stroke-width': 3
       }))
-        head.setAttribute(key, value);
+        head.setAttribute(key, value as string);
       svg.append(path, head);
       for (const [cx, cy, r, fill] of [
         [23, 37, 3, '#ff4500'],
@@ -4550,7 +4787,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       ]) {
         const dot = document.createElementNS(svg.namespaceURI, 'circle');
         for (const [key, value] of Object.entries({ cx, cy, r, fill, stroke: 'currentColor' }))
-          dot.setAttribute(key, value);
+          dot.setAttribute(key, value as string);
         svg.append(dot);
       }
       const smile = document.createElementNS(svg.namespaceURI, 'path');
@@ -4587,7 +4824,7 @@ import { watchDocumentChildren } from '../core/document-observer';
       return svg;
     }
     // Shown when a scan ends (or pauses) without a single matching post: the coverage date is explicit.
-    feedEmpty(state) {
+    feedEmpty(state: ArchiveState) {
       const filters = this.filterState(),
         filtered = Boolean(filters.types?.length || filters.date),
         when = state.searchedBackTo != null ? day(state.searchedBackTo) : '';
@@ -4616,9 +4853,9 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
     // Temporary archive failures (timeouts, rate limits, maintenance) retry by themselves a few times with
     // growing waits (or the server's requested wait) before the reader is asked to press Retry.
-    errorNote(state, isCurrent, retry) {
+    errorNote(state: ArchiveState | ArchiveThreadState, isCurrent: () => boolean, retry: () => void) {
       const error = state.error,
-        message = String(error?.message || 'The archive is unavailable.'),
+        message = String((error as ArchiveError)?.message || 'The archive is unavailable.'),
         missing = /not in the archive|not found|isn't available/i.test(message);
       const note = make('div', 'rt-sra-error text-12 text-neutral-content-weak');
       note.setAttribute('role', 'status');
@@ -4641,7 +4878,7 @@ import { watchDocumentChildren } from '../core/document-observer';
               state.autoRetries = (state.autoRetries || 0) + 1;
               retry();
             },
-            Math.max(0, state.autoRetryAt - Date.now())
+            Math.max(0, state.autoRetryAt! - Date.now())
           );
           state.autoRetryTimer = timer;
         }
@@ -4676,8 +4913,8 @@ import { watchDocumentChildren } from '../core/document-observer';
       const hold = this.restoringFeed ? null : this.holdScroll();
       this.syncList(state, shown);
       hold?.();
-      this.statusTop.hidden = false;
-      this.statusTop.textContent =
+      this.statusTop!.hidden = false;
+      this.statusTop!.textContent =
         'Archived results from Arctic Shift · Coverage may be partial.' +
         (state.sortMode === 'top'
           ? ' Sorted by votes among loaded posts only.'
@@ -4685,18 +4922,18 @@ import { watchDocumentChildren } from '../core/document-observer';
             ? ' Sorted by comment count among loaded posts only.'
             : '');
       const foot = this.footEl;
-      foot.replaceChildren();
+      foot!.replaceChildren();
       // More is coming while pages wait in memory or the archive has older ones: Reddit keeps its halo
       // at the end of the feed while it pages. A paused scan shows "Search older" instead.
       const more = shown.length < items.length || (state.hasMore && !state.paused),
         idle = !state.loading && !state.error && state.started;
       const scanning = state.loading && !shown.length && this.localFilter();
       if (state.loading || (this.io && more && idle))
-        foot.append(
+        foot!.append(
           this.loadingHalo(scanning ? 'Searching the archive for matching posts' : 'Loading archived posts')
         );
       if (scanning)
-        foot.append(
+        foot!.append(
           make(
             'p',
             'rt-sra-note rt-sra-scan-note text-12 text-neutral-content-weak',
@@ -4705,22 +4942,22 @@ import { watchDocumentChildren } from '../core/document-observer';
         );
       if (!state.error && !state.loading) state.autoRetries = 0;
       if (state.error)
-        foot.append(
+        foot!.append(
           this.errorNote(
             state,
             () =>
               this.activeFeed(state) &&
               location.pathname.replace(/\/+$/, '').toLowerCase() ===
-                '/r/' + this.mounted.name.toLowerCase() &&
+                '/r/' + this.mounted!.name.toLowerCase() &&
               (this.automatic || viewRequested()),
             () => this.retry()
           )
         );
       if (idle) {
         if (!items.length) {
-          if (!state.hasMore || state.paused) foot.append(this.feedEmpty(state));
+          if (!state.hasMore || state.paused) foot!.append(this.feedEmpty(state));
           else
-            foot.append(
+            foot!.append(
               make(
                 'p',
                 'rt-archive-empty text-14 text-neutral-content-weak',
@@ -4729,7 +4966,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             );
         }
         if (state.stalled)
-          foot.append(
+          foot!.append(
             make(
               'p',
               'rt-sra-note text-12 text-neutral-content-weak',
@@ -4737,7 +4974,7 @@ import { watchDocumentChildren } from '../core/document-observer';
             )
           );
         else if (!state.hasMore && items.length && shown.length === items.length)
-          foot.append(
+          foot!.append(
             make(
               'p',
               'rt-sra-note text-12 text-neutral-content-weak',
@@ -4746,7 +4983,7 @@ import { watchDocumentChildren } from '../core/document-observer';
           );
       }
       const line = this.statusLine(state);
-      if (line) foot.append(make('p', 'rt-sra-searched text-12 text-neutral-content-weak', line));
+      if (line) foot!.append(make('p', 'rt-sra-searched text-12 text-neutral-content-weak', line));
       if (idle && state.paused && state.hasMore) {
         const older = make(
           'button',
@@ -4756,7 +4993,7 @@ import { watchDocumentChildren } from '../core/document-observer';
         older.type = 'button';
         older.dataset.rtMore = 'true';
         older.addEventListener('click', () => this.loadMore());
-        foot.append(older);
+        foot!.append(older);
       }
       // The feed keeps paging on scroll; a button covers environments where scrolling cannot trigger it.
       else if (idle && more && !this.io) {
@@ -4764,17 +5001,17 @@ import { watchDocumentChildren } from '../core/document-observer';
         button.type = 'button';
         button.dataset.rtMore = 'true';
         button.addEventListener('click', () => this.loadMore());
-        foot.append(button);
+        foot!.append(button);
       }
       this.renderArchiveStats();
     }
     // Reconcile in place: cards that stay keep their identity and position (Reddit's components are not
     // disconnected and reconnected on every render), stale ones leave, and none is ever listed twice.
-    syncList(state, items) {
-      state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(this.listEl, state.cards);
+    syncList(state: ArchiveState, items: ArchiveItem[]) {
+      state.cardWindow ||= globalThis.RTArchiveView?.createScrollWindow?.(this.listEl!, state.cards);
       const shown = new Set();
       this.syncNodes(
-        this.listEl,
+        this.listEl!,
         items.map((item) => {
           const id = item.fullname;
           shown.add(id);
@@ -4793,12 +5030,12 @@ import { watchDocumentChildren } from '../core/document-observer';
           state.cards.delete(id);
         }
     }
-    syncNodes(list, nodes) {
+    syncNodes(list: HTMLElement, nodes: HTMLElement[]) {
       for (const [index, node] of nodes.entries()) {
         const at = list.children[index];
         if (at !== node) list.insertBefore(node, at || null);
       }
-      while (list.children.length > nodes.length) list.lastElementChild.remove();
+      while (list.children.length > nodes.length) list.lastElementChild!.remove();
     }
     syncAll() {
       if (!this.mounted) return;
@@ -4807,7 +5044,12 @@ import { watchDocumentChildren } from '../core/document-observer';
     }
   }
 
-  globalThis.RTSubredditArchive = Object.freeze({ SubredditArchive, unavailable, searchRoute, threadRoute });
+  (globalThis as ArchiveGlobal).RTSubredditArchive = Object.freeze({
+    SubredditArchive,
+    unavailable,
+    searchRoute,
+    threadRoute
+  });
   // Content script entry (top frame of a Reddit page only). Tests construct SubredditArchive themselves.
   if (window.top === window && globalThis.chrome?.runtime?.id)
     Object.defineProperty(globalThis, 'RTSubredditArchiveInstance', { value: new SubredditArchive() });
