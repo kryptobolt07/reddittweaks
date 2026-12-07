@@ -1,0 +1,7 @@
+{
+  "base": "29db016",
+  "original": "src/visual-search/visual-search.js",
+  "entry": "src/visual-search/visual-search.ts",
+  "files": ["src/visual-search/controller/*.ts"],
+  "aliases": ["env"]
+}
