@@ -1,7 +1,7 @@
 # Module Splits — Second Pass
 
 - **Status:** `in-progress`
-- **Progress:** `6 / 10` items complete
+- **Progress:** `8 / 10` items complete
 - **Branch:** `refactor/module-splits-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`
@@ -54,11 +54,12 @@ These files have clearly independent concerns sharing almost no private state.
   - *Verify:* `npm run check:split && node --test tests/rt-core.test.cjs`
   - *Outcome:* Split into `rt-core-state.ts` (shared `env`), `rt-settings.ts`, `rt-observer.ts` and `rt-routes.ts`; `rt-core.ts` keeps the guard, `adoptStyles` and the `RTCore` assembly. The plan's "zero shared state" did not hold (observer and routes share `routeSubscribers`, `lastHref`, `navBar`; settings calls `clearTraverseBar`; the traverse bar reads settings), so that state lives on `env`, leaving function-level import cycles with no load-time calls. Config `scripts/split-equivalence/rt-core.json`.
 
-- [ ] **S04** Split `src/media/embed-player.ts` (1,144 lines) by lifecycle concern.
+- [x] **S04** Split `src/media/embed-player.ts` (1,144 lines) by lifecycle concern.
   - *Suggested modules:* `src/media/embed-player-volume.ts` (volume, loop, mute icon, hold-for-2×), `src/media/embed-player-seek.ts` (frame capture, `resumeAt`, `seekAt`), `embed-player.ts` (message dispatch, `attach`, `detach`, `listen`).
   - *Agent note:* The file runs inside an iframe — `media()` and the shared `sound`/`owned` state touch everything. Read the actual coupling before committing to three files; two may be the right answer.
   - *Files:* `src/media/embed-player.ts`, `tests/embed-player.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/embed-player.test.cjs`
+  - *Outcome:* Left whole. The single IIFE holds about 35 mutable closure variables (`sound`, `owned`, `playback`, `seekHold`, `previewOn`, …) touched by 296 of 1,144 lines, and every lifecycle concern writes another's state, so a verbatim split would rewrite most functions onto a shared `env`. A state-object redesign is logged in `docs/TODO.md`.
 
 - [x] **S05** Split `src/chat/message-cache-client.ts` (1,009 lines) into transport and write-queue layers.
   - *Suggested modules:* `src/chat/message-cache-transport.ts` (`call`, `receiveRoom`, `context`, `workerResponsive`, `transportError`, `discard`), `src/chat/message-cache-queue.ts` (`enqueue`, `drain`, `flush`, `schedule`, `ensureReady`). Read and dimension helpers stay with transport.
@@ -90,10 +91,11 @@ Read each file carefully before splitting; the boundary may need adjustment.
   - *Verify:* `npm run check:split && node --test tests/content-mute.test.cjs`
   - *Outcome:* Split into five modules under `src/feeds/mute-model/`: `constants.ts`, `regex.ts` (safe-regex helpers shared by normalise and compile), `normalise.ts`, `compile.ts` and `match.ts`. The entry keeps text import/export helpers and `RTMuteModel`. Config `scripts/split-equivalence/mute-model.json`.
 
-- [ ] **S09** Split `src/posts/archive-view.ts` (990 lines) into media rendering and unavailability handling.
+- [x] **S09** Split `src/posts/archive-view.ts` (990 lines) into media rendering and unavailability handling.
   - *Suggested modules:* `src/posts/archive-view-media.ts` (image, gallery, HLS observer, lightbox), `src/posts/archive-view-unavailable.ts` (`watchUnavailable`, `hydrateBackdrop`). Shared types and the public API stay in `archive-view.ts`.
   - *Files:* `src/posts/archive-view.ts`, `tests/archive-view.test.cjs`, `docs/FEATURE-MAP.md`
   - *Verify:* `npm run check:split && node --test tests/archive-view.test.cjs`
+  - *Outcome:* Split into `src/posts/archive-view/`: `shared.ts` (URL and height helpers), `lightbox.ts` (`icon`, `openLightbox`), `unavailable.ts` (`watchUnavailable`, backdrop hydration) and `media.ts` (sources registry, gallery, HLS observer, `image`, `videoUnavailable`). `videoUnavailable` stays with media because it calls `image`; types and the public API stay in the entry. Config `scripts/split-equivalence/archive-view.json`.
 
 - [ ] **S10** Split `src/posts/profile-notice.ts` (652 lines) into blocked-profile and unavailable-notice flows.
   - *Suggested modules:* `src/posts/profile-notice-blocked.ts` (`updateBlockedHold`, `resolveBlockedNotice`, `holdAlert`, `resolveCommentAlert`), `src/posts/profile-notice-unavailable.ts` (`unavailableNotice`, `notFoundNotice`, `linkSuspendedCards`). DOM helpers and the main observer stay in `profile-notice.ts`.

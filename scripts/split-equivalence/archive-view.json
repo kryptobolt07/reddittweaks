@@ -1,0 +1,8 @@
+{
+  "base": "2f82c46",
+  "original": "src/posts/archive-view.ts",
+  "entry": "src/posts/archive-view.ts",
+  "files": [
+    "src/posts/archive-view/*.ts"
+  ]
+}
