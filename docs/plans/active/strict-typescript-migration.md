@@ -1,7 +1,7 @@
 # Strict TypeScript Source Migration
 
 - **Status:** `in-progress`
-- **Progress:** `7 / 13` items complete
+- **Progress:** `11 / 13` items complete
 - **Branch:** `codex/complete-typescript-migration`
 - **Last Updated:** `2026-12-07`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/FEATURE-MAP.md`
@@ -46,19 +46,19 @@ Update the checklist and progress count with each completed item. Archive this p
 - [x] **TS05c1** Move the chat data models out of `extension/`.
   - *Files:* `src/chat/data-client.ts`, `src/chat/history-store.ts`, `src/chat/directory-model.ts`, `src/chat/global-search-model.ts`, plus the shared directory/search globals in `types/`.
   - *Verify:* `check:types-only`, strict typecheck, directory/history/global-search suites.
-- [ ] **TS05c2** Move the chat UI, controllers and search core out of `extension/`.
+- [x] **TS05c2** Move the chat UI, controllers and search core out of `extension/`.
   - *Files:* `adapter.js`, `chat-filter-rail.js`, `chat-ownership.js`, `content.js`, `date-picker.js`, `directory-store.js`, `media-preview.js`, `message-accounts.js`, `message-cache-client.js`, `message-store.js`, `native-identities.js`, `page-bridge.js`, `room-header-actions.js`, `search-core.js`, `unified-search.js`.
   - *Verify:* `check:types-only`, strict typecheck, chat/search/date-picker/native-label suites.
-- [ ] **TS05c3** Move the accounts and popup inputs out of `extension/`.
+- [x] **TS05c3** Move the accounts and popup inputs out of `extension/`.
   - *Files:* `account-broker.js`, `popup-accounts.js`, `popup-mutes.js`, `popup.js`.
   - *Verify:* `check:types-only`, strict typecheck, popup/account/removal-popup suites.
 - [ ] **TS05d** Move feeds, posts, archives and removal inputs out of `extension/`.
   - *Files:* `archive-query.js`, `archive-view.js`, `comment-ergonomics-model.js`, `comment-ergonomics.js`, `community-icons.js`, `content-mute.js`, `feed-filters.js`, `feed-sheet.js`, `list-filters.js`, `markdown-lite.js`, `own-removal.js`, `post-broker.js`, `post-menu-dom.js`, `profile-search.js`, `public-browser.js`, `raffle-model.js`, `raffler-broker.js`, `redaction-model.js`, `redaction-ui.js`, `removal-broker.js`, `removal-model.js`, `removal-store.js`, `smooth-scroll.js`, `text-select.js`, `unread-comments.js`. `profile-search.js` is a one-line no-op: delete it once no manifest or entry loads it.
   - *Verify:* `check:types-only`, strict typecheck, feed/archive/removal/raffle suites.
-- [ ] **TS05e** Move the worker, store, media and search remainder out of `extension/`.
+- [x] **TS05e** Move the worker, store, media and search remainder out of `extension/`.
   - *Files:* `cache-broker.js`, `download-model.js`, `mute-broker.js`, `mute-menu.js`, `mute-model.js`, `recent-posts.js`, `thread-visits-broker.js`, `thread-visits-model.js`, `thread-visits-store.js`, `viewed-broker.js`, `viewed-store.js`, `visual-search-broker.js`, `visual-search-model.js`, `rt-core.js`, `embed-player.js`.
   - *Verify:* `check:types-only`, strict typecheck, worker/store/media/search suites.
-- [ ] **TS05f** Bring the remaining loose TypeScript into the strict project.
+- [x] **TS05f** Bring the remaining loose TypeScript into the strict project.
   - *Files:* `src/core/`, `src/entries/`, `src/feeds/feed-card-facts.ts`, `src/feeds/feed-routes.ts`, `src/feeds/feed-url-filters.ts`, `src/feeds/mobile-home-header.ts`, `src/media/embed-*.ts`, `src/posts/discovery-route.ts`, `src/posts/native-removal.ts`, `src/posts/page-tool*.ts`, `src/posts/page-tools.ts`, `src/posts/redaction-writes.ts`, `src/posts/search-cursor.ts`, `src/posts/stream-manifest.ts`, `src/visual-search/frame-capture.ts`, `src/visual-search/image-preparation.ts`, `src/visual-search/masonry-grid.ts`, `src/visual-search/native-media.ts`, `src/visual-search/post-stills.ts`, `src/worker/`.
   - *Verify:* strict typecheck with an empty `LOOSE_TS_SOURCES`, full unit suite.
 

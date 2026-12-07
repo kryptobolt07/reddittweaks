@@ -1,0 +1,8 @@
+{
+  "base": "402837d",
+  "original": "src/feeds/feed-filters.ts",
+  "entry": "src/feeds/feed-filters.ts",
+  "files": [
+    "src/feeds/feed-filters/*.ts"
+  ]
+}
