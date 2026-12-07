@@ -801,8 +801,15 @@ declare var RTUnapprovedFilter:
       onChange(fn: (state: RTUnapprovedState) => void): () => void;
     }
   | undefined;
-declare var RTLiveSubredditFilters: object | undefined;
-declare var RTLiveSubredditFiltersDebug: object | undefined;
+declare var RTLiveSubredditFilters:
+  | Readonly<{
+      Controller: typeof import('../src/feeds/live-filters/controller').Controller;
+      route: typeof import('../src/feeds/feed-routes').route;
+      searchUrl: typeof import('../src/feeds/feed-url-filters').searchUrl;
+      withFlair: typeof import('../src/feeds/feed-url-filters').withFlair;
+    }>
+  | undefined;
+declare var RTLiveSubredditFiltersDebug: InstanceType<typeof import('../src/feeds/live-filters/controller').Controller> | undefined;
 
 // Page-side bridge to the directory worker (src/chat/data-client.ts). The task is generic so callers can
 // describe the reply they await without redeclaring the global.

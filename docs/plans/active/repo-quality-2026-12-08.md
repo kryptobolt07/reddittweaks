@@ -1,7 +1,7 @@
 # Repo Quality — Code Health Second Pass
 
-- **Status:** `draft`
-- **Progress:** `0 / 6` items complete
+- **Status:** `in-progress`
+- **Progress:** `1 / 6` items complete
 - **Branch:** `chore/repo-quality-2`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/module-structure.md`, `docs/guides/development.md`
@@ -66,11 +66,12 @@ Address the structural and tooling weaknesses a senior outside contributor would
 
 ## Phase 3 — Structural documentation
 
-- [ ] **Q05** Document and type-annotate the `globalThis` namespace contract.
+- [x] **Q05** Document and type-annotate the `globalThis` namespace contract.
   - *Context:* The extension uses ~30 `globalThis.*` slots (`RTCore`, `RTPostModel`, `RTRemovalStore`, etc.) as a service locator. This is load-order-required by the content-script injection model and cannot be removed, but it is currently undocumented — a new contributor has no map of which slots exist, what they expose, or in what order they become available.
   - *Suggested approach:* Audit all `globalThis.RT*` and `globalThis.RCS*` assignments across `src/`. Add a section to `docs/guides/module-structure.md` listing each slot, the file that writes it, and the files that read it. Verify that every slot is already covered by `types/extension.d.ts` or `types/discovery-globals.d.ts`; add missing declarations. This is documentation and types only — no runtime changes.
   - *Files:* `docs/guides/module-structure.md`, `types/extension.d.ts`, `types/discovery-globals.d.ts`
   - *Verify:* `npm run typecheck` still passes; new section is present in the guide.
+  - *Outcome:* Added a "Global namespace contract" section to `docs/guides/module-structure.md`: writer/reader/type/world rules, manifest and entry load order, and a table of the ~100 `RT*`/`RCS*` slots grouped by context (worker, isolated-boot, posts-boot, posts-idle, chat-idle, MAIN-world entries, on-demand tools, popup). Every slot was already declared, in `types/*.d.ts` or colocated with its writer via `declare global`; `RTLiveSubredditFilters`/`RTLiveSubredditFiltersDebug` got real shapes in place of `object`. Remaining opaque slots are logged in `docs/TODO.md`.
 
 - [ ] **Q06** Separate CSS style blobs from TypeScript source in the line-count and complexity picture.
   - *Context:* Four files (`subreddit-archive-styles.ts` 1,785 lines, `visual-search-styles.ts` 1,583 lines, `content-mute-styles.ts` 1,301 lines, `unified-search-styles.ts` 503 lines) are almost entirely raw CSS inside template literals. They inflate TypeScript metrics and confuse agents scanning for logic to modify.
