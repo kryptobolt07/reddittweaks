@@ -83,6 +83,7 @@
     "src/posts/raffle-ui/*.ts",
     "src/posts/raffle-ui-types.ts",
     "src/accounts/account-switcher.ts",
+    "src/accounts/account-switcher/*.ts",
     "src/chat/chat-startup.ts",
     "src/feeds/android-app-prompt.ts",
     "src/media/download-ui.ts",

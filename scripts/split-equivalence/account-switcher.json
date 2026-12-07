@@ -1,0 +1,8 @@
+{
+  "base": "8ebb661",
+  "original": "src/accounts/account-switcher.ts",
+  "entry": "src/accounts/account-switcher.ts",
+  "files": [
+    "src/accounts/account-switcher/*.ts"
+  ]
+}
