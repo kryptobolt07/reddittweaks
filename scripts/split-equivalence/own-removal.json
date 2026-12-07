@@ -1,0 +1,11 @@
+{
+  "base": "e01b210",
+  "original": "src/posts/own-removal.ts",
+  "entry": "src/posts/own-removal.ts",
+  "files": [
+    "src/posts/own-removal/*.ts"
+  ],
+  "aliases": [
+    "env"
+  ]
+}
