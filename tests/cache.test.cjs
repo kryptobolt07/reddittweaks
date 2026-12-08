@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
-const { installClock } = require('./helpers/clock.cjs');
+const { createClocks } = require('./helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 function storage() {
@@ -80,7 +80,7 @@ function broker() {
   return { local, session, send, start, sender };
 }
 const owner = '@t2_me:reddit.com';
-const liveClocks = new Set();
+const clocks = createClocks();
 function environment(cache, tab = 1, { content = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/chat/',
@@ -89,13 +89,7 @@ function environment(cache, tab = 1, { content = false } = {}) {
   });
   const W = dom.window;
   // Extension timers run on a virtual clock; tick() advances every open window's clock, and closing a window ends its clock.
-  const clock = installClock(null, W);
-  liveClocks.add(clock);
-  const close = W.close.bind(W);
-  W.close = () => {
-    if (liveClocks.delete(clock)) clock.uninstall();
-    close();
-  };
+  clocks.install(W);
   W.chrome = { runtime: { sendMessage: (message) => cache.send(message, cache.sender(tab)) } };
   W.matchMedia = () => ({ matches: true });
   W.HTMLElement.prototype.scrollIntoView = function () {};
@@ -122,19 +116,9 @@ function environment(cache, tab = 1, { content = false } = {}) {
   }
   return { dom, W, api, client, listeners };
 }
-const tick = async (ms) => {
-  for (const clock of [...liveClocks]) await clock.tickAsync(ms || 250);
-};
+const tick = (ms) => clocks.tick(ms || 250);
 // Resolves once the promise settles, advancing the windows' virtual clocks in steps (the crawl pauses between pages).
-const until = async (promise) => {
-  let settled = false;
-  const watch = () => {
-    settled = true;
-  };
-  promise.then(watch, watch);
-  for (let step = 0; step < 400 && !settled; step++) await tick(250);
-  return promise;
-};
+const until = (promise) => clocks.until(promise, { step: 250, limit: 400 });
 // Broker-only tests have no window clock: this race really waits on the wall clock.
 const realTick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test('broker serializes simultaneous directory fetches, persists the lease across restart, and isolates accounts', async (t) => {

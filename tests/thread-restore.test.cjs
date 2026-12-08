@@ -3,7 +3,7 @@ const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-const { installClock } = require('./helpers/clock.cjs');
+const { createClocks } = require('./helpers/clock.cjs');
 // Mirrors live Reddit thread markup (2026-10): deleted/removed comments keep a
 // plain <p> notice under details; normal comments use *-post-rtjson-content.
 const thread = `<main><shreddit-comment-tree>
@@ -24,23 +24,11 @@ const archived = (id, body, extra = {}) => ({
   ...extra
 });
 // Every window of the file has its own virtual clock; a test may build several, so time moves on all of them.
-const clocks = [];
-beforeEach(() => {
-  clocks.length = 0;
-});
-const track = (W) => {
-  const entry = { open: true, clock: installClock(null, W) }, // virtual time; the window is discarded with the test
-    close = W.close.bind(W);
-  W.close = () => {
-    entry.open = false;
-    close();
-  };
-  clocks.push(entry);
-};
-const advance = async (ms) => {
-  // A closed window can no longer yield turns, so its clock is left out.
-  for (const { open, clock } of clocks) if (open) await clock.tickAsync(ms);
-};
+const clocks = createClocks();
+beforeEach(() => clocks.reset()); // the previous test's windows are discarded, not uninstalled
+const track = (W) => clocks.install(W); // virtual time; closing a window drops its clock
+// A closed window can no longer yield turns, so its clock is left out.
+const advance = (ms) => clocks.tick(ms);
 function setup({
   url = 'https://www.reddit.com/r/example/comments/abc12/title/',
   settings = { postDiscovery: true, archiveDiscovery: true, restoreDeletedContent: true },

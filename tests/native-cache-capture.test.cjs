@@ -4,24 +4,13 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
-const { installClock } = require('./helpers/clock.cjs');
+const { createClocks } = require('./helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const liveClocks = new Set();
+const clocks = createClocks(null, { turns: 3 });
 // Resolves once the promise settles, moving the virtual clocks in steps while the page code waits on its own timers.
-const until = async (promise) => {
-  let settled = false;
-  const watch = () => {
-    settled = true;
-  };
-  promise.then(watch, watch);
-  for (let step = 0; step < 400 && !settled; step++) await wait(50);
-  return promise;
-};
+const until = (promise) => clocks.until(promise, { step: 50, limit: 400 });
 // Page timers are virtual; the real turns afterwards let fake-indexeddb (which uses Node's setImmediate) finish.
-const wait = async (ms) => {
-  for (const clock of [...liveClocks]) await clock.tickAsync(ms);
-  for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
-};
+const wait = (ms) => clocks.tick(ms);
 const message = (id, room_id = 'unsearched', extra = {}) => ({
   event_id: id,
   room_id,
@@ -50,13 +39,7 @@ function setup(configure = () => {}) {
       runScripts: 'outside-only'
     }),
     W = dom.window;
-  const clock = installClock(null, W);
-  liveClocks.add(clock);
-  const close = W.close.bind(W);
-  W.close = () => {
-    if (liveClocks.delete(clock)) clock.uninstall();
-    close();
-  };
+  clocks.install(W);
   for (const file of ['demo/fixture.js', 'extension/history-store.js', 'extension/native-identities.js'])
     W.eval(source(file));
   const api = W.ChatFixture.build(W.document.body),

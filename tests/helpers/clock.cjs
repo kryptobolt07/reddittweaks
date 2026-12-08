@@ -45,4 +45,61 @@ function clockFor(target) {
   return (target && clocks.get(target)) || null;
 }
 
-module.exports = { installClock, clockFor };
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+// A set of live per-window clocks for suites that open several windows (or one per test).
+// tick() moves every OPEN window's clock (a closed jsdom window cannot tick, so closing drops and uninstalls
+// its clock), then takes `turns` real setImmediate turns for work that is not on the virtual clock
+// (fake-indexeddb, postMessage). until() pumps tick() until a page promise settles.
+// With a `t`, everything is uninstalled in t.after; without one (module level, beforeEach/afterEach) call
+// dispose() to uninstall or reset() to just forget the windows of a finished test.
+function createClocks(t, { turns = 0 } = {}) {
+  const live = new Map();
+  const drop = (win) => {
+    const clock = live.get(win);
+    if (!clock) return;
+    live.delete(win);
+    clock.uninstall();
+  };
+  const api = {
+    get all() {
+      return [...live.values()];
+    },
+    install(win, opts) {
+      const clock = installClock(null, win, opts);
+      live.set(win, clock);
+      const close = win.close.bind(win);
+      win.close = () => {
+        drop(win);
+        close();
+      };
+      return clock;
+    },
+    async tick(ms) {
+      for (const clock of [...live.values()]) await clock.tickAsync(ms);
+      for (let i = 0; i < turns; i++) await turn();
+    },
+    async until(promise, { step = 250, limit = 400 } = {}) {
+      let settled = false;
+      const watch = () => {
+        settled = true;
+      };
+      promise.then(watch, watch);
+      for (let i = 0; !settled; i++) {
+        if (i >= limit) throw new Error('Timed out driving page promise on virtual time');
+        await api.tick(step);
+      }
+      return promise;
+    },
+    reset() {
+      live.clear();
+    },
+    dispose() {
+      for (const win of [...live.keys()]) drop(win);
+    }
+  };
+  if (t && typeof t.after === 'function') t.after(api.dispose);
+  return api;
+}
+
+module.exports = { installClock, clockFor, createClocks };

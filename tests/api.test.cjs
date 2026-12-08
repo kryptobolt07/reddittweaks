@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
-const { installClock } = require('./helpers/clock.cjs');
+const { createClocks } = require('./helpers/clock.cjs');
 const code = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const liveClocks = new Set();
+const clocks = createClocks();
 function setup({ content = false, compact = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://www.reddit.com/chat/',
@@ -14,13 +14,7 @@ function setup({ content = false, compact = false } = {}) {
   });
   const W = dom.window;
   // Extension timers run on a virtual clock that tick()/advance() move; closing the window ends it.
-  const clock = installClock(null, W);
-  liveClocks.add(clock);
-  const close = W.close.bind(W);
-  W.close = () => {
-    if (liveClocks.delete(clock)) clock.uninstall();
-    close();
-  };
+  clocks.install(W);
   W.matchMedia = () => ({ matches: true });
   W.HTMLElement.prototype.scrollIntoView = function () {
     this.dataset.scrolled = 'true';
@@ -69,20 +63,10 @@ function setup({ content = false, compact = false } = {}) {
     }
   };
 }
-const advance = async (ms) => {
-  for (const clock of [...liveClocks]) await clock.tickAsync(ms);
-};
+const advance = (ms) => clocks.tick(ms);
 const tick = () => advance(250);
 // Resolves once the promise settles, moving the virtual clocks in steps while the page code waits on its own timers.
-const until = async (promise) => {
-  let settled = false;
-  const watch = () => {
-    settled = true;
-  };
-  promise.then(watch, watch);
-  for (let step = 0; step < 400 && !settled; step++) await advance(250);
-  return promise;
-};
+const until = (promise) => clocks.until(promise, { step: 250, limit: 400 });
 test('initial bulk discovery includes timeline dates without retaining message bodies or creating membership dates', async (t) => {
   const env = setup();
   t.after(() => env.dom.window.close());

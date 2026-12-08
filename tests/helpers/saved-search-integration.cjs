@@ -3,30 +3,13 @@ const fs = require('node:fs'),
 const { JSDOM } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const source = (file) => fs.readFileSync(file, 'utf8');
-const { installClock } = require('./clock.cjs');
-const clocks = new Set();
+const { createClocks } = require('./clock.cjs');
+const clocks = createClocks(null, { turns: 1 });
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 // Virtual time for every page window; IndexedDB and worker work stay on real turns.
-const wait = async (ms) => {
-  for (const clock of clocks) await clock.tickAsync(ms);
-  await turn();
-};
+const wait = (ms) => clocks.tick(ms);
 // Await a page promise while advancing virtual time so extension timers (chunk yields, debounces) fire.
-async function drive(promise) {
-  let done = false,
-    value,
-    error;
-  promise.then(
-    (v) => ((done = true), (value = v)),
-    (e) => ((done = true), (error = e))
-  );
-  for (let i = 0; !done; i++) {
-    if (i > 100000) throw Error('Timed out driving page promise');
-    await wait(10);
-  }
-  if (error) throw error;
-  return value;
-}
+const drive = (promise) => clocks.until(promise, { step: 10, limit: 100001 });
 // RCSMessages with every returned promise driven on virtual time.
 const msgs = (W) =>
   new Proxy(
@@ -117,11 +100,8 @@ function page(
   });
   t.after(() => dom.window.close());
   const W = dom.window;
-  const clock = installClock(t, W);
-  clocks.add(clock);
-  t.after(() => clocks.delete(clock));
-  const close = W.close.bind(W);
-  W.close = () => (clocks.delete(clock), close()); // a closed window's clock cannot tick
+  clocks.install(W); // closing the window drops its clock: a closed window's clock cannot tick
+  t.after(clocks.dispose);
   W.TextEncoder = TextEncoder;
   W.matchMedia = () => ({ matches: true });
   W.chrome = {

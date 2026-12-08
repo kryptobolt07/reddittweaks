@@ -320,3 +320,48 @@ test('installClock and createPage({ clock }) run window timers, Date, performanc
   await vmClock.tickAsync(1000);
   assert.equal(sandbox.hit, 1005);
 });
+
+test('createClocks ticks every open window, drops a closed window and uninstalls in t.after', async (t) => {
+  const { JSDOM } = require('jsdom');
+  const hits = [];
+  await t.test('tracked windows', async (sub) => {
+    const clocks = helpers.createClocks(sub, { turns: 1 });
+    const a = new JSDOM('<!doctype html>', { runScripts: 'outside-only' }).window;
+    const b = new JSDOM('<!doctype html>', { runScripts: 'outside-only' }).window;
+    sub.after(() => b.close());
+    clocks.install(a);
+    clocks.install(b);
+    assert.equal(clocks.all.length, 2);
+    a.setTimeout(() => hits.push('a'), 100);
+    b.setTimeout(() => hits.push('b'), 100);
+    await clocks.tick(99);
+    assert.deepEqual(hits, []);
+    await clocks.tick(1);
+    assert.deepEqual(hits.sort(), ['a', 'b']);
+
+    // A closed window leaves the set (ticking its clock would hang) and its clock is uninstalled.
+    a.close();
+    assert.equal(clocks.all.length, 1);
+    await clocks.tick(10);
+
+    // until() pumps virtual time until a page promise settles, and rejects when it never does.
+    const done = new Promise((resolve) => b.setTimeout(() => resolve('late'), 1000));
+    assert.equal(await clocks.until(done, { step: 100 }), 'late');
+    const never = new Promise(() => {});
+    await assert.rejects(clocks.until(never, { step: 10, limit: 3 }), /Timed out/);
+
+    // reset() forgets windows without uninstalling.
+    clocks.reset();
+    assert.equal(clocks.all.length, 0);
+  });
+
+  const outer = helpers.createClocks();
+  const win = new JSDOM('<!doctype html>', { runScripts: 'outside-only' }).window;
+  const original = win.setTimeout;
+  outer.install(win);
+  assert.notEqual(win.setTimeout, original, 'install fakes the window timers');
+  outer.dispose();
+  assert.equal(win.setTimeout, original, 'dispose uninstalls without a t');
+  assert.equal(outer.all.length, 0);
+  win.close();
+});
