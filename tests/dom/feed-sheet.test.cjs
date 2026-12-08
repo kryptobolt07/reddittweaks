@@ -1,5 +1,5 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
-const { compactCss } = require('../helpers/css.cjs');
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 // Phone Feed options sheet (docs/feed-options-sheet-spec.md): generic sheet behaviour.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -139,42 +139,41 @@ test('a lent node (the community picker) goes back home when its page closes', a
   W.RTFeedSheet.close();
   assert.equal(picker.parentElement, home);
 });
-test('the sheet resets page margins so it sits flush on the bottom edge (Reddit gives section a 16px bottom margin)', () => {
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(css, /\.rt-fsheet\{position:relative;box-sizing:border-box;width:100%;margin:0;/);
-  assert.match(
+test('the sheet resets page margins so it sits flush on the bottom edge (Reddit gives section a 16px bottom margin)', (t) => {
+  const css = fs.readFileSync('extension/post-discovery.css', 'utf8');
+  const page = stylePage(
+    t,
     css,
-    /\.rt-fsheet\{[^}]*max-height:min\(65dvh,480px\)/,
-    'sheet stays comfortably proportioned on phones'
+    '<dialog class="rt-fsheet-root" open><div class="rt-fsheet"><div class="rt-fsheet-row"></div><div class="rt-fsheet-panel" data-rt-fill></div><div class="rt-fsheet-avatar"><img></div></div></dialog><div class="rt-inline-menu rt-inline-sheet"></div><div class="rt-account-row"><a><span>i</span></a></div>'
   );
-  assert.match(
-    css,
-    /dialog\.rt-fsheet-root \.rt-fsheet\{[^}]*max-height:min\(65dvh,480px\)/,
-    'modal dialog sheet uses the same cap'
-  );
-  assert.match(
-    css,
-    /\.rt-inline-menu\.rt-inline-sheet\{[^}]*max-height:min\(65dvh,480px\)/,
+  const sheet = page.style('.rt-fsheet');
+  assert.equal(sheet.position, 'relative');
+  assert.equal(sheet.boxSizing, 'border-box');
+  assert.equal(sheet.width, '100%');
+  assert.equal(sheet.margin, '0px');
+  assert.equal(sheet.maxHeight, 'min(65dvh, 480px)', 'sheet stays comfortably proportioned on phones');
+  assert.equal(
+    page.style('.rt-inline-menu.rt-inline-sheet').maxHeight,
+    'min(65dvh, 480px)',
     'inline mobile sheets use the same cap'
   );
-  assert.match(
-    css,
-    /\.rt-fsheet-row\{[^}]*min-height:44px/,
+  assert.equal(
+    page.style('.rt-fsheet-row').minHeight,
+    '44px',
     'rows stay compact while preserving 44px touch targets'
   );
-  assert.match(
-    css,
-    /\.rt-fsheet-panel\[data-rt-fill\]/,
-    'custom panels can fill and scroll cleanly inside the sheet'
-  );
-  assert.match(
-    css,
-    /\.rt-fsheet-avatar img\{[^}]*margin:0/,
+  const panel = page.style('.rt-fsheet-panel');
+  assert.equal(panel.flex, '1 1 auto', 'custom panels can fill and scroll cleanly inside the sheet');
+  assert.equal(panel.minHeight, '0');
+  assert.equal(panel.overflow, 'hidden');
+  assert.equal(
+    page.style('.rt-fsheet-avatar img').margin,
+    '0px',
     'Reddit’s img margin must not lift the avatar out of its circle'
   );
-  assert.match(
-    css,
-    /\.rt-account-row>a \*\{pointer-events:none\}/,
+  assert.equal(
+    page.style('.rt-account-row>a span').pointerEvents,
+    'none',
     'the icon and chevron cannot swallow the row tap'
   );
 });

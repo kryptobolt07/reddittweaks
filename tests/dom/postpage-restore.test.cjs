@@ -1,5 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -220,11 +221,13 @@ test('a nested pending reply under an already settled parent hides Reddit’s no
   assert.equal(W.getComputedStyle(notice).visibility, 'hidden');
   notice.removeAttribute('data-rt-hold');
   assert.notEqual(W.getComputedStyle(notice).visibility, 'hidden', 'settled notice shows');
-  assert.match(
-    compactCss(css),
-    /\[data-rt-notice\]\[data-rt-hold\]\{[^}]*animation:rt-hold-show 0s 6s forwards/,
+  notice.setAttribute('data-rt-hold', '');
+  assert.equal(
+    W.getComputedStyle(notice).animation,
+    'rt-hold-show 0s 6s forwards',
     'held notices release themselves after 6 s'
   );
+  // structural: @keyframes and absence-of-selector checks are not observable in jsdom
   assert.match(css, /@keyframes rt-pending-title/);
   assert.equal(
     /:not\(shreddit-comment\[data-rt-settled\] \*\)/.test(css),
@@ -989,16 +992,21 @@ test('filtered feed cards show author skeletons only while their batch is asked'
   assert.equal(e.doc.querySelector('#t3_abc12 [data-rt-archived-author]').textContent, 'BeforeDeletion');
   assert.equal(e.doc.querySelector('#t3_second .author').textContent, '[deleted]');
 });
-test('the author skeleton CSS keeps the label box and reveals the text by itself after 6 s', () => {
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(css, /\[data-rt-author-pending\]\{position:relative;animation:rt-hold-text 6s forwards/);
+test('the author skeleton CSS keeps the label box and reveals the text by itself after 6 s', (t) => {
+  const raw = fs.readFileSync('extension/post-discovery.css', 'utf8');
+  const css = compactCss(raw);
+  const page = stylePage(t, raw, '<span data-rt-author-pending>x</span>');
+  const pending = page.style('[data-rt-author-pending]');
+  assert.equal(pending.position, 'relative');
+  assert.equal(pending.animation, 'rt-hold-text 6s forwards');
+  // structural: ::after pseudo-element styling is not computed by jsdom
   assert.match(
     css,
     /\[data-rt-author-pending\]::after\{content:"";position:absolute;inset-inline:0;inset-block-start:calc\(50% - 6px\);height:12px;border-radius:999px;[^}]*rt-hold-gone 0s 6s forwards\}/
   );
-  assert.match(
-    css,
-    /,\[data-rt-author-pending\]\{--rt-skeleton-base:/,
+  assert.notEqual(
+    pending.getPropertyValue('--rt-skeleton-base').trim(),
+    '',
     'the pill colour also exists on feeds without the restore root flag'
   );
 });
