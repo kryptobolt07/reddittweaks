@@ -2,9 +2,9 @@
 
 > Living spec — edit in place when behavior changes; do not append dated diaries.
 
-- **Updated:** 2026-12-07
+- **Updated:** 2026-12-08
 - **Files:** `src/visual-search/visual-search-boot.ts`, `src/visual-search/visual-search.ts`, `src/visual-search/controller/`, `src/visual-search/masonry-grid.ts`, `src/visual-search/frame-capture.ts`, `extension/visual-search-model.js`, `extension/visual-search-broker.js`, `src/visual-search/visual-search-styles.ts`, `extension/visual-player.html`, `src/visual-search/visual-player.ts`, `src/visual-search/reverse-search.ts`, `src/visual-search/reverse-sites.ts`, `src/visual-search/search-icons.ts`, `extension/community-icons.js`
-- **Tests:** `tests/visual-search-model.test.cjs`, `tests/visual-search-broker.test.cjs`, `tests/visual-search-ui.test.cjs`, `tests/reverse-search.test.cjs`, `tests/community-icons.test.cjs`
+- **Tests:** `tests/unit/visual-search-model.test.cjs`, `tests/unit/visual-search-broker.test.cjs`, `tests/dom/visual-search-ui.test.cjs`, `tests/dom/reverse-search.test.cjs`, `tests/dom/community-icons.test.cjs`
 - **History Archive:** `docs/archive/visual-search-history.md`
 
 Integrates credential-free visual media search and reverse similarity (`infini.wtf`) into Reddit Search, the header search box, native Media search tiles, and media posts, plus optional Reverse Image Search across 12 external engines.

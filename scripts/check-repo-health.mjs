@@ -11,7 +11,8 @@
  *  4. active-plan-progress — docs/plans/active/*.md Progress: X / Y matches actual [x]/[ ] checkboxes
  *  5. legacy-endpoints    — guards extension and TypeScript sources against new legacy Reddit .json/.rss/oauth/old/api calls
  *  6. typescript-sources  — new src/ code is TypeScript in the strict project (shrinking allowlists for older files)
- *  7. module-growth       — advisory only: the modules this branch grew most, as a prompt to keep each one cohesive
+ *  7. test-layout         — every tests/ suite sits in unit/, dom/ or tooling/; unit suites never reach jsdom or child_process
+ *  8. module-growth       — advisory only: the modules this branch grew most, as a prompt to keep each one cohesive
  *
  * CLI:
  *   node scripts/check-repo-health.mjs [--strict]
@@ -784,6 +785,81 @@ export function checkTypeScriptSources(
   };
 }
 
+const TEST_LAYERS = Object.freeze(['unit', 'dom', 'tooling']);
+
+function testFilesIn(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(name => /\.test\.cjs$/.test(name)).sort();
+}
+
+/** Resolve a relative require() target to a file, like Node does for the .cjs helpers. */
+function resolveRequire(fromFile, request) {
+  const base = path.resolve(path.dirname(fromFile), request);
+  for (const candidate of [base, base + '.cjs', base + '.js', path.join(base, 'index.cjs'), path.join(base, 'index.js')]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Walk the static require() graph of a test file and report the first path to a forbidden module, e.g.
+ * `helpers/dom.cjs -> jsdom`. Lazy requires inside functions count: the graph is static.
+ */
+function forbiddenRequirePath(entry, forbidden) {
+  const seen = new Set();
+  const visit = (file, trail) => {
+    if (seen.has(file)) return null;
+    seen.add(file);
+    let source;
+    try {
+      source = stripJsComments(readText(file));
+    } catch {
+      return null;
+    }
+    for (const match of source.matchAll(/\brequire\(\s*(['"])([^'"]+)\1\s*\)|\bfrom\s+(['"])([^'"]+)\3|\bimport\(\s*(['"])([^'"]+)\5\s*\)/g)) {
+      const request = match[2] || match[4] || match[6];
+      if (forbidden.includes(request.replace(/^node:/, ''))) return [...trail, request];
+      if (request.startsWith('.')) {
+        const target = resolveRequire(file, request);
+        const found = target && visit(target, [...trail, path.relative(path.dirname(entry), target)]);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return visit(entry, []);
+}
+
+/**
+ * tests/ has three layers (docs/guides/development.md): unit (no jsdom, no subprocess), dom (jsdom) and tooling
+ * (spawns build/package/type-check scripts). Every suite sits in one of them, and a unit suite's require graph never
+ * reaches jsdom or child_process, so `npm run test:unit` stays fast and DOM-free.
+ */
+export function checkTestLayout(rootDir = DEFAULT_ROOT) {
+  const errors = [];
+  const testsDir = path.join(rootDir, 'tests');
+  for (const name of testFilesIn(testsDir)) {
+    errors.push(`tests/${name}: move it into tests/unit/, tests/dom/ or tests/tooling/`);
+  }
+  let unitCount = 0;
+  for (const name of testFilesIn(path.join(testsDir, 'unit'))) {
+    unitCount++;
+    const trail = forbiddenRequirePath(path.join(testsDir, 'unit', name), ['jsdom', 'child_process']);
+    if (trail) {
+      errors.push(`tests/unit/${name}: require graph reaches ${trail.at(-1).replace(/^node:/, '')} (${trail.join(' -> ')}); move it to tests/dom/ or tests/tooling/`);
+    }
+  }
+  const total = TEST_LAYERS.reduce((sum, layer) => sum + testFilesIn(path.join(testsDir, layer)).length, 0);
+  return {
+    name: 'test-layout',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `${total} test file(s) sit in tests/{${TEST_LAYERS.join(',')}}; ${unitCount} unit file(s) never reach jsdom or child_process`
+      : `${errors.length} test layout violation(s)`,
+  };
+}
+
 /**
  * Advisory only: which modules this branch grew most compared with main, counting top-level declarations
  * added. It never fails; it is a prompt to check that each grown module still has one concern
@@ -832,6 +908,7 @@ export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
     checkActivePlanProgress(rootDir, options),
     checkLegacyEndpoints(rootDir, options),
     checkTypeScriptSources(rootDir),
+    checkTestLayout(rootDir),
     checkModuleGrowth(rootDir),
   ];
   return {

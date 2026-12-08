@@ -4,7 +4,7 @@
 
 - **Updated:** 2026-12-08
 - **Files:** `extension/popup.html`, `extension/popup.js`, `extension/popup.css`, `extension/popup-accounts.js`, `extension/popup-mutes.js`, `src/media/access-broker.ts`, `src/posts/post-model.ts`, `extension/text-select.js`, `src/posts/post-discovery.ts`, `src/posts/thread-restore.ts`
-- **Tests:** `tests/tweaks-popup*.test.cjs`, `tests/access-broker.test.cjs`, `tests/post-model.test.cjs`, `tests/discovery-engine.test.cjs`, `tests/thread-restore.test.cjs`, `tests/post-discovery*.test.cjs`, `tests/video-control*.test.cjs`, `tests/embed-player.test.cjs`, `tests/text-select.test.cjs`
+- **Tests:** `tests/dom/tweaks-popup*.test.cjs`, `tests/unit/access-broker.test.cjs`, `tests/dom/post-model.test.cjs`, `tests/dom/discovery-engine.test.cjs`, `tests/dom/thread-restore.test.cjs`, `tests/dom/post-discovery*.test.cjs`, `tests/dom/video-control*.test.cjs`, `tests/dom/embed-player.test.cjs`, `tests/dom/text-select.test.cjs`
 - **History Archive:** `docs/archive/popup-settings-history.md`
 
 Defines popup layout, first-paint startup, settings organization and search, Chrome/Firefox permission flows, capability-gated signed-out reading, unified surface pickers, per-account Data management, and feed card text selection.

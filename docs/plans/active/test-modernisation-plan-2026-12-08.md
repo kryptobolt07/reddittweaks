@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `8 / 12` items complete
+- **Progress:** `9 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -42,18 +42,18 @@ Cut the unit suite's ~105 s wall time and its timing flakes under load, and give
 ## Phase 1 — Foundation
 
 - [x] **M01** Virtual time helper and jsdom-free helper path: `installClock(t, target)` on `@sinonjs/fake-timers` for jsdom windows and vm sandboxes, `createPage(t, { clock })`, clock-aware `flushAnimationFrames`, `helpers/ext.cjs` and a lazy jsdom require.
-  - *Files:* `package.json`, `tests/helpers/clock.cjs`, `tests/helpers/ext.cjs`, `tests/helpers/dom.cjs`, `tests/helpers/flush.cjs`, `tests/helpers/worker-env.cjs`, `tests/helpers/index.cjs`, `tests/tooling-helpers.test.cjs`
-  - *Verify:* `node --test tests/tooling-helpers.test.cjs`; requiring `tests/helpers/index.cjs` loads no jsdom.
+  - *Files:* `package.json`, `tests/helpers/clock.cjs`, `tests/helpers/ext.cjs`, `tests/helpers/dom.cjs`, `tests/helpers/flush.cjs`, `tests/helpers/worker-env.cjs`, `tests/helpers/index.cjs`, `tests/tooling/tooling-helpers.test.cjs`
+  - *Verify:* `node --test tests/tooling/tooling-helpers.test.cjs`; requiring `tests/helpers/index.cjs` loads no jsdom.
 
 ## Phase 2 — Long Poles (virtual time + verbatim file splits)
 
 Each item keeps every test name and assertion, moves tests verbatim when splitting, and targets ≤ 5 s per resulting file.
 
 - [x] **M02** `video-control`: split by concern and move hover/settle/preview waits to virtual time.
-  - *Files:* `tests/video-control*.test.cjs`
+  - *Files:* `tests/dom/video-control*.test.cjs`
   - *Verify:* same test count; each file ≤ 5 s standalone.
 - [x] **M03** Subreddit archive: `subreddit-archive-paging`, `subreddit-archive`.
-  - *Files:* `tests/subreddit-archive*.test.cjs`
+  - *Files:* `tests/dom/subreddit-archive*.test.cjs`
   - *Verify:* same test count; each file ≤ 5 s.
 - [x] **M04** Popup and extension UI: `tweaks-popup`, `unified-extension-ui`, `removal-popup`, `removed-profile-section`.
   - *Files:* those suites
@@ -73,7 +73,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 
 ## Phase 3 — Layers, Scripts and Guards
 
-- [ ] **M09** Three-layer layout: `tests/unit/` (no jsdom, no subprocess), `tests/dom/` (jsdom components) and `tests/tooling/` (build, package, typecheck subprocesses); pure-logic suites that only used jsdom incidentally move to vm or plain Node.
+- [x] **M09** Three-layer layout: `tests/unit/` (no jsdom, no subprocess), `tests/dom/` (jsdom components) and `tests/tooling/` (build, package, typecheck subprocesses); pure-logic suites that only used jsdom incidentally move to vm or plain Node.
   - *Files:* `tests/**`, `docs/FEATURE-MAP.md`, `scripts/check-repo-health.mjs`
   - *Verify:* no `tests/unit/` file loads jsdom; `npm run check` passes.
 - [ ] **M10** Scripts and docs: `test` (all), `test:unit`, `test:dom`, `test:tooling`, `test:watch`, explicit `--test-concurrency`; CI keeps the full suite; `docs/guides/development.md` documents the layers and virtual time.
@@ -91,4 +91,4 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 ## Open Decisions / Risks
 
 - Virtual time can hide a real ordering dependency on jsdom-internal timers; suites that need it stay on real time with a comment.
-- Splits change `tests/` paths, so `docs/FEATURE-MAP.md` rows use globs such as `tests/video-control*.test.cjs`.
+- Splits change `tests/` paths, so `docs/FEATURE-MAP.md` rows use globs such as `tests/dom/video-control*.test.cjs`.

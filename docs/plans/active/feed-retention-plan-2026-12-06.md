@@ -61,41 +61,41 @@ Changes must not affect what the reader expects. What they see, what they can do
 - [ ] **F00** Add a setting-gated retention counter snapshot for before/after captures.
   - *Problem:* No debug snapshot exists. A grep of `src/` for a snapshot/counters/retention probe finds nothing. Counters (`nodes.size`, `virtualNodes`, `renderedPosts.length`, `publishedCards.size`, `nativeBatch.queue.length`, per-view map sizes, DOM element count) can only be read by hand-written page scripts.
   - *Fix:* Add a `retentionSnapshot()` method on `Discovery` returning those counters, reachable only when a default-off debug setting is on. No timers and no storage or IPC writes.
-  - *Files:* `src/posts/discovery/controller.ts`, `src/posts/discovery/view-reset.ts` (state names), `tests/post-discovery*.test.cjs`
-  - *Verify:* `node --test tests/post-discovery*.test.cjs` (add: snapshot is absent while the setting is off, and counts a mounted 100-record Deleted view with one verified card).
+  - *Files:* `src/posts/discovery/controller.ts`, `src/posts/discovery/view-reset.ts` (state names), `tests/dom/post-discovery*.test.cjs`
+  - *Verify:* `node --test tests/dom/post-discovery*.test.cjs` (add: snapshot is absent while the setting is off, and counts a mounted 100-record Deleted view with one verified card).
 
 ## Phase 1 — Invisible Own-Layer Retention
 
 - [x] **F01** Centralize `dropCard(key)` ownership.
   - *Done:* `dropCard` in `src/posts/discovery/removed-rechecks.ts` now deletes `nodes`, `postMetadata`, `publishedCards` and `listState.rechecks.near`. It unobserves the card, clears `rtEnterTimer`, removes the card from the native queue and active batch, aborts its request, and removes and prunes the outer virtual slot. `publishedCards.delete` appears nowhere else in `src/`. Every caller in `profile-batches`, `own-list-load`, `removed-store`, `viewed-history`, `dedupe-summary` and `view-parking` goes through it. Landed in 6c68daf; `dropCard` itself is only a rename-move from the old `post-discovery.js`.
-  - *Files:* `src/posts/discovery/removed-rechecks.ts`, `tests/post-discovery*.test.cjs`
+  - *Files:* `src/posts/discovery/removed-rechecks.ts`, `tests/dom/post-discovery*.test.cjs`
   - Test: "dropping a published card releases pending work and the same key can publish again".
 
 - [ ] **F02** Prune `nodes`/`postMetadata` for retired virtual-slot chains that cannot be restored (D-09, gated).
   - *Problem:* `pruneVirtualSlots` in `src/posts/discovery/virtualization.ts` forgets only `virtualNodes`/`virtualSlots` and undoes filter and order state. It never removes the card's `this.nodes` or `postMetadata` entry. `trackVirtualization` only prunes slots that already left the feed. Retired cards therefore stay in `nodes` until `reset()`, as the register describes.
   - *Fix:* On prune of a chain whose original is gone and whose placeholder is out of every parked or restorable feed, call `dropCard`-style cleanup for the key. Skip it when invisibility cannot be proven, which is the plan's open decision. Keep the restorable-chain case untouched.
-  - *Files:* `src/posts/discovery/virtualization.ts`, `src/posts/discovery/removed-rechecks.ts`, `tests/post-discovery*.test.cjs`
-  - *Verify:* `node --test tests/post-discovery*.test.cjs` (add: a gone chain shrinks `nodes`; a restorable chain keeps its pill/state with no re-decoration. Existing related test: "discarding a native placeholder forgets its card while nested swaps and a parked feed retain valid slots").
+  - *Files:* `src/posts/discovery/virtualization.ts`, `src/posts/discovery/removed-rechecks.ts`, `tests/dom/post-discovery*.test.cjs`
+  - *Verify:* `node --test tests/dom/post-discovery*.test.cjs` (add: a gone chain shrinks `nodes`; a restorable chain keeps its pill/state with no re-decoration. Existing related test: "discarding a native placeholder forgets its card while nested swaps and a parked feed retain valid slots").
 
 - [x] **F03** Cap `queueNative()` hydration queue (D-05).
   - *Done:* `nativeQueueLimit = 64` in `src/posts/discovery/constants.ts`. `enqueueNative` in `native-queue.ts` bounds `batch.queue` and, on overflow, replaces the furthest-in-order entry (visible-first via `nativeQueueOrder`) and sets `overflow`/`overflowCursor`. `refillNativeQueue` re-admits `queued` cards from `nodes` when the queue drains below half. `queueNative` skips hidden, disconnected and non-idle nodes, and the per-card state replaces the dedupe Set. Concurrency stays 1-4 in `drainNative`. Landed in 6c68daf ("cap queued native hydration without discarding demand").
-  - *Files:* `src/posts/discovery/native-queue.ts`, `src/posts/discovery/constants.ts`, `tests/post-discovery*.test.cjs`
+  - *Files:* `src/posts/discovery/native-queue.ts`, `src/posts/discovery/constants.ts`, `tests/dom/post-discovery*.test.cjs`
   - Test: the 500-card burst test asserts queue length 64, dropped and hidden nodes never start, and nothing is lost.
 
 - [ ] **F04** Bound auxiliary per-view maps only (D-06, narrowed).
   - *Problem:* Per-view maps `postStatuses`, `replyContexts`, `replyAuthors`, `replyArchiveChecked`, `recoveryChecked`, `recoveredKeys`, `sourceFrontiers` and `commentOrigins` are created in `view-reset.ts` and grow with every page. Nothing evicts them; the only size caps in `src/posts/discovery/` are `avatarHints` (300) and `blockedProbes` (50). `live`, `archived`, `nodes` and `renderedPosts` must stay unbounded.
   - *Fix:* Add a small shared bounded-map helper with oldest-entry eviction for the auxiliary maps only. Pick stated caps, and make sure eviction cannot re-trigger a recovery or verification loop.
-  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/dedupe-summary.ts`, `src/posts/discovery/activity-recovery.ts`, `src/posts/discovery/controller.ts`, `tests/post-discovery*.test.cjs`
-  - *Verify:* `node --test tests/post-discovery*.test.cjs` (add: load 10 fixture pages, assert each auxiliary map stays under its cap with items and cards unchanged).
+  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/dedupe-summary.ts`, `src/posts/discovery/activity-recovery.ts`, `src/posts/discovery/controller.ts`, `tests/dom/post-discovery*.test.cjs`
+  - *Verify:* `node --test tests/dom/post-discovery*.test.cjs` (add: load 10 fixture pages, assert each auxiliary map stays under its cap with items and cards unchanged).
 
 - [x] **F05** Complete teardown of timers, frames and handles (D-10).
   - *Done:* `reset()` in `src/posts/discovery/view-reset.ts` now clears and nulls `nativeBatch` (queue, `overflowCursor`, aborts requests), `scrollDeferTimer` plus `scrollDeferred.clear()`, `holdTimer`/`holdKey`, `stripShowTimer`, `removedTabWrites.frame` (cancelled and zeroed), per-card `rtEnterTimer`, `topLoaderTimer`, `nativeResumeTimer` (nulled), `recoveryTimer`, `gateTimer`, `batchFrame`, `sourceRetries` timers, `pagerPacer`, and all observers. `discardParked` runs the same `reset()` on parked state. Only intentionally untracked one-shots remain (`timeFallback`, the `undoTabs` and `leaveRestoreTimer` restores, `tab-strip-handoff` restore timers tied to an abort signal). The plan's list also matches 6c68daf, which scoped observers and pending work.
-  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `tests/post-discovery*.test.cjs`
-  - No test names these handles directly. A grep for `stripShowTimer`, `scrollDeferTimer` and `removedTabWrites` in `tests/*.cjs` finds nothing, so a regression test is still welcome.
+  - *Files:* `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `tests/dom/post-discovery*.test.cjs`
+  - No test names these handles directly. A grep for `stripShowTimer`, `scrollDeferTimer` and `removedTabWrites` in `tests/*/*.cjs` finds nothing, so a regression test is still welcome.
 
 - [x] **F06** Release parked work on route change and suspended views.
   - *Done:* `discardAllParked` and `discardParked` in `src/posts/discovery/view-parking.ts` run `reset()` on every parked or search-parked state (`parkLimit = 4`, search parks 3). `reset()` clears `activeProfileBatch`, `nativeBatch.queue` and `requests`, `publishedCards`, `nodes` and `postMetadata`, and removes `host` (which contains the hidden `results`). `pendingProfilePosts` in `profile-batches.ts` is a derived getter and holds nothing. `parkedViewState` nulls the observers, timers and runs while parking. Reddit's feed and `topStack` are untouched.
-  - *Files:* `src/posts/discovery/view-parking.ts`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/profile-batches.ts`, `tests/post-discovery*.test.cjs`
+  - *Files:* `src/posts/discovery/view-parking.ts`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/profile-batches.ts`, `tests/dom/post-discovery*.test.cjs`
   - Test: "parked profile views are bounded and torn down when evicted, on account change and on preference changes". It asserts `parked.size`, not that queue or batch nodes are gone, so the "queue is gone" assertion is a small gap.
 
 ## Phase 2 — Verification
@@ -103,7 +103,7 @@ Changes must not affect what the reader expects. What they see, what they can do
 - [ ] **F07** Measure before/after and confirm the Phase 1 exit criteria.
   - *Problem:* F01, F03, F05 and F06 landed with unit tests only, and two of those tests are thin: nothing asserts the F05 timer handles are zeroed, and the F06 test checks `parked.size` only, not that queue and batch nodes are gone.
   - *Fix:* Add the two missing assertions. With the F00 snapshot, show that the Deleted view with a 100-record synthetic archive keeps one verified card and an empty staging container, that auxiliary maps stay under their caps after 10 fixture pages with the item list unchanged, and that no timers, frames, observers or parked nodes survive a route, account or suspend reset. Then do read-only live spot checks (Deleted follow-up; feed → post → Back) and record the before/after in the release notes (PATCH bump; no storage schema or endpoint change).
-  - *Files:* `tests/post-discovery*.test.cjs`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `CHANGELOG.md`
+  - *Files:* `tests/dom/post-discovery*.test.cjs`, `src/posts/discovery/view-reset.ts`, `src/posts/discovery/view-parking.ts`, `CHANGELOG.md`
   - *Verify:* `npm run check && npm run test:quiet && npm run verify:package && npm run verify:firefox`, then `node scripts/live/browser.mjs` (read-only).
 
 ---

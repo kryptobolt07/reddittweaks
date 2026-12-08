@@ -27,7 +27,7 @@ Suspended sidebar controllers keep the saved records, filters, and return anchor
 
 ## Validation
 
-`tests/mobile-search-lifecycle.test.cjs` exercises deferred reconciliation, the maximum wait during continuous scrolling, and immediate route changes while scrolling, along with existing mobile restoration and unload tests. Before implementation the deferral test failed with two repeated synchronizations; it passed after implementation.
+`tests/dom/mobile-search-lifecycle.test.cjs` exercises deferred reconciliation, the maximum wait during continuous scrolling, and immediate route changes while scrolling, along with existing mobile restoration and unload tests. Before implementation the deferral test failed with two repeated synchronizations; it passed after implementation.
 
 In matched visible live captures after packaging, 30 synthetic wheel events again moved the list from 133 to 4,000 px. Scheduled callback time fell from 268.91 ms to 72.80 ms inclusive; calls over 1 ms fell from 16 to 4. Heartbeat callbacks fell from 45.31 ms to 0.15 ms in those captures. The longest remaining scheduled callback was 19.26 ms. These short traces include scrolling and one second afterward; they do not establish performance for physical input, message-pane scrolling, all device sizes, or native Reddit without the extension.
 

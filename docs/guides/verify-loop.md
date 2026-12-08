@@ -53,7 +53,7 @@ Before building anything that should look or behave like Reddit, capture Reddit'
 
 - `node --check` every changed `.js` or `.mjs` file.
 - Run `npm run check` (automated settings parity, `PRIVACY.md` sync, `FEATURE-MAP.md` paths, plan progress, legacy endpoint guard).
-- Run targeted tests (`node --test tests/<file>.test.cjs`), then the full suite (`npm run test:quiet`).
+- Run targeted tests (`node --test tests/<layer>/<file>.test.cjs`), then the full suite (`npm run test:quiet`).
 - Add synthetic unit tests covering every logic expectation plus budget/lifecycle edges: cap overflow & eviction under real producer/consumer rates, multi-item native wrappers, `suspend()` → `resume()` (including zeroed rAF handles), generation cancellation on user scroll/click/dismiss, zero-observer teardown when disabled/off-surface, and account-switch / multi-tab isolation.
 
 ## 5. L2 — Local Fixture Pages

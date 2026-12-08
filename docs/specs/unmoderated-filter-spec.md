@@ -1,6 +1,6 @@
 # Spec: "Awaiting approval" filter (any community)
 
-Status: moderator source implemented 2026-11-14; any-community source and the feed-menu API implemented 2026-11-23 (`src/posts/unapproved-filter.ts`, bridge actions `mod-status`, `unapproved` and `awaiting-status`, tests in `tests/unapproved-filter.test.cjs`). A1–A5 and A7–A11 pass as unit tests; A6 and A12 are not verified live yet. The feed menu (`src/feeds/live-subreddit-filters.ts`, plan item 10 in `feed-controls-ux-plan.md`) is wired separately. A requirement counts as met only when its acceptance check passes. Follows the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
+Status: moderator source implemented 2026-11-14; any-community source and the feed-menu API implemented 2026-11-23 (`src/posts/unapproved-filter.ts`, bridge actions `mod-status`, `unapproved` and `awaiting-status`, tests in `tests/dom/unapproved-filter.test.cjs`). A1–A5 and A7–A11 pass as unit tests; A6 and A12 are not verified live yet. The feed menu (`src/feeds/live-subreddit-filters.ts`, plan item 10 in `feed-controls-ux-plan.md`) is wired separately. A requirement counts as met only when its acceptance check passes. Follows the [interaction and lifecycle contract](interaction-lifecycle-contract.md).
 
 ## 1. The problem
 

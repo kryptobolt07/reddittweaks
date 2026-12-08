@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const { setDateSegments } = require('../date-segments-helper.cjs');
+const { setDateSegments } = require('./date-segments-helper.cjs');
 const settle = async () => {
   for (let i = 0; i < 35; i++) await Promise.resolve();
 };

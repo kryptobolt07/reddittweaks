@@ -52,6 +52,6 @@ User report: the calendar differs from place to place (chat, redaction and other
 
 ## Verification
 
-- **Unit tests** (`tests/date-picker.test.cjs`): sheet structure, every mode, the quick ranges, one weekday row, months ending today, a range across months applied from the footer, a jump via the year and month grids, and backdrop close without applying.
+- **Unit tests** (`tests/dom/date-picker.test.cjs`): sheet structure, every mode, the quick ranges, one weekday row, months ending today, a range across months applied from the footer, a jump via the year and month grids, and backdrop close without applying.
 - **Live:** profile Sort & filter → Date → Custom at 412 px (phone emulation). The sheet was 412 × 640 px with 54 × 44 px days, the months ran to the current month, and today was highlighted.
 - **One calendar, 2026-12-01 (offline page with a stand-in for Reddit's card, Chrome Dev, read by measurement):** redaction 248 px wide on a computer, as in chat, and over the dialog; opens upwards above a control near the bottom. A six-week month (August 2026) is wholly visible and reachable at 390×844, 412×915, 360×640, 360×560, 320×568, 844×390, 667×375 and 640×360. **Not run:** live Reddit, a real phone, Firefox for Android, landscape shorter than 360 px.

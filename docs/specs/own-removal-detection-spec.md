@@ -4,7 +4,7 @@
 
 - **Updated:** 2026-12-08
 - **Files:** `src/posts/own-removal.ts`, `src/posts/removal-model.ts`, `src/posts/removal-store.ts`, `src/posts/removal-broker.ts`, `src/posts/native-removal.ts`, `src/posts/post-page-bridge.ts`, `extension/public-browser.js`, `src/posts/post-discovery.ts`, `src/posts/post-broker.ts`, `extension/list-filters.js`
-- **Tests:** `tests/removal-model.test.cjs`, `tests/removal-store.test.cjs`, `tests/removal-broker.test.cjs`, `tests/native-removal.test.cjs`, `tests/native-removal-bridge.test.cjs`, `tests/own-removal-checker.test.cjs`, `tests/own-removal-monitor.test.cjs`, `tests/removed-list.test.cjs`, `tests/removed-profile-section.test.cjs`, `tests/removal-popup.test.cjs`, `tests/archive-removal-cache.test.cjs`, `tests/public-browser.test.cjs`
+- **Tests:** `tests/unit/removal-model.test.cjs`, `tests/unit/removal-store.test.cjs`, `tests/dom/removal-broker.test.cjs`, `tests/dom/native-removal.test.cjs`, `tests/dom/native-removal-bridge.test.cjs`, `tests/dom/own-removal-checker.test.cjs`, `tests/dom/own-removal-monitor.test.cjs`, `tests/dom/removed-list.test.cjs`, `tests/dom/removed-profile-section.test.cjs`, `tests/dom/removal-popup.test.cjs`, `tests/unit/archive-removal-cache.test.cjs`, `tests/unit/public-browser.test.cjs`
 - **History Archive:** `docs/archive/own-removal-detection-history.md`
 
 Detects removals of the signed-in account's own posts and comments via incremental, budget-capped checks, native HTML/partials, an ephemeral credentialless signed-out frame, and optional Arctic Shift archive evidence. Read-only; in-browser only. Follows [interaction-lifecycle-contract.md](../guides/interaction-lifecycle-contract.md).
