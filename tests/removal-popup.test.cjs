@@ -3,6 +3,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const popupHtml = fs.readFileSync('extension/popup.html', 'utf8'),
+  postModelSource = withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')),
+  popupSource = withRuntime(fs.readFileSync('extension/popup.js', 'utf8'));
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
 };
@@ -10,7 +13,7 @@ async function setup(
   t,
   { active = true, profilePost = false, stored = {}, failSave = false, requestPermission } = {}
 ) {
-  const dom = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), {
+  const dom = new JSDOM(popupHtml, {
       url: 'https://extension.test/popup.html',
       runScripts: 'outside-only'
     }),
@@ -72,8 +75,8 @@ async function setup(
       }
     }
   };
-  W.eval(withRuntime(fs.readFileSync('extension/post-model.js', 'utf8')));
-  W.eval(withRuntime(fs.readFileSync('extension/popup.js', 'utf8')));
+  W.eval(postModelSource);
+  W.eval(popupSource);
   await settle();
   return { W, calls, opened, storage };
 }

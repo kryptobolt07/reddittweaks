@@ -68,8 +68,8 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* The wheel bottom-pull guard mismatch is gone: `checkScrollLoad()` and the `wheel` listener both use `hasMore` then `maybeLoadOlderOnScroll()`, and the `hasUncertifiedHidden` concept no longer exists. `resume()` and `resetSearchPosition()` clear `returnViewport`.
   - *Problem:* `openChat()` and `openMessage()` set `this.returnViewport = this.captureViewport()`. In desktop or side-by-side layouts the sidebar is not suspended, so nothing clears it and the `scroll` listener never does. A later `suspend()` uses `this.returnViewport || {...}`, so it restores the old click position instead of where the user scrolled to.
   - *Fix:* Null `returnViewport` in the results `scroll` listener when the scroll is not programmatic, or capture it only when the sidebar is about to suspend.
-  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: click a result, scroll, `suspend()`, `resume()`, assert the scrolled position is kept)
+  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: click a result, scroll, `suspend()`, `resume()`, assert the scrolled position is kept)
 
 - [ ] **C05** `[HIGH]` Make the DatePicker adapt to resize/rotate, keep touch inertia, bound the month list and fix keyboard focus and tab stops.
   - *Problem:* All of it still holds in `date-picker.ts`. `sheetLayout()` is read only in `show()`; `place()` just clears styles when `this.sheet` is true, so a rotate or resize leaves the wrong presentation open. In `renderSheet()` the scroll listener changes `sheetFirst`/`sheetLast` and calls `render()`, which does `root.replaceChildren()` (kills touch momentum) and has no window cap (back to 2005, about 258 months). `dayKey()` crossing a month sets `this.view` and calls `focusDay()` with `preventScroll: true` and no `sheetJump` or scroll of the sheet list. `calendar()` sets `tabindex=0` on one day per rendered month, so the sheet has many tab stops (`focusDay()` only resets them after the first focus).
@@ -110,8 +110,8 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* `adapter.revealMessage()` returns `false` while the target height is 0, so `highlightMessage()` retries up to 40 times and no longer reveals before Lit renders. `revealInScroller(center)` aligns to the top when the message is taller than the scroller. The "Read more" rAF re-enters `revealMessage()` with `isCurrent`, which is checked first, so a stale jump cannot hijack scroll. `watchJumpScroll()` cancels the jump on wheel/touch/key input (commit `890f5c3`).
   - *Problem:* `UnifiedSearch.highlightMessage()` (`unified-search/navigation.ts`) selects rooms by `roomKey(room) === record.roomId` without `adapter.visible(room)`, so it can target a hidden or background room. It calls `revealMessage(target, query, {}, isCurrent)` with `{}`, so the highlight ignores `wholeWord` (the in-room `jump()` in `content/navigation.ts` does pass `queryOptions`). No re-check after post-hydration layout settles.
   - *Fix:* Filter candidate rooms with `adapter.visible(room)`, pass `{ wholeWord: this.wholeWord }` (or the query options), and optionally re-verify the position once after hydration.
-  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/adapter.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (new: jump with `wholeWord` highlights whole words only; hidden duplicate room ignored)
+  - *Files:* `src/chat/unified-search/navigation.ts`, `src/chat/adapter.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (new: jump with `wholeWord` highlights whole words only; hidden duplicate room ignored)
 
 - [ ] **C11** `[MEDIUM]` Keep room-search jump failures visible and handle a same-route re-jump after virtualization.
   - *Done:* Both controllers now have `cancelJump()` that bumps `navigationGeneration`, cancels `jumpTask` and `jumpRetry`, and clears `navigationNotice`. It is called from `openChat`, `openMessage`, `dismissSearch`, `resetSearchPosition` (scope/query/filter change), `data.ts` clear/invalidate, and room `close`. `highlightMessage`/`jump` gate on `nav === navigationGeneration`. The room `jump()` short-circuits straight to `reveal()` when `target()` is already mounted. The retry timeout sets the failure notice.
@@ -130,7 +130,7 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* The UI hides `Partial history` only if the backfill state is `complete`/`window-complete` with no inaccessible or unreadable rooms (`controls.ts`), and while backfill is `running`/`paused` it shows a `+` mark; this limits user-visible exposure.
   - *Problem:* The store still sets `coverage.complete` from matched rooms only: `stored-search.ts` (`matchedRooms ... every(coverage.complete)`) and `message-store/search.ts` (`roomOrdCounts`/`counts` loop). `saved-search.ts` stores that as `savedComplete`, and `controls.ts` hides the note when `savedComplete` is true and no backfill state exists (idle, `other-tab`, error). A query whose few matching rooms are complete is labelled complete although other rooms are unscanned.
   - *Fix:* Compute global coverage over all eligible rooms in the account projection (for example `acc.stats.completeRooms === acc.stats.rooms` plus no inaccessible/unknown rooms), and keep matched-only completeness separate.
-  - *Files:* `src/chat/message-store/stored-search.ts`, `src/chat/message-store/search.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/unified-search/controls.ts`, `tests/message-cache.test.cjs`, `tests/unified-extension-ui.test.cjs`
+  - *Files:* `src/chat/message-store/stored-search.ts`, `src/chat/message-store/search.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/unified-search/controls.ts`, `tests/message-cache.test.cjs`, `tests/unified-extension-ui*.test.cjs`
   - *Verify:* `node --test tests/message-cache.test.cjs` (new: one complete matching room plus one incomplete room, `coverage.complete === false`)
 
 - [ ] **C14** `[MEDIUM]` Return stored redaction markers from the saved room read so the room index drops messages redacted elsewhere.
@@ -151,8 +151,8 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* `holdingEmpty()` keeps an empty state during refreshes when it was shown while checking (`1bc7f85`, 2026-11-23). Commit-level test "no skeleton flash" exists in `unified-extension-ui.test.cjs`.
   - *Problem:* `result-rows.ts` computes `checkingCache` from raw `this.backfillState?.state === 'running'`/`this.importing`, not `activeBackfillState()` (a stale state from a different query can show "No saved matches yet"/"No matches yet"). `holdingEmpty()` only works when `emptyShownFor` was set while checking, so a settled zero-result query can still flash the skeleton on each live message refresh. `stopBackfill()` calls `updateControls()` but never `makeItems()`/`renderWindow()`, leaving the footer stale.
   - *Fix:* Use `activeBackfillState()?.bs` for `checkingCache` and the empty copy. Hold any settled empty/result view during background refreshes (set the hold key for settled empties too). Re-render items from `stopBackfill()`.
-  - *Files:* `src/chat/unified-search/result-rows.ts`, `src/chat/unified-search/result-window.ts`, `src/chat/unified-search/backfill.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs`
+  - *Files:* `src/chat/unified-search/result-rows.ts`, `src/chat/unified-search/result-window.ts`, `src/chat/unified-search/backfill.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs`
 
 - [ ] **C17** `[MEDIUM]` Require the original sender on `m.replace` edits in the in-room `HistoryStore`.
   - *Done:* Redacting an edit now reverts: `project()` skips edit candidates in `room.removed` or with `unsigned.redacted_because` and falls back to the earlier edit or original body.
@@ -190,24 +190,24 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* The room-search part is fixed: `onKey` in `src/chat/unified-search/keyboard.ts` sets `senderPickerDismissed = true` on `Escape` with a value picker open. The `+N` popover has its own capturing `Escape` handler that stops propagation and refocuses the chip. A filter popover or section uses `dismissFilterLayer`, and suggestions use `dismissSuggestions`, both before search dismissal.
   - *Problem:* In the global (non-`roomOnly`) branch, `if (event.key === 'Escape' && !this.roomOnly) dismissSearch()` runs before the `valuePicker()` and `datePicker.open` checks further down. `Escape` with the `from:` picker open, or with a date picker open while focus is in the input, therefore dismisses the whole search.
   - *Fix:* In `onKey`, move the global dismiss below the `valuePicker()` and `datePicker?.open` checks, or add those two as earlier layered cases.
-  - *Files:* `src/chat/unified-search/keyboard.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: `Escape` with the `from:` picker open keeps the search open and hides only the picker)
+  - *Files:* `src/chat/unified-search/keyboard.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: `Escape` with the `from:` picker open keeps the search open and hides only the picker)
 
 - [x] **C23** `[HIGH]` Keep the `/` shortcut out of Reddit's composer and modified keys.
   - *Done:* `shortcutHandler` in `src/chat/unified-search/controller.ts` returns for `ctrlKey`, `metaKey` and `altKey`. It walks `event.composedPath()` and bails on any node matching `input,textarea,select,[contenteditable]:not([contenteditable="false"])`. That covers `contenteditable=""`, `plaintext-only` and child `<p>`/`<span>` through the ancestor. The one gap against the old fix text is `[role="textbox"]`, which is minor. Commit not identified (the logic predates the TypeScript move).
-  - *Files:* `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui.test.cjs`
+  - *Files:* `src/chat/unified-search/controller.ts`, `tests/unified-extension-ui*.test.cjs`
 
 - [ ] **C24** `[HIGH]` Stop the outside-menu guard from swallowing input focus and toolbar-toggle handoffs, and tighten touch click suppression.
   - *Problem:* `blockOutsideMenuActivation` in `src/chat/unified-search/helpers.ts` calls `preventDefault()` and `stopImmediatePropagation()` on any `pointerdown` outside the popover or date picker, so a first click on the search input or a sibling toolbar toggle only dismisses the menu. Its follow-up `click` suppression only applies within 3 px and 900 ms, so touch jitter beyond 3 px lets the click fall through to the row underneath. Whether `preventDefault` on `pointerdown` actually blocks focus in Chrome was not re-measured.
   - *Fix:* Do not consume the event when the path includes the input or a toolbar toggle (dismiss only). Suppress the matching `click` by `pointerId` or timestamp instead of a 3 px slop.
-  - *Files:* `src/chat/unified-search/helpers.ts`, `src/chat/unified-search/controller.ts`, `src/chat/unified-search/room-tools.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: pointerdown on the input with a menu open focuses it; a 6 px-jitter tap does not activate the row beneath)
+  - *Files:* `src/chat/unified-search/helpers.ts`, `src/chat/unified-search/controller.ts`, `src/chat/unified-search/room-tools.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: pointerdown on the input with a menu open focuses it; a 6 px-jitter tap does not activate the row beneath)
 
 - [ ] **C25** `[MEDIUM]` Skip the hidden Reset button in menu arrow cycling, and make `Enter` on a recent-search remove button delete the entry.
   - *Problem:* `buildFilters` in `src/chat/unified-search/filters.ts` hides Reset in Search Tips (`reset.hidden = true`), but the `ArrowUp`/`ArrowDown` cycling in `keyboard.ts` and `room-tools.ts` uses `button:not(:disabled)`, so it still lands on the `display:none` button and `focus()` does nothing (a trap). In `onKey`, `Enter` on the recent-row `×` (inside results) is `preventDefault`ed and runs the active recent item (`this.input.value = item.query; invalidate()`), so the search runs and the entry is not removed.
   - *Fix:* Cycle over `button:not(:disabled):not([hidden])`. In the `Enter` branch, let a `button` target inside results act natively (return early when `event.target` is a button other than the input).
-  - *Files:* `src/chat/unified-search/keyboard.ts`, `src/chat/unified-search/room-tools.ts`, `src/chat/unified-search/result-rows.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: Tips arrow cycling never selects a hidden button; `Enter` on a recent `×` removes it without searching)
+  - *Files:* `src/chat/unified-search/keyboard.ts`, `src/chat/unified-search/room-tools.ts`, `src/chat/unified-search/result-rows.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: Tips arrow cycling never selects a hidden button; `Enter` on a recent `×` removes it without searching)
 
 ## Phase 4 — Startup, Lifecycle, Accounts, Identities & Opt-Out (CW4)
 
@@ -254,15 +254,15 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
 - [ ] **C32** `[HIGH]` Re-mount the in-room search trigger when the room header is replaced or hydrates late.
   - *Problem:* The `SearchControl` constructor in `src/chat/content/control.ts` builds `triggerHost` once, only if a header exists at construction time. Nothing checks `triggerHost.isConnected` afterwards (`sync` in `control-layout.ts` only re-inserts `host`). If Lit replaces the header, the trigger is detached while `toggle.hidden` and `host.hidden` stay true, so the in-room search button is gone until the room is re-entered. If the header is absent at construction, only the fallback toggle exists and it never upgrades to the trigger.
   - *Fix:* In `sync()` for `kind === 'messages'`, find the current header; if `triggerHost` is missing or disconnected, re-prepend it into the header actions. Build the trigger lazily when the header first appears.
-  - *Files:* `src/chat/content/control.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: replacing the room header re-attaches `[data-rcs-ui=message-trigger]`)
+  - *Files:* `src/chat/content/control.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: replacing the room header re-attaches `[data-rcs-ui=message-trigger]`)
 
 - [ ] **C33** `[MEDIUM]` Reset the room-scoped filter state on room switch and close.
   - *Done:* `releaseSavedRoom(this)` runs in `sync()` before `this.room` is reassigned, so it releases the departing room. `close()` releases the room being closed and clears `queryState`, the date picker and `dates`. The wrong-room-release half is fixed. Impact lowered from HIGH.
   - *Problem:* `tools.from`, `tools.sort`, `tools.wholeWord`, `control.queryOptions` and the closure `previousQuery` (`src/chat/unified-search/room-tools.ts`) are not reset by `SearchControl.close` or by the room-change branch of `sync()`. A `From:` filter or sort chosen in one room still applies in the next. A repeated identical query also skips `ensureData()` because `previousQuery` still matches.
   - *Fix:* Expose `tools.resetRoomState()` that sets `from = 'all'`, `sort = 'newest'`, `wholeWord = false`, `queryOptions = undefined`, `previousQuery = ''` and `senderPickerDismissed = false`. Call it from `close()` and the room-change branch.
-  - *Files:* `src/chat/unified-search/room-tools.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: a `from:` filter set in room A is gone after switching to room B)
+  - *Files:* `src/chat/unified-search/room-tools.ts`, `src/chat/content/control-layout.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: a `from:` filter set in room A is gone after switching to room B)
 
 - [ ] **C34** `[HIGH]` Verify that the identity read for a deleted member comes from that member's own state event.
   - *Problem:* `stateIdentity` in `src/chat/native-identities.ts` takes the name and avatar from `room.currentState.getStateEvents('m.room.member', id)` plus `getUnsigned()['m.relations']['com.reddit.profile']`. It keys by `state_key`, so the original "wrong sender" wording is only partly right as written. It never checks `event.getSender() === id`, however. For invite, kick or ban events, where the actor differs from the target, nothing proves the unsigned profile describes the target and not the actor. This needs one live capture of such an event to confirm. Not changed since the audit.
@@ -288,8 +288,8 @@ Several chat files are touched by more than one phase (`src/chat/unified-search/
   - *Done:* `suspend()` in `src/chat/unified-search/lifecycle.ts` now closes the menu, suggestions, date picker and filter rail, releases the result window, and clears the query and capture timers. `resume()` re-syncs and reloads dirty summaries and saved results. `loadSummaries` returns when `suspended` and re-checks `destroyed` after the await. `teardownChatUI` clears `openListRequested`.
   - *Problem:* `suspend()` does not call `stopBackfill`, so a `backfillTask` keeps running. It also leaves `previewTimer` running (`clearPreviews` is only called from `destroy` and `resetSaved`). Retained lists are not in `env.controls`, so `rcs-conversation-activity` and directory renders skip them until `resume()`. The minimized search button sets `openListRequested` with no timeout, and `list.open()` does not check `suspended`. `loadSummaries` has no early `destroyed` return, so its `finally` still calls `updateControls` and `scheduleSavedRefresh`. The `scopeBar` debounce overflow and the `320px` short-drawer fallback were not re-checked.
   - *Fix:* In `suspend()`, call `stopBackfill(false)` and clear `previewTimer`. Add `if (this.destroyed) return` at the top of `loadSummaries` and its `finally`. Time-box `openListRequested`, and make the minimized open wait for `resume()`.
-  - *Files:* `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/content/lifecycle.ts`, `tests/unified-extension-ui.test.cjs`
-  - *Verify:* `node --test tests/unified-extension-ui.test.cjs` (add: after `suspend()` no backfill task or preview timer remains)
+  - *Files:* `src/chat/unified-search/lifecycle.ts`, `src/chat/unified-search/saved-search.ts`, `src/chat/content/lifecycle.ts`, `tests/unified-extension-ui*.test.cjs`
+  - *Verify:* `node --test tests/unified-extension-ui*.test.cjs` (add: after `suspend()` no backfill task or preview timer remains)
 
 - [ ] **C38** `[MEDIUM]` Stop the startup shimmer arming before `chatSearch: false` is known.
   - *Done:* The `fasterChatSync` half no longer uses a fixed poll window. `src/chat/chat-cache-read.ts` wraps `rs-matrix-client.startSync`, applies `FAST_POLL_MS` in `startClient` and per host, and uses the `rcs-chat-sync-ready` / `rcs-chat-sync-settings` handshake so a late setting is still applied.

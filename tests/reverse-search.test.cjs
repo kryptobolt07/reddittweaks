@@ -5,17 +5,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const read = (f) => fs.readFileSync('extension/' + f, 'utf8');
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const POST =
   '<shreddit-post id="t3_abc" post-type="image" permalink="/r/pics/comments/abc/x/" post-title="T" content-href="https://i.redd.it/abcdefgh12345.jpg"><shreddit-post-overflow-menu post-id="t3_abc"><div slot="devvit-context-actions"></div></shreddit-post-overflow-menu><div slot="post-media-container"><div style="position:relative"><img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x"></div></div></shreddit-post>';
-function setup(html = POST, { phone = false } = {}) {
+function setup(html = POST, { phone = false, clock: useClock = false } = {}) {
   const dom = new JSDOM(
       '<!doctype html><body><main><shreddit-feed>' + html + '</shreddit-feed></main></body>',
       { url: 'https://www.reddit.com/r/pics/', runScripts: 'outside-only', pretendToBeVisual: true }
     ),
     W = dom.window,
     D = W.document;
+  // Virtual time for the extension's timers (the window is closed with the process; there is no per-test hook here).
+  const clock = useClock ? installClock(null, W) : null;
   W.matchMedia = (q) => ({
     matches: phone && q.includes('767.98'),
     addEventListener() {},
@@ -43,6 +46,7 @@ function setup(html = POST, { phone = false } = {}) {
   return {
     W,
     D,
+    clock,
     R: W.RTReverseSearch,
     V: W.RTVisualSearch,
     controller,
@@ -123,9 +127,9 @@ test('off: no lens, no menu row, and the lens of Visual search is told to carry 
   assert.equal(s.controller.enabled, false, 'no site chosen');
 });
 test('the lens opens the list, a press on a site opens it in a new tab at once, and nothing is sent before', async () => {
-  const s = setup();
+  const s = setup(undefined, { clock: true });
   s.controller.configure({ reverseImageSearch: true });
-  await pause(40);
+  await s.clock.tickAsync(40);
   const lens = s.D.querySelector('[data-rt-ui="reverse-lens"]');
   assert.ok(lens);
   s.controller.syncLenses();
@@ -155,23 +159,23 @@ test('the lens opens the list, a press on a site opens it in a new tab at once, 
   assert.equal(s.menu(), null);
 });
 test('one lens: Visual search draws it when its own is on; turning this off takes ours away', async () => {
-  const s = setup();
+  const s = setup(undefined, { clock: true });
   s.controller.configure({ reverseImageSearch: true, visualSearch: true, visualSearchMediaButton: true });
-  await pause(40);
+  await s.clock.tickAsync(40);
   assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'), null);
   s.controller.configure({ reverseImageSearch: true });
-  await pause(40);
+  await s.clock.tickAsync(40);
   assert.ok(s.D.querySelector('[data-rt-ui="reverse-lens"]'));
   s.controller.configure({ reverseImageSearch: true, reverseEntry: 'menu' });
   assert.equal(s.D.querySelector('[data-rt-ui="reverse-lens"]'), null);
 });
 test('where the list opens from: the ⋯ menu, the lens, or both, and Visual search takes the other place back', async () => {
-  const s = setup(),
+  const s = setup(undefined, { clock: true }),
     menu = s.post.querySelector('shreddit-post-overflow-menu'),
     press = () => s.controller.handleMenu({ type: 'pointerdown', composedPath: () => [menu] });
   const rowIn = () => Boolean(menu.querySelector('[data-rt-ui="reverse-menu-action"]'));
   s.controller.configure({ reverseImageSearch: true });
-  await pause(40);
+  await s.clock.tickAsync(40);
   press();
   assert.deepEqual(
     [
@@ -183,7 +187,7 @@ test('where the list opens from: the ⋯ menu, the lens, or both, and Visual sea
     [true, true, true, true]
   );
   s.controller.configure({ reverseImageSearch: true, reverseEntry: 'lens' });
-  await pause(40);
+  await s.clock.tickAsync(40);
   press();
   assert.deepEqual(
     [
@@ -196,7 +200,7 @@ test('where the list opens from: the ⋯ menu, the lens, or both, and Visual sea
     'Visual search’s own ⋯ row may come back'
   );
   s.controller.configure({ reverseImageSearch: true, reverseEntry: 'menu' });
-  await pause(40);
+  await s.clock.tickAsync(40);
   press();
   assert.deepEqual(
     [
@@ -467,7 +471,7 @@ test('a post without Reddit’s slot for other apps’ actions still gets the ro
 });
 test('Copy frame: offered unless off, and sites open at once with the thumbnail', async () => {
   const run = async (mode, { still = false, visual = true, uploads = true } = {}) => {
-    const s = setup(),
+    const s = setup(undefined, { clock: true }),
       order = [];
     if (!still) video(s);
     let inClick = false;
@@ -524,7 +528,8 @@ test('Copy frame: offered unless off, and sites open at once with the thumbnail'
       inClick = true;
       r.click();
       inClick = false;
-      await pause(1400);
+      await pause(); // the test's own Image/Blob mocks resolve on Node's real timers
+      await s.clock.tickAsync(1400);
       return { order: order.splice(0), toast: toast() };
     };
     return { site: await press('TinEye'), copy: await press('Copy frame') };
@@ -744,7 +749,7 @@ test('a search from a video holds it on that frame, and Back puts it there again
 });
 
 test('RTVideoControlInstance hold/release/restore contract: menu hold, Thumbnail & frame search, retry until engaged', async () => {
-  const s = setup(),
+  const s = setup(undefined, { clock: true }),
     calls = [];
   video(s, { time: 14.2 });
   let restoreReady = false;
@@ -818,7 +823,7 @@ test('RTVideoControlInstance hold/release/restore contract: menu hold, Thumbnail
     'PLAYER_KEY kept until restore engages'
   );
   restoreReady = true;
-  await pause(150);
+  await s.clock.tickAsync(150);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], ['restore', 't3_abc', 14.2, true, true, false]);
   assert.equal(
@@ -939,7 +944,8 @@ test('non-direct YouTube, Vimeo shadow iframe, unplayed direct embed, and tainte
       .replace(
         '<img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x">',
         '<shreddit-embed providername="Streamable"><iframe src="https://streamable.com/e/abcd"></iframe></shreddit-embed>'
-      )
+      ),
+    { clock: true }
   );
   tEmbed.W.RTEmbedHosts = {
     playerOrigin: (u) => (/streamable\.com/.test(u) ? 'https://streamable.com' : '')
@@ -972,7 +978,7 @@ test('non-direct YouTube, Vimeo shadow iframe, unplayed direct embed, and tainte
   tEmbed.controller.configure({ reverseImageSearch: true, visualSearch: true });
   tEmbed.controller.open(tEmbed.post, tEmbed.post);
   row(tEmbed, 'Visual search').click();
-  await pause(40);
+  await tEmbed.clock.tickAsync(40);
   assert.match(
     tEmbed.D.querySelector('[data-rt-ui="reverse-toast"]')?.textContent || '',
     /thumbnail is searched/
@@ -1087,7 +1093,7 @@ test('live reverseEntry and reverseImageSearch toggling syncs Visual search ⋯ 
 
 test('phone RTFeedSheet releases hold on close, closes on disable and route change, and static box gets lens host + touch-action CSS', async () => {
   const staticPost = POST.replace('style="position:relative"', 'style="position:static"');
-  const s = setup(staticPost, { phone: true }),
+  const s = setup(staticPost, { phone: true, clock: true }),
     calls = [];
   s.W.eval('globalThis.RTReverseSearch=undefined');
   s.W.eval(read('feed-sheet.js'));
@@ -1105,7 +1111,7 @@ test('phone RTFeedSheet releases hold on close, closes on disable and route chan
   };
   const c = new s.W.RTReverseSearch.ReverseSearchController({ observe: false });
   c.configure({ reverseImageSearch: true });
-  await pause(40);
+  await s.clock.tickAsync(40);
   const box = s.post.querySelector('[slot="post-media-container"] > div');
   assert.ok(box.hasAttribute('data-rt-lens-host'), 'static container gets lens host attribute');
   assert.ok(s.D.querySelector('[data-rt-ui="reverse-lens"]'));

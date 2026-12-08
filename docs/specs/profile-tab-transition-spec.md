@@ -1,6 +1,6 @@
 # Own-profile tab transitions
 
-Updated: 2026-12-06
+Updated: 2026-12-08
 
 ## Profile arrivals from the feed or account drawer
 
@@ -26,7 +26,7 @@ In a visible, signed-in Chrome window at 1405 px document width, switching among
 | Removed selected → native tab | Restore native selected state and preserve native navigation. |
 | Page teardown | Disconnect the observer and remove extension-owned UI. |
 
-`tests/post-discovery.test.cjs` covers native child removal, account changes, selection and tab-group replacement. The child-removal test failed before the observer change and passes afterward. Following a package reload, a foreground Overview → Comments capture kept the group at 724.04 px throughout 3.5 seconds; the earlier matching capture narrowed to 681.72 px for 250 ms. Other post-change directions, phone widths, real pointer input, and a native-without-extension comparison were not measured in this pass. The test does not prove that an entirely replaced tab group is restored before its first paint.
+`tests/post-discovery*.test.cjs` covers native child removal, account changes, selection and tab-group replacement. The child-removal test failed before the observer change and passes afterward. Following a package reload, a foreground Overview → Comments capture kept the group at 724.04 px throughout 3.5 seconds; the earlier matching capture narrowed to 681.72 px for 250 ms. Other post-change directions, phone widths, real pointer input, and a native-without-extension comparison were not measured in this pass. The test does not prove that an entirely replaced tab group is restored before its first paint.
 
 ## Collapsed left navigation
 
@@ -40,7 +40,7 @@ After the seed was packaged and reloaded, a foreground check of the three views 
 
 The follow-up report remained reproducible in Brave 0.43.0 when discovery supplied the cards. Read-only measurements on the requested public profiles at a 1280px viewport showed a different transition: the sidebar remained collapsed, but document client width changed 1265 → 1280 → 1265px as the outgoing results disappeared and the incoming native cards attached. Main/feed/card x changed 112.5 → 120 → 112.5px. On the second profile the empty interval began at 1074ms and enough comments arrived to restore the scrollbar at 4127ms. Thus classic scrollbar removal widened the centered layout; the native-sidebar seeding alone could not prevent this shift.
 
-**Superseded 2026-12-02.** The gutter rule below is removed, with the same rule on Visual search pages: it was the cause of a new shift. Chrome leaves the scrollbar out of `100vw` while the root has `scrollbar-gutter: stable`, and Reddit places its logo and columns by `100vw`. Measured on live Reddit at 1400 px, every frame: entering a profile moved the logo 16.5 → 24 px and slid the right column 1052 → 1045 over about 100 ms, and leaving moved them back. Native, and ours without the rule: 16.5 and 1052 throughout (apart from a 1 px step of the logo as Reddit's header starts, native too), at 1100 px as well. The rule is no longer needed: Reddit now sets `body {overflow-y: scroll}`, and with the whole profile hidden its client width stays 1385. No page-wide rule of ours may touch the scrollbar (`tests/post-discovery.test.cjs`). The full-screen viewer still hides it while it covers the page. On closing, Reddit's columns return without sliding.
+**Superseded 2026-12-02.** The gutter rule below is removed, with the same rule on Visual search pages: it was the cause of a new shift. Chrome leaves the scrollbar out of `100vw` while the root has `scrollbar-gutter: stable`, and Reddit places its logo and columns by `100vw`. Measured on live Reddit at 1400 px, every frame: entering a profile moved the logo 16.5 → 24 px and slid the right column 1052 → 1045 over about 100 ms, and leaving moved them back. Native, and ours without the rule: 16.5 and 1052 throughout (apart from a 1 px step of the logo as Reddit's header starts, native too), at 1100 px as well. The rule is no longer needed: Reddit now sets `body {overflow-y: scroll}`, and with the whole profile hidden its client width stays 1385. No page-wide rule of ours may touch the scrollbar (`tests/post-discovery*.test.cjs`). The full-screen viewer still hides it while it covers the page. On closing, Reddit's columns return without sliding.
 
 **Corrected 2026-12-02.** "No longer needed" was wrong where an ad blocker is on. Brave's built-in lists and uBlock's annoyance lists have `reddit.com##body:style(overflow: auto !important;)`, which overrides Reddit's `overflow-y: scroll`: a short page loses its scrollbar. Measured on live Reddit at 1280 px, sidebar collapsed, with that rule applied: a profile's logo and column sit at 24 and 120 until the content arrives, then at 16.5 and 112.5 (client width 1280 → 1265). Native does the same between pages.
 

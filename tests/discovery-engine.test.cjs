@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const nativeControls = fs.readFileSync('tests/fixtures/native-profile-controls.html', 'utf8');
 const raw = (id = 'abc12', extra = {}) => ({
   id,
@@ -16,7 +17,6 @@ const raw = (id = 'abc12', extra = {}) => ({
   ...extra
 });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Same harness as post-discovery.test.cjs (synthetic fixtures only).
 function setup(
   t,
@@ -29,7 +29,8 @@ function setup(
     observe = false,
     chrome,
     browser,
-    signedOut = true
+    signedOut = true,
+    clock: useClock = false
   } = {}
 ) {
   const dom = new JSDOM(
@@ -40,6 +41,8 @@ function setup(
   );
   const W = dom.window,
     calls = [];
+  // Virtual time for the extension's timers; installed before any extension script runs.
+  const clock = useClock ? installClock(t, W) : null;
   if (chrome) W.chrome = chrome;
   if (browser) W.browser = browser;
   if (signedOut)
@@ -82,7 +85,7 @@ function setup(
     d.destroy();
     dom.window.close();
   });
-  return { W, d, calls };
+  return { W, d, calls, clock };
 }
 const timestamp = (seconds) => new Date(seconds * 1000).toISOString();
 const pager = (W, feed) => {
@@ -139,7 +142,8 @@ test('Hidden defers discoveries older than the native horizon like All, and show
 test('a recovery request that fails transiently leaves its ids unchecked and retries quietly', async (t) => {
   const requests = [];
   let fail = true;
-  const { d } = setup(t, {
+  const { d, clock } = setup(t, {
+    clock: true,
     settings: { archiveDiscovery: true },
     archive: async (input) => {
       requests.push(input);
@@ -153,7 +157,7 @@ test('a recovery request that fails transiently leaves its ids unchecked and ret
   await d.ready;
   const native = deletedNative(d.feed.ownerDocument.defaultView, d.feed);
   d.deduplicate();
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(requests.filter((r) => r.action === 'archive-recover').length, 1);
   assert.equal(d.recoveryChecked.has('t3_deleted'), false, 'not checked until the archive answered');
   assert.equal(d.sourceRetries.has('recovery'), true);
@@ -162,7 +166,7 @@ test('a recovery request that fails transiently leaves its ids unchecked and ret
   assert.match(d.loading.textContent, /Arctic Shift is down for maintenance/, 'a quiet backoff note');
   fail = false;
   await d.retrySource('recovery');
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(requests.filter((r) => r.action === 'archive-recover').length, 2);
   assert.equal(d.recoveryChecked.has('t3_deleted'), true);
   assert.equal(d.sourceRetries.has('recovery'), false);
@@ -171,7 +175,8 @@ test('a recovery request that fails transiently leaves its ids unchecked and ret
 
 test('a permanent recovery failure still reports an error and does not loop', async (t) => {
   const requests = [];
-  const { d } = setup(t, {
+  const { d, clock } = setup(t, {
+    clock: true,
     settings: { archiveDiscovery: true },
     archive: async (input) => {
       requests.push(input);
@@ -181,7 +186,7 @@ test('a permanent recovery failure still reports an error and does not loop', as
   await d.ready;
   deletedNative(d.feed.ownerDocument.defaultView, d.feed);
   d.deduplicate();
-  await sleep(200);
+  await clock.tickAsync(200);
   assert.equal(requests.length, 1);
   assert.equal(d.recoveryChecked.has('t3_deleted'), true);
   assert.equal(d.sourceRetries.size, 0);
@@ -336,7 +341,8 @@ test('a settings change that changes nothing, or arrives twice, resets at most o
 
 test('turning restoration on or off adjusts the open profile without rebuilding it', async (t) => {
   const requests = [];
-  const { d } = setup(t, {
+  const { d, clock } = setup(t, {
+    clock: true,
     settings: { archiveDiscovery: true, restoreDeletedContent: false },
     archive: async (input) => {
       requests.push(input);
@@ -349,7 +355,7 @@ test('turning restoration on or off adjusts the open profile without rebuilding 
   await d.ready;
   const native = deletedNative(d.feed.ownerDocument.defaultView, d.feed);
   d.deduplicate();
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(requests.length, 0, 'restoration is off');
   const host = d.host,
     feed = d.feed,
@@ -362,7 +368,7 @@ test('turning restoration on or off adjusts the open profile without rebuilding 
     },
     'local'
   );
-  await sleep(200);
+  await clock.tickAsync(200);
   assert.equal(d.host, host);
   assert.equal(d.feed, feed);
   assert.equal(d.generation, generation, 'no teardown');
@@ -376,7 +382,7 @@ test('turning restoration on or off adjusts the open profile without rebuilding 
     },
     'local'
   );
-  await sleep(50);
+  await clock.tickAsync(50);
   assert.equal(d.host, host);
   assert.equal(d.generation, generation);
   assert.equal(
@@ -392,7 +398,7 @@ test('turning restoration on or off adjusts the open profile without rebuilding 
     },
     'local'
   );
-  await sleep(200);
+  await clock.tickAsync(200);
   assert.equal(
     requests.filter((r) => r.action === 'archive-recover').length,
     2,
@@ -454,7 +460,10 @@ test('page-level churn does not reconcile a mounted profile whose structure is u
 });
 
 test('the page-wide observer skips unrelated routes and unrelated churn', async (t) => {
-  const { W, d } = setup(t, { observe: true });
+  const { W, d, clock } = setup(t, {
+    clock: true,
+    observe: true
+  });
   await d.ready;
   await d.loadReddit();
   await tick();
@@ -465,7 +474,7 @@ test('the page-wide observer skips unrelated routes and unrelated churn', async 
     return scan(options);
   };
   W.document.body.append(W.document.createElement('div'));
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(scans, 1, 'one cheap scan for the churn');
   const dedupe = d.deduplicate.bind(d);
   let dedupes = 0;
@@ -474,14 +483,14 @@ test('the page-wide observer skips unrelated routes and unrelated churn', async 
     return dedupe();
   };
   W.document.body.append(W.document.createElement('div'));
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(dedupes, 0, 'and it reconciled nothing');
   d.reset();
   W.history.pushState({}, '', '/r/example/');
   assert.equal(d.idleRoute(), true, 'nothing mounted off profile pages');
   scans = 0;
   W.document.body.append(W.document.createElement('div'));
-  await sleep(150);
+  await clock.tickAsync(150);
   assert.equal(scans, 0, 'no scan is even scheduled');
   W.history.pushState({}, '', '/user/Example/submitted/');
   assert.equal(d.idleRoute(), false);
@@ -609,7 +618,8 @@ test('a card elsewhere on the page does not hide a discovered result', async (t)
 
 test('an orphaned content script cleans up and stops', async (t) => {
   const runtime = { id: 'extension', onMessage: { addListener() {}, removeListener() {} } };
-  const { W, d } = setup(t, {
+  const { W, d, clock } = setup(t, {
+    clock: true,
     observe: true,
     chrome: { runtime, storage: { onChanged: { addListener() {}, removeListener() {} } } }
   });
@@ -619,13 +629,13 @@ test('an orphaned content script cleans up and stops', async (t) => {
   assert.equal(d.host.isConnected, true);
   delete runtime.id; // the extension was reloaded
   W.document.body.append(W.document.createElement('div'));
-  await sleep(30);
+  await clock.tickAsync(30);
   assert.equal(d.dead, true);
   assert.equal(W.document.querySelector('[data-rt-ui]'), null, 'the injected interface is gone');
   assert.equal(d.host, null);
   d.scan();
   W.document.body.append(W.document.createElement('div'));
-  await sleep(100);
+  await clock.tickAsync(100);
   assert.equal(d.host, null, 'and nothing mounts again');
   d.onSettings({ 'rt-settings-v1': { newValue: { postDiscovery: true, archiveDiscovery: true } } }, 'local');
   assert.equal(d.host, null);

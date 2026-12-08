@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const flush = async () => {
@@ -77,11 +78,14 @@ function setupUi(
     runtime,
     IntersectionObserver,
     observe = false,
-    boot = false
+    boot = false,
+    clock: useClock = false
   } = {}
 ) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const W = dom.window;
+  // Virtual time for the extension's timers; installed before any extension script runs.
+  const clock = useClock ? installClock(t, W) : null;
   const D = W.document;
   const sent = [];
   if (IntersectionObserver) W.IntersectionObserver = IntersectionObserver;
@@ -201,7 +205,7 @@ function setupUi(
     W.close();
   });
 
-  return { W, D, controller, sent, tg, searchHeader };
+  return { W, D, controller, sent, tg, searchHeader, clock };
 }
 
 function trackIntersections() {
@@ -971,7 +975,11 @@ test('loading shows Reddit’s own Media tab placeholder row', async (t) => {
 
 test('clip previews follow the start choices: hover with a mouse, Play only starts nothing, one fetch per clip', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, { hover: true, sendImpl: clipSend(counter) });
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
+    hover: true,
+    sendImpl: clipSend(counter)
+  });
   await controller.ready;
   await flush();
   inView(W, D);
@@ -979,7 +987,7 @@ test('clip previews follow the start choices: hover with a mouse, Play only star
   const media = wrap.querySelector('.rt-vs-media');
   assert.equal(media.dataset.kind, 'video');
   hoverClip(W, wrap.querySelector('img'));
-  await wait(260);
+  await clock.tickAsync(260);
   await flush();
   assert.ok(media.querySelector('video.rt-vs-video'), 'hovering plays the clip');
   assert.equal(media.dataset.previewing, 'playing');
@@ -990,14 +998,14 @@ test('clip previews follow the start choices: hover with a mouse, Play only star
   hoverClip(W, wrap.querySelector('img'), 'pointerout', D.body);
   assert.equal(media.querySelector('video'), null, 'leaving the tile stops it');
   hoverClip(W, wrap.querySelector('img'));
-  await wait(260);
+  await clock.tickAsync(260);
   await flush();
   assert.equal(counter.fetches, 1, 'the clip is fetched once');
 
   controller.applySettings({ visualSearch: true, videoStart: 'play' });
   assert.equal(media.querySelector('video'), null, 'Only when I press Play stops automatic previews');
   hoverClip(W, wrap.querySelector('img'));
-  await wait(260);
+  await clock.tickAsync(260);
   assert.equal(media.querySelector('video'), null);
 });
 
@@ -1008,12 +1016,17 @@ test('on touch the clip you stop on plays muted after scrolling settles, and Aut
     [{ visualSearch: true, videoStart: 'autoplay' }, 220]
   ]) {
     const counter = { fetches: 0 };
-    const { W, D, controller } = setupUi(t, { phone: true, settings, sendImpl: clipSend(counter) });
+    const { W, D, controller, clock } = setupUi(t, {
+      clock: true,
+      phone: true,
+      settings,
+      sendImpl: clipSend(counter)
+    });
     await controller.ready;
     await flush();
     inView(W, D);
     W.dispatchEvent(new W.Event('scroll'));
-    await wait(waitMs);
+    await clock.tickAsync(waitMs);
     await flush();
     const video = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"] video');
     assert.ok(video, JSON.stringify(settings));
@@ -1024,7 +1037,8 @@ test('on touch the clip you stop on plays muted after scrolling settles, and Aut
       'one at a time'
     );
   }
-  const { W, D, controller } = setupUi(t, {
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
     phone: true,
     settings: { visualSearch: true, videoStart: 'play' },
     sendImpl: clipSend({ fetches: 0 })
@@ -1033,7 +1047,7 @@ test('on touch the clip you stop on plays muted after scrolling settles, and Aut
   await flush();
   inView(W, D);
   W.dispatchEvent(new W.Event('scroll'));
-  await wait(700);
+  await clock.tickAsync(700);
   assert.equal(
     D.querySelector('[data-rt-ui="visual-search"] video'),
     null,
@@ -1163,7 +1177,8 @@ test('a blocked Visual clip retries in the same player during the next page gest
 
 test('tile clips stream through the player frame, and the viewer continues from the same moment', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, {
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
     hover: true,
     settings: { visualSearch: true, visualClick: 'viewer' },
     sendImpl: clipSend(counter)
@@ -1175,7 +1190,7 @@ test('tile clips stream through the player frame, and the viewer continues from 
   const tile = D.querySelector('.rt-vs-tile[data-uuid="uuidTwo456"]');
   const media = tile.querySelector('.rt-vs-media');
   hoverClip(W, tile.querySelector('img'));
-  await wait(260);
+  await clock.tickAsync(260);
   const frame = media.querySelector('iframe.rt-vs-frame');
   assert.ok(frame, 'a player frame, not a download');
   const hash = new URLSearchParams(frame.src.split('#')[1]);
@@ -1271,7 +1286,8 @@ test('clicking a playing Visual tile hands over its time before tearing down the
 
 test('click choice Play here plays clips in the grid; a frame that never answers falls back to a download', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, {
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
     settings: { visualSearch: true, visualClick: 'inline', videoStart: 'play' },
     sendImpl: clipSend(counter)
   });
@@ -1284,7 +1300,7 @@ test('click choice Play here plays clips in the grid; a frame that never answers
   await flush();
   const frame = tile.querySelector('iframe.rt-vs-frame');
   assert.ok(frame, 'plays in place');
-  await wait(2600);
+  await clock.tickAsync(2600);
   await flush();
   assert.equal(tile.querySelector('iframe'), null);
   assert.ok(tile.querySelector('video.rt-vs-video'), 'downloaded instead');
@@ -1338,6 +1354,7 @@ test('a slow infini.wtf answer is retried once quietly, then explained with Try 
   let calls = 0;
   const ok = { ok: true, items: SAMPLE_ITEMS, page: 1, hasMore: false };
   const one = setupUi(t, {
+    clock: true,
     sendImpl: async (msg) => {
       if (msg.action !== 'query') return { ok: true, items: [] };
       calls++;
@@ -1345,19 +1362,20 @@ test('a slow infini.wtf answer is retried once quietly, then explained with Try 
     }
   });
   await one.controller.ready;
-  await wait(1700);
+  await one.clock.tickAsync(1700);
   await flush();
   assert.equal(calls, 2);
   assert.equal(one.D.querySelectorAll('.rt-vs-tile').length, 2, 'the retry filled the grid');
 
   const two = setupUi(t, {
+    clock: true,
     sendImpl: async (msg) =>
       msg.action === 'query'
         ? { ok: false, code: 'timeout', error: 'infini.wtf took too long to answer.' }
         : { ok: true, items: [] }
   });
   await two.controller.ready;
-  await wait(1700);
+  await two.clock.tickAsync(1700);
   await flush();
   const card = two.D.querySelector('[data-rt-ui="visual-search"] .rt-community-state');
   assert.match(card.textContent, /infini\.wtf is taking too long/);
@@ -1472,8 +1490,12 @@ test('the header lens is drawn at document start, before visual-search.js has it
   const gate = new Promise((r) => {
     release = r;
   });
-  const { W, D, controller, searchHeader } = setupUi(t, { boot: true, settings: () => gate });
-  await wait(40);
+  const { W, D, controller, searchHeader, clock } = setupUi(t, {
+    clock: true,
+    boot: true,
+    settings: () => gate
+  });
+  await clock.tickAsync(40);
   const field = searchHeader.shadowRoot.querySelector('faceplate-search-input');
   const lens = field.querySelector(':scope > [data-rt-ui="visual-search-trigger"]');
   assert.ok(lens, 'drawn with the bar, from the session flag');
@@ -1554,7 +1576,8 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
 
 test('touch: holding a clip shows loading ring and preloads in parallel, then latches playback on until stopped', async (t) => {
   const counter = { fetches: 0 };
-  const { W, D, controller } = setupUi(t, {
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
     phone: true,
     settings: { visualSearch: true, videoStart: 'play' },
     sendImpl: clipSend(counter)
@@ -1576,12 +1599,12 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   // A moving finger is a scroll.
   down(img);
   pointer('pointermove', D, 40);
-  await wait(350);
+  await clock.tickAsync(350);
   assert.equal(tile.querySelector('iframe'), null, 'a scroll starts nothing');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
   // Lifting early after preload starts cancels cleanly without suppressing tap.
   down(img);
-  await wait(130);
+  await clock.tickAsync(130);
   const preloadFrame = tile.querySelector('iframe.rt-vs-frame');
   assert.ok(preloadFrame, 'holding past ring threshold starts preloading iframe in parallel');
   assert.match(preloadFrame.src, /preload=1/, 'preload frame buffers without auto-playing yet');
@@ -1591,7 +1614,7 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   assert.equal(media.querySelector('[data-rt-video-loading]'), null, 'early lift clears loading ring');
   // Holding to completion latches playback on after lifting finger.
   down(img);
-  await wait(130);
+  await clock.tickAsync(130);
   const heldFrame = tile.querySelector('iframe.rt-vs-frame');
   assert.ok(heldFrame, 'preloading begins during hold');
   const cmds = [];
@@ -1599,7 +1622,7 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
     if (data?.cmd) cmds.push(data.cmd);
   };
   frameSays(W, heldFrame, { type: 'hello', paused: true });
-  await wait(220);
+  await clock.tickAsync(220);
   assert.ok(cmds.includes('play'), 'completing hold commands play on the preloaded frame');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
   assert.equal(tile.querySelector('iframe.rt-vs-frame'), heldFrame, 'lifting keeps the latched clip playing');
@@ -1614,7 +1637,7 @@ test('touch: holding a clip shows loading ring and preloads in parallel, then la
   assert.equal(opened, false, 'the click after a hold does not open the post');
   // Holding an already-playing clip toggles it off cleanly.
   down(img);
-  await wait(350);
+  await clock.tickAsync(350);
   assert.equal(tile.querySelector('iframe'), null, 'second hold stops the playing clip');
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
 });
@@ -1796,7 +1819,8 @@ test('Reddit’s Media tab viewer starts on Play, retains the poster before play
 
 test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and continues into the viewer', async (t) => {
   const src = 'https://preview.redd.it/sample.gif?width=360&format=mp4&s=example';
-  const { W, D, controller } = setupUi(t, {
+  const { W, D, controller, clock } = setupUi(t, {
+    clock: true,
     url: 'https://www.reddit.com/search/?q=sample&type=media',
     settings: { visualSearch: true, videoStart: 'autoplay', gifStart: 'play', clickAudio: 'unmute' },
     html: `<!doctype html><main><search-media-feed><div data-id="search-media-post-unit"><a href="/r/pics/comments/gif01/sample/">
@@ -1824,7 +1848,7 @@ test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and co
   let viewer = D.querySelector('.rt-vs-viewer-stage');
   const control = viewer.querySelector('[aria-label="Play GIF"]');
   assert.ok(control);
-  await wait(50);
+  await clock.tickAsync(50);
   assert.equal(plays.length, 0, 'the ordinary video autoplay setting does not start GIFs');
   assert.equal(viewer.querySelector('video').src, src);
   controller.closeLightbox({ restoreFocus: false });
@@ -1837,7 +1861,7 @@ test('a Reddit Media GIF with a format=mp4 preview follows the GIF choice and co
   Object.defineProperty(video, 'duration', { value: 8 });
   Object.defineProperty(video, 'readyState', { value: 2 });
   video.dispatchEvent(new W.Event('loadedmetadata'));
-  await wait(50);
+  await clock.tickAsync(50);
   assert.equal(plays.at(-1), video, 'opening a playing preview continues even with GIFs set to Play only');
   assert.equal(video.currentTime, 2.5);
   assert.equal(video.muted, true);
@@ -1915,7 +1939,8 @@ for (const previewFile of ['CMAF_96.mp4', 'DASH_600_K']) {
     const tile = (id, badge = '') =>
       `<div data-id="search-media-post-unit"><a href="/r/pics/comments/${id}/post/"><div class="search-media-post-image"><img data-post-media-primary src="https://preview.redd.it/${id}.jpg">${badge}</div></a></div>`;
     const badge = '<button class="button-media"><svg icon-name="play-fill"></svg></button>';
-    const { W, D, controller } = setupUi(t, {
+    const { W, D, controller, clock } = setupUi(t, {
+      clock: true,
       url: 'https://www.reddit.com/search/?q=&type=media',
       settings: { visualSearch: true, videoStart: 'play' },
       hover: true,
@@ -1966,7 +1991,7 @@ for (const previewFile of ['CMAF_96.mp4', 'DASH_600_K']) {
     controller.closeLightbox({ restoreFocus: false });
     controller.applySettings({ visualSearch: true, videoStart: 'preview' });
     hoverClip(W, media.querySelector('img'));
-    await wait(250);
+    await clock.tickAsync(250);
     await flush();
     assert.equal(media.querySelector('video').src, src);
     assert.equal(media.dataset.previewing, 'playing');
@@ -2851,6 +2876,7 @@ test('scroll settling only measures intersecting video posters and keeps the exi
     winner = media;
   };
   W.dispatchEvent(new W.Event('scroll'));
+  // Real time on purpose: fastTimers already shrinks this window's long timers to 5 ms.
   await wait(25);
   assert.deepEqual(measured, [0, 1]);
   assert.equal(winner, posters[0]);

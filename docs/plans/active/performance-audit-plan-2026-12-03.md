@@ -95,8 +95,8 @@ Captured by toggling the extension off and on in the signed-in `.chrome-dev-prof
   - *Done:* `loadDirectEmbedControls` (`src/popup/permissions.ts`) runs only on the Settings tab (`navigation.ts`) and reads access through one `getAll`; mute rules load only when the drawer opens (`RTPopupMutes.open`, `settings.ts` drawer toggle); `rowSearchText` (`src/popup/search.ts`) is cached in `env.searchTextByRow`.
   - *Problem:* `initChoices()` (`src/popup/settings.ts`) still runs on every open and binds three `document` listeners (click, keydown, scroll-capture) per choice menu. `renderRules()` (`src/popup/popup-mutes.ts`) builds every rule row with no pagination or virtualization. Multi-community add in `handleSaveRule` sends one sequential `add-rule` IPC per community.
   - *Fix:* Bind one delegated document handler that routes to the open menu, and bind choice menus lazily on first Settings activation. Render rules in pages of about 50, and add a batched `add-rules` action to the mute broker.
-  - *Files:* `src/popup/settings.ts`, `src/popup/popup-mutes.ts`, `src/feeds/mute-broker.ts` (batch action), `tests/tweaks-popup.test.cjs`
-  - *Verify:* `node --test tests/tweaks-popup.test.cjs`
+  - *Files:* `src/popup/settings.ts`, `src/popup/popup-mutes.ts`, `src/feeds/mute-broker.ts` (batch action), `tests/tweaks-popup*.test.cjs`
+  - *Verify:* `node --test tests/tweaks-popup*.test.cjs`
 
 - [ ] **P09** `[MEDIUM]` Trim viewed history less often than every post view.
   - *Done:* `recent()` reads the new `recent_nsfw` index (`['recentNsfwOwner','viewedAt']`, DB v2 upgrade backfills `recentNsfwOwner`), so it no longer scans SFW rows. Commit `ea3dcd7`.
@@ -191,15 +191,15 @@ Captured by toggling the extension off and on in the signed-in `.chrome-dev-prof
 
 - [x] **P26** `[CRITICAL]` Narrow `observeNativeLoading` so card churn no longer drives the profile loader.
   - *Done:* `src/posts/discovery/native-queue.ts` `observeNativeLoading` observes `feed` itself with `subtree: false` (only `childList` and `hidden/class/style`). It uses `subtree` only on `feed.shadowRoot` and the loader shadow roots. The callback ignores `ownsMutation(r)` and the feed's own inline `style` writes. `updateProfileLoading` (`profile-batches.ts`) now exits through a `dirty` check before it pays for a viewport transaction. Not coalesced into rAF (the plan asked for that), but the O(N) trigger (card-internal mutations) is gone.
-  - *Files:* `src/posts/discovery/native-queue.ts`, `src/posts/discovery/profile-batches.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/discovery/native-queue.ts`, `src/posts/discovery/profile-batches.ts`, `tests/post-discovery*.test.cjs`
 
 - [x] **P27** `[CRITICAL]` Remove the universal `main.querySelectorAll('*')` scan in `suppressSearchPage`.
   - *Done:* `src/posts/discovery/search-view.ts` `suppressSearchPage` uses a `TreeWalker` that rejects `[data-rt-ui]`, `[data-rt-search-hidden]` and the tab group. It only does targeted `querySelectorAll` for known units. The caller in `src/posts/discovery/controller.ts` (observer callback) only runs it for records outside `this.feed`, and it exits early when not on search or when `archiveOnly`. It is still synchronous per qualifying mutation batch, which is accepted.
-  - *Files:* `src/posts/discovery/search-view.ts`, `src/posts/discovery/controller.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/discovery/search-view.ts`, `src/posts/discovery/controller.ts`, `tests/post-discovery*.test.cjs`
 
 - [x] **P28** `[CRITICAL]` Make the `profile-notice` document observer incremental and route-gated.
   - *Done:* `src/posts/profile-notice.ts` `refresh(records)` is record-driven. `holdModals` keeps a `heldModals` Set, and `prepareComments`, `linkSuspendedCards` (`profile-notice/unavailable.ts`) and the notice scan only look at `addedNodes` and `closest()` of targets. Comment work is gated by `restoreHere`, and profile work by `active`. `ownNotice` goes through `RTPostModel.noticeParagraph` and the fallback skips `shreddit-comment`/`#comment-children`/`[slot="children"]`. Menu-only mutations are dropped via `RTPostMenuDOM.onlyMenuChanges`. Still synchronous by design (pre-paint).
-  - *Files:* `src/posts/profile-notice.ts`, `src/posts/profile-notice/unavailable.ts`, `src/posts/profile-notice/comment-alert.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/profile-notice.ts`, `src/posts/profile-notice/unavailable.ts`, `src/posts/profile-notice/comment-alert.ts`, `tests/post-discovery*.test.cjs`
 
 - [ ] **P29** `[HIGH]` Null the stale native-view reference in the live-filters `clear()`.
   - *Done:* `holdDeparture` (`src/feeds/live-filters/departure.ts`) now calls `releaseDeparture()` + `clear()` once `!state.feed.isConnected`. It keeps the Back anchor in `this.positions`. `clear()` (`lifecycle.ts`) nulls `toolbar/options/chips/note/endNote/feed/main/scope` and `feedSorts`, and `destroy()` also releases the departure.
@@ -215,22 +215,22 @@ Captured by toggling the extension off and on in the signed-in `.chrome-dev-prof
 
 - [x] **P31** `[HIGH]` Check removal status before measuring geometry in `scheduleRecovery`.
   - *Done:* `scheduleRecovery` (`src/posts/discovery/activity-recovery.ts`) tests `['deleted','removed'].includes(status)` before `recoveryInView()` for both rendered posts and native entries. It skips archived and already-checked ids first. `recoveryInView` observes only the slots it measures and parks them with `watchRecovery`, so normal cards are never observed.
-  - *Files:* `src/posts/discovery/activity-recovery.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/discovery/activity-recovery.ts`, `tests/post-discovery*.test.cjs`
 
 - [x] **P32** `[HIGH]` Release parked search views and click-scroll state on discard/destroy.
   - *Done:* `discardAllParked` (`src/posts/discovery/view-parking.ts`) clears `parked`, `searchParks` (each state discarded) and `profileClickScroll`. It is called from `native-decorate.ts` `destroy()`, from `settings-arrival.ts` (settings change and account switch) and from `feed-scan.ts`. `destroy()` removes `onOwnListLink`. `searchParks` is capped at 3 entries. Residual: a stale `profileClickScroll.anchor.node` survives until the next click or discard (5 s TTL is checked, but the node is not nulled). Negligible.
-  - *Files:* `src/posts/discovery/view-parking.ts`, `src/posts/discovery/native-decorate.ts`, `src/posts/discovery/settings-arrival.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/discovery/view-parking.ts`, `src/posts/discovery/native-decorate.ts`, `src/posts/discovery/settings-arrival.ts`, `tests/post-discovery*.test.cjs`
 
 - [x] **P33** `[HIGH]` Share one `ResizeObserver` for clipped comment fades.
   - *Done:* `clipFade` (`src/posts/discovery/dom-helpers.ts`) uses one `env.commentFadeObserver` with a `commentFades` content-to-fade map. The callback unobserves disconnected targets and batches all `scrollHeight/clientHeight` reads before the `hidden` writes. `src/feeds/subreddit-archive/comment-search.ts` calls the same `RTPostDiscovery.clipFade`. The single initial read per card still happens in a per-card rAF (`search-unit.ts`), which is minor.
-  - *Files:* `src/posts/discovery/dom-helpers.ts`, `src/posts/discovery/search-unit.ts`, `src/feeds/subreddit-archive/comment-search.ts`, `tests/post-discovery.test.cjs`
+  - *Files:* `src/posts/discovery/dom-helpers.ts`, `src/posts/discovery/search-unit.ts`, `src/feeds/subreddit-archive/comment-search.ts`, `tests/post-discovery*.test.cjs`
 
 - [ ] **P34** `[HIGH]` Stop `communityAvatarUrl` from re-scanning the whole document for every appended card.
   - *Done:* The per-card 30 s `shadowRoot` polling (120x250 ms plus 40 rAFs) is gone. `archivedNative` in `src/posts/discovery/archived-native.ts` now runs `disable()` once and retries at most twice via nested rAF. `communityAvatar` already delegates to `RTCommunityIcons.get` once on a miss.
   - *Problem:* `communityAvatarUrl` (`src/posts/discovery/card-chrome.ts`) still keys misses on `document.links.length + ':' + document.images.length`. Every appended card changes that shape, so each miss redoes `querySelectorAll('shreddit-post[subreddit-name]')` and a doc-wide `a[href]` scan with `new URL()` per anchor, which is O(N^2) on long feeds (the `avatarHints` map is capped at 300 entries).
   - *Fix:* Key misses by name plus a short TTL only (or delegate to `RTCommunityIcons.peek()`, which has an indexed page lookup and does not rescan), and drop the links/images shape.
-  - *Files:* `src/posts/discovery/card-chrome.ts`, `src/feeds/community-icons.ts`, `tests/post-discovery.test.cjs`, `tests/community-icons.test.cjs`
-  - *Verify:* `node --test tests/post-discovery.test.cjs` (add a case that N appended cards cause one document scan per community)
+  - *Files:* `src/posts/discovery/card-chrome.ts`, `src/feeds/community-icons.ts`, `tests/post-discovery*.test.cjs`, `tests/community-icons.test.cjs`
+  - *Verify:* `node --test tests/post-discovery*.test.cjs` (add a case that N appended cards cause one document scan per community)
 
 - [x] **P35** `[HIGH]` Bound own-removal scanning and drop per-tick deep clones.
   - *Done:* The own-removal monitor was rewritten (`c2772bd` split plus earlier rework). `src/posts/own-removal/monitor.ts` filters own cards by `author`/`author-id` before any geometry (`observeCard`). It caps observer slots at 500 and queues at 100. It uses an `IntersectionObserver` with an `onScreen` set (`getBoundingClientRect` only as the no-IO fallback `visible`). Scans are limited to one per 300 ms (`SCAN_GAP`) through one rAF and a stored `scanTimer`. `watch(false)` cancels the rAF, clears `scanTimer`, disconnects `io` and resets state. There is no `cloneNode` anywhere in `src/posts/own-removal/` or `src/posts/native-removal.ts`. The checker also clears its timers (`checker.ts` `clearTimeout(this.timer/followUpTimer)`).
@@ -247,8 +247,8 @@ Captured by toggling the extension off and on in the signed-in `.chrome-dev-prof
   - *Done:* `renderOwnList` (`src/posts/discovery/own-list-render.ts`) compiles `RTFeedFilters.predicate` once into `compiled` and `ownListMatch` reuses it. `src/posts/archive-view/media.ts` gates HLS probes behind a shared `IntersectionObserver` (`observeHls`, 400 px margin). `src/posts/archive-view/lightbox.ts` tracks `activeLightboxes` and calls the previous `cleanup()` when opening a new one.
   - *Problem:* `captureFeedViewport` (`src/posts/discovery/source-paging.ts`) still scans `elementChildren(feed)` linearly from index 0 and calls `getBoundingClientRect()` per child. It is invoked at most every 120 ms during scroll (`controller.ts` `onUserScroll`), and on `withFeedViewport` transactions. `syncNativeRules` (`native-order.ts`) still reads `node.getBoundingClientRect().height` on empty `shreddit-feed-load-more-observer` nodes during its walk (narrow). HLS probe fetches are not abortable.
   - *Fix:* Binary-search the children by `rect.top` (or resume from the previously captured index) in `captureFeedViewport`; use `hidden`/attributes instead of the rect in `syncNativeRules`; pass an `AbortSignal` to HLS probes.
-  - *Files:* `src/posts/discovery/source-paging.ts`, `src/posts/discovery/native-order.ts`, `src/posts/archive-view/media.ts`, `tests/post-discovery.test.cjs`
-  - *Verify:* `node --test tests/post-discovery.test.cjs tests/archive-view.test.cjs`
+  - *Files:* `src/posts/discovery/source-paging.ts`, `src/posts/discovery/native-order.ts`, `src/posts/archive-view/media.ts`, `tests/post-discovery*.test.cjs`
+  - *Verify:* `node --test tests/post-discovery*.test.cjs tests/archive-view.test.cjs`
 
 - [ ] **P38** `[MEDIUM]` Remove the mobile `:has()` on `shreddit-app` and the full month rebuild in the date-picker sheet.
   - *Done:* `community-icons` no longer writes on cache hits: `peek`/`get` reorder the Map in memory, and `remember`/`tint` call a 500 ms debounced `save()` (`src/feeds/community-icons.ts`). The universal `html[data-rt-text-selecting] *` rule is gone (`extension/post-discovery.css` now targets specific link selectors plus `html[data-rt-text-selecting]{cursor:text}`). `viewed-history` observes only while `active && !done && observePost` and stops after a recorded visit (`src/posts/viewed-history.ts` `watch`).

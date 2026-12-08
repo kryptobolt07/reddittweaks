@@ -1,4 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
+const { installClock } = require('./helpers/clock.cjs');
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
@@ -39,7 +40,8 @@ async function setup(
     listError = '',
     stored = null,
     checker = null,
-    settings = { ownRemoval: Boolean(checker) }
+    settings = { ownRemoval: Boolean(checker) },
+    withClock = false
   } = {}
 ) {
   const dom = new JSDOM(shell(), {
@@ -48,6 +50,7 @@ async function setup(
       pretendToBeVisual: true
     }),
     W = dom.window,
+    clock = withClock ? installClock(t, W) : null,
     calls = [],
     renders = [],
     urls = [];
@@ -190,7 +193,7 @@ async function setup(
   );
   await d.ready;
   await flush();
-  return { W, d, calls, renders, urls, items };
+  return { W, d, calls, renders, urls, items, clock };
 }
 for (const tab of ['saved', 'history', 'hidden', 'upvoted', 'downvoted'])
   test('Removed remains in the own profile tab bar on ' + tab + ' without fetching activity', async (t) => {
@@ -467,14 +470,20 @@ test('Removed mounts independently when the native hidden list has no feed', asy
   assert.equal(s.W.document.querySelector('[data-rt-ui="removed-feed"]'), null);
 });
 test('archive recovery failures are reported in the plain Removed list without a refresh button', async (t) => {
-  const s = await setup(t);
+  const s = await setup(t, { withClock: true });
   s.d.settings.archiveDiscovery = true;
   s.d.archive = async () => {
     throw Error('Synthetic archive failure');
   };
-  await s.d.refreshActivity();
+  // The archive walk retries with a 2 s pause between attempts; advance that on the virtual clock.
+  const refreshing = s.d.refreshActivity();
+  await s.clock.tickAsync(4000);
+  await refreshing;
   await flush();
-  await s.d.checkEverything();
+  let checked = false;
+  const checking = s.d.checkEverything().finally(() => (checked = true));
+  for (let waited = 0; !checked && waited < 20000; waited += 250) await s.clock.tickAsync(250);
+  await checking;
   await flush();
   assert.match(s.d.notice.title, /Synthetic archive failure/);
   assert.equal(s.d.discover.hidden, true, 'Removed has no refresh button');
@@ -607,7 +616,7 @@ test('a removal label appears once per card, inside the card’s credit line', a
   assert.match(node.querySelector('.rt-removal-pill').dataset.rtLabel, /Removed by Reddit/);
 });
 test('clicking a blurred NSFW or spoiler area reveals it and never opens the post; plain card space still opens it', async (t) => {
-  const s = await setup(t),
+  const s = await setup(t, { withClock: true }),
     D = s.W.document,
     card = D.createElement('div');
   card.className = 'rt-native-card';
@@ -620,14 +629,14 @@ test('clicking a blurred NSFW or spoiler area reveals it and never opens the pos
     opened.push('open');
   });
   D.getElementById('blur').click();
-  await new Promise((r) => setTimeout(r, 5));
+  await s.clock.tickAsync(5);
   assert.deepEqual(opened, [], 'a blur click never opens the post');
   D.getElementById('plain').click();
-  await new Promise((r) => setTimeout(r, 5));
+  await s.clock.tickAsync(5);
   assert.deepEqual(opened, ['open']);
 });
 test('selecting Removed scrolls Reddit’s tab strip to it and lets the strip update its arrows', async (t) => {
-  const s = await setup(t, { path: '/user/Example/' });
+  const s = await setup(t, { path: '/user/Example/', withClock: true });
   const D = s.W.document,
     group = D.querySelector('#profile-feed-tabgroup'),
     root = group.attachShadow({ mode: 'open' });
@@ -639,7 +648,7 @@ test('selecting Removed scrolls Reddit’s tab strip to it and lets the strip up
   s.W.history.pushState({}, '', '/user/Example/hidden/?rt_view=removed');
   s.d.applySettings({ postDiscovery: true, archiveDiscovery: false });
   await flush();
-  await new Promise((r) => setTimeout(r, 40));
+  await s.clock.tickAsync(40);
   assert.ok(scrolled >= 1, 'the strip is told it scrolled, so its fade arrow no longer covers Removed');
 });
 test('re-rendering Removed leaves cards Reddit swapped for placeholders where they are, and moves nothing when the order is unchanged', async (t) => {
@@ -754,11 +763,11 @@ test('a list Reddit draws itself stays on screen until Removed’s page is there
   assert.equal(s.d.context?.list, 'removed');
   assert.equal(main.querySelector('#original-feed').hidden, true);
   s.d.outgoingHoldMs = 30;
-  const same = await setup(t, { path: '/user/Example/downvoted/' });
+  const same = await setup(t, { path: '/user/Example/downvoted/', withClock: true });
   same.d.outgoingHoldMs = 30;
   same.W.history.pushState({}, '', '/user/Example/hidden/?rt_view=removed');
   same.d.scan();
-  await new Promise((r) => setTimeout(r, 80));
+  await same.clock.tickAsync(80);
   assert.equal(same.d.context?.list, 'removed', 'not for ever');
 });
 test('a new tab strip gets Removed and the old strip’s position before it is drawn', async (t) => {
@@ -1001,7 +1010,7 @@ test("Removed keeps Reddit's loader above the first card while a newer live item
   assert.equal(s.d.feed.querySelectorAll('[data-rt-ui="removed-top-loading"]').length, 1);
 });
 test('Removed shows one loader at a time, drops the top one when loading ends without a render, and never holds it past the first settle', async (t) => {
-  const s = await setup(t),
+  const s = await setup(t, { withClock: true }),
     state = s.d.listState;
   s.d.topLoaderMs = 60;
   state.loading = true;
@@ -1016,7 +1025,7 @@ test('Removed shows one loader at a time, drops the top one when loading ends wi
   state.loading = true;
   s.d.updateProfileLoading();
   assert.equal(topLoader(s).hidden, false);
-  await new Promise((r) => setTimeout(r, 120));
+  await s.clock.tickAsync(120);
   assert.equal(topLoader(s).hidden, true, 'past the first settle it never sits over finished results');
   assert.equal(s.d.loading.hidden, false, 'the walk goes on below');
 });
@@ -1324,7 +1333,7 @@ test('scroll rechecks: only stale removed cards, on screen first, at most the vi
       };
     }
   };
-  const s0 = await setup(t, { checker, stored: {} });
+  const s0 = await setup(t, { checker, stored: {}, withClock: true });
   const io = ioMock(s0.W);
   s0.d.removedRecheckLimit = 2;
   s0.d.recheckGapMs = 0;
@@ -1380,7 +1389,7 @@ test('scroll rechecks: only stale removed cards, on screen first, at most the vi
   io.fire(node('t1_stale3'), true, 600);
   io.fire(node('t1_stale3'), false);
   release();
-  await new Promise((r) => setTimeout(r, 30));
+  await s0.clock.tickAsync(30);
   assert.deepEqual(
     checks.map((c) => c[0]),
     ['t1_stale2', 't1_stale1'],
@@ -1389,7 +1398,7 @@ test('scroll rechecks: only stale removed cards, on screen first, at most the vi
   assert.deepEqual(checks[0].slice(1), [true, true]);
   assert.equal(node('t1_stale2').querySelector('[data-rt-checking]'), null);
   io.fire(node('t1_stale3'), true, 0);
-  await new Promise((r) => setTimeout(r, 30));
+  await s0.clock.tickAsync(30);
   assert.equal(checks.length, 2, 'no more than the limit per visit');
 });
 test('a failed recheck keeps the old result and says how old it is', async (t) => {
