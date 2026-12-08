@@ -12,7 +12,7 @@ const {chromium} = createRequire(import.meta.url)(path.join(os.homedir(), '.npm-
 const RAW = path.join(ROOT, 'artifacts/readme/raw'), TMP = path.join(ROOT, 'artifacts/readme/tmp'), MEDIA = path.join(ROOT, 'docs/media');
 fs.mkdirSync(TMP, {recursive: true});
 const icon = pathToFileURL(path.join(ROOT, 'scripts/assets/extension-icon-512.png')).href;
-const SIZE = {chat: [1080, 640], feed: [900, 760], 'feed-menu': [900, 760], thread: [900, 820], 'archive-off': [560, 330], 'archive-on': [560, 330], visual: [1160, 820], 'popup-home': [384, 600], 'popup-data': [384, 600], 'popup-videos': [384, 600]};
+const SIZE = {chat: [1080, 640], feed: [900, 760], 'feed-menu': [900, 760], thread: [900, 820], 'archive-off': [560, 330], 'archive-on': [560, 330], visual: [1160, 820], 'popup-home': [384, 600], 'popup-data': [384, 600], 'popup-videos': [384, 600], mutes: [1100, 860], redact: [1100, 860], 'redact-filters': [1100, 860]};
 const CSS = `
 *{box-sizing:border-box;margin:0;padding:0}html,body{background:transparent;overflow:hidden}
 body{font-family:'Plus Jakarta Sans',sans-serif;color:#1a1a1b;word-spacing:.09em}
@@ -29,6 +29,8 @@ h1,h2{letter-spacing:-.03em;font-weight:800}em{font-style:normal;color:#e03d00}.
 .sub{color:#5a5350;font-weight:500}.dark .sub{color:#c9bfb9}
 .pill{display:inline-block;font-weight:700;font-size:17px;padding:8px 16px;border-radius:99px;background:#fff;box-shadow:0 0 0 1px #f0d9cc;color:#8a2c05}.dark .pill{background:#261a14;box-shadow:0 0 0 1px #4d3122;color:#ffb694}
 `;
+// Store listings (Chrome Web Store, Edge, Firefox Add-ons): 1280x800 screenshots and the two promo tiles, light only.
+//   node scripts/readme/compose.mjs store   -> artifacts/store-listing/v2/*.png
 // A cropped window: x,y,w,h on the card; from = [left, top, width] of the picture in CSS pixels.
 const FONT = path.join(TMP, 'font.css');
 if (!fs.existsSync(FONT)) {
@@ -60,7 +62,53 @@ const ALL = t => ({
     + win(t, 'archive-off', {x: 64, y: 118, w: 620, h: 365, from: [0, 0, 560], r: 16}) + win(t, 'archive-on', {x: 756, y: 118, w: 620, h: 365, from: [0, 0, 560], r: 16})),
   'visual-search': card(1440, 800, win(t, 'visual', {x: 110, y: 60, w: 1220, h: 820, from: [0, 0, 1160], url: 'reddit.com/search'})),
 });
+// Each headline says the feature the way people search for it.
+const shot = (w, h, body) => ({w, h, body: `<div class="card" style="width:${w}px;height:${h}px;border-radius:0">${body}</div>`});
+const slide = (title, text, ...wins) => shot(1280, 800, `<div style="position:absolute;left:72px;top:54px;right:72px"><h2 style="font-size:52px;line-height:60px">${title}</h2><div class="sub" style="font-size:24px;line-height:34px;margin-top:10px">${text}</div></div>${wins.join('')}`);
+const chips = list => `<div style="display:flex;flex-wrap:wrap;gap:10px">${list.map(x => `<span class="pill" style="font-size:18px;padding:9px 16px">${x}</span>`).join('')}</div>`;
+const STORE = t => ({
+  'store-1-overview': shot(1280, 800, `<div style="position:absolute;left:64px;top:64px;width:560px"><div class="brand"><img src="${icon}">Reddit Tweaks</div><h1 style="font-size:58px;line-height:64px;margin-top:34px">Everything new Reddit is <em>missing.</em></h1><div class="sub" style="font-size:23px;line-height:33px;margin:20px 0 30px">One extension, built into reddit.com. Turn on only what you want.</div>`
+    + chips(['Chat search', 'Bulk delete', 'Account switcher', 'Feed filters', 'Mute words &amp; users', 'Video downloader', 'Autoplay control', 'See deleted comments', 'Reverse image search']) + `</div>`
+    + win(t, 'chat', {x: 660, y: 64, w: 560, h: 430, from: [0, 0, 600], url: 'reddit.com/chat'}) + win(t, 'redact', {x: 780, y: 290, w: 440, h: 560, from: [289, 59, 514], r: 16})),
+  'store-2-chat-search': slide('Search your Reddit <em>chat history</em>', 'Every message in every chat, back to the first one. Search by word, person or date.',
+    win(t, 'chat', {x: 100, y: 196, w: 1080, h: 660, from: [0, 0, 1080], url: 'reddit.com/chat'})),
+  'store-3-bulk-delete': slide('<em>Bulk delete</em> your posts &amp; comments', 'Filter by age, community or votes, review every match, then overwrite or delete.',
+    win(t, 'redact-filters', {x: 72, y: 214, w: 540, h: 640, from: [289, 59, 514], r: 16}) + win(t, 'redact', {x: 668, y: 214, w: 540, h: 640, from: [289, 59, 514], r: 16})),
+  'store-4-filter-mute': slide('Filter feeds. <em>Mute</em> words, users &amp; subreddits.', 'One Sort &amp; filter menu on every feed, and mute rules that hide what you never want to see.',
+    win(t, 'feed-menu', {x: 72, y: 214, w: 520, h: 640, from: [86, 48, 520], url: 'reddit.com/r/TinyLandscapes'}) + win(t, 'mutes', {x: 650, y: 214, w: 560, h: 640, from: [291, 51, 518], r: 16})),
+  'store-5-videos-accounts': slide('Stop autoplay. <em>Switch accounts</em> in one click.', 'Choose how videos start, download media, and keep every account signed in.',
+    win(t, 'popup-videos', {x: 150, y: 214, w: 440, h: 690, from: [0, 0, 384], r: 20}) + win(t, 'popup-home', {x: 690, y: 214, w: 440, h: 690, from: [0, 0, 384], r: 20})),
+  'store-6-deleted-comments': slide('See <em>deleted</em> Reddit comments', 'Optional archive: read removed and deleted posts and comments where they were.',
+    `<h2 style="position:absolute;left:56px;top:222px;font-size:30px">On Reddit</h2><h2 style="position:absolute;left:664px;top:222px;font-size:30px">With <em>the archive</em></h2>`
+    + win(t, 'archive-off', {x: 56, y: 280, w: 560, h: 330, from: [0, 0, 560], r: 16}) + win(t, 'archive-on', {x: 664, y: 280, w: 560, h: 330, from: [0, 0, 560], r: 16})
+    + `<div style="position:absolute;left:56px;right:56px;top:664px">${chips(['Deleted by the author', 'Removed by moderators', 'Banned &amp; private communities', 'Suspended accounts', 'Missing profile history'])}</div>`),
+  'store-7-visual-search': slide('<em>Reverse image search</em> &amp; visual search', 'Find posts that look alike, or look up any picture on Google Lens, TinEye and 10 more.',
+    win(t, 'visual', {x: 100, y: 196, w: 1080, h: 680, from: [0, 0, 1160], url: 'reddit.com/search'})),
+  'store-8-comments': slide('New comments since your <em>last visit</em>', 'Color-coded threadlines, jump buttons and less clutter in long threads.',
+    win(t, 'thread', {x: 100, y: 196, w: 1080, h: 680, from: [60, 56, 860], url: 'reddit.com/r/TinyLandscapes/comments/…'})),
+  'promo-small': shot(440, 280, `<div style="position:absolute;left:30px;top:30px;right:24px"><div class="brand" style="font-size:24px;gap:12px"><img src="${icon}" style="width:48px;height:48px">Reddit Tweaks</div><h2 style="font-size:31px;line-height:37px;margin-top:22px">Chat search, bulk delete <em>&amp; more</em> for Reddit</h2></div>`),
+  'promo-marquee': shot(1400, 560, `<div style="position:absolute;left:72px;top:72px;width:620px"><div class="brand"><img src="${icon}">Reddit Tweaks</div><h1 style="font-size:64px;line-height:70px;margin-top:34px">Everything new Reddit is <em>missing.</em></h1><div class="sub" style="font-size:25px;line-height:35px;margin-top:20px">Chat search · Bulk delete · Feed filters · Account switcher</div></div>`
+    + win(t, 'chat', {x: 760, y: 70, w: 700, h: 520, from: [0, 0, 760], url: 'reddit.com/chat'}) + win(t, 'redact', {x: 1010, y: 240, w: 360, h: 400, from: [289, 59, 514], r: 16})),
+});
+const STORE_OUT = path.join(ROOT, 'artifacts/store-listing/v2');
 const want = process.argv.slice(2);
+if (want[0] === 'store') {
+  fs.mkdirSync(STORE_OUT, {recursive: true});
+  const browser = await chromium.launch({executablePath: process.env.RT_CHROME || '/usr/bin/google-chrome-unstable', headless: true});
+  for (const [id, c] of Object.entries(STORE('light'))) {
+    if (want.length > 1 && !want.includes(id)) continue;
+    const page = await browser.newPage({viewport: {width: c.w, height: c.h}, deviceScaleFactor: 1});
+    const html = path.join(TMP, 'card.html');
+    fs.writeFileSync(html, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="font.css"><style>${CSS}</style><body class="light">${c.body}</body>`);
+    await page.goto(pathToFileURL(html).href, {waitUntil: 'networkidle'});
+    if (!await page.evaluate(async () => { await document.fonts.load('800 40px "Plus Jakarta Sans"'); return document.fonts.check('800 40px "Plus Jakarta Sans"'); })) throw Error('The font did not load.');
+    // Stores reject transparency in screenshots, so these are opaque 24-bit PNGs.
+    await page.screenshot({path: path.join(STORE_OUT, id + '.png'), omitBackground: false});
+    await page.close();
+  }
+  await browser.close();
+  process.exit(0);
+}
 const browser = await chromium.launch({executablePath: process.env.RT_CHROME || '/usr/bin/google-chrome-unstable', headless: true});
 for (const theme of ['light', 'dark']) for (const [id, c] of Object.entries(ALL(theme))) {
   if (want.length && !want.includes(id)) continue;

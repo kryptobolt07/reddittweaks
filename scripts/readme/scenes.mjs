@@ -96,7 +96,7 @@ shreddit-comment>details>.comment-main-grid>.line{grid-column:1;position:relativ
 .text p{margin:4px 0 6px}.row{display:flex;align-items:center}.mini{display:flex;gap:18px;align-items:center;font-size:12px;font-weight:600;color:var(--color-neutral-content-weak);padding:2px 0 4px}.mini span{display:inline-flex;gap:6px;align-items:center}
 .tabs{width:var(--main);margin:0 auto;padding:12px 16px 0}#search-results-page-tabgroup{display:block}#search-results-page-tabgroup>a{display:inline-flex!important;align-items:center;height:40px;padding:0 16px!important;border-radius:999px;font-weight:600}#search-results-page-tabgroup>a#search-results-page-tab-visual{background:var(--color-secondary-background-selected)!important}
 `;
-const page = ({title, body, dark, css = '', attrs = ''}) => `<!doctype html><html lang="en" class="theme-beta ${dark ? 'theme-dark' : 'theme-light'}" ${dark ? 'data-theme="dark"' : ''}><head><meta charset="utf-8"><title>${title}</title><style>${tokens()}${CSS}${css}</style></head><body><shreddit-app user-logged-in="false" ${attrs}>
+const page = ({title, body, dark, css = '', attrs = ''}) => `<!doctype html><html lang="en" class="theme-beta ${dark ? 'theme-dark' : 'theme-light'}" ${dark ? 'data-theme="dark"' : ''}><head><meta charset="utf-8"><title>${title}</title><style>${tokens()}${CSS}${buttons()}${css}</style><script>${modal()}</script></head><body><shreddit-app ${attrs || 'user-logged-in="false"'}>
 <header class="top"><span class="mark"></span><div class="box">${icon.find}<span>${title}</span></div><span class="me"><img src="https://styles.redditmedia.com/avatar/6.svg" alt=""></span></header>${body}</shreddit-app></body></html>`;
 const acts = (score, talk) => `<div class="acts"><span>${icon.up}${score}${icon.down}</span><span>${icon.talk}${talk}</span><span>${icon.share}Share</span></div>`;
 const art = name => `https://i.redd.it/${name}.svg`;
@@ -108,6 +108,26 @@ export function feedPage({dark}) {
   return page({dark, title: 'Search in r/TinyLandscapes', body: `<main id="main-content"><div class="banner"><img src="${art('violet-ridge-3')}" alt=""></div><div class="sub"><img src="https://styles.redditmedia.com/avatar/2.svg" alt=""><h1>r/TinyLandscapes</h1></div>
 <div class="flex items-center"><shreddit-sort-dropdown sort-event="feed-sort-change"><span slot="selected-item">Hot</span>${sort}</shreddit-sort-dropdown><shreddit-sort-dropdown header-text="View" sort-event="layout-view-change"><div slot="dropdown-items"><data value="cardView"><li rpl-selected><a href="?feedViewType=cardView"><span class="text-body-2">Card</span></a></li></data><data value="compactView"><li><a href="?feedViewType=compactView"><span class="text-body-2">Compact</span></a></li></data></div></shreddit-sort-dropdown></div>
 <shreddit-feed reload-url="/svc/shreddit/community-more-posts/hot/?name=TinyLandscapes">${post('abc101', 'Three layers of fog and one very patient sunrise', 'Finished', 'dawn-pines-11', 'paper_fox', '4 hr. ago', 812, 41)}${post('abc102', 'Still lake, spare evening', 'Finished', 'ember-lake-5', 'quiet_harbor', '7 hr. ago', 644, 29)}</shreddit-feed></main>`});
+}
+
+// A longer community feed with text and image posts, for the filter and mute demo.
+export function feedPageMixed({dark}) {
+  const credit = (who, when, n) => `<div slot="credit-bar" class="credit"><img src="https://styles.redditmedia.com/avatar/${n % 8}.svg" alt=""><b>u/${who}</b><span>· ${when}</span></div>`;
+  const image = (id, title, flair, img, who, when, score, talk) => `<article><shreddit-post id="t3_${id}" post-type="image" post-title="${title}" subreddit-name="TinyLandscapes" author="${who}" created-timestamp="2026-11-29T08:00:00Z" permalink="/r/TinyLandscapes/comments/${id}/post/" content-href="${art(img)}">${credit(who, when, talk)}<h2 slot="title">${title}</h2><span slot="post-flair" class="flair">${flair}</span><div slot="post-media-container" class="media"><img src="${art(img)}" alt=""></div>${acts(score, talk)}</shreddit-post></article><hr>`;
+  const text = (id, title, body, who, when, score, talk) => `<article><shreddit-post id="t3_${id}" post-type="text" post-title="${title}" subreddit-name="TinyLandscapes" author="${who}" created-timestamp="2026-11-29T08:00:00Z" permalink="/r/TinyLandscapes/comments/${id}/post/">${credit(who, when, talk)}<h2 slot="title">${title}</h2><div slot="text-body" class="text"><p>${body}</p></div>${acts(score, talk)}</shreddit-post></article><hr>`;
+  const posts = [
+    text('m201', 'Which brush do you use for thin fog layers?', 'I keep getting streaks with my flat brush. Round? Mop? Asking before I buy another one.', 'maple_orbit', '1 hr. ago', 96, 33),
+    image('m202', 'Three layers of fog and one very patient sunrise', 'Finished', 'dawn-pines-11', 'paper_fox', '4 hr. ago', 812, 41),
+    text('m203', 'Weekly critique thread: post your work in progress', 'Share one picture and one question. Be kind, be specific.', 'north_stair', '5 hr. ago', 58, 120),
+    image('m204', 'Still lake, spare evening', 'Finished', 'ember-lake-5', 'quiet_harbor', '7 hr. ago', 644, 29),
+    text('m205', 'Is it cheating to paint from a photo?', 'Genuinely curious what everyone thinks.', 'lintel', '8 hr. ago', 41, 87),
+    image('m206', 'Snow on the pass, ten minutes before dark', 'WIP', 'snow-ridge-7', 'sunny_otter', '9 hr. ago', 377, 18),
+    image('m207', 'Pines in the fog, done in one sitting', 'Finished', 'mint-pines-14', 'loud_reposter', '10 hr. ago', 230, 12),
+  ].join('');
+  const sort = ['best', 'hot', 'new', 'top', 'rising'].map(s => `<a href="/r/TinyLandscapes/${s}/">${s[0].toUpperCase() + s.slice(1)}</a>`).join('');
+  return page({dark, title: 'Search in r/TinyLandscapes', css: '.media img{height:300px}', body: `<main id="main-content"><div class="banner"><img src="${art('violet-ridge-3')}" alt=""></div><div class="sub"><img src="https://styles.redditmedia.com/avatar/2.svg" alt=""><h1>r/TinyLandscapes</h1></div>
+<div class="flex items-center"><shreddit-sort-dropdown sort-event="feed-sort-change"><span slot="selected-item">Hot</span>${sort}</shreddit-sort-dropdown><shreddit-sort-dropdown header-text="View" sort-event="layout-view-change"><div slot="dropdown-items"><data value="cardView"><li rpl-selected><a href="?feedViewType=cardView"><span class="text-body-2">Card</span></a></li></data><data value="compactView"><li><a href="?feedViewType=compactView"><span class="text-body-2">Compact</span></a></li></data></div></shreddit-sort-dropdown></div>
+<shreddit-feed reload-url="/svc/shreddit/community-more-posts/hot/?name=TinyLandscapes">${posts}</shreddit-feed></main>`});
 }
 
 const names = ['paper_fox', 'quiet_harbor', 'maple_orbit', 'lintel', 'sunny_otter', 'north_stair'];
@@ -148,4 +168,50 @@ export function picture(href) {
   if (m) return avatar(Number(m[1] ?? m[2]));
   m = /\/([a-z]+)-([a-z]+)-(\d+)(?:_(\d+)x(\d+))?/.exec(url.pathname);
   return m && SKIES[m[1]] ? landscape({sky: m[1], kind: m[2], seed: Number(m[3]), w: Number(m[4] || 900), h: Number(m[5] || 560)}) : null;
+}
+
+// Your own profile, for the bulk delete and edit dialog: Reddit's native profile cards with made-up posts and comments.
+export const PROFILE = 'sunny_otter';
+const OWN = [
+  ['c', 'TinyLandscapes', '2019-03-14', 'Honestly the first watercolour I ever finished. Not sharing the rest.', 4],
+  ['p', 'TinyLandscapes', '2019-06-02', 'My first attempt at a misty ridge (please be kind)', 38],
+  ['c', 'AskBaking', '2019-09-21', 'Leave it overnight in the fridge and it slices clean.', 12],
+  ['c', 'buildapc', '2020-01-11', 'That PSU is fine for the card, just not for both at full load.', 7],
+  ['c', 'lakes', '2020-04-30', 'We camped there in 2014, the north shore is the quiet side.', 22],
+  ['p', 'AskBaking', '2020-08-18', 'Why does my sourdough spread instead of rising?', 15],
+  ['c', 'movies', '2021-02-03', 'The ending makes more sense on a second watch, I promise.', 3],
+  ['c', 'TinyLandscapes', '2021-07-09', 'Two thin passes of fog beat one thick one every time.', 61],
+  ['c', 'personalfinance', '2022-03-27', 'Pay the card with the higher rate first, then roll that payment over.', 9],
+  ['p', 'winterwalks', '2022-12-04', 'The quiet slope, ten minutes before the snow', 120],
+  ['c', 'buildapc', '2023-05-16', 'Reseat the RAM before you replace anything.', 18],
+  ['c', 'movies', '2024-01-28', 'Saw it twice in one weekend and regret nothing.', 5],
+];
+// The raffle fixture's stand-ins for Reddit's modal card and button classes, so the dialog lays out as on reddit.com.
+const raffle = () => fs.readFileSync(path.join(ROOT, 'demo/raffle/index.html'), 'utf8');
+const modal = () => {
+  const html = raffle(), start = html.indexOf("customElements.define('rpl-modal-card'");
+  return html.slice(start, html.indexOf('\n', html.indexOf("customElements.define('faceplate-timeago'"))).replace(':host{display:flex', '.content::-webkit-scrollbar{width:0}:host{display:flex')
+    .replace("Math.round(s/86400)+'d ago'", "(s<2592000?Math.round(s/86400)+'d ago':s<31536000?Math.round(s/2592000)+'mo ago':Math.floor(s/31536000)+'y ago')");
+};
+const buttons = () => raffle().split('\n').filter(l => /^(\.m-0|\.text-title-3|\.button)/.test(l)).join('\n') + ':root{--rem16:16px;--color-ui-modalbackground:var(--color-neutral-background);--boxshadow-modal:0 8px 28px rgba(0,0,0,.28);--color-scrim-background:#00000099}';
+const FILLER = ['Same here, it took me a week to notice.', 'Thanks, that worked!', 'Source? I can’t find it anywhere.', 'This is the way.', 'Updated the post with photos.', 'Ha, I said the same thing last year.', 'Mine did that too until I swapped the cable.', 'Following for answers.'];
+const TITLES = ['Is it normal for the fan to ramp up at idle?', 'First loaf that actually rose!', 'Looking for a quiet lake within two hours of the city', 'What film made you leave the cinema speechless?', 'Snowshoe route recommendations for beginners?'];
+const SUBS = ['AskBaking', 'buildapc', 'movies', 'lakes', 'personalfinance', 'TinyLandscapes', 'winterwalks', 'NoStupidQuestions'];
+const history = () => {
+  const r = random(7), rows = [...OWN];
+  for (let i = 0; i < 74; i++) {
+    const day = new Date(Date.UTC(2019, 0, 1) + r() * 1900 * 864e5).toISOString().slice(0, 10);
+    const post = r() < .12;
+    rows.push([post ? 'p' : 'c', SUBS[Math.floor(r() * SUBS.length)], day, (post ? TITLES : FILLER)[Math.floor(r() * (post ? TITLES : FILLER).length)], Math.floor(r() * r() * 90)]);
+  }
+  return rows.sort((a, b) => a[2].localeCompare(b[2]));
+};
+export function profilePage({dark}) {
+  const cards = history().map(([kind, sub, date, text, score], i) => {
+    const id = 'own' + i, ts = date + 'T10:00:00Z';
+    return kind === 'p'
+      ? `<shreddit-post id="t3_${id}" author="${PROFILE}" post-title="${text}" subreddit-name="${sub}" permalink="/r/${sub}/comments/${id}/post/" created-timestamp="${ts}" post-type="text" score="${score}"><div slot="credit-bar" class="credit"><b>r/${sub}</b><span>· ${date}</span></div><h2 slot="title">${text}</h2><div slot="text-body"><p>${text}</p></div>${acts(score, 3 + i)}</shreddit-post><hr>`
+      : `<shreddit-profile-comment comment-id="t1_${id}" href="/r/${sub}/comments/p${i}/post/comment/${id}/"><div class="credit"><b>r/${sub}</b></div><div id="poster-info-t1_${id}" hidden><a href="/user/${PROFILE}/">${PROFILE}</a></div><faceplate-timeago ts="${ts}"></faceplate-timeago><div class="md text"><p>${text}</p></div><shreddit-comment-action-row score="${score}" permalink="/r/${sub}/comments/p${i}/post/comment/${id}/"></shreddit-comment-action-row></shreddit-profile-comment><hr>`;
+  }).reverse().join('');
+  return page({dark, title: 'Search Reddit', attrs: 'user-logged-in="true"', css: 'shreddit-profile-comment{display:block;padding:8px 16px}', body: `<main id="main-content"><div class="sub" style="margin:18px 0 14px"><img src="https://styles.redditmedia.com/avatar/4.svg" alt=""><h1>u/${PROFILE}</h1></div><shreddit-feed>${cards}</shreddit-feed></main>`});
 }

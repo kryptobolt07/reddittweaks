@@ -24,7 +24,7 @@
 
 </div>
 
-**Reddit Tweaks brings RES-style power features and missing quality-of-life tools to modern Reddit (`www.reddit.com`), built inside Reddit's own pages and in Reddit's own style.** Nearly every feature has its own switch, and anything that uses a service outside Reddit stays off until you turn it on.
+**Reddit Tweaks brings RES-style power features and missing quality-of-life tools to modern Reddit (`www.reddit.com`), built inside Reddit's own pages and in Reddit's own style.** Bulk delete your posts and comments, search your whole chat history, filter and mute any feed, switch accounts, stop autoplay, download videos and see deleted comments. Nearly every feature has its own switch, and anything that uses a service outside Reddit stays off until you turn it on.
 
 <a id="features"></a>
 
@@ -34,15 +34,15 @@
     <td width="50%" align="center"><a href="#feeds-and-muting"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-feeds-dark.webp"><img src="docs/media/tile-feeds-light.webp" width="100%" alt="Sort and filter: one menu for every feed"></picture></a></td>
   </tr>
   <tr>
-    <td align="center"><a href="#chat-search"><b>Chat search</b></a><br><sub>Full-text search · Date picker · Per-account index</sub></td>
-    <td align="center"><a href="#feeds-and-muting"><b>Feeds &amp; muting</b></a><br><sub>Sort &amp; filter · Mute rules · Copy card text</sub></td>
+    <td align="center"><a href="#chat-search"><b>Chat search</b></a><br><sub>Whole chat history · Date picker · Per-account index</sub></td>
+    <td align="center"><a href="#feeds-and-muting"><b>Feeds &amp; muting</b></a><br><sub>Sort &amp; filter · Mute words, users &amp; subreddits</sub></td>
   </tr>
   <tr>
     <td width="50%" align="center"><a href="#videos-and-gifs"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-videos-dark.webp"><img src="docs/media/tile-videos-light.webp" width="100%" alt="Videos and GIFs: you decide how they play"></picture></a></td>
     <td width="50%" align="center"><a href="#comments"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-comments-dark.webp"><img src="docs/media/tile-comments-light.webp" width="100%" alt="Comments: threads you can follow"></picture></a></td>
   </tr>
   <tr>
-    <td align="center"><a href="#videos-and-gifs"><b>Videos &amp; GIFs</b></a><br><sub>Hover preview · Volume memory · Downloads</sub></td>
+    <td align="center"><a href="#videos-and-gifs"><b>Videos &amp; GIFs</b></a><br><sub>Stop autoplay · Hover preview · Video downloads</sub></td>
     <td align="center"><a href="#comments"><b>Comments</b></a><br><sub>New comments · Threadlines · Jump buttons</sub></td>
   </tr>
   <tr>
@@ -50,8 +50,8 @@
     <td width="50%" align="center"><a href="#visual-and-reverse-image-search"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/tile-visual-dark.webp"><img src="docs/media/tile-visual-light.webp" width="100%" alt="Visual search: find posts by how they look"></picture></a></td>
   </tr>
   <tr>
-    <td align="center"><a href="#accounts-and-profiles"><b>Accounts &amp; profiles</b></a><br><sub>Switch accounts · Removed alerts · Redaction</sub></td>
-    <td align="center"><a href="#the-archive"><b>Archive</b></a> &amp; <a href="#visual-and-reverse-image-search"><b>visual search</b></a><br><sub>Deleted recovery · Visual tab · 12 reverse sites</sub></td>
+    <td align="center"><a href="#accounts-and-profiles"><b>Accounts &amp; profiles</b></a><br><sub>Account switcher · Bulk delete · Removed alerts</sub></td>
+    <td align="center"><a href="#the-archive"><b>Archive</b></a> &amp; <a href="#visual-and-reverse-image-search"><b>visual search</b></a><br><sub>See deleted comments · Reverse image search</sub></td>
   </tr>
 </table>
 
@@ -59,12 +59,13 @@
 
 ## Chat search
 
-Find any message or person in your Reddit chats, in full-page chat and in the floating window.
+Search your entire Reddit chat history: every message in every chat, back to the first one, in full-page chat and in the floating window.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/chat-search-dark.webp"><img src="docs/media/chat-search-light.webp" width="880" alt="Chat search in Reddit chat: the word coffee highlighted in six messages from five conversations"></picture></p>
 
+- **Nothing is out of reach.** Every search goes through all your conversations, including group chats, threads, modmail and old chats Reddit no longer lists, and fetches older history from Reddit as it goes. Matches appear newest first, and very long histories keep loading as you scroll the results. You don't need to open or scroll a chat first.
+- **Checked once, kept.** History that has been checked once is saved on your device, so later searches don't fetch it again.
 - **Search People, Messages or All.** Matches are highlighted, and a click jumps straight to the message.
-- **Reach old chats.** It looks through older history when you search, including conversations Reddit no longer lists.
 - **Narrow it down** with a date picker and filters such as `from:me`, `has:image` and `after:2026-10-01`.
 - **Keep accounts apart.** Messages are saved only on your device, in a separate database for each Reddit account that you can delete on its own.
 - **Faster chat updates** *(off until you turn it on)*: keeps Reddit's own chat connection warm across brief tab switches and recovers stalled polls faster without starting a second sync loop.
@@ -79,7 +80,7 @@ One **Sort & filter** menu on Home, Popular, All, communities, custom feeds and 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feeds-dark.webp"><img src="docs/media/feeds-light.webp" width="880" alt="The Sort and filter menu on a community, and its post type choices"></picture></p>
 
 - **See only what you want:** filter by post type, flair, community and NSFW, and by date on profiles.
-- **Mute words & filters** *(off until you turn it on)*: hide posts and comments by keyword, safe regex, user (`u/`), community (`r/`), domain or flair, with exceptions, community scopes, expiry dates (`24h`/`7d`/`30d`), **RES rule import**, `"N muted · Show"` peek, quick mute from a post's `⋯` menu, and right-click **Mute selected text** (touch button on phones).
+- **Mute words & filters** *(off until you turn it on)*: mute keywords, users and subreddits. Hide posts and comments by keyword, safe regex, user (`u/`), community (`r/`), domain or flair, with exceptions, community scopes, expiry dates (`24h`/`7d`/`30d`), **RES rule import**, `"N muted · Show"` peek, quick mute from a post's `⋯` menu, and right-click **Mute selected text** (touch button on phones).
 - **Select & copy text on cards** *(desktop)*: drag over any post title or snippet in feeds, profiles and search results to select and copy it while clicks still open the post.
 - **Keep your place & scroll smoothly:** Back returns to the same posts, the **Loading bar** choice can add Reddit's orange bar when you go Back (or hide Reddit's bar), filtered feeds release off-screen hidden cards and pause pagination until you scroll near the end, and desktop smooth scrolling skips drawing what is far off screen.
 
@@ -104,10 +105,10 @@ Everything starts on Reddit's own behavior. Change only what bothers you.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/videos-dark.webp"><img src="docs/media/videos-light.webp" width="880" alt="Video settings in the popup: autoplay muted, preview on hover, or only when I press Play"></picture></p>
 
-- **Choose how they start:** autoplay muted, preview on hover (on phones, the one you stop on) or only when you press Play. Videos, GIFs and embedded players each have their own choice.
+- **Stop autoplay, or choose how they start:** autoplay muted, preview on hover (on phones, the one you stop on) or only when you press Play. Videos, GIFs and embedded players each have their own choice.
 - **Choose what a click does:** play in the feed, open the post or go full screen, with or without sound.
 - **Open a post without restarting its video.** It carries on from the same moment, with remembered volume across native and embedded players (such as YouTube and Vimeo).
-- **Download media** from a post: images, galleries, GIFs and videos.
+- **Download Reddit videos**, GIFs, images and galleries from a post.
 
 <details>
 <summary>More for videos</summary>
@@ -147,7 +148,7 @@ Long threads, made readable. These are all off until you pick the ones you like.
 - **Search any profile**, including public posts and comments its owner hides from the page, plus profiles and comments from accounts that blocked you.
 - **Your removed content** *(off until you turn it on)*: monitors your own posts and comments in the background of an active Reddit tab (paced, up to 40 requests/hour, configurable per trigger), opens your **Removed** tab straight from saved results, optionally marks status on cards and the toolbar badge, and offers optional **browser notifications** on removals or approvals.
 - **Keep a longer history:** up to 5,000 viewed posts (or no limit) instead of Reddit's 20, plus optional **NSFW posts in History** and desktop **Recent Posts** on this device.
-- **Clean up your own posts.** Redaction overwrites or deletes them in bulk, after you review every match and confirm.
+- **Bulk delete your posts and comments.** Filter by date, community, score and keyword, review every match, then overwrite, delete, or overwrite then delete them.
 
 <details>
 <summary>More for accounts and profiles</summary>
@@ -165,7 +166,8 @@ Long threads, made readable. These are all off until you pick the ones you like.
 
 ---
 
-## The archive
+<a id="the-archive"></a>
+## See deleted comments (the archive)
 
 *Optional, off by default.* Turn on **Use the archive** to fill gaps from [Arctic Shift](https://arctic-shift.photon-reddit.com), a public archive of Reddit.
 
@@ -248,7 +250,10 @@ None of them receives your Reddit password or session. [PRIVACY.md](PRIVACY.md) 
 No. It's an independent, open-source project and isn't affiliated with Reddit.
 
 **Do I need to be signed in?**
-Not for most features. Chat search, redaction and your removed content need you to be.
+Not for most features. Chat search, bulk delete and your removed content need you to be.
+
+**Does chat search find old messages?**
+Yes, all of them. A search reaches back through every chat to the first message, fetching older history from Reddit as it goes. The first search over a long history takes a little longer; after that it's remembered.
 
 **Does it work on old Reddit?**
 No. It's built for the current website, `www.reddit.com`, on desktop and in mobile browsers.

@@ -44,7 +44,10 @@ await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => {
   const url = new URL(route.request().url());
   const art = S.picture(url.href);
   if (art) return route.fulfill({contentType: 'image/svg+xml', body: art, headers: {'access-control-allow-origin': '*'}});
-  if (url.hostname === 'www.reddit.com' && route.request().resourceType() === 'document' && pages[url.pathname]) return route.fulfill({contentType: 'text/html; charset=utf-8', body: pages[url.pathname]});
+  if (url.hostname === 'www.reddit.com' && url.pathname === '/api/me.json' && pages.me) return route.fulfill({contentType: 'application/json', body: JSON.stringify({data: {name: pages.me, modhash: 'madeupmodhash0000'}})});
+  // The bulk delete dialog reads your profile lists with fetch, so a page answers those requests too.
+  if (url.hostname === 'www.reddit.com' && pages[url.pathname] && (route.request().resourceType() === 'document' || pages.me)) return route.fulfill({contentType: 'text/html; charset=utf-8', body: pages[url.pathname]});
+  if (url.hostname === 'www.reddit.com' && route.request().method() !== 'GET') return route.fulfill({status: 403, body: ''});
   return route.fulfill({status: 404, body: ''});
 });
 await context.addInitScript(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent!important}::-webkit-scrollbar{width:0!important;height:0!important}'; document.addEventListener('DOMContentLoaded', () => (document.head || document.documentElement).append(s)); });
@@ -97,6 +100,31 @@ if (wants('visual')) for (const [theme, dark] of themes) {
   await page.setViewportSize({width: 1160, height: 820});
   await page.goto('https://www.reddit.com/search/?q=misty+mountain+lake&type=media&rt_visual=1', {waitUntil: 'load'}); await wait(4500);
   await page.mouse.move(1150, 810); await wait(300); await shot('visual-' + theme);
+}
+if (wants('mutes')) for (const [theme, dark] of themes) {
+  const rule = (id, kind, pattern, extra = {}) => ({id, kind, pattern, matchMode: 'word', caseSensitive: false, unless: '', targets: ['title', 'body', 'comment'], scope: 'everywhere', subreddits: [], enabled: true, expiresAt: 0, createdAt: 1796000000000, ...extra});
+  await worker.evaluate(store => chrome.storage.local.set({'rt-mute-rules-v1': store}), {schema: 1, allowlistSubreddits: [], rules: [
+    rule('m1', 'keyword', 'spoilers', {unless: 'tagged'}), rule('m2', 'keyword', 'crypto giveaway', {matchMode: 'contains'}),
+    rule('m3', 'user', 'loud_reposter'), rule('m4', 'subreddit', 'popculturechat'), rule('m5', 'keyword', 'election', {expiresAt: 1797900000000}),
+    rule('m6', 'domain', 'clickbait.example'), rule('m7', 'flair', 'Meme', {scope: 'onlyOn', subreddits: ['TinyLandscapes']})]});
+  await settings({feedControls: true, contentMuting: true, muteSelection: true}); pages = {'/r/TinyLandscapes/': S.feedPage({dark})};
+  await page.setViewportSize({width: 1100, height: 860});
+  await page.goto('https://www.reddit.com/r/TinyLandscapes/#rt-mutes', {waitUntil: 'load'}); await wait(3500);
+  await page.mouse.move(1090, 850); await wait(300); await shot('mutes-' + theme);
+}
+if (wants('redact')) for (const [theme, dark] of themes) {
+  const me = S.PROFILE, html = S.profilePage({dark});
+  pages = {me, [`/user/${me}/`]: html, [`/user/${me}/comments/`]: html, [`/user/${me}/submitted/`]: html};
+  await page.setViewportSize({width: 1100, height: 860});
+  await page.goto(`https://www.reddit.com/user/${me}/#rt-redact`, {waitUntil: 'load'}); await wait(3000);
+  await page.mouse.move(1090, 850); await wait(300); await shot('redact-filters-' + theme);
+  await page.evaluate(() => {
+    const set = (name, value) => { const i = document.querySelector(`[data-rt-redact] input[name="${name}"]`); i.value = value; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); };
+    set('olderThanDays', '365'); set('keepScoreAtLeast', '50');
+    [...document.querySelectorAll('[data-rt-redact] button')].find(b => b.textContent.trim() === 'Find matching items').click();
+  });
+  await wait(3500);
+  await page.mouse.move(1090, 850); await wait(300); await shot('redact-' + theme);
 }
 if (wants('popup')) {
   await settings({archiveDiscovery: false});
