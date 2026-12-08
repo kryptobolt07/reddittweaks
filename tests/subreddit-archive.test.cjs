@@ -1,4 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
+const { installClock, clockFor } = require('./helpers/clock.cjs');
 const { compactCss, readStyleModule } = require('./helpers/css.cjs');
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -49,6 +50,7 @@ afterEach(() => {
   for (const [window, archive] of fixtures) {
     if (window.document) {
       archive?.destroy();
+      clockFor(window)?.uninstall();
       window.close();
     }
   }
@@ -69,6 +71,7 @@ async function boot(opts) {
       }
     ),
     W = dom.window;
+  const clock = installClock(null, W); // uninstalled with the window in afterEach
   fixtures.set(W, null);
   const o = { enabled: true, pages: null, owner: 'me', meta: null, recents: null, ...opts };
   if (o.matchMedia) W.matchMedia = o.matchMedia;
@@ -167,7 +170,7 @@ async function boot(opts) {
   });
   fixtures.set(W, sa);
   await sa.ready;
-  return { W, doc: W.document, sa, calls, store };
+  return { W, doc: W.document, sa, calls, store, clock };
 }
 test('community archive owns a shared document subscription only on enabled community routes', async () => {
   const active = new Set();
@@ -1878,7 +1881,7 @@ test('archived comment tree follows Reddit thresholds: top-level batch, a few re
   assert.ok(link, 'deep replies become a link');
   assert.match(link.getAttribute('href'), /\/comments\/abc12\/_\/d6\/$/);
   ctx.doc.querySelector('button[data-rt-ui="archive-more-replies"]').click();
-  await new Promise((r) => ctx.W.requestAnimationFrame(r));
+  await ctx.clock.tickAsync(16);
   await tick();
   assert.equal(
     [...top0.children].filter((c) => c.dataset.rtUi === 'archive-thread-comment').length,
@@ -2083,7 +2086,7 @@ test('after a reload, Back to the archive feed restores the saved reading anchor
   );
   ctx.sa.scan();
   await tick();
-  await new Promise((r) => setTimeout(r, 400));
+  await ctx.clock.tickAsync(400);
   assert.ok(ctx.doc.querySelector('.rt-native-card[data-fullname="t3_a2"]'), 'anchor card rendered');
   assert.ok(moves.includes(120), 'scrolled the anchor card back to its saved offset');
   assert.equal(
@@ -2109,7 +2112,7 @@ test('reloading the archive feed itself starts fresh and clears the saved readin
   );
   ctx.sa.scan();
   await tick();
-  await new Promise((r) => setTimeout(r, 300));
+  await ctx.clock.tickAsync(300);
   assert.equal(moves.length, 0, 'no restore on reload');
   assert.equal(W.sessionStorage.getItem(key), null);
 });
@@ -2128,7 +2131,7 @@ test('after reloading a post, an in-page Back to the feed entry restores the anc
   );
   ctx.sa.scan();
   await tick();
-  await new Promise((r) => setTimeout(r, 400));
+  await ctx.clock.tickAsync(400);
   assert.ok(moves.includes(80), 'restored on Back into the feed entry');
 });
 
@@ -2223,7 +2226,7 @@ test('temporary archive errors retry automatically before asking the reader, wit
   assert.match(ctx.doc.querySelector('.rt-sra-foot').textContent, /Retrying automatically/);
   assert.equal(ctx.doc.querySelector('[data-rt-retry]'), null, 'no Retry button while retrying');
   for (let i = 0; i < 6; i++) {
-    await new Promise((r) => setTimeout(r, 25));
+    await ctx.clock.tickAsync(25);
     await tick();
   }
   const retry = ctx.doc.querySelector('[data-rt-retry]');

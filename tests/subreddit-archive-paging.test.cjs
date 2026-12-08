@@ -1,4 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
+const { installClock } = require('./helpers/clock.cjs');
 const { compactCss, readStyleModule } = require('./helpers/css.cjs');
 // Archive feed loading, paging and states: Reddit-sized pages, one halo per loading group,
 // filter changes that drop stale work, bounded scans with explicit empty states, virtualized
@@ -54,6 +55,7 @@ test('archive scroll anchors keep the exact result count without scanning every 
   const now = Math.floor(Date.now() / 1000),
     rows = batch('anchor', 35, now - 86400 + 34 * 60);
   const ctx = await boot({
+    t,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_top=1&rt_date=24h',
     pages: () => [{ items: rows, hasMore: false, cursor: null }],
     now
@@ -118,6 +120,7 @@ function fakeIO(W) {
   return observers;
 }
 async function boot({
+  t,
   url = 'https://www.reddit.com/r/gone/?rt_view=archive',
   pages,
   io = false,
@@ -130,6 +133,7 @@ async function boot({
       pretendToBeVisual: true
     }),
     W = dom.window;
+  if (t) installClock(t, W);
   if (now !== undefined) W.Date.now = () => now * 1000;
   for (const f of [
     'search-core.js',
@@ -180,8 +184,9 @@ const gated = () => {
   return { gate, release };
 };
 
-test('the feed reveals Reddit-sized pages of 25 from one 100-post archive read', async () => {
+test('the feed reveals Reddit-sized pages of 25 from one 100-post archive read', async (t) => {
   const ctx = await boot({
+    t,
     pages: () => [
       { items: batch('p', 100, 1500000000), searchedBackTo: 1490000000, hasMore: false, cursor: null }
     ]
@@ -204,8 +209,9 @@ test('the feed reveals Reddit-sized pages of 25 from one 100-post archive read',
   assert.equal(ctx.doc.querySelector('[data-rt-more]'), null);
 });
 
-test('scrolling reveals the next page, keeps the halo at the end of the feed and prefetches before the buffer runs out', async () => {
+test('scrolling reveals the next page, keeps the halo at the end of the feed and prefetches before the buffer runs out', async (t) => {
   const ctx = await boot({
+    t,
     io: true,
     pages: (options) =>
       options.cursor
@@ -243,10 +249,11 @@ test('scrolling reveals the next page, keeps the halo at the end of the feed and
   assert.match(ctx.sa.footEl.textContent, /End of what the archive returned/);
 });
 
-test('clearing a filter drops the old scan: no stale cards and no error from the superseded request', async () => {
+test('clearing a filter drops the old scan: no stale cards and no error from the superseded request', async (t) => {
   const old = gated();
   let first = true;
   const ctx = await boot({
+    t,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_type=crosspost',
     pages: async (options) => {
       if (first) {
@@ -295,7 +302,7 @@ test('clearing a filter drops the old scan: no stale cards and no error from the
   assert.equal(ctx.sa.states.size, 1, 'only the active feed state is kept');
 });
 
-test('a filter change discards in-flight results, so filtered counts do not depend on the previous filter', async () => {
+test('a filter change discards in-flight results, so filtered counts do not depend on the previous filter', async (t) => {
   // Three archive pages; images on every page, one video on the second.
   const archive = (options) =>
     !options.cursor
@@ -328,6 +335,7 @@ test('a filter change discards in-flight results, so filtered counts do not depe
             }
           ];
   const direct = await boot({
+    t,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_type=image',
     pages: archive
   });
@@ -335,6 +343,7 @@ test('a filter change discards in-flight results, so filtered counts do not depe
   assert.equal(expected.length, 6, 'the image scan reads every page it needs');
   // Arriving at Images after Videos had paged deeper gives the same list.
   const after = await boot({
+    t,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_type=video',
     pages: archive
   });
@@ -349,6 +358,7 @@ test('a filter change discards in-flight results, so filtered counts do not depe
   const held = gated();
   let n = 0;
   const late = await boot({
+    t,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_type=video',
     pages: async (options) => {
       if (++n === 1) {
@@ -373,8 +383,9 @@ test('a filter change discards in-flight results, so filtered counts do not depe
   assert.equal(late.doc.querySelector('[data-fullname="t3_late"]'), null);
 });
 
-test('a filter with no matches scans with the halo, then pauses on a clear empty state with the coverage date', async () => {
+test('a filter with no matches scans with the halo, then pauses on a clear empty state with the coverage date', async (t) => {
   const ctx = await boot({
+    t,
     io: true,
     url: 'https://www.reddit.com/r/gone/?rt_view=archive&rt_type=crosspost',
     pages: (options, count) => {
@@ -415,7 +426,11 @@ test('a filter with no matches scans with the halo, then pauses on a clear empty
 });
 
 test('scrolling and paging retain every loaded native card without blank placeholders or reconnections', async (t) => {
-  const ctx = await boot({ io: true, pages: () => [{ items: batch('p', 100, 1500000000), hasMore: false }] });
+  const ctx = await boot({
+    t,
+    io: true,
+    pages: () => [{ items: batch('p', 100, 1500000000), hasMore: false }]
+  });
   t.after(() => ctx.W.close());
   for (let i = 0; i < 3; i++) ctx.feedIO.fire([[ctx.sa.sentinel, true]]);
   const original = cards(ctx.doc);
@@ -442,6 +457,7 @@ test('initial and subsequent comment pages use one halo and scrolling instead of
     more = gated();
   let reads = 0;
   const ctx = await boot({
+    t,
     io: true,
     url: 'https://www.reddit.com/r/gone/comments/abc12/title/',
     archive: async (message) => {
@@ -492,6 +508,7 @@ test('a collapsed archived comment hides its replies', () => {
 test('repeated thread cursors stop automatic paging, and empty advancing pages pause after three reads', async (t) => {
   let reads = 0;
   const stuck = await boot({
+    t,
     io: true,
     url: 'https://www.reddit.com/r/gone/comments/abc12/title/',
     archive: async (message) =>
@@ -509,6 +526,7 @@ test('repeated thread cursors stop automatic paging, and empty advancing pages p
   assert.equal(halos(stuck.doc).length, 0);
   reads = 0;
   const empty = await boot({
+    t,
     io: true,
     url: 'https://www.reddit.com/r/gone/comments/abc12/title/',
     archive: async (message) =>

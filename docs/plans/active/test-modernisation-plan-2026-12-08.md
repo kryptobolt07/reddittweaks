@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `1 / 12` items complete
+- **Progress:** `2 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -52,7 +52,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [ ] **M02** `video-control`: split by concern and move hover/settle/preview waits to virtual time.
   - *Files:* `tests/video-control*.test.cjs`
   - *Verify:* same test count; each file ≤ 5 s standalone.
-- [ ] **M03** Subreddit archive: `subreddit-archive-paging`, `subreddit-archive`.
+- [x] **M03** Subreddit archive: `subreddit-archive-paging`, `subreddit-archive`.
   - *Files:* `tests/subreddit-archive*.test.cjs`
   - *Verify:* same test count; each file ≤ 5 s.
 - [ ] **M04** Popup and extension UI: `tweaks-popup`, `unified-extension-ui`, `removal-popup`, `removed-profile-section`.
