@@ -99,15 +99,26 @@ function setup(t, { cache, tab = 1, cards = {}, unnamed = [], compact = false } 
   let now = 1800000000000;
   const realSetTimeout = W.setTimeout.bind(W);
   W.Date.now = () => now;
-  W.setTimeout = (fn, ms = 0, ...args) =>
-    realSetTimeout(
+  // Every virtual timer fires on the next real turn; pending ones are counted so settle() can stop once nothing is left.
+  const realClearTimeout = W.clearTimeout.bind(W),
+    pending = new Set();
+  W.setTimeout = (fn, ms = 0, ...args) => {
+    const id = realSetTimeout(
       () => {
+        pending.delete(id);
         now += ms;
         fn(...args);
       },
       0,
       ...args
     );
+    pending.add(id);
+    return id;
+  };
+  W.clearTimeout = (id) => {
+    pending.delete(id);
+    realClearTimeout(id);
+  };
   const requests = [];
   let active = 0,
     peak = 0;
@@ -217,8 +228,13 @@ function setup(t, { cache, tab = 1, cards = {}, unnamed = [], compact = false } 
       return data;
     };
   }
+  // Up to `ms` real 2 ms turns, ending early once no timer or request is left and three quiet turns have passed.
   const settle = async (ms = 60) => {
-    for (let i = 0; i < ms; i++) await new Promise((resolve) => realSetTimeout(resolve, 2));
+    let quiet = 0;
+    for (let i = 0; i < ms && quiet < 3; i++) {
+      await new Promise((resolve) => realSetTimeout(resolve, 2));
+      quiet = pending.size === 0 && active === 0 ? quiet + 1 : 0;
+    }
   };
   return {
     W,

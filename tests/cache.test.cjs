@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 function storage() {
@@ -79,6 +80,7 @@ function broker() {
   return { local, session, send, start, sender };
 }
 const owner = '@t2_me:reddit.com';
+const liveClocks = new Set();
 function environment(cache, tab = 1, { content = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/chat/',
@@ -86,6 +88,14 @@ function environment(cache, tab = 1, { content = false } = {}) {
     pretendToBeVisual: true
   });
   const W = dom.window;
+  // Extension timers run on a virtual clock; tick() advances every open window's clock, and closing a window ends its clock.
+  const clock = installClock(null, W);
+  liveClocks.add(clock);
+  const close = W.close.bind(W);
+  W.close = () => {
+    if (liveClocks.delete(clock)) clock.uninstall();
+    close();
+  };
   W.chrome = { runtime: { sendMessage: (message) => cache.send(message, cache.sender(tab)) } };
   W.matchMedia = () => ({ matches: true });
   W.HTMLElement.prototype.scrollIntoView = function () {};
@@ -112,7 +122,21 @@ function environment(cache, tab = 1, { content = false } = {}) {
   }
   return { dom, W, api, client, listeners };
 }
-const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 250));
+const tick = async (ms) => {
+  for (const clock of [...liveClocks]) await clock.tickAsync(ms || 250);
+};
+// Resolves once the promise settles, advancing the windows' virtual clocks in steps (the crawl pauses between pages).
+const until = async (promise) => {
+  let settled = false;
+  const watch = () => {
+    settled = true;
+  };
+  promise.then(watch, watch);
+  for (let step = 0; step < 400 && !settled; step++) await tick(250);
+  return promise;
+};
+// Broker-only tests have no window clock: this race really waits on the wall clock.
+const realTick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test('broker serializes simultaneous directory fetches, persists the lease across restart, and isolates accounts', async (t) => {
   const cache = broker();
   const [a, b] = await Promise.all([
@@ -194,16 +218,16 @@ test('saved directory survives a new tab, issues no Reddit reads, and can open a
   const cache = broker();
   const first = environment(cache);
   t.after(() => first.dom.window.close());
-  const records = await first.W.RCSDirectory.load().promise;
+  const records = await until(first.W.RCSDirectory.load().promise);
   assert.equal(records.length, 7);
   assert.ok(first.api.calls.some((call) => call.method === 'rooms' && call.options.page_size === 200));
   first.dom.window.close();
   const second = environment(cache, 2);
   t.after(() => second.dom.window.close());
-  const restored = await second.W.RCSDirectory.load().promise;
+  const restored = await until(second.W.RCSDirectory.load().promise);
   assert.equal(restored.find((record) => record.id === 'oldfriend').name, 'old_friend');
   assert.equal(second.api.calls.length, 0);
-  await second.W.RCSData.request('open', { roomId: 'oldfriend' }).promise;
+  await until(second.W.RCSData.request('open', { roomId: 'oldfriend' }).promise);
   assert.equal(second.api.active.id, 'oldfriend');
   assert.equal(second.api.calls[0].method, 'rooms');
   second.dom.window.close();
@@ -231,7 +255,7 @@ test('pending invite status persists without a forbidden lookup and resolves aft
   const first = environment(cache);
   t.after(() => first.dom.window.close());
   addRestricted(first);
-  const records = await first.W.RCSDirectory.load().promise;
+  const records = await until(first.W.RCSDirectory.load().promise);
   assert.equal(records.find((r) => r.id === 'oldfriend').name, 'old_friend');
   assert.equal(records.find((r) => r.id === 'restricted').status, 'invite-pending');
   assert.equal(lookups, 0);
@@ -244,7 +268,7 @@ test('pending invite status persists without a forbidden lookup and resolves aft
   const second = environment(cache, 2);
   t.after(() => second.dom.window.close());
   addRestricted(second);
-  const restored = await second.W.RCSDirectory.load().promise;
+  const restored = await until(second.W.RCSDirectory.load().promise);
   assert.equal(restored.find((r) => r.id === 'restricted').identityPending, true);
   assert.equal(lookups, 0);
   assert.equal(second.api.calls.length, 0);
@@ -265,7 +289,7 @@ test('pending invite status persists without a forbidden lookup and resolves aft
           }
         : room
     );
-  const accepted = await second.W.RCSDirectory.load().promise;
+  const accepted = await until(second.W.RCSDirectory.load().promise);
   assert.equal(accepted.find((r) => r.id === 'restricted').membership, 'join');
   assert.equal(accepted.find((r) => r.id === 'restricted').type, 'reddit_modmail');
   assert.equal(accepted.find((r) => r.id === 'restricted').name, 'Community invitation');
@@ -304,7 +328,7 @@ test('native membership acceptance resolves a saved pending request without a di
     lookups++;
     throw Object.assign(Error('forbidden'), { httpStatus: 403 });
   };
-  const pending = await env.W.RCSDirectory.load().promise;
+  const pending = await until(env.W.RCSDirectory.load().promise);
   assert.equal(pending.find((r) => r.id === invitation.roomId).status, 'invite-pending');
   assert.equal(lookups, 0);
   env.api.calls.length = 0;
@@ -318,7 +342,7 @@ test('native membership acceptance resolves a saved pending request without a di
     content: { membership: 'join' }
   });
   await tick(400);
-  const accepted = await env.W.RCSDirectory.load().promise;
+  const accepted = await until(env.W.RCSDirectory.load().promise);
   const room = accepted.find((r) => r.id === invitation.roomId);
   assert.equal(room.membership, 'join');
   assert.equal(room.status, '');
@@ -336,7 +360,9 @@ test('parallel tabs share a single full directory fetch', async (t) => {
     b.dom.window.close();
   });
   t.after(() => a.dom.window.close());
-  const results = await Promise.all([a.W.RCSDirectory.load().promise, b.W.RCSDirectory.load().promise]);
+  const results = await until(
+    Promise.all([a.W.RCSDirectory.load().promise, b.W.RCSDirectory.load().promise])
+  );
   assert.equal(results[0].length, 7);
   assert.equal(results[1].length, 7);
   assert.equal(
@@ -352,7 +378,7 @@ test('native sync with unchanged roster makes no reads; a new DM resolves only t
   const cache = broker();
   const env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   env.api.calls.length = 0;
   let changes = 0;
   env.W.RCSDirectory.onChange(() => changes++);
@@ -375,11 +401,11 @@ test('native sync with unchanged roster makes no reads; a new DM resolves only t
   env.listeners.get('Room')();
   await tick(450);
   assert.equal(changes, 1);
-  const records = await env.W.RCSDirectory.load().promise;
+  const records = await until(env.W.RCSDirectory.load().promise);
   assert.equal(records.length, 8);
   assert.equal(env.api.calls.length, 0);
   assert.deepEqual(profiles, ['t2_new']);
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal(profiles.length, 1);
   env.dom.window.close();
 });
@@ -387,9 +413,9 @@ test('explicit refresh rebuilds; expired cache does not crawl all rooms; account
   const cache = broker();
   const env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   env.api.calls.length = 0;
-  await env.W.RCSDirectory.load(true).promise;
+  await until(env.W.RCSDirectory.load(true).promise);
   assert.equal(
     env.api.calls.filter((call) => call.method === 'rooms' && call.options.page_size === 200).length,
     1
@@ -397,20 +423,20 @@ test('explicit refresh rebuilds; expired cache does not crawl all rooms; account
   const key = Object.keys(cache.local.data)[0];
   cache.local.data[key].fetchedAt = Date.now() - 25 * 60 * 60 * 1000;
   env.api.calls.length = 0;
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal(
     env.api.calls.filter((call) => call.method === 'rooms' && call.options.page_size === 200).length,
     0
   );
   await cache.session.clear();
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal(
     env.api.calls.filter((call) => call.method === 'rooms' && call.options.page_size === 200).length,
     0
   );
   env.client.getUserId = () => '@t2_other:reddit.com';
   env.api.calls.length = 0;
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.ok(env.api.calls.some((call) => call.method === 'rooms' && call.options.page_size === 200));
   assert.equal(Object.keys(cache.local.data).length, 2);
   env.dom.window.close();
@@ -420,7 +446,7 @@ test('clearing saved usernames is available to the extension popup and excludes 
   cache.local.data.unrelated = { keep: true };
   const env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal((await cache.send({ action: 'clear' })).ok, false);
   const result = await cache.send(
     { action: 'clear' },
@@ -487,17 +513,17 @@ test('one cancelled subscriber does not abort a shared load; failed reads releas
   a.cancel();
   assert.equal(await cancelled, 'Search cancelled');
   release();
-  assert.equal((await b.promise).length, 7);
+  assert.equal((await until(b.promise)).length, 7);
   env.client.getRoomList = async (t) => {
     throw Object.assign(Error('test'), { httpStatus: 400 });
   };
-  await assert.rejects(env.W.RCSDirectory.load(true).promise, /HTTP 400/);
+  await assert.rejects(until(env.W.RCSDirectory.load(true).promise), /HTTP 400/);
   assert.equal(
     Object.keys(cache.session.data).filter((key) => key.startsWith('rcs-directory-lease:')).length,
     0
   );
   env.client.getRoomList = original;
-  assert.equal((await env.W.RCSDirectory.load(true).promise).length, 7);
+  assert.equal((await until(env.W.RCSDirectory.load(true).promise)).length, 7);
   env.dom.window.close();
 });
 test('a native new-room signal refreshes the visible search automatically and preserves existing result images', async (t) => {
@@ -532,16 +558,16 @@ test('cached results remain immediately usable while another tab holds the refre
   const cache = broker();
   const seed = environment(cache);
   t.after(() => seed.dom.window.close());
-  await seed.W.RCSDirectory.load().promise;
+  await until(seed.W.RCSDirectory.load().promise);
   seed.dom.window.close();
   const lease = await cache.send({ action: 'acquire', owner });
   assert.ok(lease.token);
   const waiting = environment(cache, 2);
   t.after(() => waiting.dom.window.close());
-  const cached = await waiting.W.RCSDirectory.load().promise;
+  const cached = await until(waiting.W.RCSDirectory.load().promise);
   assert.equal(cached.length, 7);
   assert.equal(waiting.api.calls.length, 0);
-  await waiting.W.RCSData.request('open', { roomId: 'oldfriend' }).promise;
+  await until(waiting.W.RCSData.request('open', { roomId: 'oldfriend' }).promise);
   assert.equal(waiting.api.active.id, 'oldfriend');
   assert.equal(waiting.api.calls[0].method, 'rooms');
   await cache.send({ action: 'release', owner, token: lease.token });
@@ -551,7 +577,7 @@ test('browser restart restores a complete index without room or profile requests
   const cache = broker(),
     first = environment(cache);
   t.after(() => first.dom.window.close());
-  await first.W.RCSDirectory.load().promise;
+  await until(first.W.RCSDirectory.load().promise);
   first.dom.window.close();
   await cache.session.clear();
   cache.start();
@@ -563,7 +589,7 @@ test('browser restart restores a complete index without room or profile requests
   fresh.W.RCSAdapter.query('rs-rooms-nav-room', fresh.api.nav).users.getRedditUserById = () => {
     throw Error('Unexpected profile request');
   };
-  const records = await fresh.W.RCSDirectory.load().promise;
+  const records = await until(fresh.W.RCSDirectory.load().promise);
   assert.equal(records.length, 7);
   assert.equal(records.find((r) => r.id === 'oldfriend').name, 'old_friend');
   assert.equal(fresh.api.calls.length, 0);
@@ -589,7 +615,7 @@ test('v1 cache migration retains aliases and strips private fields while perform
   };
   const env = environment(cache);
   t.after(() => env.dom.window.close());
-  const records = await env.W.RCSDirectory.load().promise;
+  const records = await until(env.W.RCSDirectory.load().promise);
   const entry = cache.local.data['rcs-directory-v2:' + owner];
   assert.equal(entry.schema, 2);
   assert.equal(entry.directoryComplete, true);
@@ -626,7 +652,7 @@ test('traffic grants proceed independently of a stalled directory read and keep 
   try {
     const grant = await Promise.race([
       cache.send({ action: 'traffic-acquire', owner }),
-      tick(500).then(() => null)
+      realTick(500).then(() => null)
     ]);
     assert.ok(grant?.token, 'directory reads are on a separate queue');
     assert.equal((await cache.send({ action: 'traffic-renew', owner, token: grant.token })).ok, true);
@@ -667,7 +693,7 @@ test('native startup hydration of known rooms does not refetch their saved profi
   const cache = broker(),
     env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   env.api.calls.length = 0;
   const users = env.W.RCSAdapter.query('rs-rooms-nav-room', env.api.nav).users,
     original = users.getRedditUserById;
@@ -678,14 +704,14 @@ test('native startup hydration of known rooms does not refetch their saved profi
   };
   env.listeners.get('Room')({ roomId: 'alex' });
   await tick(450);
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal(env.api.calls.length, 0);
   assert.equal(lookups.length, 0);
 });
 async function seedRecoveredCache(t, cache) {
   const env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   env.dom.window.close();
   const entry = cache.local.data['rcs-directory-v2:' + owner];
   Object.assign(entry.identities['@t2_alex:reddit.com'], {
@@ -765,7 +791,7 @@ test('missing dates are backfilled in a bulk pass once, persist across restart, 
           : [];
     return data;
   };
-  const records = await env.W.RCSDirectory.load().promise;
+  const records = await until(env.W.RCSDirectory.load().promise);
   assert.equal(records.find((r) => r.id === 'alex').timestamp, 1700000000000);
   assert.equal(records.find((r) => r.id === 'alex').name, 'Odd-Ratio-3098');
   assert.equal(env.api.calls.length, 1);
@@ -773,14 +799,14 @@ test('missing dates are backfilled in a bulk pass once, persist across restart, 
   assert.equal(env.api.calls[0].options.include.state, undefined);
   assert.equal(cache.local.data['rcs-directory-v2:' + owner].activityComplete, true);
   assert.equal(JSON.stringify(cache.local.data).includes('private-date-probe-body'), false);
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   assert.equal(env.api.calls.length, 1);
   env.dom.window.close();
   await cache.session.clear();
   cache.start();
   const restart = environment(cache, 3);
   t.after(() => restart.dom.window.close());
-  const restored = await restart.W.RCSDirectory.load().promise;
+  const restored = await until(restart.W.RCSDirectory.load().promise);
   assert.equal(restored.find((r) => r.id === 'alex').timestamp, 1700000000000);
   assert.equal(restart.api.calls.length, 0);
 });
@@ -788,7 +814,7 @@ test('native timeline timestamps update the saved directory without another room
   const cache = broker(),
     env = environment(cache);
   t.after(() => env.dom.window.close());
-  await env.W.RCSDirectory.load().promise;
+  await until(env.W.RCSDirectory.load().promise);
   env.api.calls.length = 0;
   const getRooms = env.client.getRooms;
   env.client.getRooms = () =>
@@ -805,7 +831,7 @@ test('native timeline timestamps update the saved directory without another room
   };
   env.listeners.get('Room.timeline')({ getRoomId: () => 'alex' });
   await tick(450);
-  const records = await env.W.RCSDirectory.load().promise;
+  const records = await until(env.W.RCSDirectory.load().promise);
   assert.equal(records.find((r) => r.id === 'alex').timestamp, 1800000000000);
   assert.equal(profiles, 0);
   assert.equal(env.api.calls.length, 0);
@@ -845,7 +871,7 @@ test('a stopped stalled request releases its permit and lets another search proc
   await tick(100);
   assert.equal(cache.session.data['rcs-traffic-v1:' + owner].permits.length, 0);
   env.client.getRoomList = read;
-  assert.equal((await env.W.RCSDirectory.load().promise).length, 7);
+  assert.equal((await until(env.W.RCSDirectory.load().promise)).length, 7);
 });
 test('a timed-out native operation releases its queue slot rather than renewing forever', async (t) => {
   const cache = broker(),
@@ -903,7 +929,7 @@ test('an interrupted initial directory crawl resumes its saved page after a new 
     if (options.next_batch === '200') throw Object.assign(Error('interrupted'), { httpStatus: 400 });
     return { rooms: rooms.slice(0, 200), next_batch: '200' };
   };
-  await assert.rejects(first.W.RCSDirectory.load().promise, /HTTP 400/);
+  await assert.rejects(until(first.W.RCSDirectory.load().promise), /HTTP 400/);
   const entry = cache.local.data['rcs-directory-v2:' + owner];
   assert.equal(entry.directoryCursor, '200');
   assert.equal(entry.directoryComplete, false);
@@ -922,7 +948,7 @@ test('an interrupted initial directory crawl resumes its saved page after a new 
       ...(offset + 200 < rooms.length ? { next_batch: String(offset + 200) } : {})
     };
   };
-  const records = await resumed.W.RCSDirectory.load().promise;
+  const records = await until(resumed.W.RCSDirectory.load().promise);
   assert.equal(records.length, 401);
   assert.deepEqual(
     Array.from(
@@ -949,7 +975,7 @@ test('completed room discovery is saved before profile resolution, so a stopped 
   first.dom.window.close();
   const resumed = environment(cache, 2);
   t.after(() => resumed.dom.window.close());
-  const records = await resumed.W.RCSDirectory.load().promise;
+  const records = await until(resumed.W.RCSDirectory.load().promise);
   assert.equal(records.length, 7);
   assert.equal(records.find((r) => r.id === 'oldfriend').name, 'old_friend');
   // The interrupted run never fetched conversation dates, so discovery being complete must not mark dates complete:
@@ -976,7 +1002,7 @@ test('the date backfill resumes its saved page after refresh and retains dates f
     if (options.next_batch === 'older') throw Object.assign(Error('interrupted'), { httpStatus: 400 });
     return { rooms: dated.slice(0, 3), next_batch: 'older' };
   };
-  await assert.rejects(first.W.RCSDirectory.load().promise, /HTTP 400/);
+  await assert.rejects(until(first.W.RCSDirectory.load().promise), /HTTP 400/);
   first.dom.window.close();
   assert.equal(cache.local.data['rcs-directory-v2:' + owner].activityCursor, 'older');
   const resumed = environment(cache, 3);
@@ -986,7 +1012,7 @@ test('the date backfill resumes its saved page after refresh and retains dates f
     assert.equal(options.next_batch, 'older');
     return { rooms: dated.slice(3) };
   };
-  const records = await resumed.W.RCSDirectory.load().promise;
+  const records = await until(resumed.W.RCSDirectory.load().promise);
   assert.equal(records.find((r) => r.id === base[0].room_id).timestamp, 1700000000000);
   assert.equal(resumed.api.calls.length, 1);
   assert.equal(cache.local.data['rcs-directory-v2:' + owner].activityComplete, true);

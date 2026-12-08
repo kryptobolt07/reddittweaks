@@ -8,7 +8,7 @@ const { buildOracleMessages, oracleSearch } = require('./search-oracle-helper.cj
 
 const source = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
-function waitFor(fn, { timeout = 8000, interval = 15 } = {}) {
+function waitFor(fn, { timeout = 8000, interval = 1 } = {}) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const tick = () => {

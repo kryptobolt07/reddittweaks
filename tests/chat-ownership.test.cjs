@@ -10,7 +10,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (check, label) => {
   for (let i = 0; i < 300; i++) {
     if (await check()) return;
-    await wait(10);
+    await wait(1);
   }
   throw Error('Timed out: ' + label);
 };

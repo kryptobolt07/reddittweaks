@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const code = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
+const liveClocks = new Set();
 function setup({ content = false, compact = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://www.reddit.com/chat/',
@@ -11,6 +13,14 @@ function setup({ content = false, compact = false } = {}) {
     pretendToBeVisual: true
   });
   const W = dom.window;
+  // Extension timers run on a virtual clock that tick()/advance() move; closing the window ends it.
+  const clock = installClock(null, W);
+  liveClocks.add(clock);
+  const close = W.close.bind(W);
+  W.close = () => {
+    if (liveClocks.delete(clock)) clock.uninstall();
+    close();
+  };
   W.matchMedia = () => ({ matches: true });
   W.HTMLElement.prototype.scrollIntoView = function () {
     this.dataset.scrolled = 'true';
@@ -59,7 +69,20 @@ function setup({ content = false, compact = false } = {}) {
     }
   };
 }
-const tick = () => new Promise((resolve) => setTimeout(resolve, 250));
+const advance = async (ms) => {
+  for (const clock of [...liveClocks]) await clock.tickAsync(ms);
+};
+const tick = () => advance(250);
+// Resolves once the promise settles, moving the virtual clocks in steps while the page code waits on its own timers.
+const until = async (promise) => {
+  let settled = false;
+  const watch = () => {
+    settled = true;
+  };
+  promise.then(watch, watch);
+  for (let step = 0; step < 400 && !settled; step++) await advance(250);
+  return promise;
+};
 test('initial bulk discovery includes timeline dates without retaining message bodies or creating membership dates', async (t) => {
   const env = setup();
   t.after(() => env.dom.window.close());
@@ -82,7 +105,7 @@ test('initial bulk discovery includes timeline dates without retaining message b
           : [{ type: 'm.room.member', origin_server_ts: 1900000000000, content: {} }];
     return data;
   };
-  const records = await W.RCSData.request('conversations').promise;
+  const records = await until(W.RCSData.request('conversations').promise);
   assert.equal(records.find((r) => r.id === 'alex').timestamp, 1700000000000);
   assert.equal(records.find((r) => r.id === 'jules').timestamp, 0);
   assert.equal(JSON.stringify(records).includes('private-bulk-message'), false);
@@ -93,7 +116,7 @@ test('authenticated directory finds unrendered users and includes their actual p
   t.after(() => env.dom.window.close());
   const { W, api } = env;
   const before = api.nav.shadowRoot.innerHTML;
-  const list = await W.RCSData.request('conversations').promise;
+  const list = await until(W.RCSData.request('conversations').promise);
   assert.equal(list.length, 7);
   const river = list.find((item) => item.id === 'river');
   assert.equal(river.name, 'river_sketches');
@@ -115,7 +138,7 @@ test('history walks sequence cursors to the first event without scrolling or mod
   t.after(() => env.dom.window.close());
   const { W, api } = env;
   const before = api.room.shadowRoot.innerHTML;
-  const messages = await W.RCSData.request('history', { roomId: 'alex' }).promise;
+  const messages = await until(W.RCSData.request('history', { roomId: 'alex' }).promise);
   assert.equal(messages.length, 7);
   assert.match(messages[0].text, /archive/);
   assert.equal(messages[0].author, 'You');
@@ -155,7 +178,7 @@ test('message search has no 5000-message cutoff', async (t) => {
             .reverse()
         }
       : { events: [] };
-  const messages = await W.RCSData.request('history', { roomId: 'alex' }).promise;
+  const messages = await until(W.RCSData.request('history', { roomId: 'alex' }).promise);
   assert.equal(messages.length, 6001);
   assert.equal(messages[0].text, 'oldest needle');
   const index = new W.RCSCore.MessageIndex(Infinity);
@@ -207,7 +230,7 @@ test('history applies edits and redactions and loads reply threads in background
           ]
         }
       : native(method, path, params);
-  const messages = await W.RCSData.request('history', { roomId: 'alex' }).promise;
+  const messages = await until(W.RCSData.request('history', { roomId: 'alex' }).promise);
   assert.ok(
     messages.some((message) => message.id === original[2].event_id && message.text === 'Corrected message')
   );
@@ -220,10 +243,10 @@ test('native navigation opens an unrendered conversation and jumps directly to a
   const env = setup({ compact: true });
   t.after(() => env.dom.window.close());
   const { W, api } = env;
-  const open = await W.RCSData.request('open', { roomId: 'river' }).promise;
+  const open = await until(W.RCSData.request('open', { roomId: 'river' }).promise);
   assert.equal(open.route, '/room/river');
   assert.equal(api.active.id, 'river');
-  const jump = await W.RCSData.request('jump', { roomId: 'alex', eventId: 'alex-remote-0' }).promise;
+  const jump = await until(W.RCSData.request('jump', { roomId: 'alex', eventId: 'alex-remote-0' }).promise);
   assert.equal(jump.route, '/room/alex/event/alex-remote-0');
   assert.equal(api.active.id, 'alex');
   assert.ok(W.RCSAdapter.messages(api.room).some((message) => message.id === 'alex-remote-0'));
@@ -288,7 +311,7 @@ test('saved-result navigation proceeds while initial sync and native cache impor
   const directoryResult = directory.promise.catch((error) => error.message);
   const navigation = W.RCSData.request('jump', { roomId: 'alex', eventId: 'alex-remote-0' });
   const result = await Promise.race([
-    navigation.promise,
+    until(navigation.promise),
     new Promise((_, reject) =>
       setTimeout(() => reject(Error('Navigation waited for bulk startup work')), 150)
     )
@@ -317,7 +340,7 @@ test('navigation still waits for an authenticated client and a callable native r
   router.navigate = null;
   client.isInitialSyncComplete = () => false;
   const task = W.RCSData.request('open', { roomId: 'river' });
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await advance(30);
   assert.equal(api.active.id, 'alex');
   client.http.authedRequest = authed;
   await tick();
@@ -326,7 +349,7 @@ test('navigation still waits for an authenticated client and a callable native r
     routes++;
     return navigate(route);
   };
-  const result = await task.promise;
+  const result = await until(task.promise);
   assert.equal(result.route, '/room/river');
   assert.equal(routes, 1);
   assert.equal(env.scrollWrites, 0);
@@ -384,7 +407,7 @@ test('uncached exact events use the interactive request slot while directory dis
   };
   const directory = W.RCSData.request('conversations');
   const directoryResult = directory.promise.catch((error) => error.message);
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await advance(30);
   assert.ok(finishDirectory);
   const result = await W.RCSData.request('jump', { roomId: 'alex', eventId: 'missing-from-native-cache' })
     .promise;
@@ -395,7 +418,7 @@ test('uncached exact events use the interactive request slot while directory dis
   directory.cancel();
   finishDirectory({ rooms: [] });
   assert.equal(await directoryResult, 'Search cancelled');
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await advance(30);
 });
 test('unavailable exact events fail visibly without navigating to a false successful jump', async (t) => {
   const env = setup();
@@ -429,7 +452,9 @@ test('cold saved-room navigation leaves native routing able to initialize an unc
     loads++;
     throw Error('Room not found');
   };
-  const result = await W.RCSData.request('jump', { roomId: 'oldfriend', eventId: 'saved-event' }).promise;
+  const result = await until(
+    W.RCSData.request('jump', { roomId: 'oldfriend', eventId: 'saved-event' }).promise
+  );
   assert.equal(result.route, '/room/oldfriend/event/saved-event');
   assert.equal(api.active.id, 'oldfriend');
   assert.equal(loads, 0);
@@ -471,7 +496,7 @@ test('cancel stops further pagination after the in-flight request; unsupported p
   await tick();
   assert.equal(count, 1);
   api.app.querySelector('rs-matrix-client').client.getRoomList = async () => ({ rooms: null });
-  await assert.rejects(W.RCSData.request('conversations').promise, /incomplete/);
+  await assert.rejects(until(W.RCSData.request('conversations').promise), /incomplete/);
   env.dom.window.close();
 });
 test('directory loading waits for Reddit authentication and initial sync to complete', async (t) => {
@@ -481,10 +506,10 @@ test('directory loading waits for Reddit authentication and initial sync to comp
   let connected = false;
   api.app.querySelector('rs-matrix-client').client.isInitialSyncComplete = () => connected;
   const task = W.RCSData.request('conversations');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await advance(50);
   assert.equal(api.calls.length, 0);
   connected = true;
-  const rooms = await task.promise;
+  const rooms = await until(task.promise);
   assert.equal(rooms.length, 7);
   assert.equal(api.calls[0].method, 'rooms');
   env.dom.window.close();
@@ -521,10 +546,10 @@ test('native cache pages complete before the directory model is read', async (t)
   let finish;
   client.syncApi = { savedSyncPromise: new Promise((resolve) => (finish = resolve)) };
   const task = W.RCSData.request('conversations');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await advance(50);
   assert.equal(api.calls.length, 0);
   finish();
-  const records = await task.promise;
+  const records = await until(task.promise);
   assert.ok(records.some((record) => record.name === 'old_friend'));
   assert.equal(env.scrollWrites, 0);
   env.dom.window.close();
@@ -645,9 +670,9 @@ test('missing retained identities use one small state read and reuse it on refre
     }
     return original(method, path, params);
   };
-  let records = await W.RCSData.request('conversations').promise;
+  let records = await until(W.RCSData.request('conversations').promise);
   assert.equal(records.find((record) => record.id === 'oldfriend').name, 'Odd-Ratio-3098');
-  records = await W.RCSData.request('conversations').promise;
+  records = await until(W.RCSData.request('conversations').promise);
   assert.equal(records.find((record) => record.id === 'oldfriend').name, 'Odd-Ratio-3098');
   const reads = api.calls.filter(
     (call) => call.path === '/rooms/oldfriend/events' && call.params?.before === 1
@@ -671,7 +696,7 @@ test('history reuses state supplied with message pages to resolve deleted messag
     if (path === '/rooms/alex/events') data.state = [formerMember()];
     return data;
   };
-  const messages = await W.RCSData.request('history', { roomId: 'alex' }).promise;
+  const messages = await until(W.RCSData.request('history', { roomId: 'alex' }).promise);
   const message = messages.find((message) => message.sender === '@t2_alex:reddit.com');
   assert.equal(message.author, 'Odd-Ratio-3098');
   assert.equal(message.authorHistorical, true);
@@ -709,7 +734,7 @@ test('a profile relation for a different sender cannot replace the target member
       );
     return data;
   };
-  const records = await W.RCSData.request('conversations').promise;
+  const records = await until(W.RCSData.request('conversations').promise);
   const target = records.find((record) => record.id === 'alex');
   assert.equal(target.name, 'Odd-Ratio-3098');
   assert.ok(!target.aliases.includes('DifferentSender'));
@@ -740,7 +765,7 @@ test('deleted identities are recovered from membership metadata without peeking 
     }
     return read(method, path, params);
   };
-  const records = await W.RCSData.request('conversations').promise;
+  const records = await until(W.RCSData.request('conversations').promise);
   assert.equal(records.find((r) => r.id === 'oldfriend').name, 'Odd-Ratio-3098');
   assert.equal(api.calls.filter((c) => c.path === '/rooms/oldfriend/members').length, 1);
   assert.equal(
@@ -762,7 +787,7 @@ test('native unread counts are local metadata and receipt changes do not issue r
     }));
   client.on = (name, handler) => handlers.set(name, handler);
   client.off = () => {};
-  const context = await W.RCSData.request('directory-context').promise;
+  const context = await until(W.RCSData.request('directory-context').promise);
   assert.equal(context.roomMeta.alex.unreadCount, 3);
   assert.equal(context.roomMeta.jules.unreadCount, 0);
   const calls = api.calls.length;
@@ -772,7 +797,7 @@ test('native unread counts are local metadata and receipt changes do not issue r
   for (let i = 0; i < 5; i++) handlers.get('Room.receipt')?.({ roomId: 'alex' });
   let bursts = 0;
   W.document.addEventListener('rcs-conversation-activity', () => bursts++);
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await advance(150);
   assert.equal(bursts, 1, 'a burst of receipts sends one snapshot');
   assert.equal(received.owner, context.owner);
   assert.equal(received.roomMeta.alex.unreadCount, 0);
@@ -793,7 +818,7 @@ test('a request permit granted after the page stopped waiting is handed back', a
         if (value.action === 'traffic-acquire') {
           if (late) {
             late = false;
-            await new Promise((resolve) => setTimeout(resolve, 80));
+            await advance(80);
             return { ok: true, token: 'late-token' };
           }
           return { ok: true, token: 'second' };
@@ -803,17 +828,17 @@ test('a request permit granted after the page stopped waiting is handed back', a
       }
     }
   };
-  await W.RCSData.request('jump', { roomId: 'alex', eventId: 'missing-from-native-cache' }).promise.catch(
-    () => {}
-  );
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await until(
+    W.RCSData.request('jump', { roomId: 'alex', eventId: 'missing-from-native-cache' }).promise
+  ).catch(() => {});
+  await advance(150);
   assert.ok(released.includes('late-token'), 'the late grant was released');
 });
 test("identity reads use the watched native client without rescanning Reddit's chat", async (t) => {
   const env = setup();
   t.after(() => env.dom.window.close());
   const { W } = env;
-  const first = await W.RCSData.request('identity-context').promise;
+  const first = await until(W.RCSData.request('identity-context').promise);
   assert.ok(first.owner);
   let scans = 0;
   const all = W.document.querySelectorAll.bind(W.document);
@@ -822,12 +847,12 @@ test("identity reads use the watched native client without rescanning Reddit's c
     return all(selector);
   };
   for (let i = 0; i < 3; i++)
-    assert.equal((await W.RCSData.request('identity-context').promise).owner, first.owner);
+    assert.equal((await until(W.RCSData.request('identity-context').promise)).owner, first.owner);
   assert.equal(scans, 0, "no full scan while the client's element is still on the page");
   W.document.querySelector('rs-matrix-client').remove();
   const cancelled = W.RCSData.request('identity-context');
   const pending = cancelled.promise.catch(() => {});
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await advance(50);
   cancelled.cancel();
   await pending;
   assert.equal(scans, 0, 'rediscovery stays scoped after the client detaches');

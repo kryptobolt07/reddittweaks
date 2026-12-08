@@ -4,8 +4,24 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
+const { installClock } = require('./helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const liveClocks = new Set();
+// Resolves once the promise settles, moving the virtual clocks in steps while the page code waits on its own timers.
+const until = async (promise) => {
+  let settled = false;
+  const watch = () => {
+    settled = true;
+  };
+  promise.then(watch, watch);
+  for (let step = 0; step < 400 && !settled; step++) await wait(50);
+  return promise;
+};
+// Page timers are virtual; the real turns afterwards let fake-indexeddb (which uses Node's setImmediate) finish.
+const wait = async (ms) => {
+  for (const clock of [...liveClocks]) await clock.tickAsync(ms);
+  for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
 const message = (id, room_id = 'unsearched', extra = {}) => ({
   event_id: id,
   room_id,
@@ -34,6 +50,13 @@ function setup(configure = () => {}) {
       runScripts: 'outside-only'
     }),
     W = dom.window;
+  const clock = installClock(null, W);
+  liveClocks.add(clock);
+  const close = W.close.bind(W);
+  W.close = () => {
+    if (liveClocks.delete(clock)) clock.uninstall();
+    close();
+  };
   for (const file of ['demo/fixture.js', 'extension/history-store.js', 'extension/native-identities.js'])
     W.eval(source(file));
   const api = W.ChatFixture.build(W.document.body),
@@ -234,7 +257,7 @@ test('native callbacks fail open and switching client/account detaches watchers 
   const next = { ...env.client, getUserId: () => '@t2_second:reddit.com' };
   const nextHandlers = emitter(next);
   env.matrix.client = next;
-  await env.W.RCSData.request('identity-context').promise;
+  await until(env.W.RCSData.request('identity-context').promise);
   assert.equal(env.handlers.get('event').size, 0);
   assert.equal(nextHandlers.get('event').size, 1);
   oldCallback({ event: message('stale') });
@@ -246,7 +269,7 @@ test('native callbacks fail open and switching client/account detaches watchers 
   next.getUserId = () => owner;
   next.emit('event', { event: message('queued-during-switch') });
   assert.equal(env.batches.length, 1);
-  await env.W.RCSData.request('identity-context').promise;
+  await until(env.W.RCSData.request('identity-context').promise);
   next.emit('event', { event: message('third') });
   assert.equal(env.batches.at(-1).owner, owner);
   assert.equal(nextHandlers.get('event').size, 1);
@@ -269,7 +292,7 @@ test('native client listeners and discovery follow fullscreen, floating, minimiz
       connectedCallback() {}
     }
   );
-  await W.RCSData.request('identity-context').promise;
+  await until(W.RCSData.request('identity-context').promise);
   await wait(20); // First announced chat arms its own discovery heartbeat.
   const count = (watchers) => [...watchers.values()].reduce((total, group) => total + group.size, 0);
   const before = count(handlers),
@@ -302,7 +325,7 @@ test('native client listeners and discovery follow fullscreen, floating, minimiz
   const floating = W.ChatFixture.build(host, { compact: true });
   const floatingClient = floating.app.querySelector('rs-matrix-client').client,
     floatingHandlers = emitter(floatingClient);
-  await W.RCSData.request('identity-context').promise;
+  await until(W.RCSData.request('identity-context').promise);
   assert.equal(count(floatingHandlers), before, 'the fallback finds a floating shell nested below a wrapper');
   host.hidden = true;
   const maximize = W.document.createElement('button');
@@ -319,7 +342,7 @@ test('native client listeners and discovery follow fullscreen, floating, minimiz
   W.document.body.append(outer);
   host.hidden = false;
   maximize.remove();
-  await W.RCSData.request('identity-context').promise;
+  await until(W.RCSData.request('identity-context').promise);
   assert.equal(count(floatingHandlers), before, 'the same client can reconnect with a fresh binding');
   floatingClient.emit('event', { event: message('restored-message') });
   assert.equal(env.batches.at(-1).events[0].event_id, 'restored-message');
@@ -347,7 +370,7 @@ test('reconnecting the same native client does not refill a timeline cleared whi
     new W.CustomEvent('rcs-message-cache-reset', { detail: JSON.stringify({ owner: client.getUserId() }) })
   );
   W.document.body.append(app);
-  await W.RCSData.request('identity-context').promise;
+  await until(W.RCSData.request('identity-context').promise);
   await wait(20);
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 1);
   client.emit('event', { event: message('new', 'room') });
@@ -373,7 +396,7 @@ test('already fetched history pages persist out-of-order edits/redactions, even 
   originals.push(
     message('remove', 'alex', { seq_id: '8', type: 'm.room.redaction', redacts: originals[2].event_id })
   );
-  const records = await env.W.RCSData.request('history', { roomId: 'alex' }).promise;
+  const records = await until(env.W.RCSData.request('history', { roomId: 'alex' }).promise);
   const pages = env.batches.filter((batch) => batch.source === 'history-page');
   assert.equal(
     pages[0].events.some((event) => event.event_id === 'edit'),
@@ -399,7 +422,7 @@ test('directory capture uses returned bodies without changing native request par
     data.rooms[0].chunk = [message('bulk', data.rooms[0].room_id)];
     return data;
   };
-  const records = await env.W.RCSData.request('conversations').promise;
+  const records = await until(env.W.RCSData.request('conversations').promise);
   assert.equal(
     env.batches.some((batch) => batch.events.some((event) => event.event_id === 'bulk')),
     true
@@ -455,7 +478,9 @@ test('local native IndexedDB import reads bounded readonly transactions and neve
   let timeout;
   const progress = [],
     result = await Promise.race([
-      env.W.RCSData.request('cache-native-history', {}, (value) => progress.push(value.loaded)).promise,
+      until(
+        env.W.RCSData.request('cache-native-history', {}, (value) => progress.push(value.loaded)).promise
+      ),
       new Promise(
         (_, reject) =>
           (timeout = setTimeout(() => reject(Error('local cache waited for native startup sync')), 1000))
@@ -502,7 +527,7 @@ test('a stalled native cache cursor stops without marking import complete or wai
       }
     }
   };
-  await assert.rejects(env.W.RCSData.request('cache-native-history').promise, /local cache timed out/);
+  await assert.rejects(until(env.W.RCSData.request('cache-native-history').promise), /local cache timed out/);
   assert.equal(aborted, 1);
   assert.equal(env.api.calls.length, 0);
 });
@@ -523,7 +548,7 @@ test('local-only IDs in Reddit’s cache are skipped without treating reconcilia
     });
     tx.oncomplete = resolve;
   });
-  const result = await env.W.RCSData.request('cache-native-history').promise;
+  const result = await until(env.W.RCSData.request('cache-native-history').promise);
   assert.equal(result.available, true);
   assert.equal(result.imported, 1);
   assert.equal(env.batches.flatMap((b) => b.events).length, 1);
@@ -563,10 +588,10 @@ test('an importer cursor failure cannot bubble its abort into Reddit’s databas
     }
     return tx;
   };
-  await assert.rejects(env.W.RCSData.request('cache-native-history').promise, /Unable to load Reddit/);
+  await assert.rejects(until(env.W.RCSData.request('cache-native-history').promise), /Unable to load Reddit/);
   await wait(10);
   assert.equal(nativeAborts, 0);
-  assert.equal((await env.W.RCSData.request('cache-native-history').promise).imported, 2);
+  assert.equal((await until(env.W.RCSData.request('cache-native-history').promise)).imported, 2);
   assert.equal(env.api.calls.length, 0);
 });
 test('native database replacement stops a partial pass and retries from the replacement without claiming completeness', async (t) => {
@@ -580,14 +605,16 @@ test('native database replacement stops a partial pass and retries from the repl
   });
   env.client.store = { backend: { db } };
   await assert.rejects(
-    env.W.RCSData.request('cache-native-history', {}, () => {
-      db.close();
-      env.client.store.backend.db = replacement;
-    }).promise,
+    until(
+      env.W.RCSData.request('cache-native-history', {}, () => {
+        db.close();
+        env.client.store.backend.db = replacement;
+      }).promise
+    ),
     /local cache connection changed/
   );
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 200);
-  assert.equal((await env.W.RCSData.request('cache-native-history').promise).imported, 3);
+  assert.equal((await until(env.W.RCSData.request('cache-native-history').promise)).imported, 3);
   assert.equal(env.api.calls.length, 0);
 });
 test('a closed native handle produces a recoverable explanation without opening or clearing Reddit’s database', async (t) => {
@@ -597,7 +624,7 @@ test('a closed native handle produces a recoverable explanation without opening 
   db.close();
   env.client.store = { backend: { db } };
   await assert.rejects(
-    env.W.RCSData.request('cache-native-history').promise,
+    until(env.W.RCSData.request('cache-native-history').promise),
     /local cache connection closed.*Saved messages remain available/
   );
   assert.equal(env.api.calls.length, 0);
@@ -605,11 +632,11 @@ test('a closed native handle produces a recoverable explanation without opening 
 test('unsupported or malformed native cache remains retryable and never marks coverage complete', async (t) => {
   const env = setup();
   t.after(() => env.dom.window.close());
-  assert.equal((await env.W.RCSData.request('cache-native-history').promise).available, false);
+  assert.equal((await until(env.W.RCSData.request('cache-native-history').promise)).available, false);
   const db = await nativeDb(env.W, 2, { malformed: true });
   t.after(() => db.close());
   env.client.store = { backend: { db } };
-  const result = await env.W.RCSData.request('cache-native-history').promise;
+  const result = await until(env.W.RCSData.request('cache-native-history').promise);
   assert.equal(result.available, false);
   assert.equal(result.imported, 1);
   assert.equal(
@@ -624,9 +651,11 @@ test('local cache import stops between chunks when its account changes', async (
   t.after(() => db.close());
   env.client.store = { backend: { db } };
   await assert.rejects(
-    env.W.RCSData.request('cache-native-history', {}, () => {
-      env.client.getUserId = () => '@t2_switched:reddit.com';
-    }).promise,
+    until(
+      env.W.RCSData.request('cache-native-history', {}, () => {
+        env.client.getUserId = () => '@t2_switched:reddit.com';
+      }).promise
+    ),
     /account changed/
   );
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 200);
@@ -657,7 +686,7 @@ test('date-limited individual history captures verified date coverage without cl
       message('older', 'alex', { seq_id: '99', origin_server_ts: new Date('2025-01-01').getTime() })
     ]
   });
-  await env.W.RCSData.request('history', { roomId: 'alex', dates: { from: '2025-02-01' } }).promise;
+  await until(env.W.RCSData.request('history', { roomId: 'alex', dates: { from: '2025-02-01' } }).promise);
   const coverage = env.batches.at(-1).coverage;
   assert.equal(coverage.complete, false);
   assert.equal(coverage.dateComplete, true);
@@ -670,13 +699,13 @@ test('local import cancellation stops continuation cursors and schema mismatches
   t.after(() => db.close());
   env.client.store = { backend: { db } };
   const task = env.W.RCSData.request('cache-native-history', {}, () => task.cancel());
-  await assert.rejects(task.promise, /cancelled/);
+  await assert.rejects(until(task.promise), /cancelled/);
   await wait(10);
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 200);
   const wrong = await nativeDb(env.W, 1, { keyPath: 'room_id' });
   t.after(() => wrong.close());
   env.client.store = { backend: { db: wrong } };
-  const result = await env.W.RCSData.request('cache-native-history').promise;
+  const result = await until(env.W.RCSData.request('cache-native-history').promise);
   assert.equal(result.available, false);
   assert.equal(result.imported, 0);
 });
@@ -738,7 +767,7 @@ test('durable local import waits for matching storage acknowledgements before re
   await wait(15);
   assert.equal(flushes.length, 1, 'wrong-account or unrelated acknowledgements cannot release backpressure');
   cacheAck(env, request);
-  const result = await task.promise;
+  const result = await until(task.promise);
   assert.equal(result.available, true);
   assert.equal(result.imported, 451);
   assert.equal(flushes.length, 3);
@@ -754,7 +783,7 @@ test('failed storage acknowledgement stops local import and leaves completion re
     cacheAck(env, JSON.parse(event.detail), false)
   );
   await assert.rejects(
-    env.W.RCSData.request('cache-native-history', { awaitCache: true }).promise,
+    until(env.W.RCSData.request('cache-native-history', { awaitCache: true }).promise),
     /could not be written/
   );
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 200);
@@ -778,7 +807,7 @@ test('cancelling an import awaiting storage removes its acknowledgement listener
   const task = env.W.RCSData.request('cache-native-history', { awaitCache: true });
   const request = await barrier;
   task.cancel();
-  await assert.rejects(task.promise, /cancelled/);
+  await assert.rejects(until(task.promise), /cancelled/);
   await wait(80);
   assert.equal(removed, 1);
   cacheAck(env, request);
@@ -796,7 +825,7 @@ test('storage acknowledgement cannot complete native import after the authentica
     cacheAck(env, JSON.parse(event.detail));
   });
   await assert.rejects(
-    env.W.RCSData.request('cache-native-history', { awaitCache: true }).promise,
+    until(env.W.RCSData.request('cache-native-history', { awaitCache: true }).promise),
     /account changed/
   );
   assert.equal(env.batches.flatMap((batch) => batch.events).length, 200);
