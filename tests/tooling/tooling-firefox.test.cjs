@@ -46,6 +46,7 @@ test('Firefox export uses the esbuild worker as an event background and preserve
   assert.equal(m.browser_specific_settings.gecko.strict_min_version, '140.0');
   assert.ok(m.browser_specific_settings.gecko.data_collection_permissions.required.includes('searchTerms'));
   const bundle = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
+  // structural: Firefox background bundle contents (no importScripts/eval, store included) are build output.
   assert.doesNotMatch(bundle, /\bimportScripts\s*\(/);
   assert.doesNotMatch(bundle, /\beval\s*\(/);
   assert.ok(bundle.includes('RTViewedStore'));
@@ -66,6 +67,7 @@ test('Firefox export uses the esbuild worker as an event background and preserve
   );
   assert.equal(s.run('package.py', '--target', 'firefox').status, 0);
   assert.deepEqual(fs.readFileSync(zip), bytes);
+  // structural: packaged manifest metadata.
   assert.equal(s.run('verify-package.py', '--target', 'firefox', '--tag', 'v' + m.version).status, 0);
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(s.root, 'extension/manifest.json'))).background.service_worker,
@@ -115,6 +117,7 @@ test('Firefox source export includes TypeScript build sources and reproduces the
     assert.ok(fs.existsSync(path.join(folder, required)), `Missing ${required} in Firefox source ZIP`);
   }
   const buildingMd = fs.readFileSync(path.join(folder, 'BUILDING.md'), 'utf8');
+  // structural: packaged BUILDING.md instructions are release metadata.
   assert.match(buildingMd, /npm ci[^\n]*\nnpm run build\npython3 scripts\/package\.py --target firefox/);
   assert.equal(fs.existsSync(path.join(folder, 'extension/bundles/posts-main.js')), false);
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(folder, 'node_modules'), 'dir');

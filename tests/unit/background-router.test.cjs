@@ -204,6 +204,7 @@ test('background.js registers exactly one chrome.runtime.onMessage listener and 
   // Manifest points to background.js and cache-broker.js no longer imports unrelated brokers.
   const manifest = JSON.parse(readExt('manifest.json'));
   assert.equal(manifest.background.service_worker, 'background.js');
+  // structural: built background bundle must not call importScripts (service-worker/module-load constraint).
   assert.doesNotMatch(readExt('cache-broker.js'), /\bimportScripts\s*\(/);
 });
 

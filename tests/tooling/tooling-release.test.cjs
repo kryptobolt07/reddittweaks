@@ -86,6 +86,7 @@ test('release verifier checks preview package (default) and emits checksum, note
     r = s.verify('--tag', 'v' + s.version, '--channel', 'preview', '--github-output', output);
   assert.equal(r.status, 0, r.stderr);
   const hash = crypto.createHash('sha256').update(fs.readFileSync(s.zip)).digest('hex');
+  // structural: release artefacts (checksum file, notes, github-output) written by scripts/ are the CLI's product; no DOM behaviour exists.
   assert.equal(fs.readFileSync(s.zip + '.sha256', 'utf8'), `${hash}  ${path.basename(s.zip)}\n`);
   const notes = fs.readFileSync(path.join(s.root, 'artifacts/release-notes.md'), 'utf8');
   assert.match(notes, /Current release notes/);
@@ -101,6 +102,7 @@ test('release verifier checks normal/stable package (version_name omitted or equ
     output = path.join(s.root, 'job-output'),
     r = s.verify('--tag', 'v' + s.version, '--channel', 'stable', '--github-output', output);
   assert.equal(r.status, 0, r.stderr);
+  // structural: github-output file written by the release verifier.
   assert.equal(
     fs.readFileSync(output, 'utf8'),
     `version=${s.version}\nprerelease=false\nchannel=stable\nrelease_title=Reddit Tweaks ${s.version}\n`
@@ -115,6 +117,7 @@ test('release verifier checks normal/stable package (version_name omitted or equ
   const output2 = path.join(s2.root, 'job-output-2');
   const r2 = s2.verify('--channel', 'stable', '--github-output', output2);
   assert.equal(r2.status, 0, r2.stderr);
+  // structural: github-output file written by the release verifier.
   assert.equal(
     fs.readFileSync(output2, 'utf8'),
     `version=${s2.version}\nprerelease=false\nchannel=stable\nrelease_title=Reddit Tweaks ${s2.version}\n`
@@ -259,12 +262,15 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   assert.equal(manifest.version, version);
   assert.equal(manifest.version_name, `${version} preview`);
   // Preserve inline array formatting in manifest.json.
+  // structural: manifest.json formatting and CHANGELOG scaffold text written by the prepare script.
   assert.ok(manifestRaw.includes('["https://reddit.com/*", "https://*.reddit.com/*"]'));
 
   const content = fs.readFileSync(path.join(s.root, 'src/chat/content/control.ts'), 'utf8');
+  // structural: version stamp written into src/ by the prepare script.
   assert.ok(content.includes(`setAttribute('data-rcs-version', '${version}')`));
 
   const changelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');
+  // structural: CHANGELOG scaffold text written by the prepare script.
   assert.ok(changelog.startsWith(`# ${version} preview\n\n- **TODO.**`));
   assert.match(changelog, new RegExp(`# ${s.version.replace(/\./g, '\\.')} preview`));
 
@@ -275,6 +281,7 @@ test('prepare-release.mjs defaults to preview, updates manifest/content/changelo
   assert.equal(s.pack().status, 0);
   const out = path.join(s.root, 'gh-out');
   const verified = s.verify('--tag', `v${version}`, '--channel', 'preview', '--github-output', out);
+  // structural: github-output file written by the release verifier.
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(
     fs.readFileSync(out, 'utf8'),
@@ -300,6 +307,7 @@ test('prepare-release.mjs --stable creates a clean normal release and promotes p
   const manifest = JSON.parse(manifestRaw);
   assert.equal(manifest.version, s.version);
   assert.equal(Object.hasOwn(manifest, 'version_name'), false);
+  // structural: manifest.json formatting and CHANGELOG text written by the prepare script.
   assert.ok(manifestRaw.includes('["https://reddit.com/*", "https://*.reddit.com/*"]'));
 
   const changelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');
@@ -309,6 +317,7 @@ test('prepare-release.mjs --stable creates a clean normal release and promotes p
   assert.equal(s.pack().status, 0);
   const out = path.join(s.root, 'gh-out-stable');
   const verified = s.verify('--tag', 'v' + s.version, '--channel', 'stable', '--github-output', out);
+  // structural: github-output file written by the release verifier.
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(
     fs.readFileSync(out, 'utf8'),
@@ -321,6 +330,7 @@ test('prepare-release.mjs --stable creates a clean normal release and promotes p
   assert.equal(nextStable.status, 0, nextStable.stderr);
   assert.match(nextStable.stdout, /\[prepended\]/);
   const nextChangelog = fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8');
+  // structural: CHANGELOG scaffold text written by the prepare script.
   assert.ok(nextChangelog.startsWith(`# ${version}\n\n- **TODO.**`));
 
   // Re-running with --preview on the same version inserts version_name back and converts heading cleanly.
@@ -329,6 +339,7 @@ test('prepare-release.mjs --stable creates a clean normal release and promotes p
   assert.match(demote.stdout, /\[converted\]/);
   const backManifest = JSON.parse(fs.readFileSync(path.join(s.root, 'extension/manifest.json'), 'utf8'));
   assert.equal(backManifest.version_name, `${version} preview`);
+  // structural: CHANGELOG heading text written by the prepare script.
   assert.ok(fs.readFileSync(path.join(s.root, 'CHANGELOG.md'), 'utf8').startsWith(`# ${version} preview\n`));
 
   // Idempotent re-run leaves CHANGELOG unchanged.
@@ -356,6 +367,7 @@ test('GitHub release workflows wire preview default, stable opt-in, and channel 
   const buildYml = fs.readFileSync(path.join(repo, '.github/workflows/build.yml'), 'utf8');
   const releaseYml = fs.readFileSync(path.join(repo, '.github/workflows/release.yml'), 'utf8');
 
+  // structural: GitHub workflow YAML metadata; no runtime to execute it locally.
   assert.match(buildYml, /^\s+channel:\s*$/m);
   assert.match(buildYml, /^\s+release_title:\s*$/m);
   assert.match(buildYml, /steps\.verify\.outputs\.channel/);

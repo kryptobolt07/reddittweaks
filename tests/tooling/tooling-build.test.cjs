@@ -30,6 +30,7 @@ test('scripts/build.mjs emits deterministic, non-minified bundles matching exten
       ),
       `Expected deterministic banner on ${spec.outfile}`
     );
+    // structural: build output must equal a fresh render byte-for-byte; the artefact itself is the subject.
     assert.equal(
       fs.readFileSync(path.join(repo, spec.outfile), 'utf8'),
       first,
@@ -45,10 +46,12 @@ test('scripts/build.mjs emits deterministic, non-minified bundles matching exten
   assert.equal(new Set(groups).size, 6);
   assert.equal(manifest.content_scripts.filter(({ world }) => world === 'MAIN').length, 2);
   assert.ok(groups.every((file) => file.startsWith('bundles/')));
+  // structural: bundle contents/ordering of build output are only observable as text.
   assert.doesNotMatch(
     fs.readFileSync(path.join(repo, 'extension/background.js'), 'utf8'),
     /\bimportScripts\s*\(/
   );
+  // structural: which module code lands in which content-script world is a property of the build output text.
   const main = fs.readFileSync(path.join(repo, 'extension/bundles/posts-main.js'), 'utf8');
   const isolated = fs.readFileSync(path.join(repo, 'extension/bundles/posts-idle.js'), 'utf8');
   assert.match(main, /function publicListing\(/);

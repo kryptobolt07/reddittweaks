@@ -27,6 +27,7 @@ test('tsconfig.json checks TypeScript modules and opts existing JavaScript contr
     assert.ok(tsconfig.include.includes(required), `tsconfig.json must include ${required}`);
   }
   for (const file of ['scripts/build.mjs']) {
+    // structural: @ts-check header is a compiler directive with no runtime behaviour.
     assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /^\/\/ @ts-check$/m);
   }
 });

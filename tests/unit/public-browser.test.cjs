@@ -629,6 +629,7 @@ test('nothing can switch signed-out reading on without credentialless frames: th
   const e = env({ supported: false, topLoggedIn: true });
   assert.equal(e.isSupported(), false);
   const source = require('node:fs').readFileSync('extension/public-browser.js', 'utf8');
+  // structural: guards that the removed relay is gone from the built bundle; absent code has no runtime behaviour to drive.
   assert.doesNotMatch(source, /relay/i);
   await assert.rejects(
     e.read('https://www.reddit.com/svc/shreddit/user-hover-card/Example', { refresh: true })

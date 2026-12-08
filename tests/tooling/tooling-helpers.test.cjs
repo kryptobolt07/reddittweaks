@@ -116,6 +116,7 @@ test('createPage loads extension scripts after beforeEval and registers t.after 
   assert.equal(typeof win.RTPostModel?.normalizeSettings, 'function');
   assert.equal(doc, dom.window.document);
   assert.equal(typeof evalExt, 'function');
+  // structural: precondition that the file under evaluation is the expected module; evaluated behaviour is asserted around it.
   assert.ok(readExt('post-model.js').includes('RTPostModel'));
 
   const order = [];

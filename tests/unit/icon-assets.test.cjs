@@ -31,6 +31,7 @@ test('extension icons use the circular transparent master at every runtime and l
     ['16', '32', '48', '64', '96', '128'],
     'every size Firefox Add-ons and the browsers use'
   );
+  // structural: popup.html is static markup referencing the packaged icon file; no scripts to run.
   assert.match(fs.readFileSync('extension/popup.html', 'utf8'), /src="icons\/96.png"/);
   assert.equal(
     fs.existsSync('extension/icons/logo-small.svg'),
