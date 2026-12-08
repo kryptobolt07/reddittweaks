@@ -1,5 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
+const { applyStylesheet, computed } = require('../helpers/computed-style-menus.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -270,6 +271,7 @@ test('profile restored comments render archive images inline and remain restrict
 
 test("Reddit's original Feed options rows stay invisible until grouped, with a self-revealing fail-safe", () => {
   const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
+  // structural: @keyframes, animation timing and manifest run_at are not observable in jsdom
   assert.match(css, /@keyframes rt-menu-reveal\{to\{visibility:visible\}\}/);
   assert.match(
     css,
@@ -502,9 +504,11 @@ test('the status indicator stays last in the credit row when Reddit adds items a
   assert.equal(badge.parentElement.hasAttribute('data-actions'), true);
   assert.equal(badge.nextElementSibling.localName, 'shreddit-post-overflow-menu');
 });
-test("the credit-row badge has no outer margin so Reddit's row gap spaces it", () => {
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(css, /\[id\^="feed-post-credit-bar-"\]>\.rt-post-indicator\{margin:0/);
+test("the credit-row badge has no outer margin so Reddit's row gap spaces it", (t) => {
+  const dom = new JSDOM('<div id="feed-post-credit-bar-abc"><span class="rt-post-indicator"></span></div>');
+  t.after(() => dom.window.close());
+  applyStylesheet(dom.window);
+  assert.equal(computed(dom.window.document.querySelector('.rt-post-indicator'), 'margin'), '0px');
 });
 
 test("a deleted comment permalink plays Reddit's toast with our wording once restored, or the original otherwise", async (t) => {
@@ -988,10 +992,11 @@ test('main menu rows: Date, Post type and Subreddit with icons and right-aligned
     'leading glyph uses Reddit’s 16px menu size'
   );
   assert.match(cssRule('.rt-menu-lead'), /width:16px;height:16px/);
-  const css = cssRule('.rt-menu-value');
-  assert.match(css, /overflow:hidden/);
-  assert.match(css, /text-overflow:ellipsis/);
-  assert.match(css, /white-space:nowrap/);
+  applyStylesheet(m.W);
+  const valueEl = value('Date');
+  assert.equal(computed(valueEl, 'overflow'), 'hidden');
+  assert.equal(computed(valueEl, 'text-overflow'), 'ellipsis');
+  assert.equal(computed(valueEl, 'white-space'), 'nowrap');
   assert.match(cssRule('.rt-menu-caption'), /flex:none/);
   const set = await menuSetup(t, '?rt_date=year&rt_type=image,gif,poll&rt_sub=announcements');
   assert.deepEqual(
@@ -1161,10 +1166,11 @@ test('Subreddit submenu: header row, scrolling list, icons, pinned picks, 8-pick
   assert.equal(panel.querySelector('[aria-label="Back"][aria-haspopup]'), null);
   assert.equal(list.parentElement, panel.querySelector('.rt-sub-panel'));
   assert.ok(!head.contains(list));
-  const css = cssRule('.rt-sub-list');
-  assert.match(css, /overflow-y:auto/);
-  assert.match(css, /overscroll-behavior:contain/);
-  assert.match(css, /max-height:min\(320px,calc\(100dvh/);
+  applyStylesheet(m.W);
+  assert.equal(computed(list, 'overflow-y'), 'auto');
+  assert.equal(computed(list, 'overscroll-behavior'), 'contain');
+  // structural: jsdom drops min()/calc() with dvh units, so the cap never reaches computed style
+  assert.match(cssRule('.rt-sub-list'), /max-height:min\(320px,calc\(100dvh/);
   assert.match(cssRule('.rt-activity-submenu[data-rt-panel]'), /overflow:visible/);
   assert.equal(note.dataset.rtSource, 'Counts from the archive');
   const rows = () => [...list.querySelectorAll('[data-rt-sub-row]')];
@@ -1425,14 +1431,13 @@ test('chips use the menu icons and Clear filters is never clipped', async (t) =>
   );
   const clear = W.document.querySelector('[data-rt-filter-clear]');
   assert.equal(clear.textContent, 'Clear filters');
-  const css = cssRule('.rt-filter-chips .rt-filter-clear');
+  applyStylesheet(W);
   assert.match(cssRule('.rt-filter-chips .rt-filter-chip-remove'), /height:18px/);
   assert.match(cssRule('.rt-filter-chips .rt-filter-chip-remove'), /padding:0/);
-  assert.doesNotMatch(css, /overflow:\s*hidden/);
-  assert.match(css, /overflow:visible/);
-  assert.match(css, /width:auto/);
-  assert.match(css, /white-space:nowrap/);
-  assert.match(css, /min-width:max-content/);
+  assert.equal(computed(clear, 'overflow'), 'visible', 'never clipped');
+  assert.equal(computed(clear, 'width'), 'auto');
+  assert.equal(computed(clear, 'white-space'), 'nowrap');
+  assert.equal(computed(clear, 'min-width'), 'max-content');
   assert.match(cssRule('.rt-filter-chips'), /flex:0 0 100%/);
   assert.match(menuCss, /(?:[{}]|\*\/) *\.rt-posts-toolbar\{flex-wrap:wrap\}/);
   assert.match(
@@ -2002,6 +2007,7 @@ test('on phones profile Feed options opens short pages that run the menu’s own
   assert.equal(W.document.querySelector('[data-rt-ui="feed-sheet"]'), null, 'desktop keeps Reddit’s menu');
 });
 test('the Feed options sheet fills the phone width in Reddit sheet style', () => {
+  // structural: @media blocks do not apply at jsdom's default viewport
   const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
   assert.match(
     css,
@@ -2010,11 +2016,11 @@ test('the Feed options sheet fills the phone width in Reddit sheet style', () =>
 });
 // Reported 2026-11-17: the next card's status icon (z-index 1, later in the page) painted over an open three-dot menu,
 // whose popup Reddit also places at z-index 1. At 0 it stays above its own card's link but under any open menu.
-test('comment status icons stay under open card menus', () => {
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  const rule = css.match(/\.rt-comment-source-host>\.rt-post-indicator\{[^}]*\}/)?.[0] || '';
-  assert.match(rule, /z-index:0/);
-  assert.doesNotMatch(rule, /z-index:[1-9]/);
+test('comment status icons stay under open card menus', (t) => {
+  const dom = new JSDOM('<div class="rt-comment-source-host"><span class="rt-post-indicator"></span></div>');
+  t.after(() => dom.window.close());
+  applyStylesheet(dom.window);
+  assert.equal(computed(dom.window.document.querySelector('.rt-post-indicator'), 'z-index'), '0');
 });
 
 test('the extension’s Feed options row sits where Reddit’s own Posts row puts it, and the hidden status never widens the page', async (t) => {
@@ -2053,17 +2059,18 @@ test('the extension’s Feed options row sits where Reddit’s own Posts row put
   const target = W.document.querySelector('[data-rt-ui="profile-controls"]');
   assert.ok(target, 'controls rendered by the extension');
   assert.equal(target.dataset.rtNativeInset, 'true');
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(
-    css,
-    /\[data-rt-native-inset\] shreddit-layout-event-setter\{margin-inline-start:\.5rem\}/,
-    'Reddit’s gap-xs after its empty loader'
-  );
-  assert.match(
-    css,
-    /\.rt-posts-status\[data-error="false"\]\{position:fixed;[^}]*left:0;top:0/,
+  applyStylesheet(W);
+  const setter = target.querySelector('shreddit-layout-event-setter');
+  assert.ok(setter, 'Reddit’s own layout setter is inside the inset row');
+  assert.equal(computed(setter, 'margin-inline-start'), '0.5rem', 'Reddit’s gap-xs after its empty loader');
+  const status = W.document.querySelector('.rt-posts-status[data-error="false"]');
+  assert.equal(
+    computed(status, 'position'),
+    'fixed',
     'the screen-reader status is fixed, so it cannot overflow sideways'
   );
+  assert.equal(computed(status, 'left'), '0px');
+  assert.equal(computed(status, 'top'), '0px');
 });
 
 test('native tab updates restore the own-profile Removed tab before the next paint', async (t) => {
