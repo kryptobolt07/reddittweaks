@@ -131,21 +131,26 @@ export function feedPageMixed({dark}) {
 }
 
 const names = ['paper_fox', 'quiet_harbor', 'maple_orbit', 'lintel', 'sunny_otter', 'north_stair'];
-let serial = 0;
+let serial = 0, threadNow = 0;
 const comment = (depth, who, when, text, score, kids = '', gone = '') => {
   const id = 'c' + String(++serial).padStart(3, '0');
   const face = gone ? '<span avatar><svg class="default" viewBox="0 0 32 32"><rect width="32" height="32" fill="#8ba2ad"/></svg></span>' : `<span avatar><img src="https://styles.redditmedia.com/avatar/${names.indexOf(who)}.svg" alt=""></span>`;
   const name = gone ? '<faceplate-tracker><span dir="auto">[deleted]</span></faceplate-tracker>' : `<a href="https://www.reddit.com/user/${who}/">${who}</a>`;
-  return `<shreddit-comment thingid="t1_${id}" postid="t3_abc12" depth="${depth}" author="${gone ? '[deleted]' : who}" ${gone ? 'is-comment-deleted' : ''}><details open><summary><div class="who"><div slot="commentAvatar">${face}</div><div slot="commentMeta"><div class="author-name-meta">${name}</div><div class="row"><shreddit-comment-badges></shreddit-comment-badges></div></div><span>· ${when}</span></div></summary><div class="comment-main-grid"><div class="line"></div><div><div slot="comment" id="t1_${id}-${gone ? 'notice' : 'post-rtjson-content'}" class="text ${gone ? 'notice' : 'md text-14'}"><p>${gone || text}</p></div><div class="mini"><span>${icon.up}${score}${icon.down}</span><span>${icon.talk}Reply</span><span>${icon.share}Share</span></div><div id="comment-children">${kids}</div></div></div></details></shreddit-comment>`;
+  // "N hr. ago" also becomes the comment's created time, so the new-comments feature can compare it with your last visit.
+  const hours = Number(/^(\d+) hr/.exec(when)?.[1] || 0), created = typeof when === 'number' ? when : threadNow - hours * 3600e3;
+  if (typeof when === 'number') { const n = Math.round((Date.now() - when) / 3600e3); when = n ? `${n} hr. ago` : 'just now'; }
+  return `<shreddit-comment thingid="t1_${id}" postid="t3_abc12" depth="${depth}" author="${gone ? '[deleted]' : who}" created="${new Date(created).toISOString()}" ${gone ? 'is-comment-deleted' : ''}><details open><summary><div class="who"><div slot="commentAvatar">${face}</div><div slot="commentMeta"><div class="author-name-meta">${name}</div><div class="row"><shreddit-comment-badges></shreddit-comment-badges></div></div><span>· ${when}</span></div></summary><div class="comment-main-grid"><div class="line"></div><div><div slot="comment" id="t1_${id}-${gone ? 'notice' : 'post-rtjson-content'}" class="text ${gone ? 'notice' : 'md text-14'}"><p>${gone || text}</p></div><div class="mini"><span>${icon.up}${score}${icon.down}</span><span>${icon.talk}Reply</span><span>${icon.share}Share</span></div><div id="comment-children">${kids}</div></div></div></details></shreddit-comment>`;
 };
 // A thread with one deleted comment; the archive's made-up answer is in archived().
-export function threadPage({dark}) {
-  serial = 0;
+// fresh: a time after your last visit. The thread then has three replies written since, for the new-comments picture.
+export function threadPage({dark, now = Date.now(), fresh = 0}) {
+  serial = 0; threadNow = now;
+  const late = (depth, who, text, score) => fresh ? comment(depth, who, fresh, text, score) : '';
   const tree = comment(0, 'maple_orbit', '5 hr. ago', 'The trick with fog is painting it last and lighter than you think. Two thin passes beat one thick one.', 214,
-    comment(1, 'lintel', '4 hr. ago', 'Do you let the first pass dry completely?', 63,
+    (fresh ? comment(1, 'north_stair', fresh, 'A hairdryer on cool works if you are impatient.', 6, comment(2, 'lintel', fresh, 'Ha, trying that tonight.', 3)) : '') + comment(1, 'lintel', '4 hr. ago', 'Do you let the first pass dry completely?', 63,
       comment(2, 'maple_orbit', '4 hr. ago', 'Yes, overnight. Otherwise the ridge line lifts.', 88, comment(3, 'sunny_otter', '3 hr. ago', 'This fixed my muddy greens. Thank you!', 37)))) +
     comment(0, '', '3 hr. ago', '', 129, comment(1, 'north_stair', '2 hr. ago', 'Saving this one, what a great tip.', 24), 'Comment deleted by user') +
-    comment(0, 'quiet_harbor', '2 hr. ago', 'That second treeline is doing so much work. Lovely.', 52) +
+    comment(0, 'quiet_harbor', '2 hr. ago', 'That second treeline is doing so much work. Lovely.', 52, late(1, 'paper_fox', 'Thank you! It took three tries to get it that soft.', 9)) +
     Array.from({length: 4}, (_, i) => comment(0, names[i], '1 hr. ago', 'More of these, please.', 8 + i)).join('');
   return page({dark, title: 'Search in r/TinyLandscapes', css: ':root{--main:720px}', body: `<main id="main-content"><shreddit-post id="t3_abc12" view-context="CommentsPage" post-type="text" post-title="How do you paint fog without losing the hills?" subreddit-name="TinyLandscapes" author="paper_fox" permalink="/r/TinyLandscapes/comments/abc12/fog/"><div slot="credit-bar" class="credit"><img src="https://styles.redditmedia.com/avatar/0.svg" alt=""><b>r/TinyLandscapes</b><span>· 6 hr. ago</span></div><h1 slot="title">How do you paint fog without losing the hills?</h1>${acts(812, 41)}</shreddit-post><shreddit-comment-tree>${tree}</shreddit-comment-tree></main>`});
 }
@@ -161,9 +166,43 @@ export function searchPage({dark}) {
   return page({dark, title: 'misty mountain lake', css: ':root{--main:1104px}.box span{color:var(--color-neutral-content-strong)}', body: `<div class="tabs"><faceplate-tabgroup id="search-results-page-tabgroup">${['All', 'Posts', 'Communities', 'Media', 'Comments', 'Profiles'].map(n => tab(n, n === 'Media')).join('')}</faceplate-tabgroup></div><main id="main-content"><div class="bg-neutral-background" id="native-results"><search-media-feed></search-media-feed></div></main>
 <script>const tg=document.getElementById('search-results-page-tabgroup');tg.attachShadow({mode:'open'}).innerHTML='<div class="container"><div class="tablist" role="tablist" style="display:flex">'+['all','posts','communities','media','comments','profiles'].map(n=>'<span role="tab"><slot name="'+n+'"></slot></span>').join('')+'</div></div>';</script>`});
 }
+// A made-up print of a cat on a windowsill at sunset, for the reverse image search picture.
+export const catPrint = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a2466"/><stop offset=".55" stop-color="#e2604a"/><stop offset="1" stop-color="#ffc58a"/></linearGradient>
+<linearGradient id="fur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f59a4a"/><stop offset="1" stop-color="#e07a2e"/></linearGradient></defs>
+<rect width="900" height="560" fill="#2a2036"/><rect x="150" y="34" width="600" height="410" rx="10" fill="url(#sky)"/>
+<circle cx="600" cy="318" r="74" fill="#ffe0a8"/><circle cx="600" cy="318" r="110" fill="#ffe0a8" opacity=".18"/>
+<path d="M150 360 L250 318 L330 342 L430 300 L520 336 L610 306 L700 330 L750 316 L750 444 L150 444Z" fill="#6b3157"/>
+<path d="M150 400 L240 372 L350 392 L470 362 L590 388 L680 370 L750 384 L750 444 L150 444Z" fill="#4a2547"/>
+<g fill="#fff3e3" opacity=".9"><rect x="443" y="34" width="14" height="410"/><rect x="150" y="226" width="600" height="12"/></g>
+<rect x="150" y="34" width="600" height="410" rx="10" fill="none" stroke="#f6e6d4" stroke-width="18"/>
+<rect x="110" y="438" width="680" height="34" rx="8" fill="#e9c9a6"/><rect x="110" y="466" width="680" height="10" fill="#c9a07c"/>
+<path d="M640 438 L650 378 L710 378 L720 438Z" fill="#c8664a"/><g fill="#5f9e6e"><ellipse cx="662" cy="350" rx="14" ry="36" transform="rotate(-18 662 350)"/><ellipse cx="690" cy="342" rx="14" ry="40" transform="rotate(14 690 342)"/><ellipse cx="676" cy="330" rx="12" ry="44"/></g>
+<path d="M500 448 C 600 452, 610 380, 560 352" fill="none" stroke="#e07a2e" stroke-width="26" stroke-linecap="round"/>
+<ellipse cx="400" cy="372" rx="100" ry="88" fill="url(#fur)"/><ellipse cx="400" cy="398" rx="48" ry="58" fill="#fde6cc"/>
+<g fill="#c9611f"><path d="M312 352 q 22 -8 34 6" stroke="#c9611f" stroke-width="9" fill="none" stroke-linecap="round"/><path d="M306 386 q 24 -8 38 8" stroke="#c9611f" stroke-width="9" fill="none" stroke-linecap="round"/><path d="M488 352 q -22 -8 -34 6" stroke="#c9611f" stroke-width="9" fill="none" stroke-linecap="round"/><path d="M494 386 q -24 -8 -38 8" stroke="#c9611f" stroke-width="9" fill="none" stroke-linecap="round"/></g>
+<path d="M338 222 L346 140 L398 196Z" fill="#f08c3e"/><path d="M462 222 L454 140 L402 196Z" fill="#f08c3e"/><path d="M350 206 L354 160 L384 194Z" fill="#f6b4a0"/><path d="M450 206 L446 160 L416 194Z" fill="#f6b4a0"/>
+<circle cx="400" cy="250" r="76" fill="#f59a4a"/>
+<g stroke="#c9611f" stroke-width="8" stroke-linecap="round"><path d="M400 180 v 26"/><path d="M380 184 l 6 22"/><path d="M420 184 l -6 22"/></g>
+<ellipse cx="372" cy="252" rx="13" ry="16" fill="#3c7d5a"/><ellipse cx="428" cy="252" rx="13" ry="16" fill="#3c7d5a"/><ellipse cx="372" cy="253" rx="4" ry="12" fill="#1c1a1a"/><ellipse cx="428" cy="253" rx="4" ry="12" fill="#1c1a1a"/>
+<circle cx="376" cy="246" r="3" fill="#fff"/><circle cx="432" cy="246" r="3" fill="#fff"/>
+<ellipse cx="400" cy="292" rx="34" ry="24" fill="#fde6cc"/><path d="M391 279 h18 l-9 10Z" fill="#e47d86"/><path d="M400 289 v8 M400 297 q -8 8 -15 2 M400 297 q 8 8 15 2" stroke="#7a3b2a" stroke-width="3" fill="none" stroke-linecap="round"/>
+<g stroke="#fff8ef" stroke-width="2.5" stroke-linecap="round" opacity=".9"><path d="M362 292 l -54 -8"/><path d="M362 300 l -52 6"/><path d="M438 292 l 54 -8"/><path d="M438 300 l 52 6"/></g>
+<ellipse cx="368" cy="452" rx="28" ry="15" fill="#fde6cc"/><ellipse cx="432" cy="452" rx="28" ry="15" fill="#fde6cc"/>
+</svg>`;
+// A small art-help community, with the cat print as its top post.
+export function artFeed({dark}) {
+  const credit = (who, when, n) => `<div slot="credit-bar" class="credit"><img src="https://styles.redditmedia.com/avatar/${n % 8}.svg" alt=""><b>u/${who}</b><span>· ${when}</span></div>`;
+  const image = (id, title, flair, img, who, when, score, talk) => `<article><shreddit-post id="t3_${id}" post-type="image" post-title="${title}" subreddit-name="WhoMadeThisArt" author="${who}" created-timestamp="2026-11-29T08:00:00Z" permalink="/r/WhoMadeThisArt/comments/${id}/post/" content-href="${art(img)}">${credit(who, when, talk)}<h2 slot="title">${title}</h2><span slot="post-flair" class="flair">${flair}</span><div slot="post-media-container" class="media"><div style="position:relative"><img src="${art(img)}" alt="" style="display:block;width:100%"></div></div>${acts(score, talk)}</shreddit-post></article><hr>`;
+  const posts = image('w301', 'Bought this cat print at a market. Does anyone know the artist?', 'Unsolved', 'cat-print-1', 'night_owl_42', '2 hr. ago', 1284, 96)
+    + image('w302', 'Found this in my grandparents’ attic, who painted it?', 'Unsolved', 'ember-lake-5', 'maple_orbit', '5 hr. ago', 433, 38);
+  return page({dark, title: 'Search in r/WhoMadeThisArt', css: '.media img{height:420px;object-fit:cover}', body: `<main id="main-content"><div class="banner"><img src="${art('dawn-ridge-31')}" alt=""></div><div class="sub"><img src="https://styles.redditmedia.com/avatar/5.svg" alt=""><h1>r/WhoMadeThisArt</h1></div>
+<shreddit-feed reload-url="/svc/shreddit/community-more-posts/hot/?name=WhoMadeThisArt">${posts}</shreddit-feed></main>`});
+}
 // Resolves every image address used above to generated artwork.
 export function picture(href) {
   const url = new URL(href);
+  if (url.pathname.includes('/cat-print')) return catPrint();
   let m = /\/avatar\/(\d)\.svg|avatar_default_(\d)/.exec(url.pathname);
   if (m) return avatar(Number(m[1] ?? m[2]));
   m = /\/([a-z]+)-([a-z]+)-(\d+)(?:_(\d+)x(\d+))?/.exec(url.pathname);

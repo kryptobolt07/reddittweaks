@@ -58,7 +58,10 @@ const shot = (name, options = {}) => page.screenshot({path: path.join(OUT, name 
 await context.route('**/demo/fixture.js', route => route.fulfill({contentType: 'application/javascript', body: fs.readFileSync(path.join(S.ROOT, 'demo/fixture.js'), 'utf8')
   .replace("messages:[['jules_designs','The new mockups look great.']", "messages:[['jules_designs','Coffee and a quick mockup review on Friday?'],['jules_designs','The new mockups look great.']")
   .replace("messages:[['sam_on_the_trail','Did you see the route I sent?']", "messages:[['You','I’ll bring the coffee thermos for the summit.'],['sam_on_the_trail','Did you see the route I sent?']")
-  .replace("messages:[['alex_in_space','That was a great recommendation.']", "messages:[['alex_in_space','Try the cold brew at the coffee cart on 5th.'],['alex_in_space','That was a great recommendation.']")}));
+  .replace("messages:[['alex_in_space','That was a great recommendation.']", "messages:[['alex_in_space','Try the cold brew at the coffee cart on 5th.'],['alex_in_space','That was a great recommendation.']")
+  // The first message of the first chat is from 2021, so the results reach back years.
+  .replace("[['You', `An archive message from the beginning of the conversation.`], ...c.messages]", "[['You', c === all[0] ? 'Our first coffee meetup! Same place next month?' : `An archive message from the beginning of the conversation.`], ...c.messages]")
+  .replace('origin_server_ts: 1791432000000 + i * 60000', 'origin_server_ts: i ? 1791432000000 + i * 60000 : 1615900000000')}));
 const themes = [['light', false], ['dark', true]];
 
 if (wants('chat')) for (const [theme, dark] of themes) {
@@ -67,9 +70,13 @@ if (wants('chat')) for (const [theme, dark] of themes) {
   await page.addStyleTag({content: '.demo-controls{display:none!important}'});
   const input = page.getByPlaceholder('Search chats').first();
   await input.click(); await wait(300); await input.pressSequentially('coffee', {delay: 60}); await wait(1500);
-  await page.getByRole('tab', {name: /Messages/}).first().click(); await wait(1200);
+  await page.getByRole('tab', {name: /Messages/}).first().click(); await wait(2500);
   await page.mouse.move(700, 660); await wait(300);
   await shot('chat-' + theme);
+  // For the store: a shorter window with the results scrolled to the end, where the 2021 message shows.
+  await page.setViewportSize({width: 1080, height: 500}); await wait(500);
+  await page.mouse.move(150, 330); await page.mouse.wheel(0, 1500); await wait(1200); await page.mouse.move(700, 495); await wait(300);
+  await shot('chat-history-' + theme);
 }
 if (wants('feed')) for (const [theme, dark] of themes) {
   await settings({feedControls: true}); pages = {'/r/TinyLandscapes/': S.feedPage({dark})};
@@ -125,6 +132,52 @@ if (wants('redact')) for (const [theme, dark] of themes) {
   });
   await wait(3500);
   await page.mouse.move(1090, 850); await wait(300); await shot('redact-' + theme);
+  // The last step, with the confirmation typed. It is never run, and every write would get a 403 here anyway.
+  await page.evaluate(() => [...document.querySelectorAll('[data-rt-redact] button')].find(b => /^Review \d+ selected/.test(b.textContent.trim())).click());
+  await wait(1200);
+  await page.evaluate(() => {
+    const input = [...document.querySelectorAll('[data-rt-redact] input')].find(i => /^(?:delete|overwrite) \d+$/.test(i.placeholder));
+    input.value = input.placeholder; input.dispatchEvent(new Event('input', {bubbles: true})); input.blur();
+  });
+  await wait(600); await page.mouse.move(1090, 850); await wait(300); await shot('redact-confirm-' + theme);
+}
+if (wants('reverse')) for (const [theme, dark] of themes) {
+  await settings({reverseImageSearch: true, reverseSaucenao: true, reverseCopyseeker: true}); pages = {'/r/WhoMadeThisArt/': S.artFeed({dark})};
+  await page.setViewportSize({width: 900, height: 760});
+  await page.goto('https://www.reddit.com/r/WhoMadeThisArt/', {waitUntil: 'load'}); await wait(3000);
+  // Hover the picture so its lens button shows, then click the lens like a person would; the menu opens under it.
+  await page.evaluate(() => { document.querySelector('shreddit-post').scrollIntoView({block: 'start'}); scrollBy(0, -16); });
+  const media = await page.locator('shreddit-post [slot="post-media-container"]').first().boundingBox();
+  await page.mouse.move(media.x + media.width * 0.4, media.y + media.height * 0.4); await wait(600);
+  const lens = await page.locator('[data-rt-ui="reverse-lens"]').first().boundingBox();
+  await page.mouse.click(lens.x + lens.width / 2, lens.y + lens.height / 2); await wait(900);
+  await shot('reverse-' + theme);
+}
+if (wants('newcomments')) for (const [theme, dark] of themes) {
+  // Visit the thread once, then come back after three replies were written.
+  await settings({unreadComments: true, commentThreadlines: 'classic', commentJump: 'pro'});
+  const url = 'https://www.reddit.com/r/TinyLandscapes/comments/abc12/fog/', now = Date.now() - 3600e3;
+  pages = {'/r/TinyLandscapes/comments/abc12/fog/': S.threadPage({dark, now})};
+  await page.setViewportSize({width: 900, height: 820});
+  await page.goto(url, {waitUntil: 'load'}); await wait(4000);
+  await page.goto(`http://127.0.0.1:${PORT}/`, {waitUntil: 'load'}); await wait(1500);
+  // Move the saved visit two hours back, so the replies (an hour old) came after it.
+  await worker.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('rt-thread-visits');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('visits', 'readwrite'), shift = v => typeof v === 'number' && v > 1.7e12 ? v - 7200e3 : Array.isArray(v) ? v.map(shift) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shift(x)])) : v;
+      tx.objectStore('visits').openCursor().onsuccess = e => { const c = e.target.result; if (c) { c.update(shift(c.value)); c.continue(); } };
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+    };
+  }));
+  pages = {'/r/TinyLandscapes/comments/abc12/fog/': S.threadPage({dark, now, fresh: Date.now() - 3600e3})};
+  await wait(1500);
+  // A shorter window, scrolled a little, so the new replies and the jump buttons fit in one picture.
+  await page.setViewportSize({width: 900, height: 600});
+  await page.goto(url, {waitUntil: 'load'}); await wait(4500);
+  await page.evaluate(() => scrollBy(0, 100)); await wait(800);
+  await page.mouse.move(890, 590); await wait(300); await shot('thread-new-' + theme);
 }
 if (wants('popup')) {
   await settings({archiveDiscovery: false});
@@ -150,7 +203,13 @@ if (wants('popup')) {
     await wait(300); await pop('popup-data');
     await popup.click('#tab-settings'); await wait(700);
     await popup.evaluate(() => { const card = document.getElementById('videos-card'); let sc = card.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 20 && getComputedStyle(sc).overflowY !== 'visible')) sc = sc.parentElement; if (sc) sc.scrollTop = card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 4; });
-    await wait(400); await popup.click('#video-start'); await wait(500); await pop('popup-videos');
+    await wait(400); await popup.click('#video-start'); await wait(500);
+    await popup.evaluate(() => [...document.querySelectorAll('#video-start-menu [role^="menuitem"], #video-start-menu button')].find(x => /press Play/.test(x.textContent)).click()); await wait(600);
+    await popup.click('#video-start'); await wait(500);
+    // The open menu covers the rows under it, so those rows are hidden rather than shown cut in half; the pointer rests on the no-autoplay choice.
+    await popup.evaluate(() => { const row = document.getElementById('video-start').closest('.setting-row'); let n = row.nextElementSibling; while (n) { if (n.id !== 'video-start-menu') n.style.visibility = 'hidden'; n = n.nextElementSibling; } });
+    const item = await popup.evaluate(() => { const b = [...document.querySelectorAll('#video-start-menu [role="menuitemradio"], #video-start-menu [role="menuitem"], #video-start-menu button')].find(x => /press Play/.test(x.textContent)).getBoundingClientRect(); return {x: b.x + 60, y: b.y + b.height / 2}; });
+    await popup.mouse.move(item.x, item.y); await wait(300); await popup.screenshot({path: path.join(OUT, `popup-videos-${theme}.png`), animations: 'disabled'});
   }
   await popup.close();
 }
