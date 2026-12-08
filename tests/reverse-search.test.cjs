@@ -10,6 +10,11 @@ const read = (f) => fs.readFileSync('extension/' + f, 'utf8');
 const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const POST =
   '<shreddit-post id="t3_abc" post-type="image" permalink="/r/pics/comments/abc/x/" post-title="T" content-href="https://i.redd.it/abcdefgh12345.jpg"><shreddit-post-overflow-menu post-id="t3_abc"><div slot="devvit-context-actions"></div></shreddit-post-overflow-menu><div slot="post-media-container"><div style="position:relative"><img src="https://preview.redd.it/some-title-v0-abcdefgh12345.jpg?width=640&s=x"></div></div></shreddit-post>';
+const windows = [];
+test.after(() => {
+  // Open pretendToBeVisual windows keep their frame timers alive after the last test.
+  for (const win of windows) win.close();
+});
 function setup(html = POST, { phone = false, clock: useClock = false } = {}) {
   const dom = new JSDOM(
       '<!doctype html><body><main><shreddit-feed>' + html + '</shreddit-feed></main></body>',
@@ -17,7 +22,8 @@ function setup(html = POST, { phone = false, clock: useClock = false } = {}) {
     ),
     W = dom.window,
     D = W.document;
-  // Virtual time for the extension's timers (the window is closed with the process; there is no per-test hook here).
+  windows.push(W);
+  // Virtual time for the extension's timers (windows are closed in the file-level after hook).
   const clock = useClock ? installClock(null, W) : null;
   W.matchMedia = (q) => ({
     matches: phone && q.includes('767.98'),
