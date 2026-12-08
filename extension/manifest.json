@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "111",
-  "name": "Reddit Tweaks",
+  "name": "Reddit Tweaks: Bulk Delete, Chat Search & Filters",
+  "short_name": "Reddit Tweaks",
   "version": "0.73.4",
-  "description": "Better feeds, media playback, account switching, downloads, raffles, chat search and profile archives for Reddit.",
+  "description": "Bulk delete posts & comments, search chats, filter & mute feeds, switch accounts, download videos, see deleted comments on Reddit.",
   "content_scripts": [
     {
       "matches": ["https://reddit.com/*", "https://*.reddit.com/*"],
