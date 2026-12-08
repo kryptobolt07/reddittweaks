@@ -575,6 +575,7 @@ test('the same playing media survives feed removal and moves into the detail slo
     true,
     'filtered feeds stay visible while it moves'
   );
+  // structural: absence of a retired selector in the stylesheet text has no runtime counterpart
   assert.equal(
     fs.readFileSync('extension/post-discovery.css', 'utf8').includes('data-rt-video-outgoing'),
     false

@@ -1,3 +1,4 @@
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
 const { test } = require('node:test');
@@ -1512,10 +1513,13 @@ test('search adds no space above the first result: no controls margin and no loc
   }
   assert.equal(s.d.notice.hidden, true);
   assert.equal(s.d.host.hasAttribute('data-rt-search'), true);
-  assert.match(
-    compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8')),
-    /\.rt-posts\[data-rt-search\] \.rt-posts-toolbar\{display:contents\}/
+  const toolbarPage = stylePage(
+    t,
+    fs.readFileSync('extension/post-discovery.css', 'utf8'),
+    '<div class="rt-posts" data-rt-search><div class="rt-posts-toolbar"></div></div><div class="rt-posts" id="plain"><div class="rt-posts-toolbar"></div></div>'
   );
+  assert.equal(toolbarPage.style('[data-rt-search] .rt-posts-toolbar').display, 'contents');
+  assert.notEqual(toolbarPage.style('#plain .rt-posts-toolbar').display, 'contents');
 });
 
 for (const q of ['', 'words'])

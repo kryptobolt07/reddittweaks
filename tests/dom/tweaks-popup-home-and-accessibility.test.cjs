@@ -163,6 +163,7 @@ test('popup colors meet WCAG AA contrast minimums in both light and dark modes, 
   assert.ok(contrast(darkPartial, '#151a1c') >= 3, 'dark partial switch vs card');
   assert.ok(contrast(darkPartial, '#ffffff') >= 3, 'dark partial switch vs thumb');
   assert.ok(contrast(beta[2], beta[1]) >= 4.5, 'light Partly chip contrast');
+  // structural: forced-colors media is not evaluated by jsdom
   assert.match(css, /@media \(forced-colors:active\)\{[^@]*\.switch\{[^}]*ButtonText/);
 });
 

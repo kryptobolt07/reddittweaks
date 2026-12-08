@@ -90,10 +90,14 @@ test('posts and ads far off screen skip drawing at their measured height, come b
   const a1 = d.getElementById('a1');
   fire(a1);
   assert.equal(a1.hasAttribute('data-rt-skip'), false, 'a unit holding focus stays drawn');
-  assert.match(
-    compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8')),
-    /\[data-rt-smooth\]\[data-rt-skip\]\{content-visibility:hidden\}/
-  );
+  const sheet = d.createElement('style');
+  sheet.textContent = fs.readFileSync('extension/post-discovery.css', 'utf8');
+  d.head.append(sheet);
+  a2.setAttribute('data-rt-skip', '');
+  a2.setAttribute('data-rt-smooth', '');
+  assert.equal(W.getComputedStyle(a2).getPropertyValue('content-visibility'), 'hidden');
+  a2.removeAttribute('data-rt-skip');
+  assert.notEqual(W.getComputedStyle(a2).getPropertyValue('content-visibility'), 'hidden');
 });
 test('new batches are picked up; the extension’s own profile feeds and UI are left to their own code; switching off clears everything', async (t) => {
   const { W, d, io, fire } = page(t, {
