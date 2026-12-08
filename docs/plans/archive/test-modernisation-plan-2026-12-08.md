@@ -90,7 +90,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 
 ## Outcome
 
-- Wall time 105 s → 51 s; the suite is now CPU-bound, so the remaining floor is jsdom setup and two fake-indexeddb suites: `chat-store-v2` (~14 s, `T-023`) and `saved-search-integration-large` (~13 s, a 12,000-record ingest).
+- Wall time 105 s → 51 s; the suite is now CPU-bound, so the remaining floor is jsdom setup and two fake-indexeddb suites: `chat-store-v2` (~14 s, `T-023`; since cut to ~3 s by fake-indexeddb 6.2.9) and `saved-search-integration-large` (~13 s, a 12,000-record ingest).
 - Remaining real-time waits carry a `// real-time:` reason (fake-indexeddb turns, broker races without a window).
 
 ## Open Decisions / Risks
