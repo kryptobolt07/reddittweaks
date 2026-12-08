@@ -1,3 +1,10 @@
+# 0.73.3 preview
+
+- **Ships 0.73.2.** The v0.73.2 tag was pushed with its manifest still at 0.73.1, so GitHub never published it. This preview carries its held feed media fix and the second round of module splits unchanged.
+- **Faster, sturdier tests.** The full suite runs in about 52 s instead of 105 s. Timer-driven tests advance a virtual clock instead of sleeping, the largest suites are split by topic, and tests are grouped into `tests/unit`, `tests/dom` and `tests/tooling`, with `npm run test:unit`, `test:dom`, `test:tooling` and `test:watch`. About 70 checks that read stylesheet or source text now assert the behaviour or computed style instead.
+- **Patch increment.** The extension's code is unchanged since 0.73.2; only tests and test tooling changed.
+- **Verification.** All 3,030 tests pass locally on Node 22 and in CI on Node 24. Check, lint and typecheck pass. No live browser check: the extension's code is unchanged since 0.73.2.
+
 # 0.73.2 preview
 
 - **Feeds.** Held feed media stays on its card when Reddit inserts rows above it.
