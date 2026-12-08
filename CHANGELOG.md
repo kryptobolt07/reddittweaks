@@ -1,3 +1,11 @@
+# 0.73.4 preview
+
+- **Popup works on a fresh install.** Since 0.73.1 the popup's settings stayed locked in Firefox when no settings had been saved on that device yet (a new install). Setup stopped on a `requestAnimationFrame` call Firefox rejects; it now finishes and every setting is usable.
+- **Loading bar choice.** One **Loading bar** dropdown replaces the Back/Forward switch. **On** (default) leaves Reddit's own bar for opening pages and going Forward. **On + Back** adds ours on Back. **Off** hides Reddit's bar too.
+- **Back bar paced like Reddit's.** Recorded in Firefox 161 and Brave: Reddit restores a cached Back in one 110–300 ms freeze, and the old bar was first seen already full width, sliding away. Nothing is added now until a real 150 ms timer runs; a Back that finishes first plays a short sweep to full (180 ms) before the 250 ms slide-up.
+- **Patch increment.** One fix that matters for new installs and the Firefox listing, plus a reworked setting. Choosing **On + Back** is needed to keep a bar on Back; the old switch's value is not carried over.
+- **Verification.** All tests, check, lint, strict typecheck, format and build check pass locally and in CI. Live: user-driven recordings in Firefox 161 (desktop) and Brave over CDP. Firefox on Android not verified on a device.
+
 # 0.73.3 preview
 
 - **Ships 0.73.2.** The v0.73.2 tag was pushed with its manifest still at 0.73.1, so GitHub never published it. This preview carries its held feed media fix and the second round of module splits unchanged.
