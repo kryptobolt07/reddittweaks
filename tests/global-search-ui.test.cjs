@@ -5,7 +5,13 @@ const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 const { setDateSegments, setDateMode } = require('./date-segments-helper.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { installClock } = require('./helpers/clock.cjs');
+const clocks = new Set();
+// Virtual time for every open page window; real turns flush jsdom-internal async work.
+const wait = async (ms) => {
+  for (const clock of clocks) await clock.tickAsync(ms);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 const records = [
   {
     id: 'shared',
@@ -32,6 +38,9 @@ function setup(t, { compact = false, search, directory, tools = false, beforeCon
   });
   t.after(() => dom.window.close());
   const W = dom.window;
+  const clock = installClock(t, W);
+  clocks.add(clock);
+  t.after(() => clocks.delete(clock));
   W.matchMedia = (query) => ({ matches: !/max-width/.test(String(query)) });
   for (const file of [
     'demo/fixture.js',

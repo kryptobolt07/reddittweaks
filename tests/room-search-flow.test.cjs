@@ -2,7 +2,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { installClock } = require('./helpers/clock.cjs');
+const clocks = new Set();
+// Virtual time for every open page window; real turns flush jsdom-internal async work.
+const wait = async (ms) => {
+  for (const clock of clocks) await clock.tickAsync(ms);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 function setup(t, beforeContent) {
   const dom = new JSDOM('<!doctype html><body></body>', {
       url: 'https://www.reddit.com/chat',
@@ -11,6 +17,9 @@ function setup(t, beforeContent) {
     }),
     w = dom.window;
   t.after(() => dom.window.close());
+  const clock = installClock(t, w);
+  clocks.add(clock);
+  t.after(() => clocks.delete(clock));
   w.matchMedia = () => ({ matches: true });
   w.HTMLElement.prototype.scrollIntoView = function () {
     this.dataset.scrolled = 'true';

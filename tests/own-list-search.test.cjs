@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const controls = fs.readFileSync('tests/fixtures/native-profile-controls.html', 'utf8');
 const flush = async () => {
@@ -53,7 +54,8 @@ async function setup(
     withHeader = false,
     hydrated = true,
     autoDiscover = false,
-    observe = false
+    observe = false,
+    clock: virtualTime = false
   } = {}
 ) {
   const dom = new JSDOM(html, {
@@ -62,6 +64,7 @@ async function setup(
       pretendToBeVisual: true
     }),
     W = dom.window;
+  const clock = virtualTime ? installClock(t, W) : null; // before scripts load, so module timers are virtual
   const calls = [],
     archives = [];
   let d;
@@ -116,7 +119,7 @@ async function setup(
   });
   await d.ready;
   await flush();
-  return { W, D: W.document, d, calls, archives, h };
+  return { W, D: W.document, d, calls, archives, h, clock };
 }
 const shown = (s) =>
   [...s.d.nodes.values()]
@@ -821,11 +824,12 @@ test('removing the search view list chip navigates back to ordinary profile sear
   assert.ok(s.h.native.isConnected);
 });
 test('route events reverify identity without cancelling that read when the search view resets', async (t) => {
-  const s = await setup(t, { autoDiscover: true, observe: true });
+  const s = await setup(t, { autoDiscover: true, observe: true, clock: true });
+  const { clock } = s;
   assert.equal(listCalls(s).length, 1);
   s.W.history.pushState({}, '', '?rt_list=hidden&q=needle');
   s.W.dispatchEvent(new s.W.PopStateEvent('popstate'));
-  await new Promise((r) => setTimeout(r, 90));
+  await clock.tickAsync(90);
   await flush();
   assert.equal(s.d.context.list, 'hidden');
   assert.equal(s.d.status.dataset.error, 'false');

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const controls = fs.readFileSync('tests/fixtures/native-profile-controls.html', 'utf8');
 const read = (f) => fs.readFileSync('extension/' + f, 'utf8');
 const flush = async () => {
@@ -41,11 +42,13 @@ function setup(
     renderer,
     aggregate,
     autoDiscover = false,
-    observe = false
+    observe = false,
+    clock: virtualTime = false
   } = {}
 ) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true }),
     W = dom.window,
+    clock = virtualTime ? installClock(t, W) : null, // before scripts load, so module timers are virtual
     calls = [],
     queries = [],
     aggregates = [];
@@ -121,7 +124,7 @@ function setup(
     d.destroy();
     W.close();
   });
-  return { W, D: W.document, d, calls, queries, aggregates };
+  return { W, D: W.document, d, calls, queries, aggregates, clock };
 }
 async function boot(t, options) {
   const s = setup(t, options);
@@ -454,7 +457,8 @@ test('Back to a search puts its loaded results back instead of searching again',
   assert.equal(s.calls.filter((c) => c.action === 'profile').length, calls + 1);
 });
 test("opening a result keeps Reddit's own results hidden while its next page loads", async (t) => {
-  const s = await boot(t, { leaveDelay: true });
+  const s = await boot(t, { leaveDelay: true, clock: true });
+  const { clock } = s;
   await search(s);
   const native = s.D.querySelector('[data-testid="search-sdui-post"]');
   assert.equal(native.closest('[data-rt-search-hidden]')?.hidden, true);
@@ -467,7 +471,7 @@ test("opening a result keeps Reddit's own results hidden while its next page loa
     true,
     "no flash of Reddit's unfiltered list"
   );
-  await new Promise((r) => setTimeout(r, 60));
+  await clock.tickAsync(60);
   assert.equal(native.closest('[data-rt-search-hidden]'), null, 'restored if Reddit kept the old page');
 });
 test("your own profile search offers a List switcher (Saved, History, …) and others' profiles don't", async (t) => {
@@ -1034,15 +1038,17 @@ test('late external search tabs trigger mounting and loading through the page ob
   const s = await boot(t, {
     html: '<main><div class="bg-neutral-background">Loading placeholder</div></main>',
     observe: true,
-    autoDiscover: true
+    autoDiscover: true,
+    clock: true
   });
+  const { clock } = s;
   assert.equal(s.d.context, null);
   assert.equal(s.calls.length, 0);
   const tabs = s.D.createElement('faceplate-tabgroup');
   tabs.id = 'search-results-page-tabgroup';
   tabs.innerHTML = '<a href="?type=posts">Posts</a>';
   s.D.body.prepend(tabs);
-  await new Promise((resolve) => s.W.setTimeout(resolve, 150));
+  await clock.tickAsync(150);
   await flush();
   assert.equal(s.d.context.view, 'search');
   assert.ok(s.d.searchFeed?.isConnected);

@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `5 / 12` items complete
+- **Progress:** `6 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -58,7 +58,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [ ] **M04** Popup and extension UI: `tweaks-popup`, `unified-extension-ui`, `removal-popup`, `removed-profile-section`.
   - *Files:* those suites
   - *Verify:* same test count; each file ≤ 5 s.
-- [ ] **M05** Search flows: `saved-search-integration`, `history`, `room-search-flow`, `mobile-search-lifecycle`, `global-search-ui`, `own-list-search`, `search`, `profile-search`.
+- [x] **M05** Search flows: `saved-search-integration`, `history`, `room-search-flow`, `mobile-search-lifecycle`, `global-search-ui`, `own-list-search`, `search`, `profile-search`. Done: `saved-search-integration` split in three; its single-test `-large` part (~13 s, 12,000-record fake-indexeddb ingest) and `profile-search` (~7 s jsdom setup) stay CPU-bound.
   - *Files:* those suites
   - *Verify:* same test count; each file ≤ 5 s.
 - [ ] **M06** Discovery: `post-discovery` (split), `reverse-search`, `visual-search-ui`, `discovery-engine`.

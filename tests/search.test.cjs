@@ -9,6 +9,10 @@ function environment() {
     runScripts: 'outside-only',
     pretendToBeVisual: true
   });
+  const clock = installClock(null, dom.window);
+  clocks.add(clock);
+  const close = dom.window.close.bind(dom.window);
+  dom.window.close = () => (clocks.delete(clock), clock.uninstall(), close());
   dom.window.matchMedia = () => ({ matches: true });
   dom.window.HTMLElement.prototype.scrollIntoView = function () {
     this.dataset.scrolled = 'true';
@@ -17,7 +21,13 @@ function environment() {
     dom.window.eval(source(file));
   return dom;
 }
-const tick = () => new Promise((resolve) => setTimeout(resolve, 220));
+const { installClock } = require('./helpers/clock.cjs');
+const clocks = new Set();
+// Virtual time for every open page window; real turns flush jsdom-internal async work.
+const tick = async () => {
+  for (const clock of clocks) await clock.tickAsync(220);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 const plain = (value) => JSON.parse(JSON.stringify(value));
 test('room sort keeps relevance, timestamps and input order for tied results', (t) => {
   const dom = environment();

@@ -5,7 +5,13 @@ const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 const { setDateSegments, setDateMode } = require('./date-segments-helper.cjs');
 const source = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 30));
+const { installClock } = require('./helpers/clock.cjs');
+const clocks = new Set();
+// Virtual time for every open page window; promises from page code are flushed by tickAsync.
+const tick = async (ms) => {
+  for (const clock of clocks) await clock.tickAsync(ms || 30);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 function setup(t, { content = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/chat/',
@@ -14,6 +20,9 @@ function setup(t, { content = false } = {}) {
   });
   t.after(() => dom.window.close());
   const W = dom.window;
+  const clock = installClock(t, W);
+  clocks.add(clock);
+  t.after(() => clocks.delete(clock));
   W.matchMedia = (query) => ({ matches: !/max-width/.test(String(query)) });
   W.HTMLElement.prototype.scrollIntoView = function () {};
   for (const file of [

@@ -3,7 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { installClock } = require('./helpers/clock.cjs');
+const clocks = new Set();
+// Virtual time for every open page window; real turns flush jsdom-internal async work.
+const wait = async (ms) => {
+  for (const clock of clocks) await clock.tickAsync(ms);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 async function setup(t, { detach = false, resize = false } = {}) {
   const dom = new JSDOM('<body></body>', {
       runScripts: 'outside-only',
@@ -12,6 +18,9 @@ async function setup(t, { detach = false, resize = false } = {}) {
     }),
     w = dom.window;
   t.after(() => w.close());
+  const clock = installClock(t, w);
+  clocks.add(clock);
+  t.after(() => clocks.delete(clock));
   w.TextEncoder = TextEncoder;
   w.HTMLElement.prototype.scrollIntoView = function () {};
   if (resize)
@@ -103,7 +112,11 @@ async function setup(t, { detach = false, resize = false } = {}) {
     instances,
     requests,
     counts: () => ({ searches, directoryLoads }),
-    paint: () => new Promise((resolve) => w.requestAnimationFrame(resolve)),
+    paint: async () => {
+      const frame = new Promise((resolve) => w.requestAnimationFrame(resolve));
+      await clock.tickAsync(16);
+      await frame;
+    },
     changeAccount: () => {
       owner = '@t2_other:reddit.com';
       for (const callback of listeners) callback({ accountChanged: true });
