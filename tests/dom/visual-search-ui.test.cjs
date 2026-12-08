@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 const { installClock } = require('../helpers/clock.cjs');
+const { importSource } = require('../helpers/import-source.cjs');
 
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const flush = async () => {
@@ -885,18 +886,40 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   const W2 = dom.window;
   W2.document.documentElement.setAttribute('data-rt-visual-active', '');
 
-  // structural: yield guards live in route code that needs the full Reddit page runtime; kept as source checks.
-  const pdSrc = fs.readFileSync(join(__dirname, '../../src/posts/discovery/route-identity.ts'), 'utf8');
-  const routeSrc = fs.readFileSync(join(__dirname, '../../src/posts/discovery-route.ts'), 'utf8');
-  assert.match(routeSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*visualActive/);
-  assert.match(pdSrc, /visualActive: document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/);
-  const saSrc = fs.readFileSync(join(__dirname, '../../src/feeds/subreddit-archive/routes.ts'), 'utf8');
-  assert.match(
-    saSrc,
-    /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*document\.documentElement\?\.hasAttribute\('data-rt-visual-active'\)/
-  );
-  const lsfSrc = fs.readFileSync(join(__dirname, '../../src/feeds/live-filters/helpers.ts'), 'utf8');
-  assert.ok(lsfSrc.includes("'data-rt-visual-active'") && lsfSrc.includes('[data-rt-ui="visual-search"]'));
+  const { discoveryRoute } = await importSource('src/posts/discovery-route.ts');
+  const { searchRoute } = await importSource('src/feeds/subreddit-archive/routes.ts');
+  const { isArchiveActive } = await importSource('src/feeds/live-filters/helpers.ts');
+  const { pageRoute } = await importSource('src/posts/discovery/route-identity.ts');
+  const saved = { document: globalThis.document, location: globalThis.location };
+  t.after(() => Object.assign(globalThis, saved));
+  const page = (url, active) => {
+    const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url });
+    t.after(() => window.close());
+    if (active) window.document.documentElement.setAttribute('data-rt-visual-active', '');
+    Object.assign(globalThis, { document: window.document, location: window.location });
+    return window;
+  };
+  const user = '/user/Example/search/',
+    visual = '?q=ice&type=media&rt_visual=1';
+  assert.equal(discoveryRoute(user, visual, 'Me', { visualActive: true }), null, 'discovery yields');
+  assert.ok(discoveryRoute(user, visual, 'Me', { visualActive: false }), 'not without Visual Search');
+  assert.ok(discoveryRoute(user, '?q=ice&type=media', 'Me', { visualActive: true }), 'not without rt_visual');
+  page('https://www.reddit.com' + user + visual, true);
+  assert.equal(pageRoute(user, visual, 'Me'), null, 'discovery reads the active attribute from the page');
+  page('https://www.reddit.com' + user + visual, false);
+  assert.ok(pageRoute(user, visual, 'Me'));
+  page('https://www.reddit.com/r/gone/search/?q=ice&type=media&rt_visual=1', true);
+  assert.equal(searchRoute(), null, 'subreddit archive search yields');
+  page('https://www.reddit.com/r/gone/search/?q=ice&type=media&rt_visual=1', false);
+  assert.ok(searchRoute());
+  page('https://www.reddit.com/r/gone/search/?q=ice&type=media', true);
+  assert.ok(searchRoute(), 'archive search stays without rt_visual');
+  page('https://www.reddit.com/r/gone/', true);
+  assert.equal(isArchiveActive(), true, 'live filters treat the visual-active attribute as archive');
+  const idle = page('https://www.reddit.com/r/gone/', false);
+  assert.equal(isArchiveActive(), false);
+  idle.document.body.innerHTML = '<div data-rt-ui="visual-search"></div>';
+  assert.equal(isArchiveActive(), true, 'and the visual-search UI node');
 });
 
 // The tile clip (uuidTwo456) and a fake fetch-video reply.
