@@ -9,10 +9,10 @@ function environment() {
     runScripts: 'outside-only',
     pretendToBeVisual: true
   });
-  const clock = installClock(null, dom.window);
+  const clock = installClock(null, dom.window); // uninstalled when the window closes
   clocks.add(clock);
   const close = dom.window.close.bind(dom.window);
-  dom.window.close = () => (clocks.delete(clock), clock.uninstall(), close());
+  dom.window.close = () => (clocks.delete(clock), close());
   dom.window.matchMedia = () => ({ matches: true });
   dom.window.HTMLElement.prototype.scrollIntoView = function () {
     this.dataset.scrolled = 'true';

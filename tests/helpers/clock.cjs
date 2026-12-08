@@ -32,11 +32,23 @@ function installClock(t, target, { now = Date.now(), toFake = DEFAULT_FAKE } = {
     loopLimit: 10000
   });
   clocks.set(target, clock);
-  if (t && typeof t.after === 'function') {
-    t.after(() => {
-      clocks.delete(target);
+  // Idempotent, so a test's t.after, a window close and a suite's own cleanup can all call it.
+  const uninstall = clock.uninstall.bind(clock);
+  let installed = true;
+  clock.uninstall = () => {
+    if (!installed) return [];
+    installed = false;
+    clocks.delete(target);
+    return uninstall();
+  };
+  if (t && typeof t.after === 'function') t.after(() => clock.uninstall());
+  else if (!vm.isContext(target) && typeof target.close === 'function') {
+    // No test to tie it to (module-level or shared setup): a jsdom window's clock ends with the window.
+    const close = target.close.bind(target);
+    target.close = () => {
       clock.uninstall();
-    });
+      return close();
+    };
   }
   return clock;
 }

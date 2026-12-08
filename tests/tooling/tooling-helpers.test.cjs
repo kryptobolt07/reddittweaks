@@ -365,3 +365,24 @@ test('createClocks ticks every open window, drops a closed window and uninstalls
   assert.equal(outer.all.length, 0);
   win.close();
 });
+
+test('installClock without a test context ends with its window, and uninstall is idempotent', () => {
+  const { JSDOM } = require('jsdom');
+  const win = new JSDOM('<!doctype html>', { runScripts: 'outside-only' }).window;
+  const original = win.setTimeout;
+  const clock = helpers.installClock(null, win);
+  assert.notEqual(win.setTimeout, original, 'install fakes the window timers');
+  assert.equal(helpers.clockFor(win), clock);
+  win.close();
+  assert.equal(win.setTimeout, original, 'closing the window uninstalls its clock');
+  assert.equal(helpers.clockFor(win), null);
+  assert.deepEqual(clock.uninstall(), [], 'a second uninstall is a no-op');
+
+  // Uninstalling early (a suite's own cleanup) leaves the later window close safe.
+  const early = new JSDOM('<!doctype html>', { runScripts: 'outside-only' }).window;
+  const earlyOriginal = early.setTimeout;
+  helpers.installClock(null, early).uninstall();
+  assert.equal(early.setTimeout, earlyOriginal);
+  assert.equal(helpers.clockFor(early), null);
+  assert.doesNotThrow(() => early.close());
+});
