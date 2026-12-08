@@ -141,6 +141,7 @@ test('manifest.json stops injecting heavy opt-in CSS at document_start and regis
   );
 
   const sharedCss = readExt('post-discovery.css');
+  // structural: which shipped stylesheet carries a selector is build-output content, not computed behaviour
   assert.match(sharedCss, /\.rt-menu-flyout/);
   assert.match(sharedCss, /\.rt-menu-sheet-panel/);
   assert.match(sharedCss, /\.rt-sra-halo-wrap/);

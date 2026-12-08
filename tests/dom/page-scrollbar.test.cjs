@@ -113,11 +113,13 @@ test('it is off only when every feature that swaps a page’s content is off, an
 });
 test('the page is made taller than the window, only where scrollbars take room, and loads with the shared core before the first paint', () => {
   const css = compactCss(read('post-discovery.css'));
+  // structural: @media (hover/pointer) does not apply in jsdom, and the single-mention count guards the stylesheet text
   assert.match(
     css,
     /@media \(hover:hover\) and \(pointer:fine\)\{html\[data-rt-page-scrollbar\]>body\{min-height:calc\(100vh \+ 1px\)\}\}/
   );
   assert.equal(css.split('data-rt-page-scrollbar').length, 2);
+  // structural: manifest content-script wiring and run_at are build metadata
   const entry = JSON.parse(read('manifest.json')).content_scripts.find((c) =>
     c.js.some((file) => bundleInputs(file).includes('page-scrollbar.js'))
   );

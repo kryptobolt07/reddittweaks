@@ -159,6 +159,7 @@ test('focus returning from the sidebar cannot pin the Home header during a downw
   assert.equal(header().getAttribute(attr), 'hidden');
   assert.equal(D.activeElement, menu, 'keep Reddit’s return focus');
   const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
+  // structural: absence of a :focus-within selector cannot be observed in jsdom
   assert.doesNotMatch(css, /reddit-header-small\[data-rt-home-nav\]>header:focus-within/);
 });
 test('small downward reversals cannot interrupt the opening mobile post navbar', (t) => {
@@ -284,6 +285,7 @@ test('late-arriving prominent-search on Home upgrades post nav to Home nav and k
     'marks hidden mode to collapse top padding'
   );
   const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
+  // structural: the rule sits in a @media block and uses var(), neither resolved by jsdom
   assert.match(
     css,
     /reddit-header-small\[data-rt-home-nav\]:not\(\[data-rt-nav-hidden\]\)\{padding-block-start:/
