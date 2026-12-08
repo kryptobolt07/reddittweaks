@@ -1,3 +1,4 @@
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
 const { test } = require('node:test');
@@ -344,9 +345,14 @@ test('native card avatars remain untouched and cannot replace the unavailable-pr
   d.decorateNative(post, node);
   assert.equal(node.querySelector('[data-rt-author-avatar-replaced],[data-rt-author-avatar]'), null);
   assert.equal(node.querySelector('[avatar] img').src, 'https://i.redd.it/generic.png');
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(css, /\.rt-profile-avatar>\[hidden\]\{display:none!important\}/);
-  assert.match(css, /\.rt-profile-avatar>img\{width:64px;height:64px/);
+  const avatarPage = stylePage(
+    t,
+    fs.readFileSync('extension/post-discovery.css', 'utf8'),
+    '<span class="rt-profile-avatar"><span hidden>x</span><img></span>'
+  );
+  assert.equal(avatarPage.style('.rt-profile-avatar > [hidden]').display, 'none');
+  assert.equal(avatarPage.style('.rt-profile-avatar > img').width, '64px');
+  assert.equal(avatarPage.style('.rt-profile-avatar > img').height, '64px');
 });
 
 test('user-profile post URLs preserve their underlying recovered profile', async (t) => {

@@ -133,6 +133,7 @@ test('blocked-profile tabs retain the current cards until the incoming tab is re
 test('a pending blocked-profile tab has no lasting fill: like Reddit, only press and hover style it until its activity arrives', () => {
   const fs = require('fs'),
     path = require('path');
+  // structural: absence of any background rule on the pending-tab selector (incl. hover/press states) is not observable in jsdom
   for (const file of ['profile-search.css', 'post-discovery.css']) {
     const css = fs.readFileSync(path.join(__dirname, '../..', 'extension', file), 'utf8');
     assert.equal(/\[data-rt-profile-tab-pending\][^{]*\{[^}]*background/.test(css), false, file);

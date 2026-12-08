@@ -1849,6 +1849,7 @@ test('only cards placed between cards Reddit already showed are animated', async
   assert.equal(tail.classList.contains('rt-native-enter'), false, 'cards at the feed end are not animated');
   assert.equal(tail.classList.contains('rt-native-inserted'), false);
   const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
+  // structural: prefers-reduced-motion media and ::after styling are not computed by jsdom
   assert.match(
     css,
     /prefers-reduced-motion:reduce\)\{\.rt-native-enter\{animation:none\}\.rt-native-inserted::after\{display:none\}/

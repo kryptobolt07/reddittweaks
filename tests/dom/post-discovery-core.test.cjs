@@ -1,3 +1,4 @@
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 const { bundleInputs } = require('../helpers/bundle-inputs.cjs');
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
@@ -1019,6 +1020,7 @@ test('notice guard leaves other empty states and unsupported routes unchanged', 
   assert.equal(bridge.world, 'MAIN');
   assert.equal(bridge.run_at, 'document_start');
   assert.notEqual(discovery.js[0], bridge.js[0]);
+  // structural: manifest content-script wiring is build metadata
   assert.ok(guard.css.includes('post-discovery.css'));
 });
 
@@ -1065,11 +1067,16 @@ test('early guard respects newer opt-out and profile SPA route changes independe
   assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-discovery'), true);
   // Comments tab: Reddit's sort button stays invisible until Feed options replaces it, with a timed reveal as a fallback.
   assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-comments'), true);
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(
-    css,
-    /html\[data-rt-profile-comments\] main shreddit-sort-dropdown:not\(\[data-rt-ui\] \*\)\{visibility:hidden;animation:rt-menu-reveal 0s 2\.5s forwards\}/
+  const sortPage = stylePage(
+    t,
+    fs.readFileSync('extension/post-discovery.css', 'utf8'),
+    '<main><shreddit-sort-dropdown></shreddit-sort-dropdown><div data-rt-ui><shreddit-sort-dropdown id="own"></shreddit-sort-dropdown></div></main>'
   );
+  sortPage.doc.documentElement.setAttribute('data-rt-profile-comments', '');
+  const nativeSort = sortPage.style('main > shreddit-sort-dropdown');
+  assert.equal(nativeSort.visibility, 'hidden');
+  assert.equal(nativeSort.animation, 'rt-menu-reveal 0s 2.5s forwards');
+  assert.notEqual(sortPage.style('#own').visibility, 'hidden', 'our own dropdown is not hidden');
   W.history.pushState({}, '', '/user/Example/submitted/');
   W.document.dispatchEvent(new W.CustomEvent('reddit:route'));
   assert.equal(W.document.documentElement.hasAttribute('data-rt-profile-comments'), false);
