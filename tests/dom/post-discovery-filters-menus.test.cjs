@@ -1,6 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
-const { applyStylesheet, computed } = require('../helpers/computed-style-menus.cjs');
+const { applyStylesheet, computed } = require('../helpers/computed-style.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

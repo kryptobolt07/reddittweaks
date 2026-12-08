@@ -1,7 +1,7 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { installClock, clockFor } = require('../helpers/clock.cjs');
 const { compactCss, readStyleModule } = require('../helpers/css.cjs');
-const { injectStyle, computed } = require('../helpers/computed-style-ui.cjs');
+const { injectStyle, computed } = require('../helpers/computed-style.cjs');
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -2709,8 +2709,8 @@ test('archived comment hits fade only when the comment is cut off, and revealed 
       fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8')
     );
     const [revealed, hidden] = window.document.querySelectorAll('.rt-sensitive');
-    assert.equal(computed(window, revealed, 'pointer-events'), 'none');
-    assert.notEqual(computed(window, hidden, 'pointer-events'), 'none');
+    assert.equal(computed(revealed, 'pointer-events'), 'none');
+    assert.notEqual(computed(hidden, 'pointer-events'), 'none');
   } finally {
     window.close();
   }
@@ -2752,7 +2752,7 @@ test('on phones archive menus open as bottom sheets with a title, close button a
   assert.equal(doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]'), null);
   injectStyle(doc, readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles'));
   sa.sortMenu.menu.classList.add('rt-sra-sheet');
-  assert.equal(computed(W, sa.sortMenu.menu, 'position'), 'fixed');
+  assert.equal(computed(sa.sortMenu.menu, 'position'), 'fixed');
 });
 
 test('subreddit archive supports banner artwork, mobile Feed/About tabs, Card/Compact view toggle, clickable flair filter, and comment badges', async () => {

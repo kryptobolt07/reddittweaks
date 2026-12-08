@@ -1,4 +1,4 @@
-const { stylePage } = require('../helpers/computed-style-pages.cjs');
+const { stylePage } = require('../helpers/computed-style.cjs');
 const { bundleInputs } = require('../helpers/bundle-inputs.cjs');
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');

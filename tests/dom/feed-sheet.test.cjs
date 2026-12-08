@@ -1,5 +1,5 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
-const { stylePage } = require('../helpers/computed-style-pages.cjs');
+const { stylePage } = require('../helpers/computed-style.cjs');
 // Phone Feed options sheet (docs/feed-options-sheet-spec.md): generic sheet behaviour.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

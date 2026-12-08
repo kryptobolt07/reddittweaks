@@ -1,6 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
-const { stylePage } = require('../helpers/computed-style-pages.cjs');
+const { stylePage } = require('../helpers/computed-style.cjs');
 // Bulk redaction (docs/redaction-spec.md). Synthetic only: nothing here talks to Reddit.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

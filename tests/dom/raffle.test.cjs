@@ -1,6 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
-const { applyStylesheet, computed } = require('../helpers/computed-style-menus.cjs');
+const { applyStylesheet, computed } = require('../helpers/computed-style.cjs');
 // Raffles (docs/raffle-spec.md): model, ⋯ menu item and dialog, page bridge.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

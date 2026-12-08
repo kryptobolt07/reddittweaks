@@ -55,6 +55,10 @@ A test never waits on the wall clock for the extension's timers, debounces or an
 - **Not on the virtual clock:** `fake-indexeddb` (it runs on Node's `setImmediate`), `postMessage` between frames, `MessageChannel`, jsdom's own resource loading, and Node's `setTimeout`/`setImmediate` used by `flushMicrotasks` and many local `flush()` helpers. Flush those with real turns after a tick; they cost nothing.
 - A sleep of 50 ms or more on the real clock fails `npm run check`. If a test truly needs real time (a race against fake-indexeddb, a Node timer in a worker sandbox), put `// real-time: <reason>` on the same or the previous line.
 
+### Behaviour, not source text
+
+Assert what the product does, not what its files say. For CSS, render the element (or let the product render it), inject the stylesheet with `tests/helpers/computed-style.cjs` (`applyStylesheet`, `injectStyle`, `stylePage`) and assert `computed(el, prop)`: jsdom matches selectors for real, so a broken rule fails the test. jsdom does not resolve `var()`, `color-mix()` or `min()`/`calc()` with viewport units, apply `@media` or `:hover`/`:focus` rules, or compute pseudo-elements and layout. A check that can only read text (those cases, build output and bundle order, manifest and release metadata, legacy-endpoint guards) keeps a `// structural: <why>` comment above it.
+
 ---
 
 ## Loading the Extension Locally

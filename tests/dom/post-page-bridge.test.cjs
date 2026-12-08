@@ -1,5 +1,5 @@
 const { compactCss } = require('../helpers/css.cjs');
-const { injectStyle, computed } = require('../helpers/computed-style-ui.cjs');
+const { injectStyle, computed } = require('../helpers/computed-style.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -4136,13 +4136,9 @@ test('the skip rule hides drawing only, keeping the remembered height', (t) => {
   window.document.documentElement.setAttribute('data-rt-smooth-feed', '');
   injectStyle(window.document, fs.readFileSync('extension/post-discovery.css', 'utf8'));
   const [skipped, drawn] = window.document.querySelectorAll('article');
-  assert.equal(computed(window, skipped, 'content-visibility'), 'hidden');
-  assert.equal(computed(window, drawn, 'content-visibility'), '');
-  assert.notEqual(
-    computed(window, skipped, 'display'),
-    'none',
-    'the card keeps its box and remembered height'
-  );
+  assert.equal(computed(skipped, 'content-visibility'), 'hidden');
+  assert.equal(computed(drawn, 'content-visibility'), '');
+  assert.notEqual(computed(skipped, 'display'), 'none', 'the card keeps its box and remembered height');
 });
 
 test('new profile navigation starts in the saved collapsed state before native upgrade', async (t) => {
