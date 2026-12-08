@@ -1,5 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -575,16 +576,20 @@ test('RTCore omits the Back/Forward bar when a traversal settles inside Redditâ€
   off();
 });
 
-test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', () => {
-  const css = compactCss(fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8'));
-  assert.match(
-    css,
-    /\.rt-nav-progress\.is-animating\{[^}]*animation:rt-nav-progress-expand 15s cubic-bezier\(\.21,\.62,\.15,\.99\) 150ms 1 forwards/
+test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', (t) => {
+  const raw = fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8');
+  const css = compactCss(raw);
+  const page = stylePage(
+    t,
+    raw,
+    '<div class="rt-nav-progress is-animating"></div><div class="rt-nav-progress is-finishing"></div>'
   );
-  assert.match(
-    css,
-    /\.rt-nav-progress\.is-finishing\{[^}]*animation:rt-nav-progress-hide 250ms ease-out 1 forwards/
+  assert.equal(
+    page.style('.is-animating').animation,
+    'rt-nav-progress-expand 15s cubic-bezier(0.21, 0.62, 0.15, 0.99) 150ms 1 forwards'
   );
+  assert.equal(page.style('.is-finishing').animation, 'rt-nav-progress-hide 250ms ease-out 1 forwards');
+  // structural: @keyframes are not computed by jsdom
   assert.match(
     css,
     /@keyframes rt-nav-progress-expand\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(\.99\)\}\}/

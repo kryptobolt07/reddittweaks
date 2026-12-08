@@ -1,5 +1,6 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { compactCss } = require('../helpers/css.cjs');
+const { stylePage } = require('../helpers/computed-style-pages.cjs');
 // Bulk redaction (docs/redaction-spec.md). Synthetic only: nothing here talks to Reddit.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -1768,10 +1769,17 @@ test('dialog header: a step kicker above a styled title, tightened for every ste
   await flush();
   assert.equal(head.querySelector('.rt-dialog-kicker').textContent, 'Step 2 of 3 · Review and select');
   assert.equal(s.q('#rt-redact-title').textContent, 'Review matching items');
-  const css = compactCss(read('post-discovery.css'));
-  assert.match(css, /\.rt-dialog-title\{[^}]*font-size:18px[^}]*font-weight:700/);
-  assert.match(css, /\.rt-dialog-kicker\{[^}]*font-size:12px/);
-  assert.match(css, /\.rt-raffle-body\{[^}]*gap:10px;padding:0 16px 8px/);
+  const sheet = s.D.createElement('style');
+  sheet.textContent = read('post-discovery.css');
+  s.D.head.append(sheet);
+  const cs = (el) => s.D.defaultView.getComputedStyle(el);
+  const title = s.q('#rt-redact-title');
+  assert.equal(cs(title).fontSize, '18px');
+  assert.equal(cs(title).fontWeight, '700');
+  assert.equal(cs(head.querySelector('.rt-dialog-kicker')).fontSize, '12px');
+  const body = s.q('.rt-raffle-body');
+  assert.equal(cs(body).gap, '10px');
+  assert.equal(cs(body).padding, '0px 16px 8px');
 });
 test('the header shows a three-step progress bar that follows the step', async (t) => {
   const s = await dialog(t, { items: fresh });
@@ -1843,13 +1851,23 @@ test('the popup’s open message opens the dialog in place, without touching the
   );
 });
 test('the finding spinner is centred in its own space, with the status line centred under it', async (t) => {
-  const css = compactCss(read('post-discovery.css'));
-  assert.match(css, /\.rt-redact-loading\{display:grid;place-items:center;min-height:160px/);
-  assert.match(css, /\.rt-redact-loading shreddit-loading\{display:block;width:48px;height:48px;margin:0\}/);
-  assert.match(
-    css,
-    /\.rt-raffle-body:has\(\.rt-redact-loading\) \.rt-raffle-status\{order:1;text-align:center\}/
+  const page = stylePage(
+    t,
+    read('post-discovery.css'),
+    '<div class="rt-raffle-body"><div class="rt-redact-loading"><shreddit-loading></shreddit-loading></div><p class="rt-raffle-status">s</p></div>'
   );
+  const loading = page.style('.rt-redact-loading');
+  assert.equal(loading.display, 'grid');
+  assert.equal(loading.placeItems, 'center');
+  assert.equal(loading.minHeight, '160px');
+  const spinner = page.style('.rt-redact-loading shreddit-loading');
+  assert.deepEqual(
+    [spinner.display, spinner.width, spinner.height, spinner.margin],
+    ['block', '48px', '48px', '0px']
+  );
+  const status = page.style('.rt-raffle-status');
+  assert.equal(status.order, '1');
+  assert.equal(status.textAlign, 'center');
 });
 test('on phones the redaction footer keeps Cancel and the main action on one line', async (t) => {
   const dom = new JSDOM('<main></main>', {
