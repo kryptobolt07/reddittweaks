@@ -3,7 +3,7 @@
 const vm = require('node:vm');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const { withRuntime } = require('./runtime.cjs');
-const { readExt } = require('./dom.cjs');
+const { readExt } = require('./ext.cjs');
 const { createChromeMock } = require('./chrome-mock.cjs');
 
 function createWorkerEnv({

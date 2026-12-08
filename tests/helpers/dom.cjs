@@ -1,20 +1,23 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
 const { withRuntime } = require('./runtime.cjs');
+const { EXT_DIR, readExt } = require('./ext.cjs');
+const { installClock } = require('./clock.cjs');
 
-const EXT_DIR = path.resolve(__dirname, '../../extension');
-
-function readExt(file) {
-  return fs.readFileSync(path.join(EXT_DIR, file), 'utf8');
-}
-
+// `clock: true` (or `{ now }`) installs virtual timers on the window before any extension script runs.
 function createPage(
   t,
-  { html = '', url = 'https://www.reddit.com/', scripts = [], pretendToBeVisual = false, beforeEval } = {}
+  {
+    html = '',
+    url = 'https://www.reddit.com/',
+    scripts = [],
+    pretendToBeVisual = false,
+    beforeEval,
+    clock
+  } = {}
 ) {
+  // Required lazily so helpers/index.cjs stays cheap for tests that never build a DOM.
+  const { JSDOM } = require('jsdom');
   const dom = new JSDOM(html, {
     url,
     runScripts: 'outside-only',
@@ -38,6 +41,7 @@ function createPage(
   }
 
   const evalExt = (file) => win.eval(withRuntime(readExt(file)));
+  const fakeClock = clock ? installClock(t, win, clock === true ? {} : clock) : null;
 
   if (typeof beforeEval === 'function') {
     beforeEval(win, doc, dom);
@@ -47,7 +51,7 @@ function createPage(
     evalExt(file);
   }
 
-  return { dom, win, doc, evalExt, onCleanup };
+  return { dom, win, doc, evalExt, onCleanup, clock: fakeClock };
 }
 
 module.exports = {

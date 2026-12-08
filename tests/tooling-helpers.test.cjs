@@ -15,7 +15,7 @@ const {
   createWorkerEnv
 } = helpers;
 
-test('helpers/index.cjs re-exports all four helper modules', () => {
+test('helpers/index.cjs re-exports every helper module', () => {
   for (const name of [
     'flushMicrotasks',
     'flushAnimationFrames',
@@ -24,7 +24,9 @@ test('helpers/index.cjs re-exports all four helper modules', () => {
     'createPage',
     'createStorageArea',
     'createChromeMock',
-    'createWorkerEnv'
+    'createWorkerEnv',
+    'installClock',
+    'clockFor'
   ]) {
     assert.equal(typeof helpers[name], 'function', name + ' is exported');
   }
@@ -289,4 +291,32 @@ test('createWorkerEnv provides controllable clock, isolated fake-indexeddb, and 
   const res = await envA.send({ value: 'ping' });
   assert.equal(Array.isArray(res.echo), true);
   assert.deepEqual(res, { ok: true, echo: ['ping'], url: 'https://www.reddit.com/' });
+});
+
+test('installClock and createPage({ clock }) run window timers, Date, performance and rAF on virtual time', async (t) => {
+  const { win, clock } = createPage(t, { pretendToBeVisual: true, clock: { now: 1_700_000_000_000 } });
+  assert.equal(helpers.clockFor(win), clock);
+  win.eval(`window.log = [];
+    setTimeout(() => {
+      log.push(['timeout', Date.now(), performance.now()]);
+      Promise.resolve().then(() => setTimeout(() => log.push('chained'), 100));
+    }, 250);
+    requestAnimationFrame(() => log.push('frame'));`);
+  const started = Date.now();
+  await clock.tickAsync(200);
+  assert.deepEqual([...win.log], ['frame']);
+  await clock.tickAsync(200);
+  assert.deepEqual(JSON.parse(JSON.stringify(win.log)), [
+    'frame',
+    ['timeout', 1_700_000_000_250, 250],
+    'chained'
+  ]);
+  assert.ok(Date.now() - started < 200, 'virtual time does not wait on the wall clock');
+  await flushAnimationFrames(win, 2);
+
+  const sandbox = vm.createContext({ setTimeout, clearTimeout, Date });
+  const vmClock = helpers.installClock(t, sandbox, { now: 5 });
+  vm.runInContext('globalThis.hit = 0; setTimeout(() => { globalThis.hit = Date.now(); }, 1000);', sandbox);
+  await vmClock.tickAsync(1000);
+  assert.equal(sandbox.hit, 1005);
 });

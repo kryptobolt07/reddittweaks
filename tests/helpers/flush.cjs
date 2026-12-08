@@ -1,5 +1,7 @@
 'use strict';
 
+const { clockFor } = require('./clock.cjs');
+
 // Deterministic async flush helpers so tests avoid arbitrary sleeps where microtasks or rAF suffice.
 
 async function flushMicrotasks(n = 4) {
@@ -11,8 +13,11 @@ async function flushMicrotasks(n = 4) {
 
 async function flushAnimationFrames(win, n = 1) {
   const frames = Math.max(0, Math.floor(n));
+  const clock = clockFor(win);
   for (let i = 0; i < frames; i++) {
-    if (win && typeof win.requestAnimationFrame === 'function') {
+    if (clock) {
+      await clock.tickAsync(16);
+    } else if (win && typeof win.requestAnimationFrame === 'function') {
       await new Promise((resolve) => win.requestAnimationFrame(() => resolve()));
     } else {
       await tick(0);
