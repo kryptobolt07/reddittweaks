@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
-- **Status:** `in-progress`
-- **Progress:** `11 / 12` items complete
+- **Status:** `completed`
+- **Progress:** `12 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -82,11 +82,16 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [x] **M11** Regression guard: `npm run check` flags new wall-clock sleeps of 50 ms or more in `tests/` outside an allowlist.
   - *Files:* `scripts/check-repo-health.mjs`
   - *Verify:* a planted sleep fails the check.
-- [ ] **M12** Verification: before/after wall time and three consecutive green full runs under parallel load.
-  - *Files:* this plan
+- [x] **M12** Verification: before/after wall time and three consecutive green full runs under parallel load. Done 2026-12-08: 3,029 tests green three runs in a row at 51.1, 51.1 and 51.1 s (1,430% CPU) against 105 s (541% CPU) before; `check`, `lint` and `typecheck` green. Path-sorted `node --test` globs ran `tests/unit/` last (63–68 s), so `scripts/run-tests.mjs` starts the slowest files first.
+  - *Files:* this plan, `scripts/run-tests.mjs`, `package.json`, `docs/guides/development.md`
   - *Verify:* `npm run test:quiet` ×3 green; wall time recorded here.
 
 ---
+
+## Outcome
+
+- Wall time 105 s → 51 s; the suite is now CPU-bound, so the remaining floor is jsdom setup and two fake-indexeddb suites: `chat-store-v2` (~14 s, `T-023`) and `saved-search-integration-large` (~13 s, a 12,000-record ingest).
+- Remaining real-time waits carry a `// real-time:` reason (fake-indexeddb turns, broker races without a window).
 
 ## Open Decisions / Risks
 
