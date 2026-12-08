@@ -14,8 +14,10 @@ npm ci                 # install build, test and lint dependencies
 npm run lint           # catch undeclared names in extension code and tests
 npm run format:check   # check formatting without writing files
 npm run check          # fast (<1s) settings/privacy/feature-map/plan-progress/endpoint drift checks
-npm run test:quiet     # full unit test suite (dot reporter; or `npm test` for verbose)
-node --test tests/<file>.test.cjs  # run a single test suite
+npm run test:quiet     # all three test layers (dot reporter; or `npm test` for verbose)
+npm run test:unit      # tests/unit only: no jsdom, no subprocess (seconds)
+npm run test:watch     # rebuild extension/ on src/ changes and rerun the unit layer
+node --test tests/<layer>/<file>.test.cjs  # run a single test suite (after `npm run build`)
 npm run preview        # local synthetic fixture server on http://127.0.0.1:8765/
 npm run sync           # package Chromium + Firefox unpacked builds & ZIPs
 ```
@@ -26,6 +28,31 @@ Optional tools:
 - `python3 scripts/icons.py` regenerates `extension/icons/*.png` (requires `Pillow`).
 - `node scripts/measure-cache.cjs` runs a synthetic IndexedDB chat cache size/latency benchmark.
 - Global `playwright-core` + `/usr/bin/google-chrome-unstable` + `Xvfb` for live checks (`docs/guides/live-testing.md`).
+
+---
+
+## Testing
+
+Tests are `node:test` suites in `tests/` and load the **built** `extension/*.js`, so every test script builds first (`pretest*` hooks). Each suite lives in exactly one layer; `npm run check` fails for a `*.test.cjs` directly in `tests/` and for a `tests/unit/` file whose require graph reaches `jsdom` or `child_process`.
+
+| Layer | Folder | What belongs here | Script |
+|---|---|---|---|
+| Unit | `tests/unit/` | Pure logic and brokers/stores run in plain Node or a `vm` sandbox. No jsdom anywhere in the require graph (including helpers: use `helpers/ext.cjs`, `flush.cjs`, `chrome-mock.cjs`, `worker-env.cjs`, not `helpers/index.cjs` or `dom.cjs`), no subprocess. | `npm run test:unit` |
+| DOM | `tests/dom/` | Anything that needs a document: content scripts, popup, controllers, anything that builds a `JSDOM` or uses `createPage`. | `npm run test:dom` |
+| Tooling | `tests/tooling/` | Tests of the repository's own tooling: build, packaging, Firefox parity, type-check and split-equivalence scripts, repo-health and the test helpers. Anything that spawns `tsc`, `esbuild`, `python3` or a script belongs here. | `npm run test:tooling` |
+
+`npm test` and `npm run test:quiet` run all three layers (`node --test 'tests/{unit,dom,tooling}/*.test.cjs'`, which is also what CI's `npm test` does). Put a new test in the lowest layer that can run it: if a suite only used jsdom to get globals, move it to a `vm` sandbox and it becomes a unit test. Shared setup lives in `tests/helpers/` and synthetic HTML in `tests/fixtures/`; keep both out of the layer folders. File-level concurrency is left at Node's default (cores minus one); 8, default and 16 measured the same within noise, because wall time is set by the slowest files and CPU.
+
+`npm run test:watch [-- <files or globs>]` (`scripts/test-watch.mjs`) runs `npm run build` and the given suites (default `tests/unit/*.test.cjs`) once, then again whenever `src/` changes (with a rebuild) or a file under `tests/` changes (without one). `node scripts/test-watch.mjs --once <files>` runs a single build-and-test cycle and exits with the test status.
+
+### Virtual time, not sleeps
+
+A test never waits on the wall clock for the extension's timers, debounces or animations; it moves a fake clock (`@sinonjs/fake-timers`, `tests/helpers/clock.cjs`):
+
+- `installClock(t, target, { now })` fakes `setTimeout`/`setInterval`, `Date`, `performance`, `requestAnimationFrame` and `requestIdleCallback` on a jsdom `window` or a `vm` sandbox and uninstalls in `t.after`. Install it **before** evaluating extension scripts (some modules capture timers at load). Advance with `await clock.tickAsync(ms)`, which also flushes promise microtasks between timers.
+- `createPage(t, { clock: true | { now } })` in `helpers/dom.cjs` does the install for you and returns `clock`; `clockFor(win)` looks up a window's clock and `flushAnimationFrames(win)` ticks 16 ms when one is installed.
+- Suites that open several windows (a chat page plus a second tab) use `createClocks(t)`: `clocks.install(win)` registers a window, `await clocks.tick(ms)` ticks every OPEN window then takes `turns` real `setImmediate` turns, `await clocks.until(promise, { step, limit })` pumps time until a page promise settles, and closing a window drops and uninstalls its clock (ticking a closed jsdom window's clock hangs). Without a `t` (module level, `beforeEach`) call `clocks.dispose()` or `clocks.reset()`.
+- **Not on the virtual clock:** `fake-indexeddb` (it runs on Node's `setImmediate`), `postMessage` between frames, `MessageChannel`, jsdom's own resource loading, and Node's `setTimeout`/`setImmediate` used by `flushMicrotasks` and many local `flush()` helpers. Flush those with real turns after a tick; they cost nothing.
 
 ---
 

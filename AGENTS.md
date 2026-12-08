@@ -40,7 +40,7 @@ Before finishing any change, check downstream impact: living specs, active plan 
 - `npm run check` — fast repo-health, parity, feature-map, plan-progress, legacy-endpoint and TypeScript-source checks
 - `npm run typecheck` — TypeScript checks, including the strict project in `tsconfig.strict.json`
 - `npm run check:split` / `npm run check:types-only -- <base>` — prove a module split or a typing change left runtime code unchanged
-- `npm run test:quiet` — full unit test suite (or `node --test tests/<file>.test.cjs` for one suite). Tests load the built `extension/*.js`, not `src/`: run `npm run build` first after a source edit.
+- `npm run test:quiet` — all test layers (`tests/unit` pure Node, `tests/dom` jsdom, `tests/tooling` subprocess/repo tooling; `npm run test:unit` / `test:dom` / `test:tooling` for one layer, `npm run test:watch` to rebuild and rerun). Run one suite with `node --test tests/<layer>/<file>.test.cjs`. Tests load the built `extension/*.js`, not `src/`: run `npm run build` first after a source edit. See `docs/guides/development.md` for layers and virtual time (`installClock`; never sleep 50 ms+ on the real clock)
 - `npm run package` — rebuild Chrome zip and `artifacts/reddit-chat-search/`
 - `npm run sync` — rebuild both Chrome and Firefox unpacked folders
 - `npm run verify:package` / `npm run verify:firefox` — verify package integrity & folder parity

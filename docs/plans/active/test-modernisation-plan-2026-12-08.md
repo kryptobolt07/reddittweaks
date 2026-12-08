@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `9 / 12` items complete
+- **Progress:** `10 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -76,7 +76,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [x] **M09** Three-layer layout: `tests/unit/` (no jsdom, no subprocess), `tests/dom/` (jsdom components) and `tests/tooling/` (build, package, typecheck subprocesses); pure-logic suites that only used jsdom incidentally move to vm or plain Node.
   - *Files:* `tests/**`, `docs/FEATURE-MAP.md`, `scripts/check-repo-health.mjs`
   - *Verify:* no `tests/unit/` file loads jsdom; `npm run check` passes.
-- [ ] **M10** Scripts and docs: `test` (all), `test:unit`, `test:dom`, `test:tooling`, `test:watch`, explicit `--test-concurrency`; CI keeps the full suite; `docs/guides/development.md` documents the layers and virtual time.
+- [x] **M10** Scripts and docs: `test` (all), `test:unit`, `test:dom`, `test:tooling`, `test:watch`, explicit `--test-concurrency`; CI keeps the full suite; `docs/guides/development.md` documents the layers and virtual time.
   - *Files:* `package.json`, `.github/workflows/build.yml`, `docs/guides/development.md`, `AGENTS.md`
   - *Verify:* each script runs green.
 - [ ] **M11** Regression guard: `npm run check` flags new wall-clock sleeps of 50 ms or more in `tests/` outside an allowlist.
