@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `4 / 12` items complete
+- **Progress:** `5 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -67,7 +67,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [x] **M07** Data and worker: `chat-store-v2`, `cache`, `chat-account-state`, `api`, `global-backfill`, `native-cache-capture`, `chat-ownership`. Done: `cache` 9→2.9 s, `chat-account-state` 6.7→1.4 s, `api` 5.3→2.6 s, `native-cache-capture` 3.7→2.1 s; `global-backfill` (5.5 s) and `chat-ownership` are fake-indexeddb CPU-bound; `chat-store-v2` (14 s, no timers) waits on `T-023`.
   - *Files:* those suites
   - *Verify:* same test count; each file ≤ 5 s.
-- [ ] **M08** Page features: `page-arrival`, `raffle`, `embed-player`, `unread-comments`, `thread-restore`, `post-page-bridge`, `content-mute`.
+- [x] **M08** Page features: `page-arrival`, `raffle`, `embed-player`, `unread-comments`, `thread-restore`, `post-page-bridge`, `content-mute`.
   - *Files:* those suites
   - *Verify:* same test count; each file ≤ 5 s.
 

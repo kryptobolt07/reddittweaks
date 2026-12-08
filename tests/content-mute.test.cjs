@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 
 const EXT = path.join(__dirname, '..', 'extension');
 const postModelSrc = fs.readFileSync(path.join(EXT, 'post-model.js'), 'utf8');
@@ -95,15 +96,17 @@ function makeComment(
   return { comment: c, details, summary, bodySlot, children };
 }
 
+let muteClock = null;
 function createEnv({ url = 'https://www.reddit.com/' } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', {
     url,
     runScripts: 'outside-only'
   });
   const { window } = dom;
+  muteClock = installClock(null, window); // virtual time; the window is discarded with the test
   window.__rtContentMuteTest = true;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  window.requestAnimationFrame = (fn) => window.setTimeout(fn, 0);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
   const ctx = dom.getInternalVMContext();
   vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(ergModelSrc, ctx);
@@ -417,7 +420,7 @@ test('RTContentMute runtime: collapse mode respects manual user expand, and Quic
   const toast = document.querySelector('[data-rt-ui="mute-toast"]');
   assert.ok(toast);
   toast.querySelector('.rt-mute-toast-undo').click();
-  await new Promise((r) => setTimeout(r, 20));
+  await muteClock.tickAsync(20);
   assert.equal(p1.article.getAttribute('data-rt-muted'), null);
   assert.equal(document.querySelector('[data-rt-ui="mute-toast"]'), null);
 
@@ -661,7 +664,7 @@ test('RTContentMute UI: native rpl-modal-card Mute Manager uses styled popovers 
 });
 
 // ---- Cost and safety (review of 2026-12-02) ----
-const pause = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const pause = (ms = 30) => muteClock.tickAsync(ms);
 function live({
   rules,
   url = 'https://www.reddit.com/r/movies/comments/m1/slug/',

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const flush = async () => {
   for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
@@ -206,6 +207,7 @@ async function ui(
   const dom = new JSDOM(page(), { url, runScripts: 'outside-only', pretendToBeVisual: true }),
     W = dom.window,
     calls = [];
+  const clock = installClock(t, W);
   let r;
   t.after(() => {
     r?.destroy();
@@ -298,6 +300,7 @@ async function ui(
   return {
     W,
     D,
+    clock,
     r,
     calls,
     rafflerCalls,
@@ -331,8 +334,7 @@ async function ui(
     },
     open: async () => {
       q('[data-rt-raffle="item"] [role="menuitem"]').click();
-      for (let i = 0; i < 5 && !q('.rt-raffle-form'); i++)
-        await new Promise((resolve) => W.requestAnimationFrame(resolve));
+      for (let i = 0; i < 5 && !q('.rt-raffle-form'); i++) await clock.tickAsync(16);
       await flush();
     }
   };
@@ -416,6 +418,7 @@ test('a failed settings read never turns raffles on and is retried, and a later 
       pretendToBeVisual: true
     }),
     W = dom.window;
+  const clock = installClock(t, W);
   let r;
   t.after(() => {
     r?.destroy();
@@ -441,7 +444,7 @@ test('a failed settings read never turns raffles on and is retried, and a later 
     null,
     'nothing while settings are unknown'
   );
-  await new Promise((res) => setTimeout(res, 1100));
+  await clock.tickAsync(1100);
   await flush();
   assert.equal(reads, 2, 'retried');
   const item = W.document.querySelector('[data-rt-raffle="item"]');
@@ -867,7 +870,7 @@ test('Message winners: separate chats need a second confirmation (warned beside 
   );
   send.click();
   await flush();
-  await new Promise((r) => setTimeout(r, 1700));
+  await s.clock.tickAsync(1700);
   await flush();
   assert.equal(sent.length, 2);
   assert.deepEqual(sent.map((a) => a.userId).sort(), ['idalice', 'idbob']);
@@ -1475,7 +1478,7 @@ test('public draw: says how it will be created, warns before confirming, sends R
   s.primary().click();
   s.primary().click();
   await flush();
-  await new Promise((r) => setTimeout(r, 1700));
+  await s.clock.tickAsync(1700);
   await flush();
   const create = s.rafflerCalls.find((c) => c.action === 'create');
   assert.equal(create.postId, 'post1');
@@ -2579,27 +2582,27 @@ test('opening Raffle paints a cancellable skeleton before building the rules', a
   row.click();
   assert.ok(s.item().hasAttribute('data-rt-raffle-opening'));
   assert.equal(s.dialog(), null, 'the native modal does not block the tap');
-  await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  await s.clock.tickAsync(16);
   assert.equal(s.dialog(), null, 'the menu gets the first frame');
-  await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  await s.clock.tickAsync(16);
   const shell = s.dialog();
   assert.ok(shell?.hasAttribute('open'));
   assert.ok(shell.querySelector('[data-rt-raffle="loading"]'));
   assert.equal(shell.querySelector('form'), null);
   assert.equal(s.rafflerCalls.length, 0, 'opening the shell has not started a status read');
-  await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  await s.clock.tickAsync(16);
   assert.equal(shell.querySelector('form'), null, 'the first frame is available to paint the skeleton');
   shell.querySelector('[aria-label="Close"]').click();
-  await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  await s.clock.tickAsync(16);
   assert.equal(s.dialog(), null);
   assert.ok(
     !s.rafflerCalls.some((call) => call.action === 'session'),
     'closing cancels the dialog check; focusing the trigger may check its menu status'
   );
   row.click();
-  for (let i = 0; i < 2; i++) await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  for (let i = 0; i < 2; i++) await s.clock.tickAsync(16);
   const second = s.dialog();
-  for (let i = 0; i < 3; i++) await new Promise((resolve) => s.W.requestAnimationFrame(resolve));
+  for (let i = 0; i < 3; i++) await s.clock.tickAsync(16);
   assert.equal(s.dialog(), second, 'the rules hydrate the same dialog');
   assert.equal(second.querySelector('[data-rt-raffle="loading"]'), null);
   assert.ok(second.querySelector('form'));

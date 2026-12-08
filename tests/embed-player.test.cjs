@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM, ResourceLoader } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const reddit = 'https://www.reddit.com';
 
@@ -48,7 +49,9 @@ function youTube(W, video, { muted = true, volume = 100, ready = true } = {}) {
     }
   };
 }
-const later = (ms) => new Promise((r) => setTimeout(r, ms));
+// The player's own timers run on the frame's virtual clock; message dispatch stays on real setImmediate turns.
+let frameClock = null;
+const later = (ms) => frameClock.tickAsync(ms);
 async function player(
   t,
   { authorized = true, deferVideo = false, frameUrl = 'https://www.redgifs.com/ifr/demo' } = {}
@@ -68,6 +71,7 @@ async function player(
   const W = frame.contentWindow,
     video = W.document.querySelector('video'),
     messages = [];
+  frameClock = installClock(t, W);
   if (deferVideo) video.remove();
   parent.postMessage = (data, origin) => messages.push({ data, origin });
   const access = { authorized, asked: 0 };
@@ -108,7 +112,7 @@ test('a Reddit-embedded player unmutes in place and can block its source link wi
   await send('policy', { block: true });
   assert.ok(messages.some(({ data, origin }) => data.rtMedia === 'hello' && origin === reddit));
   await send('unmute');
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await later(150);
   assert.equal(video.muted, false, 'unmuted, by the player’s own button or directly');
   assert.equal(video.currentTime, 9);
   assert.equal(click(video), false);
@@ -192,7 +196,7 @@ test('a provider sound button that pauses its current video keeps it playing at 
     video.muted = false;
   });
   await send('unmute');
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await later(150);
   assert.equal(video.muted, false);
   assert.equal(video.paused, false);
   assert.equal(video.currentTime, 9);
@@ -306,7 +310,7 @@ test('a direct player applies volume, loop policy, and hold-for-2x enhancements'
   });
   Object.defineProperty(down, 'pointerType', { value: 'mouse' });
   video.dispatchEvent(down);
-  await new Promise((r) => setTimeout(r, 330));
+  await later(330);
   assert.equal(video.playbackRate, 2);
   assert.ok(W.document.querySelector('[data-rt-speed-pill]'));
   W.dispatchEvent(new W.MouseEvent('pointerup', { bubbles: true }));
@@ -446,10 +450,10 @@ test("a player announces again on the page's first message, so a hello sent befo
   const early = hellos();
   assert.ok(early >= 1, 'announced on load');
   await send('policy', { block: false });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await later(10);
   assert.equal(hellos(), early + 1, 're-announced once on first contact');
   await send('pause');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await later(10);
   assert.equal(hellos(), early + 1, 'not on later messages');
 });
 
@@ -485,19 +489,19 @@ test('detach clears everything the page set and the player goes silent; attach a
   access.authorized = false;
   const asked = access.asked;
   await send('attach');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await later(10);
   assert.equal(access.asked, asked + 1);
   assert.deepEqual(messages, [], 'the background refused');
   await send('pause');
   assert.equal(video.paused, false);
   access.authorized = true;
   await send('attach');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await later(10);
   assert.equal(messages.filter((m) => m.data.rtMedia === 'hello').length, 1);
   await send('pause');
   assert.equal(video.paused, true, 'controlled again');
   await send('attach');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await later(10);
   messages.length = 0;
   video.dispatchEvent(new W.Event('play'));
   assert.equal(

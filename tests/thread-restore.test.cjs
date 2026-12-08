@@ -1,8 +1,9 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
-const { test } = require('node:test');
+const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 // Mirrors live Reddit thread markup (2026-10): deleted/removed comments keep a
 // plain <p> notice under details; normal comments use *-post-rtjson-content.
 const thread = `<main><shreddit-comment-tree>
@@ -22,6 +23,24 @@ const archived = (id, body, extra = {}) => ({
   retrieved_on: 1700086400,
   ...extra
 });
+// Every window of the file has its own virtual clock; a test may build several, so time moves on all of them.
+const clocks = [];
+beforeEach(() => {
+  clocks.length = 0;
+});
+const track = (W) => {
+  const entry = { open: true, clock: installClock(null, W) }, // virtual time; the window is discarded with the test
+    close = W.close.bind(W);
+  W.close = () => {
+    entry.open = false;
+    close();
+  };
+  clocks.push(entry);
+};
+const advance = async (ms) => {
+  // A closed window can no longer yield turns, so its clock is left out.
+  for (const { open, clock } of clocks) if (open) await clock.tickAsync(ms);
+};
 function setup({
   url = 'https://www.reddit.com/r/example/comments/abc12/title/',
   settings = { postDiscovery: true, archiveDiscovery: true, restoreDeletedContent: true },
@@ -33,6 +52,7 @@ function setup({
   const dom = new JSDOM(thread, { url, runScripts: 'outside-only' }),
     W = dom.window,
     calls = [];
+  track(W);
   if (signedOut)
     Object.defineProperty(W.HTMLIFrameElement.prototype, 'credentialless', {
       configurable: true,
@@ -79,7 +99,7 @@ function setup({
   return { W, r, calls, avatarCalls, doc: W.document };
 }
 const comment = (doc, id) => doc.querySelector(`shreddit-comment[thingid="${id}"]`);
-const settle = () => new Promise((r) => setTimeout(r, 20));
+const settle = () => advance(20);
 test('deleted and removed comment notices show archived text with Reddit body classes and a cue', async () => {
   const { r, calls, doc } = setup();
   await r.ready;
@@ -173,7 +193,7 @@ test('a rate-limited archive retries the same comments later', async () => {
   });
   await r.ready;
   await settle();
-  await new Promise((res) => setTimeout(res, 60));
+  await advance(60);
   assert.equal(calls.length, 2);
   assert.match(comment(doc, 't1_gone1').textContent, /Recovered t1_gone1/);
 });
@@ -434,6 +454,7 @@ test('early comment guard masks only each deleted comment until archive work set
       runScripts: 'outside-only'
     }),
     W = dom.window;
+  track(W);
   let settings;
   W.chrome = { runtime: { id: 'own', sendMessage: () => new Promise((resolve) => (settings = resolve)) } };
   const style = W.document.createElement('style');
@@ -575,6 +596,7 @@ test('a delayed guard settings reply cannot re-enable restoration after a newer 
       runScripts: 'outside-only'
     }),
     W = dom.window;
+  track(W);
   let finish;
   W.chrome = { runtime: { id: 'own', sendMessage: () => new Promise((resolve) => (finish = resolve)) } };
   W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));
@@ -1070,6 +1092,7 @@ test('the profile notice guard skips repeated identical values once discovery ha
       runScripts: 'outside-only'
     }),
     W = dom.window;
+  track(W);
   // The guard's own settings read never answers: discovery applies settings first.
   W.chrome = { runtime: { id: 'own', sendMessage: () => new Promise(() => {}) } };
   W.eval(withRuntime(fs.readFileSync('extension/profile-notice.js', 'utf8')));

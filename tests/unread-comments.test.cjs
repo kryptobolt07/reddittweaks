@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('./helpers/clock.cjs');
 
 const EXT = path.join(__dirname, '..', 'extension');
 const postModelSrc = fs.readFileSync(path.join(EXT, 'post-model.js'), 'utf8');
@@ -92,6 +93,7 @@ function makeShredditComment(
   return { comment: c, details, summary, bodySlot, children };
 }
 
+let unreadClock = null;
 function createRuntimeEnv({
   url = 'https://www.reddit.com/r/explainlikeimfive/',
   loggedInId = 't2_user1',
@@ -103,13 +105,14 @@ function createRuntimeEnv({
     { url, runScripts: 'outside-only', pretendToBeVisual: true }
   );
   const { window } = dom;
+  unreadClock = installClock(null, window); // virtual time; the window is discarded with the test
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
   window.__rtUnreadCommentsTest = true;
   window.scrollTo = ({ top } = {}) => {
     window.__lastScrollTop = top;
   };
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  window.requestAnimationFrame = (fn) => window.setTimeout(fn, 0);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
   const ctx = dom.getInternalVMContext();
   vm.runInContext(withRuntime(postModelSrc), ctx);
   vm.runInContext(ergModelSrc, ctx);
@@ -470,7 +473,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
 
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
   ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadTheme: 'gold', unreadSkipOwn: true });
-  await new Promise((r) => setTimeout(r, 60));
+  await unreadClock.tickAsync(60);
 
   // Feed badge renders inside shadowRoot for post1 (17 new), NOT post2 (0 new), NOT muted post
   const b1 = p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]');
@@ -482,7 +485,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   // SPA Transition Phase 1: URL changes to /comments/post1/ WHILE stale feed is STILL in DOM (636ms live window!)
   window.history.pushState({}, '', '/r/explainlikeimfive/comments/post1/slug/');
   ctrl.onRoute();
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   // Must NOT record visit yet because t3_post1 is still inside <shreddit-feed>!
   assert.equal(calls.filter((c) => c.action === 'visit').length, 0);
 
@@ -520,7 +523,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   main.append(postPageCard.post, tree);
 
   ctrl.onRoute();
-  await new Promise((r) => setTimeout(r, 30));
+  await unreadClock.tickAsync(30);
 
   assert.equal(calls.filter((c) => c.action === 'visit').length, 1);
   // Bar mounted directly before <shreddit-comment-tree>
@@ -546,7 +549,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   // Same-post sort change (?sort=new) must NOT re-record visit or lose previous baseline!
   window.history.replaceState({}, '', '/r/explainlikeimfive/comments/post1/slug/?sort=new');
   ctrl.onRoute();
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   assert.equal(calls.filter((c) => c.action === 'visit').length, 1);
   assert.equal(cNewRoot.comment.getAttribute('data-rt-unread-comment'), 'true');
 
@@ -561,7 +564,7 @@ test('RTUnreadComments runtime: shadow DOM feed "(N new)" badges, SPA Feed->Post
   main.replaceChildren(feed);
   ctrl.onMutations([feed], [postPageCard.post]);
   assert.equal(document.querySelector('[data-rt-ui="unread-bar"]'), null);
-  await new Promise((r) => setTimeout(r, 40));
+  await unreadClock.tickAsync(40);
   assert.equal(p1.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]'), null);
 
   // Visited dimming & unvisited post accents work independently or combined and clean up immediately
@@ -634,7 +637,7 @@ test('RTUnreadComments UI: styled desktop popover and phone RTFeedSheet replace 
 
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
   ctrl.configure({ unreadComments: true, unreadTheme: 'gold' });
-  await new Promise((r) => setTimeout(r, 30));
+  await unreadClock.tickAsync(30);
 
   const bar = document.querySelector('[data-rt-ui="unread-bar"]');
   assert.ok(bar);
@@ -752,7 +755,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
 
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
   ctrl.configure({ unreadComments: true, unreadFeedBadge: true, unreadSkipOwn: true });
-  await new Promise((r) => setTimeout(r, 60));
+  await unreadClock.tickAsync(60);
 
   assert.equal(fp.post.shadowRoot.querySelector('[data-rt-unread-badge="true"]').textContent, '+12');
 
@@ -778,7 +781,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   treeB.append(cB1.comment);
   main.append(postB.post, treeB);
   ctrl.onRoute();
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
 
   // Now resolve stale Post A response — MUST be ignored by routeGen guard!
   resolvePostA({
@@ -789,7 +792,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
     previousCount: 1,
     previousVisits: [tOld - 999999]
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   assert.equal(ctrl.session.postId, 't3_postb');
   assert.equal(ctrl.session.previousCount, 3);
 
@@ -801,7 +804,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   });
   treeB.append(cStreamed.comment);
   ctrl.onNodesAdded([cStreamed.comment]);
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   assert.equal(cStreamed.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(document.querySelector('.rt-unread-count').textContent, '2 new');
 
@@ -819,7 +822,7 @@ test('RTUnreadComments runtime: rapid Post A -> Post B race guard, streaming bat
   });
   treeB.append(ownReply.comment);
   ctrl.onNodesAdded([ownReply.comment]);
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   assert.equal(selfCredits.length, 1);
   assert.equal(selfCredits[0].postId, 't3_postb');
   assert.equal(ownReply.comment.getAttribute('data-rt-unread-comment'), null);
@@ -877,7 +880,7 @@ test('RTUnreadComments: first-visit menu shows Previous visits info, unreadDefau
   // With unreadDefaultMode: '1h', first visit automatically highlights comments from the last hour!
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
   ctrl.configure({ unreadComments: true, unreadDefaultMode: '1h', unreadTheme: 'gold' });
-  await new Promise((r) => setTimeout(r, 30));
+  await unreadClock.tickAsync(30);
 
   assert.equal(cFreshChild.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-comment'), null);
@@ -912,7 +915,7 @@ test('RTUnreadComments: first-visit menu shows Previous visits info, unreadDefau
 
   // Clicking Mark read clears html[data-rt-unread-only-new], resets New only, and un-hides all comments
   document.querySelector('[data-rt-unread-action="mark-read"]').click();
-  await new Promise((r) => setTimeout(r, 20));
+  await unreadClock.tickAsync(20);
   assert.equal(onlyNewBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(document.documentElement.getAttribute('data-rt-unread-only-new'), null);
   assert.equal(cOldSolo.comment.getAttribute('data-rt-unread-filter-hidden'), null);
@@ -966,7 +969,7 @@ test('RTUnreadComments: active highlight cutoff and New only filter persist acro
 
   const ctrl = new window.RTUnreadComments.Controller({ win: window, doc: document, send, observe: false });
   ctrl.configure({ unreadComments: true, unreadDefaultMode: 'lastVisit', unreadTheme: 'gold' });
-  await new Promise((r) => setTimeout(r, 30));
+  await unreadClock.tickAsync(30);
 
   // Pick "Last 1 hour" and turn on "New only"
   ctrl.onSelectCutoff('preset:1h');
@@ -998,7 +1001,7 @@ test('RTUnreadComments: active highlight cutoff and New only filter persist acro
     document.querySelector('[data-rt-unread-action="only-new"]').getAttribute('aria-pressed'),
     'true'
   );
-  await new Promise((r) => setTimeout(r, 30));
+  await unreadClock.tickAsync(30);
   assert.equal(secondMount.cFresh.comment.getAttribute('data-rt-unread-comment'), 'true');
   assert.equal(secondMount.cOld.comment.getAttribute('data-rt-unread-filter-hidden'), 'true');
 
@@ -1006,7 +1009,7 @@ test('RTUnreadComments: active highlight cutoff and New only filter persist acro
 });
 
 // ---- Cost, and what is remembered (review of 2026-12-02) ----
-const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const tick = (ms = 30) => unreadClock.tickAsync(ms);
 function openThread({ loaded = 40, visit, ...env } = {}) {
   const { window, document } = createRuntimeEnv({
     url: 'https://www.reddit.com/r/test/comments/big1/slug/',

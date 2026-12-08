@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock, clockFor } = require('./helpers/clock.cjs');
 function setup(
   t,
   {
@@ -16,6 +17,7 @@ function setup(
   const dom = new JSDOM('<body></body>', { url, runScripts: 'outside-only' }),
     W = dom.window,
     calls = [];
+  installClock(t, W);
   t.after(() => W.close());
   W.AbortController = AbortController;
   before?.(W);
@@ -435,7 +437,7 @@ test('YouTube sound: its own unmute at its own volume, never a moment unmuted at
     await y.settle();
     y.seen.length = 0;
     y.send('rt-embed-sound');
-    await new Promise((r) => setTimeout(r, 60));
+    await clockFor(W).tickAsync(60);
     assert.deepEqual(y.state(), [false, expected, true]);
     assert.equal(
       y.seen.some(([muted, v]) => !muted && v !== expected),
@@ -445,7 +447,7 @@ test('YouTube sound: its own unmute at its own volume, never a moment unmuted at
     // A preview right after: nothing is still changing its volume.
     y.start();
     await y.settle();
-    await new Promise((r) => setTimeout(r, 60));
+    await clockFor(W).tickAsync(60);
     assert.deepEqual(y.state(), [true, expected, true]);
   }
 });
@@ -681,7 +683,7 @@ test('a YouTube player’s first report, and one that crosses a command of ours,
   y.lite.classList.add('lyt-activated');
   y.ready();
   y.embed.dispatchEvent(new W.MouseEvent('click', { bubbles: true, composed: true }));
-  await new Promise((r) => setTimeout(r, 5));
+  await clockFor(W).tickAsync(5);
   await y.settle();
   say({ volume: 70, muted: false });
   assert.deepEqual(told, []);
@@ -1085,10 +1087,9 @@ test("archive comment bootstrap times out when Reddit's loader hangs", async (t)
   w.SML = { load: () => new Promise(() => {}) };
   const timer = w.setTimeout.bind(w);
   w.setTimeout = (fn, ms, ...args) => timer(fn, ms === 10000 ? 10 : ms, ...args);
-  assert.match(
-    (await e.send({ action: 'load-archive-comment-modules', postId: 'abc12' })).error,
-    /timed out/
-  );
+  const sent = e.send({ action: 'load-archive-comment-modules', postId: 'abc12' });
+  await clockFor(w).tickAsync(10);
+  assert.match((await sent).error, /timed out/);
   assert.equal(e.calls.length, 0);
 });
 test('archive comment bootstrap loads the matching comment partial descriptor only', async (t) => {
@@ -1250,7 +1251,7 @@ function virtualFeed(t, { owned = true } = {}) {
   const run = () => {
     while (frames.length) frames.shift()();
   };
-  const idle = () => new Promise((resolve) => setTimeout(resolve, W.__rtFeedIdleMs * 2 + 20));
+  const idle = () => clockFor(W).tickAsync(W.__rtFeedIdleMs * 2 + 20);
   W.__rtFeedIdleMs = 30;
   return { W, calls, feed, controller, nativeCalls, at, card, held, run, observers, intersect, idle };
 }
@@ -1770,7 +1771,7 @@ test('native component readiness cannot publish into another route and a missing
     if (mode === 'route') {
       e.W.history.pushState({}, '', '/user/Other/');
       e.W.customElements.define('shreddit-post', class extends e.W.HTMLElement {});
-    }
+    } else await clockFor(e.W).tickAsync(10);
     const result = await pending;
     assert.equal(result.ok, false);
     assert.notEqual(slot.dataset.rtNativeState, 'ready');
@@ -4118,7 +4119,7 @@ test('with smooth feeds, posts beyond two screens skip drawing at their measured
   assert.equal(far.hasAttribute('data-rt-skip'), false, 'drawn again as it nears');
   W.document.documentElement.removeAttribute('data-rt-smooth-feed');
   W.document.dispatchEvent(new W.Event('scroll'));
-  await new Promise((r) => setTimeout(r, W.__rtFeedIdleMs * 2 + 20));
+  await clockFor(W).tickAsync(W.__rtFeedIdleMs * 2 + 20);
   run();
   assert.equal(skip.targets.has(far), false, 'turning the setting off releases observed cards');
   assert.equal(far.style.containIntrinsicSize, '');
@@ -4211,7 +4212,7 @@ test('a type-filtered community feed swaps cards out only far above, so Reddit r
   };
   feed.virtualization = controller;
   W.dispatchEvent(new W.Event('scroll'));
-  await new Promise((r) => setTimeout(r, 5));
+  await clockFor(W).tickAsync(5);
   controller._virtualizeTop(5000);
   assert.deepEqual(nativeCalls, [5000 - 9 * 800], 'Reddit swaps out only beyond about ten screens');
   W.history.replaceState({}, '', '/r/india/');
@@ -5066,13 +5067,15 @@ test('a busy signed-out transport delays a blocked-profile page instead of faili
       return '<main><shreddit-feed><shreddit-post id="t3_abc12" author="BlockedUser" post-title="Public" created-timestamp="2026-10-20T12:00:00Z" permalink="/r/example/comments/abc12/public/"></shreddit-post></shreddit-feed></main>';
     }
   };
-  const page = await e.send({
+  const sent = e.send({
     action: 'blocked-profile-page',
     username: 'BlockedUser',
     mode: 'profile',
     view: 'overview',
     sort: 'new'
   });
+  await clockFor(e.W).tickAsync(400); // two busy answers, a 200 ms wait after each
+  const page = await sent;
   assert.equal(page.ok, true, page.error);
   assert.equal(attempts, 3);
   assert.deepEqual(
@@ -5341,7 +5344,7 @@ test('switching the observed profile feed draws again the posts the old feed ski
   next.virtualization = { host: next, topStack: [], topPadding: 0, _virtualizeTop() {} };
   feed.before(next);
   W.document.dispatchEvent(new W.Event('scroll'));
-  await new Promise((r) => setTimeout(r, W.__rtFeedIdleMs * 2 + 20));
+  await clockFor(W).tickAsync(W.__rtFeedIdleMs * 2 + 20);
   run();
   assert.equal(feed.isConnected, true);
   assert.equal(far.hasAttribute('data-rt-skip'), false, 'nothing is left to draw it again otherwise');

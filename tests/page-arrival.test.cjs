@@ -1,4 +1,5 @@
 const { withRuntime } = require('./helpers/runtime.cjs');
+const { installClock } = require('./helpers/clock.cjs');
 // A menu belongs to the page it was made for: never on the page still on screen while another one loads.
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
@@ -67,6 +68,7 @@ async function page(t, [path, main, extra = {}]) {
     ),
     W = dom.window,
     D = W.document;
+  const clock = installClock(t, W);
   W.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   for (const f of [
     'search-core.js',
@@ -109,7 +111,7 @@ async function page(t, [path, main, extra = {}]) {
   });
   const wait = async (ms = 80) => {
     await flush();
-    await new Promise((r) => W.setTimeout(r, ms));
+    await clock.tickAsync(ms);
     await flush();
   };
   await d.ready;
