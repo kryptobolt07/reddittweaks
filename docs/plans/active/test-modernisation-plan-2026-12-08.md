@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `2 / 12` items complete
+- **Progress:** `3 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -49,7 +49,7 @@ Cut the unit suite's ~105 s wall time and its timing flakes under load, and give
 
 Each item keeps every test name and assertion, moves tests verbatim when splitting, and targets ≤ 5 s per resulting file.
 
-- [ ] **M02** `video-control`: split by concern and move hover/settle/preview waits to virtual time.
+- [x] **M02** `video-control`: split by concern and move hover/settle/preview waits to virtual time.
   - *Files:* `tests/video-control*.test.cjs`
   - *Verify:* same test count; each file ≤ 5 s standalone.
 - [x] **M03** Subreddit archive: `subreddit-archive-paging`, `subreddit-archive`.

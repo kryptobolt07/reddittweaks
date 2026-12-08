@@ -4,7 +4,7 @@
 
 - **Updated:** 2026-12-08
 - **Files:** `src/media/video-control.ts`, `src/media/video/`, `src/media/video-overlay.ts`, `extension/embed-player.js`, `src/media/embed-player-main.ts`, `src/media/embed-player-hosts.ts`, `src/media/embed-poster-broker.ts`, `src/media/access-broker.ts`, `src/posts/page-bridge/`, `src/posts/post-model.ts`
-- **Tests:** `tests/video-control.test.cjs`, `tests/embed-player.test.cjs`, `tests/embed-poster-broker.test.cjs`, `tests/access-broker.test.cjs`
+- **Tests:** `tests/video-control*.test.cjs`, `tests/embed-player.test.cjs`, `tests/embed-poster-broker.test.cjs`, `tests/access-broker.test.cjs`
 - **History Archive:** `docs/archive/video-control-history.md`
 
 Controls playback start, click/audio handling, seamless feed-to-post transitions, direct-open behavior, volume memory, scroll-away behavior, 2× hold speed, looping, stream quality, and direct third-party embed control across feeds, posts, Media search tiles, and comments on desktop and touch devices.
