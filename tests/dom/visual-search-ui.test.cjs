@@ -304,6 +304,7 @@ test('visual-search modules contain zero unsafe HTML DOM injection sinks', () =>
     'visual-search.js',
     'video-overlay.js'
   ]) {
+    // structural: policy guard: no HTML string sinks anywhere in the visual search bundles.
     const stripped = read(file)
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '');
@@ -884,6 +885,7 @@ test('coexistence guards yield to active Visual Search and opt-out restores orig
   const W2 = dom.window;
   W2.document.documentElement.setAttribute('data-rt-visual-active', '');
 
+  // structural: yield guards live in route code that needs the full Reddit page runtime; kept as source checks.
   const pdSrc = fs.readFileSync(join(__dirname, '../../src/posts/discovery/route-identity.ts'), 'utf8');
   const routeSrc = fs.readFileSync(join(__dirname, '../../src/posts/discovery-route.ts'), 'utf8');
   assert.match(routeSrc, /params\.get\('rt_visual'\)\s*===\s*'1'\s*&&\s*visualActive/);
@@ -1568,6 +1570,7 @@ test('viewer on phones: swipes reported by the clip frame move between results, 
   frameSays(W, frame2, { type: 'hello' });
   frameSays(W, frame2, { type: 'swipe', direction: 'down' });
   assert.equal(D.querySelector('dialog.rt-vs-viewer'), null, 'swipe down closes');
+  // structural: the player script runs inside the sandboxed viewer iframe, which jsdom does not execute.
   assert.match(
     fs.readFileSync(join(__dirname, '../../src/visual-search/visual-player.ts'), 'utf8'),
     /post\('swipe', \{ direction: dx < 0 \? 'next' : 'previous' \}\)/

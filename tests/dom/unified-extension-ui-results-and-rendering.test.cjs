@@ -1574,6 +1574,7 @@ test('a chat row with no saved message reads its latest messages once, batched, 
   await p.tick(20);
   const reads = p.requests.filter((request) => request.method === 'latest');
   assert.equal(reads.length, 1);
+  // structural: the request priority is chosen inside page-bridge.js, which this harness replaces with a fake bridge.
   assert.match(
     require('node:fs').readFileSync('extension/page-bridge.js', 'utf8'),
     /priority:\s*\[['"]history['"],\s*['"]open['"],\s*['"]jump['"],\s*['"]latest['"]\]\.includes\(request\.method\)\s*\?\s*['"]interactive['"]/,

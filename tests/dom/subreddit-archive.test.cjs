@@ -1,6 +1,7 @@
 const { withRuntime } = require('../helpers/runtime.cjs');
 const { installClock, clockFor } = require('../helpers/clock.cjs');
 const { compactCss, readStyleModule } = require('../helpers/css.cjs');
+const { injectStyle, computed } = require('../helpers/computed-style-ui.cjs');
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -2697,9 +2698,22 @@ test('the comment toolbar appears with the post, never before it, and a permalin
 
 test('archived comment hits fade only when the comment is cut off, and revealed spoilers in search rows pass clicks through', () => {
   const js = fs.readFileSync(path.join(__dirname, '../../extension/subreddit-archive.js'), 'utf8');
+  // structural: the clip-fade is scheduled inside a requestAnimationFrame callback; no layout in jsdom to observe it.
   assert.match(js, /fade\.hidden\s*=\s*true;[\s\S]*?requestAnimationFrame\?\.\([\s\S]*?clipFade/);
-  const css = compactCss(fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8'));
-  assert.match(css, /\.rt-search-unit \.rt-sensitive\.rt-revealed\{pointer-events:none\}/);
+  const { window } = new JSDOM(
+    '<div class="rt-search-unit"><span class="rt-sensitive rt-revealed"></span><span class="rt-sensitive"></span></div>'
+  );
+  try {
+    injectStyle(
+      window.document,
+      fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8')
+    );
+    const [revealed, hidden] = window.document.querySelectorAll('.rt-sensitive');
+    assert.equal(computed(window, revealed, 'pointer-events'), 'none');
+    assert.notEqual(computed(window, hidden, 'pointer-events'), 'none');
+  } finally {
+    window.close();
+  }
 });
 // Phones: profile search opens filters as Reddit's bottom sheet; the archive used small desktop popovers.
 test('on phones archive menus open as bottom sheets with a title, close button and backdrop; desktop keeps popovers', async () => {
@@ -2736,10 +2750,9 @@ test('on phones archive menus open as bottom sheets with a title, close button a
   sa.sortMenu.button.click();
   assert.equal(sa.sortMenu.menu.classList.contains('rt-sra-sheet'), false, 'desktop popover');
   assert.equal(doc.querySelector('[data-rt-ui="subreddit-menu-scrim"]'), null);
-  assert.match(
-    compactCss(readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles')),
-    /\.rt-sra-menu\.rt-sra-sheet\{position:fixed/
-  );
+  injectStyle(doc, readStyleModule('extension/subreddit-archive-styles.js', 'RTSubredditArchiveStyles'));
+  sa.sortMenu.menu.classList.add('rt-sra-sheet');
+  assert.equal(computed(W, sa.sortMenu.menu, 'position'), 'fixed');
 });
 
 test('subreddit archive supports banner artwork, mobile Feed/About tabs, Card/Compact view toggle, clickable flair filter, and comment badges', async () => {

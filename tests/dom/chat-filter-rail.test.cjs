@@ -235,12 +235,15 @@ test('on a phone-width window the list is the phone sheet, not a popover', (t) =
 });
 
 test('the chat list and room rails call the shared fit after rendering filters', () => {
+  // structural: call-site wiring inside the chat UI bundle; the full chat UI is not driven here.
+  // (the fit behaviour itself is covered by the railFixture tests above)
   const source = ext('unified-search.js');
   assert.match(source, /globalThis\.RCSFilterRail\?\.fit\(this\.chips\)/, 'chat list rail');
   assert.match(source, /globalThis\.RCSFilterRail\?\.fit\(tools\.senderChips\)/, 'room rail');
 });
 
 test('chat rails are clipped, not scrollable, and ship with the shared module', () => {
+  // structural: shadow-root stylesheet text, !important and bundle/manifest load order are not observable through jsdom getComputedStyle.
   const css = ext('unified-search-styles.js') + ext('content.js');
   for (const line of css.split('\n'))
     if (/global-filter-rail|room-applied-filters/.test(line))

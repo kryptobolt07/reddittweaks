@@ -1089,6 +1089,7 @@ test('signed-out reading is decided by the browser’s own ability, not by its n
     if (able) Object.defineProperty(W.HTMLIFrameElement.prototype, 'credentialless', { value: false });
     W.eval(require('node:fs').readFileSync('extension/post-model.js', 'utf8'));
     assert.equal(W.RTPostModel.signedOutReads(), able);
+    // structural: content-script bundles must not reference the background-only getBrowserInfo API.
     for (const file of [
       'post-discovery',
       'thread-restore',

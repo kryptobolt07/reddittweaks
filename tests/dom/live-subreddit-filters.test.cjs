@@ -885,6 +885,7 @@ test('the production startup hides native feed sort before settings settle and r
     W.eval(withRuntime(read(name)));
   assert.equal(D.documentElement.hasAttribute(heldSorts), true, 'the gate is present before any feed markup');
   D.body.innerHTML = sortedFeed();
+  // structural: extracts the rule text only so it can be injected; the assertions below read getComputedStyle.
   const bootRule = read('post-discovery.css').match(
     new RegExp('^html\\[' + heldSorts + '\\][^{]+\\{[^}]+\\}', 'm')
   )?.[0];

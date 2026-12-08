@@ -595,10 +595,12 @@ test('C1/C3 the hosted calendar brings every place the same one: chat’s width,
   const { picker, D } = hostedSetup(t, { options: plain });
   picker.show();
   const css = picker.host.shadowRoot.querySelector('style').textContent;
+  // structural: the stylesheet lives in a shadow root, which jsdom getComputedStyle does not cascade.
   assert.ok(css.includes('width:248px'));
   assert.equal(picker.element.getAttribute('aria-label'), 'Test dates');
   assert.equal(picker.host.dataset.rtUi, 'date-picker');
   assert.equal(picker.host.parentElement, D.body);
+  // structural: negative guards over host bundle text (no host-owned calendar styles remain).
   for (const file of ['redaction-ui', 'post-discovery', 'subreddit-archive', 'unified-search', 'content']) {
     const source = readFileSync(join(__dirname, '../../extension', file + '.js'), 'utf8');
     assert.doesNotMatch(source, /\.date-popover\{[^}]*(?:width|max-height|top)/, file);
@@ -694,6 +696,7 @@ test('C9 a phone on its side gets the sheet as well', (t) => {
   const s = hostedSetup(t, { landscape: true, options: plain });
   s.picker.show();
   assert.ok(s.picker.element.classList.contains('date-sheet'));
+  // structural: @media (orientation/height) blocks and !important are not applied by jsdom.
   const css = s.W.RCSDatePicker.styles;
   assert.match(css, /@media \(max-height:500px\) and \(min-width:560px\)\{[^@]*grid-template-columns/);
   assert.match(css, /\.date-popover\.date-sheet\{[^}]*height:min\(680px,92dvh\);max-height:none!important/);
@@ -701,6 +704,7 @@ test('C9 a phone on its side gets the sheet as well', (t) => {
 test('C8 a whole six-week month fits the sheet from 560 px of height', () => {
   const css = readFileSync(join(__dirname, '../../extension/date-picker.js'), 'utf8'),
     cell = (h) => Math.min(44, Math.max(32, (Math.min(680, 0.92 * h) - 290) / 6 - 3));
+  // structural: calc()/min()/dvh values are not resolved by jsdom.
   assert.ok(css.includes('calc((min(680px,92dvh) - 290px)/6 - 3px)'));
   for (const h of [560, 600, 640, 680, 740, 800, 915]) {
     const short = h <= 700,

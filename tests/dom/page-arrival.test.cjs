@@ -249,5 +249,6 @@ test('the record is of the page on screen, ends on its own, and keeps nothing of
   handed.append(D.querySelector('main'));
   D.body.append(handed);
   assert.equal(A.leaving(), false, 'a page kept as a picture over the new one is not the page');
+  // structural: a weak (non-retaining) reference to a page unit is not observable without GC.
   assert.match(read('page-arrival.js'), /new WeakRef\(unit\)/);
 });

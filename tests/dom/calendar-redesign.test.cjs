@@ -319,6 +319,7 @@ test('quick ranges scroll sideways with the wheel, keep their place across a re-
   assert.equal(still.defaultPrevented, false, 'nothing to scroll: the page scrolls as usual');
 });
 test('hosts never force the quick ranges to wrap', () => {
+  // structural: negative guard over three host bundles' embedded CSS (hosts live in shadow roots/other pages jsdom cannot cascade together).
   for (const file of ['redaction-ui.js', 'post-discovery.js', 'subreddit-archive.js'])
     assert.doesNotMatch(
       readFileSync(join(__dirname, '../../extension', file), 'utf8'),

@@ -1,4 +1,5 @@
 const { compactCss } = require('../helpers/css.cjs');
+const { injectStyle, computed } = require('../helpers/computed-style-ui.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -4127,9 +4128,21 @@ test('with smooth feeds, posts beyond two screens skip drawing at their measured
   run();
   assert.equal(far.hasAttribute('data-rt-skip'), false, 'off: nothing is skipped');
 });
-test('the skip rule hides drawing only, keeping the remembered height', () => {
-  const css = compactCss(fs.readFileSync('extension/post-discovery.css', 'utf8'));
-  assert.match(css, /shreddit-feed\[data-rt-loading-owner\]>\[data-rt-skip\]\{content-visibility:hidden/);
+test('the skip rule hides drawing only, keeping the remembered height', (t) => {
+  const { window } = new JSDOM(
+    '<shreddit-feed data-rt-loading-owner><article data-rt-skip></article><article></article></shreddit-feed>'
+  );
+  t.after(() => window.close());
+  window.document.documentElement.setAttribute('data-rt-smooth-feed', '');
+  injectStyle(window.document, fs.readFileSync('extension/post-discovery.css', 'utf8'));
+  const [skipped, drawn] = window.document.querySelectorAll('article');
+  assert.equal(computed(window, skipped, 'content-visibility'), 'hidden');
+  assert.equal(computed(window, drawn, 'content-visibility'), '');
+  assert.notEqual(
+    computed(window, skipped, 'display'),
+    'none',
+    'the card keeps its box and remembered height'
+  );
 });
 
 test('new profile navigation starts in the saved collapsed state before native upgrade', async (t) => {

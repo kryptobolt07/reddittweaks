@@ -1637,6 +1637,7 @@ test('the count is a chip inside the comments button: short on phones, never lon
     ctrl.destroy();
   }
   // The chip must look the same with and without a shadow root, and follow the chosen colour.
+  // structural: the chip is rendered inside shadow roots and its sizes/colours are var()-driven, which jsdom does not compute.
   const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8');
   for (const part of ['height: 18px', 'border-radius: 9px', '--rt-unread-chip-bg', '--rt-unread-badge-text'])
     assert.ok(
@@ -1750,6 +1751,7 @@ test('phones: the filter says New only and the count says muted; words leave onl
   s.tree.append(s.add('n2', 1).comment);
   await tick(40);
   assert.ok(reads > once, 'another count is measured again');
+  // structural: rule sits in a phone @media block that jsdom does not apply.
   const css = fs.readFileSync(path.join(EXT, 'unread-comments.css'), 'utf8');
   assert.doesNotMatch(
     css.slice(css.indexOf('/* Phones: one 32 px row')),
