@@ -37,7 +37,7 @@ test('automatic deleted-content restoration defaults on independently of archive
     commentJump: 'off',
     commentJumpSide: 'right',
     backToTop: false,
-    backForwardLoadingBar: true,
+    loadingBar: 'on',
     collapseAutoMod: false,
     collapseChildComments: false,
     autoLoadMoreComments: false,
@@ -158,6 +158,15 @@ test('automatic deleted-content restoration defaults on independently of archive
     assert.equal(m.normalizeSettings({ [key]: false })[key], false);
     assert.equal(m.normalizeSettings({ [key]: null })[key], true);
   }
+  // One loading bar choice: Reddit's own bar by default; ours on Back only when chosen.
+  for (const [raw, expected] of [
+    [{}, 'on'],
+    [{ loadingBar: 'back' }, 'back'],
+    [{ loadingBar: 'off' }, 'off'],
+    [{ loadingBar: 'forward' }, 'on'],
+    [{ backForwardLoadingBar: true }, 'on']
+  ])
+    assert.equal(m.normalizeSettings(raw).loadingBar, expected, JSON.stringify(raw));
   for (const [raw, expected] of [
     [{}, true],
     [{ blockedProfiles: false }, false],

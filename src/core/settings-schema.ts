@@ -114,7 +114,8 @@ export const SETTINGS_SCHEMA: Readonly<{ [K in SettingName]: SettingDef<RTSettin
   commentJump: choice<RTSettings['commentJump']>('off', ['off', 'easy', 'pro']),
   commentJumpSide: choice<RTSettings['commentJumpSide']>('right', ['right', 'left']),
   backToTop: bool(false),
-  backForwardLoadingBar: bool(true),
+  // 'on' leaves Reddit's own bar for opening pages; 'back' adds ours on Back; 'off' hides Reddit's too.
+  loadingBar: choice<RTSettings['loadingBar']>('on', ['on', 'back', 'off']),
   collapseAutoMod: bool(false),
   collapseChildComments: bool(false),
   autoLoadMoreComments: bool(false),

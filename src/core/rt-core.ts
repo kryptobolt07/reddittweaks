@@ -11,6 +11,10 @@ import { BOOT_KEY, settings } from './rt-settings';
 
   env.BOOT_SETTING_KEYS = globalThis.RTRuntime.BOOT_SETTING_KEYS;
   env.lastHref = location.href;
+  // Loading bar "Off" hides Reddit's own bar too (post-discovery.css). One attribute, set from the boot mirror.
+  settings.subscribe((next) =>
+    document.documentElement?.toggleAttribute('data-rt-no-loading-bar', next?.loadingBar === 'off')
+  );
 
   // Toggleable adoptedStyleSheets with automatic <style> element fallback.
   type SheetEntry = { type: 'sheet'; node: CSSStyleSheet } | { type: 'style'; node: HTMLStyleElement };

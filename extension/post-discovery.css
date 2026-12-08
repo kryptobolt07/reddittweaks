@@ -2553,7 +2553,12 @@ dialog.rt-raffle-dialog::backdrop {
     opacity: 0.5;
   }
 }
-/* Back/Forward bar mirroring Reddit's navigation-indicator: 150 ms delay, 15 s sweep, 250 ms slide-up. */
+/* Loading bar: Off. */
+html[data-rt-no-loading-bar] navigation-indicator {
+  display: none !important;
+}
+/* Back bar mirroring Reddit's navigation-indicator: added after its 150 ms timer, 15 s sweep, 250 ms slide-up.
+   A Back that lands before any sweep could be drawn completes with a 180 ms sweep to full instead. */
 .rt-nav-progress {
   position: fixed;
   top: 0;
@@ -2567,7 +2572,10 @@ dialog.rt-raffle-dialog::backdrop {
   transform: scaleX(0);
 }
 .rt-nav-progress.is-animating {
-  animation: rt-nav-progress-expand 15s cubic-bezier(0.21, 0.62, 0.15, 0.99) 150ms 1 forwards;
+  animation: rt-nav-progress-expand 15s cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards;
+}
+.rt-nav-progress.is-completing {
+  animation: rt-nav-progress-complete 180ms cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards;
 }
 .rt-nav-progress.is-stalled {
   transform: scaleX(0.99);
@@ -2582,6 +2590,14 @@ dialog.rt-raffle-dialog::backdrop {
   }
   to {
     transform: scaleX(0.99);
+  }
+}
+@keyframes rt-nav-progress-complete {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
   }
 }
 @keyframes rt-nav-progress-hide {

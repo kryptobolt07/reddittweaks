@@ -402,13 +402,13 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   const doc = p.w.document;
   assert.equal(
     doc.getElementById('feature-summary').textContent,
-    '10 of 51 active',
+    '9 of 51 active',
     'desktop fresh count excludes Mobile Web card, includes blockedProfiles and chatSearch'
   );
   doc.getElementById('manage-features').click();
   assert.equal(doc.getElementById('panel-settings').hidden, false);
   const count = (id) => doc.querySelector('[aria-labelledby="' + id + '"] .group-count').textContent;
-  assert.equal(count('feeds-heading'), '5 of 8 on');
+  assert.equal(count('feeds-heading'), '4 of 8 on');
   assert.equal(count('posts-heading'), '1 of 11 on');
   assert.equal(count('chat-settings-heading'), '1 of 2 on');
   assert.equal(count('videos-heading'), 'Default');
@@ -421,7 +421,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   doc.querySelector('#history-limit-menu [data-value="500"]').click();
   await settle();
   assert.equal(count('profiles-heading'), '3 of 7 on');
-  assert.equal(doc.getElementById('feature-summary').textContent, '10 of 51 active');
+  assert.equal(doc.getElementById('feature-summary').textContent, '9 of 51 active');
 
   // Overriding mediaClickAction counts (+1) and reveals clickAudio; changing clickAudio does NOT add to counts.
   const clickAudioRow = doc.getElementById('click-audio').closest('.setting-row');
@@ -431,7 +431,7 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   await settle();
   assert.equal(clickAudioRow.hidden, false);
   assert.equal(count('videos-heading'), '1 of 13 active');
-  assert.equal(doc.getElementById('feature-summary').textContent, '11 of 51 active');
+  assert.equal(doc.getElementById('feature-summary').textContent, '10 of 51 active');
   assert.equal(doc.getElementById('reset-video-defaults').hidden, false);
   doc.getElementById('click-audio').click();
   doc.querySelector('#click-audio-menu [data-value="unmute"]').click();
@@ -468,14 +468,35 @@ test('accurate counters: active booleans + overridden selectors, excluding histo
   archive.dispatchEvent(new p.w.Event('change', { bubbles: true }));
   await settle();
   assert.equal(count('archive-heading'), '2 of 4 on');
-  assert.equal(doc.getElementById('feature-summary').textContent, '13 of 51 active');
+  assert.equal(doc.getElementById('feature-summary').textContent, '12 of 51 active');
 
   // Touch device counts Mobile Web card (+1 of +8: two switches and six navigation bar choices at their defaults).
   const mob = popup(t, { tabs: redditTab, touch: true });
   await settle();
-  assert.equal(mob.w.document.getElementById('feature-summary').textContent, '10 of 58 active');
+  assert.equal(mob.w.document.getElementById('feature-summary').textContent, '9 of 58 active');
   assert.equal(
     mob.w.document.querySelector('[aria-labelledby="mobile-heading"] .group-count').textContent,
     '1 of 8 on'
   );
+});
+
+test('a fresh install (nothing mirrored yet) enables every setting, the Loading bar choice included', async (t) => {
+  // 0.73.1-0.73.3 stopped here in Firefox: requestAnimationFrame called as env.frame() threw before settings enabled.
+  const p = popup(t, { tabs: redditTab });
+  await settle();
+  const doc = p.w.document;
+  const usable = [...doc.querySelectorAll('[data-setting], [data-choice]')].filter(
+    (control) => !control.classList.contains('is-unavailable') && !control.closest('[data-requires], [data-requires-choice], [data-device]')
+  );
+  assert.ok(usable.length > 20, String(usable.length));
+  assert.deepEqual(
+    usable.filter((control) => control.disabled).map((control) => control.id),
+    []
+  );
+  const loadingBar = doc.getElementById('loading-bar');
+  assert.equal(loadingBar.disabled, false);
+  assert.equal(loadingBar.textContent.trim(), 'On');
+  p.paint();
+  p.paint();
+  assert.equal(doc.documentElement.classList.contains('rt-settling'), false, 'settles after two frames');
 });

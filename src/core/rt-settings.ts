@@ -1,6 +1,6 @@
 /* Shared 0ms settings mirror and single-IPC settings client with live cross-tab subscription. */
 import { env } from './rt-core-state';
-import { clearTraverseBar } from './rt-routes';
+import { refreshTraverseBar } from './rt-routes';
 
 export const BOOT_KEY = 'rt-boot-cfg-v1';
 
@@ -79,7 +79,7 @@ function applyIncomingSettings(next: RTSettings | null | undefined, meta: RTSett
   settingsRevision++;
   env.currentSettings = next;
   writeSync(next);
-  if (next.backForwardLoadingBar === false) clearTraverseBar();
+  refreshTraverseBar();
   for (const listener of [...settingsListeners]) {
     try {
       listener(next, meta);

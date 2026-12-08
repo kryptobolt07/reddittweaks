@@ -104,7 +104,7 @@ interface RTNavigationTransition {
 
 interface RTNavigationEvent extends Event {
   readonly navigationType?: 'push' | 'replace' | 'reload' | 'traverse';
-  readonly destination?: { readonly url: string };
+  readonly destination?: { readonly url: string; readonly index?: number };
   readonly from?: RTNavigationHistoryEntry;
 }
 
@@ -193,7 +193,7 @@ interface RTSettings extends RTVideoSettings {
   commentJump: 'off' | 'easy' | 'pro';
   commentJumpSide: 'right' | 'left';
   backToTop: boolean;
-  backForwardLoadingBar: boolean;
+  loadingBar: 'on' | 'back' | 'off';
   collapseAutoMod: boolean;
   collapseChildComments: boolean;
   autoLoadMoreComments: boolean;

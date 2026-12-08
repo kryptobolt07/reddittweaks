@@ -290,7 +290,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   back.click();
   await settle();
   assert.equal(p.state['rt-settings-v1'].backToTop, true);
-  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent, '6 of 8 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent, '5 of 8 on');
 
   const automod = doc.getElementById('collapse-automod'),
     automodRow = automod.closest('.setting-row');
@@ -305,7 +305,7 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(p.state['rt-settings-v1'].backToTop, true, 'stored value preserved during paused conflict');
   assert.equal(
     doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent,
-    '5 of 8 on',
+    '4 of 8 on',
     'paused control excluded from active count'
   );
   assert.ok(backRow.querySelector('.conflict-note'));
@@ -322,12 +322,12 @@ test('conflict engine renders non-dimmed scoped hints and non-destructive paused
   assert.equal(scrolled, 2);
   assert.equal(doc.activeElement, automod);
 
-  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = feeds 6 of 8 on).
+  // Turning blocker off resumes the paused setting automatically (autoLoadMore + backToTop = feeds 5 of 8 on).
   automod.click();
   await settle();
   assert.equal(backRow.classList.contains('is-conflicted'), false);
   assert.equal(back.hasAttribute('aria-disabled'), false);
-  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent, '6 of 8 on');
+  assert.equal(doc.querySelector('[aria-labelledby="feeds-heading"] .group-count').textContent, '5 of 8 on');
 });
 
 test('Data tab exports normalized preferences JSON without sensitive data and imports with 2-step confirmation', async (t) => {
