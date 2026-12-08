@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 
 const coreSource = fs.readFileSync(path.join(__dirname, '../../extension/rt-core.js'), 'utf8');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -15,7 +16,8 @@ function setupCore(
     url = 'https://www.reddit.com/',
     localBoot = null,
     settingsResponse = { ok: true, settings: { smoothFeeds: true, commentThreadlines: 'classic' } },
-    sendMessageImpl
+    sendMessageImpl,
+    virtual = false
   } = {}
 ) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', {
@@ -25,6 +27,7 @@ function setupCore(
   });
   const W = dom.window;
   t.after(() => W.close());
+  const clock = virtual ? installClock(t, W) : null; // core timers on virtual time when a test ticks them
 
   if (localBoot !== null) {
     W.localStorage.setItem(
@@ -68,6 +71,7 @@ function setupCore(
   W.eval(withRuntime(coreSource));
   return {
     W,
+    clock,
     D: W.document,
     core: W.RTCore,
     ipcs,
@@ -422,6 +426,7 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   });
   const W = dom.window;
   t.after(() => W.close());
+  const clock = installClock(t, W); // the bar's settle timers run on virtual time
   const navBus = new W.EventTarget();
   W.navigation = navBus;
   let barSeenByRouter = null;
@@ -461,21 +466,21 @@ test('RTCore starts the Back/Forward bar before commit and keeps it through the 
   assert.ok(seen.includes('settled'));
   const main = W.document.querySelector('main');
   main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
-  await new Promise((resolve) => setTimeout(resolve, 160));
+  await clock.tickAsync(160);
   assert.equal(
     bar.classList.contains('is-finishing'),
     false,
     'changes in the outgoing tree do not settle the navigation'
   );
   main.replaceChildren(W.document.createElement('shreddit-feed'));
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await clock.tickAsync(40);
   assert.equal(bar.classList.contains('is-finishing'), true);
   // An intercepted navigation can report completion without replacing the native container.
   bar.remove();
   W.history.pushState({}, '', '/r/pics/new/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const next = W.document.querySelector('[data-rt-ui="nav-progress"]');
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await clock.tickAsync(200);
   navBus.dispatchEvent(new W.Event('navigatesuccess'));
   assert.equal(
     next.classList.contains('is-finishing'),
@@ -531,15 +536,16 @@ test('RTCore finishes a popstate traversal when a reused main replaces an empty 
   });
   const W = dom.window;
   t.after(() => W.close());
+  const clock = installClock(t, W); // the bar's settle timers run on virtual time
   W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   const bar = W.document.querySelector('[data-rt-ui="nav-progress"]');
   assert.ok(bar);
-  await new Promise((resolve) => setTimeout(resolve, 160));
+  await clock.tickAsync(160);
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await clock.tickAsync(40);
   assert.equal(bar.classList.contains('is-finishing'), true);
   off();
 });
@@ -551,6 +557,7 @@ test('RTCore omits the Back/Forward bar when a traversal settles inside Redditâ€
   });
   const W = dom.window;
   t.after(() => W.close());
+  const clock = installClock(t, W); // Reddit's 150 ms delay runs on virtual time
   W.eval(withRuntime(coreSource));
   const off = W.RTCore.routes.subscribe(() => {});
   W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
@@ -559,7 +566,7 @@ test('RTCore omits the Back/Forward bar when a traversal settles inside Redditâ€
   assert.ok(bar);
   assert.equal(bar.classList.contains('is-animating'), true);
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-comment-tree'));
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await clock.tickAsync(40);
   assert.equal(
     W.document.querySelector('[data-rt-ui="nav-progress"]'),
     null,
@@ -589,7 +596,7 @@ test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', () =
 });
 
 test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async (t) => {
-  const { W, D, core } = setupCore(t);
+  const { D, core, clock } = setupCore(t, { virtual: true });
   Object.defineProperty(D, 'hidden', { configurable: true, get: () => true });
   const batches = [];
   core.observer.subscribe((batch) => batches.push(batch));
@@ -597,7 +604,7 @@ test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of
   D.body.append(el);
   await settle();
   el.remove();
-  await new Promise((r) => setTimeout(r, 320));
+  await clock.tickAsync(320);
   assert.equal(batches.length, 1);
   assert.equal(batches[0].removed.length, 1);
 });

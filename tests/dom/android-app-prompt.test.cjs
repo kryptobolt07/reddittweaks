@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 
 const source = () => readFileSync('extension/android-app-prompt.js', 'utf8');
 const prompt = (title = 'Open in the Reddit app', browser = '<button>Continue in browser</button>') => `
@@ -24,6 +25,7 @@ function setup(
     Object.defineProperty(window.navigator, 'userAgentData', {
       value: { platform: android === true ? 'Android' : android }
     });
+  const clock = installClock(t, window); // the prompt's shadow-root retry runs on virtual time
   const trace = [];
   const requests = [];
   let changed;
@@ -58,6 +60,7 @@ function setup(
   t.after(() => window.close());
   return {
     window,
+    clock,
     document: window.document,
     requests,
     trace,
@@ -376,7 +379,8 @@ test('a late inline shadow root is handled and desktop keeps its promotion', asy
   await settle();
   const mobileShadow = attachPromotion(phone.document.querySelector('xpromo-nsfw-blocking-container'));
   const desktopShadow = attachPromotion(desktop.document.querySelector('xpromo-nsfw-blocking-container'));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await phone.clock.tickAsync(200);
+  await desktop.clock.tickAsync(200);
   assert.ok(mobileShadow.querySelector('style'));
   assert.equal(desktopShadow.querySelector('style'), null);
 });

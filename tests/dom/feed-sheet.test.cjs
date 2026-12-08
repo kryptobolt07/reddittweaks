@@ -5,10 +5,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-const flush = async () => {
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+const { installClock } = require('../helpers/clock.cjs');
+const flush = async (clock) => {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    if (clock) await clock.tickAsync(0); // window timers due now run on the page's virtual clock
+  }
 };
-function page(t) {
+function page(t, virtual = false) {
   const dom = new JSDOM('<!doctype html><body><button id="opener">Feed options</button></body>', {
       url: 'https://www.reddit.com/user/Example/',
       runScripts: 'outside-only',
@@ -16,8 +20,9 @@ function page(t) {
     }),
     W = dom.window;
   t.after(() => W.close());
+  const clock = virtual ? installClock(t, W) : null; // the sheet's tap guard runs on virtual time
   W.eval(fs.readFileSync('extension/feed-sheet.js', 'utf8'));
-  return { W, d: W.document };
+  return { W, d: W.document, clock };
 }
 
 test('the sheet is a labelled dialog with a title, a round close button, rows, dividers and chips', async (t) => {
@@ -71,7 +76,7 @@ test('the sheet is a labelled dialog with a title, a round close button, rows, d
   assert.equal(d.activeElement, opener, 'focus returns to Feed options');
 });
 test('drill-in pages have Back; Escape goes back first; choices that stay open rebuild in place; the backdrop closes', async (t) => {
-  const { W, d } = page(t);
+  const { W, d, clock } = page(t, true);
   let count = 0;
   W.RTFeedSheet.open({
     title: 'Feed options',
@@ -97,28 +102,28 @@ test('drill-in pages have Back; Escape goes back first; choices that stay open r
   });
   assert.equal(d.querySelector('.rt-fsheet-chip-heading').textContent, 'Text');
   d.querySelector('.rt-fsheet-chip').click();
-  await flush();
+  await flush(clock);
   assert.equal(d.querySelector('.rt-fsheet-chip').textContent, 'Text 1', 'rebuilt after the menu applied it');
   assert.equal(d.querySelector('.rt-fsheet-chip').getAttribute('aria-pressed'), 'true');
   assert.ok(d.querySelector('.rt-fsheet-row [data-rt-sheet-icon="next"]'), 'chevron for a second choice');
   assert.equal(d.querySelector('.rt-fsheet-sub').textContent, 'Today');
   [...d.querySelectorAll('.rt-fsheet-row')].find((r) => r.textContent.startsWith('Top')).click();
-  await flush();
+  await flush(clock);
   assert.equal(d.querySelector('.rt-fsheet-title').textContent, 'Top');
   assert.equal(d.querySelector('.rt-fsheet-back').hidden, false);
   assert.equal(d.querySelector('.rt-fsheet-row').getAttribute('href'), '/?sort=top&t=hour');
   d.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(d.querySelector('.rt-fsheet-title').textContent, 'Feed options', 'Escape goes back');
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await clock.tickAsync(400);
   d.querySelector('.rt-fsheet-scrim').click();
   assert.equal(W.RTFeedSheet.isOpen(), false);
 });
 test('the tap that opens the sheet cannot immediately close it through the backdrop', async (t) => {
-  const { W, d } = page(t);
+  const { W, d, clock } = page(t, true);
   W.RTFeedSheet.open({ title: 'Feed options', build: (body, ui) => ui.row({ label: 'Hot' }) });
   d.querySelector('.rt-fsheet-scrim').click();
   assert.equal(W.RTFeedSheet.isOpen(), true, 'the opening tap is ignored');
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await clock.tickAsync(400);
   d.querySelector('.rt-fsheet-scrim').click();
   assert.equal(W.RTFeedSheet.isOpen(), false, 'a later backdrop tap still closes');
 });

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 
 const postModelSrc = fs.readFileSync(path.join(__dirname, '../../extension/post-model.js'), 'utf8');
 const coreSrc = fs.readFileSync(path.join(__dirname, '../../extension/rt-core.js'), 'utf8');
@@ -16,7 +17,8 @@ function setupPage(
   {
     url = 'https://www.reddit.com/r/pics/comments/abc12/demo_post/',
     html = '<main></main>',
-    settings = {}
+    settings = {},
+    virtual = false
   } = {}
 ) {
   const dom = new JSDOM('<!doctype html><html><head></head><body>' + html + '</body></html>', {
@@ -25,6 +27,7 @@ function setupPage(
     pretendToBeVisual: true
   });
   const W = dom.window;
+  const clock = virtual ? installClock(t, W) : null; // cooldowns and draft saves on virtual time
 
   const ioRecords = { callback: null, observed: new Set() };
   W.IntersectionObserver = class {
@@ -77,6 +80,7 @@ function setupPage(
 
   return {
     W,
+    clock,
     D: W.document,
     M: W.RTCommentErgonomicsModel,
     ctrl,
@@ -374,7 +378,8 @@ test('Auto-load more comments skips invisible/loading buttons, respects closed d
         <button id="top2-vis" type="button">View more comments</button>
       </faceplate-partial>
     </shreddit-comment-tree>`;
-  const { W, D, ctrl, io, intersect } = setupPage(t, {
+  const { W, D, ctrl, io, intersect, clock } = setupPage(t, {
+    virtual: true,
     html,
     settings: { autoLoadMoreComments: true, collapseChildComments: true }
   });
@@ -417,14 +422,14 @@ test('Auto-load more comments skips invisible/loading buttons, respects closed d
     ['top1-vis'],
     'clicks visible top loader only; nested skipped under collapseChildComments; second waits 900ms'
   );
-  await new Promise((resolve) => setTimeout(resolve, 950));
+  await clock.tickAsync(950);
   assert.deepEqual(clicked, ['top1-vis', 'top2-vis'], 'second top loader fires after 900ms cooldown');
 
   // Mock in-viewport geometry on nested-vis, then toggle collapseChildComments OFF live:
   // it must immediately pump nested-vis after cooldown without requiring a new scroll.
   const nestedBtn = D.getElementById('nested-vis');
   nestedBtn.getBoundingClientRect = () => ({ top: 200, bottom: 232, width: 107, height: 32 });
-  await new Promise((resolve) => setTimeout(resolve, 950));
+  await clock.tickAsync(950);
   ctrl.configure({ autoLoadMoreComments: true, collapseChildComments: false });
   assert.deepEqual(
     clicked,
@@ -435,7 +440,7 @@ test('Auto-load more comments skips invisible/loading buttons, respects closed d
   // Expanding a previously-closed <details> reveals and triggers its nested loader once cooled down.
   const hiddenBtn = D.getElementById('hidden-in-closed');
   hiddenBtn.getBoundingClientRect = () => ({ top: 260, bottom: 292, width: 95, height: 32 });
-  await new Promise((resolve) => setTimeout(resolve, 950));
+  await clock.tickAsync(950);
   const d1 = D.getElementById('d1');
   d1.open = true;
   d1.setAttribute('open', '');
@@ -451,7 +456,8 @@ test('Better comment composer opens light and shadow reddit-rte toolbars, submit
       <textarea id="draft-field"></textarea>
       <button id="submit" type="submit">Comment</button>
     </shreddit-composer>`;
-  const { W, D, ctrl } = setupPage(t, {
+  const { W, D, ctrl, clock } = setupPage(t, {
+    virtual: true,
     url: 'https://www.reddit.com/r/pics/comments/post9/title/',
     html,
     settings: { betterComposer: true }
@@ -469,7 +475,7 @@ test('Better comment composer opens light and shadow reddit-rte toolbars, submit
   const field = D.getElementById('draft-field');
   field.value = 'Work in progress reply';
   field.dispatchEvent(new W.Event('input', { bubbles: true }));
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  await clock.tickAsync(350);
   assert.equal(W.sessionStorage.getItem('rt-comment-draft:post9'), 'Work in progress reply');
 
   // Re-mounting a live Shreddit <shreddit-composer> with shadow <reddit-rte> + hidden <rte-toolbar>
@@ -508,7 +514,7 @@ test('Better comment composer opens light and shadow reddit-rte toolbars, submit
   // Delayed Shadow DOM upgrade after document_idle still gets toolbar unhidden within bounded retries.
   D.body.innerHTML = `<shreddit-composer id="late-comp"><div slot="rte" contenteditable="true" id="late-edit"></div></shreddit-composer>`;
   ctrl.scanDocument();
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await clock.tickAsync(100);
   const lateComp = D.getElementById('late-comp');
   const lateCompShadow = lateComp.attachShadow({ mode: 'open' });
   const lateRte = D.createElement('reddit-rte');
@@ -517,7 +523,7 @@ test('Better comment composer opens light and shadow reddit-rte toolbars, submit
   lateBar.className = 'toolbar-top-responsive order-1 hidden';
   lateRteShadow.append(lateBar);
   lateCompShadow.append(lateRte);
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await clock.tickAsync(300);
   assert.equal(
     lateBar.classList.contains('hidden'),
     false,

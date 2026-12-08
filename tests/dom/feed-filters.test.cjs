@@ -3,8 +3,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-function load(url = 'https://www.reddit.com/user/Example/submitted/?sort=top&t=week') {
+const { installClock } = require('../helpers/clock.cjs');
+function load(url = 'https://www.reddit.com/user/Example/submitted/?sort=top&t=week', clockFor = null) {
   const dom = new JSDOM('<body></body>', { url, runScripts: 'outside-only' });
+  clockFor?.(dom.window); // virtual time before the module reads its timers
   dom.window.eval(withRuntime(fs.readFileSync('extension/feed-filters.js', 'utf8')));
   return { dom, W: dom.window, F: dom.window.RTFeedFilters };
 }
@@ -418,7 +420,8 @@ test('a filter change with the feed start on screen keeps that start exactly whe
 });
 
 test("a filter paces Reddit's pager: pages per reader move, a gap between pages, slow idle refills at the end, off when unfiltered", async (t) => {
-  const { W, F } = load();
+  let clock;
+  const { W, F } = load(undefined, (win) => (clock = installClock(t, win)));
   t.after(() => W.close());
   const feed = W.document.createElement('shreddit-feed');
   W.document.body.append(feed);
@@ -426,7 +429,7 @@ test("a filter paces Reddit's pager: pages per reader move, a gap between pages,
     bottom = 500;
   Object.defineProperty(W, 'innerHeight', { value: 800, configurable: true });
   feed.getBoundingClientRect = () => ({ bottom });
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+  const wait = (ms) => clock.tickAsync(ms),
     paced = () => feed.hasAttribute('data-rt-filter-paced');
   const p = F.createPagerPacer({
     win: W,

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 const T = '2026-11-15T10:00:00Z',
   postCard = (id = 'post1', author = 'Example', state = 'UNMODERATED', extra = '') =>
     `<shreddit-post id="t3_${id}" author="${author}" author-id="${author === 'Example' ? 't2_self' : 't2_other'}" item-state="${state}" created-timestamp="${T}" subreddit-name="Alpha" permalink="/r/Alpha/comments/${id}/title/" post-title="Example" ${extra}><div slot="credit-bar"><faceplate-timeago ts="${T}"></faceplate-timeago></div><div slot="text-body">Own text</div></shreddit-post>`;
@@ -20,7 +21,8 @@ async function setup(
     grant = () => ({ granted: true, leaseId: 'L' + Math.random() }),
     proof,
     visitor,
-    now = () => Date.parse('2026-11-15T12:00:00Z')
+    now = () => Date.parse('2026-11-15T12:00:00Z'),
+    virtual = false
   } = {}
 ) {
   const dom = new JSDOM(
@@ -41,6 +43,7 @@ async function setup(
     m?.destroy();
     W.close();
   });
+  const clock = virtual ? installClock(t, W) : null; // the scan throttle runs on virtual time
   for (const f of ['post-model.js', 'removal-model.js', 'native-removal.js', 'own-removal.js'])
     W.eval(fs.readFileSync('extension/' + f, 'utf8'));
   const send = async (message) => {
@@ -73,8 +76,9 @@ async function setup(
     gapMs: 0
   });
   await m.ready;
-  await new Promise((r) => setTimeout(r, 20));
-  return { W, m, calls, reads };
+  if (clock) await clock.tickAsync(20);
+  else await new Promise((r) => setTimeout(r, 20));
+  return { W, m, calls, reads, clock };
 }
 const records = (s) =>
   s.calls.filter((x) => ['record', 'report'].includes(x.action)).flatMap((x) => x.records || []);
@@ -285,7 +289,7 @@ test('cards inside the Removed views are left to those views', async (t) => {
   assert.equal(s.reads.length, 0);
 });
 test('scrolling and page churn scan at most every 300 ms', async (t) => {
-  const s = await setup(t, { html: postCard(), observe: true });
+  const s = await setup(t, { html: postCard(), observe: true, virtual: true });
   let scans = 0;
   const scan = s.m.scan.bind(s.m);
   s.m.scan = () => {
@@ -295,9 +299,9 @@ test('scrolling and page churn scan at most every 300 ms', async (t) => {
   for (let i = 0; i < 20; i++) {
     s.W.dispatchEvent(new s.W.Event('scroll'));
     s.m.schedule();
-    await new Promise((r) => setTimeout(r, 15));
+    await s.clock.tickAsync(15);
   }
-  await new Promise((r) => setTimeout(r, 350));
+  await s.clock.tickAsync(350);
   assert.ok(scans >= 1 && scans <= 3, 'scans ' + scans);
 });
 test('browsing checks use the registered cards and re-read facts only when a card changes', async (t) => {

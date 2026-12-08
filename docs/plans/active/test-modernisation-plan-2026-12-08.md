@@ -1,7 +1,7 @@
 # Test Modernisation Plan
 
 - **Status:** `in-progress`
-- **Progress:** `10 / 12` items complete
+- **Progress:** `11 / 12` items complete
 - **Branch:** `main`
 - **Last Updated:** `2026-12-08`
 - **Related Specs:** `docs/guides/development.md`
@@ -79,7 +79,7 @@ Each item keeps every test name and assertion, moves tests verbatim when splitti
 - [x] **M10** Scripts and docs: `test` (all), `test:unit`, `test:dom`, `test:tooling`, `test:watch`, explicit `--test-concurrency`; CI keeps the full suite; `docs/guides/development.md` documents the layers and virtual time.
   - *Files:* `package.json`, `.github/workflows/build.yml`, `docs/guides/development.md`, `AGENTS.md`
   - *Verify:* each script runs green.
-- [ ] **M11** Regression guard: `npm run check` flags new wall-clock sleeps of 50 ms or more in `tests/` outside an allowlist.
+- [x] **M11** Regression guard: `npm run check` flags new wall-clock sleeps of 50 ms or more in `tests/` outside an allowlist.
   - *Files:* `scripts/check-repo-health.mjs`
   - *Verify:* a planted sleep fails the check.
 - [ ] **M12** Verification: before/after wall time and three consecutive green full runs under parallel load.

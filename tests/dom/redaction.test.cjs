@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 const read = (file) => fs.readFileSync('extension/' + file, 'utf8');
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
@@ -551,7 +552,8 @@ async function dialog(
     list,
     suggestions = () => ({ username: 'Example', entries: [] }),
     settings = {},
-    aggregate
+    aggregate,
+    virtual = false
   } = {}
 ) {
   const dom = new JSDOM('<main></main>', {
@@ -566,6 +568,7 @@ async function dialog(
     r?.destroy();
     W.close();
   });
+  const clock = virtual ? installClock(t, W) : null; // typeahead debounce on virtual time
   W.HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute('open', '');
   };
@@ -598,6 +601,7 @@ async function dialog(
     q = (s) => D.querySelector(s);
   return {
     W,
+    clock,
     D,
     r,
     calls,
@@ -1384,6 +1388,7 @@ test('Reddit typeahead debounces, rejects stale responses, and clears back to ac
   let release;
   const first = new Promise((r) => (release = r));
   const s = await dialog(t, {
+    virtual: true,
     items: fresh,
     suggestions: (args) =>
       !args.query
@@ -1398,11 +1403,11 @@ test('Reddit typeahead debounces, rejects stale responses, and clears back to ac
     input = panel.input;
   input.value = 'lap';
   input.dispatchEvent(new s.W.Event('input', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 280));
+  await s.clock.tickAsync(280);
   input.value = 'phone';
   input.dispatchEvent(new s.W.Event('input', { bubbles: true }));
   release({ entries: [{ key: 'Macbook', count: 0 }] });
-  await new Promise((r) => setTimeout(r, 280));
+  await s.clock.tickAsync(280);
   await flush();
   assert.equal(panel.list.querySelector('[data-rt-sub-row=Macbook]'), null);
   assert.ok(

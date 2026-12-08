@@ -53,6 +53,7 @@ A test never waits on the wall clock for the extension's timers, debounces or an
 - `createPage(t, { clock: true | { now } })` in `helpers/dom.cjs` does the install for you and returns `clock`; `clockFor(win)` looks up a window's clock and `flushAnimationFrames(win)` ticks 16 ms when one is installed.
 - Suites that open several windows (a chat page plus a second tab) use `createClocks(t)`: `clocks.install(win)` registers a window, `await clocks.tick(ms)` ticks every OPEN window then takes `turns` real `setImmediate` turns, `await clocks.until(promise, { step, limit })` pumps time until a page promise settles, and closing a window drops and uninstalls its clock (ticking a closed jsdom window's clock hangs). Without a `t` (module level, `beforeEach`) call `clocks.dispose()` or `clocks.reset()`.
 - **Not on the virtual clock:** `fake-indexeddb` (it runs on Node's `setImmediate`), `postMessage` between frames, `MessageChannel`, jsdom's own resource loading, and Node's `setTimeout`/`setImmediate` used by `flushMicrotasks` and many local `flush()` helpers. Flush those with real turns after a tick; they cost nothing.
+- A sleep of 50 ms or more on the real clock fails `npm run check`. If a test truly needs real time (a race against fake-indexeddb, a Node timer in a worker sandbox), put `// real-time: <reason>` on the same or the previous line.
 
 ---
 

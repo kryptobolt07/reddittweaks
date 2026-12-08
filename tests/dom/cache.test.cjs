@@ -636,6 +636,7 @@ test('traffic grants proceed independently of a stalled directory read and keep 
   try {
     const grant = await Promise.race([
       cache.send({ action: 'traffic-acquire', owner }),
+      // real-time: broker-only race with no window, so no virtual clock exists (see realTick above)
       realTick(500).then(() => null)
     ]);
     assert.ok(grant?.token, 'directory reads are on a separate queue');

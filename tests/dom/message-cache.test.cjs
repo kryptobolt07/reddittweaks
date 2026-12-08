@@ -436,6 +436,7 @@ test('broker validates origins, restricts clearing to popup, aggregates stats an
   assert.equal(stats.ok, true);
   assert.equal(stats.accounts >= 1, true);
   assert.equal(stats.stats.messages >= 1, true);
+  // real-time: the broker sandbox is handed Node's setTimeout; faking it starves the test's other awaits
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(broadcast.length, 2);
   const initial = await send({ action: 'search', owner, query: 'hello' }, tab);

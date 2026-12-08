@@ -12,7 +12,8 @@
  *  5. legacy-endpoints    — guards extension and TypeScript sources against new legacy Reddit .json/.rss/oauth/old/api calls
  *  6. typescript-sources  — new src/ code is TypeScript in the strict project (shrinking allowlists for older files)
  *  7. test-layout         — every tests/ suite sits in unit/, dom/ or tooling/; unit suites never reach jsdom or child_process
- *  8. module-growth       — advisory only: the modules this branch grew most, as a prompt to keep each one cohesive
+ *  8. test-real-time-sleeps — no wall-clock sleep of 50 ms or more in tests/ without a `// real-time: <reason>` comment
+ *  9. module-growth       — advisory only: the modules this branch grew most, as a prompt to keep each one cohesive
  *
  * CLI:
  *   node scripts/check-repo-health.mjs [--strict]
@@ -860,6 +861,84 @@ export function checkTestLayout(rootDir = DEFAULT_ROOT) {
   };
 }
 
+const REAL_SLEEP_MIN_MS = 50;
+const REAL_TIME_MARK = /\/\/\s*real-time:\s*\S/;
+
+function listTestFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) {
+      if (name !== 'fixtures') out.push(...listTestFiles(full));
+    } else if (/\.cjs$/.test(name)) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+/** Names of helpers in a source that wait on Node's real setTimeout, e.g. `const wait = (ms) => new Promise((r) => setTimeout(r, ms))`. */
+function realSleepHelperNames(source) {
+  const names = new Set();
+  const declaration = /(?:\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\))\s*\{?\s*(?:return\s+)?new Promise\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\s*)?(?<![\w$.])setTimeout\(/g;
+  for (const match of source.matchAll(declaration)) names.add(match[1] || match[2]);
+  return names;
+}
+
+/**
+ * tests/ never sleeps on the wall clock for 50 ms or more: use installClock()/createPage({ clock }) and tick virtual
+ * time instead (docs/guides/development.md). A sleep that has to be real (fake-indexeddb, a real timer race) carries a
+ * `// real-time: <reason>` comment on the same or the previous line. Detects a bare `setTimeout(fn, N)` with N >= 50
+ * and calls such as `wait(300)` to a local helper built on real setTimeout. Page-window timers (`win.setTimeout`)
+ * are virtual and ignored.
+ */
+export function checkTestRealTimeSleeps(rootDir = DEFAULT_ROOT) {
+  const errors = [];
+  const testsDir = path.join(rootDir, 'tests');
+  const files = listTestFiles(testsDir);
+  const helperNames = new Map(); // helper file -> names it defines on real setTimeout
+  for (const file of files) {
+    if (path.relative(testsDir, file).startsWith('helpers' + path.sep)) {
+      helperNames.set(file, realSleepHelperNames(stripJsComments(readText(file))));
+    }
+  }
+  for (const file of files) {
+    const raw = readText(file);
+    const rawLines = raw.split('\n');
+    const code = stripJsComments(raw);
+    const names = realSleepHelperNames(code);
+    for (const match of code.matchAll(/require\(\s*(['"])(\.[^'"]+)\1\s*\)/g)) {
+      const target = resolveRequire(file, match[2]);
+      for (const name of (target && helperNames.get(target)) || []) names.add(name);
+    }
+    const calls = [/(?<![\w$.])setTimeout\(\s*[^,()\n]+,\s*(\d[\d_]*)\s*\)/g];
+    if (names.size) {
+      calls.push(new RegExp(`(?<![\\w$.])(?:${[...names].join('|')})\\(\\s*(\\d[\\d_]*)\\s*[,)]`, 'g'));
+    }
+    const codeLines = code.split('\n');
+    codeLines.forEach((line, index) => {
+      for (const re of calls) {
+        for (const match of line.matchAll(re)) {
+          if (Number(match[1].replace(/_/g, '')) < REAL_SLEEP_MIN_MS) continue;
+          if (REAL_TIME_MARK.test(rawLines[index]) || REAL_TIME_MARK.test(rawLines[index - 1] || '')) continue;
+          errors.push(
+            `${path.relative(rootDir, file)}:${index + 1}: real ${match[1]} ms sleep; tick a virtual clock (installClock) or add a "// real-time: <reason>" comment`
+          );
+        }
+      }
+    });
+  }
+  return {
+    name: 'test-real-time-sleeps',
+    ok: errors.length === 0,
+    errors,
+    summary: errors.length === 0
+      ? `No wall-clock sleeps of ${REAL_SLEEP_MIN_MS} ms or more in ${files.length} test file(s) without a real-time: reason`
+      : `${errors.length} wall-clock sleep(s) of ${REAL_SLEEP_MIN_MS} ms or more in tests/`,
+  };
+}
+
 /**
  * Advisory only: which modules this branch grew most compared with main, counting top-level declarations
  * added. It never fails; it is a prompt to check that each grown module still has one concern
@@ -909,6 +988,7 @@ export function runAllChecks(rootDir = DEFAULT_ROOT, options = {}) {
     checkLegacyEndpoints(rootDir, options),
     checkTypeScriptSources(rootDir),
     checkTestLayout(rootDir),
+    checkTestRealTimeSleeps(rootDir),
     checkModuleGrowth(rootDir),
   ];
   return {

@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '../..', file), 'utf8');
-function setup(t, { compact = false } = {}) {
+function setup(t, { compact = false, virtual = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/chat/',
     runScripts: 'outside-only',
@@ -12,6 +13,7 @@ function setup(t, { compact = false } = {}) {
   });
   t.after(() => dom.window.close());
   const W = dom.window;
+  const clock = virtual ? installClock(t, W) : null; // the panel's boot and debounce run on virtual time
   W.matchMedia = () => ({ matches: true });
   for (const file of [
     'demo/fixture.js',
@@ -57,7 +59,7 @@ function setup(t, { compact = false } = {}) {
   for (const message of A.messages(api.room))
     if (message.element.event.getSender() === '@t2_alex:reddit.com')
       A.query('.user-name', message.element).textContent = '[deleted]';
-  return { W, api, A, row, client };
+  return { W, api, A, row, client, clock };
 }
 test('retained names and unavailable status appear in native rows, headers, and identity-bound authors', async (t) => {
   const { W, api, A, row } = setup(t);
@@ -133,10 +135,10 @@ test('clearing account presentation restores placeholders and removes badges wit
   assert.equal(A.query('[data-rcs-ui="identity-status"]', row), null);
 });
 test('deleted search matches retained names and deleted status while showing the recovered name', async (t) => {
-  const { W, api, A } = setup(t);
+  const { W, api, A, clock } = setup(t, { virtual: true });
   W.eval(source('extension/date-picker.js'));
   W.eval(source('extension/content.js'));
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await clock.tickAsync(300);
   const root = A.query('[data-rcs-ui="list"]', api.nav).shadowRoot,
     input = root.querySelector('input');
   for (const query of ['deleted', '[deleted]', 'odd-ratio']) {

@@ -883,6 +883,7 @@ test('lifecycle: minimize keeps backfill running, panel close stops it, Stop/Con
   const s2 = mountFullStack(t, { idb: idb2, dbName: dbName2, owner, homeserver: hs2, leaseStore: new Map() });
   s2.ui.open(false);
   s2.ui.setScope('messages');
+  // real-time: asserts no request leaves a page whose store runs on fake-indexeddb (Node real timers)
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(
     hs2.eventCalls.length,

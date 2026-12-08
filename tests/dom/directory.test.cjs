@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 const source = (file) => readFileSync(join(__dirname, '../..', file), 'utf8');
-const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 30));
-async function setup(t, total = 401) {
+async function setup(t, total = 401, { virtual = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'https://www.reddit.com/chat/',
     runScripts: 'outside-only',
@@ -13,6 +13,7 @@ async function setup(t, total = 401) {
   });
   t.after(() => dom.window.close());
   const W = dom.window;
+  const clock = virtual ? installClock(t, W) : null; // extension timers on virtual time when a test ticks them
   W.matchMedia = () => ({ matches: true });
   W.HTMLElement.prototype.scrollIntoView = function () {};
   for (const file of [
@@ -65,7 +66,7 @@ async function setup(t, total = 401) {
       ...(offset + 200 < rooms.length ? { next_batch: String(offset + 200) } : {})
     };
   };
-  return { W, api, client, rooms, profileCalls };
+  return { W, api, client, rooms, profileCalls, clock };
 }
 test('full discovery reaches a conversation beyond two pages without sync or direct-map requests', async (t) => {
   const { W, api, profileCalls } = await setup(t);
@@ -155,10 +156,10 @@ test('unexpected participant failures remain visible instead of being treated as
   await assert.rejects(W.RCSData.request('conversations').promise, /conversation participants.*HTTP 400/);
 });
 test('empty-field browsing progressively reveals the entire local directory without more data requests', async (t) => {
-  const { W, api } = await setup(t, 201);
+  const { W, api, clock } = await setup(t, 201, { virtual: true });
   W.eval(source('extension/date-picker.js'));
   W.eval(source('extension/content.js'));
-  await tick(300);
+  await clock.tickAsync(300);
   const root = W.RCSAdapter.query('[data-rcs-ui="list"]', api.nav).shadowRoot,
     input = root.querySelector('input');
   assert.equal(root.querySelector('.panel').hidden, true);
@@ -168,7 +169,7 @@ test('empty-field browsing progressively reveals the entire local directory with
   const count = api.calls.length;
   for (let i = 0; i < 4; i++) {
     root.querySelector('.results').dispatchEvent(new W.Event('scroll'));
-    await tick(25);
+    await clock.tickAsync(25);
   }
   assert.equal(root.querySelectorAll('.result').length, 201);
   assert.equal(api.calls.length, count);
@@ -181,7 +182,7 @@ test('empty-field browsing progressively reveals the entire local directory with
   assert.equal(api.calls.length, count);
 });
 test('avatars receive a URL only when near the visible results and keep their element across searches', async (t) => {
-  const { W, api } = await setup(t, 201);
+  const { W, api, clock } = await setup(t, 201, { virtual: true });
   const observers = [];
   W.IntersectionObserver = class {
     constructor(callback) {
@@ -201,7 +202,7 @@ test('avatars receive a URL only when near the visible results and keep their el
   };
   W.eval(source('extension/date-picker.js'));
   W.eval(source('extension/content.js'));
-  await tick(300);
+  await clock.tickAsync(300);
   const root = W.RCSAdapter.query('[data-rcs-ui="list"]', api.nav).shadowRoot,
     input = root.querySelector('input');
   input.focus();
@@ -222,7 +223,7 @@ test('avatars receive a URL only when near the visible results and keep their el
   assert.equal(root.querySelector('.result img'), image);
 });
 test('conversation dates use existing activity timestamps and omit missing dates without extra requests', async (t) => {
-  const { W, api, client } = await setup(t, 7),
+  const { W, api, client, clock } = await setup(t, 7, { virtual: true }),
     getRooms = client.getRooms;
   client.getRooms = () =>
     getRooms().map((room) => ({
@@ -231,7 +232,7 @@ test('conversation dates use existing activity timestamps and omit missing dates
     }));
   W.eval(source('extension/date-picker.js'));
   W.eval(source('extension/content.js'));
-  await tick(300);
+  await clock.tickAsync(300);
   const root = W.RCSAdapter.query('[data-rcs-ui="list"]', api.nav).shadowRoot,
     input = root.querySelector('input');
   const calls = api.calls.length;

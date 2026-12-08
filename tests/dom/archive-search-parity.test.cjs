@@ -7,6 +7,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 
 const now = Math.floor(Date.now() / 1000),
   YEAR = 365 * 86400;
@@ -77,6 +78,7 @@ async function boot(o = {}) {
       pretendToBeVisual: true
     }),
     W = dom.window;
+  const clock = o.virtual ? installClock(null, W) : null; // closed with the process; the placement bound on virtual time
   for (const f of [
     'search-core.js',
     'post-model.js',
@@ -136,7 +138,7 @@ async function boot(o = {}) {
     archive: async () => ({ ok: true, posts: [] })
   });
   await sa.ready;
-  return { W, doc: W.document, sa, calls };
+  return { W, doc: W.document, sa, calls, clock };
 }
 // Reddit's SPA: a new route usually comes with a freshly rendered search page (replace=true).
 const go = async (ctx, q, { type = 'posts', sort = 'relevance', t = 'all', replace = true } = {}) => {
@@ -415,7 +417,7 @@ test('once text search times out, later pages scan directly instead of timing ou
 });
 
 test('a tab switch waits for Reddit to render the new page before placing results (no width jump)', async () => {
-  const ctx = await boot();
+  const ctx = await boot({ virtual: true });
   await go(ctx, 'Title', { sort: 'new' });
   const oldMain = ctx.doc.querySelector('main');
   assert.ok(oldMain.querySelector('[data-rt-ui="archive-search"]'));
@@ -437,7 +439,7 @@ test('a tab switch waits for Reddit to render the new page before placing result
   // If Reddit keeps the same page element, results still appear after a short bound.
   await go(ctx, 'Title', { type: 'posts', sort: 'new', replace: false });
   assert.equal(ctx.doc.querySelector('[data-rt-ui="archive-search"]'), null);
-  await new Promise((r) => setTimeout(r, 1100));
+  await ctx.clock.tickAsync(1100);
   assert.ok(ctx.doc.querySelector('main [data-rt-ui="archive-search"]'));
   assert.ok(units(ctx).length > 0);
   // Another community (or a first visit) is placed at once.

@@ -56,6 +56,60 @@ test('test-layout rejects loose suites and unit suites that reach jsdom or a sub
   }
 });
 
+test('test-real-time-sleeps passes on the repository', async () => {
+  const { checkTestRealTimeSleeps } = await loadChecker();
+  const result = checkTestRealTimeSleeps(repo);
+  assert.equal(result.ok, true, result.errors.join('\n'));
+});
+
+test('test-real-time-sleeps flags wall-clock sleeps of 50 ms or more unless marked real-time', async () => {
+  const { checkTestRealTimeSleeps } = await loadChecker();
+  const root = tree({
+    'tests/helpers/sleep.cjs':
+      'const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\nmodule.exports = { nap };\n',
+    'tests/dom/fine.test.cjs': [
+      "const { nap } = require('../helpers/sleep.cjs');",
+      'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',
+      `await new Promise((r) => setTimeout(r, ${49}));`,
+      `await nap(${10});`,
+      `await win.setTimeout(done, ${500});`,
+      'await clock.tickAsync(500);',
+      `// a comment about setTimeout(r, ${900}) is ignored`,
+      '// real-time: fake-indexeddb runs on Node timers',
+      `await new Promise((r) => setTimeout(r, ${250}));`,
+      `await wait(${300}); // real-time: same-line reason`,
+      ''
+    ].join('\n')
+  });
+  try {
+    assert.deepEqual(checkTestRealTimeSleeps(root).errors, []);
+    fs.writeFileSync(
+      path.join(root, 'tests/dom/planted.test.cjs'),
+      [
+        "const { nap } = require('../helpers/sleep.cjs');",
+        'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',
+        `await new Promise((r) => setTimeout(r, ${250}));`,
+        `await wait(${300});`,
+        `await nap(${75});`,
+        ''
+      ].join('\n')
+    );
+    const { ok, errors } = checkTestRealTimeSleeps(root);
+    assert.equal(ok, false);
+    assert.deepEqual(
+      errors.map((error) =>
+        error
+          .match(/planted\.test\.cjs:(\d+): real (\d+) ms/)
+          .slice(1)
+          .join(':')
+      ),
+      ['3:250', '4:300', '5:75']
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('typescript-sources requires new src/ code to be strict TypeScript', async () => {
   const { checkTypeScriptSources } = await loadChecker();
   const root = tree({

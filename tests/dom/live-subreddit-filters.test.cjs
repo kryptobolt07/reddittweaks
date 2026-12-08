@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 const read = (name) => fs.readFileSync('extension/' + name, 'utf8');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const stop = 'data-rt-community-filtered';
@@ -19,11 +20,12 @@ const feed = () =>
   card('video', 'News') +
   card('text', 'Q&A') +
   '<faceplate-partial slot="load-after"></faceplate-partial></shreddit-feed></main>';
-function setup(t, path = '/r/Example/', markup = feed()) {
+function setup(t, path = '/r/Example/', markup = feed(), virtual = false) {
   const { window: W } = new JSDOM('<body>' + markup + '</body>', {
     url: 'https://www.reddit.com' + path,
     runScripts: 'outside-only'
   });
+  const clock = virtual ? installClock(t, W) : null; // the tail reveal runs on virtual time
   for (const name of ['post-model.js', 'feed-filters.js', 'feed-sheet.js', 'live-subreddit-filters.js'])
     W.eval(withRuntime(read(name)));
   const targets = [],
@@ -33,7 +35,7 @@ function setup(t, path = '/r/Example/', markup = feed()) {
     controller.destroy();
     W.close();
   });
-  return { W, D: W.document, api, controller, targets };
+  return { W, D: W.document, api, controller, targets, clock };
 }
 test('an append-only native page evaluates its new cards without querying the previous feed', async (t) => {
   const { D, controller } = setup(t, '/r/Example/?rt_type=video');
@@ -1754,7 +1756,12 @@ test('removing a filter brings back small feeds in one pass and reveals large se
     const tile =
       '<search-telemetry-tracker view-events="search/view/post"><img data-post-media-primary src="https://i.redd.it/a.jpg"></search-telemetry-tracker>';
     const markup = '<main><search-media-feed>' + tile.repeat(55) + '</search-media-feed></main>';
-    const { D, controller } = setup(t, '/r/Example/search/?q=subreddit%3AExample&type=media', markup);
+    const { D, controller, clock } = setup(
+      t,
+      '/r/Example/search/?q=subreddit%3AExample&type=media',
+      markup,
+      true
+    );
     const tiles = () => [...D.querySelectorAll('search-telemetry-tracker')];
     controller.applyTypes(['video']);
     await flush();
@@ -1772,13 +1779,13 @@ test('removing a filter brings back small feeds in one pass and reveals large se
       15,
       'only below-the-fold tail waits for next frame'
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await clock.tickAsync(120);
     assert.equal(D.querySelectorAll('[' + stop + ']').length, 0, 'then everything');
     controller.applyTypes(['video']);
     await flush();
     controller.applyTypes([]);
     controller.applyTypes(['video']);
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await clock.tickAsync(120);
     assert.equal(
       D.querySelectorAll('search-telemetry-tracker[' + stop + ']').length,
       55,

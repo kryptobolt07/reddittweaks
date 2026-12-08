@@ -156,6 +156,7 @@ test('allow, remove, allow again, quickly: one change at a time, ending as the b
     w.remove(w.H.allOrigins);
   }
   w.add(w.H.allOrigins);
+  // real-time: the worker sandbox exposes no clock, and the queued permission changes only drain over Node timer turns
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(w.registered.size, 2);
   assert.equal(w.sent.at(-1).core, true);

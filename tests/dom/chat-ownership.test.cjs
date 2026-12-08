@@ -361,6 +361,7 @@ test('the previous account’s cached rooms save nothing: no messages, people, c
     },
     getRoomId: () => '!theirs'
   });
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(60);
   assert.deepEqual(env.ids(), []);
   assert.deepEqual(env.people(), []);
@@ -394,6 +395,7 @@ test('every proof releases a room: membership, an own message, the server’s fi
   assert.equal(env.ids().includes('$listed'), false);
   answer();
   await until(() => env.ids().includes('$listed'), 'the held room the server lists is captured');
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(60);
   assert.equal(env.ids().includes('$theirs'), false);
   assert.deepEqual([...env.W.RCSChatOwnership.held(env.client)], ['!theirs']);
@@ -430,8 +432,10 @@ test('the server is asked once, remembers its answer across pages, and again onl
   await ready(one);
   one.sync();
   await until(() => one.ids().includes('$listed'), 'first answer');
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(60);
   one.sync();
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(60);
   assert.equal(asked, 1);
   storage[ROOMS] = one.W.localStorage.getItem(ROOMS);
@@ -444,11 +448,13 @@ test('the server is asked once, remembers its answer across pages, and again onl
   await ready(two);
   assert.deepEqual(two.ids(), ['$listed'], 'known rooms are captured at once on the next page');
   two.sync();
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(80);
   assert.equal(asked, 1);
   const three = open([listed(), theirs(), room('!third', { events: [message('$third', '!third')] })]);
   await ready(three);
   three.sync();
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(80);
   assert.equal(asked, 2);
   // Another account's notes are never used.
@@ -499,6 +505,7 @@ test('a failed or odd room list confirms nothing and is asked again; chat search
   };
   await ready(off);
   off.sync();
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(80);
   assert.equal(calls, 0);
   // An account without any chats answers without a list: that is an answer.
@@ -513,6 +520,7 @@ test('a failed or odd room list confirms nothing and is asked again; chat search
   await until(() => n === 1, 'asked');
   await wait(30);
   none.sync();
+  // real-time: page save/release timers share turns with fake-indexeddb, which runs on Node's real timers
   await wait(60);
   assert.equal(n, 1);
   assert.equal(none.W.RCSChatOwnership.needsCheck(none.client), false);

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
+const { installClock } = require('../helpers/clock.cjs');
 // Post-page restoration hardening (plan 2026-10, workstream: post pages). Synthetic markup only.
 const row = (id, text, extra = '') =>
   `<shreddit-comment thingid="${id}" postid="t3_abc12" author="[deleted]" ${extra}><details><summary><div slot="commentAvatar"><span avatar><svg class="default"></svg></span></div><div slot="commentMeta"><div class="author-name-meta"><span dir="auto">[deleted]</span></div><div class="row"></div></div></summary><div class="notice">${text}</div></details></shreddit-comment>`;
@@ -31,11 +32,13 @@ function setup({
   pendingMs = 60000,
   retryMs = 5,
   files = [],
-  url = 'https://www.reddit.com/r/example/comments/abc12/title/'
+  url = 'https://www.reddit.com/r/example/comments/abc12/title/',
+  virtual = false
 } = {}) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only' }),
     W = dom.window,
     calls = [];
+  const clock = virtual ? installClock(null, W) : null; // closed with the window; cap and retry timers on virtual time
   W.chrome = {
     runtime: {
       id: 'own',
@@ -80,10 +83,12 @@ function setup({
         : { ok: true, posts: message.ids.map((id) => archived(id.slice(3), 'Original words of ' + id)) };
     }
   });
-  return { W, r, calls, avatarCalls, doc: W.document };
+  return { W, r, calls, avatarCalls, doc: W.document, clock };
 }
 const comment = (doc, id) => doc.querySelector(`shreddit-comment[thingid="${id}"]`);
 const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+// Same wait for a page built with { virtual: true }: the window's timers move, no wall-clock time passes.
+const vsettle = (e, ms = 20) => e.clock.tickAsync(ms);
 
 test('one failing record never aborts the batch or leaves skeletons stuck', async () => {
   const e = setup();
@@ -241,13 +246,17 @@ test('a nested pending reply under an already settled parent hides Reddit’s no
 
 test('pending state is capped: after the limit Reddit’s notice shows, ids stay queued, and a later success applies silently', async () => {
   let release;
-  const e = setup({ pendingMs: 40, archive: () => new Promise((res) => (release = res)) });
+  const e = setup({
+    virtual: true,
+    pendingMs: 40,
+    archive: () => new Promise((res) => (release = res))
+  });
   await e.r.ready;
   // Inspect the initial state before yielding to timers: a busy CI worker can overshoot a 20 ms sleep past the 40 ms cap.
   const node = comment(e.doc, 't1_a1');
   assert.equal(node.hasAttribute('data-rt-pending'), true);
   assert.ok(node.querySelector('[data-rt-hold]'));
-  await settle(80);
+  await vsettle(e, 80);
   assert.equal(node.hasAttribute('data-rt-pending'), false, 'visually settled');
   assert.equal(node.querySelector('[data-rt-skeleton]'), null);
   assert.equal(node.querySelector('[data-rt-hold]'), null);
@@ -259,7 +268,7 @@ test('pending state is capped: after the limit Reddit’s notice shows, ids stay
     'a later scan does not bring the skeleton back'
   );
   release({ ok: true, posts: [archived('a1', 'Late words')] });
-  await settle();
+  await vsettle(e);
   assert.match(node.textContent, /Late words/);
   e.r.destroy();
   e.W.close();
@@ -268,6 +277,7 @@ test('pending state is capped: after the limit Reddit’s notice shows, ids stay
 test('a transient failure keeps ids queued past the visible cap and a later retry restores quietly', async () => {
   let first = true;
   const e = setup({
+    virtual: true,
     pendingMs: 30,
     retryMs: 100,
     archive: (message) => {
@@ -279,10 +289,10 @@ test('a transient failure keeps ids queued past the visible cap and a later retr
     }
   });
   await e.r.ready;
-  await settle(10);
+  await vsettle(e, 10);
   const node = comment(e.doc, 't1_a1');
   assert.equal(node.hasAttribute('data-rt-pending'), true);
-  await settle(60);
+  await vsettle(e, 60);
   assert.equal(
     node.hasAttribute('data-rt-pending'),
     false,
@@ -290,7 +300,7 @@ test('a transient failure keeps ids queued past the visible cap and a later retr
   );
   assert.equal(node.querySelector('.notice p').textContent, 'Comment deleted by user');
   // The retry fires at retryMs; leave generous room for a loaded test runner to service the timer.
-  await settle(600);
+  await vsettle(e, 600);
   assert.match(node.textContent, /Retry words t1_a1/);
   assert.equal(node.hasAttribute('data-rt-pending'), false);
   e.r.destroy();
@@ -300,6 +310,7 @@ test('a transient failure keeps ids queued past the visible cap and a later retr
 test('the post archive lookup retries transient failures like comments do', async () => {
   let tries = 0;
   const e = setup({
+    virtual: true,
     html: page(),
     archive: (message) => {
       if (message.action !== 'archive-ids') return { ok: true, posts: [] };
@@ -323,7 +334,7 @@ test('the post archive lookup retries transient failures like comments do', asyn
     reserved = post.querySelector('[data-rt-reserved]');
   assert.ok(reserved, 'the cue’s space is reserved while pending');
   assert.equal(reserved.getAttribute('aria-hidden'), 'true');
-  await settle(150);
+  await vsettle(e, 150);
   assert.equal(tries, 3);
   assert.equal(post.querySelector('[slot="title"]').textContent, 'Original title');
   const badge = post.querySelector('[data-rt-source]');
@@ -361,6 +372,7 @@ test('a failed post lookup removes the reserved cue space and still settles', as
 test('avatar lookups that were deferred or failed are not cached as "no picture"', async () => {
   let mode = 'deferred';
   const e = setup({
+    virtual: true,
     html: page(row('t1_a1', '<p>Comment deleted by user</p>')),
     reddit: async () =>
       mode === 'deferred'
@@ -368,7 +380,7 @@ test('avatar lookups that were deferred or failed are not cached as "no picture"
         : { avatar: 'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png' }
   });
   await e.r.ready;
-  await settle(60);
+  await vsettle(e, 60);
   assert.equal(e.r.avatars.has('originala1'), false, 'deferral is not a definitive answer');
   const old = comment(e.doc, 't1_a1');
   assert.ok(old.querySelector('[avatar] svg.default'));
@@ -379,7 +391,7 @@ test('avatar lookups that were deferred or failed are not cached as "no picture"
   ).body.firstElementChild;
   old.replaceWith(e.doc.importNode(fresh, true));
   await e.r.scan();
-  await settle(30);
+  await vsettle(e, 30);
   assert.equal(
     comment(e.doc, 't1_a1').querySelector('[slot="commentAvatar"] img').src,
     'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png'
@@ -387,9 +399,9 @@ test('avatar lookups that were deferred or failed are not cached as "no picture"
   assert.equal(e.r.avatars.get('originala1'), 'https://styles.redditmedia.com/t5_x/styles/profileIcon_a.png');
   e.r.destroy();
   e.W.close();
-  const none = setup({ reddit: async () => ({ avatar: '' }) });
+  const none = setup({ virtual: true, reddit: async () => ({ avatar: '' }) });
   await none.r.ready;
-  await settle();
+  await vsettle(none);
   assert.equal(none.r.avatars.get('originala1'), '', 'a definitive "no picture" is cached');
   none.r.destroy();
   none.W.close();
@@ -821,6 +833,7 @@ for (const [name, archive] of [
 test('an author skeleton lasts at most the visible limit, and a late answer still restores the author', async (t) => {
   let answer;
   const e = setup({
+    virtual: true,
     pendingMs: 30,
     html: page(alive('t1_a1')),
     archive: () =>
@@ -833,9 +846,9 @@ test('an author skeleton lasts at most the visible limit, and a late answer stil
     e.W.close();
   });
   await e.r.ready;
-  await settle(5);
+  await vsettle(e, 5);
   assert.equal(label(e.doc, 't1_a1').hasAttribute('data-rt-author-pending'), true);
-  await settle(50);
+  await vsettle(e, 50);
   assert.equal(
     label(e.doc, 't1_a1').hasAttribute('data-rt-author-pending'),
     false,
@@ -848,7 +861,7 @@ test('an author skeleton lasts at most the visible limit, and a late answer stil
   await e.r.scan();
   assert.equal(e.doc.querySelector('[data-rt-author-pending]'), null);
   answer({ ok: true, posts: [archived('a1', 'Still my words')] });
-  await settle();
+  await vsettle(e);
   assert.equal(comment(e.doc, 't1_a1').querySelector('[data-rt-archived-author]').textContent, 'Originala1');
 });
 test('a comment re-created while its author is asked gets the same skeleton, settled with the answer', async (t) => {
@@ -913,6 +926,7 @@ test('a deleted post’s header author skeleton ends with the archive answer, th
     '<main><shreddit-post id="t3_abc12" author="[deleted]" is-author-deleted post-title="Gone"><div slot="credit-bar"><span class="author">[deleted]</span></div><h1 slot="title">Gone</h1></shreddit-post></main>';
   let answer;
   const e = setup({
+    virtual: true,
     pendingMs: 30,
     html: deleted,
     archive: () =>
@@ -925,12 +939,12 @@ test('a deleted post’s header author skeleton ends with the archive answer, th
     e.W.close();
   });
   await e.r.ready;
-  await settle(5);
+  await vsettle(e, 5);
   assert.equal(e.doc.querySelector('shreddit-post .author').hasAttribute('data-rt-author-pending'), true);
-  await settle(50);
+  await vsettle(e, 50);
   assert.equal(e.doc.querySelector('[data-rt-author-pending]'), null, 'visible limit');
   answer({ ok: true, posts: [{ ...archivedPost, title: 'Gone', selftext: 'Body' }] });
-  await settle();
+  await vsettle(e);
   assert.equal(
     e.doc.querySelector('shreddit-post [data-rt-archived-author]').textContent,
     'BeforeDeletion',
@@ -942,7 +956,7 @@ test('a deleted post’s header author skeleton ends with the archive answer, th
     off.W.close();
   });
   await off.r.ready;
-  await settle();
+  await vsettle(e);
   assert.ok(off.doc.querySelector('[data-rt-author-pending]'));
   off.r.setSettings({ postDiscovery: true, archiveDiscovery: false, restoreDeletedContent: true });
   assert.equal(off.doc.querySelector('[data-rt-author-pending]'), null, 'opt-out removes it');
