@@ -24,7 +24,7 @@
 
 </div>
 
-**Reddit Tweaks brings RES-style power features and missing quality-of-life tools to modern Reddit (`www.reddit.com`), built inside Reddit's own pages and in Reddit's own style.** Bulk delete your posts and comments, search your whole chat history, filter and mute any feed, switch accounts, stop autoplay, download videos and see deleted comments. Nearly every feature has its own switch, and anything that uses a service outside Reddit stays off until you turn it on.
+**Reddit Tweaks brings RES-style power features and missing quality-of-life tools to modern Reddit (`www.reddit.com`), built inside Reddit's own pages and in Reddit's own style.** Search your whole chat history, filter and mute any feed, decide how videos play, switch accounts, see deleted comments and bulk delete your old posts. Nearly every feature has its own switch, and anything that uses a service outside Reddit stays off until you turn it on.
 
 <a id="features"></a>
 
