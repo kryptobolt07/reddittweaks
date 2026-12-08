@@ -43,7 +43,9 @@ function popup(
   // Like Firefox: called as a method of a plain object (not the window), it throws.
   w.requestAnimationFrame = function (callback) {
     if (this != null && Object.getPrototypeOf(this) === w.Object.prototype)
-      throw new w.TypeError("'requestAnimationFrame' called on an object that does not implement interface Window.");
+      throw new w.TypeError(
+        "'requestAnimationFrame' called on an object that does not implement interface Window."
+      );
     return frames.push(callback);
   };
   w.matchMedia = (query) => ({ matches: query.includes('pointer: coarse') ? touch : false });

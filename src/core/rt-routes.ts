@@ -203,7 +203,8 @@ function showHistoryShortcut(event: KeyboardEvent) {
     return;
   const target = nav.entries()[entry.index + (back ? -1 : 1)];
   const destination = target?.sameDocument ? pathAndSearch(target.url) : '';
-  if (destination !== pathAndSearch(location.href)) startTraverseBar(destination, back ? 'back' : 'forward', true);
+  if (destination !== pathAndSearch(location.href))
+    startTraverseBar(destination, back ? 'back' : 'forward', true);
 }
 const onUserInput = (event: KeyboardEvent) => {
   if (event.type === 'keydown') showHistoryShortcut(event);
@@ -237,7 +238,10 @@ const onNavStart = (event: RTNavigationEvent) => {
   if (navPushAt) userY = 0;
   const destination = pathAndSearch(event?.destination?.url);
   if (type === 'traverse' && destination && destination !== pathAndSearch(location.href)) {
-    startTraverseBar(destination, entryDirection(window.navigation?.currentEntry?.index, event?.destination?.index));
+    startTraverseBar(
+      destination,
+      entryDirection(window.navigation?.currentEntry?.index, event?.destination?.index)
+    );
   } else if (env.navBar && destination && destination !== env.navBar.destination) {
     clearTraverseBar();
   }

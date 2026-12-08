@@ -486,7 +486,9 @@ test('a fresh install (nothing mirrored yet) enables every setting, the Loading 
   await settle();
   const doc = p.w.document;
   const usable = [...doc.querySelectorAll('[data-setting], [data-choice]')].filter(
-    (control) => !control.classList.contains('is-unavailable') && !control.closest('[data-requires], [data-requires-choice], [data-device]')
+    (control) =>
+      !control.classList.contains('is-unavailable') &&
+      !control.closest('[data-requires], [data-requires-choice], [data-device]')
   );
   assert.ok(usable.length > 20, String(usable.length));
   assert.deepEqual(

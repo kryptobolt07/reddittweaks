@@ -421,7 +421,10 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
 });
 
 // The Back/Forward bar: Reddit's navigation-indicator rule is a 150 ms timer, so nothing is added before it fires.
-function barPage(t, { url = 'https://www.reddit.com/r/pics/comments/abc12/post/', html, navigation = true, settings } = {}) {
+function barPage(
+  t,
+  { url = 'https://www.reddit.com/r/pics/comments/abc12/post/', html, navigation = true, settings } = {}
+) {
   const dom = new JSDOM(
     html || '<!doctype html><main><shreddit-comment-tree></shreddit-comment-tree></main>',
     { url, runScripts: 'outside-only' }
@@ -496,7 +499,11 @@ test('Back shows nothing for 150 ms, then sweeps until Reddit replaces the page,
   const main = W.document.querySelector('main');
   main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
   await clock.tickAsync(40);
-  assert.equal(shown.classList.contains('is-finishing'), false, 'changes in the outgoing page do not settle it');
+  assert.equal(
+    shown.classList.contains('is-finishing'),
+    false,
+    'changes in the outgoing page do not settle it'
+  );
   main.replaceChildren(W.document.createElement('shreddit-feed'));
   await clock.tickAsync(40);
   assert.equal(shown.classList.contains('is-finishing'), true);
@@ -557,7 +564,11 @@ test('the loading bar choice: Reddit’s own by default, ours only on Back, Off 
   assert.deepEqual(await run(undefined, 4), [false, false], 'Forward is Reddit’s own');
   assert.deepEqual(await run({ loadingBar: 'back' }, 2), [true, false], 'On + Back: Back shows ours');
   assert.deepEqual(await run({ loadingBar: 'back' }, 4), [false, false], 'and Forward still is Reddit’s');
-  assert.deepEqual(await run({ loadingBar: 'off' }, 2), [false, true], 'Off: none of ours and Reddit’s hidden');
+  assert.deepEqual(
+    await run({ loadingBar: 'off' }, 2),
+    [false, true],
+    'Off: none of ours and Reddit’s hidden'
+  );
 });
 
 test('Off hides Reddit’s navigation-indicator and only then', (t) => {
@@ -666,7 +677,11 @@ test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', (t) 
   assert.match(
     css,
     /@keyframes rt-nav-progress-hide\{from\{transform:translateY\(0\)\}to\{transform:translateY\(-100%\)\}\}/
-  );  assert.match(css, /@keyframes rt-nav-progress-complete\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(1\)\}\}/);
+  );
+  assert.match(
+    css,
+    /@keyframes rt-nav-progress-complete\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(1\)\}\}/
+  );
 });
 
 test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async (t) => {

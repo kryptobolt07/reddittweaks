@@ -378,7 +378,9 @@ export function installSettings() {
   // Called as env.frame(): a bare requestAnimationFrame would run with env as `this`, which Firefox rejects, and that
   // stopped a fresh install's popup before it enabled its settings.
   env.frame = (callback: () => void) =>
-    globalThis.requestAnimationFrame ? requestAnimationFrame(callback) : setTimeout(callback, 16);
+    typeof globalThis.requestAnimationFrame === 'function'
+      ? requestAnimationFrame(callback)
+      : setTimeout(callback, 16);
 
   env.choiceViews = new Map<string, PopupChoiceView>();
   env.settingsWrite = Promise.resolve();
