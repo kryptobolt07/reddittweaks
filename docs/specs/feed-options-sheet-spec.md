@@ -1,6 +1,6 @@
 # Feed options on phones
 
-Updated: 2026-12-06
+Updated: 2026-12-09
 
 On desktop profiles, selecting Top inside Sort replaces that panel with a time-range panel populated by Reddit’s existing time links. Back and Escape return focus to Top in Sort. On phones, the sheet shows the same native time ranges in its existing drill-in.
 
@@ -55,3 +55,9 @@ User report: after scrolling a filtered profile and removing the filter, the pag
 - Now every in-place filter change (profiles and community feeds) keeps the list's start where the reader sees it: the Sort & filter button stays at the same height, and a reader who had scrolled past it goes back to it (`RTFeedFilters.keepFeedStart`). This replaces T4's "current scroll position kept".
 - While Reddit's loader shows, the extension's own loader gives up its space, so the two swap in the same frame.
 - After: clearing kept the button at 441 px; the loader swap changed no container height.
+
+## Signed-out home, Popular, country and state (2026-12-09)
+
+Captured signed out in Brave over CDP. The home feed is served as Popular, and its native sort links point at `/r/popular/best|hot|new|top|rising/`; the extension now treats Home and Popular as the same global listing when reading them, so those five choices appear in **Sort & filter** instead of disappearing. Popular and Home also render `shreddit-sort-dropdown[sort-event="feed-country-sort-change"]` on Best and Hot: **Everywhere** (`?geo_filter=global`), **United States** (`?geo_filter=us`) and 34 more countries. When a country provides subdivisions, Reddit renders `[sort-event="feed-state-sort-change"]`; United States offers All and 51 states (`?geo_filter=us_ca`, …).
+
+Both controls are replaced by our own **Country** and **State** rows on desktop and phones, using Reddit's `browser` glyph. Their native links are followed, so Reddit applies the filter; the current sort path and our post filters are carried over. A choice's own `geo_filter` wins over the previous one, while `geo_filter` is also preserved through our sort, view and filter changes. A country or state that Reddit does not render leaves the native control visible (`data-rt-community-sort-native`) rather than inventing one.

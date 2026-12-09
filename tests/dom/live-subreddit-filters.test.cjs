@@ -885,6 +885,10 @@ test('the production startup hides native feed sort before settings settle and r
     W.eval(withRuntime(read(name)));
   assert.equal(D.documentElement.hasAttribute(heldSorts), true, 'the gate is present before any feed markup');
   D.body.innerHTML = sortedFeed();
+  D.querySelector('[sort-event="feed-sort-change"]').insertAdjacentHTML(
+    'afterend',
+    '<shreddit-sort-dropdown sort-event="feed-country-sort-change"><span slot="selected-item">Everywhere</span><a href="/r/popular/best/?geo_filter=us">United States</a></shreddit-sort-dropdown>'
+  );
   // structural: extracts the rule text only so it can be injected; the assertions below read getComputedStyle.
   const bootRule = read('post-discovery.css').match(
     new RegExp('^html\\[' + heldSorts + '\\][^{]+\\{[^}]+\\}', 'm')
@@ -894,6 +898,11 @@ test('the production startup hides native feed sort before settings settle and r
   style.textContent = bootRule;
   D.head.append(style);
   assert.equal(W.getComputedStyle(D.querySelector('[sort-event="feed-sort-change"]')).display, 'none');
+  assert.equal(
+    W.getComputedStyle(D.querySelector('[sort-event="feed-country-sort-change"]')).display,
+    'none',
+    'the Country control moves into Sort & filter too'
+  );
   assert.equal(
     W.getComputedStyle(D.querySelector('shreddit-layout-switcher')).display,
     'none',
@@ -1394,6 +1403,138 @@ test('Home, Popular, and All feeds mount Sort & filter with Sort, Post type and 
       path
     );
   }
+});
+
+const signedOutHomeFeed = () =>
+  '<button id="login-button"></button><main><div class="flex items-center">' +
+  '<shreddit-sort-dropdown sort-event="feed-sort-change"><span slot="selected-item">Best</span>' +
+  '<a href="/r/popular/best/">Best</a><a href="/r/popular/hot/">Hot</a><a href="/r/popular/new/">New</a><a href="/r/popular/top/">Top</a><a href="/r/popular/rising/">Rising</a>' +
+  '</shreddit-sort-dropdown>' +
+  '<shreddit-sort-dropdown sort-event="feed-country-sort-change"><span slot="selected-item">Everywhere</span>' +
+  '<a href="/r/popular/best/?geo_filter=global">Everywhere</a><a href="/r/popular/best/?geo_filter=in">India</a>' +
+  '</shreddit-sort-dropdown>' +
+  '<shreddit-layout-switcher><a href="?feedViewType=compactView">Compact</a></shreddit-layout-switcher></div>' +
+  '<shreddit-feed reload-url="/svc/shreddit/feeds/popular-feed">' +
+  card('video') +
+  card('text') +
+  '<faceplate-partial slot="load-after"></faceplate-partial></shreddit-feed></main>';
+
+test('signed-out home reads Reddit’s Popular sort links and offers them in Sort & filter', (t) => {
+  const { D, W, targets } = setup(t, '/?rt_type=video', signedOutHomeFeed());
+  assert.equal(
+    D.querySelector('[sort-event="feed-sort-change"]').hasAttribute(replaced),
+    true,
+    'the native sort is replaced, not left as a second control'
+  );
+  D.querySelector('[data-rt-community-options]').click();
+  const menu = D.querySelector('.rt-community-feed-menu');
+  assert.deepEqual(
+    [...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.getAttribute('aria-label')),
+    ['Sort', 'Country', 'View', 'Post type', 'Community']
+  );
+  menu.querySelector('[aria-label="Sort"]').click();
+  assert.equal(menu.querySelector('[aria-label="Best"]').getAttribute('aria-checked'), 'true');
+  assert.ok(menu.querySelector('[aria-label="Hot"]'), 'a /r/popular/hot/ link is a Home sort');
+  menu.querySelector('[aria-label="Hot"]').click();
+  const dest = new W.URL(targets.at(-1));
+  assert.equal(dest.pathname, '/r/popular/hot/');
+  assert.equal(dest.searchParams.get('rt_type'), 'video');
+});
+
+test('signed-out home offers Reddit’s country sort and keeps post filters when choosing one', (t) => {
+  const { D, W, targets } = setup(t, '/?rt_type=video', signedOutHomeFeed());
+  assert.equal(
+    D.querySelector('[sort-event="feed-country-sort-change"]').hasAttribute(replaced),
+    true,
+    'the native country control moves into Sort & filter'
+  );
+  D.querySelector('[data-rt-community-options]').click();
+  const menu = D.querySelector('.rt-community-feed-menu');
+  assert.equal(menu.querySelector('[aria-label="Country"] [data-rt-menu-value]').textContent, 'Everywhere');
+  menu.querySelector('[aria-label="Country"]').click();
+  assert.deepEqual(
+    [...menu.querySelectorAll('[role="menuitemradio"]')].map((el) => el.getAttribute('aria-label')),
+    ['Everywhere', 'India']
+  );
+  assert.equal(menu.querySelector('[aria-label="Everywhere"]').getAttribute('aria-checked'), 'true');
+  menu.querySelector('[aria-label="India"]').click();
+  const dest = new W.URL(targets.at(-1));
+  assert.equal(dest.pathname, '/r/popular/best/');
+  assert.equal(dest.searchParams.get('geo_filter'), 'in');
+  assert.equal(dest.searchParams.get('rt_type'), 'video');
+});
+
+const countryStateFeed = () =>
+  '<main><div class="flex items-center">' +
+  '<shreddit-sort-dropdown sort-event="feed-sort-change"><span slot="selected-item">Hot</span>' +
+  '<a href="/r/popular/best/?geo_filter=us">Best</a><a href="/r/popular/hot/?geo_filter=us">Hot</a><a href="/r/popular/new/?geo_filter=us">New</a>' +
+  '</shreddit-sort-dropdown>' +
+  '<shreddit-sort-dropdown sort-event="feed-country-sort-change"><span slot="selected-item">United States</span>' +
+  '<a href="/r/popular/hot/?geo_filter=global">Everywhere</a><a href="/r/popular/hot/?geo_filter=us">United States</a>' +
+  '</shreddit-sort-dropdown>' +
+  '<shreddit-sort-dropdown sort-event="feed-state-sort-change"><span slot="selected-item">All</span>' +
+  '<a href="/r/popular/hot/?geo_filter=us">All</a><a href="/r/popular/hot/?geo_filter=us_ca">California</a>' +
+  '</shreddit-sort-dropdown>' +
+  '<shreddit-layout-switcher><a href="?geo_filter=us&amp;feedViewType=compactView">Compact</a></shreddit-layout-switcher></div>' +
+  '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/hot/?name=popular">' +
+  card('video') +
+  card('text') +
+  '<faceplate-partial slot="load-after"></faceplate-partial></shreddit-feed></main>';
+
+test('a selected country exposes Reddit’s state sort and keeps the chosen state, not the old country', (t) => {
+  const { D, W, targets } = setup(t, '/r/popular/hot/?geo_filter=us&rt_type=video', countryStateFeed());
+  assert.equal(D.querySelector('[sort-event="feed-state-sort-change"]').hasAttribute(replaced), true);
+  D.querySelector('[data-rt-community-options]').click();
+  const menu = D.querySelector('.rt-community-feed-menu');
+  assert.deepEqual(
+    [...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.getAttribute('aria-label')),
+    ['Sort', 'Country', 'State', 'View', 'Post type', 'Community']
+  );
+  assert.equal(
+    menu.querySelector('[aria-label="Country"] [data-rt-menu-value]').textContent,
+    'United States'
+  );
+  assert.equal(menu.querySelector('[aria-label="State"] [data-rt-menu-value]').textContent, 'All');
+  menu.querySelector('[aria-label="Country"]').click();
+  assert.equal(
+    menu.querySelector('[aria-label="United States"]').getAttribute('aria-checked'),
+    'true',
+    'the country stays checked when the URL carries a state code'
+  );
+  menu.querySelector('[data-rt-sub-back]').click();
+  menu.querySelector('[aria-label="State"]').click();
+  menu.querySelector('[aria-label="California"]').click();
+  const dest = new W.URL(targets.at(-1));
+  assert.equal(dest.pathname, '/r/popular/hot/');
+  assert.equal(dest.searchParams.get('geo_filter'), 'us_ca');
+  assert.equal(dest.searchParams.get('rt_type'), 'video');
+});
+
+test('phone Feed options shows Country and State rows and applies the new country', (t) => {
+  const { D, W, targets } = setup(t, '/r/popular/hot/?geo_filter=us&rt_type=video', countryStateFeed());
+  W.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  D.querySelector('[data-rt-community-options]').click();
+  const root = D.querySelector('.rt-community-sheet');
+  const row = (name) =>
+    [...root.querySelectorAll('.rt-fsheet-row')].find(
+      (r) => r.querySelector('.rt-fsheet-label').textContent === name
+    );
+  assert.deepEqual(
+    [...root.querySelectorAll('.rt-fsheet-row')]
+      .map((r) => r.querySelector('.rt-fsheet-label').textContent)
+      .filter((label) => label !== 'Applied filters'),
+    ['Sort by', 'Country', 'State', 'View', 'Post type', 'Community']
+  );
+  assert.equal(row('Country').querySelector('.rt-fsheet-sub').textContent, 'United States');
+  row('Country').click();
+  assert.equal(root.querySelector('.rt-fsheet-title').textContent, 'Country');
+  [...root.querySelectorAll('.rt-fsheet-row')]
+    .find((r) => r.querySelector('.rt-fsheet-label').textContent === 'Everywhere')
+    .click();
+  const dest = new W.URL(targets.at(-1));
+  assert.equal(dest.pathname, '/r/popular/hot/');
+  assert.equal(dest.searchParams.get('geo_filter'), 'global');
+  assert.equal(dest.searchParams.get('rt_type'), 'video');
 });
 
 test('SPA transitions between Home and Subreddit keep the outgoing Sort & filter with its feed and never mount on outgoing feeds', async (t) => {

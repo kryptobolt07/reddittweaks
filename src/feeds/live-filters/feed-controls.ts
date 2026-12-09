@@ -81,10 +81,33 @@ export const feedControlsMethods = {
         (node) => !node.hasAttribute('sort-event') && node.getAttribute('header-text') !== 'View'
       );
     const time = dropDowns.find((node) => node.getAttribute('sort-event') === 'feed-time-sort-change');
-    const read = (node: Element | undefined, isTime = false): (SortGroup & { node: Element }) | null => {
+    const country = dropDowns.find((node) => node.getAttribute('sort-event') === 'feed-country-sort-change');
+    const state = dropDowns.find((node) => node.getAttribute('sort-event') === 'feed-state-sort-change');
+    // Signed out, the home feed and Popular are the same listing: Reddit's home sort links point at
+    // /r/popular/*. Accept that pair so the filter menu offers the native sorts instead of dropping them.
+    const sameFeed = (target: ReturnType<typeof route>) =>
+      Boolean(
+        target?.kind === 'feed' &&
+          this.scope &&
+          (scopeKey(target) === scopeKey(this.scope) ||
+            (target.global &&
+              this.scope.global &&
+              ((this.scope.surface === 'home' && target.surface === 'popular') ||
+                (this.scope.surface === 'popular' && target.surface === 'home'))))
+      );
+    const read = (
+      node: Element | undefined,
+      kind: 'sort' | 'time' | 'country' | 'state' = 'sort'
+    ): (SortGroup & { node: Element }) | null => {
       if (!node) return null;
       const current = node.querySelector('[slot="selected-item"]')?.textContent.trim() || '';
       const choices = new Map<string, SortChoice>();
+      const currentKey =
+        kind === 'time'
+          ? this.url!.searchParams.get('t')
+          : kind === 'country' || kind === 'state'
+            ? fold(this.url!.searchParams.get('geo_filter') || 'global')
+            : this.scope!.sort;
       for (const link of node.querySelectorAll('a[href],rpl-menu-item[href]')) {
         const hrefNow = link.getAttribute('href');
         const patched = this.links.get(link);
@@ -97,25 +120,34 @@ export const feedControlsMethods = {
           continue;
         }
         const target = route(url);
-        if (
-          !label ||
-          url.origin !== this.url!.origin ||
-          target?.kind !== 'feed' ||
-          scopeKey(target) !== scopeKey(this.scope)
-        )
-          continue;
+        if (!label || url.origin !== this.url!.origin || !sameFeed(target)) continue;
         const sortKey =
-          target.sort || (target.surface === 'home' && globalSorts.includes(fold(label)) ? fold(label) : '');
-        const key = isTime ? url.searchParams.get('t') : sortKey;
+          target!.sort ||
+          (target!.surface === 'home' && globalSorts.includes(fold(label)) ? fold(label) : '');
+        const key =
+          kind === 'time'
+            ? url.searchParams.get('t')
+            : kind === 'country' || kind === 'state'
+              ? fold(url.searchParams.get('geo_filter') || 'global')
+              : sortKey;
         if (!key) continue;
-        const currentKey = isTime ? this.url!.searchParams.get('t') : this.scope!.sort;
-        const selected = currentKey ? key === currentKey : fold(label) === fold(current);
+        const selected =
+          kind === 'country' || kind === 'state'
+            ? key === currentKey || fold(label) === fold(current)
+            : currentKey
+              ? key === currentKey
+              : fold(label) === fold(current);
         choices.set(key, {
           key,
           label,
           selected,
           url,
-          icon: isTime ? 'calendar' : feedSortIcons[key] || 'sort'
+          icon:
+            kind === 'time'
+              ? 'calendar'
+              : kind === 'country' || kind === 'state'
+                ? 'browser'
+                : feedSortIcons[key] || 'sort'
         });
       }
       if (!choices.size) return null;
@@ -127,7 +159,7 @@ export const feedControlsMethods = {
     };
     const sorting = read(sort);
     const top = sorting?.choices.find((choice) => choice.key === 'top');
-    let range: SortGroup | null = sorting ? read(time, true) : null;
+    let range: SortGroup | null = sorting ? read(time, 'time') : null;
     if (!range && top) {
       const current = top.selected ? this.url!.searchParams.get('t') : null;
       const choices = topPeriods.map(([key, label]) => {
@@ -137,10 +169,20 @@ export const feedControlsMethods = {
       });
       range = { current: choices.find((choice) => choice.selected)?.label || '', choices };
     }
-    this.feedSorts = { sorting, range };
+    const countries = read(country, 'country');
+    const states = read(state, 'state');
+    this.feedSorts = { sorting, range, country: countries, state: states };
     this.feedView = this.readView();
-    this.setReplacedSorts([sorting?.node, range?.node, this.feedView?.node].filter(Boolean) as Element[]);
-    this.setNativeSorts([sorting ? null : sort, range ? null : time].filter(Boolean) as Element[]);
+    this.setReplacedSorts(
+      [sorting?.node, range?.node, countries?.node, states?.node, this.feedView?.node].filter(
+        Boolean
+      ) as Element[]
+    );
+    this.setNativeSorts(
+      [sorting ? null : sort, range ? null : time, countries ? null : country, states ? null : state].filter(
+        Boolean
+      ) as Element[]
+    );
   },
 
   readView(this: Controller): FeedView | null {
@@ -269,13 +311,15 @@ export const feedControlsMethods = {
   chooseFeedSort(this: Controller, choice: SortChoice): void {
     const url = new URL(choice.url);
     const carry = this.scope?.global
-      ? ['rt_type', subParam, hideParam, 'feedViewType', 't']
+      ? ['rt_type', subParam, hideParam, 'geo_filter', 'feedViewType', 't']
       : this.scope?.owner
-        ? ['rt_type', nsfwParam, 'f', subParam, hideParam, 'feedViewType', 't']
-        : ['rt_type', nsfwParam, 'f', 'feedViewType', 't'];
+        ? ['rt_type', nsfwParam, 'f', subParam, hideParam, 'geo_filter', 'feedViewType', 't']
+        : ['rt_type', nsfwParam, 'f', 'geo_filter', 'feedViewType', 't'];
     for (const name of carry) {
       const value = this.url!.searchParams.get(name);
-      if (value && (name !== 't' || !url.searchParams.has(name))) url.searchParams.set(name, value);
+      // A choice's own destination (Top's t, a country or state's geo_filter) wins over the old value.
+      if (value && (!['t', 'geo_filter'].includes(name) || !url.searchParams.has(name)))
+        url.searchParams.set(name, value);
     }
     this.go(url);
   }

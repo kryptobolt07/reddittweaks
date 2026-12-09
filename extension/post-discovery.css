@@ -4589,6 +4589,8 @@ html[data-rt-community-sort-boot]
     shreddit-sort-dropdown:is(
       [sort-event="feed-sort-change"],
       [sort-event="feed-time-sort-change"],
+      [sort-event="feed-country-sort-change"],
+      [sort-event="feed-state-sort-change"],
       [sort-event="layout-view-change"]
     ),
     shreddit-layout-switcher

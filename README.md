@@ -79,7 +79,7 @@ One **Sort & filter** menu on Home, Popular, All, communities, custom feeds and 
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feeds-dark.webp"><img src="docs/media/feeds-light.webp" width="880" alt="The Sort and filter menu on a community, and its post type choices"></picture></p>
 
-- **See only what you want:** filter by post type, flair, community and NSFW, and by date on profiles.
+- **See only what you want:** filter by post type, flair, community and NSFW, and by date on profiles. Signed out, Reddit's Best/Hot/New/Top/Rising, country and state sorts are in the same menu.
 - **Mute words & filters** *(off until you turn it on)*: mute keywords, users and subreddits. Hide posts and comments by keyword, safe regex, user (`u/`), community (`r/`), domain or flair, with exceptions, community scopes, expiry dates (`24h`/`7d`/`30d`), **RES rule import**, `"N muted · Show"` peek, quick mute from a post's `⋯` menu, and right-click **Mute selected text** (touch button on phones).
 - **Select & copy text on cards** *(desktop)*: drag over any post title or snippet in feeds, profiles and search results to select and copy it while clicks still open the post.
 - **Keep your place & scroll smoothly:** Back returns to the same posts, the **Loading bar** choice can add Reddit's orange bar on Back or Forward (or hide every bar), filtered feeds release off-screen hidden cards and pause pagination until you scroll near the end, and desktop smooth scrolling skips drawing what is far off screen.

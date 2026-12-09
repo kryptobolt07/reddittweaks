@@ -98,6 +98,8 @@ export interface SortGroup {
 export interface FeedSorts {
   sorting: (SortGroup & { node: Element }) | null;
   range: SortGroup | null;
+  country: SortGroup | null;
+  state: SortGroup | null;
 }
 export interface ViewChoice {
   key: string;

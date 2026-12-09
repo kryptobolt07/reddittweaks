@@ -43,19 +43,24 @@ export const menusMethods = {
         ctx.activate(row, () => render(label));
         list.append(row);
       };
-      if (view === 'Sort' || view === 'Time range') {
+      if (view === 'Sort' || view === 'Time range' || view === 'Country' || view === 'State') {
         const header = env.filters.submenuHeader(view, back);
         const list = make('div', 'rt-community-menu-body');
         root.append(header.head, list);
-        const { sorting, range } = this.feedSorts || {};
+        const { sorting, range, country, state } = this.feedSorts || {};
+        const group =
+          view === 'Sort' ? sorting : view === 'Time range' ? range : view === 'Country' ? country : state;
         const radios = env.filters.plainContext((name) => env.filters.svgIcon(name, 16)!, {
           role: 'menuitemradio'
         });
-        for (const choice of (view === 'Sort' ? sorting : range)?.choices || []) {
+        for (const choice of group?.choices || []) {
           const timed = view === 'Sort' && choice.key === 'top' && range;
           const row = env.filters.menuOption(radios, {
             label: choice.label,
-            icon: sortGlyph(choice, 16),
+            icon:
+              view === 'Country' || view === 'State'
+                ? env.filters.svgIcon('browser', 16)
+                : sortGlyph(choice, 16),
             checked: choice.selected,
             slot: true,
             onSelect: () => {
@@ -181,6 +186,8 @@ export const menusMethods = {
       root.prepend(env.filters.sectionLabel(menuLabel));
       const sorting = this.feedSorts?.sorting;
       if (sorting) entry(list, 'Sort', 'sort', sorting.current);
+      if (this.feedSorts?.country) entry(list, 'Country', 'browser', this.feedSorts.country.current);
+      if (this.feedSorts?.state) entry(list, 'State', 'browser', this.feedSorts.state.current);
       if (this.feedView)
         entry(
           list,
@@ -337,7 +344,7 @@ export const menusMethods = {
   },
 
   buildPhoneFeed(this: Controller, ui: RTFeedSheetUi): void {
-    const { sorting, range } = this.feedSorts || {};
+    const { sorting, range, country, state } = this.feedSorts || {};
     env.filters.appliedRow?.(ui, this.chips);
     const top = sorting?.choices.find((choice) => choice.key === 'top');
     const ranges = () => ({
@@ -382,6 +389,34 @@ export const menusMethods = {
         keepOpen: true,
         onSelect: () => {
           ui.push(sorts());
+          return { stay: true };
+        }
+      });
+    }
+    for (const [label, group] of [
+      ['Country', country],
+      ['State', state]
+    ] as const) {
+      if (!group) continue;
+      ui.row({
+        label,
+        icon: env.filters.svgIcon('browser', 20)!,
+        subtitle: group.current || (label === 'State' ? 'All' : 'Everywhere'),
+        chevron: true,
+        keepOpen: true,
+        onSelect: () => {
+          ui.push({
+            title: label,
+            build: (_body, page) => {
+              for (const choice of group.choices)
+                page.row({
+                  label: choice.label,
+                  icon: env.filters.svgIcon('browser', 20)!,
+                  selected: choice.selected,
+                  onSelect: () => this.chooseFeedSort(choice)
+                });
+            }
+          });
           return { stay: true };
         }
       });
