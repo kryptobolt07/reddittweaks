@@ -8,23 +8,26 @@ let routeEventsBound = false;
 const NAV_UNITS =
   'shreddit-comment-tree, shreddit-post, shreddit-profile-comment, [data-testid="search-sdui-post"], [data-testid="search-sdui-comment"]';
 export const NAV_SURFACE = 'main, shreddit-feed, ' + NAV_UNITS;
-// Reddit's navigation-indicator arms a 150 ms timer, sweeps for 15 s once it fires and slides up over 250 ms. A cached
-// Back lands inside one long task (Firefox, Chrome and Brave freeze 110-300 ms): no frame can be drawn while it runs,
-// so the timer never gets to sweep. Then a short sweep to full plays once the page is back, before the same slide-up,
-// instead of the old bar that appeared already full and slid away.
-const NAV_BAR_DELAY_MS = 150;
-const NAV_BAR_COMPLETE_MS = 180;
+// Reddit's navigation-indicator sweeps scaleX(0) to 99% over 15 s with cubic-bezier(.21,.62,.15,.99), after a 150 ms
+// animation delay, then snaps to full and hides upwards in 250 ms. We use the same curve and targets, but start at the
+// signal itself so a phone does not wait another 150 ms.
 const NAV_BAR_HIDE_MS = 250;
-const NAV_FAILSAFE_MS = 6000;
+const NAV_FAILSAFE_MS = 20000;
 const NAV_INTENT_MS = 250;
+const NAV_MIN_VISIBLE_MS = 400;
 
 type Direction = NavBar['direction'];
+
+// A frame from now: its callback runs before the next paint, so the bar can decide whether that paint will show it.
+const nextFrame = (fn: () => void) =>
+  (globalThis.requestAnimationFrame || ((callback) => setTimeout(callback, 16)))(fn);
 
 function pathAndSearch(href: string | null | undefined): string {
   if (!href) return '';
   try {
     const u = new URL(href, location.origin);
-    return u.pathname + u.search;
+    // Reddit may normalize a trailing slash with replaceState during a traversal; the bar compares addresses.
+    return (u.pathname.replace(/\/+$/, '') || '/') + u.search;
   } catch {
     return '';
   }
@@ -35,24 +38,31 @@ function pathAndSearch(href: string | null | undefined): string {
 const TRAIL_MAX = 50;
 const trail: string[] = [];
 let trailAt = -1;
+// The address the last Back/Forward started from. Kept apart from env.lastHref: a MutationObserver flush can see the
+// new address before popstate runs and overwrite env.lastHref, which used to hide Back detection entirely.
+let popHref = '';
 function trailDirection(destination: string): Direction {
   if (trail[trailAt - 1] === destination) return 'back';
   if (trail[trailAt + 1] === destination) return 'forward';
   return '';
 }
-function recordTrail(href: string, traverse: boolean) {
-  if (window.navigation) return;
+function recordTrail(href: string, traverse: boolean): 'push' | Direction {
+  if (window.navigation) return '';
   const key = pathAndSearch(href);
-  if (!key || trail[trailAt] === key) return;
-  const direction = traverse ? trailDirection(key) : '';
+  if (!key || trail[trailAt] === key) return '';
+  const direction = trailDirection(key);
   if (direction) {
+    // A mutation flush can report the address before popstate does. Leave the trail where it was so popstate can
+    // still tell which way the tab moved; only a real traversal advances it here.
+    if (!traverse) return '';
     trailAt += direction === 'back' ? -1 : 1;
-    return;
+    return direction;
   }
   trail.length = trailAt + 1;
   trail.push(key);
   if (trail.length > TRAIL_MAX) trail.shift();
   trailAt = trail.length - 1;
+  return 'push';
 }
 
 function entryDirection(from: number | undefined, to: number | undefined): Direction {
@@ -60,11 +70,15 @@ function entryDirection(from: number | undefined, to: number | undefined): Direc
   return to < from ? 'back' : 'forward';
 }
 
-// Opening a page and going Forward are Reddit's own: it draws (or, inside a busy task, skips) that bar. Ours is only
-// for Back, and only when chosen. A direction we cannot tell is treated as Back.
+// Opening a page is Reddit's own: it draws (or, inside a busy task, skips) that bar. Ours follows history moves only,
+// for the directions chosen. A direction we cannot tell is treated as Back.
 function isTraverseBarEnabled(direction: Direction) {
   const settings = env.currentSettings || readSync() || {};
-  return settings.loadingBar === 'back' && direction !== 'forward';
+  const mode = settings.loadingBar;
+  if (mode === 'both') return true;
+  if (mode === 'forward') return direction === 'forward';
+  if (mode === 'back') return direction !== 'forward';
+  return false;
 }
 
 function startTraverseBar(destination: string, direction: Direction, awaiting = false) {
@@ -74,8 +88,8 @@ function startTraverseBar(destination: string, direction: Direction, awaiting = 
     if (!awaiting && current.awaiting) {
       clearTimeout(current.capTimer);
       current.awaiting = false;
-      current.capTimer = setTimeout(finishTraverseBar, NAV_FAILSAFE_MS);
-      if (!current.revealTimer) revealTraverseBar();
+      current.capTimer = setTimeout(capTraverseBar, NAV_FAILSAFE_MS);
+      revealTraverseBar();
     }
     return;
   }
@@ -83,70 +97,101 @@ function startTraverseBar(destination: string, direction: Direction, awaiting = 
     if (current) clearTraverseBar();
     return;
   }
-  const outgoing =
-    document.querySelector(`main :is(${NAV_UNITS})`) ||
-    document.querySelector('main shreddit-feed') ||
-    document.querySelector(NAV_UNITS);
   clearTraverseBar();
-  env.navBar = {
+  const bar: NavBar = {
     element: null,
     destination,
     direction,
     awaiting,
-    started: performance.now(),
-    outgoing: outgoing ? new WeakRef(outgoing) : null,
-    revealTimer: setTimeout(revealTraverseBar, NAV_BAR_DELAY_MS),
-    finishTimer: 0,
+    settled: false,
+    paintedAt: 0,
+    outgoing: null,
+    hideTimer: 0,
     capTimer: awaiting
       ? setTimeout(clearTraverseBar, NAV_INTENT_MS)
-      : setTimeout(finishTraverseBar, NAV_FAILSAFE_MS)
+      : setTimeout(capTraverseBar, NAV_FAILSAFE_MS)
   };
+  env.navBar = bar;
+  // Insert the bar before any further work: the signal task is the only chance to hand it to the compositor before
+  // Reddit's rebuild. Show it at the intent (Alt+Left, the browser Back key) as well as at the traversal. The intent
+  // fires a frame or more before the navigation, so that frame can be painted before a cached Back's long task blocks
+  // every frame.
+  revealTraverseBar();
+  // The outgoing surface only matters to the later settle check, so it is read after the bar exists.
+  const outgoing =
+    document.querySelector(`main :is(${NAV_UNITS})`) ||
+    document.querySelector('main shreddit-feed') ||
+    document.querySelector(NAV_UNITS);
+  bar.outgoing = outgoing ? new WeakRef(outgoing) : null;
 }
 
-function addBarElement(bar: NavBar, state: 'is-animating' | 'is-completing') {
+function addBarElement(bar: NavBar) {
   const element = document.createElement('div');
-  element.className = 'rt-nav-progress ' + state;
+  element.className = 'rt-nav-progress is-animating';
   element.setAttribute('data-rt-ui', 'nav-progress');
   element.setAttribute('role', 'progressbar');
   element.setAttribute('aria-label', 'Loading page');
   document.documentElement.append(element);
   bar.element = element;
+  bar.paintedAt = 0;
+  nextFrame(() => {
+    if (env.navBar !== bar || bar.element !== element) return;
+    // This callback runs before its paint, so from here the bar is about to be on screen. A Back that blocked the main
+    // thread must still be seen for a moment when the frame it blocked finally runs: the minimum starts here, not at
+    // the signal, which may be seconds and one long task earlier.
+    bar.paintedAt = performance.now();
+    if (bar.settled) scheduleTraverseBarHide(bar);
+  });
+}
+
+// The bar always completes, and never before it has been on screen for NAV_MIN_VISIBLE_MS: a Back that settles in a few
+// milliseconds still shows a bar instead of flashing or showing nothing.
+function scheduleTraverseBarHide(bar: NavBar) {
+  if (env.navBar !== bar || bar.hideTimer) return;
+  if (!bar.paintedAt) return; // the first-frame callback schedules once it has painted
+  const wait = Math.max(0, bar.paintedAt + NAV_MIN_VISIBLE_MS - performance.now());
+  bar.hideTimer = setTimeout(() => beginTraverseBarHide(bar), wait);
+}
+
+function beginTraverseBarHide(bar: NavBar) {
+  if (env.navBar !== bar || !bar.element || !bar.settled) return;
+  clearTimeout(bar.hideTimer);
+  bar.hideTimer = 0;
+  clearTimeout(bar.capTimer);
+  bar.capTimer = 0;
+  bar.element.classList.remove('is-animating');
+  bar.element.classList.add('is-finishing');
+  bar.hideTimer = setTimeout(() => {
+    if (env.navBar === bar) clearTraverseBar();
+  }, NAV_BAR_HIDE_MS);
 }
 
 function revealTraverseBar() {
   const bar = env.navBar;
   if (!bar || bar.element) return;
-  bar.revealTimer = 0;
-  // A shortcut not yet confirmed by a traversal waits; the confirmation reveals it.
-  if (bar.awaiting) return;
-  // The timer ran late because the page was busy, and the destination already replaced the outgoing page.
-  if (bar.outgoing && !bar.outgoing.deref()?.isConnected) {
-    completeQuickly(bar);
-    return;
-  }
-  addBarElement(bar, 'is-animating');
-}
-
-// The page is back before any sweep could be drawn: sweep to full, then slide up.
-function completeQuickly(bar: NavBar) {
-  clearTimeout(bar.revealTimer);
-  clearTimeout(bar.capTimer);
-  bar.revealTimer = bar.capTimer = 0;
-  addBarElement(bar, 'is-completing');
-  bar.finishTimer = setTimeout(() => {
-    bar.element?.classList.replace('is-completing', 'is-finishing');
-    bar.finishTimer = setTimeout(clearTraverseBar, NAV_BAR_HIDE_MS);
-  }, NAV_BAR_COMPLETE_MS);
+  addBarElement(bar);
 }
 
 export function clearTraverseBar() {
   const bar = env.navBar;
   if (!bar) return;
-  clearTimeout(bar.revealTimer);
-  clearTimeout(bar.finishTimer);
+  clearTimeout(bar.hideTimer);
   clearTimeout(bar.capTimer);
   bar.element?.remove();
   env.navBar = null;
+}
+
+// Failsafe: a bar whose settle signal never arrived still completes; one the browser never painted (a hidden tab runs
+// no frames) is removed with no stale animation left behind.
+function capTraverseBar() {
+  const bar = env.navBar;
+  if (!bar) return;
+  if (!bar.paintedAt) {
+    clearTraverseBar();
+    return;
+  }
+  bar.settled = true;
+  scheduleTraverseBarHide(bar);
 }
 
 // Settings changed: a bar for a direction now switched off goes.
@@ -154,18 +199,14 @@ export function refreshTraverseBar() {
   if (env.navBar && !isTraverseBarEnabled(env.navBar.direction)) clearTraverseBar();
 }
 
+// Any settle signal ends the bar: the browser's traversal success, native content replacing the outgoing surface, a
+// route event, or the failsafe cap. Marking settled before the first paint is safe: the first-frame callback then
+// schedules the minimum-visible hide instead of leaving the bar running.
 export function finishTraverseBar() {
   const bar = env.navBar;
-  if (!bar || bar.awaiting || bar.finishTimer) return;
-  if (!bar.element) {
-    completeQuickly(bar);
-    return;
-  }
-  clearTimeout(bar.capTimer);
-  bar.capTimer = 0;
-  bar.element.classList.remove('is-animating');
-  bar.element.classList.add('is-finishing');
-  bar.finishTimer = setTimeout(clearTraverseBar, NAV_BAR_HIDE_MS);
+  if (!bar || bar.awaiting || bar.settled) return;
+  bar.settled = true;
+  scheduleTraverseBarHide(bar);
 }
 
 // Reddit takes over a post's navigation, and when its loading ends the browser puts the page at the top. Once the post
@@ -237,12 +278,15 @@ const onNavStart = (event: RTNavigationEvent) => {
   navPushAt = type === 'push' || type === 'replace' ? performance.now() : 0;
   if (navPushAt) userY = 0;
   const destination = pathAndSearch(event?.destination?.url);
+  if (type === 'push' || type === 'replace') popHref = destination || popHref;
   if (type === 'traverse' && destination && destination !== pathAndSearch(location.href)) {
     startTraverseBar(
       destination,
       entryDirection(window.navigation?.currentEntry?.index, event?.destination?.index)
     );
-  } else if (env.navBar && destination && destination !== env.navBar.destination) {
+    popHref = destination;
+  } else if (type !== 'replace' && env.navBar && destination && destination !== env.navBar.destination) {
+    // replaceState can normalize the address while a Back is still in flight; it is not a new page.
     clearTraverseBar();
   }
 };
@@ -262,27 +306,30 @@ let settledFor = '';
 const onNavSuccess = () => {
   keepReaderPlace();
   navPushAt = 0;
-  if (
-    window.navigation?.transition?.navigationType === 'traverse' &&
-    env.navBar?.destination === pathAndSearch(location.href)
-  )
-    finishTraverseBar();
+  // A traverse the browser considers finished settles the bar for its destination. Reddit's own rebuild may still be
+  // running; the minimum-visible timer runs on this thread too, so a blocking rebuild keeps the bar until it ends.
+  if (env.navBar?.destination === pathAndSearch(location.href)) finishTraverseBar();
   const key = pathAndSearch(location.href);
   if (key === settledFor && location.href === env.lastHref) return;
   settledFor = key;
   notifyRoute({ force: true, navType: 'settled' });
 };
-const onNavError = () => {
+const onNavError = (event?: Event) => {
+  // A traverse superseded by another Back is reported as an abort, not a failed page: the newer traversal owns the bar.
+  if ((event as { error?: { name?: string } } | undefined)?.error?.name === 'AbortError') return;
   navPushAt = 0;
   clearTraverseBar();
 };
 const onPopState = () => {
   const destination = pathAndSearch(location.href);
-  if (destination !== pathAndSearch(env.lastHref)) {
+  // Compare with the address this tab last reached by a push, not env.lastHref: a mutation flush or reddit:route
+  // can already have replaced that before popstate runs, which used to skip Back detection.
+  if (destination && destination !== popHref) {
     const entry = window.navigation?.currentEntry;
     // With the Navigation API, navigate already started the bar for this destination.
     startTraverseBar(destination, entry ? (env.navBar?.direction ?? '') : trailDirection(destination));
   }
+  popHref = destination;
   notifyRoute({ navType: 'traverse' });
 };
 const onPageShow = (event: PageTransitionEvent) => {
@@ -297,10 +344,18 @@ const onRedditRoute = () => {
 
 export function notifyRoute({ force = false, navType = '' } = {}) {
   const href = location.href;
-  if (href === env.lastHref && !force) return;
   const prevHref = env.lastHref;
-  env.lastHref = href;
-  if (href !== prevHref) recordTrail(href, navType === 'traverse');
+  const changed = href !== prevHref;
+  if (changed) {
+    env.lastHref = href;
+    if (recordTrail(href, navType === 'traverse') === 'push' || navType === 'push' || navType === 'replace')
+      popHref = pathAndSearch(href);
+  } else if (navType === 'traverse') {
+    // A mutation flush or reddit:route can report the new address before popstate. The traversal must still move the
+    // visited-address trail, or the next Back is mistaken for a fresh page and its bar never starts.
+    recordTrail(href, true);
+  }
+  if (!changed && !force) return;
   const detail = {
     href,
     pathname: location.pathname,
@@ -320,6 +375,7 @@ function bindRouteEvents() {
   if (routeEventsBound) return;
   routeEventsBound = true;
   env.lastHref = location.href;
+  popHref = pathAndSearch(location.href);
   recordTrail(location.href, false);
   window.navigation?.addEventListener?.('navigate', onNavStart, true);
   window.navigation?.addEventListener?.('currententrychange', onNavEvent, true);
@@ -360,7 +416,10 @@ function unbindRouteEventsIfIdle() {
 
 function subscribeRoutes(fn: (detail: RTRouteDetail) => void): () => void {
   if (typeof fn !== 'function') return () => {};
-  if (!env.routeSubscribers.size) env.lastHref = location.href;
+  if (!env.routeSubscribers.size) {
+    env.lastHref = location.href;
+    popHref = pathAndSearch(location.href);
+  }
   env.routeSubscribers.add(fn);
   bindRouteEvents();
   ensureRootObserver();

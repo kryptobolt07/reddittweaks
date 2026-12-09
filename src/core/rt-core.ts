@@ -11,10 +11,15 @@ import { BOOT_KEY, settings } from './rt-settings';
 
   env.BOOT_SETTING_KEYS = globalThis.RTRuntime.BOOT_SETTING_KEYS;
   env.lastHref = location.href;
-  // Loading bar "Off" hides Reddit's own bar too (post-discovery.css). One attribute, set from the boot mirror.
-  settings.subscribe((next) =>
-    document.documentElement?.toggleAttribute('data-rt-no-loading-bar', next?.loadingBar === 'off')
-  );
+  // Loading bar "Off" hides Reddit's own bar too (post-discovery.css). The chosen mode also arms the MAIN-world
+  // navigation guard, which holds Reddit's rebuild for the bar's first painted frame.
+  settings.subscribe((next) => {
+    const loadingBar = next?.loadingBar;
+    document.documentElement?.toggleAttribute('data-rt-no-loading-bar', loadingBar === 'off');
+    if (typeof loadingBar === 'string') {
+      document.documentElement?.setAttribute('data-rt-loading-bar', loadingBar);
+    }
+  });
 
   // Toggleable adoptedStyleSheets with automatic <style> element fallback.
   type SheetEntry = { type: 'sheet'; node: CSSStyleSheet } | { type: 'style'; node: HTMLStyleElement };

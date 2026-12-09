@@ -4,10 +4,10 @@ export interface NavBar {
   destination: string;
   direction: 'back' | 'forward' | '';
   awaiting: boolean;
-  started: number;
+  settled: boolean;
+  paintedAt: number;
   outgoing: WeakRef<Element> | null;
-  revealTimer: number;
-  finishTimer: number;
+  hideTimer: number;
   capTimer: number;
 }
 

@@ -29,6 +29,7 @@ export const ENTRIES = Object.freeze([
     'posts-main',
     'posts-boot',
     'posts-idle',
+    'nav-paint-main',
     'popup',
     'account-refresh',
     'raffle',

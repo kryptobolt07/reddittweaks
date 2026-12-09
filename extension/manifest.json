@@ -8,6 +8,12 @@
   "content_scripts": [
     {
       "matches": ["https://reddit.com/*", "https://*.reddit.com/*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["bundles/nav-paint-main.js"]
+    },
+    {
+      "matches": ["https://reddit.com/*", "https://*.reddit.com/*"],
       "all_frames": true,
       "run_at": "document_start",
       "world": "MAIN",

@@ -42,9 +42,9 @@ test('scripts/build.mjs emits deterministic, non-minified bundles matching exten
 
   const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'extension/manifest.json'), 'utf8'));
   const groups = manifest.content_scripts.flatMap(({ js }) => js);
-  assert.equal(groups.length, 6);
-  assert.equal(new Set(groups).size, 6);
-  assert.equal(manifest.content_scripts.filter(({ world }) => world === 'MAIN').length, 2);
+  assert.equal(groups.length, 7);
+  assert.equal(new Set(groups).size, 7);
+  assert.equal(manifest.content_scripts.filter(({ world }) => world === 'MAIN').length, 3);
   assert.ok(groups.every((file) => file.startsWith('bundles/')));
   // structural: bundle contents/ordering of build output are only observable as text.
   assert.doesNotMatch(

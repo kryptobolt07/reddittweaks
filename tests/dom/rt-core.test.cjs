@@ -9,6 +9,9 @@ const { JSDOM } = require('jsdom');
 const { installClock } = require('../helpers/clock.cjs');
 
 const coreSource = fs.readFileSync(path.join(__dirname, '../../extension/rt-core.js'), 'utf8');
+// jsdom rewrites isTrusted to false on every dispatch, so keyboard-intent tests run the same source with that one
+// guard relaxed; everything else, including the real handler and route state machine, is unchanged.
+const coreSourceTrusted = coreSource.replace('event.isTrusted', 'true');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setupCore(
@@ -420,10 +423,16 @@ test('RTCore.adoptStyles manages <style> fallback cleanly when CSSStyleSheet is 
   assert.equal(D.querySelector('[data-rt-sheet="rt-test"]'), null);
 });
 
-// The Back/Forward bar: Reddit's navigation-indicator rule is a 150 ms timer, so nothing is added before it fires.
+// The Back/Forward bar: Reddit's navigation-indicator rule is a 150 ms timer, but ours starts with the Back itself.
 function barPage(
   t,
-  { url = 'https://www.reddit.com/r/pics/comments/abc12/post/', html, navigation = true, settings } = {}
+  {
+    url = 'https://www.reddit.com/r/pics/comments/abc12/post/',
+    html,
+    navigation = true,
+    settings,
+    source = coreSource
+  } = {}
 ) {
   const dom = new JSDOM(
     html || '<!doctype html><main><shreddit-comment-tree></shreddit-comment-tree></main>',
@@ -453,7 +462,7 @@ function barPage(
     nav.transition = null;
     W.navigation = nav;
   }
-  W.eval(withRuntime(coreSource));
+  W.eval(withRuntime(source));
   const bar = () => W.document.querySelector('[data-rt-ui="nav-progress"]');
   const traverse = (to, index) => {
     const event = new W.Event('navigate');
@@ -472,17 +481,16 @@ function barPage(
   return { W, clock, nav, bar, traverse, settleTraverse, pushSettings };
 }
 
-test('Back shows nothing for 150 ms, then sweeps until Reddit replaces the page, then slides up', async (t) => {
+test('Back starts the bar at once, sweeps, and completes after the minimum visible time', async (t) => {
   const { W, clock, nav, bar, traverse } = barPage(t, { settings: { loadingBar: 'back' } });
   const off = W.RTCore.routes.subscribe(() => {});
   traverse('/r/pics/', 2);
-  assert.equal(bar(), null, 'nothing is added before Reddit’s 150 ms timer');
-  await clock.tickAsync(149);
-  assert.equal(bar(), null);
-  await clock.tickAsync(1);
   const shown = bar();
-  assert.ok(shown, 'the timer reveals the sweep');
+  assert.ok(shown, 'the bar is added with the Back itself, not on a timer');
   assert.equal(shown.classList.contains('is-animating'), true);
+  // The first frame is the first paint the bar can be in, so it survives it even after a busy task.
+  await clock.tickAsync(16);
+  assert.equal(bar(), shown, 'the bar survives its first frame');
 
   W.history.pushState({}, '', '/r/pics/');
   const commit = new W.Event('currententrychange');
@@ -492,9 +500,6 @@ test('Back shows nothing for 150 ms, then sweeps until Reddit replaces the page,
   nav.dispatchEvent(commit);
   W.dispatchEvent(new W.PopStateEvent('popstate'));
   assert.equal(bar(), shown, 'commit and popstate share the bar');
-  // A success without a traversal in progress (nobody took the navigation over) is no end.
-  nav.dispatchEvent(new W.Event('navigatesuccess'));
-  assert.equal(shown.classList.contains('is-finishing'), false);
 
   const main = W.document.querySelector('main');
   main.querySelector('shreddit-comment-tree').append(W.document.createElement('shreddit-post'));
@@ -504,17 +509,85 @@ test('Back shows nothing for 150 ms, then sweeps until Reddit replaces the page,
     false,
     'changes in the outgoing page do not settle it'
   );
-  main.replaceChildren(W.document.createElement('shreddit-feed'));
-  await clock.tickAsync(40);
-  assert.equal(shown.classList.contains('is-finishing'), true);
+
+  nav.dispatchEvent(new W.Event('navigatesuccess'));
+  assert.equal(
+    shown.classList.contains('is-finishing'),
+    false,
+    'a settle before the minimum visible time keeps it on screen'
+  );
+  await clock.tickAsync(400);
+  assert.equal(shown.classList.contains('is-finishing'), true, 'then it snaps to full and slides up');
   await clock.tickAsync(250);
   assert.equal(bar(), null, 'gone after the 250 ms slide-up');
   off();
 });
 
-test('a Back that lands inside one busy task completes with a short sweep once the page is back', async (t) => {
-  // Measured in Firefox 161 and Brave: Reddit restores a cached Back in one 110-300 ms task with no frame. The old bar
-  // was then first seen already full, sliding away; now it sweeps to full in 180 ms and slides up over 250 ms.
+test('an Alt+Left preview paints the bar before the traversal, then shares it', async (t) => {
+  // The intent fires a frame or more before the navigation. Painting then is the only way the bar is visible through a
+  // cached Back's long task, which blocks every frame from navigate until the page is back.
+  const { W, clock, nav, bar } = barPage(t, {
+    settings: { loadingBar: 'back' },
+    source: coreSourceTrusted
+  });
+  nav.currentEntry = { index: 1, url: W.location.href };
+  nav.canGoBack = true;
+  nav.canGoForward = false;
+  nav.entries = () => [
+    { index: 0, url: 'https://www.reddit.com/', sameDocument: true },
+    { index: 1, url: W.location.href, sameDocument: true }
+  ];
+  const off = W.RTCore.routes.subscribe(() => {});
+  const key = new W.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true });
+  W.dispatchEvent(key);
+  const preview = bar();
+  assert.ok(preview, 'the bar is added with the Back intent, before navigate');
+  await clock.tickAsync(16);
+  assert.equal(bar(), preview, 'a frame paints it while the outgoing page is still here');
+
+  const go = new W.Event('navigate');
+  go.navigationType = 'traverse';
+  go.destination = { url: 'https://www.reddit.com/', index: 0 };
+  nav.dispatchEvent(go);
+  assert.equal(bar(), preview, 'the traversal confirms and shares the preview');
+
+  W.history.pushState({}, '', '/');
+  nav.currentEntry = { index: 0, url: W.location.href };
+  nav.transition = { navigationType: 'traverse' };
+  nav.dispatchEvent(new W.Event('navigatesuccess'));
+  nav.transition = null;
+  W.dispatchEvent(new W.PopStateEvent('popstate'));
+  assert.equal(bar(), preview, 'it is painted, so it completes instead of vanishing');
+  await clock.tickAsync(400);
+  assert.equal(bar(), preview, 'it completes after the minimum visible time');
+  await clock.tickAsync(250);
+  assert.equal(bar(), null);
+  off();
+});
+
+test('an unconfirmed Alt+Left preview clears itself', async (t) => {
+  const { W, clock, nav, bar } = barPage(t, {
+    settings: { loadingBar: 'back' },
+    source: coreSourceTrusted
+  });
+  nav.currentEntry = { index: 1, url: W.location.href };
+  nav.canGoBack = true;
+  nav.entries = () => [
+    { index: 0, url: 'https://www.reddit.com/', sameDocument: true },
+    { index: 1, url: W.location.href, sameDocument: true }
+  ];
+  const off = W.RTCore.routes.subscribe(() => {});
+  const key = new W.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true });
+  W.dispatchEvent(key);
+  assert.ok(bar());
+  await clock.tickAsync(250);
+  assert.equal(bar(), null, 'a shortcut that never navigates leaves no bar behind');
+  off();
+});
+
+test('a Back that lands inside one busy task still shows its bar and completes', async (t) => {
+  // Measured in Firefox 161 and Brave: Reddit restores a cached Back in one 110-300 ms task with no frame. The bar is
+  // added before the task, but its first paint only happens after it. It must be seen then, not removed as "too fast".
   const { W, clock, bar, traverse, settleTraverse } = barPage(t, { settings: { loadingBar: 'back' } });
   const off = W.RTCore.routes.subscribe(() => {});
   const added = [];
@@ -522,18 +595,55 @@ test('a Back that lands inside one busy task completes with a short sweep once t
     for (const record of records) for (const node of record.addedNodes) added.push(node.className);
   }).observe(W.document.documentElement, { childList: true });
   traverse('/r/pics/', 2);
+  assert.ok(bar(), 'the bar starts with the Back itself');
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-feed'));
-  settleTraverse('/r/pics/', 2); // the same task: no timer has run
-  await clock.tickAsync(0);
-  assert.deepEqual(added, ['rt-nav-progress is-completing'], 'one bar, sweeping, never the 15 s sweep');
-  await clock.tickAsync(180);
-  assert.equal(bar().className, 'rt-nav-progress is-finishing');
+  settleTraverse('/r/pics/', 2); // the same task: no frame has run
+  assert.ok(bar(), 'the bar waits for the first frame it can paint');
+  await clock.tickAsync(16);
+  const shown = bar();
+  assert.ok(shown, 'a Back that settled before its first frame is still shown');
+  assert.equal(
+    shown.classList.contains('is-finishing'),
+    false,
+    'it is not removed unseen for having been fast'
+  );
+  await clock.tickAsync(400);
+  assert.equal(shown.classList.contains('is-finishing'), true, 'then it completes');
   await clock.tickAsync(250);
-  assert.equal(bar(), null);
+  assert.equal(bar(), null, 'and no timer leaves one behind');
+  assert.deepEqual(
+    added,
+    ['rt-nav-progress is-animating'],
+    'it was added with the Back, never redrawn after it'
+  );
   off();
 });
 
-test('a reveal that runs late, after the destination replaced the page, completes instead of starting a sweep', async (t) => {
+test('a Back whose long task blocks painting shows the bar at the first frame it can paint', async (t) => {
+  // A long task cannot be interrupted, so nothing can paint while it runs. Measured over CDP, Reddit's Back rebuild
+  // can hold the main thread for 0.5-2.7 s. The bar added before it is painted at the first frame it yields, then kept
+  // for the minimum visible time instead of being treated as already over.
+  const { W, clock, bar, traverse, settleTraverse } = barPage(t, { settings: { loadingBar: 'back' } });
+  const off = W.RTCore.routes.subscribe(() => {});
+  const clockNow = W.performance.now.bind(W.performance);
+  let blocked = 0;
+  W.performance.now = () => clockNow() + blocked;
+  traverse('/r/pics/', 2);
+  W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-feed'));
+  settleTraverse('/r/pics/', 2); // still one task: no frame could run
+  blocked = 600; // the task ends with the destination already in place
+  await clock.tickAsync(16); // the first frame after it
+  const shown = bar();
+  assert.ok(shown, 'the slow Back shows the bar at the first frame it can paint');
+  assert.equal(shown.classList.contains('is-finishing'), false, 'and keeps it for the minimum visible time');
+  await clock.tickAsync(400);
+  assert.equal(shown.classList.contains('is-finishing'), true, 'then starts its 250 ms slide-up');
+  await clock.tickAsync(250);
+  assert.equal(bar(), null, 'gone once the completion has played');
+  off();
+});
+
+test('a Back that replaces the page before the first frame still shows its bar', async (t) => {
   const { W, clock, bar } = barPage(t, {
     navigation: false,
     settings: { loadingBar: 'back' }
@@ -541,32 +651,64 @@ test('a reveal that runs late, after the destination replaced the page, complete
   const off = W.RTCore.routes.subscribe(() => {});
   W.history.pushState({}, '', '/r/pics/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
-  // The page swaps before the timer runs, with no frame in between for the observer.
+  assert.ok(bar(), 'the bar starts with the Back itself');
+  // The page swaps before any frame can run.
   W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-feed'));
-  await clock.tickAsync(150);
-  assert.equal(bar()?.className, 'rt-nav-progress is-completing');
-  await clock.tickAsync(180 + 250);
-  assert.equal(bar(), null);
+  await clock.tickAsync(16);
+  const shown = bar();
+  assert.ok(shown, 'the first frame shows it over the destination');
+  await clock.tickAsync(400);
+  assert.equal(shown.classList.contains('is-finishing'), true);
+  await clock.tickAsync(250);
+  assert.equal(bar(), null, 'then it completes');
   off();
 });
 
-test('the loading bar choice: Reddit’s own by default, ours only on Back, Off hides Reddit’s too', async (t) => {
+test('the loading bar choice: On, Back & forward, one direction, and Off', async (t) => {
   const run = async (settings, index) => {
     const { W, clock, bar, traverse } = barPage(t, { settings });
     const off = W.RTCore.routes.subscribe(() => {});
     traverse('/r/pics/', index);
     await clock.tickAsync(160);
-    const result = [Boolean(bar()), W.document.documentElement.hasAttribute('data-rt-no-loading-bar')];
+    const result = [
+      Boolean(bar()),
+      W.document.documentElement.getAttribute('data-rt-loading-bar'),
+      W.document.documentElement.hasAttribute('data-rt-no-loading-bar')
+    ];
     off();
     return result;
   };
-  assert.deepEqual(await run(undefined, 2), [false, false], 'On (default): nothing of ours on Back');
-  assert.deepEqual(await run(undefined, 4), [false, false], 'Forward is Reddit’s own');
-  assert.deepEqual(await run({ loadingBar: 'back' }, 2), [true, false], 'On + Back: Back shows ours');
-  assert.deepEqual(await run({ loadingBar: 'back' }, 4), [false, false], 'and Forward still is Reddit’s');
+  assert.deepEqual(await run(undefined, 2), [false, null, false], 'On (default): nothing of ours on Back');
+  assert.deepEqual(await run(undefined, 4), [false, null, false], 'Forward is Reddit’s own');
+  assert.deepEqual(
+    await run({ loadingBar: 'both' }, 2),
+    [true, 'both', false],
+    'Back & forward: Back shows ours and arms the one-frame deferral'
+  );
+  assert.deepEqual(
+    await run({ loadingBar: 'both' }, 4),
+    [true, 'both', false],
+    'Back & forward: Forward does too'
+  );
+  assert.deepEqual(await run({ loadingBar: 'back' }, 2), [true, 'back', false], 'Back only: Back shows ours');
+  assert.deepEqual(
+    await run({ loadingBar: 'back' }, 4),
+    [false, 'back', false],
+    'Back only: Forward is left alone'
+  );
+  assert.deepEqual(
+    await run({ loadingBar: 'forward' }, 4),
+    [true, 'forward', false],
+    'Forward only: Forward shows ours'
+  );
+  assert.deepEqual(
+    await run({ loadingBar: 'forward' }, 2),
+    [false, 'forward', false],
+    'Forward only: Back is left alone'
+  );
   assert.deepEqual(
     await run({ loadingBar: 'off' }, 2),
-    [false, true],
+    [false, 'off', true],
     'Off: none of ours and Reddit’s hidden'
   );
 });
@@ -588,12 +730,15 @@ test('choosing On or Off removes a Back bar at once, timers included', async (t)
   assert.ok(bar());
   pushSettings({ loadingBar: 'on' });
   assert.equal(bar(), null);
+  assert.equal(W.document.documentElement.getAttribute('data-rt-loading-bar'), 'on');
   await clock.tickAsync(6000);
   assert.equal(bar(), null);
   pushSettings({ loadingBar: 'off' });
   assert.equal(W.document.documentElement.hasAttribute('data-rt-no-loading-bar'), true);
+  assert.equal(W.document.documentElement.getAttribute('data-rt-loading-bar'), 'off');
   pushSettings({ loadingBar: 'back' });
   assert.equal(W.document.documentElement.hasAttribute('data-rt-no-loading-bar'), false);
+  assert.equal(W.document.documentElement.getAttribute('data-rt-loading-bar'), 'back');
   offSettings();
   off();
 });
@@ -640,17 +785,69 @@ test('hash changes are ignored, a new traversal restarts the bar, and leaving th
   assert.ok(first);
   W.history.pushState({}, '', '/r/pics/top/');
   W.dispatchEvent(new W.PopStateEvent('popstate'));
-  assert.equal(bar(), null, 'the next traversal waits for its own timer');
-  await clock.tickAsync(160);
-  assert.ok(bar());
-  assert.notEqual(bar(), first, 'rapid traversals get a new animation');
+  const second = bar();
+  assert.ok(second, 'the next traversal starts its own bar at once');
+  assert.notEqual(second, first, 'rapid traversals get a new animation');
   assert.equal(W.document.querySelectorAll('[data-rt-ui="nav-progress"]').length, 1);
   W.dispatchEvent(new W.PageTransitionEvent('pagehide', { persisted: true }));
   assert.equal(bar(), null);
   off();
 });
 
-test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', (t) => {
+test('a MutationObserver flush before popstate cannot hide a Back', async (t) => {
+  // Firefox for Android without the Navigation API: the address updates before popstate, and a feed rebuild can
+  // deliver a mutation notification in between. It must not consume the Back before the history event arrives.
+  const { W, clock, bar } = barPage(t, {
+    url: 'https://www.reddit.com/r/pics/',
+    html: '<main><shreddit-feed></shreddit-feed></main>',
+    navigation: false,
+    settings: { loadingBar: 'back' }
+  });
+  const off = W.RTCore.routes.subscribe(() => {});
+  W.history.pushState({}, '', '/r/pics/comments/abc12/post/');
+  W.document.dispatchEvent(new W.Event('reddit:route'));
+  await clock.tickAsync(20);
+  W.history.pushState({}, '', '/r/pics/top/');
+  W.document.dispatchEvent(new W.Event('reddit:route'));
+  await clock.tickAsync(20);
+  const back = async (to) => {
+    W.history.pushState({}, '', to);
+    W.document.querySelector('main').replaceChildren(W.document.createElement('shreddit-feed'));
+    await clock.tickAsync(20);
+    W.dispatchEvent(new W.PopStateEvent('popstate'));
+    await clock.tickAsync(150);
+    const shown = Boolean(bar());
+    W.dispatchEvent(new W.PageTransitionEvent('pagehide')); // leaves no bar or timer behind
+    return shown;
+  };
+  assert.equal(await back('/r/pics/comments/abc12/post/'), true, 'the first Back still shows its bar');
+  assert.equal(await back('/r/pics/'), true, 'and so does the next Back');
+  off();
+});
+
+test('a replaceState during a Back, and an aborted traverse, leave its bar alone', async (t) => {
+  const { W, clock, nav, bar, traverse } = barPage(t, { settings: { loadingBar: 'back' } });
+  const off = W.RTCore.routes.subscribe(() => {});
+  traverse('/r/pics/', 2);
+  await clock.tickAsync(160);
+  assert.ok(bar());
+  // Reddit normalizes the destination's trailing slash with replaceState while the Back is in flight.
+  const replace = new W.Event('navigate');
+  replace.navigationType = 'replace';
+  replace.destination = { url: 'https://www.reddit.com/r/pics/' };
+  nav.dispatchEvent(replace);
+  assert.ok(bar(), 'a replace is not a new page');
+  const aborted = new W.Event('navigateerror');
+  aborted.error = { name: 'AbortError' };
+  nav.dispatchEvent(aborted);
+  assert.ok(bar(), 'a superseded traverse keeps the newer bar');
+  const failed = new W.Event('navigateerror');
+  nav.dispatchEvent(failed);
+  assert.equal(bar(), null, 'a real navigation error clears it');
+  off();
+});
+
+test('the loading bar styles follow Reddit’s own sweep-and-snap pacing', (t) => {
   const raw = fs.readFileSync(path.join(__dirname, '../../extension/post-discovery.css'), 'utf8');
   const css = compactCss(raw);
   const page = stylePage(
@@ -658,17 +855,15 @@ test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', (t) 
     raw,
     '<div class="rt-nav-progress is-animating"></div><div class="rt-nav-progress is-finishing"></div>'
   );
-  // No CSS delay: the 150 ms is a timer that, like Reddit's, cannot run while the page is busy.
+  // No CSS delay: the bar starts with the traversal, sweeps to 99% over Reddit's 15 s curve, then snaps to full and
+  // slides up.
   assert.equal(
     page.style('.is-animating').animation,
     'rt-nav-progress-expand 15s cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards'
   );
   assert.equal(page.style('.is-finishing').animation, 'rt-nav-progress-hide 250ms ease-out 1 forwards');
-  const completing = stylePage(t, raw, '<div class="rt-nav-progress is-completing"></div>');
-  assert.equal(
-    completing.style('.is-completing').animation,
-    'rt-nav-progress-complete 180ms cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards'
-  );
+  // structural: compositor promotion is a CSS declaration, not something jsdom computes.
+  assert.match(css, /\.rt-nav-progress\{[^}]*will-change:transform/);
   // structural: @keyframes are not computed by jsdom
   assert.match(
     css,
@@ -678,10 +873,7 @@ test('the Back/Forward bar styles keep Reddit navigation-indicator pacing', (t) 
     css,
     /@keyframes rt-nav-progress-hide\{from\{transform:translateY\(0\)\}to\{transform:translateY\(-100%\)\}\}/
   );
-  assert.match(
-    css,
-    /@keyframes rt-nav-progress-complete\{from\{transform:scaleX\(0\)\}to\{transform:scaleX\(1\)\}\}/
-  );
+  assert.doesNotMatch(css, /is-completing|rt-nav-progress-complete/);
 });
 
 test('RTCore.observer delivers in a hidden tab, which runs no frames, instead of keeping every removed node', async (t) => {

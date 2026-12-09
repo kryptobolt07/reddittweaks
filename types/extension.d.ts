@@ -193,7 +193,7 @@ interface RTSettings extends RTVideoSettings {
   commentJump: 'off' | 'easy' | 'pro';
   commentJumpSide: 'right' | 'left';
   backToTop: boolean;
-  loadingBar: 'on' | 'back' | 'off';
+  loadingBar: 'on' | 'both' | 'back' | 'forward' | 'off';
   collapseAutoMod: boolean;
   collapseChildComments: boolean;
   autoLoadMoreComments: boolean;

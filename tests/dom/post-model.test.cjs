@@ -158,12 +158,14 @@ test('automatic deleted-content restoration defaults on independently of archive
     assert.equal(m.normalizeSettings({ [key]: false })[key], false);
     assert.equal(m.normalizeSettings({ [key]: null })[key], true);
   }
-  // One loading bar choice: Reddit's own bar by default; ours on Back only when chosen.
+  // One loading bar choice: Reddit's own bar by default; ours on Back, Forward or both only when chosen.
   for (const [raw, expected] of [
     [{}, 'on'],
+    [{ loadingBar: 'both' }, 'both'],
     [{ loadingBar: 'back' }, 'back'],
+    [{ loadingBar: 'forward' }, 'forward'],
     [{ loadingBar: 'off' }, 'off'],
-    [{ loadingBar: 'forward' }, 'on'],
+    [{ loadingBar: 'sometimes' }, 'on'],
     [{ backForwardLoadingBar: true }, 'on']
   ])
     assert.equal(m.normalizeSettings(raw).loadingBar, expected, JSON.stringify(raw));

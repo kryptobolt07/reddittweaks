@@ -2557,8 +2557,8 @@ dialog.rt-raffle-dialog::backdrop {
 html[data-rt-no-loading-bar] navigation-indicator {
   display: none !important;
 }
-/* Back bar mirroring Reddit's navigation-indicator: added after its 150 ms timer, 15 s sweep, 250 ms slide-up.
-   A Back that lands before any sweep could be drawn completes with a 180 ms sweep to full instead. */
+/* Paced exactly like Reddit's navigation-indicator: a 15 s cubic-bezier sweep to 99%, then a snap to full and a 250 ms
+   slide-up when the navigation settles. We skip Reddit's 150 ms start delay so the bar appears with the Back itself. */
 .rt-nav-progress {
   position: fixed;
   top: 0;
@@ -2570,12 +2570,11 @@ html[data-rt-no-loading-bar] navigation-indicator {
   background: var(--color-global-orangered, #ff4500);
   transform-origin: 0 50%;
   transform: scaleX(0);
+  /* Keep the sweep on the compositor: it must keep running while a Back blocks the main thread. */
+  will-change: transform;
 }
 .rt-nav-progress.is-animating {
   animation: rt-nav-progress-expand 15s cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards;
-}
-.rt-nav-progress.is-completing {
-  animation: rt-nav-progress-complete 180ms cubic-bezier(0.21, 0.62, 0.15, 0.99) 1 forwards;
 }
 .rt-nav-progress.is-stalled {
   transform: scaleX(0.99);
@@ -2590,14 +2589,6 @@ html[data-rt-no-loading-bar] navigation-indicator {
   }
   to {
     transform: scaleX(0.99);
-  }
-}
-@keyframes rt-nav-progress-complete {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
   }
 }
 @keyframes rt-nav-progress-hide {

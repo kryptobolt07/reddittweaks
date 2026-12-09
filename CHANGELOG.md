@@ -1,9 +1,9 @@
 # 0.73.4 preview
 
 - **Popup works on a fresh install.** Since 0.73.1 the popup's settings stayed locked in Firefox when no settings had been saved on that device yet (a new install). Setup stopped on a `requestAnimationFrame` call Firefox rejects; it now finishes and every setting is usable.
-- **Loading bar choice.** One **Loading bar** dropdown replaces the Back/Forward switch. **On** (default) leaves Reddit's own bar for opening pages and going Forward. **On + Back** adds ours on Back. **Off** hides Reddit's bar too.
-- **Back bar paced like Reddit's.** Recorded in Firefox 161 and Brave: Reddit restores a cached Back in one 110–300 ms freeze, and the old bar was first seen already full width, sliding away. Nothing is added now until a real 150 ms timer runs; a Back that finishes first plays a short sweep to full (180 ms) before the 250 ms slide-up.
-- **Patch increment.** One fix that matters for new installs and the Firefox listing, plus a reworked setting. Choosing **On + Back** is needed to keep a bar on Back; the old switch's value is not carried over.
+- **Loading bar choice.** One **Loading bar** dropdown replaces the Back/Forward switch: **On** (default), **Back & forward**, **Back only**, **Forward only**, and **Off**. **On** leaves Reddit's own bar for opening pages; the middle choices add ours on those history moves; **Off** hides Reddit's bar too.
+- **Back and Forward bar paced like Reddit's.** The bar now uses Reddit's own sweep — 15 s with `cubic-bezier(.21,.62,.15,.99)` to 99% — and always snaps to full and slides up when navigation settles. Unlike Reddit, it starts with the history move instead of waiting 150 ms, and it always appears. A tiny MAIN-world guard holds Reddit's rebuild for one painted frame so the bar is on screen before a cached restore freezes the page.
+- **Patch increment.** One fix that matters for new installs and the Firefox listing, plus a reworked setting. A stored **Back only** choice keeps working; **On + Back** is now **Back only**.
 - **Verification.** All tests, check, lint, strict typecheck, format and build check pass locally and in CI. Live: user-driven recordings in Firefox 161 (desktop) and Brave over CDP. Firefox on Android not verified on a device.
 
 # 0.73.3 preview
