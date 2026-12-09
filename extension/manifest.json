@@ -3,7 +3,7 @@
   "minimum_chrome_version": "111",
   "name": "Reddit Tweaks: Chat Search, Filters & More",
   "short_name": "Reddit Tweaks",
-  "version": "0.73.4",
+  "version": "0.74.0",
   "description": "Search your Reddit chats, filter & mute feeds, control videos, switch accounts, see deleted comments and bulk delete old posts.",
   "content_scripts": [
     {
@@ -93,7 +93,7 @@
   "background": {
     "service_worker": "background.js"
   },
-  "version_name": "0.73.4 preview",
+  "version_name": "0.74.0 preview",
   "optional_host_permissions": [
     "https://i.redd.it/*",
     "https://preview.redd.it/*",
